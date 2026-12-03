@@ -1,5 +1,11 @@
 # od-platform
 
+> [!WARNING]
+> **Experimental.** This repository is an early pilot and is **not** the official OpenDesign
+> entry point. The shell here is a temporary copy used to validate the platform contract with
+> OpenMotion; APIs, packages and layout will change without notice. For the product, see
+> [open-design](https://github.com/nexu-io/open-design).
+
 The OpenDesign platform: shell, contracts, shell SDK, gateway and deployment config for
 openX product apps. Product apps (Motion, Game, …) live in their own repositories.
 
