@@ -1,0 +1,120 @@
+/**
+ * A fake shell for contract tests: an in-memory bridge that implements every v1 capability,
+ * records every call, and lets the test choose which capabilities it offers.
+ */
+import type { HostCapabilityStatus } from "../bridge.ts";
+import { CAPABILITIES_V1 } from "../capabilities/catalog.ts";
+import type { CapabilityId } from "../capability-id.ts";
+import {
+  createHostBridge,
+  type BridgeCall,
+  type CapabilityHandler,
+  type HostCapabilityProvider,
+} from "../host-bridge.ts";
+import { SPEC_VERSION } from "../manifest.ts";
+import type { MountContext, RuntimeEnv } from "../mount.ts";
+import type { HostOffer } from "../negotiate.ts";
+import { defaultFakeHostState, fakeProviders, type FakeHostState } from "./fake-capabilities.ts";
+
+export interface FakeHostOptions {
+  /** Product the bridge is bound to (storage prefix, event namespace). */
+  product: string;
+  /** Capabilities to offer; defaults to every v1 capability. */
+  capabilities?: readonly CapabilityId[];
+  /** Offer some capabilities with another status, e.g. `{ "models@1": "degraded" }`. */
+  status?: Readonly<Partial<Record<CapabilityId, HostCapabilityStatus>>>;
+  /** Highest manifest `specVersion` the fake host accepts; defaults to this package's. */
+  specVersion?: string;
+  basePath?: string;
+  env?: Partial<RuntimeEnv>;
+  /** Seeds the host state (account, billing, locale, models, …). */
+  state?: Partial<FakeHostState>;
+  /** Replaces or adds method handlers: `{ "billing@1": { getSummary: () => hostOk(…) } }`. */
+  handlers?: Readonly<Partial<Record<CapabilityId, Record<string, CapabilityHandler>>>>;
+}
+
+export interface FakeHost {
+  product: string;
+  bridge: MountContext["bridge"];
+  /** Every bridge call, in order. */
+  calls: BridgeCall[];
+  state: FakeHostState;
+  /** A mount context bound to this host. */
+  context(): MountContext;
+  /** What this host offers, for `negotiate()`. */
+  offer(): HostOffer;
+  /** Pushes an event to the product's subscribers, as the shell would. */
+  emit(capability: CapabilityId, event: string, payload: unknown): number;
+  activeSubscriptions(): number;
+  /** Capability ids the product invoked or subscribed to, in first-use order. */
+  usedCapabilities(): string[];
+}
+
+export function createFakeHost(options: FakeHostOptions): FakeHost {
+  const state: FakeHostState = { ...defaultFakeHostState(), ...options.state };
+  const offered = new Set<string>(options.capabilities ?? CAPABILITIES_V1.map((d) => d.id));
+  const providers = fakeProviders(state)
+    .filter((provider) => offered.has(provider.id))
+    .map((provider) => customise(provider, options));
+  for (const [id, handlers] of Object.entries(options.handlers ?? {})) {
+    if (offered.has(id) && !providers.some((provider) => provider.id === id) && handlers) {
+      providers.push({ id: id as CapabilityId, methods: handlers });
+    }
+  }
+  const specVersion = options.specVersion ?? SPEC_VERSION;
+  const calls: BridgeCall[] = [];
+  const host = createHostBridge({
+    info: { hostKind: "fake", shellVersion: "0.0.0-fake", specVersion, product: options.product },
+    providers,
+    onCall: (call) => calls.push(call),
+  });
+  const env: RuntimeEnv = { mode: "cloud", features: {}, ...options.env };
+
+  return {
+    product: options.product,
+    bridge: host.bridge,
+    calls,
+    state,
+    context: () => ({
+      bridge: host.bridge,
+      basePath: options.basePath ?? `/${options.product}`,
+      locale: state.locale,
+      env,
+    }),
+    offer: () => ({
+      specVersion,
+      capabilities: providers.map((provider) => ({
+        name: provider.id.slice(0, provider.id.lastIndexOf("@")),
+        version: `${provider.id.slice(provider.id.lastIndexOf("@") + 1)}.0.0`,
+        status: provider.status ?? "available",
+      })),
+    }),
+    emit: host.emit,
+    activeSubscriptions: host.activeSubscriptions,
+    usedCapabilities: () => {
+      const used: string[] = [];
+      for (const call of calls) {
+        if (
+          (call.kind === "invoke" || call.kind === "subscribe") &&
+          !used.includes(call.capability)
+        ) {
+          used.push(call.capability);
+        }
+      }
+      return used;
+    },
+  };
+}
+
+function customise(
+  provider: HostCapabilityProvider,
+  options: FakeHostOptions,
+): HostCapabilityProvider {
+  const status = options.status?.[provider.id];
+  const overrides = options.handlers?.[provider.id];
+  return {
+    ...provider,
+    ...(status ? { status } : {}),
+    methods: overrides ? { ...provider.methods, ...overrides } : provider.methods,
+  };
+}

@@ -1,23 +1,15 @@
 import { describe, expect, it } from "vitest";
+import * as contracts from "./index.ts";
 import {
+  CAPABILITIES_V1,
+  describeCapability,
   enabledProducts,
-  isProductManifest,
-  parseCapabilityId,
+  isBasePath,
+  isJsonSerializable,
+  parseEventTopic,
   toPublicRegistry,
   type ProductRegistry,
 } from "./index.ts";
-
-describe("parseCapabilityId", () => {
-  it("splits a name and a major version", () => {
-    expect(parseCapabilityId("session@1")).toEqual({ name: "session", major: 1 });
-  });
-
-  it("rejects ids without a valid major version", () => {
-    expect(parseCapabilityId("session")).toBeNull();
-    expect(parseCapabilityId("session@0")).toBeNull();
-    expect(parseCapabilityId("Session@1")).toBeNull();
-  });
-});
 
 describe("registry", () => {
   const registry: ProductRegistry = {
@@ -33,26 +25,60 @@ describe("registry", () => {
   });
 });
 
-describe("isProductManifest", () => {
-  it("accepts a minimal product manifest", () => {
-    expect(
-      isProductManifest({
-        specVersion: "1",
-        name: "openmotion",
-        version: "0.1.0",
-        od: { kind: "product", capabilities: ["session@1"], optionalCapabilities: ["models@1"] },
-      }),
-    ).toBe(true);
+describe("capability catalog v1", () => {
+  it("defines the nine v1 capabilities", () => {
+    expect(CAPABILITIES_V1.map((definition) => definition.id)).toEqual([
+      "session@1",
+      "billing@1",
+      "tracking@1",
+      "i18n@1",
+      "storage@1",
+      "projects@1",
+      "chrome@1",
+      "events@1",
+      "models@1",
+    ]);
   });
 
-  it("rejects manifests with malformed capabilities", () => {
-    expect(
-      isProductManifest({
-        specVersion: "1",
-        name: "openmotion",
-        version: "0.1.0",
-        od: { kind: "product", capabilities: ["session"] },
-      }),
-    ).toBe(false);
+  it("describes a definition the way a host offers it", () => {
+    expect(describeCapability(CAPABILITIES_V1[0]!, "degraded")).toMatchObject({
+      name: "session",
+      version: "1.0.0",
+      status: "degraded",
+    });
+  });
+
+  it("exposes the host bridge helpers from the main entry", () => {
+    expect(typeof contracts.createHostBridge).toBe("function");
+    expect(typeof contracts.negotiate).toBe("function");
+    expect(contracts.HOST_ERROR_CODES).toContain("UNSUPPORTED");
+  });
+});
+
+describe("small helpers", () => {
+  it("accepts JSON data only", () => {
+    expect(isJsonSerializable({ a: [1, "x", null, { b: false }] })).toBe(true);
+    expect(isJsonSerializable(Object.create(null))).toBe(true);
+    expect(isJsonSerializable([undefined])).toBe(false);
+    expect(isJsonSerializable(new Map())).toBe(false);
+    expect(isJsonSerializable(Symbol("x"))).toBe(false);
+    expect(isJsonSerializable(Number.POSITIVE_INFINITY)).toBe(false);
+  });
+
+  it("parses event topics by namespace", () => {
+    expect(parseEventTopic("motion:agents-changed")).toEqual({
+      namespace: "motion",
+      name: "agents-changed",
+    });
+    expect(parseEventTopic("agents-changed")).toBeNull();
+    expect(parseEventTopic("Motion:x")).toBeNull();
+  });
+
+  it("checks base paths", () => {
+    expect(isBasePath("/")).toBe(true);
+    expect(isBasePath("/motion")).toBe(true);
+    expect(isBasePath("/studios/motion")).toBe(true);
+    expect(isBasePath("/motion/")).toBe(false);
+    expect(isBasePath("motion")).toBe(false);
   });
 });

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-design.ai/schemas/product.v1.json",
+  "title": "OpenDesign product manifest (v1)",
+  "description": "Schema for the `open-design.json` of a product app (`od.kind = \"product\"`). Field names follow the plugin manifest schema (plugin.v1.json). Only the envelope below is defined; any other field is allowed and ignored by hosts that do not know it. Kept in agreement with `validateManifest()` in @open-design/contracts by a test.",
+  "type": "object",
+  "required": ["specVersion", "name", "version", "od"],
+  "additionalProperties": true,
+  "properties": {
+    "$schema": { "type": "string" },
+    "specVersion": {
+      "description": "Manifest spec version, a positive integer string. A host refuses manifests above the highest version it supports.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "name": {
+      "description": "Product name. Used in URLs (`/api/<name>/`), storage keys (`od.<name>.`) and event topics (`<name>:`).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "maxLength": 64
+    },
+    "version": {
+      "description": "Version of the product package.",
+      "type": "string",
+      "minLength": 1
+    },
+    "od": {
+      "type": "object",
+      "required": ["kind", "capabilities"],
+      "additionalProperties": true,
+      "properties": {
+        "kind": { "const": "product" },
+        "capabilities": {
+          "description": "Capabilities the product cannot run without, as `name@major`.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/CapabilityId" }
+        },
+        "optionalCapabilities": {
+          "description": "Capabilities the product uses when the host offers them and hides features for otherwise.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/CapabilityId" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "CapabilityId": {
+      "type": "string",
+      "pattern": "^([a-z][a-zA-Z0-9-]*(?:\\.[a-z][a-zA-Z0-9-]*)*)@([1-9][0-9]{0,8})$"
+    }
+  }
+}

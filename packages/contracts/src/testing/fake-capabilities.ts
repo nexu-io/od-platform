@@ -1,0 +1,247 @@
+/** In-memory implementations of every v1 capability, used by the fake host. */
+import { hostErr, hostOk } from "../bridge.ts";
+import type { BillingSummary } from "../capabilities/billing.ts";
+import type { LeaveGuard, NavigateRequest } from "../capabilities/chrome.ts";
+import { parseEventTopic } from "../capabilities/events.ts";
+import type { LocaleOption } from "../capabilities/i18n.ts";
+import type { ModelCatalog } from "../capabilities/models.ts";
+import type { ProjectRef } from "../capabilities/projects.ts";
+import type { PendingIntent, SessionAccount } from "../capabilities/session.ts";
+import { isStorageKey, storageKey, type StorageArea } from "../capabilities/storage.ts";
+import type { TrackEvent } from "../capabilities/tracking.ts";
+import { provideCapability, type HostCapabilityProvider } from "../host-bridge.ts";
+import type { JsonValue } from "../json.ts";
+
+/** Everything the fake host remembers; tests read and seed it directly. */
+export interface FakeHostState {
+  account: SessionAccount;
+  billing: BillingSummary;
+  models: ModelCatalog;
+  locale: string;
+  locales: LocaleOption[];
+  /** Storage as the host writes it, keyed by the full `od.<product>.<key>`. */
+  storage: Record<StorageArea, Map<string, string>>;
+  pendingIntent: PendingIntent | null;
+  title: string | null;
+  leaveGuard: LeaveGuard | null;
+  activeProject: ProjectRef | null;
+  /** `chrome@1` navigation-like calls, in order: navigate, back, openSettings, requestSignIn. */
+  chrome: { method: string; params: Record<string, unknown> }[];
+  /** Billing flows the product opened: openUpgrade and openCheckout. */
+  billingFlows: { method: string; params: Record<string, unknown> }[];
+  tracked: TrackEvent[];
+  published: { topic: string; payload: JsonValue }[];
+}
+
+export function defaultFakeHostState(): FakeHostState {
+  return {
+    account: {
+      state: "signed-in",
+      user: { id: "user-1", name: "Test User", email: "test@example.com" },
+      workspace: { id: "ws-1", name: "Test Workspace", role: "owner" },
+      guestMode: false,
+    },
+    billing: { available: true, plan: "free", balance: null },
+    models: {
+      status: "ready",
+      gateway: "opendesign",
+      models: [
+        {
+          id: "opendesign:image-1",
+          provider: "opendesign",
+          modelId: "image-1",
+          label: "Image 1",
+          kind: "image",
+          enabled: true,
+        },
+      ],
+      defaults: { image: "opendesign:image-1" },
+    },
+    locale: "en",
+    locales: [
+      { code: "en", label: "English" },
+      { code: "zh-CN", label: "简体中文" },
+    ],
+    storage: { local: new Map(), session: new Map() },
+    pendingIntent: null,
+    title: null,
+    leaveGuard: null,
+    activeProject: null,
+    chrome: [],
+    billingFlows: [],
+    tracked: [],
+    published: [],
+  };
+}
+
+const AREAS = new Set<unknown>(["local", "session"]);
+
+function area(value: unknown): StorageArea | null {
+  if (value === undefined) return "local";
+  return AREAS.has(value) ? (value as StorageArea) : null;
+}
+
+function isPath(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith("/");
+}
+
+export function fakeProviders(state: FakeHostState): HostCapabilityProvider[] {
+  return [
+    provideCapability("session@1", {
+      getAccount: () => hostOk(state.account),
+      reportAuthFailure: ({ status }) => {
+        if (status === 401) {
+          return hostOk({ handled: true, kind: "auth_required", sessionExpired: true });
+        }
+        if (status === 503) return hostOk({ handled: true, kind: "auth_unavailable" });
+        return hostOk({ handled: false });
+      },
+      savePendingIntent: ({ intent }) => {
+        if (typeof intent?.action !== "string" || !isPath(intent.returnTo)) {
+          return hostErr("INVALID_PARAMS", "intent needs an action and an absolute returnTo");
+        }
+        state.pendingIntent = intent;
+        return hostOk(null);
+      },
+      readPendingIntent: () => hostOk({ intent: state.pendingIntent }),
+      clearPendingIntent: () => {
+        state.pendingIntent = null;
+        return hostOk(null);
+      },
+    }),
+    provideCapability("billing@1", {
+      getSummary: () => hostOk(state.billing),
+      getResolutionCap: () => hostOk({ cap: null }),
+      openUpgrade: (params) => {
+        state.billingFlows.push({ method: "openUpgrade", params });
+        return hostOk({ opened: true });
+      },
+      openCheckout: (params) => {
+        state.billingFlows.push({ method: "openCheckout", params });
+        return hostOk({ opened: true });
+      },
+    }),
+    provideCapability("tracking@1", {
+      track: (params) => {
+        if (typeof params.event !== "string" || params.event.length === 0) {
+          return hostErr("INVALID_PARAMS", "event must be a non-empty string");
+        }
+        state.tracked.push(params);
+        return hostOk({ accepted: true });
+      },
+      flush: () => hostOk(null),
+    }),
+    provideCapability("i18n@1", {
+      getLocale: () => hostOk({ locale: state.locale }),
+      setLocale: ({ locale }, host) => {
+        if (!state.locales.some((option) => option.code === locale)) {
+          return hostErr("INVALID_PARAMS", `unsupported locale: ${String(locale)}`);
+        }
+        state.locale = locale;
+        host.emit("i18n@1", "localeChanged", { locale });
+        return hostOk({ locale });
+      },
+      listLocales: () => hostOk({ locales: state.locales }),
+    }),
+    storageProvider(state),
+    provideCapability("projects@1", {
+      getActive: () => hostOk({ project: state.activeProject }),
+      setActive: ({ project }, host) => {
+        if (project !== null && typeof project?.id !== "string") {
+          return hostErr("INVALID_PARAMS", "project must be null or have an id");
+        }
+        state.activeProject = project;
+        host.emit("projects@1", "activeChanged", { project });
+        return hostOk(null);
+      },
+    }),
+    chromeProvider(state),
+    provideCapability(
+      "events@1",
+      {
+        publish: ({ topic, payload }, host) => {
+          const parsed = typeof topic === "string" ? parseEventTopic(topic) : null;
+          if (!parsed) return hostErr("INVALID_PARAMS", `malformed topic: ${String(topic)}`);
+          if (parsed.namespace !== host.product) {
+            return hostErr("POLICY_DENIED", `products publish only under "${host.product}:"`);
+          }
+          state.published.push({ topic, payload: payload ?? null });
+          return hostOk({ delivered: host.emit("events@1", topic, payload ?? null) });
+        },
+      },
+      { acceptEvent: (event) => parseEventTopic(event) !== null },
+    ),
+    provideCapability("models@1", {
+      listModels: ({ kind }) =>
+        hostOk(
+          kind === undefined
+            ? state.models
+            : { ...state.models, models: state.models.models.filter((m) => m.kind === kind) },
+        ),
+    }),
+  ];
+}
+
+function storageProvider(state: FakeHostState): HostCapabilityProvider {
+  const target = (params: { key?: unknown; area?: unknown }, product: string) => {
+    const store = area(params.area);
+    if (!store) return hostErr("INVALID_PARAMS", 'area must be "local" or "session"');
+    if (!isStorageKey(params.key)) return hostErr("INVALID_PARAMS", "invalid storage key");
+    return { map: state.storage[store], key: storageKey(product, params.key) };
+  };
+  return provideCapability("storage@1", {
+    get: (params, host) => {
+      const found = target(params, host.product);
+      if ("ok" in found) return found;
+      return hostOk({ value: found.map.get(found.key) ?? null });
+    },
+    set: (params, host) => {
+      const found = target(params, host.product);
+      if ("ok" in found) return found;
+      if (typeof params.value !== "string")
+        return hostErr("INVALID_PARAMS", "value must be a string");
+      found.map.set(found.key, params.value);
+      return hostOk(null);
+    },
+    remove: (params, host) => {
+      const found = target(params, host.product);
+      if ("ok" in found) return found;
+      found.map.delete(found.key);
+      return hostOk(null);
+    },
+  });
+}
+
+function chromeProvider(state: FakeHostState): HostCapabilityProvider {
+  const record = (method: string, params: Record<string, unknown>) => {
+    state.chrome.push({ method, params });
+    return hostOk(null);
+  };
+  return provideCapability("chrome@1", {
+    navigate: (params: NavigateRequest) => {
+      if (!isPath(params.to)) return hostErr("INVALID_PARAMS", "to must be an absolute path");
+      return record("navigate", params);
+    },
+    back: (params) => record("back", params),
+    openSettings: (params) => record("openSettings", params),
+    requestSignIn: (params) => {
+      state.chrome.push({ method: "requestSignIn", params });
+      return hostOk({ started: true });
+    },
+    // The fake host never touches document.title, so the side-effect check sees only the product.
+    setTitle: ({ title }) => {
+      if (title !== null && typeof title !== "string") {
+        return hostErr("INVALID_PARAMS", "title must be a string or null");
+      }
+      state.title = title;
+      return hostOk(null);
+    },
+    setLeaveGuard: ({ guard }) => {
+      if (guard !== null && typeof guard?.message !== "string") {
+        return hostErr("INVALID_PARAMS", "guard must be null or have a message");
+      }
+      state.leaveGuard = guard;
+      return hostOk(null);
+    },
+  });
+}

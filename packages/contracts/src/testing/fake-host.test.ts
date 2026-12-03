@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+import { hostOk } from "../bridge.ts";
+import { negotiate } from "../negotiate.ts";
+import { createFakeHost } from "./fake-host.ts";
+
+describe("fake host: storage@1", () => {
+  it("prefixes every key with od.<product>.", async () => {
+    const host = createFakeHost({ product: "motion" });
+    await host.bridge.invoke("storage@1", "set", { key: "drafts.v1", value: "{}" });
+    await host.bridge.invoke("storage@1", "set", { key: "recovery", value: "1", area: "session" });
+    expect([...host.state.storage.local.keys()]).toEqual(["od.motion.drafts.v1"]);
+    expect([...host.state.storage.session.keys()]).toEqual(["od.motion.recovery"]);
+    await expect(host.bridge.invoke("storage@1", "get", { key: "drafts.v1" })).resolves.toEqual({
+      ok: true,
+      data: { value: "{}" },
+    });
+  });
+
+  it("keeps products apart even when they use the same key", async () => {
+    const motion = createFakeHost({ product: "motion" });
+    const game = createFakeHost({ product: "game", state: { storage: motion.state.storage } });
+    await motion.bridge.invoke("storage@1", "set", { key: "theme", value: "dark" });
+    await expect(game.bridge.invoke("storage@1", "get", { key: "theme" })).resolves.toEqual({
+      ok: true,
+      data: { value: null },
+    });
+    expect([...motion.state.storage.local.keys()]).toEqual(["od.motion.theme"]);
+  });
+
+  it("rejects malformed keys, areas and values", async () => {
+    const host = createFakeHost({ product: "motion" });
+    for (const params of [
+      { key: "", value: "x" },
+      { key: "../other.key", value: "x" },
+      { key: "a".repeat(129), value: "x" },
+      { key: "ok", value: "x", area: "indexeddb" },
+      { key: "ok", value: 1 },
+    ]) {
+      await expect(host.bridge.invoke("storage@1", "set", params)).resolves.toMatchObject({
+        ok: false,
+        error: { code: "INVALID_PARAMS" },
+      });
+    }
+    await host.bridge.invoke("storage@1", "set", { key: "gone", value: "x" });
+    await host.bridge.invoke("storage@1", "remove", { key: "gone" });
+    expect(host.state.storage.local.size).toBe(0);
+  });
+});
+
+describe("fake host: events@1", () => {
+  it("publishes only under the product's namespace", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const seen: unknown[] = [];
+    const off = host.bridge.subscribe("events@1", "motion:agents-changed", (p) => seen.push(p));
+    await expect(
+      host.bridge.invoke("events@1", "publish", {
+        topic: "motion:agents-changed",
+        payload: { n: 1 },
+      }),
+    ).resolves.toEqual({ ok: true, data: { delivered: 1 } });
+    await expect(
+      host.bridge.invoke("events@1", "publish", { topic: "game:agents-changed" }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "POLICY_DENIED" } });
+    await expect(
+      host.bridge.invoke("events@1", "publish", { topic: "no-namespace" }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+    off();
+    expect(seen).toEqual([{ n: 1 }]);
+    expect(host.state.published).toEqual([{ topic: "motion:agents-changed", payload: { n: 1 } }]);
+  });
+
+  it("lets products subscribe to other namespaces", () => {
+    const host = createFakeHost({ product: "motion" });
+    const seen: unknown[] = [];
+    host.bridge.subscribe("events@1", "shell:theme-changed", (p) => seen.push(p));
+    host.emit("events@1", "shell:theme-changed", "dark");
+    expect(seen).toEqual(["dark"]);
+  });
+});
+
+describe("fake host: other capabilities", () => {
+  it("switches locale and notifies subscribers", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const seen: unknown[] = [];
+    host.bridge.subscribe("i18n@1", "localeChanged", (p) => seen.push(p));
+    await host.bridge.invoke("i18n@1", "setLocale", { locale: "zh-CN" });
+    await expect(
+      host.bridge.invoke("i18n@1", "setLocale", { locale: "xx" }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: "INVALID_PARAMS" },
+    });
+    expect(seen).toEqual([{ locale: "zh-CN" }]);
+    expect(host.context().locale).toBe("zh-CN");
+  });
+
+  it("records chrome calls without touching the document", async () => {
+    const host = createFakeHost({ product: "motion" });
+    await host.bridge.invoke("chrome@1", "navigate", { to: "/explore" });
+    await host.bridge.invoke("chrome@1", "setTitle", { title: "Editor" });
+    await expect(
+      host.bridge.invoke("chrome@1", "navigate", { to: "explore" }),
+    ).resolves.toMatchObject({
+      ok: false,
+    });
+    expect(host.state.chrome).toEqual([{ method: "navigate", params: { to: "/explore" } }]);
+    expect(host.state.title).toBe("Editor");
+  });
+
+  it("offers only the chosen capabilities, with overrides and statuses", async () => {
+    const host = createFakeHost({
+      product: "motion",
+      capabilities: ["session@1", "billing@1", "models@1"],
+      status: { "models@1": "degraded" },
+      handlers: { "billing@1": { getSummary: () => hostOk({ available: false }) } },
+    });
+    await expect(host.bridge.invoke("billing@1", "getSummary")).resolves.toEqual({
+      ok: true,
+      data: { available: false },
+    });
+    await expect(host.bridge.invoke("storage@1", "get", { key: "x" })).resolves.toMatchObject({
+      ok: false,
+      error: { code: "UNSUPPORTED" },
+    });
+    const result = negotiate(
+      {
+        specVersion: "1",
+        name: "motion",
+        version: "1.0.0",
+        od: { kind: "product", capabilities: ["session@1"], optionalCapabilities: ["models@1"] },
+      },
+      host.offer(),
+    );
+    expect(result).toMatchObject({ load: true, degraded: ["models@1"] });
+    expect(host.usedCapabilities()).toEqual(["billing@1", "storage@1"]);
+  });
+
+  it("supports capabilities the catalog does not define through handlers", async () => {
+    const host = createFakeHost({
+      product: "motion",
+      capabilities: ["atom.exec@1"],
+      handlers: { "atom.exec@1": { run: () => hostOk({ exitCode: 0 }) } },
+    });
+    await expect(host.bridge.invoke("atom.exec@1", "run")).resolves.toEqual({
+      ok: true,
+      data: { exitCode: 0 },
+    });
+  });
+});
