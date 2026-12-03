@@ -25,6 +25,26 @@ describe("acme against the published contract", () => {
     expect(report.negotiation?.ignoredFields).toEqual(["od.app.panels"]);
   });
 
+  it.each([
+    [{}, "web"],
+    [{ mode: "desktop" }, "desktop"],
+    [{ mode: "embedded", features: { diskless: true } }, "embedded"],
+    // A newer shell may send a mode this product does not know yet: it is treated as web.
+    [{ mode: "kiosk" }, "web"],
+  ])("renders for the runtime environment %o as %s", async (env, expected) => {
+    let mode;
+    const report = await checkProduct({
+      manifest,
+      load: () => import("../src/mount.js"),
+      host: { env },
+      exercise: ({ element }) => {
+        mode = element.dataset.mode;
+      },
+    });
+    assertContract(report);
+    expect(mode).toBe(expected);
+  });
+
   it("is not loaded when the shell does not know its mount entry version", () => {
     const next = {
       ...manifest,

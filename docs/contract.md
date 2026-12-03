@@ -123,12 +123,12 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise
 
 `MountContext`:
 
-| Field      | Meaning                                                                                                                                                                                               |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bridge`   | The host bridge, bound to this product (storage prefix, event namespace, tracking product id).                                                                                                        |
-| `basePath` | Always `/<name>`, e.g. `/motion`: the product's router uses it as its basename (see below). Navigation outside it goes through `chrome@1`.                                                            |
-| `locale`   | BCP 47 locale chosen by the shell. Products never negotiate the language; changes arrive as `i18n@1` `localeChanged`.                                                                                 |
-| `env`      | `{ mode, features }`. `mode` is `cloud`, `desktop` or `embedded` (treat unknown modes as `cloud`); `features` are the shell's feature switches (absent key = off). Fixed for the lifetime of a mount. |
+| Field      | Meaning                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bridge`   | The host bridge, bound to this product (storage prefix, event namespace, tracking product id).                                                                                                    |
+| `basePath` | Always `/<name>`, e.g. `/motion`: the product's router uses it as its basename (see below). Navigation outside it goes through `chrome@1`.                                                        |
+| `locale`   | BCP 47 locale chosen by the shell. Products never negotiate the language; changes arrive as `i18n@1` `localeChanged`.                                                                             |
+| `env`      | `{ mode, features }`. `mode` is `web`, `desktop` or `embedded` (treat unknown modes as `web`); `features` are the shell's feature switches (absent key = off). Fixed for the lifetime of a mount. |
 
 Three groups of shell modules Motion uses today were not in the first capability list. Where
 they went, and why:
@@ -146,8 +146,28 @@ they went, and why:
   the lifetime of a mount and read synchronously while the product first renders; as a
   capability every read would be asynchronous.
 
-Whether `RuntimeMode` needs a value for local development and self-hosted shells is an open
-question (§10).
+#### Runtime modes and features
+
+`env.mode` says only where the shell presents the app. The three modes are the three runtime
+forms agreed in the platform meeting, and in all three the backend is the cloud:
+
+| `mode`     | Runtime form agreed in the meeting                  |
+| ---------- | --------------------------------------------------- |
+| `web`      | The cloud web app                                   |
+| `desktop`  | The cloud web app inside the desktop app            |
+| `embedded` | The cloud web app in an iframe of an external Agent |
+
+- **Backend differences are `features`, not modes.** Motion detects today whether its backend
+  runs diskless in the cloud from signals such as
+  `<meta name="openmotion-runtime" content="cloud-diskless">` (`studio/src/utils/cloudRuntime.ts`).
+  On the platform the shell sets a switch such as `features.diskless` and Motion reads
+  `ctx.env.features.diskless`. The product that reads a key names it; the platform packages
+  define no keys and name no product.
+- **Local development** (`@open-design/dev-runtime`, B6) mounts with `mode: "web"` and describes
+  the local backend through `features` as well. There is no mode for local development or
+  self-hosting.
+- **Unknown modes are `web`.** A newer shell may add a mode; a product treats any mode it does
+  not know like `web`.
 
 #### One mount point per product
 
@@ -741,30 +761,26 @@ Motion's `/studios/:studioId`. After the move the two products no longer share `
 ## 10. Open questions
 
 Decided in this version: the product id is the manifest `name` (§1.4), each product has one
-mount point under `/<name>` (§1.2), storage keys are `od.<name>.v<schemaVersion>.<key>` (§2,
+mount point under `/<name>` (§1.2), runtime modes say where the app is presented and backend
+differences are `features` (§1.2), storage keys are `od.<name>.v<schemaVersion>.<key>` (§2,
 `storage@1`), and the platform provides `@open-design/shell-sdk/react` (§8). Still open:
 
 1. **Page ownership.** Explore, Assets, Models (model hub and model overview), Design and Agent
    are Motion's for now; each may become a shell page (Design: a Design product). `/mcp-setup`
    has no owner yet. The decision changes the redirect table in §9 and Motion's navigation.
-2. **`RuntimeMode` for local development and self-hosting.** The architecture plan has "local
-   development and open-source users" and self-hosted shells; the three runtime forms agreed in
-   the meeting do not. A product treats an unknown mode like `cloud`, which may be wrong there.
-   Options: add the value in v1, or express it through `features`. Adding it later widens a
-   union, which the API guard reports (item 4).
-3. **Differences from the desktop host contract** (§1.3): `info()` returns `HostInfo` instead of
+2. **Differences from the desktop host contract** (§1.3): `info()` returns `HostInfo` instead of
    `HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) instead of a
    bare name. Both are deliberate; keeping them needs the owner's agreement.
-4. **What the API guard lets through** (§6): widening a union (a new error code, a new runtime
+3. **What the API guard lets through** (§6): widening a union (a new error code, a new runtime
    mode) is reported as a change, and methods added within a capability major must be optional
    members. Whether to allow either explicitly is open.
-5. **The `common` namespace and product messages in the shell.** Products may get `common`
+4. **The `common` namespace and product messages in the shell.** Products may get `common`
    through a new optional `i18n@1` method (for example `getMessages({ namespace, locale })`), a
    published package they bundle, or the React entry. The same choice decides how the shell
    translates `od.app.nav` labels without loading the product.
-6. **Separate namespace fields.** `od.app.i18n.namespace` and `od.tools.namespace` are still
+5. **Separate namespace fields.** `od.app.i18n.namespace` and `od.tools.namespace` are still
    their own fields, set to `name` by convention. They could be dropped and derived from `name`.
-7. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
+6. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
    existing series depends on the id its current events carry; B3 checks.
 
 Not verified yet: a product that brings its own router and React root through `mount()` has not

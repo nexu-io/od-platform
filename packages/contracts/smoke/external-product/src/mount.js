@@ -2,6 +2,9 @@
 const STYLE = `[data-od-product="acme"] h1 { margin: 0; font-size: 20px }
 .acme-button { padding: 4px 8px }`;
 
+// Where the shell presents the app. A mode this product does not know is treated as `web`.
+const MODES = ["web", "desktop", "embedded"];
+
 /** @type {import("@open-design/contracts").ProductMount} */
 export async function mount(el, ctx) {
   const { bridge } = ctx;
@@ -19,6 +22,7 @@ export async function mount(el, ctx) {
   el.append(heading, button);
   // The shell mounts every product once, on /<name>; the product's router uses it as basename.
   el.dataset.basePath = ctx.basePath;
+  el.dataset.mode = MODES.includes(ctx.env.mode) ? ctx.env.mode : "web";
 
   const render = (locale) => {
     heading.textContent = locale.startsWith("zh") ? "你好，Acme" : "Hello, Acme";
@@ -46,6 +50,7 @@ export async function mount(el, ctx) {
       el.replaceChildren();
       delete el.dataset.models;
       delete el.dataset.basePath;
+      delete el.dataset.mode;
       style.remove();
     },
   };

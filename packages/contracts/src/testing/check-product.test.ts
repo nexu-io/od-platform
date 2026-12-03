@@ -454,6 +454,18 @@ describe("checkProduct: capabilities and manifest", () => {
     expect(basePaths).toEqual(["/motion"]);
   });
 
+  it("mounts as the web app by default and lets a test choose the mode and features", async () => {
+    const envs: MountContext["env"][] = [];
+    const mount: ProductMount = (el, ctx) => {
+      envs.push(ctx.env);
+      return goodMount(el, ctx);
+    };
+    assertContract(await checkProduct({ manifest, mount }));
+    const env = { mode: "desktop", features: { diskless: true } } as const;
+    assertContract(await checkProduct({ manifest, mount, host: { env } }));
+    expect(envs).toEqual([{ mode: "web", features: {} }, env]);
+  });
+
   it("lets a test simulate a shell without an optional capability", async () => {
     const report = await checkProduct({
       manifest,

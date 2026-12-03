@@ -33,6 +33,7 @@ export interface FakeHostOptions {
   specVersion?: string;
   /** `MountContext.basePath`; defaults to `/<product>`, the only one a real shell uses. */
   basePath?: string;
+  /** `MountContext.env`; defaults to `{ mode: "web", features: {} }`. */
   env?: Partial<RuntimeEnv>;
   /** Seeds the host state (account, billing, locale, models, …). */
   state?: Partial<FakeHostState>;
@@ -78,7 +79,7 @@ export function createFakeHost(options: FakeHostOptions): FakeHost {
     providers,
     onCall: (call) => calls.push(call),
   });
-  const env: RuntimeEnv = { mode: "cloud", features: {}, ...options.env };
+  const env: RuntimeEnv = { mode: "web", features: {}, ...options.env };
 
   return {
     product: options.product,

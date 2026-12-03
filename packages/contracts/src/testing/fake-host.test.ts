@@ -435,3 +435,23 @@ describe("fake host: other capabilities", () => {
     });
   });
 });
+
+describe("fake host: mount context", () => {
+  it("presents the product as the web app with no feature switches by default", () => {
+    const { basePath, env } = createFakeHost({ product: "motion" }).context();
+    expect(basePath).toBe("/motion");
+    expect(env).toEqual({ mode: "web", features: {} });
+  });
+
+  it("takes the runtime mode and the backend's feature switches from the options", () => {
+    const host = createFakeHost({
+      product: "motion",
+      env: { mode: "embedded", features: { diskless: true } },
+    });
+    expect(host.context().env).toEqual({ mode: "embedded", features: { diskless: true } });
+    expect(createFakeHost({ product: "motion", env: { mode: "desktop" } }).context().env).toEqual({
+      mode: "desktop",
+      features: {},
+    });
+  });
+});

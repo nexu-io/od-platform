@@ -18,18 +18,23 @@ export const PRODUCT_ROOT_ATTRIBUTE = "data-od-product";
 export const MOUNT_ENTRY_VERSIONS: readonly string[] = ["1"];
 
 /**
- * How the shell is running. Products must treat a mode they do not know like `cloud`.
+ * Where the shell presents the cloud web app. The backend is the cloud in every mode; how it
+ * differs (a diskless service, a local development backend) is a feature switch, not a mode.
+ * Products must treat a mode they do not know like `web`.
  *
- * - `cloud`: the hosted web app.
- * - `desktop`: inside the desktop thin shell.
- * - `embedded`: inside another host page (for example `?embed=1` or an Agent host).
+ * - `web`: in a browser tab.
+ * - `desktop`: inside the desktop app.
+ * - `embedded`: in an iframe of another host, such as an external Agent.
  */
-export type RuntimeMode = "cloud" | "desktop" | "embedded";
+export type RuntimeMode = "web" | "desktop" | "embedded";
 
 /** Runtime environment, fixed for the lifetime of one mount. */
 export type RuntimeEnv = {
   mode: RuntimeMode;
-  /** Feature switches decided by the shell. A key that is absent means "off". */
+  /**
+   * Feature switches decided by the shell, backend differences included. A key that is absent
+   * means "off". The platform defines no keys; the product that reads one names it.
+   */
   features: Readonly<Record<string, boolean>>;
 };
 

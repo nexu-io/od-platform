@@ -81,6 +81,7 @@ interface FakeHostOptions {
   specVersion?: string;
   /** `MountContext.basePath`; defaults to `/<product>`, the only one a real shell uses. */
   basePath?: string;
+  /** `MountContext.env`; defaults to `{ mode: "web", features: {} }`. */
   env?: Partial<RuntimeEnv>;
   /** Seeds the host state (account, billing, locale, models, …). */
   state?: Partial<FakeHostState>;
