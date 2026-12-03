@@ -10,7 +10,7 @@ import type * as Desktop from "./desktop-contract.fixture.ts";
 // Checked by `pnpm typecheck` (tsc includes test files): the shared bridge types stay
 // compatible with the desktop host contract they were taken from.
 //
-// Known, intended differences (pending owner confirmation, docs/contract.md §1.3):
+// Known, intended differences (docs/contract.md §1.3; keeping them is open, §10):
 // - `info()` returns `HostInfo`, not the desktop `HostRuntimeInfo`, so the two bridge types
 //   are not assignable to each other as a whole;
 // - `capability` arguments are capability ids (`session@1`), where the desktop passes names;

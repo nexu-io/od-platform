@@ -146,11 +146,8 @@ they went, and why:
   the lifetime of a mount and read synchronously while the product first renders; as a
   capability every read would be asynchronous.
 
-Pending owner confirmation: whether `RuntimeMode` needs a value for local development and
-self-hosted shells. The architecture plan has "local development and open-source users" and
-self-hosting; the three forms agreed in the meeting do not. A product treats an unknown mode
-like `cloud`, which may be wrong there. The options are to add the value in v1 or to express
-it through `features`; adding it later is a union change the API guard reports (§6).
+Whether `RuntimeMode` needs a value for local development and self-hosted shells is an open
+question (§10).
 
 #### One mount point per product
 
@@ -205,7 +202,7 @@ type HostInvokeResult<T> =
 Compatibility with the desktop host contract: its `HostInvokeResult`, `HostErrorCode` and
 `HostCapabilityDescriptor` are assignable to the types here, and a desktop bridge fits apart
 from `info()`; a type test (`packages/contracts/src/desktop-compat.test.ts`, run by
-`pnpm typecheck`) keeps it so. Two differences are deliberate and pending owner confirmation:
+`pnpm typecheck`) keeps it so. Two differences are deliberate (keeping them is open, §10):
 `info()` returns `HostInfo` (with the bound `product` and `specVersion`) instead of the desktop
 `HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) where the
 desktop passes a bare name. `QUOTA_EXCEEDED` also makes a result from here unassignable to the
@@ -568,7 +565,7 @@ and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
   Consequences: a method, event or field added to an existing capability within its major is
   declared optional (`name?:`), since older shells and products do not have it. Widening a
   union (a new error code, a new runtime mode) is reported as a change as well; whether and how
-  to allow it is pending owner confirmation.
+  to allow it is open (§10).
 
 ## 7. Not in v1
 
@@ -691,7 +688,7 @@ What changes behind the same signatures:
 - The platform owns two namespaces: `common`, strings every product uses (actions, units,
   errors), and `shell`, the frame's own strings, which products do not use.
 - `i18n@1` offers no way to read `common` yet, and how the shell gets a product's messages for
-  its navigation labels is not defined either. Until then a product keeps the few common
+  its navigation labels is not defined either (§10). Until then a product keeps the few common
   strings it needs in its own namespace.
 
 ## 9. Motion's URL migration
@@ -705,7 +702,7 @@ router under the `/motion` basename.
   one, keeping the query string and hash, so bookmarks, shared links and links in sent emails
   keep working. The redirect table and its tests are built in B2; Motion does not keep the old
   paths.
-- **Ownership pending** marks pages that might become shell pages instead of Motion's (the
+- **Ownership pending** (§10) marks pages that might become shell pages instead of Motion's (the
   impl plan counts Explore, Assets, Models, Design and Agent under Motion for now). If one of
   them moves to the shell, its old URL redirects to the shell page instead, and its new URL
   below is not created.
@@ -740,3 +737,36 @@ URLs that are not Motion's:
 
 Order matters in the redirect table: `/studios/game` goes to `/game` and must be matched before
 Motion's `/studios/:studioId`. After the move the two products no longer share `/studios`.
+
+## 10. Open questions
+
+Decided in this version: the product id is the manifest `name` (§1.4), each product has one
+mount point under `/<name>` (§1.2), storage keys are `od.<name>.v<schemaVersion>.<key>` (§2,
+`storage@1`), and the platform provides `@open-design/shell-sdk/react` (§8). Still open:
+
+1. **Page ownership.** Explore, Assets, Models (model hub and model overview), Design and Agent
+   are Motion's for now; each may become a shell page (Design: a Design product). `/mcp-setup`
+   has no owner yet. The decision changes the redirect table in §9 and Motion's navigation.
+2. **`RuntimeMode` for local development and self-hosting.** The architecture plan has "local
+   development and open-source users" and self-hosted shells; the three runtime forms agreed in
+   the meeting do not. A product treats an unknown mode like `cloud`, which may be wrong there.
+   Options: add the value in v1, or express it through `features`. Adding it later widens a
+   union, which the API guard reports (item 4).
+3. **Differences from the desktop host contract** (§1.3): `info()` returns `HostInfo` instead of
+   `HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) instead of a
+   bare name. Both are deliberate; keeping them needs the owner's agreement.
+4. **What the API guard lets through** (§6): widening a union (a new error code, a new runtime
+   mode) is reported as a change, and methods added within a capability major must be optional
+   members. Whether to allow either explicitly is open.
+5. **The `common` namespace and product messages in the shell.** Products may get `common`
+   through a new optional `i18n@1` method (for example `getMessages({ namespace, locale })`), a
+   published package they bundle, or the React entry. The same choice decides how the shell
+   translates `od.app.nav` labels without loading the product.
+6. **Separate namespace fields.** `od.app.i18n.namespace` and `od.tools.namespace` are still
+   their own fields, set to `name` by convention. They could be dropped and derived from `name`.
+7. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
+   existing series depends on the id its current events carry; B3 checks.
+
+Not verified yet: a product that brings its own router and React root through `mount()` has not
+been run under module federation (S3 verified remote components under the host's router). B4
+or B7 should run it once.
