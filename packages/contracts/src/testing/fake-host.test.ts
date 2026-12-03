@@ -108,6 +108,191 @@ describe("fake host: tracking@1", () => {
   });
 });
 
+describe("fake host: session@1", () => {
+  it("returns the account and forwards accountChanged", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const seen: unknown[] = [];
+    const off = host.bridge.subscribe("session@1", "accountChanged", (p) => seen.push(p));
+    await expect(host.bridge.invoke("session@1", "getAccount")).resolves.toEqual({
+      ok: true,
+      data: host.state.account,
+    });
+    host.emit("session@1", "accountChanged", { state: "signed-out" });
+    off();
+    expect(seen).toEqual([{ state: "signed-out" }]);
+  });
+
+  it("keeps a pending intent across sign-in: save, read, clear", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const intent = {
+      action: "export",
+      returnTo: "/editor/p_1",
+      idempotencyKey: "k1",
+      data: { format: "mp4" },
+    };
+    const read = () => host.bridge.invoke("session@1", "readPendingIntent");
+    await expect(read()).resolves.toEqual({ ok: true, data: { intent: null } });
+    await expect(host.bridge.invoke("session@1", "savePendingIntent", { intent })).resolves.toEqual(
+      { ok: true, data: null },
+    );
+    await expect(read()).resolves.toEqual({ ok: true, data: { intent } });
+    await expect(host.bridge.invoke("session@1", "clearPendingIntent")).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    await expect(read()).resolves.toEqual({ ok: true, data: { intent: null } });
+    await expect(
+      host.bridge.invoke("session@1", "savePendingIntent", { intent: { returnTo: "/x" } }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+  });
+
+  it("handles 401 and 503 from the product's service and leaves other statuses alone", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const report = (status: number) =>
+      host.bridge.invoke("session@1", "reportAuthFailure", { status, code: "x" });
+    await expect(report(401)).resolves.toEqual({
+      ok: true,
+      data: { handled: true, kind: "auth_required", sessionExpired: true },
+    });
+    await expect(report(503)).resolves.toEqual({
+      ok: true,
+      data: { handled: true, kind: "auth_unavailable" },
+    });
+    await expect(report(500)).resolves.toEqual({ ok: true, data: { handled: false } });
+    await expect(report(403)).resolves.toEqual({ ok: true, data: { handled: false } });
+  });
+});
+
+describe("fake host: billing@1", () => {
+  it("returns the summary and the resolution cap, and forwards summaryChanged", async () => {
+    const host = createFakeHost({ product: "motion", state: { billing: { available: false } } });
+    const seen: unknown[] = [];
+    const off = host.bridge.subscribe("billing@1", "summaryChanged", (p) => seen.push(p));
+    await expect(host.bridge.invoke("billing@1", "getSummary")).resolves.toEqual({
+      ok: true,
+      data: { available: false },
+    });
+    await expect(
+      host.bridge.invoke("billing@1", "getResolutionCap", { modelId: "image-1" }),
+    ).resolves.toEqual({ ok: true, data: { cap: null } });
+    host.emit("billing@1", "summaryChanged", { available: true, plan: "pro" });
+    off();
+    expect(seen).toEqual([{ available: true, plan: "pro" }]);
+  });
+
+  it("records the upgrade and checkout flows the product opens", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const upgrade = { mode: "upgrade", hookId: "studio_free_gate", returnTo: "/editor/p_1" };
+    const checkout = { url: "https://open-design.ai/pricing", hookId: "studio_free_gate" };
+    await expect(host.bridge.invoke("billing@1", "openUpgrade", upgrade)).resolves.toEqual({
+      ok: true,
+      data: { opened: true },
+    });
+    await expect(host.bridge.invoke("billing@1", "openCheckout", checkout)).resolves.toEqual({
+      ok: true,
+      data: { opened: true },
+    });
+    expect(host.state.billingFlows).toEqual([
+      { method: "openUpgrade", params: upgrade },
+      { method: "openCheckout", params: checkout },
+    ]);
+  });
+});
+
+describe("fake host: projects@1", () => {
+  it("tracks the active project and announces each change", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const seen: unknown[] = [];
+    const off = host.bridge.subscribe("projects@1", "activeChanged", (p) => seen.push(p));
+    const getActive = () => host.bridge.invoke("projects@1", "getActive");
+    const project = { id: "p_1", title: "Launch film", href: "/editor/p_1" };
+    await expect(getActive()).resolves.toEqual({ ok: true, data: { project: null } });
+    await expect(host.bridge.invoke("projects@1", "setActive", { project })).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    await expect(getActive()).resolves.toEqual({ ok: true, data: { project } });
+    await host.bridge.invoke("projects@1", "setActive", { project: null });
+    await expect(getActive()).resolves.toEqual({ ok: true, data: { project: null } });
+    await expect(
+      host.bridge.invoke("projects@1", "setActive", { project: { title: "no id" } }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+    off();
+    expect(seen).toEqual([{ project }, { project: null }]);
+    expect(host.state.activeProject).toBeNull();
+  });
+});
+
+describe("fake host: chrome@1", () => {
+  it("goes back, opens settings and starts sign-in, recording each call", async () => {
+    const host = createFakeHost({ product: "motion" });
+    await expect(host.bridge.invoke("chrome@1", "back", { fallback: "/explore" })).resolves.toEqual(
+      { ok: true, data: null },
+    );
+    await host.bridge.invoke("chrome@1", "back");
+    await host.bridge.invoke("chrome@1", "openSettings", { section: "models", source: "picker" });
+    await expect(
+      host.bridge.invoke("chrome@1", "requestSignIn", { mode: "guest", returnTo: "/motion" }),
+    ).resolves.toEqual({ ok: true, data: { started: true } });
+    expect(host.state.chrome).toEqual([
+      { method: "back", params: { fallback: "/explore" } },
+      { method: "back", params: {} },
+      { method: "openSettings", params: { section: "models", source: "picker" } },
+      { method: "requestSignIn", params: { mode: "guest", returnTo: "/motion" } },
+    ]);
+  });
+
+  it("sets and clears the leave guard, and the shell asks before leaving", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const reasons: unknown[] = [];
+    const off = host.bridge.subscribe("chrome@1", "leaveRequested", (p) => reasons.push(p));
+    const guard = { message: "Unsaved changes" };
+    await expect(host.bridge.invoke("chrome@1", "setLeaveGuard", { guard })).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(host.state.leaveGuard).toEqual(guard);
+    host.emit("chrome@1", "leaveRequested", { reason: "navigate" });
+    await host.bridge.invoke("chrome@1", "setLeaveGuard", { guard: null });
+    expect(host.state.leaveGuard).toBeNull();
+    await expect(
+      host.bridge.invoke("chrome@1", "setLeaveGuard", { guard: { text: "x" } }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+    off();
+    expect(reasons).toEqual([{ reason: "navigate" }]);
+  });
+});
+
+describe("fake host: i18n@1 and models@1", () => {
+  it("reads the locale and the locales the shell offers", async () => {
+    const host = createFakeHost({ product: "motion", state: { locale: "zh-CN" } });
+    await expect(host.bridge.invoke("i18n@1", "getLocale")).resolves.toEqual({
+      ok: true,
+      data: { locale: "zh-CN" },
+    });
+    await expect(host.bridge.invoke("i18n@1", "listLocales")).resolves.toEqual({
+      ok: true,
+      data: { locales: host.state.locales },
+    });
+  });
+
+  it("lists models by kind and forwards catalogChanged", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const seen: unknown[] = [];
+    const off = host.bridge.subscribe("models@1", "catalogChanged", (p) => seen.push(p));
+    await expect(
+      host.bridge.invoke("models@1", "listModels", { kind: "video" }),
+    ).resolves.toMatchObject({ ok: true, data: { status: "ready", models: [] } });
+    await expect(
+      host.bridge.invoke("models@1", "listModels", { kind: "image" }),
+    ).resolves.toMatchObject({ ok: true, data: { models: [{ id: "opendesign:image-1" }] } });
+    expect(host.emit("models@1", "catalogChanged", null)).toBe(1);
+    off();
+    expect(host.emit("models@1", "catalogChanged", null)).toBe(0);
+    expect(seen).toEqual([null]);
+  });
+});
+
 describe("fake host: events@1", () => {
   it("publishes only under the product's namespace", async () => {
     const host = createFakeHost({ product: "motion" });
