@@ -29,7 +29,10 @@ Use pnpm (version pinned in `package.json`; run through corepack).
 
 - `pnpm install` — install
 - `pnpm dev` — shell dev server (start the gateway with `pnpm --filter @open-design/gateway dev`)
-- `pnpm check` — everything CI runs: format, lint, size, build, typecheck, test, knip
+- `pnpm check` — everything CI runs: format, lint, size, build, API snapshot, typecheck, test,
+  packed contract tests, knip
 - `pnpm format` — fix formatting
+- `pnpm api:update` — rewrite the contracts API snapshot after an intended, additive API change
+  (see `docs/contract.md`)
 
 Run `pnpm check` before you finish a change. CI runs the same steps in the `harness-gates` job.

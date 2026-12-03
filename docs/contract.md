@@ -1,0 +1,417 @@
+# Platform contract (v1, pre-release)
+
+This is the contract between the od-platform shell and openX product apps (Motion, Game,
+…). It lives in two packages:
+
+| Package                          | What it holds                                                                                                                             |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `@open-design/contracts`         | Manifest types and validation, the host bridge, capability definitions, negotiation, the manifest JSON Schema. Zero runtime dependencies. |
+| `@open-design/contracts/testing` | Contract tests a product runs in its own CI: a fake shell and `checkProduct()`.                                                           |
+| `@open-design/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@open-design/contracts`.                                          |
+
+Status: `0.1.0-alpha.0`. The contract stays pre-release while Motion is the only product on
+it; it gets a stable version after Game joins as the second one.
+
+The rules follow the desktop host contract (`UniversalHostBridge` in openmotion
+`shared/desktop-contract.ts`): only the envelope is frozen, features live in capabilities that
+each carry a version, and the shell and products negotiate capability by capability instead
+of comparing release versions.
+
+## 1. The frozen envelope
+
+The envelope is additive-only: fields and methods are added, never changed or removed.
+
+### 1.1 Manifest (`open-design.json`)
+
+```json
+{
+  "specVersion": "1",
+  "name": "openmotion",
+  "version": "0.1.0",
+  "od": {
+    "kind": "product",
+    "capabilities": [
+      "session@1",
+      "billing@1",
+      "tracking@1",
+      "i18n@1",
+      "storage@1",
+      "projects@1",
+      "chrome@1",
+      "events@1"
+    ],
+    "optionalCapabilities": ["models@1"]
+  }
+}
+```
+
+| Field                     | Rule                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------- |
+| `specVersion`             | Positive integer string. A shell refuses manifests above the highest version it supports.       |
+| `name`                    | `^[a-z][a-z0-9-]*$`, at most 64 characters. Used in `/api/<name>/`, `od.<name>.` and `<name>:`. |
+| `version`                 | Non-empty string: the product package version.                                                  |
+| `od.kind`                 | Always `"product"`.                                                                             |
+| `od.capabilities`         | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.       |
+| `od.optionalCapabilities` | Capabilities the product uses when offered and hides features for otherwise. No duplicates.     |
+
+Field names follow the plugin manifest schema (`open-design.plugin.v1.json`). Every other
+field is allowed and ignored by a shell that does not know it; entry points such as routes,
+Super Agent modes and tools arrive later as new optional fields, each with its own version.
+
+- Validate in code with `validateManifest(value)` (returns problems with paths) or
+  `isProductManifest(value)`.
+- Editors and other tools can use the JSON Schema shipped as
+  `@open-design/contracts/schema/product-manifest.v1.json`. A test keeps the schema and
+  `validateManifest` in agreement.
+
+A capability id is `name@major`. Names are lower camel case segments separated by dots
+(`session`, `atom.installComponent`); the major is 1–999999999.
+
+### 1.2 Mount entry
+
+A product's entry module exports `mount`:
+
+```ts
+import type { MountContext, MountHandle } from "@open-design/contracts";
+
+export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise<MountHandle>;
+```
+
+- The shell creates `el`, sets `data-od-product="<name>"` on it, and calls `mount`. The product
+  renders inside `el` only, owns its React root and its router, and returns `{ unmount() }`.
+- `unmount()` (sync or async) removes everything the product rendered, inside and outside
+  `el`, and releases every bridge subscription.
+
+`MountContext`:
+
+| Field      | Meaning                                                                                                                                                                                               |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bridge`   | The host bridge, bound to this product (storage prefix, event namespace, tracking product id).                                                                                                        |
+| `basePath` | Prefix the product's routes live under, e.g. `/motion`. Starts with `/`, no trailing slash. Navigation outside it goes through `chrome@1`.                                                            |
+| `locale`   | BCP 47 locale chosen by the shell. Products never negotiate the language; changes arrive as `i18n@1` `localeChanged`.                                                                                 |
+| `env`      | `{ mode, features }`. `mode` is `cloud`, `desktop` or `embedded` (treat unknown modes as `cloud`); `features` are the shell's feature switches (absent key = off). Fixed for the lifetime of a mount. |
+
+Runtime environment and feature switches are mount parameters, not a capability.
+
+### 1.3 Host bridge
+
+The bridge has the four methods of the desktop host contract:
+
+```ts
+type UniversalHostBridge = {
+  info(): Promise<HostInfo>;
+  capabilities(): Promise<HostCapabilityDescriptor[]>;
+  invoke<T>(
+    capability: string,
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<HostInvokeResult<T>>;
+  subscribe(capability: string, event: string, callback: (payload: unknown) => void): () => void;
+};
+type HostInvokeResult<T> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      error: { code: HostErrorCode; message: string; details?: Record<string, unknown> };
+    };
+```
+
+- The `capability` argument is a capability id (`"session@1"`), so calls stay unambiguous when
+  two majors of a capability coexist. `capabilities()` describes each one as
+  `{ name, version, status, methods, events }` (`session` + `1.0.0` = `session@1`).
+- `invoke` never throws and never rejects. An unknown capability or method returns
+  `UNSUPPORTED`; a capability offered with status `unavailable` also returns `UNSUPPORTED`.
+- Only capability ids, method names and JSON data cross the bridge: params and results must
+  survive `JSON.stringify` (no functions, dates, class instances, `NaN`, cycles). Params that
+  are not JSON return `INVALID_PARAMS`. This keeps one product working under build-time
+  composition, module federation and an iframe.
+- `subscribe` never throws. Subscribing to an unknown event returns an inert unsubscribe.
+  A callback that throws does not affect the shell or other subscribers.
+
+Shells build bridges with `createHostBridge({ info, providers })`, which enforces these rules in
+one place and passes copies of params, results and event payloads, so neither side keeps a
+live reference to the other's objects. `provideCapability("session@1", handlers)` type-checks
+a provider against the spec. The shell creates one bridge per mounted product.
+
+Error codes are the desktop contract's codes plus the additions below. Hosts only add codes;
+products treat a code they do not know like `INTERNAL_ERROR`.
+
+| Code                                                                                                                                                                                                 | Source                                          |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `UNSUPPORTED`, `INVALID_PARAMS`, `UNAUTHORIZED`, `ORIGIN_DENIED`, `POLICY_DENIED`, `USER_DENIED`, `CONFLICT`, `BUSY`, `NOT_FOUND`, `VERIFICATION_FAILED`, `TIMEOUT`, `EXEC_FAILED`, `INTERNAL_ERROR` | desktop host contract                           |
+| `QUOTA_EXCEEDED`                                                                                                                                                                                     | od-platform: storage writes the browser refuses |
+
+## 2. Capabilities v1
+
+Each capability is versioned on its own. Methods resolve to `HostInvokeResult`; the table
+shows params → `data`. `null` means "no data".
+
+### `session@1` — account and session
+
+| Method / event         | Params → data                                                                                                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getAccount`           | `{ refresh? }` → `{ state, user?, workspace?, guestMode? }`                                                                                                     |
+| `reportAuthFailure`    | `{ status, code?, message?, returnTo? }` → `{ handled, kind?, sessionExpired? }`: the product's own API rejected the session; the shell runs its recovery flow. |
+| `savePendingIntent`    | `{ intent: { action, returnTo, idempotencyKey?, data? } }` → `null`: work to resume after sign-in (expires after 30 min).                                       |
+| `readPendingIntent`    | → `{ intent \| null }`                                                                                                                                          |
+| `clearPendingIntent`   | → `null`                                                                                                                                                        |
+| event `accountChanged` | the new account                                                                                                                                                 |
+
+Products never see tokens or cookies. `state` is `signed-in`, `signed-out`,
+`reauth-required` or `unavailable`; treat unknown states as `unavailable`.
+
+### `billing@1` — plan, balance and upgrade flows
+
+| Method / event         | Params → data                                                                                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getSummary`           | `{ refresh? }` → `{ available, plan?, balance?, quota?, mediaEntitlement? }`                                                                                           |
+| `getResolutionCap`     | `{ modelId? }` → `{ cap: "1K" \| "2K" \| "4K" \| null }`                                                                                                               |
+| `openUpgrade`          | `{ mode: "guest" \| "upgrade", hookId, triggerLabel?, returnTo?, entryId?, attribution? }` → `{ opened }` (`false` when the shell cannot show the modal)               |
+| `openCheckout`         | `{ url?, hookId?, entryId? }` → `{ opened }`: opens pricing or billing outside the app and refreshes on return. The shell may refuse untrusted URLs (`POLICY_DENIED`). |
+| event `summaryChanged` | the new summary                                                                                                                                                        |
+
+### `tracking@1` — analytics
+
+| Method  | Params → data                                                                              |
+| ------- | ------------------------------------------------------------------------------------------ |
+| `track` | `{ event, properties? }` → `{ accepted }`. Fire and forget; `false` means tracking is off. |
+| `flush` | → `null`                                                                                   |
+
+The shell adds product id, device id and identity. Products own event names and property rules.
+
+### `i18n@1` — language
+
+| Method / event        | Params → data                                                |
+| --------------------- | ------------------------------------------------------------ |
+| `getLocale`           | → `{ locale }`                                               |
+| `setLocale`           | `{ locale }` → `{ locale }`; `INVALID_PARAMS` if unsupported |
+| `listLocales`         | → `{ locales: [{ code, label }] }`                           |
+| event `localeChanged` | `{ locale }`                                                 |
+
+Products translate their own namespace with any runtime, seeded from `ctx.locale`.
+
+### `storage@1` — per-product storage
+
+| Method   | Params → data                                              |
+| -------- | ---------------------------------------------------------- |
+| `get`    | `{ key, area? }` → `{ value: string \| null }`             |
+| `set`    | `{ key, value: string, area? }` → `null`; `QUOTA_EXCEEDED` |
+| `remove` | `{ key, area? }` → `null`                                  |
+
+`area` is `local` (default, survives restarts) or `session` (the tab). Keys match
+`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`. The shell writes `od.<product>.<key>`
+(`storageKey("motion", "drafts.v1")` → `od.motion.drafts.v1`), so products cannot read each
+other's data. Products sharing an origin never touch localStorage, sessionStorage or cookies
+directly.
+
+### `projects@1` — the open project
+
+| Method / event        | Params → data                                  |
+| --------------------- | ---------------------------------------------- |
+| `getActive`           | → `{ project: { id, title?, href? } \| null }` |
+| `setActive`           | `{ project \| null }` → `null`                 |
+| event `activeChanged` | `{ project }`                                  |
+
+Lets the frame show the open project without importing product code. Project data stays in
+the product's service.
+
+### `chrome@1` — frame and navigation
+
+| Method / event         | Params → data                                                                                            |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `navigate`             | `{ to, replace? }` → `null`. `to` is an absolute in-app path outside the product's `basePath`.           |
+| `back`                 | `{ fallback? }` → `null`                                                                                 |
+| `openSettings`         | `{ section?, provider?, source? }` → `null` (`account`, `subscription`, `models`, `providers`, `mcp`, …) |
+| `requestSignIn`        | `{ mode?: "account" \| "guest", returnTo?, intent?, hookId?, entryId? }` → `{ started }`                 |
+| `setTitle`             | `{ title \| null }` → `null`. The only way to change `document.title`.                                   |
+| `setLeaveGuard`        | `{ guard: { message } \| null }` → `null`                                                                |
+| event `leaveRequested` | `{ reason: "navigate" \| "unmount" \| "close" }`                                                         |
+
+Leave guard: set a guard while there is unsaved work. Before leaving the product the shell
+emits `leaveRequested`; the product flushes its saves and clears the guard. If the guard is
+still set after `LEAVE_GUARD_TIMEOUT_MS` (10 s), the shell asks the user, showing `message`.
+
+### `events@1` — publish and subscribe
+
+| Method / subscription                           | Params → data                              |
+| ----------------------------------------------- | ------------------------------------------ |
+| `publish`                                       | `{ topic, payload? }` → `{ delivered }`    |
+| `bridge.subscribe("events@1", topic, callback)` | receives each payload published to `topic` |
+
+Replaces custom events on `window`. Topics are `<namespace>:<name>`
+(`^([a-z][a-z0-9-]*):([a-z0-9][a-z0-9.-]*)$`). A product publishes only under its own name
+(`motion:agents-changed`; anything else is `POLICY_DENIED`) and may subscribe to any topic.
+The `shell` namespace is reserved for the shell. Events internal to one product do not need
+the bridge, but must not go through `window` either.
+
+### `models@1` (optional) — model catalog
+
+| Method / event         | Params → data                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `listModels`           | `{ kind?, refresh? }` → `{ status, gateway?, models: [{ id, provider, modelId, label, kind, enabled }], defaults }` |
+| event `catalogChanged` | `null`                                                                                                              |
+
+`status` is `ready`, `empty`, `auth-required` or `unavailable`. Shells may leave this
+capability out; list it under `optionalCapabilities`.
+
+### Using capabilities from product code
+
+```ts
+import { connectShell } from "@open-design/shell-sdk";
+
+export async function mount(el: HTMLElement, ctx: MountContext) {
+  const sdk = await connectShell(ctx.bridge);
+  const account = await sdk.session.getAccount();
+  if (account.ok && account.data.state === "signed-in") {
+    /* … */
+  }
+  const off = sdk.i18n.on("localeChanged", ({ locale }) => render(locale));
+  if (sdk.models) {
+    /* optional capability: undefined when the shell lacks it */
+  }
+  return {
+    unmount: () => {
+      off(); /* … */
+    },
+  };
+}
+```
+
+Every SDK method resolves to a `HostInvokeResult` and never throws, even if a bridge breaks
+the rules. `sdk.available("billing@1")` says whether the shell offers a capability; groups for
+the eight core capabilities always exist and resolve to `UNSUPPORTED` when not offered. Each
+group has an `on(event, callback)`, so no capability may define a method named `on`.
+
+## 3. Negotiation
+
+`negotiate(manifest, { specVersion, capabilities })` is a pure function the shell, the
+registry pipeline and the contract tests share. It follows the table in the architecture plan:
+
+| Case                                                            | Result                                                                                                                                                     |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A required capability is missing, or offered at another major   | `load: false`, `outcome: "missing-required-capabilities"`, listed in `missingRequired`. The product's routes show a notice; other products are unaffected. |
+| An optional capability is missing                               | `load: true`, listed in `missingOptional`; the product hides those features.                                                                               |
+| The shell offers capabilities the product did not declare       | Ignored; listed in `ignoredHostCapabilities`.                                                                                                              |
+| The manifest has fields or entry points the shell does not know | Ignored, the rest loads; listed in `ignoredFields` (`od.app`, `author`, …).                                                                                |
+| The manifest `specVersion` is above the shell's                 | `load: false`, `outcome: "unsupported-spec-version"`. The registry keeps the last usable version.                                                          |
+| An unknown capability or method is invoked at runtime           | The bridge returns `UNSUPPORTED`; nothing throws.                                                                                                          |
+
+Also: an invalid manifest gives `outcome: "invalid-manifest"` with `problems`; a capability
+offered with status `unavailable` counts as missing; one offered as `degraded` counts as present
+and is listed in `degraded`; a capability listed as both required and optional is required.
+
+The registry pipeline runs the first row before it moves a version pointer, and does not move
+it when a required capability is missing.
+
+## 4. Global side effects
+
+Products share one document with the shell and with each other. A product must not change:
+
+1. **The shell's global styles.** No rules on `html`, `body` or `:root`, no global preflight
+   (`*`, `::before`, bare element selectors such as `h1` or `button`), no inline styles or
+   classes on `<html>` or `<body>`. Scope every rule to the product root
+   (`[data-od-product="motion"] …`, `@scope ([data-od-product="motion"])`, or class names
+   from a Tailwind `prefix(…)` build without preflight). Design tokens come from the shell as
+   CSS variables.
+2. **`document.title`.** Use `chrome@1` `setTitle`.
+3. **`<html lang>` (and `dir`).** The shell owns the language; read `ctx.locale` and
+   `i18n@1`. Do not let an i18n provider write `lang`, the title or `<meta>` tags.
+
+The contract tests detect all three (section 5). Stylesheets the shell owns carry
+`data-od-host`; every other stylesheet in the document is attributed to the product.
+
+## 5. Contract tests
+
+Products run the platform's contract tests in their own CI. They need only the published
+package and a DOM (happy-dom, jsdom or a browser):
+
+```sh
+pnpm add -D @open-design/contracts vitest happy-dom
+```
+
+`test/contract.test.js`:
+
+```js
+// @vitest-environment happy-dom
+import { assertContract, checkProduct } from "@open-design/contracts/testing";
+import { it } from "vitest";
+import manifest from "../open-design.json" with { type: "json" };
+
+it("honours the platform contract", async () => {
+  const report = await checkProduct({
+    manifest,
+    // `load` lets the check also see stylesheets injected when the module is imported.
+    load: () => import("../src/mount.js"),
+    // Optional: drive the UI so the product exercises its capabilities.
+    exercise: async ({ element, host }) => {
+      element.querySelector("button")?.click();
+      await host.bridge.invoke("i18n@1", "setLocale", { locale: "zh-CN" });
+    },
+  });
+  assertContract(report); // throws with one line per failed check
+});
+```
+
+`checkProduct()` returns a `ContractReport` (`{ ok, product, checks, negotiation, calls }`)
+and does not depend on any test framework; `assertContract()` throws a plain `Error`.
+
+| Check                            | Fails when                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`                    | there is no DOM                                                                                                                 |
+| `manifest.valid`                 | the manifest breaks a rule in 1.1                                                                                               |
+| `manifest.negotiation`           | the fake shell would not load the product (e.g. a required capability it does not offer)                                        |
+| `mount.handle`                   | `mount` throws, times out, or returns no `unmount()`                                                                            |
+| `mount.renders`                  | nothing was rendered into the mount element                                                                                     |
+| `mount.exercise`                 | the `exercise` step throws                                                                                                      |
+| `unmount.empties-root`           | nodes remain in the mount element after `unmount()`                                                                             |
+| `unmount.no-leftover-nodes`      | nodes the product added to `<body>` remain (nodes left in `<head>` are a warning)                                               |
+| `unmount.releases-subscriptions` | bridge subscriptions are still active after `unmount()`                                                                         |
+| `globals.styles`                 | `<html>`/`<body>` inline styles or classes changed, their computed styles changed, or a product stylesheet has global selectors |
+| `globals.title`                  | `document.title` changed, even if restored later                                                                                |
+| `globals.lang`                   | `<html lang>` or `dir` changed, even if restored later                                                                          |
+| `capabilities.declared`          | the product invoked or subscribed to a capability its manifest does not declare                                                 |
+
+Notes:
+
+- Before `unmount()` the check emits `chrome@1` `leaveRequested`, as the shell does.
+- The check restores the title, `lang`, `dir` and `<html>`/`<body>` attributes it found changed.
+- Run one product per test file (Vitest isolates files), and enable CSS processing in Vitest
+  (`css: true`) if styles are imported from CSS files, so they reach the document.
+- React products render asynchronously; pass `settle: () => act(async () => {})` if two
+  macrotasks are not enough.
+- Simulate other shells with `host`: `{ capabilities: [...] }` (offer fewer),
+  `{ status: { "models@1": "degraded" } }`, `{ state: { account: … } }`,
+  `{ handlers: { "billing@1": { getSummary: () => hostOk(…) } } }`.
+- `createFakeHost({ product })` is also usable on its own: it records every call in `calls`
+  and its in-memory state (storage under `od.<product>.`, title, navigation, tracking) in `state`.
+
+`pnpm contract:pack` (part of `pnpm check`) proves this works outside od-platform: it packs
+`@open-design/contracts`, installs the tarball into a copy of
+`packages/contracts/smoke/external-product` in a temporary directory outside the workspace,
+and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
+
+## 6. Versioning
+
+- **Envelope:** manifest skeleton fields, the mount signature, the four bridge methods and
+  `MountContext` fields are additive-only.
+- **Capabilities:** methods and events are added within a major, never changed or removed. A
+  redesign ships as a new major (`session@2`) next to the old one; products move at their own
+  pace and a shell offers both while anyone needs the old one.
+- **`specVersion`:** bumps only when the envelope itself must change incompatibly. A shell
+  accepts every `specVersion` up to its own.
+- **Packages:** pre-release (`0.x-alpha`) during the pilot.
+- **API snapshot:** `packages/contracts/api/contracts.api.d.ts` is the built declarations of
+  both entry points. `pnpm api:check` (in `pnpm check` and CI) fails when the build differs.
+  After an intended change run `pnpm api:update`, commit the snapshot, and in review check
+  that the diff only adds lines; removed or changed declarations break published versions.
+
+## 7. Not in v1
+
+- **Super Agent entry points** (composer options, tools, artifact cards, panel), **Agent
+  tools and the MCP contract**: added later as new entry points, i.e. new optional manifest
+  fields, each with its own version. Shells that do not know them ignore them.
+- **Routes in the manifest** (`od.app.routes` with `expose` and a mount version): decided
+  with the sub-app loader (B2); today such fields are ignored.
+- **Theme** (light/dark) and **diagnostics**: no capability yet.
+- **UI components** (entitlement gates, model avatars, settings primitives): UI cannot cross a
+  JSON bridge; they belong in a shared UI package.
