@@ -29,8 +29,10 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Path prefix the product's routes live under, e.g. `/motion`. Starts with `/` and has no
-   * trailing slash. Navigation outside it goes through `chrome@1`.
+   * Path prefix of the mounted route, e.g. `/editor` for the route `/editor/:projectId`: the
+   * route's static prefix (`routeBasePath`). Starts with `/` and has no trailing slash.
+   * Navigation outside it goes through `chrome@1`. How routes map to mounts is pending owner
+   * confirmation (docs/contract.md §1.2).
    */
   basePath: string;
   /**

@@ -60,8 +60,8 @@ export function splitStatements(text) {
       index = skipString(text, index);
       continue;
     }
-    if (char === "{" || char === "(" || char === "[") depth += 1;
-    if (char === "}" || char === ")" || char === "]") depth -= 1;
+    if (isOpening(text, index)) depth += 1;
+    else if (isClosing(text, index)) depth -= 1;
     index += 1;
     if (depth !== 0) continue;
     if (char === ";") close(index);

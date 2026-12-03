@@ -17,7 +17,8 @@ describe("acme against the published contract", () => {
       },
     });
     assertContract(report);
-    expect(report.negotiation?.ignoredFields).toEqual(["od.app"]);
+    // A route with a mount version this contract does not know is skipped; the rest loads.
+    expect(report.negotiation?.ignoredFields).toEqual(["od.app.routes[1]"]);
   });
 
   it("still mounts when the shell lacks the optional models@1", async () => {

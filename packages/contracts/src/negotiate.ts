@@ -10,6 +10,9 @@
  * | Optional capability missing                            | loaded; listed in `missingOptional`      |
  * | Host offers capabilities the product did not declare   | ignored; listed in `ignoredHostCapabilities` |
  * | Manifest has fields or entry points the host does not know | ignored; listed in `ignoredFields`   |
+ *
+ * An entry point the host does not know is a route whose `mount` version is not in
+ * `MOUNT_ENTRY_VERSIONS`: only that route is skipped (`od.app.routes[1]`); the rest loads.
  * | Manifest `specVersion` above the host's                | not loaded; keep the last usable version |
  * | Unknown capability or method invoked at runtime        | `UNSUPPORTED` from the bridge (not here) |
  */
@@ -22,6 +25,7 @@ import {
   type ManifestProblem,
   type ProductManifest,
 } from "./manifest.ts";
+import { unknownEntryPoints } from "./routes.ts";
 
 export interface HostOffer {
   /** Highest manifest `specVersion` the host accepts. Lower versions are always accepted. */
@@ -44,7 +48,10 @@ export interface NegotiationResult {
   missingOptional: CapabilityId[];
   /** Declared capabilities the host offers with status `degraded`. */
   degraded: CapabilityId[];
-  /** Manifest fields the contract does not define; they are ignored. */
+  /**
+   * Manifest fields the contract does not define (`author`, `od.superAgentModes`) and entry
+   * points with a version this host does not know (`od.app.routes[1]`); they are ignored.
+   */
   ignoredFields: string[];
   /** Capabilities the host offers that the product did not declare; they are ignored. */
   ignoredHostCapabilities: CapabilityId[];
@@ -59,7 +66,7 @@ export function negotiate(manifest: unknown, host: HostOffer): NegotiationResult
     missingRequired: [],
     missingOptional: [],
     degraded: [],
-    ignoredFields: unknownManifestFields(manifest),
+    ignoredFields: [...unknownManifestFields(manifest), ...unknownEntryPoints(manifest)],
     ignoredHostCapabilities: [],
     problems: validateManifest(manifest),
   };

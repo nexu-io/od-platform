@@ -236,12 +236,61 @@ export declare const MANIFEST_FILE_NAME = "open-design.json";
 export declare const PRODUCT_NAME_PATTERN = "^[a-z][a-z0-9-]*$";
 export declare const PRODUCT_NAME_MAX_LENGTH = 64;
 export declare const SPEC_VERSION_PATTERN = "^[1-9][0-9]*$";
+/**
+ * A route path: `/`, static segments, `:param` and `:param?` segments, and an optional final
+ * `*`, e.g. `/editor/:projectId` or `/models/*`.
+ */
+export declare const ROUTE_PATH_PATTERN =
+  "^/(?:(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??)(?:/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??))*(?:/\\*)?|\\*)?$";
+/** An exposed module, written like a package export subpath: `./MotionEditor`. */
+export declare const EXPOSE_PATTERN =
+  "^\\./[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*$";
+/** The version of an entry point, such as a route's `mount`: a positive integer string. */
+export declare const ENTRY_VERSION_PATTERN = "^[1-9][0-9]*$";
+/** Namespaces and ids (`od.app.i18n.namespace`, `od.tools.namespace`, `od.tracking.product`). */
+export declare const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
+export declare const NAMESPACE_MAX_LENGTH = 64;
+/** Where the gateway forwards a product's API: `/api/<id>`. */
+export declare const SERVICE_PREFIX_PATTERN = "^/api/[a-z][a-z0-9-]*$";
+/** One route a product offers the shell. The shell mounts `expose` when the URL matches `path`. */
+export interface ProductRoute {
+  /** URL path, e.g. `/editor/:projectId`; see `ROUTE_PATH_PATTERN`. */
+  path: string;
+  /**
+   * Module that exports `mount`, as a package export subpath (`./MotionEditor`). The same name
+   * is the exposed module under module federation, so the product code does not change.
+   */
+  expose: string;
+  /** Version of the mount entry the module exports. Hosts skip routes with a version they do not know. */
+  mount: string;
+}
+/** Entry points a product offers the shell. */
+export interface ProductApp {
+  routes?: ProductRoute[];
+  /** The product's message namespace, e.g. `motion` (docs/contract.md, i18n namespaces). */
+  i18n?: {
+    namespace: string;
+  };
+}
 export interface ProductManifestOd {
   kind: "product";
   /** Capabilities the product cannot run without. */
   capabilities: CapabilityId[];
   /** Capabilities the product uses when present and hides features for when absent. */
   optionalCapabilities?: CapabilityId[];
+  app?: ProductApp;
+  /** Where the gateway forwards the product's API, e.g. `{ "prefix": "/api/motion" }`. */
+  service?: {
+    prefix: string;
+  };
+  /** Namespace of the product's Agent tools (`motion_*`). Reserved: the shell does not read it yet. */
+  tools?: {
+    namespace: string;
+  };
+  /** Product id the shell adds to every analytics event; defaults to `name`. */
+  tracking?: {
+    product: string;
+  };
 }
 export interface ProductManifest {
   $schema?: string;
@@ -257,15 +306,15 @@ export interface ManifestProblem {
 }
 export declare function isProductName(name: string): boolean;
 /**
- * Validates the frozen envelope. Returns every problem found; an empty list means valid.
- * Unknown fields are never problems. `schema/product-manifest.v1.json` encodes the same
- * rules and a test keeps the two in agreement.
+ * Validates a manifest. Returns every problem found; an empty list means valid. Optional
+ * fields are checked only when present; unknown fields are never problems.
+ * `schema/product-manifest.v1.json` encodes the same rules and a test keeps the two in agreement.
  */
 export declare function validateManifest(value: unknown): ManifestProblem[];
 export declare function isProductManifest(value: unknown): value is ProductManifest;
 /**
- * Fields the contract does not define, as dotted paths (`od.app`, `author`). Hosts ignore
- * them; negotiation reports them so authors notice typos.
+ * Fields the contract does not define, as dotted paths (`author`, `od.superAgentModes`,
+ * `od.app.routes[0].title`). Hosts ignore them; negotiation reports them so authors notice typos.
  */
 export declare function unknownManifestFields(value: unknown): string[];
 /** Compares two `specVersion` strings; NaN when either is malformed. */
@@ -289,8 +338,10 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Path prefix the product's routes live under, e.g. `/motion`. Starts with `/` and has no
-   * trailing slash. Navigation outside it goes through `chrome@1`.
+   * Path prefix of the mounted route, e.g. `/editor` for the route `/editor/:projectId`: the
+   * route's static prefix (`routeBasePath`). Starts with `/` and has no trailing slash.
+   * Navigation outside it goes through `chrome@1`. How routes map to mounts is pending owner
+   * confirmation (docs/contract.md §1.2).
    */
   basePath: string;
   /**
@@ -333,7 +384,10 @@ export interface NegotiationResult {
   missingOptional: CapabilityId[];
   /** Declared capabilities the host offers with status `degraded`. */
   degraded: CapabilityId[];
-  /** Manifest fields the contract does not define; they are ignored. */
+  /**
+   * Manifest fields the contract does not define (`author`, `od.superAgentModes`) and entry
+   * points with a version this host does not know (`od.app.routes[1]`); they are ignored.
+   */
   ignoredFields: string[];
   /** Capabilities the host offers that the product did not declare; they are ignored. */
   ignoredHostCapabilities: CapabilityId[];
@@ -341,6 +395,18 @@ export interface NegotiationResult {
   problems: ManifestProblem[];
 }
 export declare function negotiate(manifest: unknown, host: HostOffer): NegotiationResult;
+export interface ProductBinding {
+  /**
+   * The product id: registry key, `HostInfo.product`, `data-od-product`, the storage prefix
+   * and the event namespace. The manifest `name`.
+   */
+  product: string;
+  /** Where the gateway forwards the product's API: `od.service.prefix`, else `/api/<name>`. */
+  servicePrefix: string;
+  /** Product id the shell adds to analytics events: `od.tracking.product`, else `name`. */
+  trackingProduct: string;
+}
+export declare function productBinding(manifest: ProductManifest): ProductBinding;
 /** The product registry: which products an environment knows and where their services run. */
 /** One product as the platform knows it. A product without `serviceUrl` is disabled. */
 export interface RegistryEntry {
@@ -359,3 +425,37 @@ export interface PublicRegistry {
 /** Products are enabled exactly when a service URL is configured for them. */
 export declare function enabledProducts(registry: ProductRegistry): RegistryEntry[];
 export declare function toPublicRegistry(registry: ProductRegistry): PublicRegistry;
+/** Mount entry versions this package understands. A route with another `mount` is skipped. */
+export declare const MOUNT_ENTRY_VERSIONS: readonly string[];
+/**
+ * Entry points whose version this host does not know, as dotted paths (`od.app.routes[1]`).
+ * The host ignores just those; the rest of the manifest loads.
+ */
+export declare function unknownEntryPoints(value: unknown): string[];
+/** The routes a host can mount: those with a mount version in `MOUNT_ENTRY_VERSIONS`. */
+export declare function mountableRoutes(manifest: ProductManifest): ProductRoute[];
+/**
+ * The static prefix of a route path: its segments before the first `:param` or `*`.
+ * `/editor/:projectId` → `/editor`; `/studios/game` → `/studios/game`; `/*` → `/`.
+ */
+export declare function routeBasePath(path: string): string;
+export interface RouteMatch<
+  R extends {
+    path: string;
+  },
+> {
+  route: R;
+  /** The `basePath` the shell mounts the route with. */
+  basePath: string;
+}
+/**
+ * The route that owns `pathname`: the one whose static prefix is the longest prefix of it,
+ * on segment boundaries; the first listed wins a tie. Pass routes from several products
+ * (with extra fields of your own) to resolve overlaps between them, e.g. Game's
+ * `/studios/game` against Motion's `/studios/:studioId`. Null when no route matches.
+ */
+export declare function matchRoute<
+  R extends {
+    path: string;
+  },
+>(routes: readonly R[], pathname: string): RouteMatch<R> | null;

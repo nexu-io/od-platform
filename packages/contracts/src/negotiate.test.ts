@@ -64,7 +64,26 @@ describe("negotiate: the six cases", () => {
       host("session@1"),
     );
     expect(result.load).toBe(true);
-    expect(result.ignoredFields).toEqual(["author", "title", "od.app", "od.superAgentModes"]);
+    expect(result.ignoredFields).toEqual(["author", "title", "od.superAgentModes"]);
+  });
+
+  it("4. a route with a mount version the host does not know: only that route is ignored", () => {
+    const result = negotiate(
+      manifest({
+        capabilities: ["session@1"],
+        app: {
+          routes: [
+            { path: "/motion", expose: "./MotionStudio", mount: "1" },
+            { path: "/editor/:projectId", expose: "./MotionEditor", mount: "99" },
+          ],
+          panels: [{ id: "motion" }],
+        },
+      }),
+      host("session@1"),
+    );
+    expect(result.load).toBe(true);
+    expect(result.outcome).toBe("load");
+    expect(result.ignoredFields).toEqual(["od.app.panels", "od.app.routes[1]"]);
   });
 
   it("5. the manifest specVersion is above the host's: the whole manifest is refused", () => {

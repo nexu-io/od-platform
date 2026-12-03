@@ -1,0 +1,201 @@
+{
+  "$schema": "../schema/product-manifest.v1.json",
+  "specVersion": "1",
+  "name": "motion",
+  "version": "0.1.0",
+  "od": {
+    "kind": "product",
+    "capabilities": [
+      "session@1",
+      "billing@1",
+      "tracking@1",
+      "i18n@1",
+      "storage@1",
+      "projects@1",
+      "chrome@1",
+      "events@1"
+    ],
+    "optionalCapabilities": ["models@1"],
+    "app": {
+      "routes": [
+        {
+          "path": "/motion",
+          "expose": "./MotionStudio",
+          "mount": "1"
+        },
+        {
+          "path": "/editor",
+          "expose": "./MotionEditor",
+          "mount": "1"
+        },
+        {
+          "path": "/editor/:projectId",
+          "expose": "./MotionEditor",
+          "mount": "1"
+        },
+        {
+          "path": "/explore",
+          "expose": "./Explore",
+          "mount": "1"
+        },
+        {
+          "path": "/explore/:community",
+          "expose": "./Explore",
+          "mount": "1"
+        },
+        {
+          "path": "/create/:scene",
+          "expose": "./CreativeWorkspace",
+          "mount": "1"
+        },
+        {
+          "path": "/cinema",
+          "expose": "./CinemaStudio",
+          "mount": "1"
+        },
+        {
+          "path": "/cinema/:scene",
+          "expose": "./CreativeWorkspace",
+          "mount": "1"
+        },
+        {
+          "path": "/sound",
+          "expose": "./CreativeWorkspace",
+          "mount": "1"
+        },
+        {
+          "path": "/sound/:tab",
+          "expose": "./CreativeWorkspace",
+          "mount": "1"
+        },
+        {
+          "path": "/audio",
+          "expose": "./CreativeWorkspace",
+          "mount": "1"
+        },
+        {
+          "path": "/audio/:tab",
+          "expose": "./CreativeWorkspace",
+          "mount": "1"
+        },
+        {
+          "path": "/studios/:studioId",
+          "expose": "./Skills",
+          "mount": "1"
+        },
+        {
+          "path": "/studios/:studioId/:scene",
+          "expose": "./CreativeWorkspace",
+          "mount": "1"
+        },
+        {
+          "path": "/design",
+          "expose": "./DesignStudio",
+          "mount": "1"
+        },
+        {
+          "path": "/design/:scene",
+          "expose": "./DesignStudio",
+          "mount": "1"
+        },
+        {
+          "path": "/design/projects/:projectId",
+          "expose": "./DesignStudio",
+          "mount": "1"
+        },
+        {
+          "path": "/scenarios",
+          "expose": "./Scenarios",
+          "mount": "1"
+        },
+        {
+          "path": "/scenarios/:id",
+          "expose": "./Scenarios",
+          "mount": "1"
+        },
+        {
+          "path": "/skills",
+          "expose": "./Skills",
+          "mount": "1"
+        },
+        {
+          "path": "/skills/:id",
+          "expose": "./Skills",
+          "mount": "1"
+        },
+        {
+          "path": "/model-hub",
+          "expose": "./Models",
+          "mount": "1"
+        },
+        {
+          "path": "/model-hub/:id",
+          "expose": "./Models",
+          "mount": "1"
+        },
+        {
+          "path": "/models/hub/:id",
+          "expose": "./Models",
+          "mount": "1"
+        },
+        {
+          "path": "/models/:id",
+          "expose": "./Models",
+          "mount": "1"
+        },
+        {
+          "path": "/models/*",
+          "expose": "./Models",
+          "mount": "1"
+        },
+        {
+          "path": "/assets",
+          "expose": "./Assets",
+          "mount": "1"
+        },
+        {
+          "path": "/assets/:id",
+          "expose": "./Assets",
+          "mount": "1"
+        },
+        {
+          "path": "/brand-kit",
+          "expose": "./BrandKit",
+          "mount": "1"
+        },
+        {
+          "path": "/brand-kit/:id",
+          "expose": "./BrandKit",
+          "mount": "1"
+        },
+        {
+          "path": "/agent",
+          "expose": "./AgentPrompt",
+          "mount": "1"
+        },
+        {
+          "path": "/super-agent",
+          "expose": "./AgentPrompt",
+          "mount": "1"
+        },
+        {
+          "path": "/templates",
+          "expose": "./TemplateLibrary",
+          "mount": "1"
+        }
+      ],
+      "i18n": {
+        "namespace": "motion"
+      }
+    },
+    "service": {
+      "prefix": "/api/motion"
+    },
+    "tools": {
+      "namespace": "motion"
+    },
+    "tracking": {
+      "product": "openmotion"
+    }
+  }
+}

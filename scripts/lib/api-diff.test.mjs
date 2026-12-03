@@ -173,11 +173,15 @@ export type { CapabilityId, FakeHost };
 export type CapabilityId = \`\${string}@\${number}\`;
 export declare const PATTERN = "^[a-z];{}$";
 export interface Handle { unmount(): void }
+export interface RouteMatch<R extends { path: string }> { route: R }
+export declare function f(cb: (x: string) => void): Array<{ a: 1 }>;
 export type Next = { a: 1 };`);
     expect(statements.map((statement) => statement.name)).toEqual([
       "CapabilityId",
       "PATTERN",
       "Handle",
+      "RouteMatch",
+      "f",
       "Next",
     ]);
     expect(statements[0]?.text.startsWith("/** a; b */")).toBe(true);

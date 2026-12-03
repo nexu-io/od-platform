@@ -7,8 +7,14 @@ import {
   versionMajor,
 } from "./capability-id.ts";
 import {
+  ENTRY_VERSION_PATTERN,
+  EXPOSE_PATTERN,
+  NAMESPACE_MAX_LENGTH,
+  NAMESPACE_PATTERN,
   PRODUCT_NAME_MAX_LENGTH,
   PRODUCT_NAME_PATTERN,
+  ROUTE_PATH_PATTERN,
+  SERVICE_PREFIX_PATTERN,
   SPEC_VERSION_PATTERN,
   compareSpecVersions,
   isProductManifest,
@@ -30,6 +36,11 @@ const valid = {
 function withOd(od: Record<string, unknown>) {
   return { ...valid, od: { ...valid.od, ...od } };
 }
+
+const route = (fields: Record<string, unknown>) =>
+  withOd({
+    app: { routes: [{ path: "/motion", expose: "./MotionStudio", mount: "1", ...fields }] },
+  });
 
 /** Manifests on both sides of every rule; each must get the same verdict from TS and schema. */
 const corpus: [string, unknown][] = [
@@ -76,6 +87,48 @@ const corpus: [string, unknown][] = [
   ["optional malformed", withOd({ optionalCapabilities: ["models"] })],
   ["optional duplicate", withOd({ optionalCapabilities: ["models@1", "models@1"] })],
   ["same id required and optional", withOd({ optionalCapabilities: ["session@1"] })],
+  // Optional fields: checked only when present; unknown sub-fields are allowed.
+  ["empty app", withOd({ app: {} })],
+  ["app not object", withOd({ app: [] })],
+  ["routes not array", withOd({ app: { routes: {} } })],
+  ["route not object", withOd({ app: { routes: ["/motion"] } })],
+  ["valid route", route({})],
+  ["route with unknown fields", route({ title: "Motion", preload: true })],
+  ["route at root", route({ path: "/" })],
+  ["route with params", route({ path: "/studios/:studioId/:scene" })],
+  ["route with optional param", route({ path: "/sound/:tab?" })],
+  ["route with splat", route({ path: "/models/*" })],
+  ["route splat only", route({ path: "/*" })],
+  ["route without leading slash", route({ path: "motion" })],
+  ["route with trailing slash", route({ path: "/motion/" })],
+  ["route with dot segment", route({ path: "/motion/../x" })],
+  ["route with splat in the middle", route({ path: "/models/*/x" })],
+  ["route with empty param", route({ path: "/editor/:" })],
+  ["route missing path", route({ path: undefined })],
+  ["expose nested", route({ expose: "./motion/Editor" })],
+  ["expose without ./", route({ expose: "MotionStudio" })],
+  ["expose with parent", route({ expose: "../MotionStudio" })],
+  ["expose with extension", route({ expose: "./MotionStudio.js" })],
+  ["mount 99", route({ mount: "99" })],
+  ["mount number", route({ mount: 1 })],
+  ["mount 0", route({ mount: "0" })],
+  ["mount 1.0", route({ mount: "1.0" })],
+  ["missing mount", route({ mount: undefined })],
+  ["i18n namespace", withOd({ app: { i18n: { namespace: "motion" } } })],
+  ["i18n without namespace", withOd({ app: { i18n: {} } })],
+  ["i18n namespace upper-case", withOd({ app: { i18n: { namespace: "Motion" } } })],
+  ["i18n namespace over max length", withOd({ app: { i18n: { namespace: "a".repeat(65) } } })],
+  ["service prefix", withOd({ service: { prefix: "/api/motion" } })],
+  ["service prefix with unknown fields", withOd({ service: { prefix: "/api/motion", v: 2 } })],
+  ["service prefix outside /api", withOd({ service: { prefix: "/motion-api" } })],
+  ["service prefix nested", withOd({ service: { prefix: "/api/motion/v1" } })],
+  ["service without prefix", withOd({ service: {} })],
+  ["tools namespace", withOd({ tools: { namespace: "motion", profile: "motion" } })],
+  ["tools namespace with underscore", withOd({ tools: { namespace: "open_motion" } })],
+  ["tools not object", withOd({ tools: "motion" })],
+  ["tracking product", withOd({ tracking: { product: "openmotion" } })],
+  ["tracking product empty", withOd({ tracking: { product: "" } })],
+  ["tracking product at max length", withOd({ tracking: { product: "a".repeat(64) } })],
 ];
 
 /** Deterministic mutations of the valid manifest, to probe combinations the corpus misses. */
@@ -89,6 +142,10 @@ function mutations(): [string, unknown][] {
     "od.kind",
     "od.capabilities",
     "od.optionalCapabilities",
+    "od.app",
+    "od.service",
+    "od.tools",
+    "od.tracking",
   ];
   const out: [string, unknown][] = [];
   for (const path of paths) {
@@ -120,6 +177,21 @@ describe("validateManifest agrees with schema/product-manifest.v1.json", () => {
     expect(properties.name?.pattern).toBe(PRODUCT_NAME_PATTERN);
     expect(properties.name?.maxLength).toBe(PRODUCT_NAME_MAX_LENGTH);
     expect(defs.CapabilityId?.pattern).toBe(CAPABILITY_ID_PATTERN);
+    const routeSchema = defs.ProductRoute as unknown as {
+      properties: Record<string, { pattern: string }>;
+    };
+    expect(routeSchema.properties.path?.pattern).toBe(ROUTE_PATH_PATTERN);
+    expect(routeSchema.properties.expose?.pattern).toBe(EXPOSE_PATTERN);
+    expect(routeSchema.properties.mount?.pattern).toBe(ENTRY_VERSION_PATTERN);
+    expect(defs.Namespace).toEqual({
+      type: "string",
+      pattern: NAMESPACE_PATTERN,
+      maxLength: NAMESPACE_MAX_LENGTH,
+    });
+    const od = properties.od as unknown as {
+      properties: Record<string, { properties: Record<string, { pattern?: string }> }>;
+    };
+    expect(od.properties.service?.properties.prefix?.pattern).toBe(SERVICE_PREFIX_PATTERN);
   });
 });
 
@@ -134,10 +206,26 @@ describe("validateManifest", () => {
     expect(isProductManifest(valid)).toBe(true);
   });
 
-  it("lists unknown fields as dotted paths", () => {
+  it("lists unknown fields as dotted paths, inside the optional fields too", () => {
     expect(
-      unknownManifestFields({ ...valid, tools: {}, od: { ...valid.od, service: {} } }),
-    ).toEqual(["tools", "od.service"]);
+      unknownManifestFields({
+        ...valid,
+        tools: {},
+        od: {
+          ...valid.od,
+          superAgentModes: [],
+          app: { routes: [{ path: "/x", expose: "./X", mount: "1", title: "X" }], panels: [] },
+          tools: { namespace: "motion", profile: "motion" },
+          service: { prefix: "/api/motion" },
+        },
+      }),
+    ).toEqual([
+      "tools",
+      "od.superAgentModes",
+      "od.app.panels",
+      "od.tools.profile",
+      "od.app.routes[0].title",
+    ]);
     expect(unknownManifestFields("nope")).toEqual([]);
   });
 });

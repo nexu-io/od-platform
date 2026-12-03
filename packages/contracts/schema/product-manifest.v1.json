@@ -2,19 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://open-design.ai/schemas/product.v1.json",
   "title": "OpenDesign product manifest (v1)",
-  "description": "Schema for the `open-design.json` of a product app (`od.kind = \"product\"`). Field names follow the plugin manifest schema (plugin.v1.json). Only the envelope below is defined; any other field is allowed and ignored by hosts that do not know it. Kept in agreement with `validateManifest()` in @open-design/contracts by a test.",
+  "description": "Schema for the `open-design.json` of a product app (`od.kind = \"product\"`). The envelope (`specVersion`, `name`, `version`, `od.kind`, `od.capabilities`, `od.optionalCapabilities`) is frozen; every other field below is optional and checked only when present. Any field not listed here is allowed and ignored by hosts that do not know it. Kept in agreement with `validateManifest()` in @open-design/contracts by a test.",
   "type": "object",
   "required": ["specVersion", "name", "version", "od"],
   "additionalProperties": true,
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": {
+      "type": "string"
+    },
     "specVersion": {
       "description": "Manifest spec version, a positive integer string. A host refuses manifests above the highest version it supports.",
       "type": "string",
       "pattern": "^[1-9][0-9]*$"
     },
     "name": {
-      "description": "Product name. Used in URLs (`/api/<name>/`), storage keys (`od.<name>.`) and event topics (`<name>:`).",
+      "description": "Product id: the registry key, `HostInfo.product`, the storage prefix (`od.<name>.`) and the event namespace (`<name>:`). See docs/contract.md, product identity.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$",
       "maxLength": 64
@@ -29,18 +31,83 @@
       "required": ["kind", "capabilities"],
       "additionalProperties": true,
       "properties": {
-        "kind": { "const": "product" },
+        "kind": {
+          "const": "product"
+        },
         "capabilities": {
           "description": "Capabilities the product cannot run without, as `name@major`.",
           "type": "array",
           "uniqueItems": true,
-          "items": { "$ref": "#/$defs/CapabilityId" }
+          "items": {
+            "$ref": "#/$defs/CapabilityId"
+          }
         },
         "optionalCapabilities": {
           "description": "Capabilities the product uses when the host offers them and hides features for otherwise.",
           "type": "array",
           "uniqueItems": true,
-          "items": { "$ref": "#/$defs/CapabilityId" }
+          "items": {
+            "$ref": "#/$defs/CapabilityId"
+          }
+        },
+        "app": {
+          "description": "Entry points the product offers the shell.",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "routes": {
+              "description": "Routes the shell mounts. A host skips a route whose `mount` version it does not know.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ProductRoute"
+              }
+            },
+            "i18n": {
+              "type": "object",
+              "required": ["namespace"],
+              "additionalProperties": true,
+              "properties": {
+                "namespace": {
+                  "$ref": "#/$defs/Namespace",
+                  "description": "The product's message namespace."
+                }
+              }
+            }
+          }
+        },
+        "service": {
+          "description": "Where the gateway forwards the product's API.",
+          "type": "object",
+          "required": ["prefix"],
+          "additionalProperties": true,
+          "properties": {
+            "prefix": {
+              "type": "string",
+              "pattern": "^/api/[a-z][a-z0-9-]*$"
+            }
+          }
+        },
+        "tools": {
+          "description": "Namespace of the product's Agent tools. Reserved: the shell does not read it yet.",
+          "type": "object",
+          "required": ["namespace"],
+          "additionalProperties": true,
+          "properties": {
+            "namespace": {
+              "$ref": "#/$defs/Namespace"
+            }
+          }
+        },
+        "tracking": {
+          "description": "Product id the shell adds to every analytics event; defaults to `name`.",
+          "type": "object",
+          "required": ["product"],
+          "additionalProperties": true,
+          "properties": {
+            "product": {
+              "$ref": "#/$defs/Namespace"
+            }
+          }
         }
       }
     }
@@ -49,6 +116,33 @@
     "CapabilityId": {
       "type": "string",
       "pattern": "^([a-z][a-zA-Z0-9-]*(?:\\.[a-z][a-zA-Z0-9-]*)*)@([1-9][0-9]{0,8})$"
+    },
+    "ProductRoute": {
+      "type": "object",
+      "required": ["path", "expose", "mount"],
+      "additionalProperties": true,
+      "properties": {
+        "path": {
+          "description": "URL path: static segments, `:param`, `:param?` and a final `*`.",
+          "type": "string",
+          "pattern": "^/(?:(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??)(?:/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??))*(?:/\\*)?|\\*)?$"
+        },
+        "expose": {
+          "description": "Module exporting `mount`, as a package export subpath; also the module federation exposed module.",
+          "type": "string",
+          "pattern": "^\\./[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*$"
+        },
+        "mount": {
+          "description": "Version of the mount entry the module exports.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      }
+    },
+    "Namespace": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "maxLength": 64
     }
   }
 }

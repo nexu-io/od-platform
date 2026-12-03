@@ -2,10 +2,11 @@
  * The product manifest (`open-design.json`).
  *
  * Only the envelope is frozen: `specVersion`, `name`, `version`, `od.kind`,
- * `od.capabilities` and `od.optionalCapabilities`. Field names follow the plugin manifest
- * schema (`open-design.plugin.v1.json`). Any other field is allowed and ignored by hosts
- * that do not know it; new entry points (routes, Super Agent modes, tools) arrive later as
- * new optional fields.
+ * `od.capabilities` and `od.optionalCapabilities`. Everything else is an optional field:
+ * entry points (`od.app.routes`, each with its own mount version) and the product's names in
+ * other systems (`od.service`, `od.tools`, `od.tracking`). A host ignores fields it does not
+ * know, and routes whose mount version it does not know; Super Agent modes and other entry
+ * points arrive later the same way.
  */
 import { CAPABILITY_ID_PATTERN, parseCapabilityId, type CapabilityId } from "./capability-id.ts";
 import { isPlainObject } from "./json.ts";
@@ -19,12 +20,55 @@ export const PRODUCT_NAME_PATTERN = "^[a-z][a-z0-9-]*$";
 export const PRODUCT_NAME_MAX_LENGTH = 64;
 export const SPEC_VERSION_PATTERN = "^[1-9][0-9]*$";
 
+/**
+ * A route path: `/`, static segments, `:param` and `:param?` segments, and an optional final
+ * `*`, e.g. `/editor/:projectId` or `/models/*`.
+ */
+export const ROUTE_PATH_PATTERN =
+  "^/(?:(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??)(?:/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??))*(?:/\\*)?|\\*)?$";
+/** An exposed module, written like a package export subpath: `./MotionEditor`. */
+export const EXPOSE_PATTERN = "^\\./[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*$";
+/** The version of an entry point, such as a route's `mount`: a positive integer string. */
+export const ENTRY_VERSION_PATTERN = "^[1-9][0-9]*$";
+/** Namespaces and ids (`od.app.i18n.namespace`, `od.tools.namespace`, `od.tracking.product`). */
+export const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
+export const NAMESPACE_MAX_LENGTH = 64;
+/** Where the gateway forwards a product's API: `/api/<id>`. */
+export const SERVICE_PREFIX_PATTERN = "^/api/[a-z][a-z0-9-]*$";
+
+/** One route a product offers the shell. The shell mounts `expose` when the URL matches `path`. */
+export interface ProductRoute {
+  /** URL path, e.g. `/editor/:projectId`; see `ROUTE_PATH_PATTERN`. */
+  path: string;
+  /**
+   * Module that exports `mount`, as a package export subpath (`./MotionEditor`). The same name
+   * is the exposed module under module federation, so the product code does not change.
+   */
+  expose: string;
+  /** Version of the mount entry the module exports. Hosts skip routes with a version they do not know. */
+  mount: string;
+}
+
+/** Entry points a product offers the shell. */
+export interface ProductApp {
+  routes?: ProductRoute[];
+  /** The product's message namespace, e.g. `motion` (docs/contract.md, i18n namespaces). */
+  i18n?: { namespace: string };
+}
+
 export interface ProductManifestOd {
   kind: "product";
   /** Capabilities the product cannot run without. */
   capabilities: CapabilityId[];
   /** Capabilities the product uses when present and hides features for when absent. */
   optionalCapabilities?: CapabilityId[];
+  app?: ProductApp;
+  /** Where the gateway forwards the product's API, e.g. `{ "prefix": "/api/motion" }`. */
+  service?: { prefix: string };
+  /** Namespace of the product's Agent tools (`motion_*`). Reserved: the shell does not read it yet. */
+  tools?: { namespace: string };
+  /** Product id the shell adds to every analytics event; defaults to `name`. */
+  tracking?: { product: string };
 }
 
 export interface ProductManifest {
@@ -43,45 +87,71 @@ export interface ManifestProblem {
 
 const PRODUCT_NAME = new RegExp(PRODUCT_NAME_PATTERN);
 const SPEC_VERSION_RE = new RegExp(SPEC_VERSION_PATTERN);
-const KNOWN_ROOT_FIELDS = new Set(["$schema", "specVersion", "name", "version", "od"]);
-const KNOWN_OD_FIELDS = new Set(["kind", "capabilities", "optionalCapabilities"]);
+
+type StringRule = { pattern: string; re: RegExp; maxLength?: number };
+const stringRule = (pattern: string, maxLength?: number): StringRule =>
+  maxLength === undefined
+    ? { pattern, re: new RegExp(pattern) }
+    : { pattern, re: new RegExp(pattern), maxLength };
+const ROUTE_PATH = stringRule(ROUTE_PATH_PATTERN);
+const EXPOSE = stringRule(EXPOSE_PATTERN);
+const ENTRY_VERSION = stringRule(ENTRY_VERSION_PATTERN);
+const NAMESPACE = stringRule(NAMESPACE_PATTERN, NAMESPACE_MAX_LENGTH);
+const SERVICE_PREFIX = stringRule(SERVICE_PREFIX_PATTERN);
+
+/** Fields the contract defines, per object; everything else is reported as unknown. */
+const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  "": ["$schema", "specVersion", "name", "version", "od"],
+  od: ["kind", "capabilities", "optionalCapabilities", "app", "service", "tools", "tracking"],
+  "od.app": ["routes", "i18n"],
+  "od.app.i18n": ["namespace"],
+  "od.app.routes[]": ["path", "expose", "mount"],
+  "od.service": ["prefix"],
+  "od.tools": ["namespace"],
+  "od.tracking": ["product"],
+};
 
 export function isProductName(name: string): boolean {
   return name.length <= PRODUCT_NAME_MAX_LENGTH && PRODUCT_NAME.test(name);
 }
 
 /**
- * Validates the frozen envelope. Returns every problem found; an empty list means valid.
- * Unknown fields are never problems. `schema/product-manifest.v1.json` encodes the same
- * rules and a test keeps the two in agreement.
+ * Validates a manifest. Returns every problem found; an empty list means valid. Optional
+ * fields are checked only when present; unknown fields are never problems.
+ * `schema/product-manifest.v1.json` encodes the same rules and a test keeps the two in agreement.
  */
 export function validateManifest(value: unknown): ManifestProblem[] {
   const problems: ManifestProblem[] = [];
   if (!isPlainObject(value)) {
-    return [{ path: "", message: "manifest must be a JSON object" }];
+    return [problem("", "must be a JSON object", value)];
   }
   if ("$schema" in value && typeof value.$schema !== "string") {
-    problems.push({ path: "$schema", message: "must be a string" });
+    problems.push(problem("$schema", "must be a string", value.$schema));
   }
   if (typeof value.specVersion !== "string" || !SPEC_VERSION_RE.test(value.specVersion)) {
-    problems.push({ path: "specVersion", message: 'must be a positive integer string, e.g. "1"' });
+    problems.push(
+      problem("specVersion", 'must be a positive integer string, e.g. "1"', value.specVersion),
+    );
   }
   if (typeof value.name !== "string" || !isProductName(value.name)) {
-    problems.push({
-      path: "name",
-      message: `must match ${PRODUCT_NAME_PATTERN} and be at most ${PRODUCT_NAME_MAX_LENGTH} characters`,
-    });
+    problems.push(
+      problem(
+        "name",
+        `must match ${PRODUCT_NAME_PATTERN} and be at most ${PRODUCT_NAME_MAX_LENGTH} characters`,
+        value.name,
+      ),
+    );
   }
   if (typeof value.version !== "string" || value.version.length === 0) {
-    problems.push({ path: "version", message: "must be a non-empty string" });
+    problems.push(problem("version", "must be a non-empty string", value.version));
   }
   const od = value.od;
   if (!isPlainObject(od)) {
-    problems.push({ path: "od", message: "must be an object" });
+    problems.push(problem("od", "must be an object", od));
     return problems;
   }
   if (od.kind !== "product") {
-    problems.push({ path: "od.kind", message: 'must be "product"' });
+    problems.push(problem("od.kind", 'must be "product"', od.kind));
   }
   if (!("capabilities" in od)) {
     problems.push({ path: "od.capabilities", message: "is required (use [] when none)" });
@@ -91,19 +161,32 @@ export function validateManifest(value: unknown): ManifestProblem[] {
   if ("optionalCapabilities" in od) {
     problems.push(...validateCapabilityList(od.optionalCapabilities, "od.optionalCapabilities"));
   }
+  if ("app" in od) problems.push(...validateApp(od.app));
+  if ("service" in od) {
+    problems.push(...validateField(od.service, "od.service", "prefix", SERVICE_PREFIX));
+  }
+  if ("tools" in od) {
+    problems.push(...validateField(od.tools, "od.tools", "namespace", NAMESPACE));
+  }
+  if ("tracking" in od) {
+    problems.push(...validateField(od.tracking, "od.tracking", "product", NAMESPACE));
+  }
   return problems;
 }
 
 function validateCapabilityList(list: unknown, path: string): ManifestProblem[] {
-  if (!Array.isArray(list)) return [{ path, message: "must be an array of capability ids" }];
+  if (!Array.isArray(list)) return [problem(path, "must be an array of capability ids", list)];
   const problems: ManifestProblem[] = [];
   const seen = new Set<unknown>();
   list.forEach((item: unknown, index) => {
     if (typeof item !== "string" || parseCapabilityId(item) === null) {
-      problems.push({
-        path: `${path}[${index}]`,
-        message: `must be a capability id matching ${CAPABILITY_ID_PATTERN}`,
-      });
+      problems.push(
+        problem(
+          `${path}[${index}]`,
+          `must be a capability id matching ${CAPABILITY_ID_PATTERN}`,
+          item,
+        ),
+      );
     }
     if (seen.has(item)) {
       problems.push({ path: `${path}[${index}]`, message: "is listed more than once" });
@@ -113,20 +196,86 @@ function validateCapabilityList(list: unknown, path: string): ManifestProblem[] 
   return problems;
 }
 
+function validateApp(app: unknown): ManifestProblem[] {
+  if (!isPlainObject(app)) return [problem("od.app", "must be an object", app)];
+  const problems: ManifestProblem[] = [];
+  if ("routes" in app) {
+    if (Array.isArray(app.routes)) {
+      app.routes.forEach((route: unknown, index) => {
+        problems.push(...validateRoute(route, `od.app.routes[${index}]`));
+      });
+    } else {
+      problems.push(problem("od.app.routes", "must be an array of routes", app.routes));
+    }
+  }
+  if ("i18n" in app) {
+    problems.push(...validateField(app.i18n, "od.app.i18n", "namespace", NAMESPACE));
+  }
+  return problems;
+}
+
+function validateRoute(route: unknown, path: string): ManifestProblem[] {
+  if (!isPlainObject(route)) return [problem(path, "must be an object", route)];
+  return [
+    ...validateString(route.path, `${path}.path`, ROUTE_PATH),
+    ...validateString(route.expose, `${path}.expose`, EXPOSE),
+    ...validateString(route.mount, `${path}.mount`, ENTRY_VERSION),
+  ];
+}
+
+/** An object with one required string field, e.g. `od.service` with `prefix`. */
+function validateField(
+  value: unknown,
+  path: string,
+  key: string,
+  rule: StringRule,
+): ManifestProblem[] {
+  if (!isPlainObject(value)) return [problem(path, `must be an object with "${key}"`, value)];
+  return validateString(value[key], `${path}.${key}`, rule);
+}
+
+function validateString(value: unknown, path: string, rule: StringRule): ManifestProblem[] {
+  const { pattern, re, maxLength } = rule;
+  const fits = maxLength === undefined || (typeof value === "string" && value.length <= maxLength);
+  if (typeof value === "string" && re.test(value) && fits) return [];
+  const limit = maxLength === undefined ? "" : `, at most ${maxLength} characters`;
+  return [problem(path, `must be a string matching ${pattern}${limit}`, value)];
+}
+
+function problem(path: string, message: string, _value: unknown): ManifestProblem {
+  return { path, message };
+}
+
 export function isProductManifest(value: unknown): value is ProductManifest {
   return validateManifest(value).length === 0;
 }
 
 /**
- * Fields the contract does not define, as dotted paths (`od.app`, `author`). Hosts ignore
- * them; negotiation reports them so authors notice typos.
+ * Fields the contract does not define, as dotted paths (`author`, `od.superAgentModes`,
+ * `od.app.routes[0].title`). Hosts ignore them; negotiation reports them so authors notice typos.
  */
 export function unknownManifestFields(value: unknown): string[] {
-  if (!isPlainObject(value)) return [];
-  const unknown = Object.keys(value).filter((key) => !KNOWN_ROOT_FIELDS.has(key));
-  if (isPlainObject(value.od)) {
-    for (const key of Object.keys(value.od)) {
-      if (!KNOWN_OD_FIELDS.has(key)) unknown.push(`od.${key}`);
+  const unknown: string[] = [];
+  const visit = (object: unknown, path: string, known: string): void => {
+    if (!isPlainObject(object)) return;
+    const fields = KNOWN_FIELDS[known] ?? [];
+    for (const key of Object.keys(object)) {
+      if (!fields.includes(key)) unknown.push(path === "" ? key : `${path}.${key}`);
+    }
+  };
+  visit(value, "", "");
+  if (!isPlainObject(value) || !isPlainObject(value.od)) return unknown;
+  const od = value.od;
+  visit(od, "od", "od");
+  for (const field of ["app", "service", "tools", "tracking"]) {
+    visit(od[field], `od.${field}`, `od.${field}`);
+  }
+  if (isPlainObject(od.app)) {
+    visit(od.app.i18n, "od.app.i18n", "od.app.i18n");
+    if (Array.isArray(od.app.routes)) {
+      od.app.routes.forEach((route: unknown, index) => {
+        visit(route, `od.app.routes[${index}]`, "od.app.routes[]");
+      });
     }
   }
   return unknown;

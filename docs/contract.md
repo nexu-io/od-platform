@@ -26,7 +26,7 @@ The envelope is additive-only: fields and methods are added, never changed or re
 ```json
 {
   "specVersion": "1",
-  "name": "openmotion",
+  "name": "motion",
   "version": "0.1.0",
   "od": {
     "kind": "product",
@@ -40,23 +40,54 @@ The envelope is additive-only: fields and methods are added, never changed or re
       "chrome@1",
       "events@1"
     ],
-    "optionalCapabilities": ["models@1"]
+    "optionalCapabilities": ["models@1"],
+    "app": {
+      "routes": [
+        { "path": "/motion", "expose": "./MotionStudio", "mount": "1" },
+        { "path": "/editor/:projectId", "expose": "./MotionEditor", "mount": "1" },
+        { "path": "/studios/:studioId", "expose": "./Skills", "mount": "1" }
+      ],
+      "i18n": { "namespace": "motion" }
+    },
+    "service": { "prefix": "/api/motion" },
+    "tools": { "namespace": "motion" },
+    "tracking": { "product": "openmotion" }
   }
 }
 ```
 
-| Field                     | Rule                                                                                            |
-| ------------------------- | ----------------------------------------------------------------------------------------------- |
-| `specVersion`             | Positive integer string. A shell refuses manifests above the highest version it supports.       |
-| `name`                    | `^[a-z][a-z0-9-]*$`, at most 64 characters. Used in `/api/<name>/`, `od.<name>.` and `<name>:`. |
-| `version`                 | Non-empty string: the product package version.                                                  |
-| `od.kind`                 | Always `"product"`.                                                                             |
-| `od.capabilities`         | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.       |
-| `od.optionalCapabilities` | Capabilities the product uses when offered and hides features for otherwise. No duplicates.     |
+The full Motion manifest, with every path of its 15 route ids from the S2 route table, is
+`packages/contracts/examples/motion.open-design.json`; a test validates it and resolves the
+`/studios` overlap with Game. Whether Motion's id is `motion` or `openmotion` is pending (§1.4).
 
-Field names follow the plugin manifest schema (`open-design.plugin.v1.json`). Every other
-field is allowed and ignored by a shell that does not know it; entry points such as routes,
-Super Agent modes and tools arrive later as new optional fields, each with its own version.
+| Field                     | Rule                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `specVersion`             | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                                                                   |
+| `name`                    | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id (§1.4).                                                                                                                                                                                                                                                                          |
+| `version`                 | Non-empty string: the product package version.                                                                                                                                                                                                                                                                                              |
+| `od.kind`                 | Always `"product"`.                                                                                                                                                                                                                                                                                                                         |
+| `od.capabilities`         | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                                                                   |
+| `od.optionalCapabilities` | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                                                                 |
+| `od.app.routes`           | Optional. Routes the shell mounts, each `{ path, expose, mount }` (§1.2). `path`: static segments, `:param`, `:param?` and a final `*`. `expose`: the module exporting `mount`, as a package export subpath (`./MotionEditor`); under module federation the same name is the exposed module. `mount`: the mount entry version, `"1"` today. |
+| `od.app.i18n.namespace`   | Optional. The product's message namespace (§2, `i18n@1`). `^[a-z][a-z0-9-]*$`.                                                                                                                                                                                                                                                              |
+| `od.service.prefix`       | Optional. Where the gateway forwards the product's API: `/api/<id>`.                                                                                                                                                                                                                                                                        |
+| `od.tools.namespace`      | Optional, reserved. Namespace of the product's Agent tools; the shell does not read it yet.                                                                                                                                                                                                                                                 |
+| `od.tracking.product`     | Optional. Product id the shell adds to analytics events; defaults to `name`.                                                                                                                                                                                                                                                                |
+
+Optional fields are checked only when present. Every other field is allowed and ignored by a
+shell that does not know it, and so is a route whose `mount` version the shell does not know;
+Super Agent modes and other entry points arrive later the same way, each with its own version.
+
+The envelope reuses the field names of the plugin manifest schema (`open-design.plugin.v1.json`):
+`specVersion`, `name`, `version`, `od.kind`, `od.capabilities`. New here are
+`od.optionalCapabilities`, the `product` value of `od.kind` (plugin.v1 has `skill`, `scenario`,
+`atom` and `bundle`) and the optional fields above. The rules are stricter than plugin.v1:
+`name` matches `^[a-z][a-z0-9-]*$` (plugin.v1: `^[a-z0-9][a-z0-9._-]*$`) and has at most 64
+characters; `specVersion` is a positive integer string (plugin.v1: any non-empty string); `od`
+and `od.capabilities` are required; capability ids are `name@major`. Aligning this schema with
+plugin.v1 in the open-design repository is a follow-up. Two envelope items of the architecture
+plan are reserved and not defined yet: the declaration of internal tokens, and the rules for
+tool namespaces (`od.tools` only holds the namespace).
 
 - Validate in code with `validateManifest(value)` (returns problems with paths) or
   `isProductManifest(value)`.
@@ -87,11 +118,29 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise
 | Field      | Meaning                                                                                                                                                                                               |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bridge`   | The host bridge, bound to this product (storage prefix, event namespace, tracking product id).                                                                                                        |
-| `basePath` | Prefix the product's routes live under, e.g. `/motion`. Starts with `/`, no trailing slash. Navigation outside it goes through `chrome@1`.                                                            |
+| `basePath` | Static prefix of the mounted route, e.g. `/editor` for `/editor/:projectId` (see below). Starts with `/`, no trailing slash. Navigation outside it goes through `chrome@1`.                           |
 | `locale`   | BCP 47 locale chosen by the shell. Products never negotiate the language; changes arrive as `i18n@1` `localeChanged`.                                                                                 |
 | `env`      | `{ mode, features }`. `mode` is `cloud`, `desktop` or `embedded` (treat unknown modes as `cloud`); `features` are the shell's feature switches (absent key = off). Fixed for the lifetime of a mount. |
 
 Runtime environment and feature switches are mount parameters, not a capability.
+
+#### Routes and `basePath` (pending owner confirmation)
+
+The default rule, implemented by `routeBasePath()`, `matchRoute()` and `mountableRoutes()`:
+
+- Every entry in `od.app.routes` is mounted on its own: the shell loads that entry's `expose`
+  module and calls its `mount`.
+- `ctx.basePath` is the route's static prefix, the segments before the first `:param` or `*`:
+  `/editor/:projectId` mounts with `/editor`. The product's router handles the rest of the URL.
+- When the prefixes of several routes match a URL, within one product or across products, the
+  longest prefix wins, on segment boundaries; a tie goes to the route listed first. Game's
+  `/studios/game` therefore takes `/studios/game/…` from Motion's `/studios/:studioId`.
+- A route whose `mount` version the shell does not know is skipped (§3).
+
+The alternative, one mount point per product with a single `basePath`, does not fit Motion:
+its routes sit under many top-level prefixes (`/motion`, `/editor`, `/explore`, `/create`,
+`/studios`, …), and `/studios` is shared with Game. Which rule holds is for the owner to
+confirm; changing it means changing those three functions.
 
 ### 1.3 Host bridge
 
@@ -140,6 +189,33 @@ products treat a code they do not know like `INTERNAL_ERROR`.
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
 | `UNSUPPORTED`, `INVALID_PARAMS`, `UNAUTHORIZED`, `ORIGIN_DENIED`, `POLICY_DENIED`, `USER_DENIED`, `CONFLICT`, `BUSY`, `NOT_FOUND`, `VERIFICATION_FAILED`, `TIMEOUT`, `EXEC_FAILED`, `INTERNAL_ERROR` | desktop host contract                           |
 | `QUOTA_EXCEEDED`                                                                                                                                                                                     | od-platform: storage writes the browser refuses |
+
+### 1.4 Product identity (pending owner confirmation)
+
+A product goes by an id in several places. Default: the id is the manifest `name`, except for
+analytics, which `od.tracking.product` can override. `productBinding(manifest)` returns these
+values and is the one place the defaults live.
+
+| Where                                                   | Value                                                     | Motion (default) |
+| ------------------------------------------------------- | --------------------------------------------------------- | ---------------- |
+| Registry product name (`registry/products.json`)        | `name`                                                    | `motion`         |
+| API path: the gateway forwards `/api/<registry name>/*` | `od.service.prefix`, which today must equal `/api/<name>` | `/api/motion`    |
+| Storage prefix (`storage@1`)                            | `name`                                                    | `od.motion.`     |
+| Event namespace (`events@1`)                            | `name`                                                    | `motion:`        |
+| Analytics product (`tracking@1`, added by the shell)    | `od.tracking.product`, else `name`                        | `openmotion`     |
+| `HostInfo.product`, the product a bridge is bound to    | `name`                                                    | `motion`         |
+| `data-od-product` on the mount element                  | `name`                                                    | `motion`         |
+| i18n namespace                                          | `od.app.i18n.namespace`                                   | `motion`         |
+| Agent tool namespace (reserved)                         | `od.tools.namespace`                                      | `motion`         |
+
+Pending owner confirmation: is the product id `motion` or `openmotion`? The plan's sketch has
+`"name": "openmotion"` with `"prefix": "/api/motion"`, which the gateway cannot route, since it
+forwards by registry name; the earlier version of this document used both names. The default
+above takes the short id because Motion's events (`motion:*`) and the plan's API, i18n and tool
+namespaces already use it, and keeps `openmotion` for analytics so the existing series
+continue. Deciding otherwise changes `productBinding()` and, if the API path must differ from
+the registry name, the gateway's forwarding. Both are hard to change after release, like the
+storage prefix (§2, `storage@1`).
 
 ## 2. Capabilities v1
 
@@ -287,14 +363,14 @@ group has an `on(event, callback)`, so no capability may define a method named `
 `negotiate(manifest, { specVersion, capabilities })` is a pure function the shell, the
 registry pipeline and the contract tests share. It follows the table in the architecture plan:
 
-| Case                                                            | Result                                                                                                                                                     |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A required capability is missing, or offered at another major   | `load: false`, `outcome: "missing-required-capabilities"`, listed in `missingRequired`. The product's routes show a notice; other products are unaffected. |
-| An optional capability is missing                               | `load: true`, listed in `missingOptional`; the product hides those features.                                                                               |
-| The shell offers capabilities the product did not declare       | Ignored; listed in `ignoredHostCapabilities`.                                                                                                              |
-| The manifest has fields or entry points the shell does not know | Ignored, the rest loads; listed in `ignoredFields` (`od.app`, `author`, …).                                                                                |
-| The manifest `specVersion` is above the shell's                 | `load: false`, `outcome: "unsupported-spec-version"`. The registry keeps the last usable version.                                                          |
-| An unknown capability or method is invoked at runtime           | The bridge returns `UNSUPPORTED`; nothing throws.                                                                                                          |
+| Case                                                            | Result                                                                                                                                                                                                                    |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A required capability is missing, or offered at another major   | `load: false`, `outcome: "missing-required-capabilities"`, listed in `missingRequired`. The product's routes show a notice; other products are unaffected.                                                                |
+| An optional capability is missing                               | `load: true`, listed in `missingOptional`; the product hides those features.                                                                                                                                              |
+| The shell offers capabilities the product did not declare       | Ignored; listed in `ignoredHostCapabilities`.                                                                                                                                                                             |
+| The manifest has fields or entry points the shell does not know | Ignored, the rest loads; listed in `ignoredFields` (`author`, `od.superAgentModes`, …). A route whose `mount` version the shell does not know is an unknown entry point: only that route is skipped (`od.app.routes[1]`). |
+| The manifest `specVersion` is above the shell's                 | `load: false`, `outcome: "unsupported-spec-version"`. The registry keeps the last usable version.                                                                                                                         |
+| An unknown capability or method is invoked at runtime           | The bridge returns `UNSUPPORTED`; nothing throws.                                                                                                                                                                         |
 
 Also: an invalid manifest gives `outcome: "invalid-manifest"` with `problems`; a capability
 offered with status `unavailable` counts as missing; one offered as `degraded` counts as present
@@ -423,8 +499,6 @@ and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
 - **Super Agent entry points** (composer options, tools, artifact cards, panel), **Agent
   tools and the MCP contract**: added later as new entry points, i.e. new optional manifest
   fields, each with its own version. Shells that do not know them ignore them.
-- **Routes in the manifest** (`od.app.routes` with `expose` and a mount version): decided
-  with the sub-app loader (B2); today such fields are ignored.
 - **Theme** (light/dark) and **diagnostics**: no capability yet.
 - **UI components** (entitlement gates, model avatars, settings primitives): UI cannot cross a
   JSON bridge; they belong in a shared UI package.
