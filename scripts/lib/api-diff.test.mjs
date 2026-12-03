@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { apiOf, compareApis, splitStatements } from "./api-diff.mjs";
+import { WIDENABLE_UNIONS, apiOf, compareApis, splitStatements } from "./api-diff.mjs";
 
 // The base mirrors what tsdown builds for `capabilities/chrome.ts` and `mount.ts`. Each
 // experiment below edits it the way the review's API guard experiments (A–D) edited the
@@ -99,7 +99,7 @@ describe("compareApis: additions pass", () => {
       ["/** Goes back in app history. */", "/** Goes back; falls back to `/`. */"],
     );
     const result = check(`${after}export declare const LEAVE_GUARD_TIMEOUT_MS = 10000;\n`);
-    expect(result).toEqual({ breaking: [], added: ["LEAVE_GUARD_TIMEOUT_MS"] });
+    expect(result).toEqual({ breaking: [], added: ["LEAVE_GUARD_TIMEOUT_MS"], widened: [] });
   });
 
   it("accepts an optional trailing parameter but not a required one", () => {
@@ -124,7 +124,7 @@ describe("compareApis: additions pass", () => {
       ["key: string): string", "key: string): string | null"],
     );
     expect(check(after).breaking).toEqual([
-      'ChromeV1.events.leaveRequested.reason: changed (reason:"navigate"|"unmount"|"close" → reason:"navigate"|"unmount")',
+      'ChromeV1.events.leaveRequested.reason: changed (reason:"close"|"navigate"|"unmount" → reason:"navigate"|"unmount")',
       "storageKey: signature changed",
     ]);
   });
@@ -141,7 +141,102 @@ describe("compareApis: additions pass", () => {
         'reason:\n      | "navigate"\n      | "unmount"\n      | "close"',
       ],
     );
-    expect(check(formatted)).toEqual({ breaking: [], added: [] });
+    expect(check(formatted)).toEqual({ breaking: [], added: [], widened: [] });
+  });
+});
+
+// Unions as tsdown builds them from `bridge.ts`, `mount.ts`, `negotiate.ts` and the capabilities.
+// HostErrorCode, RuntimeMode and SessionState are output unions whose unknown members products
+// handle by a documented rule (WIDENABLE_UNIONS); the other two have no such rule.
+const UNIONS = `export type HostErrorCode =
+  | "UNSUPPORTED"
+  | "INVALID_PARAMS"
+  | "INTERNAL_ERROR"
+  | "QUOTA_EXCEEDED";
+export type RuntimeMode = "web" | "desktop" | "embedded";
+export type SessionState = "signed-in" | "signed-out" | "reauth-required" | "unavailable";
+export type NegotiationOutcome = "load" | "invalid-manifest" | "unsupported-spec-version";
+export type ModelCatalog = {
+  status: "ready" | "empty" | "auth-required" | "unavailable";
+  defaults: Record<string, string>;
+};
+export declare function listModels(kind?: "image" | "video"): Promise<ModelCatalog | null>;
+`;
+
+const checkUnions = (after) => check(after, UNIONS);
+
+describe("compareApis: unions", () => {
+  it("passes a new HostErrorCode member: products treat unknown codes as INTERNAL_ERROR", () => {
+    const after = edit(UNIONS, [
+      '  | "QUOTA_EXCEEDED";',
+      '  | "QUOTA_EXCEEDED"\n  | "RATE_LIMITED";',
+    ]);
+    expect(checkUnions(after)).toEqual({
+      breaking: [],
+      added: [],
+      widened: [
+        'HostErrorCode: members added ("RATE_LIMITED"); products treat unknown members as "INTERNAL_ERROR"',
+      ],
+    });
+  });
+
+  it("passes new members of the other open unions, RuntimeMode and SessionState", () => {
+    const after = edit(
+      UNIONS,
+      ['"web" | "desktop" | "embedded"', '"web" | "desktop" | "embedded" | "kiosk"'],
+      ['| "unavailable";\nexport type Neg', '| "unavailable" | "suspended";\nexport type Neg'],
+    );
+    expect(checkUnions(after).breaking).toEqual([]);
+    expect(checkUnions(after).widened).toHaveLength(2);
+    expect([...WIDENABLE_UNIONS.keys()]).toEqual(["HostErrorCode", "RuntimeMode", "SessionState"]);
+  });
+
+  it("passes a union whose members only changed order, at any depth", () => {
+    const after = edit(
+      UNIONS,
+      ['  | "UNSUPPORTED"\n  | "INVALID_PARAMS"', '  | "INVALID_PARAMS"\n  | "UNSUPPORTED"'],
+      ['"web" | "desktop" | "embedded"', '"embedded" | "web" | "desktop"'],
+      ['"load" | "invalid-manifest"', '"invalid-manifest" | "load"'],
+      ['"ready" | "empty" | "auth-required"', '"auth-required" | "ready" | "empty"'],
+      ['"image" | "video"', '"video" | "image"'],
+      ["ModelCatalog | null", "null | ModelCatalog"],
+    );
+    expect(checkUnions(after)).toEqual({ breaking: [], added: [], widened: [] });
+    const reordered = edit(BASE, [
+      '"navigate" | "unmount" | "close"',
+      '"close" | "unmount" | "navigate"',
+    ]);
+    expect(check(reordered)).toEqual({ breaking: [], added: [], widened: [] });
+  });
+
+  it("rejects widening a union that is not open, at the top level or inside a type", () => {
+    const after = edit(
+      UNIONS,
+      ['"unsupported-spec-version";', '"unsupported-spec-version" | "unsupported-mount-version";'],
+      ['"ready" | "empty"', '"ready" | "loading" | "empty"'],
+    );
+    expect(checkUnions(after)).toEqual({
+      breaking: [
+        "NegotiationOutcome: declaration changed",
+        'ModelCatalog.status: changed (status:"auth-required"|"empty"|"ready"|"unavailable" → status:"auth-required"|"empty"|"loading"|"ready"|"unavailable")',
+      ],
+      added: [],
+      widened: [],
+    });
+  });
+
+  it("rejects a removed member, from an open union too", () => {
+    const after = edit(
+      UNIONS,
+      ['  | "INTERNAL_ERROR"\n', ""],
+      ['"web" | "desktop" | "embedded"', '"web" | "desktop" | "kiosk"'],
+      ['"load" | "invalid-manifest" | ', '"load" | '],
+    );
+    expect(checkUnions(after).breaking).toEqual([
+      'HostErrorCode: members removed ("INTERNAL_ERROR")',
+      'RuntimeMode: members removed ("embedded")',
+      "NegotiationOutcome: declaration changed",
+    ]);
   });
 });
 
@@ -201,6 +296,16 @@ describe("the committed API snapshots", () => {
     expect(statements.length).toBeGreaterThan(0);
     expect(statements.filter((statement) => statement.kind === "other")).toEqual([]);
     const api = apiOf(readFileSync(file, "utf8"));
-    expect(compareApis(api, api)).toEqual({ breaking: [], added: [] });
+    expect(compareApis(api, api)).toEqual({ breaking: [], added: [], widened: [] });
   });
+
+  it.each([...WIDENABLE_UNIONS])(
+    "open union %s is a union type in the snapshots and keeps its fallback %s",
+    (name, fallback) => {
+      const api = apiOf(files.map((file) => readFileSync(file, "utf8")).join("\n"));
+      const [code] = api.get(name) ?? [];
+      expect(code).toMatch(new RegExp(`^type ${name}=`));
+      expect(code?.slice(`type ${name}=`.length).split("|")).toContain(fallback);
+    },
+  );
 });

@@ -3,13 +3,30 @@
 // consumers of another. No I/O here, so the rules are unit-tested (api-diff.test.mjs).
 //
 // An API is the set of names an entry point exports. Each name maps to the declarations
-// behind it, compared without comments and whitespace. Against a published base:
+// behind it, compared without comments and whitespace, with the members of every union sorted
+// (so reordering a union changes nothing). Against a published base:
 // - a name that disappears is breaking;
 // - a declaration that changes is breaking, except for additions that cannot break anyone:
-//   a new optional member (`name?:`) in an object type or interface, at any depth, and a new
-//   optional trailing parameter of a function;
+//   a new optional member (`name?:`) in an object type or interface, at any depth, a new
+//   optional trailing parameter of a function, and a new member of a union listed in
+//   `WIDENABLE_UNIONS`;
 // - a new required member is breaking: old products or hosts do not provide it.
 // Names that only exist in the current API are additions.
+
+/**
+ * Output unions that may gain members within a major: values the shell hands to products, for
+ * which docs/contract.md tells products how to treat a value they do not know. Name → that
+ * value. A new member breaks no product that follows the rule; a removed member still breaks.
+ * Every other union is closed: widening it is a breaking change, because a product or host
+ * written against the old members has no rule for the new one.
+ *
+ * @type {ReadonlyMap<string, string>}
+ */
+export const WIDENABLE_UNIONS = new Map([
+  ["HostErrorCode", '"INTERNAL_ERROR"'],
+  ["RuntimeMode", '"web"'],
+  ["SessionState", '"unavailable"'],
+]);
 
 /**
  * @typedef {{ exported: string, local: string, from?: string }} ExportItem
@@ -177,14 +194,16 @@ function importBindings(code) {
 }
 
 /**
- * Changes from `base` to `current` that break consumers, and the names `current` adds.
+ * Changes from `base` to `current` that break consumers, the names `current` adds, and the
+ * unions in `WIDENABLE_UNIONS` that gained members.
  *
  * @param {Map<string, string[]>} base
  * @param {Map<string, string[]>} current
- * @returns {{ breaking: string[], added: string[] }}
+ * @returns {{ breaking: string[], added: string[], widened: string[] }}
  */
 export function compareApis(base, current) {
   const breaking = [];
+  const widened = [];
   for (const [name, baseCodes] of base) {
     const currentCodes = current.get(name);
     if (!currentCodes) {
@@ -195,12 +214,37 @@ export function compareApis(base, current) {
     const unmatchedBase = baseCodes.filter((code) => !currentCodes.includes(code));
     unmatchedBase.forEach((code, index) => {
       const counterpart = unmatchedCurrent[index];
+      const union = counterpart === undefined ? null : compareOpenUnion(name, code, counterpart);
       if (counterpart === undefined) breaking.push(`${name}: a declaration was removed`);
-      else breaking.push(...compareDeclarations(name, code, counterpart));
+      else if (union === null) breaking.push(...compareDeclarations(name, code, counterpart));
+      else if (union.removed.length > 0) {
+        breaking.push(`${name}: members removed (${union.removed.join(" | ")})`);
+      } else {
+        const fallback = WIDENABLE_UNIONS.get(name);
+        widened.push(
+          `${name}: members added (${union.added.join(" | ")}); products treat unknown members as ${fallback}`,
+        );
+      }
     });
   }
   const added = [...current.keys()].filter((name) => !base.has(name));
-  return { breaking, added };
+  return { breaking, added, widened };
+}
+
+/**
+ * Members a union in `WIDENABLE_UNIONS` lost and gained, when both declarations are
+ * `type Name = A | B …`; null for any other name or declaration.
+ */
+function compareOpenUnion(name, before, after) {
+  if (!WIDENABLE_UNIONS.has(name)) return null;
+  const prefix = `type ${name}=`;
+  if (!before.startsWith(prefix) || !after.startsWith(prefix)) return null;
+  const membersBefore = splitAtDepth(before.slice(prefix.length), "|");
+  const membersAfter = splitAtDepth(after.slice(prefix.length), "|");
+  return {
+    removed: membersBefore.filter((member) => !membersAfter.includes(member)),
+    added: membersAfter.filter((member) => !membersBefore.includes(member)),
+  };
 }
 
 /** Problems that make `after` incompatible with `before` (both canonical declarations). */
@@ -315,7 +359,8 @@ function members(body) {
 
 /**
  * Comments removed, whitespace kept only between words, trailing separators and leading
- * union bars dropped, and bundler renames (`Foo$1`) undone. Formatting then cannot change it.
+ * union bars dropped, bundler renames (`Foo$1`) undone and union members sorted. Formatting
+ * and the order of union members then cannot change it.
  */
 function canonical(code) {
   const tokens = tokenize(stripComments(code));
@@ -332,17 +377,72 @@ function canonical(code) {
     ) {
       return;
     }
-    kept.push(token);
+    kept.push(/^[\w$]/.test(token) ? baseName(token) : token);
   });
   let out = "";
   let previous = "";
-  for (const token of kept) {
-    const word = /^[\w$]/.test(token);
-    if (word && /[\w$]$/.test(previous)) out += " ";
-    out += word ? baseName(token) : token;
+  for (const token of sortUnions(kept)) {
+    if (/^[\w$]/.test(token) && /[\w$]$/.test(previous)) out += " ";
+    out += token;
     previous = token;
   }
   return out;
+}
+
+const CLOSING = { "{": "}", "(": ")", "[": "]", "<": ">" };
+/**
+ * Tokens that end the type expression before them. A union never spans one: `|` binds tighter
+ * than `extends`, `?`, `:`, `=>`, `in`, `as` and `is`, and looser than `&`, `keyof` or `[]`.
+ */
+const UNION_BOUNDARY = new Set([",", ";", ":", "=", "?", "=>", "extends", "in", "as", "is"]);
+
+/**
+ * The tokens with the members of every union in a stable order, at every depth:
+ * `"b" | { k: "y" | "x" } | "a"` becomes `"a" | "b" | { k: "x" | "y" }`. A bracketed group is
+ * part of the member it appears in, and is sorted inside on its own.
+ */
+function sortUnions(tokens) {
+  let index = 0;
+  /** Reads up to (not including) `close`; returns the tokens with each union sorted. */
+  const sequence = (close) => {
+    const out = [];
+    let operands = [[]];
+    const flush = () => {
+      if (operands.length > 1) {
+        operands.sort((a, b) => {
+          const left = a.join(" ");
+          const right = b.join(" ");
+          return left < right ? -1 : left > right ? 1 : 0;
+        });
+      }
+      operands.forEach((operand, position) => {
+        if (position > 0) out.push("|");
+        out.push(...operand);
+      });
+      operands = [[]];
+    };
+    while (index < tokens.length && tokens[index] !== close) {
+      const token = tokens[index];
+      index += 1;
+      if (token === "|") {
+        operands.push([]);
+      } else if (UNION_BOUNDARY.has(token)) {
+        flush();
+        out.push(token);
+      } else {
+        const operand = operands.at(-1);
+        operand.push(token);
+        const closing = CLOSING[token];
+        if (closing !== undefined) {
+          operand.push(...sequence(closing));
+          if (index < tokens.length) operand.push(tokens[index++]);
+        }
+      }
+    }
+    flush();
+    return out;
+  };
+  return sequence(undefined);
 }
 
 function tokenize(code) {

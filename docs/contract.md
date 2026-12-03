@@ -238,7 +238,8 @@ live reference to the other's objects. `provideCapability("session@1", handlers)
 a provider against the spec. The shell creates one bridge per mounted product.
 
 Error codes are the desktop contract's codes plus the additions below. Hosts only add codes;
-products treat a code they do not know like `INTERNAL_ERROR`.
+products treat a code they do not know like `INTERNAL_ERROR`, so the API guard lets
+`HostErrorCode` gain members (§6).
 
 | Code                                                                                                                                                                                                 | Source                                          |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -576,21 +577,33 @@ and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
   dist-tag.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
   entry point (`@open-design/contracts`, `@open-design/contracts/testing`,
-  `@open-design/shell-sdk`, `@open-design/shell-sdk/react`), formatted, one file per entry and split by source module where an
-  entry would pass the 800-line budget. `scripts/check-api.mjs` runs in `pnpm check` and CI:
+  `@open-design/shell-sdk`, `@open-design/shell-sdk/react`), formatted, one file per entry and
+  split by source module where an entry would pass the 800-line budget. `scripts/check-api.mjs` runs in `pnpm check` and CI:
   1. The build must match the committed snapshots, so every API change shows up in review.
      After an intended addition run `pnpm api:update` and commit the snapshots.
   2. The build is compared with the snapshots on the base commit: in CI the pull request's base
      (or the previous `main` on a push), locally the merge base with `origin/main`. A removed
      export, a changed declaration, a removed member or a new required member fails; new
-     exports, new optional members (`name?:`, at any depth) and new optional trailing
-     parameters pass. `pnpm api:update` refuses to write snapshots that fail this check, so
-     breaking changes are blocked by CI, not by review; `api:update` is only for additions.
+     exports, new optional members (`name?:`, at any depth), new optional trailing parameters
+     and new members of an open union (below) pass. The order of union members does not
+     matter. `pnpm api:update` refuses to write snapshots that fail this check, so breaking
+     changes are blocked by CI, not by review; `api:update` is only for additions.
 
   Consequences: a method, event or field added to an existing capability within its major is
   declared optional (`name?:`), since older shells and products do not have it. Widening a
-  union (a new error code, a new runtime mode) is reported as a change as well; whether and how
-  to allow it is open (§10).
+  union is a breaking change, except for the open unions: output unions for which this
+  document tells products how to treat a value they do not know. They may gain members within a
+  major; removing a member still fails.
+
+  | Open union      | Unknown values are treated as | Rule in         |
+  | --------------- | ----------------------------- | --------------- |
+  | `HostErrorCode` | `INTERNAL_ERROR`              | §1.3            |
+  | `RuntimeMode`   | `web`                         | §1.2            |
+  | `SessionState`  | `unavailable`                 | §2, `session@1` |
+
+  The list is `WIDENABLE_UNIONS` in `scripts/lib/api-diff.mjs`. A union joins it only together
+  with such a rule here; `models@1` `status` and `NegotiationOutcome` have none, so they are
+  closed.
 
 ## 7. Not in v1
 
@@ -643,16 +656,13 @@ differences are `features` (§1.2), Motion keeps all of its pages during the pil
 1. **Differences from the desktop host contract** (§1.3): `info()` returns `HostInfo` instead of
    `HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) instead of a
    bare name. Both are deliberate; keeping them needs the owner's agreement.
-2. **What the API guard lets through** (§6): widening a union (a new error code, a new runtime
-   mode) is reported as a change, and methods added within a capability major must be optional
-   members. Whether to allow either explicitly is open.
-3. **The `common` namespace and product messages in the shell.** Products may get `common`
+2. **The `common` namespace and product messages in the shell.** Products may get `common`
    through a new optional `i18n@1` method (for example `getMessages({ namespace, locale })`), a
    published package they bundle, or the React entry. The same choice decides how the shell
    translates `od.app.nav` labels without loading the product.
-4. **Separate namespace fields.** `od.app.i18n.namespace` and `od.tools.namespace` are still
+3. **Separate namespace fields.** `od.app.i18n.namespace` and `od.tools.namespace` are still
    their own fields, set to `name` by convention. They could be dropped and derived from `name`.
-5. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
+4. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
    existing series depends on the id its current events carry; B3 checks.
 
 Not verified yet: a product that brings its own router and React root through `mount()` has not

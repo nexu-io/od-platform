@@ -6,8 +6,9 @@
 // 1. Snapshot. The declarations tsdown built must match the committed snapshots in
 //    `packages/*/api/`, so every API change shows up in review. `pnpm api:update` rewrites them.
 // 2. Base. Compared with the snapshots on the base commit, nothing may be removed or changed;
-//    only additions pass (rules in scripts/lib/api-diff.mjs). `--update` refuses to write a
-//    snapshot that breaks the base, so updating the snapshot cannot wave a breaking change through.
+//    only additions pass, new members of the output unions in `WIDENABLE_UNIONS` included
+//    (rules in scripts/lib/api-diff.mjs). `--update` refuses to write a snapshot that breaks the
+//    base, so updating the snapshot cannot wave a breaking change through.
 //
 // Usage: node scripts/check-api.mjs [--update] [--base <commit> | --merge-base <ref>]
 //   --base <commit>     compare with the snapshots at <commit>; CI passes the PR base or the
@@ -127,10 +128,12 @@ process.exit(failed ? 1 : 0);
 /** Prints, per entry, what the build adds to or breaks in the committed snapshots. */
 function summarize(indent) {
   for (const [entry, { api }] of built) {
-    const { breaking: changed, added } = compareApis(committed.get(entry) ?? new Map(), api);
-    if (added.length === 0 && changed.length === 0) continue;
+    const comparison = compareApis(committed.get(entry) ?? new Map(), api);
+    const { breaking: changed, added, widened } = comparison;
+    if (added.length === 0 && changed.length === 0 && widened.length === 0) continue;
     console.log(`${indent}${entry}, compared with the committed snapshot:`);
     for (const name of added) console.log(`${indent}  + ${name}`);
+    for (const union of widened) console.log(`${indent}  + ${union}`);
     for (const change of changed) console.log(`${indent}  ! ${change}`);
   }
 }
@@ -152,12 +155,15 @@ function checkBase(base) {
     return [];
   }
   const problems = [];
+  const widenings = [];
   for (const [entry, api] of apis) {
-    const { breaking: changes } = compareApis(api, built.get(entry)?.api ?? new Map());
+    const { breaking: changes, widened } = compareApis(api, built.get(entry)?.api ?? new Map());
     problems.push(...changes.map((change) => `${entry}: ${change}`));
+    widenings.push(...widened.map((union) => `${entry}: ${union}`));
   }
   if (problems.length === 0) {
     console.log(`API base check: no breaking changes against ${base.label}.`);
+    for (const union of widenings) console.log(`  widened output union, allowed: ${union}`);
     return [];
   }
   console.error(`API base check: the build breaks the API published at ${base.label}:`);
