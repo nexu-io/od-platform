@@ -1,6 +1,7 @@
 {
   "name": "od-platform",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @open-design/shell dev",
@@ -12,10 +13,11 @@
     "format:check": "oxfmt --check",
     "knip": "knip",
     "size": "node scripts/check-file-size.mjs",
-    "check": "pnpm format:check && pnpm lint && pnpm size && pnpm build && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm knip",
+    "check": "pnpm format:check && pnpm lint && pnpm size && pnpm build && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm license:check && pnpm knip",
     "api:check": "node scripts/check-api.mjs --merge-base origin/main",
     "api:update": "pnpm --filter @open-design/contracts --filter @open-design/shell-sdk build && node scripts/check-api.mjs --update --merge-base origin/main",
-    "contract:pack": "node scripts/check-contract-pack.mjs"
+    "contract:pack": "node scripts/check-contract-pack.mjs",
+    "license:check": "node scripts/check-license.mjs"
   },
   "devDependencies": {
     "@types/node": "catalog:",

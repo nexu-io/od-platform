@@ -21,6 +21,8 @@ Product code (Motion, Game, …) lives in each product's own repository, never h
 - The shell never imports product source. Products arrive through the registry and the contract.
 - Products never import shell source. They use `@open-design/shell-sdk` and `@open-design/contracts`.
 - No file over 800 lines (tests and CSS: 1,500). Split instead of growing a file.
+- Every `package.json` declares `"license": "Apache-2.0"`. Packages keep no LICENSE of their own;
+  `pnpm pack` adds the root `LICENSE` to each tarball (`pnpm license:check`).
 - Do not disable lint rules inline to get a change through; fix the code or raise it in review.
 
 ## Commands
@@ -30,7 +32,7 @@ Use pnpm (version pinned in `package.json`; run through corepack).
 - `pnpm install` — install
 - `pnpm dev` — shell dev server (start the gateway with `pnpm --filter @open-design/gateway dev`)
 - `pnpm check` — everything CI runs: format, lint, size, build, API snapshot, typecheck, test,
-  packed contract tests, knip
+  packed contract tests, license, knip
 - `pnpm format` — fix formatting
 - `pnpm api:update` — rewrite the API snapshots (`packages/*/api/`) after an intended, additive
   API change; it refuses changes that break the API on `origin/main` (see `docs/contract.md`)

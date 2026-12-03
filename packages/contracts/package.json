@@ -2,6 +2,7 @@
   "name": "@open-design/contracts",
   "version": "0.1.0-alpha.0",
   "description": "Contract between the OpenDesign platform shell and openX product apps: manifest, host bridge, capabilities, negotiation and contract tests.",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nexu-io/od-platform.git",

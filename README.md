@@ -16,3 +16,8 @@ corepack enable
 pnpm install
 pnpm check
 ```
+
+## License
+
+Apache-2.0. The text is in [`LICENSE`](LICENSE); every package published from `packages/`
+carries the same file.

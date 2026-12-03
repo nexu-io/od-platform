@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
+import { pnpm } from "./lib/pnpm.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const contracts = join(root, "packages/contracts");
@@ -94,17 +95,6 @@ try {
 } finally {
   if (ok && process.env.OD_KEEP_SMOKE !== "1") rmSync(work, { recursive: true, force: true });
   else console.error(`Kept ${work}`);
-}
-
-function pnpm(args, cwd) {
-  const exec = process.env.npm_execpath;
-  const [command, prefix] =
-    exec && /pnpm/.test(exec)
-      ? /\.[cm]?js$/.test(exec)
-        ? [process.execPath, [exec]]
-        : [exec, []]
-      : ["pnpm", []];
-  execFileSync(command, [...prefix, ...args], { cwd, stdio: "inherit" });
 }
 
 /** Exact versions from the `catalog:` block of pnpm-workspace.yaml. */

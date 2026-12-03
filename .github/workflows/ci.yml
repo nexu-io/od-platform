@@ -48,5 +48,7 @@ jobs:
         run: pnpm test
       - name: Contract tests from the packed tarball
         run: pnpm contract:pack
+      - name: License in every package and tarball
+        run: pnpm license:check
       - name: Unused code (knip)
         run: pnpm knip
