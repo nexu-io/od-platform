@@ -722,10 +722,15 @@ router under the `/motion` basename.
   one, keeping the query string and hash, so bookmarks, shared links and links in sent emails
   keep working. The redirect table and its tests are built in B2; Motion does not keep the old
   paths.
-- **Ownership pending** (§10) marks pages that might become shell pages instead of Motion's (the
-  impl plan counts Explore, Assets, Models, Design and Agent under Motion for now). If one of
-  them moves to the shell, its old URL redirects to the shell page instead, and its new URL
-  below is not created.
+- **Owners are decided for the pilot.** Every page in the first table is Motion's: Explore,
+  Assets, Models (model hub and model overview), Design, the Agent placeholder, Templates,
+  Skills, Scenarios and Brand kit included. The MCP setup page is Motion's during the pilot; its
+  final owner is decided together with C6. Settings and the 404 page are the shell's; `/game`
+  and `/studios/game` are Game's.
+- **`/` is the shell's.** While Motion is the only enabled product, the shell redirects `/` to
+  `/motion/explore`, as `/` leads to `/explore` today. B2 implements it.
+- **Platform pages are added, not moved.** A page shared across products later becomes a new
+  shell route; Motion's paths in this table do not change.
 - Parameters keep their names; `*` keeps the rest of the path.
 
 | Route id       | Current URL (createAppRouter line)                                                                                                                   | New URL                                                                                                                                                            | Owner                                                |
@@ -739,21 +744,22 @@ router under the `/motion` basename.
 | skills         | `/studios/:studioId` (62), `/skills` (69), `/skills/:id` (70)                                                                                        | `/motion/studios/:studioId`, `/motion/skills`, `/motion/skills/:id`                                                                                                | Motion                                               |
 | brand-kit      | `/brand-kit` (78), `/brand-kit/:id` (79)                                                                                                             | `/motion/brand-kit`, `/motion/brand-kit/:id`                                                                                                                       | Motion                                               |
 | templates      | `/templates` (84), an overlay                                                                                                                        | `/motion/templates`                                                                                                                                                | Motion                                               |
-| explore        | `/` (47, redirects to `/explore` today), `/explore` (48), `/explore/:community` (49)                                                                 | `/motion/explore`, `/motion/explore/:community`; `/` is the shell's (no product owns it) and leads to Explore wherever it ends up                                  | Ownership pending: shell or Motion                   |
-| assets         | `/assets` (76), `/assets/:id` (77)                                                                                                                   | `/motion/assets`, `/motion/assets/:id`                                                                                                                             | Ownership pending: shell or Motion                   |
-| model-hub      | `/model-hub` (71), `/model-hub/:id` (72), `/models/hub/:id` (73)                                                                                     | `/motion/model-hub`, `/motion/model-hub/:id`, `/motion/models/hub/:id`                                                                                             | Ownership pending: shell or Motion                   |
-| model-overview | `/models/:id` (74), `/models/*` (75)                                                                                                                 | `/motion/models/:id`, `/motion/models/*`                                                                                                                           | Ownership pending: shell or Motion                   |
-| design         | `/design` (54), `/design/projects/:projectId` (55), `/design/:scene` (56)                                                                            | `/motion/design`, `/motion/design/projects/:projectId`, `/motion/design/:scene`                                                                                    | Ownership pending: Motion or a future Design product |
-| agent          | `/agent` (67), `/super-agent` (68)                                                                                                                   | `/motion/agent`, `/motion/super-agent`                                                                                                                             | Ownership pending: shell or Motion                   |
+| explore        | `/explore` (48), `/explore/:community` (49)                                                                                                          | `/motion/explore`, `/motion/explore/:community`                                                                                                                    | Motion                                               |
+| assets         | `/assets` (76), `/assets/:id` (77)                                                                                                                   | `/motion/assets`, `/motion/assets/:id`                                                                                                                             | Motion                                               |
+| model-hub      | `/model-hub` (71), `/model-hub/:id` (72), `/models/hub/:id` (73)                                                                                     | `/motion/model-hub`, `/motion/model-hub/:id`, `/motion/models/hub/:id`                                                                                             | Motion                                               |
+| model-overview | `/models/:id` (74), `/models/*` (75)                                                                                                                 | `/motion/models/:id`, `/motion/models/*`                                                                                                                           | Motion                                               |
+| design         | `/design` (54), `/design/projects/:projectId` (55), `/design/:scene` (56)                                                                            | `/motion/design`, `/motion/design/projects/:projectId`, `/motion/design/:scene`                                                                                    | Motion                                               |
+| agent          | `/agent` (67), `/super-agent` (68), a placeholder                                                                                                    | `/motion/agent`, `/motion/super-agent`                                                                                                                             | Motion                                               |
+| mcp            | `/mcp-setup` (82), `/mcp-setup/:client` (83)                                                                                                         | `/motion/mcp-setup`, `/motion/mcp-setup/:client`                                                                                                                   | Motion during the pilot; final owner decided with C6 |
 
 URLs that are not Motion's:
 
-| Current URL                                  | New URL                              | Owner             |
-| -------------------------------------------- | ------------------------------------ | ----------------- |
-| `/settings` (80), `/settings/:section` (81)  | unchanged                            | shell             |
-| `/404` (87), `*` (88)                        | unchanged                            | shell             |
-| `/game` (66), `/studios/game` (61)           | `/game`                              | Game              |
-| `/mcp-setup` (82), `/mcp-setup/:client` (83) | unchanged until its owner is decided | Ownership pending |
+| Current URL                                 | New URL                                                                             | Owner |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- | ----- |
+| `/settings` (80), `/settings/:section` (81) | unchanged                                                                           | shell |
+| `/404` (87), `*` (88)                       | unchanged                                                                           | shell |
+| `/` (47, redirects to `/explore` today)     | `/`, redirecting to `/motion/explore` while Motion is the only enabled product (B2) | shell |
+| `/game` (66), `/studios/game` (61)          | `/game`                                                                             | Game  |
 
 Order matters in the redirect table: `/studios/game` goes to `/game` and must be matched before
 Motion's `/studios/:studioId`. After the move the two products no longer share `/studios`.
@@ -762,25 +768,23 @@ Motion's `/studios/:studioId`. After the move the two products no longer share `
 
 Decided in this version: the product id is the manifest `name` (§1.4), each product has one
 mount point under `/<name>` (§1.2), runtime modes say where the app is presented and backend
-differences are `features` (§1.2), storage keys are `od.<name>.v<schemaVersion>.<key>` (§2,
-`storage@1`), and the platform provides `@open-design/shell-sdk/react` (§8). Still open:
+differences are `features` (§1.2), Motion keeps all of its pages during the pilot (§9), storage
+keys are `od.<name>.v<schemaVersion>.<key>` (§2, `storage@1`), and the platform provides
+`@open-design/shell-sdk/react` (§8). Still open:
 
-1. **Page ownership.** Explore, Assets, Models (model hub and model overview), Design and Agent
-   are Motion's for now; each may become a shell page (Design: a Design product). `/mcp-setup`
-   has no owner yet. The decision changes the redirect table in §9 and Motion's navigation.
-2. **Differences from the desktop host contract** (§1.3): `info()` returns `HostInfo` instead of
+1. **Differences from the desktop host contract** (§1.3): `info()` returns `HostInfo` instead of
    `HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) instead of a
    bare name. Both are deliberate; keeping them needs the owner's agreement.
-3. **What the API guard lets through** (§6): widening a union (a new error code, a new runtime
+2. **What the API guard lets through** (§6): widening a union (a new error code, a new runtime
    mode) is reported as a change, and methods added within a capability major must be optional
    members. Whether to allow either explicitly is open.
-4. **The `common` namespace and product messages in the shell.** Products may get `common`
+3. **The `common` namespace and product messages in the shell.** Products may get `common`
    through a new optional `i18n@1` method (for example `getMessages({ namespace, locale })`), a
    published package they bundle, or the React entry. The same choice decides how the shell
    translates `od.app.nav` labels without loading the product.
-5. **Separate namespace fields.** `od.app.i18n.namespace` and `od.tools.namespace` are still
+4. **Separate namespace fields.** `od.app.i18n.namespace` and `od.tools.namespace` are still
    their own fields, set to `name` by convention. They could be dropped and derived from `name`.
-6. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
+5. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
    existing series depends on the id its current events carry; B3 checks.
 
 Not verified yet: a product that brings its own router and React root through `mount()` has not
