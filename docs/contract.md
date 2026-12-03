@@ -222,7 +222,7 @@ type HostInvokeResult<T> =
 Compatibility with the desktop host contract: its `HostInvokeResult`, `HostErrorCode` and
 `HostCapabilityDescriptor` are assignable to the types here, and a desktop bridge fits apart
 from `info()`; a type test (`packages/contracts/src/desktop-compat.test.ts`, run by
-`pnpm typecheck`) keeps it so. Two differences are deliberate (keeping them is open, §10):
+`pnpm typecheck`) keeps it so. Two differences are deliberate and stay:
 `info()` returns `HostInfo` (with the bound `product` and `specVersion`) instead of the desktop
 `HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) where the
 desktop passes a bare name. `QUOTA_EXCEEDED` also makes a result from here unassignable to the
@@ -372,6 +372,9 @@ the product's service.
 | `setTitle`             | `{ title \| null }` → `null`. The only way to change `document.title`.                                   |
 | `setLeaveGuard`        | `{ guard: { message } \| null }` → `null`                                                                |
 | event `leaveRequested` | `{ reason: "navigate" \| "unmount" \| "close" }`                                                         |
+
+Settings sections belong to the shell. During the pilot the `mcp` section only holds a link to
+Motion's MCP setup page, `/motion/mcp-setup`; who owns MCP setup in the end is decided with C6.
 
 In-app paths: every path a product hands the shell to go to later (`navigate.to`,
 `back.fallback`, and `returnTo` in `requestSignIn`, `savePendingIntent`, `reportAuthFailure`
@@ -644,23 +647,51 @@ Where each of Motion's current URLs goes under `/motion`, and who owns each page
 
 ## 10. Open questions
 
-Decided in this version: the product id is the manifest `name` (§1.4), each product has one
-mount point under `/<name>` (§1.2), runtime modes say where the app is presented and backend
-differences are `features` (§1.2), Motion keeps all of its pages during the pilot
-([Motion's migration](motion-migration.md#2-urls)), storage keys are
-`od.<name>.v<schemaVersion>.<key>` (§2, `storage@1`), and the platform provides
-`@open-design/shell-sdk/react` (§8). Still open:
+Decided in this version:
 
-1. **Differences from the desktop host contract** (§1.3): `info()` returns `HostInfo` instead of
-   `HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) instead of a
-   bare name. Both are deliberate; keeping them needs the owner's agreement.
-2. **The `common` namespace and product messages in the shell.** Products may get `common`
-   through a new optional `i18n@1` method (for example `getMessages({ namespace, locale })`), a
-   published package they bundle, or the React entry. The same choice decides how the shell
-   translates `od.app.nav` labels without loading the product.
-3. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
-   existing series depends on the id its current events carry; B3 checks.
+- The product id is the manifest `name` (§1.4). The product's message and tool namespaces are
+  that name; the manifest has no separate fields for them.
+- Each product has one mount point, under `/<name>` (§1.2).
+- Runtime modes say where the app is presented; backend differences are `features` (§1.2).
+- Storage keys are `od.<name>.v<schemaVersion>.<key>` (§2, `storage@1`).
+- The platform provides `@open-design/shell-sdk/react` (§8).
+- The two differences from the desktop host contract stay (§1.3).
+- The API guard lets the open unions gain members and ignores the order of union members
+  (§6).
+- Motion keeps all of its pages during the pilot
+  ([Motion's migration](motion-migration.md#2-urls)), and the settings page's MCP section only
+  links to Motion's MCP setup page (§2, `chrome@1`).
+
+Still open, with the step that has to settle each one and the current leaning:
+
+1. **The `common` namespace and navigation labels** (§8, message namespaces). Settle before B2
+   starts: the shell's navigation needs the answer. `i18n@1` has no way to read `common`, and
+   the shell does not load a product's messages, so it cannot translate `od.app.nav` labels.
+   Options for `common`: a new optional `i18n@1` method such as
+   `getMessages({ namespace, locale })`, a published package products bundle, or the React
+   entry. Options for labels: the same mechanism, or labels written per locale in the manifest,
+   following `title` and `title_i18n`. Leaning: labels in the manifest, so the shell shows them
+   without loading the product; `common` through the optional method, which works under module
+   federation and in an iframe alike.
+2. **`/` with more than one product enabled.** Settle in B2, which builds the shell's routes.
+   Only the case with Motion alone is decided: `/` redirects to `/motion/explore`. Options:
+   redirect to the first enabled product in the registry, or a shell home page. Leaning: the
+   redirect, which is enough until Game joins.
+3. **Where `features` come from** (§1.2). Settle before B2 starts. The platform packages define
+   no keys; the product that reads a key names it. The shell could take the values from each
+   registry entry, per environment, or from deployment config. Leaning: the registry entry,
+   next to `serviceUrl`.
+4. **Motion's analytics series** (§1.4). Settle in B3. Whether Motion needs
+   `od.tracking.product` to continue its series depends on how its current events record the
+   product on the server; B3 checks that first. Motion's tracker sends no product field today,
+   so the server probably derives it from the endpoint (not verified).
+5. **Tracker receipts** ([Motion's migration](motion-migration.md#1-moving-off-the-shell-modules)).
+   Settle in B3. The tracker maps the shell's answers to Motion's old receipts; the alternative
+   is an optional field in the `tracking@1` results that carries the receipt. Leaning: keep the
+   mapping, and close this once B3 confirms that no Motion code depends on the receipt values;
+   a search found only code that waits for the promise.
 
 Not verified yet: a product that brings its own router and React root through `mount()` has not
-been run under module federation (S3 verified remote components under the host's router). B4
-or B7 should run it once.
+been run under module federation (S3 verified remote components under the host's router). This
+needs a run, not a decision: B4 adds a minimal case, a remote module that exports `mount`,
+creates its own root and gives its router `basePath` as the basename, or B7 runs it.

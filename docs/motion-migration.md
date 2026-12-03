@@ -147,8 +147,9 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
 - **Owners are decided for the pilot.** Every page in the first table is Motion's: Explore,
   Assets, Models (model hub and model overview), Design, the Agent placeholder, Templates,
   Skills, Scenarios and Brand kit included. The MCP setup page is Motion's during the pilot; its
-  final owner is decided together with C6. Settings and the 404 page are the shell's; `/game`
-  and `/studios/game` are Game's.
+  final owner is decided together with C6. Settings and the 404 page are the shell's; the
+  settings page's MCP section (`/settings/mcp`) only links to `/motion/mcp-setup` during the
+  pilot. `/game` and `/studios/game` are Game's.
 - **`/` is the shell's.** While Motion is the only enabled product, the shell redirects `/` to
   `/motion/explore`, as `/` leads to `/explore` today. B2 implements it.
 - **Platform pages are added, not moved.** A page shared across products later becomes a new
