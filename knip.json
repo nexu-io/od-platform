@@ -6,5 +6,6 @@
     },
     "apps/*": {},
     "packages/*": {}
-  }
+  },
+  "ignore": ["packages/*/api/**"]
 }

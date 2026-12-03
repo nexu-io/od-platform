@@ -12,7 +12,9 @@
     "format:check": "oxfmt --check",
     "knip": "knip",
     "size": "node scripts/check-file-size.mjs",
-    "check": "pnpm format:check && pnpm lint && pnpm size && pnpm build && pnpm typecheck && pnpm test && pnpm knip"
+    "check": "pnpm format:check && pnpm lint && pnpm size && pnpm build && pnpm api:check && pnpm typecheck && pnpm test && pnpm knip",
+    "api:check": "node scripts/check-api.mjs",
+    "api:update": "pnpm --filter @open-design/contracts build && node scripts/check-api.mjs --update"
   },
   "devDependencies": {
     "@types/node": "catalog:",
