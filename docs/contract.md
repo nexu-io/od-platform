@@ -178,6 +178,15 @@ type HostInvokeResult<T> =
 - `subscribe` never throws. Subscribing to an unknown event returns an inert unsubscribe.
   A callback that throws does not affect the shell or other subscribers.
 
+Compatibility with the desktop host contract: its `HostInvokeResult`, `HostErrorCode` and
+`HostCapabilityDescriptor` are assignable to the types here, and a desktop bridge fits apart
+from `info()`; a type test (`packages/contracts/src/desktop-compat.test.ts`, run by
+`pnpm typecheck`) keeps it so. Two differences are deliberate and pending owner confirmation:
+`info()` returns `HostInfo` (with the bound `product` and `specVersion`) instead of the desktop
+`HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) where the
+desktop passes a bare name. `QUOTA_EXCEEDED` also makes a result from here unassignable to the
+desktop type.
+
 Shells build bridges with `createHostBridge({ info, providers })`, which enforces these rules in
 one place and passes copies of params, results and event payloads, so neither side keeps a
 live reference to the other's objects. `provideCapability("session@1", handlers)` type-checks
