@@ -556,9 +556,11 @@ cascade.
   styles cover them.
 
 `pnpm contract:pack` (part of `pnpm check`) proves this works outside od-platform: it packs
-`@open-design/contracts`, installs the tarball into a copy of
-`packages/contracts/smoke/external-product` in a temporary directory outside the workspace,
-and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
+`@open-design/contracts` and `@open-design/shell-sdk`, installs the tarballs with React into a
+copy of `packages/contracts/smoke/external-product` in a temporary directory outside the
+workspace, and runs that project's tests: the contract tests, the SDK over the fake shell, and
+the React entry rendered with the project's own React. Set `OD_KEEP_SMOKE=1` to keep the
+directory.
 
 ## 6. Versioning
 

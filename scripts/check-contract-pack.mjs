@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// Proves the contract tests run in a repository without od-platform source.
+// Proves the published packages work in a repository without od-platform source: the
+// contract tests, the shell SDK and its React entry.
 //
-// 1. Packs @open-design/contracts with `pnpm pack` (run `pnpm build` first).
+// 1. Packs @open-design/contracts and @open-design/shell-sdk with `pnpm pack` (run
+//    `pnpm build` first).
 // 2. Copies packages/contracts/smoke/external-product to a fresh directory outside the
-//    workspace and installs the tarball there, plus vitest and happy-dom from the registry
-//    at the versions pinned in the workspace catalog. No workspace links.
-// 3. Runs that project's contract tests.
+//    workspace and installs the tarballs there, plus react, react-dom, vitest and happy-dom
+//    from the registry at the versions pinned in the workspace catalog. No workspace links;
+//    an override points the SDK's dependency on the contracts at the packed tarball too.
+// 3. Runs that project's tests.
 //
 // Set OD_KEEP_SMOKE=1 to keep the temporary directory. It is kept on failure too.
 import { execFileSync } from "node:child_process";
@@ -27,35 +30,30 @@ import { pnpm } from "./lib/pnpm.mjs";
 const root = resolve(import.meta.dirname, "..");
 const contracts = join(root, "packages/contracts");
 const fixture = join(contracts, "smoke/external-product");
+/** Packages to pack, with the files their tarball must contain. */
+const PACKAGES = [
+  {
+    name: "@open-design/contracts",
+    dir: contracts,
+    files: ["dist/index.js", "dist/testing.js", "schema/product-manifest.v1.json"],
+  },
+  {
+    name: "@open-design/shell-sdk",
+    dir: join(root, "packages/shell-sdk"),
+    files: ["dist/index.js", "dist/index.d.ts", "dist/react.js", "dist/react.d.ts"],
+  },
+];
 const work = realpathSync(mkdtempSync(join(tmpdir(), "od-contract-smoke-")));
 if (!relative(root, work).startsWith(".."))
   fail(`temporary directory ${work} is inside the workspace`);
 
 let ok = false;
 try {
-  if (!existsSync(join(contracts, "dist/index.js")))
-    fail("packages/contracts is not built; run `pnpm build`");
-
-  step("pack @open-design/contracts");
   const tarballs = join(work, "tarballs");
   mkdirSync(tarballs);
-  pnpm(["pack", "--pack-destination", tarballs], contracts);
-  const [tarball] = readdirSync(tarballs).filter((file) => file.endsWith(".tgz"));
-  if (!tarball) fail("pnpm pack produced no tarball");
-  const contents = execFileSync("tar", ["-tzf", join(tarballs, tarball)], { encoding: "utf8" })
-    .split("\n")
-    .filter(Boolean)
-    .toSorted();
-  console.log(`${tarball}:\n${contents.map((file) => `  ${file}`).join("\n")}`);
-  for (const required of [
-    "package/dist/index.js",
-    "package/dist/testing.js",
-    "package/schema/product-manifest.v1.json",
-  ]) {
-    if (!contents.includes(required)) fail(`tarball is missing ${required}`);
-  }
-  if (contents.some((file) => file.startsWith("package/src/")))
-    fail("tarball contains source files");
+  /** Package name → `file:` spec of its tarball, relative to the product directory. */
+  const specs = {};
+  for (const pkg of PACKAGES) specs[pkg.name] = `file:../tarballs/${pack(pkg, tarballs)}`;
 
   step(`create an external product in ${work}`);
   const product = join(work, "product");
@@ -69,32 +67,69 @@ try {
         private: true,
         type: "module",
         scripts: { test: "vitest run" },
-        dependencies: { "@open-design/contracts": `file:../tarballs/${tarball}` },
+        dependencies: { ...specs, react: catalog.react, "react-dom": catalog["react-dom"] },
         devDependencies: { "happy-dom": catalog["happy-dom"], vitest: catalog.vitest },
       },
       null,
       2,
     )}\n`,
   );
+  // The SDK's tarball depends on @open-design/contracts at its version, which the registry may
+  // not have yet: resolve it to the packed tarball as well.
+  writeFileSync(
+    join(product, "pnpm-workspace.yaml"),
+    `overrides:\n  "@open-design/contracts": "${specs["@open-design/contracts"]}"\n`,
+  );
 
-  step("install the tarball and test tools");
+  step("install the tarballs, React and the test tools");
   pnpm(["install", "--prefer-offline", "--no-frozen-lockfile"], product);
-  const installed = realpathSync(join(product, "node_modules/@open-design/contracts"));
-  if (!relative(root, installed).startsWith("..")) {
-    fail(`@open-design/contracts resolved into the workspace: ${installed}`);
+  const sdk = realpathSync(join(product, "node_modules/@open-design/shell-sdk"));
+  const installed = {
+    "@open-design/contracts": realpathSync(join(product, "node_modules/@open-design/contracts")),
+    "@open-design/shell-sdk": sdk,
+    // pnpm links a package's dependencies next to it: the copy the SDK imports.
+    "@open-design/contracts, as the SDK resolves it": realpathSync(join(sdk, "../contracts")),
+  };
+  for (const [name, path] of Object.entries(installed)) {
+    if (!relative(root, path).startsWith(".."))
+      fail(`${name} resolved into the workspace: ${path}`);
+    console.log(`${name} installed at ${path}`);
   }
-  console.log(`@open-design/contracts installed at ${installed}`);
 
-  step("run the contract tests");
+  step("run the contract and SDK tests");
   execFileSync(join(product, "node_modules/.bin/vitest"), ["run"], {
     cwd: product,
     stdio: "inherit",
   });
   ok = true;
-  console.log("\nContract tests pass outside the workspace, against the packed tarball.");
+  console.log("\nContract and SDK tests pass outside the workspace, against the packed tarballs.");
 } finally {
   if (ok && process.env.OD_KEEP_SMOKE !== "1") rmSync(work, { recursive: true, force: true });
   else console.error(`Kept ${work}`);
+}
+
+/** Packs one package into `destination`, checks the tarball's files, returns its file name. */
+function pack({ name, dir, files }, destination) {
+  if (!existsSync(join(dir, files[0]))) fail(`${name} is not built; run \`pnpm build\``);
+  step(`pack ${name}`);
+  const before = new Set(readdirSync(destination));
+  pnpm(["pack", "--pack-destination", destination], dir);
+  const [tarball] = readdirSync(destination).filter(
+    (file) => file.endsWith(".tgz") && !before.has(file),
+  );
+  if (!tarball) fail(`pnpm pack produced no tarball for ${name}`);
+  const contents = execFileSync("tar", ["-tzf", join(destination, tarball)], { encoding: "utf8" })
+    .split("\n")
+    .filter(Boolean)
+    .toSorted();
+  console.log(`${tarball}:\n${contents.map((file) => `  ${file}`).join("\n")}`);
+  for (const file of files) {
+    if (!contents.includes(`package/${file}`)) fail(`${tarball} is missing ${file}`);
+  }
+  if (contents.some((file) => file.startsWith("package/src/"))) {
+    fail(`${tarball} contains source files`);
+  }
+  return tarball;
 }
 
 /** Exact versions from the `catalog:` block of pnpm-workspace.yaml. */
@@ -107,7 +142,7 @@ function readCatalog() {
     const match = inside ? /^\s+"?([^":#\s]+)"?:\s*([^\s#]+)/.exec(line) : null;
     if (match?.[1] && match[2]) catalog[match[1]] = match[2];
   }
-  for (const name of ["vitest", "happy-dom"]) {
+  for (const name of ["vitest", "happy-dom", "react", "react-dom"]) {
     if (!catalog[name]) fail(`no ${name} version in the pnpm-workspace.yaml catalog`);
   }
   return catalog;
