@@ -10,9 +10,9 @@ import type { CapabilityDefinition } from "./types.ts";
 export type StorageArea = "local" | "session";
 
 /**
- * Start of every key a host writes. `od.` or `od:` is pending owner confirmation
- * (docs/contract.md, `storage@1`); the separators inside the key follow the prefix's last
- * character, so the decision changes this constant only.
+ * Start of every key a host writes: keys are `od.<product>.v<schemaVersion>.<key>` (decided,
+ * docs/contract.md `storage@1`). The separators inside the key follow the prefix's last
+ * character, so this constant is the only place the format's punctuation lives.
  */
 export const STORAGE_KEY_PREFIX = "od.";
 

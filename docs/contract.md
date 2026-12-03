@@ -324,11 +324,8 @@ Products translate their own namespace (`od.app.i18n.namespace`) with any runtim
   from an older version is not defined in v1.
 - `storageKey(product, key, schemaVersion)` is the only place the format is defined:
   `storageKey("motion", "drafts", 2)` → `od.motion.v2.drafts`.
-- **Pending owner confirmation:** the prefix. This contract uses `od.`; the architecture plan
-  writes both `od.<product>.` (4.4) and `od:<product>:` (impact table), and the matrix
-  evaluation lists the choice as open. Deciding changes `STORAGE_KEY_PREFIX` only; the
-  separators inside the key follow its last character (`od:motion:v2:drafts`). Like the
-  product id, the prefix is hard to change once users have saved data.
+- The format, `od.` prefix included, is decided. Like the product id it cannot change once users
+  have saved data; changing it would take a one-time migration of existing keys.
 
 Products sharing an origin never touch localStorage, sessionStorage or cookies directly.
 
