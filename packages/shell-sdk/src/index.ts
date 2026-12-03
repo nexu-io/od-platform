@@ -1,25 +1,169 @@
 /**
- * SDK that product apps use to talk to the shell.
+ * `@open-design/shell-sdk`: what product apps use to talk to the shell.
  *
- * B0 placeholder. B1/B2 add the capability accessors (session, billing,
- * tracking, i18n, storage, projects, chrome) on top of the contract package.
- * Product code must go through this package instead of importing shell source.
+ * A typed layer over the four host bridge methods. Each capability is a group of methods
+ * (`sdk.session.getAccount()`) plus `on(event, callback)` for its events. Every method
+ * resolves to a `HostInvokeResult`; nothing here throws, even when the bridge misbehaves.
+ *
+ * ```ts
+ * export async function mount(el: HTMLElement, ctx: MountContext) {
+ *   const sdk = await connectShell(ctx.bridge);
+ *   const account = await sdk.session.getAccount();
+ *   if (sdk.models) { … } // optional capability: undefined when the shell lacks it
+ * }
+ * ```
  */
-import { parseCapabilityId, type CapabilityId } from "@open-design/contracts";
+import {
+  capabilityDefinition,
+  hostErr,
+  isHostInvokeResult,
+  toCapabilityId,
+  type CapabilityId,
+  type CapabilityRegistry,
+  type CapabilitySpec,
+  type HostCapabilityDescriptor,
+  type HostInvokeResult,
+  type KnownCapabilityId,
+  type UniversalHostBridge,
+} from "@open-design/contracts";
 
-export type { CapabilityId, ProductManifest } from "@open-design/contracts";
+export type {
+  CapabilityId,
+  HostInvokeResult,
+  MountContext,
+  MountHandle,
+  ProductManifest,
+  ProductMount,
+} from "@open-design/contracts";
 
-/** Capabilities the shell can satisfy, keyed by name with the highest major version offered. */
-export type OfferedCapabilities = ReadonlyMap<string, number>;
+type Params<S extends CapabilitySpec, M extends keyof S["methods"]> = S["methods"][M]["params"];
+type Result<S extends CapabilitySpec, M extends keyof S["methods"]> = Promise<
+  HostInvokeResult<S["methods"][M]["result"]>
+>;
 
-/** Returns the required capabilities the shell cannot satisfy; empty means the product can mount. */
-export function missingCapabilities(
-  required: readonly CapabilityId[],
-  offered: OfferedCapabilities,
-): CapabilityId[] {
-  return required.filter((id) => {
-    const parsed = parseCapabilityId(id);
-    if (!parsed) return true;
-    return offered.get(parsed.name) !== parsed.major;
+/** Typed methods of one capability; params are optional when every field is. */
+export type MethodClient<S extends CapabilitySpec> = {
+  readonly [M in keyof S["methods"]]: {} extends Params<S, M>
+    ? (params?: Params<S, M>) => Result<S, M>
+    : (params: Params<S, M>) => Result<S, M>;
+};
+
+export type EventClient<S extends CapabilitySpec> = {
+  /** Subscribes to one of the capability's events; returns the unsubscribe function. */
+  on<E extends keyof S["events"] & string>(
+    event: E,
+    callback: (payload: S["events"][E]) => void,
+  ): () => void;
+};
+
+/** One capability as a group: its methods plus `on` (so no capability may name a method `on`). */
+export type CapabilityClient<Id extends KnownCapabilityId> = MethodClient<CapabilityRegistry[Id]> &
+  EventClient<CapabilityRegistry[Id]>;
+
+export interface ShellSdk {
+  bridge: UniversalHostBridge;
+  /** True when the shell offers the capability with status `available` or `degraded`. */
+  available(id: CapabilityId): boolean;
+  session: CapabilityClient<"session@1">;
+  billing: CapabilityClient<"billing@1">;
+  tracking: CapabilityClient<"tracking@1">;
+  i18n: CapabilityClient<"i18n@1">;
+  storage: CapabilityClient<"storage@1">;
+  projects: CapabilityClient<"projects@1">;
+  chrome: CapabilityClient<"chrome@1">;
+  /** Publish with `events.publish({ topic, payload })`; subscribe with `events.on(topic, …)`. */
+  events: CapabilityClient<"events@1">;
+  /** Optional capability: undefined when the shell does not offer `models@1`. */
+  models: CapabilityClient<"models@1"> | undefined;
+}
+
+/**
+ * Builds the SDK from a bridge and the shell's capability list (`await bridge.capabilities()`).
+ * Groups for capabilities the shell lacks still exist and resolve to `UNSUPPORTED`, except
+ * optional ones (`models`), which are `undefined`; check `available()` for the rest.
+ */
+export function createShellSdk(
+  bridge: UniversalHostBridge,
+  capabilities: readonly HostCapabilityDescriptor[],
+): ShellSdk {
+  const offered = new Set<string>();
+  for (const descriptor of capabilities) {
+    const id = toCapabilityId(descriptor.name, descriptor.version);
+    if (id && descriptor.status !== "unavailable") offered.add(id);
+  }
+  return Object.freeze({
+    bridge,
+    available: (id: CapabilityId) => offered.has(id),
+    session: client(bridge, "session@1"),
+    billing: client(bridge, "billing@1"),
+    tracking: client(bridge, "tracking@1"),
+    i18n: client(bridge, "i18n@1"),
+    storage: client(bridge, "storage@1"),
+    projects: client(bridge, "projects@1"),
+    chrome: client(bridge, "chrome@1"),
+    events: client(bridge, "events@1"),
+    models: offered.has("models@1") ? client(bridge, "models@1") : undefined,
   });
+}
+
+/** Asks the shell for its capabilities, then builds the SDK. Never rejects. */
+export async function connectShell(bridge: UniversalHostBridge): Promise<ShellSdk> {
+  let capabilities: HostCapabilityDescriptor[] = [];
+  try {
+    const listed: unknown = await bridge.capabilities();
+    if (Array.isArray(listed)) capabilities = listed as HostCapabilityDescriptor[];
+  } catch {
+    // A shell that cannot list capabilities offers none.
+  }
+  return createShellSdk(bridge, capabilities);
+}
+
+function client<Id extends KnownCapabilityId>(
+  bridge: UniversalHostBridge,
+  id: Id,
+): CapabilityClient<Id> {
+  const group: Record<string, unknown> = {};
+  for (const method of capabilityDefinition(id)?.methods ?? []) {
+    group[method] = (params?: Record<string, unknown>) => invoke(bridge, id, method, params);
+  }
+  group.on = (event: string, callback: (payload: unknown) => void) =>
+    subscribe(bridge, id, event, callback);
+  return Object.freeze(group) as CapabilityClient<Id>;
+}
+
+async function invoke(
+  bridge: UniversalHostBridge,
+  id: CapabilityId,
+  method: string,
+  params: Record<string, unknown> | undefined,
+): Promise<HostInvokeResult> {
+  try {
+    const result: unknown = await bridge.invoke(id, method, params);
+    return isHostInvokeResult(result)
+      ? result
+      : hostErr("INTERNAL_ERROR", `the shell returned a malformed result for ${id} ${method}`);
+  } catch (error) {
+    // The bridge must never throw; if one does, the product still gets a result.
+    return hostErr("INTERNAL_ERROR", error instanceof Error ? error.message : String(error));
+  }
+}
+
+function subscribe(
+  bridge: UniversalHostBridge,
+  id: CapabilityId,
+  event: string,
+  callback: (payload: unknown) => void,
+): () => void {
+  try {
+    const unsubscribe = bridge.subscribe(id, event, callback);
+    return () => {
+      try {
+        unsubscribe();
+      } catch {
+        // Unsubscribing never fails from the product's point of view.
+      }
+    };
+  } catch {
+    return () => {};
+  }
 }
