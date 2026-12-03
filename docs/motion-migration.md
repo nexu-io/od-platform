@@ -1,0 +1,155 @@
+# Motion's migration to the platform
+
+How Motion moves onto the platform contract ([`contract.md`](contract.md)): its imports of the
+shell's modules (§1) and its URLs (§2). Motion makes the changes in B3; the shell's side of the
+URL move (the redirects) is built in B2.
+
+## 1. Moving off the shell modules
+
+The S2 survey of what Motion imports from the shell classed eight symbols as mechanical
+replacements, 166 import sites in Motion's code. The platform replaces them with
+`@open-design/shell-sdk/react`, a subpath of the SDK package (decided):
+
+- React is a peer dependency (`react` `^19`, optional for products that do not import this
+  entry); the build keeps React out of the package and fails if it would bundle it.
+- The adapters keep the old signatures, so each import site changes its path and nothing else.
+- Every adapter reaches the shell through `MountContext.bridge` and the core SDK. None imports
+  shell code, and none writes `<html lang>`, `document.title`, `<meta>` tags or storage
+  ([contract §4](contract.md#4-global-side-effects)).
+- The package names no product. Where an old symbol carries a product name (`trackMotion`), the
+  entry exports a factory, and the product binds it under the old name with one line.
+
+The product writes one module that makes those bindings, and points its imports at it:
+
+```ts
+// The product's shell module (Motion: written in B3).
+import { createI18n, createTracker } from "@open-design/shell-sdk/react";
+import * as messages from "./i18n/messages"; // the product's own catalog, unchanged
+import type { EventFields } from "../../tracking/core";
+import type { StudioEvent, studioEvents } from "../../tracking/events";
+
+export const { I18nProvider, useI18n, languages, sourceMessage } = createI18n(messages);
+export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";
+export const tracker =
+  createTracker<{ [E in StudioEvent]: EventFields<(typeof studioEvents)[E]> }>();
+export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;
+```
+
+and connects them in its mount entry:
+
+```ts
+import { ShellProvider } from "@open-design/shell-sdk/react";
+
+export function mount(el: HTMLElement, ctx: MountContext): MountHandle {
+  const disconnect = tracker.connect(ctx);
+  const root = createRoot(el);
+  root.render(createElement(ShellProvider, { context: ctx }, createElement(App)));
+  return {
+    unmount() {
+      root.unmount();
+      disconnect();
+    },
+  };
+}
+```
+
+| Symbol (shell module)                        | Sites | Replacement                                         | Same signature                                                          | Product-side line                                                                          |
+| -------------------------------------------- | ----- | --------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `useI18n` (`i18n/I18n.tsx`)                  | 141   | `createI18n(catalog).useI18n`                       | Yes                                                                     | `export const { I18nProvider, useI18n, languages, sourceMessage } = createI18n(messages);` |
+| `I18nProvider` (`i18n/I18n.tsx`)             | 1     | `createI18n(catalog).I18nProvider`                  | Yes                                                                     | (same line)                                                                                |
+| `languages` (`i18n/I18n.tsx`)                | 1     | `createI18n(catalog).languages`: the catalog's list | Yes                                                                     | (same line)                                                                                |
+| `sourceMessage` (`i18n/messages.ts`)         | 2     | `createI18n(catalog).sourceMessage`: the catalog's  | Yes                                                                     | (same line)                                                                                |
+| `useRouteDocumentTitle` (`i18n/I18n.tsx`)    | 1     | `useRouteDocumentTitle`, over `chrome@1` `setTitle` | Yes                                                                     | `export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";`                    |
+| `trackMotion` (`motion/tracking.ts`)         | 11    | `createTracker<Events>().track`, over `tracking@1`  | At every call site: the same parameters per event and the same receipts | `export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;`         |
+| `send` (`motion/reporting.ts`)               | 8     | `tracker.send`                                      | At every call site, as `trackMotion`                                    | (same line)                                                                                |
+| `flushMotionTracking` (`motion/tracking.ts`) | 1     | `tracker.flush`, over `tracking@1` `flush`          | Yes, receipts included                                                  | (same line)                                                                                |
+
+"Yes" is checked by a type test (`packages/shell-sdk/src/react/signatures.test.ts`) against the
+original declarations, transcribed from the Motion snapshot S2 surveyed. Every adapter also has
+behaviour tests rendered in happy-dom.
+
+What changes behind the same signatures:
+
+- **`I18nProvider`, `useI18n`.** The locale comes from the shell: `ctx.locale` when mounted,
+  then `i18n@1` `localeChanged`. A shell locale the product lacks maps to the product locale with
+  the same language (`zh` → `zh-CN`), else to the catalog's first locale. `setLocale` asks the
+  shell (`i18n@1` `setLocale`) and the view switches when the shell agrees; a locale the shell
+  refuses leaves it as it is. The provider no longer reads or writes `localStorage`, `<html
+  lang>`, the title or `<meta>` tags, and no longer syncs the desktop shell: the shell does all
+  of that. `initialLocale` applies only without a `ShellProvider` (tests, standalone use).
+  Messages still load per locale through the catalog's `ensureLocaleLoaded`, keeping the
+  current locale on screen until they arrive.
+- **`languages`, `sourceMessage`.** The product's own, passed through: the catalog decides which
+  locales the product has, and maps translated text back to source messages. The two
+  `sourceMessage` sites may as well keep importing the product's messages module directly.
+- **`useRouteDocumentTitle`.** The same stack: the latest title shows and the one below returns
+  when its view unmounts. It sets the title through `chrome@1` `setTitle`; with no title left it
+  sends `null` and the shell shows its default title, where the old hook used the product's
+  page metadata.
+- **`trackMotion`, `send`, `flushMotionTracking`.** Events go to `tracking@1`; the shell adds the
+  product id, device id and identity, and applies consent and Do Not Track. Checking properties
+  against the product's event registry stays in the product if it wants it. Receipts map from
+  the shell's answer: accepted → `queued`, `accepted: false` → `disabled`, `INVALID_PARAMS` →
+  `invalid`, `CONFLICT` → `duplicate`, `BUSY` or `QUOTA_EXCEEDED` → `full`, anything else or no
+  connected shell → `config_unavailable`; for `flush`, success → `accepted`, `BUSY` or `TIMEOUT`
+  → `retry`, `UNSUPPORTED` or no shell → `disabled`, other errors → `drop` (`empty` is never
+  returned). Before `tracker.connect(ctx)` and after its disconnect, nothing is sent.
+- **Generic wrappers around `trackMotion`.** A wrapper generic in the event, such as
+  `report<E extends …>(event: E, properties: EventFields<(typeof studioEvents)[E]>)`, cannot pass
+  its `properties` to the adapter: TypeScript does not relate `EventFields<…[E]>` to the
+  adapter's `Events[E]` for an unresolved `E`. Such a wrapper types its parameter as
+  `Events[E]` (one type annotation). None of the 166 sites is such a wrapper; Motion's
+  `webmcp/tracking.ts` `report` is one.
+
+## 2. URLs
+
+With one mount point per product ([contract §1.2](contract.md#12-mount-entry)), every Motion page moves under `/motion`. The table
+lists Motion's current URLs from the S2 route survey (`studio/src/router/createAppRouter.tsx`,
+line numbers in brackets) and where each one goes. It is the input for B3, which moves Motion's
+router under the `/motion` basename.
+
+- **Redirects are the shell's job.** The shell answers every old URL with a redirect to the new
+  one, keeping the query string and hash, so bookmarks, shared links and links in sent emails
+  keep working. The redirect table and its tests are built in B2; Motion does not keep the old
+  paths.
+- **Owners are decided for the pilot.** Every page in the first table is Motion's: Explore,
+  Assets, Models (model hub and model overview), Design, the Agent placeholder, Templates,
+  Skills, Scenarios and Brand kit included. The MCP setup page is Motion's during the pilot; its
+  final owner is decided together with C6. Settings and the 404 page are the shell's; `/game`
+  and `/studios/game` are Game's.
+- **`/` is the shell's.** While Motion is the only enabled product, the shell redirects `/` to
+  `/motion/explore`, as `/` leads to `/explore` today. B2 implements it.
+- **Platform pages are added, not moved.** A page shared across products later becomes a new
+  shell route; Motion's paths in this table do not change.
+- Parameters keep their names; `*` keeps the rest of the path.
+
+| Route id       | Current URL (createAppRouter line)                                                                                                                   | New URL                                                                                                                                                            | Owner                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| motion         | `/motion` (51)                                                                                                                                       | `/motion` (Motion's home; unchanged)                                                                                                                               | Motion                                               |
+| editor         | `/editor` (85), `/editor/:projectId` (86)                                                                                                            | `/motion/editor`, `/motion/editor/:projectId`                                                                                                                      | Motion                                               |
+| studio         | `/create/:scene` (50), `/cinema/:scene` (53), `/sound` (57), `/sound/:tab` (58), `/audio` (59), `/audio/:tab` (60), `/studios/:studioId/:scene` (63) | `/motion/create/:scene`, `/motion/cinema/:scene`, `/motion/sound`, `/motion/sound/:tab`, `/motion/audio`, `/motion/audio/:tab`, `/motion/studios/:studioId/:scene` | Motion                                               |
+| cinema         | `/cinema` (52)                                                                                                                                       | `/motion/cinema`                                                                                                                                                   | Motion                                               |
+| scenarios      | `/scenarios` (64)                                                                                                                                    | `/motion/scenarios`                                                                                                                                                | Motion                                               |
+| scenario       | `/scenarios/:id` (65)                                                                                                                                | `/motion/scenarios/:id`                                                                                                                                            | Motion                                               |
+| skills         | `/studios/:studioId` (62), `/skills` (69), `/skills/:id` (70)                                                                                        | `/motion/studios/:studioId`, `/motion/skills`, `/motion/skills/:id`                                                                                                | Motion                                               |
+| brand-kit      | `/brand-kit` (78), `/brand-kit/:id` (79)                                                                                                             | `/motion/brand-kit`, `/motion/brand-kit/:id`                                                                                                                       | Motion                                               |
+| templates      | `/templates` (84), an overlay                                                                                                                        | `/motion/templates`                                                                                                                                                | Motion                                               |
+| explore        | `/explore` (48), `/explore/:community` (49)                                                                                                          | `/motion/explore`, `/motion/explore/:community`                                                                                                                    | Motion                                               |
+| assets         | `/assets` (76), `/assets/:id` (77)                                                                                                                   | `/motion/assets`, `/motion/assets/:id`                                                                                                                             | Motion                                               |
+| model-hub      | `/model-hub` (71), `/model-hub/:id` (72), `/models/hub/:id` (73)                                                                                     | `/motion/model-hub`, `/motion/model-hub/:id`, `/motion/models/hub/:id`                                                                                             | Motion                                               |
+| model-overview | `/models/:id` (74), `/models/*` (75)                                                                                                                 | `/motion/models/:id`, `/motion/models/*`                                                                                                                           | Motion                                               |
+| design         | `/design` (54), `/design/projects/:projectId` (55), `/design/:scene` (56)                                                                            | `/motion/design`, `/motion/design/projects/:projectId`, `/motion/design/:scene`                                                                                    | Motion                                               |
+| agent          | `/agent` (67), `/super-agent` (68), a placeholder                                                                                                    | `/motion/agent`, `/motion/super-agent`                                                                                                                             | Motion                                               |
+| mcp            | `/mcp-setup` (82), `/mcp-setup/:client` (83)                                                                                                         | `/motion/mcp-setup`, `/motion/mcp-setup/:client`                                                                                                                   | Motion during the pilot; final owner decided with C6 |
+
+URLs that are not Motion's:
+
+| Current URL                                 | New URL                                                                             | Owner |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- | ----- |
+| `/settings` (80), `/settings/:section` (81) | unchanged                                                                           | shell |
+| `/404` (87), `*` (88)                       | unchanged                                                                           | shell |
+| `/` (47, redirects to `/explore` today)     | `/`, redirecting to `/motion/explore` while Motion is the only enabled product (B2) | shell |
+| `/game` (66), `/studios/game` (61)          | `/game`                                                                             | Game  |
+
+Order matters in the redirect table: `/studios/game` goes to `/game` and must be matched before
+Motion's `/studios/:studioId`. After the move the two products no longer share `/studios`.
