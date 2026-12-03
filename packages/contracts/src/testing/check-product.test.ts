@@ -85,6 +85,9 @@ describe("checkProduct: a well-behaved product", () => {
       },
     });
     assertContract(report);
+    expect(report.checks.find((check) => check.id === "mount.exercise")).toMatchObject({
+      status: "pass",
+    });
   });
 });
 
@@ -156,6 +159,35 @@ describe("checkProduct: global side effects", () => {
     });
     expect(failed(report)).toEqual(["globals.styles"]);
     expect(details(report, "globals.styles")).toContain("global selector: body");
+    // The computed-style probe sees the effect too, not only the selector scan. (happy-dom has
+    // no user-agent margin, so the value before is empty there; browsers report 8px.)
+    expect(details(report, "globals.styles")).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^computed body margin-top while mounted: ".*" → "0px"$/),
+      ]),
+    );
+  });
+
+  it("catches body margin through computed styles when the stylesheet is not scanned", async () => {
+    const report = await checkProduct({
+      manifest,
+      mount: misbehaving(() => {
+        const style = document.createElement("style");
+        style.setAttribute(HOST_OWNED_ATTRIBUTE, "");
+        style.textContent = "body { margin: 0 }";
+        document.head.append(style);
+      }),
+    });
+    expect(failed(report)).toEqual(["globals.styles"]);
+    // Stands in for a sheet the scan cannot read, such as a cross-origin <link>.
+    const found = details(report, "globals.styles").filter((detail) => detail.includes("mounted"));
+    expect(found).toEqual(
+      ["top", "right", "bottom", "left"].map((side) =>
+        expect.stringMatching(
+          new RegExp(`^computed body margin-${side} while mounted: ".*" → "0px"$`),
+        ),
+      ),
+    );
   });
 
   it("catches styles injected at import time when given a loader", async () => {

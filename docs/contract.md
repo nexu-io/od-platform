@@ -488,6 +488,21 @@ Notes:
   and its in-memory state (storage under `od.<product>.v<schemaVersion>.`, title, navigation,
   tracking) in `state`. `checkProduct()` binds it from the manifest like a real shell
   (`productBinding()`): product id, storage schema version and analytics product.
+- A successful `exercise` step is reported as a passing `mount.exercise` check.
+
+Limits of `globals.styles`: it reads CSS text and samples computed styles; it does not run the
+cascade.
+
+- Any selector with a class, id or attribute counts as scoped, so an unprefixed class such as
+  `.button` passes even though it can match outside the product. Prefix class names (Tailwind
+  `prefix(…)`) or scope rules to `[data-od-product]`.
+- On `<html>` only `lang`, `dir`, `style` and `class` are watched; other attributes such as
+  `data-theme` are not. On `<body>`, `style` and `class`.
+- The computed-style probe covers margins, padding, `box-sizing`, font, `color`,
+  `background-color` and `overflow` of `<html>` and `<body>`. happy-dom applies no user-agent
+  stylesheet, so values can differ from a browser.
+- Stylesheets the check cannot read (cross-origin `<link>`) are a warning; only the computed
+  styles cover them.
 
 `pnpm contract:pack` (part of `pnpm check`) proves this works outside od-platform: it packs
 `@open-design/contracts`, installs the tarball into a copy of

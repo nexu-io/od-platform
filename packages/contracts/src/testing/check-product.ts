@@ -216,6 +216,7 @@ async function runMount(
           "exercise",
         );
         await settle();
+        add("mount.exercise", "pass", "the exercise step finished");
       } catch (error) {
         add("mount.exercise", "fail", `exercise failed: ${describeError(error)}`);
       }
