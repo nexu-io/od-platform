@@ -242,8 +242,20 @@ function validateString(value: unknown, path: string, rule: StringRule): Manifes
   return [problem(path, `must be a string matching ${pattern}${limit}`, value)];
 }
 
-function problem(path: string, message: string, _value: unknown): ManifestProblem {
-  return { path, message };
+/** A problem whose message ends with the offending value, e.g. `(got "session")`. */
+function problem(path: string, message: string, value: unknown): ManifestProblem {
+  return { path, message: `${message} (${describeValue(value)})` };
+}
+
+function describeValue(value: unknown): string {
+  if (value === undefined) return "missing";
+  let text: string;
+  try {
+    text = JSON.stringify(value) ?? typeof value;
+  } catch {
+    text = typeof value;
+  }
+  return `got ${text.length > 60 ? `${text.slice(0, 59)}…` : text}`;
 }
 
 export function isProductManifest(value: unknown): value is ProductManifest {

@@ -206,6 +206,26 @@ describe("validateManifest", () => {
     expect(isProductManifest(valid)).toBe(true);
   });
 
+  it("ends each message with the offending value", () => {
+    const messages = validateManifest({
+      ...valid,
+      specVersion: 1,
+      name: "OpenMotion",
+      od: { kind: "skill", capabilities: ["session", "x".repeat(80)], service: { prefix: "/m" } },
+    }).map((problem) => `${problem.path}: ${problem.message}`);
+    expect(messages).toEqual([
+      'specVersion: must be a positive integer string, e.g. "1" (got 1)',
+      'name: must match ^[a-z][a-z0-9-]*$ and be at most 64 characters (got "OpenMotion")',
+      'od.kind: must be "product" (got "skill")',
+      `od.capabilities[0]: must be a capability id matching ${CAPABILITY_ID_PATTERN} (got "session")`,
+      `od.capabilities[1]: must be a capability id matching ${CAPABILITY_ID_PATTERN} (got "${"x".repeat(58)}…)`,
+      'od.service.prefix: must be a string matching ^/api/[a-z][a-z0-9-]*$ (got "/m")',
+    ]);
+    expect(validateManifest({ ...valid, version: undefined })[0]?.message).toBe(
+      "must be a non-empty string (missing)",
+    );
+  });
+
   it("lists unknown fields as dotted paths, inside the optional fields too", () => {
     expect(
       unknownManifestFields({
