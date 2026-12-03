@@ -82,13 +82,14 @@ What changes behind the same signatures:
 
 - **`I18nProvider`, `useI18n`.** The locale comes from the shell: `ctx.locale` when mounted,
   then `i18n@1` `localeChanged`. A shell locale the product lacks maps to the product locale with
-  the same language (`zh` → `zh-CN`), else to the catalog's first locale. `setLocale` asks the
-  shell (`i18n@1` `setLocale`) and the view switches when the shell agrees; a locale the shell
-  refuses leaves it as it is. The provider no longer reads or writes `localStorage`, `<html
-  lang>`, the title or `<meta>` tags, and no longer syncs the desktop shell: the shell does all
-  of that. `initialLocale` applies only without a `ShellProvider` (tests, standalone use).
-  Messages still load per locale through the catalog's `ensureLocaleLoaded`, keeping the
-  current locale on screen until they arrive.
+  the same language (`zh` → `zh-CN`), else to the catalog's `fallbackLocale`, or its first locale
+  when it has none; `ctx.locale` and every `localeChanged` go through the same rule. `setLocale`
+  asks the shell (`i18n@1` `setLocale`) and the view switches when the shell agrees; a locale the
+  shell refuses leaves it as it is. The provider no longer reads or writes `localStorage`,
+  `<html lang>`, the title or `<meta>` tags, and no longer syncs the desktop shell: the shell
+  does all of that. `initialLocale` applies only without a `ShellProvider` (tests, standalone
+  use); inside one it is ignored. Messages still load per locale through the catalog's
+  `ensureLocaleLoaded`, keeping the current locale on screen until they arrive.
 - **`languages`, `sourceMessage`.** The product's own, passed through: the catalog decides which
   locales the product has, and maps translated text back to source messages. The two
   `sourceMessage` sites may as well keep importing the product's messages module directly.

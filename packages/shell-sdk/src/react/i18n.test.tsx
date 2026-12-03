@@ -100,6 +100,17 @@ function mountInShell(host: FakeHost) {
   );
 }
 
+/** Mounts an `I18nProvider` with `initialLocale="zh-CN"` in a shell whose locale is `locale`. */
+function mountWithInitialLocale(locale: string) {
+  return render(
+    <ShellProvider context={createFakeHost({ product: "acme", state: { locale } }).context()}>
+      <I18nProvider initialLocale="zh-CN">
+        <Greeting />
+      </I18nProvider>
+    </ShellProvider>,
+  );
+}
+
 const text = (element: HTMLElement) => element.querySelector("p")?.textContent;
 const shownLocale = (element: HTMLElement) => element.querySelector("p")?.dataset.locale;
 const shellLocales = [
@@ -219,6 +230,16 @@ describe("useI18n and I18nProvider", () => {
     expect(document.head.querySelectorAll("meta")).toHaveLength(0);
     expect(localStorage.length).toBe(0);
     expect(host.state.storage.local.size).toBe(0);
+  });
+
+  it("ignore initialLocale inside a ShellProvider: the shell's locale resolves as for localeChanged", async () => {
+    // A locale the product lacks falls back to the catalog's fallback, not to initialLocale.
+    const french = await mountWithInitialLocale("fr");
+    expect(shownLocale(french.element)).toBe("en");
+    await french.unmount();
+    const british = await mountWithInitialLocale("en-GB");
+    expect(shownLocale(british.element)).toBe("en");
+    await british.unmount();
   });
 
   it("work without a ShellProvider: initialLocale, and setLocale switches locally", async () => {

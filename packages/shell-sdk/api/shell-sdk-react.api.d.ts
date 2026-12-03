@@ -78,7 +78,10 @@ interface I18nTools<Locale extends string, Values> {
 }
 interface I18nProviderProps<Locale extends string> {
   children: ReactNode;
-  /** The locale without a `ShellProvider` (tests, standalone use); the shell's wins otherwise. */
+  /**
+   * The locale without a `ShellProvider` (tests, standalone use). Ignored inside one: the
+   * shell's locale applies, resolved as for `localeChanged`.
+   */
   initialLocale?: Locale;
 }
 /** The adapters `createI18n` returns, bound to one product's catalog. */
