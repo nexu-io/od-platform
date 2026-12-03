@@ -1,19 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { hostOk } from "../bridge.ts";
+import { STORAGE_KEY_PREFIX, storageKey } from "../capabilities/storage.ts";
 import { negotiate } from "../negotiate.ts";
 import { createFakeHost } from "./fake-host.ts";
 
 describe("fake host: storage@1", () => {
-  it("prefixes every key with od.<product>.", async () => {
+  it("writes every key as od.<product>.v<schemaVersion>.<key>", async () => {
     const host = createFakeHost({ product: "motion" });
-    await host.bridge.invoke("storage@1", "set", { key: "drafts.v1", value: "{}" });
+    await host.bridge.invoke("storage@1", "set", { key: "drafts", value: "{}" });
     await host.bridge.invoke("storage@1", "set", { key: "recovery", value: "1", area: "session" });
-    expect([...host.state.storage.local.keys()]).toEqual(["od.motion.drafts.v1"]);
-    expect([...host.state.storage.session.keys()]).toEqual(["od.motion.recovery"]);
-    await expect(host.bridge.invoke("storage@1", "get", { key: "drafts.v1" })).resolves.toEqual({
+    expect([...host.state.storage.local.keys()]).toEqual(["od.motion.v1.drafts"]);
+    expect([...host.state.storage.session.keys()]).toEqual(["od.motion.v1.recovery"]);
+    await expect(host.bridge.invoke("storage@1", "get", { key: "drafts" })).resolves.toEqual({
       ok: true,
       data: { value: "{}" },
     });
+  });
+
+  it("puts the manifest's schema version in the key, so a new version starts empty", async () => {
+    const v1 = createFakeHost({ product: "motion" });
+    const v2 = createFakeHost({
+      product: "motion",
+      storageSchemaVersion: 2,
+      state: { storage: v1.state.storage },
+    });
+    await v1.bridge.invoke("storage@1", "set", { key: "drafts", value: "old" });
+    await v2.bridge.invoke("storage@1", "set", { key: "drafts", value: "new" });
+    expect([...v1.state.storage.local]).toEqual([
+      ["od.motion.v1.drafts", "old"],
+      ["od.motion.v2.drafts", "new"],
+    ]);
+    expect(storageKey("motion", "drafts")).toBe("od.motion.v1.drafts");
+    expect(storageKey("motion", "drafts", 3)).toBe(`${STORAGE_KEY_PREFIX}motion.v3.drafts`);
   });
 
   it("keeps products apart even when they use the same key", async () => {
@@ -24,7 +42,7 @@ describe("fake host: storage@1", () => {
       ok: true,
       data: { value: null },
     });
-    expect([...motion.state.storage.local.keys()]).toEqual(["od.motion.theme"]);
+    expect([...motion.state.storage.local.keys()]).toEqual(["od.motion.v1.theme"]);
   });
 
   it("rejects malformed keys, areas and values", async () => {

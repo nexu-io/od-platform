@@ -12,6 +12,7 @@ import {
   type ProductMount,
 } from "../mount.ts";
 import { negotiate, type NegotiationResult } from "../negotiate.ts";
+import { productBinding } from "../product-binding.ts";
 import type { BridgeCall } from "../host-bridge.ts";
 import { createFakeHost, type FakeHost, type FakeHostOptions } from "./fake-host.ts";
 import { watchGlobalEffects, type GlobalEffects } from "./global-effects.ts";
@@ -98,7 +99,13 @@ export async function checkProduct(options: CheckProductOptions): Promise<Contra
   const manifest = problems.length === 0 ? (options.manifest as ProductManifest) : null;
   const name = isPlainObject(options.manifest) ? options.manifest.name : undefined;
   const product = typeof name === "string" && name !== "" ? name : null;
-  const host = createFakeHost({ ...options.host, product: product ?? "product" });
+  // Bind the fake shell the way a real one would, from the manifest (docs/contract.md §1.4).
+  const binding = manifest ? productBinding(manifest) : null;
+  const host = createFakeHost({
+    ...options.host,
+    product: product ?? "product",
+    ...(binding ? { storageSchemaVersion: binding.storageSchemaVersion } : {}),
+  });
   const negotiation = manifest ? negotiate(manifest, host.offer()) : null;
   if (negotiation) {
     add(

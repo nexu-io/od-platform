@@ -31,11 +31,11 @@ describe("acme against the published contract", () => {
     expect(report.negotiation?.missingOptional).toEqual(["models@1"]);
   });
 
-  it("writes storage under od.acme.", async () => {
+  it("writes storage under od.acme.v<schemaVersion>.", async () => {
     const host = createFakeHost({ product: "acme" });
     await host.bridge.invoke("storage@1", "set", { key: "draft", value: "{}" });
-    expect([...host.state.storage.local.keys()]).toEqual([storageKey("acme", "draft")]);
-    expect(storageKey("acme", "draft")).toBe("od.acme.draft");
+    expect([...host.state.storage.local.keys()]).toEqual(["od.acme.v1.draft"]);
+    expect(storageKey("acme", "draft", 2)).toBe("od.acme.v2.draft");
   });
 
   it("catches a product that breaks the contract", async () => {

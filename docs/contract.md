@@ -60,19 +60,20 @@ The full Motion manifest, with every path of its 15 route ids from the S2 route 
 `packages/contracts/examples/motion.open-design.json`; a test validates it and resolves the
 `/studios` overlap with Game. Whether Motion's id is `motion` or `openmotion` is pending (§1.4).
 
-| Field                     | Rule                                                                                                                                                                                                                                                                                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `specVersion`             | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                                                                   |
-| `name`                    | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id (§1.4).                                                                                                                                                                                                                                                                          |
-| `version`                 | Non-empty string: the product package version.                                                                                                                                                                                                                                                                                              |
-| `od.kind`                 | Always `"product"`.                                                                                                                                                                                                                                                                                                                         |
-| `od.capabilities`         | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                                                                   |
-| `od.optionalCapabilities` | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                                                                 |
-| `od.app.routes`           | Optional. Routes the shell mounts, each `{ path, expose, mount }` (§1.2). `path`: static segments, `:param`, `:param?` and a final `*`. `expose`: the module exporting `mount`, as a package export subpath (`./MotionEditor`); under module federation the same name is the exposed module. `mount`: the mount entry version, `"1"` today. |
-| `od.app.i18n.namespace`   | Optional. The product's message namespace (§2, `i18n@1`). `^[a-z][a-z0-9-]*$`.                                                                                                                                                                                                                                                              |
-| `od.service.prefix`       | Optional. Where the gateway forwards the product's API: `/api/<id>`.                                                                                                                                                                                                                                                                        |
-| `od.tools.namespace`      | Optional, reserved. Namespace of the product's Agent tools; the shell does not read it yet.                                                                                                                                                                                                                                                 |
-| `od.tracking.product`     | Optional. Product id the shell adds to analytics events; defaults to `name`.                                                                                                                                                                                                                                                                |
+| Field                      | Rule                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `specVersion`              | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                                                                   |
+| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id (§1.4).                                                                                                                                                                                                                                                                          |
+| `version`                  | Non-empty string: the product package version.                                                                                                                                                                                                                                                                                              |
+| `od.kind`                  | Always `"product"`.                                                                                                                                                                                                                                                                                                                         |
+| `od.capabilities`          | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                                                                   |
+| `od.optionalCapabilities`  | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                                                                 |
+| `od.app.routes`            | Optional. Routes the shell mounts, each `{ path, expose, mount }` (§1.2). `path`: static segments, `:param`, `:param?` and a final `*`. `expose`: the module exporting `mount`, as a package export subpath (`./MotionEditor`); under module federation the same name is the exposed module. `mount`: the mount entry version, `"1"` today. |
+| `od.app.i18n.namespace`    | Optional. The product's message namespace (§2, `i18n@1`). `^[a-z][a-z0-9-]*$`.                                                                                                                                                                                                                                                              |
+| `od.service.prefix`        | Optional. Where the gateway forwards the product's API: `/api/<id>`.                                                                                                                                                                                                                                                                        |
+| `od.tools.namespace`       | Optional, reserved. Namespace of the product's Agent tools; the shell does not read it yet.                                                                                                                                                                                                                                                 |
+| `od.tracking.product`      | Optional. Product id the shell adds to analytics events; defaults to `name`.                                                                                                                                                                                                                                                                |
+| `od.storage.schemaVersion` | Optional. Integer from 1: the schema version in every storage key (§2, `storage@1`); defaults to 1.                                                                                                                                                                                                                                         |
 
 Optional fields are checked only when present. Every other field is allowed and ignored by a
 shell that does not know it, and so is a route whose `mount` version the shell does not know;
@@ -200,7 +201,7 @@ values and is the one place the defaults live.
 | ------------------------------------------------------- | --------------------------------------------------------- | ---------------- |
 | Registry product name (`registry/products.json`)        | `name`                                                    | `motion`         |
 | API path: the gateway forwards `/api/<registry name>/*` | `od.service.prefix`, which today must equal `/api/<name>` | `/api/motion`    |
-| Storage prefix (`storage@1`)                            | `name`                                                    | `od.motion.`     |
+| Storage prefix (`storage@1`)                            | `name`, then `od.storage.schemaVersion`                   | `od.motion.v1.`  |
 | Event namespace (`events@1`)                            | `name`                                                    | `motion:`        |
 | Analytics product (`tracking@1`, added by the shell)    | `od.tracking.product`, else `name`                        | `openmotion`     |
 | `HostInfo.product`, the product a bridge is bound to    | `name`                                                    | `motion`         |
@@ -275,10 +276,22 @@ Products translate their own namespace with any runtime, seeded from `ctx.locale
 | `remove` | `{ key, area? }` → `null`                                  |
 
 `area` is `local` (default, survives restarts) or `session` (the tab). Keys match
-`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`. The shell writes `od.<product>.<key>`
-(`storageKey("motion", "drafts.v1")` → `od.motion.drafts.v1`), so products cannot read each
-other's data. Products sharing an origin never touch localStorage, sessionStorage or cookies
-directly.
+`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`. The shell writes each key as
+`od.<product>.v<schemaVersion>.<key>`, so products cannot read each other's data:
+
+- `<product>` is the product id, the manifest `name` (§1.4).
+- `<schemaVersion>` is the manifest's `od.storage.schemaVersion`, 1 when absent. Bump it when
+  the stored data changes incompatibly; the new version starts with no data. Migrating data
+  from an older version is not defined in v1.
+- `storageKey(product, key, schemaVersion)` is the only place the format is defined:
+  `storageKey("motion", "drafts", 2)` → `od.motion.v2.drafts`.
+- **Pending owner confirmation:** the prefix. This contract uses `od.`; the architecture plan
+  writes both `od.<product>.` (4.4) and `od:<product>:` (impact table), and the matrix
+  evaluation lists the choice as open. Deciding changes `STORAGE_KEY_PREFIX` only; the
+  separators inside the key follow its last character (`od:motion:v2:drafts`). Like the
+  product id, the prefix is hard to change once users have saved data.
+
+Products sharing an origin never touch localStorage, sessionStorage or cookies directly.
 
 ### `projects@1` — the open project
 
@@ -459,7 +472,9 @@ Notes:
   `{ status: { "models@1": "degraded" } }`, `{ state: { account: … } }`,
   `{ handlers: { "billing@1": { getSummary: () => hostOk(…) } } }`.
 - `createFakeHost({ product })` is also usable on its own: it records every call in `calls`
-  and its in-memory state (storage under `od.<product>.`, title, navigation, tracking) in `state`.
+  and its in-memory state (storage under `od.<product>.v<schemaVersion>.`, title, navigation,
+  tracking) in `state`. `checkProduct()` binds it from the manifest like a real shell
+  (`productBinding()`): product id, storage schema version and analytics product.
 
 `pnpm contract:pack` (part of `pnpm check`) proves this works outside od-platform: it packs
 `@open-design/contracts`, installs the tarball into a copy of

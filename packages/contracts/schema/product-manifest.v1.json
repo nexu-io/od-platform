@@ -108,6 +108,19 @@
               "$ref": "#/$defs/Namespace"
             }
           }
+        },
+        "storage": {
+          "description": "The product's stored data.",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "schemaVersion": {
+              "description": "Schema version of the stored data, part of every storage key (`od.<name>.v<schemaVersion>.<key>`). Defaults to 1.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999
+            }
+          }
         }
       }
     }

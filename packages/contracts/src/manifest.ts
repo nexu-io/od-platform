@@ -35,6 +35,8 @@ export const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
 export const NAMESPACE_MAX_LENGTH = 64;
 /** Where the gateway forwards a product's API: `/api/<id>`. */
 export const SERVICE_PREFIX_PATTERN = "^/api/[a-z][a-z0-9-]*$";
+/** Highest `od.storage.schemaVersion`; versions are integers from 1. */
+export const STORAGE_SCHEMA_VERSION_MAX = 999_999_999;
 
 /** One route a product offers the shell. The shell mounts `expose` when the URL matches `path`. */
 export interface ProductRoute {
@@ -69,6 +71,11 @@ export interface ProductManifestOd {
   tools?: { namespace: string };
   /** Product id the shell adds to every analytics event; defaults to `name`. */
   tracking?: { product: string };
+  /**
+   * Schema version of the product's stored data, part of every storage key
+   * (`od.motion.v2.drafts`); defaults to 1. Bump it when stored data changes incompatibly.
+   */
+  storage?: { schemaVersion?: number };
 }
 
 export interface ProductManifest {
@@ -102,13 +109,23 @@ const SERVICE_PREFIX = stringRule(SERVICE_PREFIX_PATTERN);
 /** Fields the contract defines, per object; everything else is reported as unknown. */
 const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "": ["$schema", "specVersion", "name", "version", "od"],
-  od: ["kind", "capabilities", "optionalCapabilities", "app", "service", "tools", "tracking"],
+  od: [
+    "kind",
+    "capabilities",
+    "optionalCapabilities",
+    "app",
+    "service",
+    "tools",
+    "tracking",
+    "storage",
+  ],
   "od.app": ["routes", "i18n"],
   "od.app.i18n": ["namespace"],
   "od.app.routes[]": ["path", "expose", "mount"],
   "od.service": ["prefix"],
   "od.tools": ["namespace"],
   "od.tracking": ["product"],
+  "od.storage": ["schemaVersion"],
 };
 
 export function isProductName(name: string): boolean {
@@ -171,6 +188,7 @@ export function validateManifest(value: unknown): ManifestProblem[] {
   if ("tracking" in od) {
     problems.push(...validateField(od.tracking, "od.tracking", "product", NAMESPACE));
   }
+  if ("storage" in od) problems.push(...validateStorage(od.storage));
   return problems;
 }
 
@@ -212,6 +230,26 @@ function validateApp(app: unknown): ManifestProblem[] {
     problems.push(...validateField(app.i18n, "od.app.i18n", "namespace", NAMESPACE));
   }
   return problems;
+}
+
+function validateStorage(storage: unknown): ManifestProblem[] {
+  if (!isPlainObject(storage)) return [problem("od.storage", "must be an object", storage)];
+  const version = storage.schemaVersion;
+  if (!("schemaVersion" in storage)) return [];
+  const ok =
+    typeof version === "number" &&
+    Number.isInteger(version) &&
+    version >= 1 &&
+    version <= STORAGE_SCHEMA_VERSION_MAX;
+  return ok
+    ? []
+    : [
+        problem(
+          "od.storage.schemaVersion",
+          `must be an integer from 1 to ${STORAGE_SCHEMA_VERSION_MAX}`,
+          version,
+        ),
+      ];
 }
 
 function validateRoute(route: unknown, path: string): ManifestProblem[] {
@@ -279,7 +317,7 @@ export function unknownManifestFields(value: unknown): string[] {
   if (!isPlainObject(value) || !isPlainObject(value.od)) return unknown;
   const od = value.od;
   visit(od, "od", "od");
-  for (const field of ["app", "service", "tools", "tracking"]) {
+  for (const field of ["app", "service", "tools", "tracking", "storage"]) {
     visit(od[field], `od.${field}`, `od.${field}`);
   }
   if (isPlainObject(od.app)) {

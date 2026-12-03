@@ -128,16 +128,18 @@ describe("entry point versions", () => {
 });
 
 describe("product binding (pending owner confirmation)", () => {
-  it("reads the product id, API prefix and analytics product from the manifest", () => {
+  it("reads the ids and the storage schema version from the manifest", () => {
     expect(productBinding(motionManifest as ProductManifest)).toEqual({
       product: "motion",
       servicePrefix: "/api/motion",
       trackingProduct: "openmotion",
+      storageSchemaVersion: 1,
     });
-    expect(productBinding(game)).toEqual({
+    expect(productBinding({ ...game, od: { ...game.od, storage: { schemaVersion: 4 } } })).toEqual({
       product: "game",
       servicePrefix: "/api/game",
       trackingProduct: "game",
+      storageSchemaVersion: 4,
     });
   });
 });

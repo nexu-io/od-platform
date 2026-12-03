@@ -16,6 +16,7 @@ import {
   ROUTE_PATH_PATTERN,
   SERVICE_PREFIX_PATTERN,
   SPEC_VERSION_PATTERN,
+  STORAGE_SCHEMA_VERSION_MAX,
   compareSpecVersions,
   isProductManifest,
   unknownManifestFields,
@@ -129,6 +130,14 @@ const corpus: [string, unknown][] = [
   ["tracking product", withOd({ tracking: { product: "openmotion" } })],
   ["tracking product empty", withOd({ tracking: { product: "" } })],
   ["tracking product at max length", withOd({ tracking: { product: "a".repeat(64) } })],
+  ["empty storage", withOd({ storage: {} })],
+  ["storage schema version 2", withOd({ storage: { schemaVersion: 2 } })],
+  ["storage schema version 0", withOd({ storage: { schemaVersion: 0 } })],
+  ["storage schema version 1.5", withOd({ storage: { schemaVersion: 1.5 } })],
+  ["storage schema version string", withOd({ storage: { schemaVersion: "1" } })],
+  ["storage schema version at max", withOd({ storage: { schemaVersion: 999_999_999 } })],
+  ["storage schema version over max", withOd({ storage: { schemaVersion: 1_000_000_000 } })],
+  ["storage not object", withOd({ storage: 1 })],
 ];
 
 /** Deterministic mutations of the valid manifest, to probe combinations the corpus misses. */
@@ -146,6 +155,7 @@ function mutations(): [string, unknown][] {
     "od.service",
     "od.tools",
     "od.tracking",
+    "od.storage",
   ];
   const out: [string, unknown][] = [];
   for (const path of paths) {
@@ -192,6 +202,11 @@ describe("validateManifest agrees with schema/product-manifest.v1.json", () => {
       properties: Record<string, { properties: Record<string, { pattern?: string }> }>;
     };
     expect(od.properties.service?.properties.prefix?.pattern).toBe(SERVICE_PREFIX_PATTERN);
+    expect(od.properties.storage?.properties.schemaVersion).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: STORAGE_SCHEMA_VERSION_MAX,
+    });
   });
 });
 

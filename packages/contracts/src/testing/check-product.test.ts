@@ -88,6 +88,21 @@ describe("checkProduct: a well-behaved product", () => {
   });
 });
 
+describe("checkProduct: binding the fake shell from the manifest", () => {
+  it("writes storage with the manifest's schema version", async () => {
+    const keys: string[] = [];
+    const report = await checkProduct({
+      manifest: { ...manifest, od: { ...manifest.od, storage: { schemaVersion: 3 } } },
+      mount: goodMount,
+      exercise: ({ host }) => {
+        keys.push(...host.state.storage.local.keys());
+      },
+    });
+    assertContract(report);
+    expect(keys).toEqual(["od.motion.v3.visited"]);
+  });
+});
+
 describe("checkProduct: global side effects", () => {
   it("catches a global preflight stylesheet", async () => {
     const report = await checkProduct({

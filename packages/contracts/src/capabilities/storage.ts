@@ -1,14 +1,23 @@
 /**
  * `storage@1`: per-product key-value storage. Products on the same origin share
  * localStorage, sessionStorage and cookies, so they never touch those directly. The host
- * stores every key under `od.<product>.<key>`; a product cannot read another product's keys.
+ * stores every key as `storageKey(product, key, schemaVersion)`, e.g. `od.motion.v1.drafts`;
+ * a product cannot read another product's keys.
  */
 import type { CapabilityDefinition } from "./types.ts";
 
 /** `local` survives restarts (localStorage); `session` lasts for the tab (sessionStorage). */
 export type StorageArea = "local" | "session";
 
+/**
+ * Start of every key a host writes. `od.` or `od:` is pending owner confirmation
+ * (docs/contract.md, `storage@1`); the separators inside the key follow the prefix's last
+ * character, so the decision changes this constant only.
+ */
 export const STORAGE_KEY_PREFIX = "od.";
+
+/** Schema version used when the manifest has no `od.storage.schemaVersion`. */
+export const DEFAULT_STORAGE_SCHEMA_VERSION = 1;
 
 /** Source of the pattern a product-side storage key must match. */
 export const STORAGE_KEY_PATTERN: string = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$";
@@ -19,9 +28,18 @@ export function isStorageKey(key: unknown): key is string {
   return typeof key === "string" && STORAGE_KEY.test(key);
 }
 
-/** The key a host actually writes: `storageKey("motion", "drafts.v1")` → `od.motion.drafts.v1`. */
-export function storageKey(product: string, key: string): string {
-  return `${STORAGE_KEY_PREFIX}${product}.${key}`;
+/**
+ * The key a host actually writes, the one place its format is defined:
+ * `storageKey("motion", "drafts", 2)` → `od.motion.v2.drafts`. `schemaVersion` comes from the
+ * manifest's `od.storage.schemaVersion` (see `productBinding`).
+ */
+export function storageKey(
+  product: string,
+  key: string,
+  schemaVersion: number = DEFAULT_STORAGE_SCHEMA_VERSION,
+): string {
+  const separator = STORAGE_KEY_PREFIX.slice(-1);
+  return `${STORAGE_KEY_PREFIX}${product}${separator}v${schemaVersion}${separator}${key}`;
 }
 
 export type StorageV1 = {

@@ -4,6 +4,7 @@
  */
 import type { HostCapabilityStatus } from "../bridge.ts";
 import { CAPABILITIES_V1 } from "../capabilities/catalog.ts";
+import { DEFAULT_STORAGE_SCHEMA_VERSION } from "../capabilities/storage.ts";
 import type { CapabilityId } from "../capability-id.ts";
 import {
   createHostBridge,
@@ -19,6 +20,8 @@ import { defaultFakeHostState, fakeProviders, type FakeHostState } from "./fake-
 export interface FakeHostOptions {
   /** Product the bridge is bound to (storage prefix, event namespace). */
   product: string;
+  /** Schema version in storage keys, as the manifest's `od.storage.schemaVersion`; defaults to 1. */
+  storageSchemaVersion?: number;
   /** Capabilities to offer; defaults to every v1 capability. */
   capabilities?: readonly CapabilityId[];
   /** Offer some capabilities with another status, e.g. `{ "models@1": "degraded" }`. */
@@ -53,7 +56,9 @@ export interface FakeHost {
 export function createFakeHost(options: FakeHostOptions): FakeHost {
   const state: FakeHostState = { ...defaultFakeHostState(), ...options.state };
   const offered = new Set<string>(options.capabilities ?? CAPABILITIES_V1.map((d) => d.id));
-  const providers = fakeProviders(state)
+  const providers = fakeProviders(state, {
+    storageSchemaVersion: options.storageSchemaVersion ?? DEFAULT_STORAGE_SCHEMA_VERSION,
+  })
     .filter((provider) => offered.has(provider.id))
     .map((provider) => customise(provider, options));
   for (const [id, handlers] of Object.entries(options.handlers ?? {})) {

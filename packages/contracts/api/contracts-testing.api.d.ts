@@ -40,7 +40,7 @@ interface FakeHostState {
   models: ModelCatalog;
   locale: string;
   locales: LocaleOption[];
-  /** Storage as the host writes it, keyed by the full `od.<product>.<key>`. */
+  /** Storage as the host writes it, keyed by the full `storageKey()`, e.g. `od.motion.v1.drafts`. */
   storage: Record<StorageArea, Map<string, string>>;
   pendingIntent: PendingIntent | null;
   title: string | null;
@@ -66,6 +66,8 @@ export declare function defaultFakeHostState(): FakeHostState;
 interface FakeHostOptions {
   /** Product the bridge is bound to (storage prefix, event namespace). */
   product: string;
+  /** Schema version in storage keys, as the manifest's `od.storage.schemaVersion`; defaults to 1. */
+  storageSchemaVersion?: number;
   /** Capabilities to offer; defaults to every v1 capability. */
   capabilities?: readonly CapabilityId[];
   /** Offer some capabilities with another status, e.g. `{ "models@1": "degraded" }`. */

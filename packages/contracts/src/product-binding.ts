@@ -5,6 +5,7 @@
  * The defaults here are pending owner confirmation, chiefly whether the product id is the short
  * `motion` or `openmotion`. This function is the one place they live.
  */
+import { DEFAULT_STORAGE_SCHEMA_VERSION } from "./capabilities/storage.ts";
 import type { ProductManifest } from "./manifest.ts";
 
 export interface ProductBinding {
@@ -17,6 +18,8 @@ export interface ProductBinding {
   servicePrefix: string;
   /** Product id the shell adds to analytics events: `od.tracking.product`, else `name`. */
   trackingProduct: string;
+  /** Schema version in the product's storage keys: `od.storage.schemaVersion`, else 1. */
+  storageSchemaVersion: number;
 }
 
 export function productBinding(manifest: ProductManifest): ProductBinding {
@@ -25,5 +28,6 @@ export function productBinding(manifest: ProductManifest): ProductBinding {
     product,
     servicePrefix: manifest.od.service?.prefix ?? `/api/${product}`,
     trackingProduct: manifest.od.tracking?.product ?? product,
+    storageSchemaVersion: manifest.od.storage?.schemaVersion ?? DEFAULT_STORAGE_SCHEMA_VERSION,
   };
 }

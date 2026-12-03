@@ -252,6 +252,8 @@ export declare const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
 export declare const NAMESPACE_MAX_LENGTH = 64;
 /** Where the gateway forwards a product's API: `/api/<id>`. */
 export declare const SERVICE_PREFIX_PATTERN = "^/api/[a-z][a-z0-9-]*$";
+/** Highest `od.storage.schemaVersion`; versions are integers from 1. */
+export declare const STORAGE_SCHEMA_VERSION_MAX = 999999999;
 /** One route a product offers the shell. The shell mounts `expose` when the URL matches `path`. */
 export interface ProductRoute {
   /** URL path, e.g. `/editor/:projectId`; see `ROUTE_PATH_PATTERN`. */
@@ -290,6 +292,13 @@ export interface ProductManifestOd {
   /** Product id the shell adds to every analytics event; defaults to `name`. */
   tracking?: {
     product: string;
+  };
+  /**
+   * Schema version of the product's stored data, part of every storage key
+   * (`od.motion.v2.drafts`); defaults to 1. Bump it when stored data changes incompatibly.
+   */
+  storage?: {
+    schemaVersion?: number;
   };
 }
 export interface ProductManifest {
@@ -405,6 +414,8 @@ export interface ProductBinding {
   servicePrefix: string;
   /** Product id the shell adds to analytics events: `od.tracking.product`, else `name`. */
   trackingProduct: string;
+  /** Schema version in the product's storage keys: `od.storage.schemaVersion`, else 1. */
+  storageSchemaVersion: number;
 }
 export declare function productBinding(manifest: ProductManifest): ProductBinding;
 /** The product registry: which products an environment knows and where their services run. */

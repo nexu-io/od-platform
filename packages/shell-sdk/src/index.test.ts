@@ -16,7 +16,7 @@ describe("createShellSdk", () => {
       >();
 
     await sdk.storage.set({ key: "drafts.v1", value: "[]" });
-    expect([...host.state.storage.local.keys()]).toEqual(["od.motion.drafts.v1"]);
+    expect([...host.state.storage.local.keys()]).toEqual(["od.motion.v1.drafts.v1"]);
     await expect(sdk.chrome.openSettings({ section: "models" })).resolves.toEqual(hostOk(null));
     expect(
       host.calls.filter((call) => call.kind === "invoke").map((call) => call.capability),

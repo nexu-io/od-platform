@@ -19,7 +19,7 @@ export interface FakeHostState {
   models: ModelCatalog;
   locale: string;
   locales: LocaleOption[];
-  /** Storage as the host writes it, keyed by the full `od.<product>.<key>`. */
+  /** Storage as the host writes it, keyed by the full `storageKey()`, e.g. `od.motion.v1.drafts`. */
   storage: Record<StorageArea, Map<string, string>>;
   pendingIntent: PendingIntent | null;
   title: string | null;
@@ -85,7 +85,15 @@ function isPath(value: unknown): value is string {
   return typeof value === "string" && value.startsWith("/");
 }
 
-export function fakeProviders(state: FakeHostState): HostCapabilityProvider[] {
+/** How the fake shell binds the product, as a real shell would from its manifest. */
+export interface FakeBinding {
+  storageSchemaVersion: number;
+}
+
+export function fakeProviders(
+  state: FakeHostState,
+  binding: FakeBinding,
+): HostCapabilityProvider[] {
   return [
     provideCapability("session@1", {
       getAccount: () => hostOk(state.account),
@@ -143,7 +151,7 @@ export function fakeProviders(state: FakeHostState): HostCapabilityProvider[] {
       },
       listLocales: () => hostOk({ locales: state.locales }),
     }),
-    storageProvider(state),
+    storageProvider(state, binding),
     provideCapability("projects@1", {
       getActive: () => hostOk({ project: state.activeProject }),
       setActive: ({ project }, host) => {
@@ -182,12 +190,15 @@ export function fakeProviders(state: FakeHostState): HostCapabilityProvider[] {
   ];
 }
 
-function storageProvider(state: FakeHostState): HostCapabilityProvider {
+function storageProvider(state: FakeHostState, binding: FakeBinding): HostCapabilityProvider {
   const target = (params: { key?: unknown; area?: unknown }, product: string) => {
     const store = area(params.area);
     if (!store) return hostErr("INVALID_PARAMS", 'area must be "local" or "session"');
     if (!isStorageKey(params.key)) return hostErr("INVALID_PARAMS", "invalid storage key");
-    return { map: state.storage[store], key: storageKey(product, params.key) };
+    return {
+      map: state.storage[store],
+      key: storageKey(product, params.key, binding.storageSchemaVersion),
+    };
   };
   return provideCapability("storage@1", {
     get: (params, host) => {
