@@ -7,5 +7,5 @@
     "apps/*": {},
     "packages/*": {}
   },
-  "ignore": ["packages/*/api/**"]
+  "ignore": ["packages/*/api/**", "packages/contracts/smoke/**"]
 }

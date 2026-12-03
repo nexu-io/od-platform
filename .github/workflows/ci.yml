@@ -40,5 +40,7 @@ jobs:
         run: pnpm typecheck
       - name: Test
         run: pnpm test
+      - name: Contract tests from the packed tarball
+        run: pnpm contract:pack
       - name: Unused code (knip)
         run: pnpm knip

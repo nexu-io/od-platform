@@ -1,0 +1,67 @@
+import { assertContract, checkProduct, createFakeHost } from "@open-design/contracts/testing";
+import { negotiate, storageKey } from "@open-design/contracts";
+import schema from "@open-design/contracts/schema/product-manifest.v1.json" with { type: "json" };
+import { describe, expect, it } from "vitest";
+import manifest from "../open-design.json" with { type: "json" };
+
+describe("acme against the published contract", () => {
+  it("honours the contract", async () => {
+    const report = await checkProduct({
+      manifest,
+      load: () => import("../src/mount.js"),
+      exercise: async ({ element, host }) => {
+        element.querySelector("button")?.click();
+        await host.bridge.invoke("i18n@1", "setLocale", { locale: "zh-CN" });
+        expect(element.querySelector("h1")?.textContent).toBe("你好，Acme");
+        expect(host.state.chrome).toEqual([{ method: "navigate", params: { to: "/explore" } }]);
+      },
+    });
+    assertContract(report);
+    expect(report.negotiation?.ignoredFields).toEqual(["od.app"]);
+  });
+
+  it("still mounts when the shell lacks the optional models@1", async () => {
+    const report = await checkProduct({
+      manifest,
+      load: () => import("../src/mount.js"),
+      host: { capabilities: ["storage@1", "chrome@1", "i18n@1", "tracking@1"] },
+    });
+    assertContract(report);
+    expect(report.negotiation?.missingOptional).toEqual(["models@1"]);
+  });
+
+  it("writes storage under od.acme.", async () => {
+    const host = createFakeHost({ product: "acme" });
+    await host.bridge.invoke("storage@1", "set", { key: "draft", value: "{}" });
+    expect([...host.state.storage.local.keys()]).toEqual([storageKey("acme", "draft")]);
+    expect(storageKey("acme", "draft")).toBe("od.acme.draft");
+  });
+
+  it("catches a product that breaks the contract", async () => {
+    const report = await checkProduct({
+      manifest: { ...manifest, name: "leaky" },
+      load: () => import("../src/leaky-mount.js"),
+    });
+    const failed = report.checks
+      .filter((check) => check.status === "fail" && check.severity === "error")
+      .map((check) => check.id);
+    expect(report.ok).toBe(false);
+    expect(failed).toEqual([
+      "unmount.empties-root",
+      "unmount.no-leftover-nodes",
+      "unmount.releases-subscriptions",
+      "globals.styles",
+      "globals.title",
+      "globals.lang",
+      "capabilities.declared",
+    ]);
+  });
+
+  it("ships the manifest JSON Schema and the negotiation rules", () => {
+    expect(schema.$id).toBe("https://open-design.ai/schemas/product.v1.json");
+    const offer = { specVersion: "1", capabilities: [] };
+    expect(negotiate({ ...manifest, specVersion: "2" }, offer).outcome).toBe(
+      "unsupported-spec-version",
+    );
+  });
+});

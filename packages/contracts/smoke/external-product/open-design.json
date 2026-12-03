@@ -1,0 +1,11 @@
+{
+  "specVersion": "1",
+  "name": "acme",
+  "version": "1.0.0",
+  "od": {
+    "kind": "product",
+    "capabilities": ["storage@1", "chrome@1", "i18n@1", "tracking@1"],
+    "optionalCapabilities": ["models@1"],
+    "app": { "routes": [{ "path": "/acme", "expose": "./AcmeStudio", "mount": "1" }] }
+  }
+}
