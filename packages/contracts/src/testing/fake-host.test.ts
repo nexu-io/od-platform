@@ -70,9 +70,9 @@ describe("fake host: storage@1", () => {
 describe("fake host: tracking@1", () => {
   const manifest: ProductManifest = {
     specVersion: "1",
-    name: "motion",
+    name: "acme",
     version: "0.1.0",
-    od: { kind: "product", capabilities: ["tracking@1"], tracking: { product: "openmotion" } },
+    od: { kind: "product", capabilities: ["tracking@1"], tracking: { product: "acme-web" } },
   };
 
   it("records each event with the product id from the manifest, which the product cannot set", async () => {
@@ -88,8 +88,8 @@ describe("fake host: tracking@1", () => {
     });
     expect(host.state.tracked[0]?.product).toBe(manifest.od.tracking?.product);
     expect(host.state.tracked).toEqual([
-      { event: "editor_opened", product: "openmotion" },
-      { event: "export_done", properties: { format: "mp4" }, product: "openmotion" },
+      { event: "editor_opened", product: "acme-web" },
+      { event: "export_done", properties: { format: "mp4" }, product: "acme-web" },
     ]);
   });
 

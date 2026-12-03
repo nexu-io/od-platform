@@ -73,7 +73,7 @@ export type HostInfo = {
   shellVersion: string;
   /** Highest manifest `specVersion` this host accepts. */
   specVersion: string;
-  /** The product this bridge instance is bound to. */
+  /** The product this bridge instance is bound to: its manifest `name`. */
   product: string;
 };
 /**
@@ -250,8 +250,6 @@ export declare const ENTRY_VERSION_PATTERN = "^[1-9][0-9]*$";
 /** Namespaces and ids (`od.app.i18n.namespace`, `od.tools.namespace`, `od.tracking.product`). */
 export declare const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
 export declare const NAMESPACE_MAX_LENGTH = 64;
-/** Where the gateway forwards a product's API: `/api/<id>`. */
-export declare const SERVICE_PREFIX_PATTERN = "^/api/[a-z][a-z0-9-]*$";
 /** Highest `od.storage.schemaVersion`; versions are integers from 1. */
 export declare const STORAGE_SCHEMA_VERSION_MAX = 999999999;
 /** One route a product offers the shell. The shell mounts `expose` when the URL matches `path`. */
@@ -281,15 +279,14 @@ export interface ProductManifestOd {
   /** Capabilities the product uses when present and hides features for when absent. */
   optionalCapabilities?: CapabilityId[];
   app?: ProductApp;
-  /** Where the gateway forwards the product's API, e.g. `{ "prefix": "/api/motion" }`. */
-  service?: {
-    prefix: string;
-  };
   /** Namespace of the product's Agent tools (`motion_*`). Reserved: the shell does not read it yet. */
   tools?: {
     namespace: string;
   };
-  /** Product id the shell adds to every analytics event; defaults to `name`. */
+  /**
+   * Overrides the product id the shell adds to every analytics event, to continue an existing
+   * series; defaults to `name`. Nothing else reads it.
+   */
   tracking?: {
     product: string;
   };
@@ -304,7 +301,16 @@ export interface ProductManifestOd {
 export interface ProductManifest {
   $schema?: string;
   specVersion: string;
+  /**
+   * The product id, short and the only one: `motion`, `game`. The API path (`/api/<name>/`),
+   * the storage prefix, the event namespace (`<name>:`), the registry and `HostInfo.product`
+   * use it as is.
+   */
   name: string;
+  /** Display name, e.g. `OpenMotion`. Only shown to people; never an id. */
+  title?: string;
+  /** Display name per locale, e.g. `{ "zh-CN": "…" }`; falls back to `title`. */
+  title_i18n?: Record<string, string>;
   version: string;
   od: ProductManifestOd;
 }
@@ -419,21 +425,24 @@ export declare function negotiate(manifest: unknown, host: HostOffer): Negotiati
 export declare function isInAppPath(value: unknown): value is string;
 export interface ProductBinding {
   /**
-   * The product id: registry key, `HostInfo.product`, `data-od-product`, the storage prefix
-   * and the event namespace. The manifest `name`.
+   * The product id, the manifest `name`: the registry name, `HostInfo.product`,
+   * `data-od-product`, the storage prefix and the event namespace.
    */
   product: string;
-  /** Where the gateway forwards the product's API: `od.service.prefix`, else `/api/<name>`. */
-  servicePrefix: string;
+  /** Where the gateway forwards the product's API: `/api/<name>` (`productApiPrefix`). */
+  apiPrefix: string;
   /** Product id the shell adds to analytics events: `od.tracking.product`, else `name`. */
   trackingProduct: string;
   /** Schema version in the product's storage keys: `od.storage.schemaVersion`, else 1. */
   storageSchemaVersion: number;
 }
+/** The path prefix of a product's API on the gateway: `/api/<name>`. */
+export declare function productApiPrefix(name: string): string;
 export declare function productBinding(manifest: ProductManifest): ProductBinding;
 /** The product registry: which products an environment knows and where their services run. */
 /** One product as the platform knows it. A product without `serviceUrl` is disabled. */
 export interface RegistryEntry {
+  /** The product's manifest `name`; the gateway forwards `/api/<name>/*` to `serviceUrl`. */
   name: string;
   serviceUrl?: string;
 }

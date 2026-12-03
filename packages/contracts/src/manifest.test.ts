@@ -14,7 +14,6 @@ import {
   PRODUCT_NAME_MAX_LENGTH,
   PRODUCT_NAME_PATTERN,
   ROUTE_PATH_PATTERN,
-  SERVICE_PREFIX_PATTERN,
   SPEC_VERSION_PATTERN,
   STORAGE_SCHEMA_VERSION_MAX,
   compareSpecVersions,
@@ -29,7 +28,7 @@ const validateWithSchema = new Ajv2020({ strict: true, allErrors: true }).compil
 
 const valid = {
   specVersion: "1",
-  name: "openmotion",
+  name: "motion",
   version: "0.1.0",
   od: { kind: "product", capabilities: ["session@1"], optionalCapabilities: ["models@1"] },
 };
@@ -61,12 +60,20 @@ const corpus: [string, unknown][] = [
   ["specVersion 1.0", { ...valid, specVersion: "1.0" }],
   ["specVersion 12", { ...valid, specVersion: "12" }],
   ["missing name", { ...valid, name: undefined }],
-  ["upper-case name", { ...valid, name: "OpenMotion" }],
-  ["name with dot", { ...valid, name: "open.motion" }],
-  ["name with dash", { ...valid, name: "open-motion" }],
+  ["upper-case name", { ...valid, name: "Motion" }],
+  ["name with dot", { ...valid, name: "motion.app" }],
+  ["name with dash", { ...valid, name: "motion-studio" }],
   ["name starting with digit", { ...valid, name: "1motion" }],
   ["name at max length", { ...valid, name: "a".repeat(PRODUCT_NAME_MAX_LENGTH) }],
   ["name over max length", { ...valid, name: "a".repeat(PRODUCT_NAME_MAX_LENGTH + 1) }],
+  ["title", { ...valid, title: "Motion Studio" }],
+  ["empty title", { ...valid, title: "" }],
+  ["numeric title", { ...valid, title: 1 }],
+  ["title_i18n", { ...valid, title_i18n: { en: "Motion Studio", "zh-CN": "动效工作室" } }],
+  ["empty title_i18n", { ...valid, title_i18n: {} }],
+  ["title_i18n with a number", { ...valid, title_i18n: { en: "Motion", ja: 1 } }],
+  ["title_i18n string", { ...valid, title_i18n: "Motion" }],
+  ["title_i18n array", { ...valid, title_i18n: ["Motion"] }],
   ["empty version", { ...valid, version: "" }],
   ["numeric version", { ...valid, version: 1 }],
   ["missing od", { ...valid, od: undefined }],
@@ -119,15 +126,12 @@ const corpus: [string, unknown][] = [
   ["i18n without namespace", withOd({ app: { i18n: {} } })],
   ["i18n namespace upper-case", withOd({ app: { i18n: { namespace: "Motion" } } })],
   ["i18n namespace over max length", withOd({ app: { i18n: { namespace: "a".repeat(65) } } })],
-  ["service prefix", withOd({ service: { prefix: "/api/motion" } })],
-  ["service prefix with unknown fields", withOd({ service: { prefix: "/api/motion", v: 2 } })],
-  ["service prefix outside /api", withOd({ service: { prefix: "/motion-api" } })],
-  ["service prefix nested", withOd({ service: { prefix: "/api/motion/v1" } })],
-  ["service without prefix", withOd({ service: {} })],
+  // `od.service` is not part of the contract: the API path is always /api/<name>.
+  ["service prefix (unknown field)", withOd({ service: { prefix: "/motion-api" } })],
   ["tools namespace", withOd({ tools: { namespace: "motion", profile: "motion" } })],
   ["tools namespace with underscore", withOd({ tools: { namespace: "open_motion" } })],
   ["tools not object", withOd({ tools: "motion" })],
-  ["tracking product", withOd({ tracking: { product: "openmotion" } })],
+  ["tracking product", withOd({ tracking: { product: "motion-web" } })],
   ["tracking product empty", withOd({ tracking: { product: "" } })],
   ["tracking product at max length", withOd({ tracking: { product: "a".repeat(64) } })],
   ["empty storage", withOd({ storage: {} })],
@@ -146,13 +150,14 @@ function mutations(): [string, unknown][] {
   const paths = [
     "specVersion",
     "name",
+    "title",
+    "title_i18n",
     "version",
     "od",
     "od.kind",
     "od.capabilities",
     "od.optionalCapabilities",
     "od.app",
-    "od.service",
     "od.tools",
     "od.tracking",
     "od.storage",
@@ -201,7 +206,7 @@ describe("validateManifest agrees with schema/product-manifest.v1.json", () => {
     const od = properties.od as unknown as {
       properties: Record<string, { properties: Record<string, { pattern?: string }> }>;
     };
-    expect(od.properties.service?.properties.prefix?.pattern).toBe(SERVICE_PREFIX_PATTERN);
+    expect(od.properties.service).toBeUndefined();
     expect(od.properties.storage?.properties.schemaVersion).toMatchObject({
       type: "integer",
       minimum: 1,
@@ -225,16 +230,18 @@ describe("validateManifest", () => {
     const messages = validateManifest({
       ...valid,
       specVersion: 1,
-      name: "OpenMotion",
-      od: { kind: "skill", capabilities: ["session", "x".repeat(80)], service: { prefix: "/m" } },
+      name: "Motion",
+      title_i18n: { en: "Motion", ja: null },
+      od: { kind: "skill", capabilities: ["session", "x".repeat(80)], tracking: { product: "M" } },
     }).map((problem) => `${problem.path}: ${problem.message}`);
     expect(messages).toEqual([
       'specVersion: must be a positive integer string, e.g. "1" (got 1)',
-      'name: must match ^[a-z][a-z0-9-]*$ and be at most 64 characters (got "OpenMotion")',
+      'name: must match ^[a-z][a-z0-9-]*$ and be at most 64 characters (got "Motion")',
+      "title_i18n.ja: must be a string (got null)",
       'od.kind: must be "product" (got "skill")',
       `od.capabilities[0]: must be a capability id matching ${CAPABILITY_ID_PATTERN} (got "session")`,
       `od.capabilities[1]: must be a capability id matching ${CAPABILITY_ID_PATTERN} (got "${"x".repeat(58)}…)`,
-      'od.service.prefix: must be a string matching ^/api/[a-z][a-z0-9-]*$ (got "/m")',
+      'od.tracking.product: must be a string matching ^[a-z][a-z0-9-]*$, at most 64 characters (got "M")',
     ]);
     expect(validateManifest({ ...valid, version: undefined })[0]?.message).toBe(
       "must be a non-empty string (missing)",
@@ -257,6 +264,7 @@ describe("validateManifest", () => {
     ).toEqual([
       "tools",
       "od.superAgentModes",
+      "od.service",
       "od.app.panels",
       "od.tools.profile",
       "od.app.routes[0].title",

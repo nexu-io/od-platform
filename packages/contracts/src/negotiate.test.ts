@@ -59,12 +59,12 @@ describe("negotiate: the six cases", () => {
           app: { routes: [{ path: "/motion", expose: "./MotionStudio", mount: "1" }] },
           superAgentModes: [{ id: "motion" }],
         },
-        { author: { name: "OpenDesign" }, title: "Motion" },
+        { author: { name: "OpenDesign" }, license: "Apache-2.0", title: "Motion Studio" },
       ),
       host("session@1"),
     );
     expect(result.load).toBe(true);
-    expect(result.ignoredFields).toEqual(["author", "title", "od.superAgentModes"]);
+    expect(result.ignoredFields).toEqual(["author", "license", "od.superAgentModes"]);
   });
 
   it("4. a route with a mount version the host does not know: only that route is ignored", () => {

@@ -2,6 +2,7 @@
 
 /** One product as the platform knows it. A product without `serviceUrl` is disabled. */
 export interface RegistryEntry {
+  /** The product's manifest `name`; the gateway forwards `/api/<name>/*` to `serviceUrl`. */
   name: string;
   serviceUrl?: string;
 }

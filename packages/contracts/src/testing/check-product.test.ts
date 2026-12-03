@@ -113,7 +113,7 @@ describe("checkProduct: binding the fake shell from the manifest", () => {
         od: {
           ...manifest.od,
           capabilities: [...manifest.od.capabilities, "tracking@1"],
-          tracking: { product: "openmotion" },
+          tracking: { product: "motion-web" },
         },
       },
       mount: goodMount,
@@ -123,7 +123,7 @@ describe("checkProduct: binding the fake shell from the manifest", () => {
       },
     });
     assertContract(report);
-    expect(tracked).toEqual([{ event: "opened", product: "openmotion" }]);
+    expect(tracked).toEqual([{ event: "opened", product: "motion-web" }]);
   });
 });
 

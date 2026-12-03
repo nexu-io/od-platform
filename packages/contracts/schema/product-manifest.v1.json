@@ -16,10 +16,19 @@
       "pattern": "^[1-9][0-9]*$"
     },
     "name": {
-      "description": "Product id: the registry key, `HostInfo.product`, the storage prefix (`od.<name>.`) and the event namespace (`<name>:`). See docs/contract.md, product identity.",
+      "description": "The product id, short and the only one (`motion`, `game`): the API path (`/api/<name>/`), the storage prefix (`od.<name>.`), the event namespace (`<name>:`), the registry name and `HostInfo.product`. See docs/contract.md, product identity.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$",
       "maxLength": 64
+    },
+    "title": {
+      "description": "Display name, e.g. `OpenMotion`. Only shown to people; never an id.",
+      "type": "string",
+      "minLength": 1
+    },
+    "title_i18n": {
+      "description": "Display name per locale; falls back to `title`.",
+      "$ref": "#/$defs/LocalizedText"
     },
     "version": {
       "description": "Version of the product package.",
@@ -75,18 +84,6 @@
             }
           }
         },
-        "service": {
-          "description": "Where the gateway forwards the product's API.",
-          "type": "object",
-          "required": ["prefix"],
-          "additionalProperties": true,
-          "properties": {
-            "prefix": {
-              "type": "string",
-              "pattern": "^/api/[a-z][a-z0-9-]*$"
-            }
-          }
-        },
         "tools": {
           "description": "Namespace of the product's Agent tools. Reserved: the shell does not read it yet.",
           "type": "object",
@@ -99,7 +96,7 @@
           }
         },
         "tracking": {
-          "description": "Product id the shell adds to every analytics event; defaults to `name`.",
+          "description": "Overrides the product id the shell adds to every analytics event, to continue an existing series; defaults to `name`.",
           "type": "object",
           "required": ["product"],
           "additionalProperties": true,
@@ -150,6 +147,13 @@
           "type": "string",
           "pattern": "^[1-9][0-9]*$"
         }
+      }
+    },
+    "LocalizedText": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string"
       }
     },
     "Namespace": {

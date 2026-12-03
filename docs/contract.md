@@ -27,6 +27,7 @@ The envelope is additive-only: fields and methods are added, never changed or re
 {
   "specVersion": "1",
   "name": "motion",
+  "title": "OpenMotion",
   "version": "0.1.0",
   "od": {
     "kind": "product",
@@ -49,30 +50,29 @@ The envelope is additive-only: fields and methods are added, never changed or re
       ],
       "i18n": { "namespace": "motion" }
     },
-    "service": { "prefix": "/api/motion" },
-    "tools": { "namespace": "motion" },
-    "tracking": { "product": "openmotion" }
+    "tools": { "namespace": "motion" }
   }
 }
 ```
 
 The full Motion manifest, with every path of its 15 route ids from the S2 route table, is
 `packages/contracts/examples/motion.open-design.json`; a test validates it and resolves the
-`/studios` overlap with Game. Whether Motion's id is `motion` or `openmotion` is pending (§1.4).
+`/studios` overlap with Game.
 
 | Field                      | Rule                                                                                                                                                                                                                                                                                                                                        |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `specVersion`              | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                                                                   |
-| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id (§1.4).                                                                                                                                                                                                                                                                          |
+| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id, short and the only one: `motion`, `game` (§1.4).                                                                                                                                                                                                                                |
+| `title`                    | Optional. Non-empty string: the display name, `OpenMotion`. Shown to people only, never used as an id.                                                                                                                                                                                                                                      |
+| `title_i18n`               | Optional. The display name per locale, `{ "zh-CN": "…" }`: an object of strings with at least one entry. Falls back to `title`.                                                                                                                                                                                                             |
 | `version`                  | Non-empty string: the product package version.                                                                                                                                                                                                                                                                                              |
 | `od.kind`                  | Always `"product"`.                                                                                                                                                                                                                                                                                                                         |
 | `od.capabilities`          | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                                                                   |
 | `od.optionalCapabilities`  | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                                                                 |
 | `od.app.routes`            | Optional. Routes the shell mounts, each `{ path, expose, mount }` (§1.2). `path`: static segments, `:param`, `:param?` and a final `*`. `expose`: the module exporting `mount`, as a package export subpath (`./MotionEditor`); under module federation the same name is the exposed module. `mount`: the mount entry version, `"1"` today. |
 | `od.app.i18n.namespace`    | Optional. The product's message namespace (§2, `i18n@1`). `^[a-z][a-z0-9-]*$`.                                                                                                                                                                                                                                                              |
-| `od.service.prefix`        | Optional. Where the gateway forwards the product's API: `/api/<id>`.                                                                                                                                                                                                                                                                        |
 | `od.tools.namespace`       | Optional, reserved. Namespace of the product's Agent tools; the shell does not read it yet.                                                                                                                                                                                                                                                 |
-| `od.tracking.product`      | Optional. Product id the shell adds to analytics events; defaults to `name`.                                                                                                                                                                                                                                                                |
+| `od.tracking.product`      | Optional. Overrides the product id the shell adds to analytics events, to continue an existing series; defaults to `name`.                                                                                                                                                                                                                  |
 | `od.storage.schemaVersion` | Optional. Integer from 1: the schema version in every storage key (§2, `storage@1`); defaults to 1.                                                                                                                                                                                                                                         |
 
 Optional fields are checked only when present. Every other field is allowed and ignored by a
@@ -80,7 +80,8 @@ shell that does not know it, and so is a route whose `mount` version the shell d
 Super Agent modes and other entry points arrive later the same way, each with its own version.
 
 The envelope reuses the field names of the plugin manifest schema (`open-design.plugin.v1.json`):
-`specVersion`, `name`, `version`, `od.kind`, `od.capabilities`. New here are
+`specVersion`, `name`, `version`, `od.kind`, `od.capabilities`, and the optional `title` and
+`title_i18n` with the same rules. New here are
 `od.optionalCapabilities`, the `product` value of `od.kind` (plugin.v1 has `skill`, `scenario`,
 `atom` and `bundle`) and the optional fields above. The rules are stricter than plugin.v1:
 `name` matches `^[a-z][a-z0-9-]*$` (plugin.v1: `^[a-z0-9][a-z0-9._-]*$`) and has at most 64
@@ -220,32 +221,31 @@ products treat a code they do not know like `INTERNAL_ERROR`.
 | `UNSUPPORTED`, `INVALID_PARAMS`, `UNAUTHORIZED`, `ORIGIN_DENIED`, `POLICY_DENIED`, `USER_DENIED`, `CONFLICT`, `BUSY`, `NOT_FOUND`, `VERIFICATION_FAILED`, `TIMEOUT`, `EXEC_FAILED`, `INTERNAL_ERROR` | desktop host contract                           |
 | `QUOTA_EXCEEDED`                                                                                                                                                                                     | od-platform: storage writes the browser refuses |
 
-### 1.4 Product identity (pending owner confirmation)
+### 1.4 Product identity
 
-A product goes by an id in several places. Default: the id is the manifest `name`, except for
-analytics, which `od.tracking.product` can override. `productBinding(manifest)` returns these
-values and is the one place the defaults live.
+A product has one id, its manifest `name`, short and lower case: `motion`, `game`. Every place
+the platform names a product uses it as is. `title` and `title_i18n` are the display name
+(`OpenMotion`) and are never used as an id. `productBinding(manifest)` derives the values
+below and is the one place these rules live.
 
-| Where                                                   | Value                                                     | Motion (default) |
-| ------------------------------------------------------- | --------------------------------------------------------- | ---------------- |
-| Registry product name (`registry/products.json`)        | `name`                                                    | `motion`         |
-| API path: the gateway forwards `/api/<registry name>/*` | `od.service.prefix`, which today must equal `/api/<name>` | `/api/motion`    |
-| Storage prefix (`storage@1`)                            | `name`, then `od.storage.schemaVersion`                   | `od.motion.v1.`  |
-| Event namespace (`events@1`)                            | `name`                                                    | `motion:`        |
-| Analytics product (`tracking@1`, added by the shell)    | `od.tracking.product`, else `name`                        | `openmotion`     |
-| `HostInfo.product`, the product a bridge is bound to    | `name`                                                    | `motion`         |
-| `data-od-product` on the mount element                  | `name`                                                    | `motion`         |
-| i18n namespace                                          | `od.app.i18n.namespace`                                   | `motion`         |
-| Agent tool namespace (reserved)                         | `od.tools.namespace`                                      | `motion`         |
+| Where                                                  | Value                                           | Motion          |
+| ------------------------------------------------------ | ----------------------------------------------- | --------------- |
+| Registry product name (`registry/products.json`)       | `name`                                          | `motion`        |
+| API path: the gateway forwards `/api/<name>/*`         | `name` (`productApiPrefix()`)                   | `/api/motion/`  |
+| Storage prefix (`storage@1`)                           | `name`, then `od.storage.schemaVersion`         | `od.motion.v1.` |
+| Event namespace (`events@1`)                           | `name`                                          | `motion:`       |
+| `HostInfo.product`, the product a bridge is bound to   | `name`                                          | `motion`        |
+| `data-od-product` on the mount element                 | `name`                                          | `motion`        |
+| Analytics product (`tracking@1`, added by the shell)   | `od.tracking.product` if set, else `name`       | `motion`        |
+| i18n namespace                                         | `od.app.i18n.namespace`, set to `name`          | `motion`        |
+| Agent tool namespace (reserved, not read by the shell) | `od.tools.namespace`, set to `name`             | `motion`        |
+| Display name (navigation, product switcher, notices)   | `title_i18n[locale]`, else `title`, else `name` | `OpenMotion`    |
 
-Pending owner confirmation: is the product id `motion` or `openmotion`? The plan's sketch has
-`"name": "openmotion"` with `"prefix": "/api/motion"`, which the gateway cannot route, since it
-forwards by registry name; the earlier version of this document used both names. The default
-above takes the short id because Motion's events (`motion:*`) and the plan's API, i18n and tool
-namespaces already use it, and keeps `openmotion` for analytics so the existing series
-continue. Deciding otherwise changes `productBinding()` and, if the API path must differ from
-the registry name, the gateway's forwarding. Both are hard to change after release, like the
-storage prefix (§2, `storage@1`).
+- There is no separate service prefix: the API path is always `/api/<name>/`, which is also how
+  `apps/gateway` routes (`/api/:product/*`, looked up by registry name).
+- `od.tracking.product` is the only override. It exists to continue an analytics series that
+  was recorded under another id; leave it out otherwise. Whether Motion needs it depends on the
+  id its existing events carry, which B3 checks.
 
 ## 2. Capabilities v1
 
@@ -287,8 +287,8 @@ origins and answer `POLICY_DENIED` otherwise. The fake shell (§5) accepts in-ap
 | `track` | `{ event, properties? }` → `{ accepted }`. Fire and forget; `false` means tracking is off. |
 | `flush` | → `null`                                                                                   |
 
-The shell adds the product id, device id and identity. The product id is the manifest's
-`od.tracking.product`, else the product the bridge is bound to (`productBinding()`, §1.4);
+The shell adds the product id, device id and identity. The product id is the manifest `name`,
+or `od.tracking.product` when a product sets it to continue an older series (§1.4);
 `TrackEvent` has no `product` field and the shell overwrites one if a product sends it anyway.
 Products own event names and property rules.
 

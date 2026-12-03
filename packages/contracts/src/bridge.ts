@@ -87,7 +87,7 @@ export type HostInfo = {
   shellVersion: string;
   /** Highest manifest `specVersion` this host accepts. */
   specVersion: string;
-  /** The product this bridge instance is bound to. */
+  /** The product this bridge instance is bound to: its manifest `name`. */
   product: string;
 };
 

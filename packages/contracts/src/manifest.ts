@@ -3,9 +3,11 @@
  *
  * Only the envelope is frozen: `specVersion`, `name`, `version`, `od.kind`,
  * `od.capabilities` and `od.optionalCapabilities`. Everything else is an optional field:
- * entry points (`od.app.routes`, each with its own mount version) and the product's names in
- * other systems (`od.service`, `od.tools`, `od.tracking`). A host ignores fields it does not
- * know, and routes whose mount version it does not know; Super Agent modes and other entry
+ * the display name (`title`, `title_i18n`), entry points (`od.app.routes`, each with its own
+ * mount version), the analytics override (`od.tracking`) and other namespaces (`od.tools`).
+ * `name` is the product's only id: the API path, storage prefix, event namespace, registry
+ * name and `HostInfo.product` all use it (see `productBinding`). A host ignores fields it does
+ * not know, and routes whose mount version it does not know; Super Agent modes and other entry
  * points arrive later the same way.
  */
 import { CAPABILITY_ID_PATTERN, parseCapabilityId, type CapabilityId } from "./capability-id.ts";
@@ -33,8 +35,6 @@ export const ENTRY_VERSION_PATTERN = "^[1-9][0-9]*$";
 /** Namespaces and ids (`od.app.i18n.namespace`, `od.tools.namespace`, `od.tracking.product`). */
 export const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
 export const NAMESPACE_MAX_LENGTH = 64;
-/** Where the gateway forwards a product's API: `/api/<id>`. */
-export const SERVICE_PREFIX_PATTERN = "^/api/[a-z][a-z0-9-]*$";
 /** Highest `od.storage.schemaVersion`; versions are integers from 1. */
 export const STORAGE_SCHEMA_VERSION_MAX = 999_999_999;
 
@@ -65,11 +65,12 @@ export interface ProductManifestOd {
   /** Capabilities the product uses when present and hides features for when absent. */
   optionalCapabilities?: CapabilityId[];
   app?: ProductApp;
-  /** Where the gateway forwards the product's API, e.g. `{ "prefix": "/api/motion" }`. */
-  service?: { prefix: string };
   /** Namespace of the product's Agent tools (`motion_*`). Reserved: the shell does not read it yet. */
   tools?: { namespace: string };
-  /** Product id the shell adds to every analytics event; defaults to `name`. */
+  /**
+   * Overrides the product id the shell adds to every analytics event, to continue an existing
+   * series; defaults to `name`. Nothing else reads it.
+   */
   tracking?: { product: string };
   /**
    * Schema version of the product's stored data, part of every storage key
@@ -81,7 +82,16 @@ export interface ProductManifestOd {
 export interface ProductManifest {
   $schema?: string;
   specVersion: string;
+  /**
+   * The product id, short and the only one: `motion`, `game`. The API path (`/api/<name>/`),
+   * the storage prefix, the event namespace (`<name>:`), the registry and `HostInfo.product`
+   * use it as is.
+   */
   name: string;
+  /** Display name, e.g. `OpenMotion`. Only shown to people; never an id. */
+  title?: string;
+  /** Display name per locale, e.g. `{ "zh-CN": "…" }`; falls back to `title`. */
+  title_i18n?: Record<string, string>;
   version: string;
   od: ProductManifestOd;
 }
@@ -104,25 +114,14 @@ const ROUTE_PATH = stringRule(ROUTE_PATH_PATTERN);
 const EXPOSE = stringRule(EXPOSE_PATTERN);
 const ENTRY_VERSION = stringRule(ENTRY_VERSION_PATTERN);
 const NAMESPACE = stringRule(NAMESPACE_PATTERN, NAMESPACE_MAX_LENGTH);
-const SERVICE_PREFIX = stringRule(SERVICE_PREFIX_PATTERN);
 
 /** Fields the contract defines, per object; everything else is reported as unknown. */
 const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  "": ["$schema", "specVersion", "name", "version", "od"],
-  od: [
-    "kind",
-    "capabilities",
-    "optionalCapabilities",
-    "app",
-    "service",
-    "tools",
-    "tracking",
-    "storage",
-  ],
+  "": ["$schema", "specVersion", "name", "title", "title_i18n", "version", "od"],
+  od: ["kind", "capabilities", "optionalCapabilities", "app", "tools", "tracking", "storage"],
   "od.app": ["routes", "i18n"],
   "od.app.i18n": ["namespace"],
   "od.app.routes[]": ["path", "expose", "mount"],
-  "od.service": ["prefix"],
   "od.tools": ["namespace"],
   "od.tracking": ["product"],
   "od.storage": ["schemaVersion"],
@@ -159,6 +158,11 @@ export function validateManifest(value: unknown): ManifestProblem[] {
       ),
     );
   }
+  if ("title" in value && (typeof value.title !== "string" || value.title.length === 0)) {
+    problems.push(problem("title", "must be a non-empty string", value.title));
+  }
+  if ("title_i18n" in value)
+    problems.push(...validateLocalizedText(value.title_i18n, "title_i18n"));
   if (typeof value.version !== "string" || value.version.length === 0) {
     problems.push(problem("version", "must be a non-empty string", value.version));
   }
@@ -179,9 +183,6 @@ export function validateManifest(value: unknown): ManifestProblem[] {
     problems.push(...validateCapabilityList(od.optionalCapabilities, "od.optionalCapabilities"));
   }
   if ("app" in od) problems.push(...validateApp(od.app));
-  if ("service" in od) {
-    problems.push(...validateField(od.service, "od.service", "prefix", SERVICE_PREFIX));
-  }
   if ("tools" in od) {
     problems.push(...validateField(od.tools, "od.tools", "namespace", NAMESPACE));
   }
@@ -212,6 +213,16 @@ function validateCapabilityList(list: unknown, path: string): ManifestProblem[] 
     seen.add(item);
   });
   return problems;
+}
+
+/** Text per locale, as plugin.v1's `LocalizedText`: an object of strings with one entry or more. */
+function validateLocalizedText(value: unknown, path: string): ManifestProblem[] {
+  if (!isPlainObject(value) || Object.keys(value).length === 0) {
+    return [problem(path, "must be an object of strings with at least one entry", value)];
+  }
+  return Object.entries(value)
+    .filter(([, text]) => typeof text !== "string")
+    .map(([locale, text]) => problem(`${path}.${locale}`, "must be a string", text));
 }
 
 function validateApp(app: unknown): ManifestProblem[] {
@@ -261,7 +272,7 @@ function validateRoute(route: unknown, path: string): ManifestProblem[] {
   ];
 }
 
-/** An object with one required string field, e.g. `od.service` with `prefix`. */
+/** An object with one required string field, e.g. `od.tools` with `namespace`. */
 function validateField(
   value: unknown,
   path: string,
@@ -317,7 +328,7 @@ export function unknownManifestFields(value: unknown): string[] {
   if (!isPlainObject(value) || !isPlainObject(value.od)) return unknown;
   const od = value.od;
   visit(od, "od", "od");
-  for (const field of ["app", "service", "tools", "tracking", "storage"]) {
+  for (const field of ["app", "tools", "tracking", "storage"]) {
     visit(od[field], `od.${field}`, `od.${field}`);
   }
   if (isPlainObject(od.app)) {

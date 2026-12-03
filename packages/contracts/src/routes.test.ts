@@ -131,14 +131,17 @@ describe("product binding (pending owner confirmation)", () => {
   it("reads the ids and the storage schema version from the manifest", () => {
     expect(productBinding(motionManifest as ProductManifest)).toEqual({
       product: "motion",
-      servicePrefix: "/api/motion",
-      trackingProduct: "openmotion",
+      apiPrefix: "/api/motion",
+      trackingProduct: "motion",
       storageSchemaVersion: 1,
     });
-    expect(productBinding({ ...game, od: { ...game.od, storage: { schemaVersion: 4 } } })).toEqual({
+    const legacy = { ...game, od: { ...game.od, tracking: { product: "game-web" } } };
+    expect(
+      productBinding({ ...legacy, od: { ...legacy.od, storage: { schemaVersion: 4 } } }),
+    ).toEqual({
       product: "game",
-      servicePrefix: "/api/game",
-      trackingProduct: "game",
+      apiPrefix: "/api/game",
+      trackingProduct: "game-web",
       storageSchemaVersion: 4,
     });
   });

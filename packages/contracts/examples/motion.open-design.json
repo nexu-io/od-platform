@@ -2,6 +2,7 @@
   "$schema": "../schema/product-manifest.v1.json",
   "specVersion": "1",
   "name": "motion",
+  "title": "OpenMotion",
   "version": "0.1.0",
   "od": {
     "kind": "product",
@@ -188,14 +189,8 @@
         "namespace": "motion"
       }
     },
-    "service": {
-      "prefix": "/api/motion"
-    },
     "tools": {
       "namespace": "motion"
-    },
-    "tracking": {
-      "product": "openmotion"
     }
   }
 }
