@@ -55,6 +55,12 @@ const ENTRIES = [
     sources: "packages/shell-sdk/src",
     parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk.api.d.ts" }],
   },
+  {
+    entry: "@open-design/shell-sdk/react",
+    declarations: "packages/shell-sdk/dist/react.d.ts",
+    sources: "packages/shell-sdk/src/react",
+    parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk-react.api.d.ts" }],
+  },
 ];
 const API_DIRS = [...new Set(ENTRIES.flatMap((e) => e.parts.map((p) => dirname(p.snapshot))))];
 const SNAPSHOT_FILE = /\.api\.d\.ts$/;

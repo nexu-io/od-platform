@@ -8,6 +8,7 @@ This is the contract between the od-platform shell and openX product apps (Motio
 | `@open-design/contracts`         | Manifest types and validation, the host bridge, capability definitions, negotiation, the manifest JSON Schema. Zero runtime dependencies. |
 | `@open-design/contracts/testing` | Contract tests a product runs in its own CI: a fake shell and `checkProduct()`.                                                           |
 | `@open-design/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@open-design/contracts`.                                          |
+| `@open-design/shell-sdk/react`   | React adapters for products moving off the shell's modules (§8). React is a peer dependency.                                              |
 
 Status: `0.1.0-alpha.0`. The contract stays pre-release while Motion is the only product on
 it; it gets a stable version after Game joins as the second one.
@@ -303,8 +304,10 @@ Products own event names and property rules.
 | `listLocales`         | → `{ locales: [{ code, label }] }`                           |
 | event `localeChanged` | `{ locale }`                                                 |
 
-Products translate their own namespace (`od.app.i18n.namespace`) with any runtime, seeded from
-`ctx.locale`. The namespace model and the platform's `common` namespace are in §8.
+Products translate their own namespace (`od.app.i18n.namespace`) with their own catalog, seeded
+from `ctx.locale`; React products connect it with `createI18n` from
+`@open-design/shell-sdk/react`. The namespace model and the platform's `common` namespace are
+in §8.
 
 ### `storage@1` — per-product storage
 
@@ -551,7 +554,7 @@ and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
 - **Packages:** pre-release (`0.x-alpha`) during the pilot.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
   entry point (`@open-design/contracts`, `@open-design/contracts/testing`,
-  `@open-design/shell-sdk`), formatted, one file per entry and split by source module where an
+  `@open-design/shell-sdk`, `@open-design/shell-sdk/react`), formatted, one file per entry and split by source module where an
   entry would pass the 800-line budget. `scripts/check-api.mjs` runs in `pnpm check` and CI:
   1. The build must match the committed snapshots, so every API change shows up in review.
      After an intended addition run `pnpm api:update` and commit the snapshots.
@@ -582,47 +585,114 @@ and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
 ## 8. Migrating from the shell modules
 
 The S2 survey of what Motion imports from the shell classed eight symbols as mechanical
-replacements, 166 import sites in Motion's code. Their replacements in this contract:
+replacements, 166 import sites in Motion's code. The platform replaces them with
+`@open-design/shell-sdk/react`, a subpath of the SDK package (decided):
 
-| Symbol (shell module)                        | Sites | Replacement                                                                                                                                                                                                                                          | Same signature                                                |
-| -------------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `useI18n` (`i18n/I18n.tsx`)                  | 141   | A product hook over `ctx.locale` and `i18n@1` `localeChanged`, returning `{ locale, t, formatDate, formatNumber, setLocale }`; `setLocale` calls `i18n@1` `setLocale`, `t` reads the product's own messages.                                         | No: shell-sdk has no React layer. Only via an adapter         |
-| `I18nProvider` (`i18n/I18n.tsx`)             | 1     | A provider seeded from `ctx.locale` that subscribes to `localeChanged`. Unlike today's it must not write `<html lang>` or store the locale in `localStorage` (§4).                                                                                   | No (adapter)                                                  |
-| `languages` (`i18n/I18n.tsx`)                | 1     | `i18n@1` `listLocales()` → `{ locales: [{ code, label }] }`: asynchronous, and the field is `code`, not `locale`.                                                                                                                                    | No                                                            |
-| `sourceMessage` (`i18n/messages.ts`)         | 2     | None in the shell: it maps translated text back to the source message in Motion's own catalog, so it moves with Motion's messages.                                                                                                                   | n/a: stays in the product                                     |
-| `useRouteDocumentTitle` (`i18n/I18n.tsx`)    | 1     | `chrome@1` `setTitle({ title })` while the view is mounted and `setTitle({ title: null })` when it unmounts. Not mechanical: today's hook pushes onto a title stack that `I18nProvider` writes to `document.title`.                                  | No                                                            |
-| `trackMotion` (`motion/tracking.ts`)         | 11    | `tracking@1` `track({ event, properties })`; the shell adds the product id. Resolves to `HostInvokeResult<{ accepted }>` instead of receipts such as `"disabled"` or `"invalid"`; checking properties against Motion's event schema stays in Motion. | No                                                            |
-| `send` (`motion/reporting.ts`)               | 8     | `void sdk.tracking.track({ event, properties })`, fire and forget as today.                                                                                                                                                                          | Not as is; a one-line adapter keeps `send(event, properties)` |
-| `flushMotionTracking` (`motion/tracking.ts`) | 1     | `tracking@1` `flush()`, resolving to `null` instead of a receipt.                                                                                                                                                                                    | No                                                            |
+- React is a peer dependency (`react` `^19`, optional for products that do not import this
+  entry); the build keeps React out of the package and fails if it would bundle it.
+- The adapters keep the old signatures, so each import site changes its path and nothing else.
+- Every adapter reaches the shell through `MountContext.bridge` and the core SDK. None imports
+  shell code, and none writes `<html lang>`, `document.title`, `<meta>` tags or storage (§4).
+- The package names no product. Where an old symbol carries a product name (`trackMotion`), the
+  entry exports a factory, and the product binds it under the old name with one line.
 
-None of the eight has a replacement with the same signature in `@open-design/shell-sdk`, so the
-replacement is mechanical only on top of an adapter layer. **Who writes the adapters is
-pending owner confirmation:**
+The product writes one module that makes those bindings, and points its imports at it:
 
-1. a `@open-design/shell-sdk/react` entry, with React as a peer dependency pinned by the
-   catalog, providing `useI18n`, `I18nProvider`, `languages`, `trackMotion`, `send` and
-   `flushMotionTracking` with today's signatures (not built yet); or
-2. Motion writes them on its side in B3, and B3's estimate grows accordingly.
+```ts
+// The product's shell module (Motion: written in B3).
+import { createI18n, createTracker } from "@open-design/shell-sdk/react";
+import * as messages from "./i18n/messages"; // the product's own catalog, unchanged
+import type { EventFields } from "../../tracking/core";
+import type { StudioEvent, studioEvents } from "../../tracking/events";
 
-Either way the adapters reach the shell only through the four bridge methods.
+export const { I18nProvider, useI18n, languages, sourceMessage } = createI18n(messages);
+export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";
+export const tracker =
+  createTracker<{ [E in StudioEvent]: EventFields<(typeof studioEvents)[E]> }>();
+export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;
+```
+
+and connects them in its mount entry:
+
+```ts
+import { ShellProvider } from "@open-design/shell-sdk/react";
+
+export function mount(el: HTMLElement, ctx: MountContext): MountHandle {
+  const disconnect = tracker.connect(ctx);
+  const root = createRoot(el);
+  root.render(createElement(ShellProvider, { context: ctx }, createElement(App)));
+  return {
+    unmount() {
+      root.unmount();
+      disconnect();
+    },
+  };
+}
+```
+
+| Symbol (shell module)                        | Sites | Replacement                                         | Same signature                                                          | Product-side line                                                                          |
+| -------------------------------------------- | ----- | --------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `useI18n` (`i18n/I18n.tsx`)                  | 141   | `createI18n(catalog).useI18n`                       | Yes                                                                     | `export const { I18nProvider, useI18n, languages, sourceMessage } = createI18n(messages);` |
+| `I18nProvider` (`i18n/I18n.tsx`)             | 1     | `createI18n(catalog).I18nProvider`                  | Yes                                                                     | (same line)                                                                                |
+| `languages` (`i18n/I18n.tsx`)                | 1     | `createI18n(catalog).languages`: the catalog's list | Yes                                                                     | (same line)                                                                                |
+| `sourceMessage` (`i18n/messages.ts`)         | 2     | `createI18n(catalog).sourceMessage`: the catalog's  | Yes                                                                     | (same line)                                                                                |
+| `useRouteDocumentTitle` (`i18n/I18n.tsx`)    | 1     | `useRouteDocumentTitle`, over `chrome@1` `setTitle` | Yes                                                                     | `export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";`                    |
+| `trackMotion` (`motion/tracking.ts`)         | 11    | `createTracker<Events>().track`, over `tracking@1`  | At every call site: the same parameters per event and the same receipts | `export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;`         |
+| `send` (`motion/reporting.ts`)               | 8     | `tracker.send`                                      | At every call site, as `trackMotion`                                    | (same line)                                                                                |
+| `flushMotionTracking` (`motion/tracking.ts`) | 1     | `tracker.flush`, over `tracking@1` `flush`          | Yes, receipts included                                                  | (same line)                                                                                |
+
+"Yes" is checked by a type test (`packages/shell-sdk/src/react/signatures.test.ts`) against the
+original declarations, transcribed from the Motion snapshot S2 surveyed. Every adapter also has
+behaviour tests rendered in happy-dom.
+
+What changes behind the same signatures:
+
+- **`I18nProvider`, `useI18n`.** The locale comes from the shell: `ctx.locale` when mounted,
+  then `i18n@1` `localeChanged`. A shell locale the product lacks maps to the product locale with
+  the same language (`zh` → `zh-CN`), else to the catalog's first locale. `setLocale` asks the
+  shell (`i18n@1` `setLocale`) and the view switches when the shell agrees; a locale the shell
+  refuses leaves it as it is. The provider no longer reads or writes `localStorage`, `<html
+  lang>`, the title or `<meta>` tags, and no longer syncs the desktop shell: the shell does all
+  of that. `initialLocale` applies only without a `ShellProvider` (tests, standalone use).
+  Messages still load per locale through the catalog's `ensureLocaleLoaded`, keeping the
+  current locale on screen until they arrive.
+- **`languages`, `sourceMessage`.** The product's own, passed through: the catalog decides which
+  locales the product has, and maps translated text back to source messages. The two
+  `sourceMessage` sites may as well keep importing the product's messages module directly.
+- **`useRouteDocumentTitle`.** The same stack: the latest title shows and the one below returns
+  when its view unmounts. It sets the title through `chrome@1` `setTitle`; with no title left it
+  sends `null` and the shell shows its default title, where the old hook used the product's
+  page metadata.
+- **`trackMotion`, `send`, `flushMotionTracking`.** Events go to `tracking@1`; the shell adds the
+  product id, device id and identity, and applies consent and Do Not Track. Checking properties
+  against the product's event registry stays in the product if it wants it. Receipts map from
+  the shell's answer: accepted → `queued`, `accepted: false` → `disabled`, `INVALID_PARAMS` →
+  `invalid`, `CONFLICT` → `duplicate`, `BUSY` or `QUOTA_EXCEEDED` → `full`, anything else or no
+  connected shell → `config_unavailable`; for `flush`, success → `accepted`, `BUSY` or `TIMEOUT`
+  → `retry`, `UNSUPPORTED` or no shell → `disabled`, other errors → `drop` (`empty` is never
+  returned). Before `tracker.connect(ctx)` and after its disconnect, nothing is sent.
+- **Generic wrappers around `trackMotion`.** A wrapper generic in the event, such as
+  `report<E extends …>(event: E, properties: EventFields<(typeof studioEvents)[E]>)`, cannot pass
+  its `properties` to the adapter: TypeScript does not relate `EventFields<…[E]>` to the
+  adapter's `Events[E]` for an unresolved `E`. Such a wrapper types its parameter as
+  `Events[E]` (one type annotation). None of the 166 sites is such a wrapper; Motion's
+  `webmcp/tracking.ts` `report` is one.
 
 ### i18n namespaces
 
 - The shell owns the language: it chooses it, passes it as `ctx.locale`, announces changes
   with `localeChanged`, and is the only one to write `<html lang>`.
-- Each product owns one message namespace, named in `od.app.i18n.namespace` (`motion`). Its
+- Each product owns one message namespace, named in `od.app.i18n.namespace` (its `name`). Its
   messages ship in the product package and load per locale on demand; the product translates
-  with them. The shell reads the name to keep namespaces unique across products and for
-  tooling such as message extraction; in v1 it does not load product messages itself.
+  with its own catalog and runtime, which `createI18n` connects to the shell's language. The
+  shell reads the namespace to keep namespaces unique across products, to translate
+  `od.app.nav` labels and for tooling such as message extraction; in v1 it does not load
+  product messages for the product.
 - The platform owns two namespaces: `common`, strings every product uses (actions, units,
   errors), and `shell`, the frame's own strings, which products do not use.
-- `i18n@1` offers no way to read `common` yet. **Pending owner confirmation:** whether
-  products get it through a new optional `i18n@1` method (for example
-  `getMessages({ namespace, locale })`), as a published package they bundle, or from the
-  adapter above. Until then a product keeps the few common strings it needs in its own
-  namespace. This is the same decision as who runs i18n: the architecture plan has the
-  platform runtime manage namespaces, the 12-03 decision wraps today's SDK as is, and this
-  contract lets each product bring its own runtime.
+- `i18n@1` offers no way to read `common` yet, and how the shell gets a product's messages for
+  its navigation labels is not defined either. Until then a product keeps the few common
+  strings it needs in its own namespace.
 
 ## 9. Motion's URL migration
 

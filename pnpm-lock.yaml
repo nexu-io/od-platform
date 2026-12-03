@@ -348,6 +348,21 @@ importers:
         specifier: workspace:*
         version: link:../contracts
     devDependencies:
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.2.7
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.2.3(@types/react@19.2.7)
+      happy-dom:
+        specifier: 'catalog:'
+        version: 21.0.4
+      react:
+        specifier: 'catalog:'
+        version: 19.2.9
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.2.9(react@19.2.9)
       tsdown:
         specifier: 'catalog:'
         version: 0.23.8(oxc-resolver@11.24.2)(typescript@7.0.2)
