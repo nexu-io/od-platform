@@ -13,8 +13,8 @@
     "knip": "knip",
     "size": "node scripts/check-file-size.mjs",
     "check": "pnpm format:check && pnpm lint && pnpm size && pnpm build && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm knip",
-    "api:check": "node scripts/check-api.mjs",
-    "api:update": "pnpm --filter @open-design/contracts build && node scripts/check-api.mjs --update",
+    "api:check": "node scripts/check-api.mjs --merge-base origin/main",
+    "api:update": "pnpm --filter @open-design/contracts --filter @open-design/shell-sdk build && node scripts/check-api.mjs --update --merge-base origin/main",
     "contract:pack": "node scripts/check-contract-pack.mjs"
   },
   "devDependencies": {

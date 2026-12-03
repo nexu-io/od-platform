@@ -400,10 +400,23 @@ and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
 - **`specVersion`:** bumps only when the envelope itself must change incompatibly. A shell
   accepts every `specVersion` up to its own.
 - **Packages:** pre-release (`0.x-alpha`) during the pilot.
-- **API snapshot:** `packages/contracts/api/contracts.api.d.ts` is the built declarations of
-  both entry points. `pnpm api:check` (in `pnpm check` and CI) fails when the build differs.
-  After an intended change run `pnpm api:update`, commit the snapshot, and in review check
-  that the diff only adds lines; removed or changed declarations break published versions.
+- **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
+  entry point (`@open-design/contracts`, `@open-design/contracts/testing`,
+  `@open-design/shell-sdk`), formatted, one file per entry and split by source module where an
+  entry would pass the 800-line budget. `scripts/check-api.mjs` runs in `pnpm check` and CI:
+  1. The build must match the committed snapshots, so every API change shows up in review.
+     After an intended addition run `pnpm api:update` and commit the snapshots.
+  2. The build is compared with the snapshots on the base commit: in CI the pull request's base
+     (or the previous `main` on a push), locally the merge base with `origin/main`. A removed
+     export, a changed declaration, a removed member or a new required member fails; new
+     exports, new optional members (`name?:`, at any depth) and new optional trailing
+     parameters pass. `pnpm api:update` refuses to write snapshots that fail this check, so
+     breaking changes are blocked by CI, not by review; `api:update` is only for additions.
+
+  Consequences: a method, event or field added to an existing capability within its major is
+  declared optional (`name?:`), since older shells and products do not have it. Widening a
+  union (a new error code, a new runtime mode) is reported as a change as well; whether and how
+  to allow it is pending owner confirmation.
 
 ## 7. Not in v1
 

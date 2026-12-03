@@ -32,7 +32,7 @@ Use pnpm (version pinned in `package.json`; run through corepack).
 - `pnpm check` — everything CI runs: format, lint, size, build, API snapshot, typecheck, test,
   packed contract tests, knip
 - `pnpm format` — fix formatting
-- `pnpm api:update` — rewrite the contracts API snapshot after an intended, additive API change
-  (see `docs/contract.md`)
+- `pnpm api:update` — rewrite the API snapshots (`packages/*/api/`) after an intended, additive
+  API change; it refuses changes that break the API on `origin/main` (see `docs/contract.md`)
 
 Run `pnpm check` before you finish a change. CI runs the same steps in the `harness-gates` job.

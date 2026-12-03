@@ -1,100 +1,302 @@
 #!/usr/bin/env node
-// API snapshot guard. The contract is additive-only: once published, exports and the
-// shapes behind them never change or disappear (docs/contract.md, "Versioning").
+// API guard for the published packages. The contract is additive-only: once published,
+// exports and the shapes behind them never change or disappear (docs/contract.md, "Versioning").
 //
-// `pnpm api:check` (part of `pnpm check`) compares the declarations tsdown just built with
-// the committed snapshot and fails on any difference. `pnpm api:update` rewrites the
-// snapshot on purpose; reviewers then check that the snapshot diff only adds lines.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Two checks, both in `pnpm check` and CI:
+// 1. Snapshot. The declarations tsdown built must match the committed snapshots in
+//    `packages/*/api/`, so every API change shows up in review. `pnpm api:update` rewrites them.
+// 2. Base. Compared with the snapshots on the base commit, nothing may be removed or changed;
+//    only additions pass (rules in scripts/lib/api-diff.mjs). `--update` refuses to write a
+//    snapshot that breaks the base, so updating the snapshot cannot wave a breaking change through.
+//
+// Usage: node scripts/check-api.mjs [--update] [--base <commit> | --merge-base <ref>]
+//   --base <commit>     compare with the snapshots at <commit>; CI passes the PR base or the
+//                       previous main commit. An unknown commit fails (fetch the full history).
+//   --merge-base <ref>  compare with the snapshots at `git merge-base HEAD <ref>`; local runs
+//                       use origin/main. Skipped with a warning when there is no merge base.
+// A base without snapshots (from before they existed) skips the base check.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { format } from "oxfmt";
+import { apiOf, compareApis, splitStatements } from "./lib/api-diff.mjs";
 
-const SNAPSHOTS = [
+/**
+ * One snapshot per entry point. An entry whose formatted declarations would pass the file
+ * size budget (800 lines) is split into parts by the source module each declaration comes
+ * from; the first part also takes anything it cannot place.
+ */
+const ENTRIES = [
   {
-    name: "@open-design/contracts",
-    snapshot: "packages/contracts/api/contracts.api.d.ts",
-    declarations: ["packages/contracts/dist/index.d.ts", "packages/contracts/dist/testing.d.ts"],
+    entry: "@open-design/contracts",
+    declarations: "packages/contracts/dist/index.d.ts",
+    sources: "packages/contracts/src",
+    parts: [
+      {
+        snapshot: "packages/contracts/api/contracts.api.d.ts",
+        title: "declarations from src/ outside src/capabilities/",
+      },
+      {
+        snapshot: "packages/contracts/api/contracts-capabilities.api.d.ts",
+        title: "declarations from src/capabilities/",
+        match: (file) => file.startsWith("packages/contracts/src/capabilities/"),
+      },
+    ],
+  },
+  {
+    entry: "@open-design/contracts/testing",
+    declarations: "packages/contracts/dist/testing.d.ts",
+    sources: "packages/contracts/src/testing",
+    parts: [{ snapshot: "packages/contracts/api/contracts-testing.api.d.ts" }],
+  },
+  {
+    entry: "@open-design/shell-sdk",
+    declarations: "packages/shell-sdk/dist/index.d.ts",
+    sources: "packages/shell-sdk/src",
+    parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk.api.d.ts" }],
   },
 ];
+const API_DIRS = [...new Set(ENTRIES.flatMap((e) => e.parts.map((p) => dirname(p.snapshot))))];
+const SNAPSHOT_FILE = /\.api\.d\.ts$/;
 
-const update = process.argv.includes("--update");
+const args = parseArgs(process.argv.slice(2));
 let failed = false;
 
-for (const entry of SNAPSHOTS) {
-  const missing = entry.declarations.filter((file) => !existsSync(file));
-  if (missing.length > 0) {
-    console.error(`${entry.name}: ${missing.join(", ")} not built. Run \`pnpm build\` first.`);
+const built = new Map();
+for (const entry of ENTRIES) {
+  if (!existsSync(entry.declarations)) {
+    console.error(`${entry.entry}: ${entry.declarations} not built. Run \`pnpm build\` first.`);
     failed = true;
     continue;
   }
-  const current = render(entry);
-  const previous = existsSync(entry.snapshot) ? readFileSync(entry.snapshot, "utf8") : "";
-  if (current === previous) {
-    console.log(`${entry.name}: API matches ${entry.snapshot}`);
-    continue;
-  }
-  const { added, removed } = lineDiff(previous, current);
-  const breaking = removed.filter((line) => !isComment(line));
-  if (update) {
-    mkdirSync(dirname(entry.snapshot), { recursive: true });
-    writeFileSync(entry.snapshot, current);
-    console.log(
-      `${entry.name}: wrote ${entry.snapshot} (+${added.length} -${removed.length} lines)`,
-    );
-    if (breaking.length > 0) {
-      console.warn("  Removed or changed declarations break published versions:");
-      for (const line of breaking.slice(0, 40)) console.warn(`  - ${line}`);
-    }
-    continue;
-  }
-  failed = true;
-  if (!previous) {
-    console.error(`${entry.name}: no snapshot at ${entry.snapshot}. Run \`pnpm api:update\`.`);
-    continue;
-  }
-  console.error(`${entry.name}: built declarations differ from ${entry.snapshot}`);
-  for (const line of removed.slice(0, 40)) console.error(`  - ${line}`);
-  for (const line of added.slice(0, 40)) console.error(`  + ${line}`);
-  console.error(
-    breaking.length > 0
-      ? "  Declarations were removed or changed: that breaks the additive-only rule once published."
-      : "  Only additions (or doc comment changes).",
+  const parts = await renderEntry(entry);
+  built.set(entry.entry, { parts, api: apiOf(parts.map((part) => part.text).join("\n")) });
+}
+if (failed) process.exit(1);
+
+const committedFiles = listSnapshots((dir) => (existsSync(dir) ? readdirSync(dir) : []));
+const committed = readApis(committedFiles, (file) => readFileSync(file, "utf8"));
+const expected = new Set([...built.values()].flatMap(({ parts }) => parts.map((p) => p.snapshot)));
+const stale = [...built.values()]
+  .flatMap(({ parts }) => parts)
+  .filter(
+    (part) => !existsSync(part.snapshot) || readFileSync(part.snapshot, "utf8") !== part.text,
   );
-  console.error("  If the change is intended, run `pnpm api:update` and commit the snapshot.");
+const stray = committedFiles.filter((file) => !expected.has(file));
+
+const breaking = checkBase(resolveBase(args));
+
+if (args.update) {
+  if (breaking.length > 0) {
+    console.error("Not writing the API snapshots: the change breaks the published API.");
+    console.error("Add a new optional field, method or capability major instead.");
+    process.exit(1);
+  }
+  for (const part of stale) {
+    mkdirSync(dirname(part.snapshot), { recursive: true });
+    writeFileSync(part.snapshot, part.text);
+    console.log(`wrote ${part.snapshot}`);
+  }
+  for (const file of stray) {
+    rmSync(file);
+    console.log(`removed ${file}`);
+  }
+  summarize("  ");
+  if (stale.length === 0 && stray.length === 0) console.log("API snapshots already up to date.");
+  process.exit(0);
 }
 
+if (stale.length > 0 || stray.length > 0) {
+  failed = true;
+  for (const part of stale) console.error(`${part.snapshot} differs from the built declarations`);
+  for (const file of stray) console.error(`${file} is not produced by any entry point`);
+  summarize("  ");
+  console.error("If the change is intended, run `pnpm api:update` and commit the snapshots.");
+} else {
+  console.log(`API matches the snapshots (${expected.size} files).`);
+}
+if (breaking.length > 0) failed = true;
 process.exit(failed ? 1 : 0);
 
-function render(entry) {
-  const header = [
-    `// API snapshot of ${entry.name}, generated by \`pnpm api:update\` from the built declarations.`,
-    "// Do not edit by hand. Review rule: a change may only add lines (see docs/contract.md).",
-  ];
-  const sections = entry.declarations.map((file) => {
-    const body = readFileSync(file, "utf8")
-      .replace(/\/\/# sourceMappingURL=.*$/m, "")
-      .trimEnd();
-    return `// ---- ${join(...file.split("/").slice(2))} ----\n${body}`;
-  });
-  return `${header.join("\n")}\n\n${sections.join("\n\n")}\n`;
-}
-
-/** Lines only in `after` (added) and only in `before` (removed), in file order. */
-function lineDiff(before, after) {
-  return { added: linesOnlyIn(after, before), removed: linesOnlyIn(before, after) };
-}
-
-function linesOnlyIn(text, other) {
-  const available = new Map();
-  for (const line of other.split("\n")) available.set(line, (available.get(line) ?? 0) + 1);
-  const lines = [];
-  for (const line of text.split("\n")) {
-    const left = available.get(line) ?? 0;
-    if (left > 0) available.set(line, left - 1);
-    else if (line.trim() !== "") lines.push(line);
+/** Prints, per entry, what the build adds to or breaks in the committed snapshots. */
+function summarize(indent) {
+  for (const [entry, { api }] of built) {
+    const { breaking: changed, added } = compareApis(committed.get(entry) ?? new Map(), api);
+    if (added.length === 0 && changed.length === 0) continue;
+    console.log(`${indent}${entry}, compared with the committed snapshot:`);
+    for (const name of added) console.log(`${indent}  + ${name}`);
+    for (const change of changed) console.log(`${indent}  ! ${change}`);
   }
-  return lines;
 }
 
-function isComment(line) {
-  return /^\s*(\/\/|\/\*\*?|\*)/.test(line);
+/** Compares the build with the snapshots at the base commit; returns the breaking changes. */
+function checkBase(base) {
+  if ("skip" in base) {
+    console.warn(`API base check skipped: ${base.skip}.`);
+    return [];
+  }
+  if ("error" in base) {
+    console.error(`API base check failed: ${base.error}.`);
+    return [base.error];
+  }
+  const files = listSnapshots((dir) => git(["ls-tree", "--name-only", `${base.sha}:${dir}`]));
+  const apis = readApis(files, (file) => git(["show", `${base.sha}:${file}`]).join("\n"));
+  if (apis.size === 0) {
+    console.warn(`API base check skipped: no API snapshots at ${base.label}.`);
+    return [];
+  }
+  const problems = [];
+  for (const [entry, api] of apis) {
+    const { breaking: changes } = compareApis(api, built.get(entry)?.api ?? new Map());
+    problems.push(...changes.map((change) => `${entry}: ${change}`));
+  }
+  if (problems.length === 0) {
+    console.log(`API base check: no breaking changes against ${base.label}.`);
+    return [];
+  }
+  console.error(`API base check: the build breaks the API published at ${base.label}:`);
+  for (const problem of problems) console.error(`  - ${problem}`);
+  console.error(
+    "  Published declarations are additive-only: add optional members, new exports or a new capability major.",
+  );
+  return problems;
+}
+
+function resolveBase({ base, mergeBase }) {
+  if (base !== undefined) {
+    if (/^0+$/.test(base)) return { skip: "the base is the null commit" };
+    const [sha] = git(["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
+    if (!sha) return { error: `base commit ${base} not found (check out with fetch-depth: 0)` };
+    return { sha, label: `base ${sha.slice(0, 12)}` };
+  }
+  if (mergeBase !== undefined) {
+    const [sha] = git(["merge-base", "HEAD", mergeBase]);
+    if (!sha) return { skip: `no merge base with ${mergeBase} (fetch it to enable the check)` };
+    return { sha, label: `the merge base with ${mergeBase} (${sha.slice(0, 12)})` };
+  }
+  return { skip: "no --base or --merge-base given" };
+}
+
+/** Snapshot file paths in the API directories, using `list(dir)` to read a directory. */
+function listSnapshots(list) {
+  return API_DIRS.flatMap((dir) =>
+    list(dir)
+      .filter((name) => SNAPSHOT_FILE.test(name))
+      .map((name) => join(dir, name)),
+  ).toSorted();
+}
+
+/** Entry → API, from snapshot files (current layout, or the single-file layout before it). */
+function readApis(files, read) {
+  const texts = new Map();
+  for (const file of files) {
+    for (const { entry, text } of snapshotSections(read(file))) {
+      texts.set(entry, `${texts.get(entry) ?? ""}\n${text}`);
+    }
+  }
+  return new Map([...texts].map(([entry, text]) => [entry, apiOf(text)]));
+}
+
+function snapshotSections(text) {
+  const header = /^\/\/ API snapshot of (@[\w.-]+\/[\w.-]+(?:\/[\w.-]+)?)/m.exec(text);
+  if (!header?.[1]) return [];
+  // Before the split, one file held every entry under `// ---- dist/<entry>.d.ts ----`.
+  const sections = text.split(/^\/\/ ---- dist\/([\w.-]+)\.d\.ts ----$/m);
+  if (sections.length === 1) return [{ entry: header[1], text }];
+  const out = [];
+  for (let index = 1; index < sections.length; index += 2) {
+    const name = sections[index];
+    out.push({
+      entry: name === "index" ? header[1] : `${header[1]}/${name}`,
+      text: sections[index + 1] ?? "",
+    });
+  }
+  return out;
+}
+
+/** The entry's built declarations, split into its snapshot parts and formatted like the repo. */
+async function renderEntry(entry) {
+  const text = readFileSync(entry.declarations, "utf8").replace(/\/\/# sourceMappingURL=.*$/m, "");
+  const index = declarationIndex(entry.sources);
+  const buckets = entry.parts.map(() => []);
+  for (const statement of splitStatements(text)) {
+    const file = statement.name ? index.get(statement.name) : undefined;
+    const part = file ? entry.parts.findIndex((candidate) => candidate.match?.(file)) : -1;
+    buckets[Math.max(part, 0)].push(statement.text);
+  }
+  const options = formatOptions();
+  return Promise.all(
+    entry.parts.map(async (part, i) => {
+      const of = entry.parts.length > 1 ? `part ${i + 1} of ${entry.parts.length}, ` : "";
+      const header = [
+        `// API snapshot of ${entry.entry} (${of}${part.title ?? "all declarations"}).`,
+        "// Generated by `pnpm api:update` from the built declarations; do not edit by hand.",
+        "// CI compares the build with the snapshots on the base commit and fails on removed or",
+        "// changed declarations (docs/contract.md, Versioning).",
+      ].join("\n");
+      const source = `${header}\n\n${buckets[i].join("\n")}\n`;
+      const { code, errors } = await format(part.snapshot, source, options);
+      if (errors.length > 0) {
+        throw new Error(`${part.snapshot}: ${errors.map((error) => error.message).join("; ")}`);
+      }
+      return { snapshot: part.snapshot, text: code };
+    }),
+  );
+}
+
+/** Declared name → source file, for placing declarations into snapshot parts. */
+function declarationIndex(dir) {
+  const declaration =
+    /^(export\s+)?(?:declare\s+)?(?:async\s+)?(?:function\*?|const|let|var|type|interface|class|enum)\s+([A-Za-z_$][\w$]*)/gm;
+  const exported = new Map();
+  const local = new Map();
+  for (const file of sourceFiles(dir)) {
+    for (const match of readFileSync(file, "utf8").matchAll(declaration)) {
+      const target = match[1] ? exported : local;
+      if (!target.has(match[2])) target.set(match[2], file);
+    }
+  }
+  return new Map([...local, ...exported]);
+}
+
+function sourceFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((dirent) => {
+    const path = join(dir, dirent.name);
+    if (dirent.isDirectory()) return sourceFiles(path);
+    return /\.tsx?$/.test(dirent.name) && !/\.test\.tsx?$/.test(dirent.name) ? [path] : [];
+  });
+}
+
+/** The repository's oxfmt settings, so `pnpm format:check` accepts the snapshots as written. */
+function formatOptions() {
+  const {
+    $schema: _schema,
+    ignorePatterns: _ignore,
+    ...options
+  } = JSON.parse(readFileSync(".oxfmtrc.json", "utf8"));
+  return options;
+}
+
+/** Output lines of a git command; empty when it fails. */
+function git(gitArgs) {
+  try {
+    return execFileSync("git", gitArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      .split("\n")
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function parseArgs(argv) {
+  const parsed = { update: false, base: undefined, mergeBase: undefined };
+  for (let index = 0; index < argv.length; index += 1) {
+    const [flag, inline] = argv[index].split("=", 2);
+    const value = () => inline ?? argv[++index];
+    if (flag === "--update") parsed.update = true;
+    else if (flag === "--base") parsed.base = value();
+    else if (flag === "--merge-base") parsed.mergeBase = value();
+    else throw new Error(`unknown argument ${argv[index]}`);
+  }
+  return parsed;
 }

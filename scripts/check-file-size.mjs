@@ -7,9 +7,6 @@ import { readFileSync } from "node:fs";
 
 const SOURCE_LIMIT = 800;
 const LARGE_LIMIT = 1500; // tests and stylesheets
-// Generated API snapshots (scripts/check-api.mjs) mirror the built declarations and are
-// reviewed as diffs, so they cannot be split by hand.
-const GENERATED = /^packages\/[^/]+\/api\/[^/]+\.api\.d\.ts$/;
 
 const files = execFileSync(
   "git",
@@ -17,7 +14,7 @@ const files = execFileSync(
   { encoding: "utf8" },
 )
   .split("\n")
-  .filter((file) => file && !GENERATED.test(file));
+  .filter(Boolean);
 
 const failures = [];
 for (const file of files) {
