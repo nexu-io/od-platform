@@ -135,15 +135,14 @@ const corpus: [string, unknown][] = [
   ["nav label over max length", nav({ label: "a".repeat(MESSAGE_KEY_MAX_LENGTH + 1) })],
   ["nav label of astral characters", nav({ label: "🎬".repeat(MESSAGE_KEY_MAX_LENGTH) })],
   ["missing nav label", nav({ label: undefined })],
-  ["i18n namespace", app({ i18n: { namespace: "motion" } })],
-  ["i18n without namespace", app({ i18n: {} })],
-  ["i18n namespace upper-case", app({ i18n: { namespace: "Motion" } })],
-  ["i18n namespace over max length", app({ i18n: { namespace: "a".repeat(65) } })],
+  // Not part of the contract: the namespaces are the product's `name`, so these are unknown
+  // fields, allowed with any value.
+  ["od.app.i18n (unknown field)", app({ i18n: { namespace: "Motion" } })],
+  ["od.app.i18n not object (unknown field)", app({ i18n: "motion" })],
+  ["od.tools (unknown field)", withOd({ tools: { namespace: "open_motion" } })],
+  ["od.tools not object (unknown field)", withOd({ tools: "motion" })],
   // `od.service` is not part of the contract: the API path is always /api/<name>.
   ["service prefix (unknown field)", withOd({ service: { prefix: "/motion-api" } })],
-  ["tools namespace", withOd({ tools: { namespace: "motion", profile: "motion" } })],
-  ["tools namespace with underscore", withOd({ tools: { namespace: "open_motion" } })],
-  ["tools not object", withOd({ tools: "motion" })],
   ["tracking product", withOd({ tracking: { product: "motion-web" } })],
   ["tracking product empty", withOd({ tracking: { product: "" } })],
   ["tracking product at max length", withOd({ tracking: { product: "a".repeat(64) } })],
@@ -223,6 +222,8 @@ describe("validateManifest agrees with schema/product-manifest.v1.json", () => {
       properties: Record<string, { properties: Record<string, { pattern?: string }> }>;
     };
     expect(od.properties.service).toBeUndefined();
+    expect(od.properties.tools).toBeUndefined();
+    expect(od.properties.app?.properties.i18n).toBeUndefined();
     expect(od.properties.storage?.properties.schemaVersion).toMatchObject({
       type: "integer",
       minimum: 1,
@@ -275,6 +276,7 @@ describe("validateManifest", () => {
           app: {
             mount: { expose: "./App", version: "1", preload: true },
             nav: [{ path: "/", label: "Home", icon: "home" }],
+            i18n: { namespace: "motion" },
             routes: [],
             panels: [],
           },
@@ -285,10 +287,11 @@ describe("validateManifest", () => {
     ).toEqual([
       "tools",
       "od.superAgentModes",
+      "od.tools",
       "od.service",
+      "od.app.i18n",
       "od.app.routes",
       "od.app.panels",
-      "od.tools.profile",
       "od.app.mount.preload",
       "od.app.nav[0].icon",
     ]);

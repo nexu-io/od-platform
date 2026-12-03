@@ -52,10 +52,8 @@ The envelope is additive-only: fields and methods are added, never changed or re
         { "path": "/", "label": "Motion Studio" },
         { "path": "/skills", "label": "Skills" },
         { "path": "/brand-kit", "label": "Brand Kit" }
-      ],
-      "i18n": { "namespace": "motion" }
-    },
-    "tools": { "namespace": "motion" }
+      ]
+    }
   }
 }
 ```
@@ -75,9 +73,7 @@ its current URLs move is in [Motion's migration](motion-migration.md#2-urls).
 | `od.capabilities`          | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                    |
 | `od.optionalCapabilities`  | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                  |
 | `od.app.mount`             | Required when `od.app` is present: the product's one mount entry, `{ expose, version }` (§1.2). `expose`: the module exporting `mount`, as a package export subpath (`./App`); under module federation the same name is the exposed module. `version`: the mount entry version, `"1"` today. |
-| `od.app.nav`               | Optional. Navigation entries the shell shows for the product, in order, each `{ path, label }`. `path` is relative to the product's `basePath`: `/` or static segments (`/brand-kit`). `label` is a message key (1–128 characters) in the product's namespace.                               |
-| `od.app.i18n.namespace`    | Optional. The product's message namespace (§2, `i18n@1`). `^[a-z][a-z0-9-]*$`.                                                                                                                                                                                                               |
-| `od.tools.namespace`       | Optional, reserved. Namespace of the product's Agent tools; the shell does not read it yet.                                                                                                                                                                                                  |
+| `od.app.nav`               | Optional. Navigation entries the shell shows for the product, in order, each `{ path, label }`. `path` is relative to the product's `basePath`: `/` or static segments (`/brand-kit`). `label` is a message key (1–128 characters) in the product's message namespace, its `name`.           |
 | `od.tracking.product`      | Optional. Overrides the product id the shell adds to analytics events, to continue an existing series; defaults to `name`.                                                                                                                                                                   |
 | `od.storage.schemaVersion` | Optional. Integer from 1: the schema version in every storage key (§2, `storage@1`); defaults to 1.                                                                                                                                                                                          |
 
@@ -98,7 +94,7 @@ characters; `specVersion` is a positive integer string (plugin.v1: any non-empty
 and `od.capabilities` are required; capability ids are `name@major`. Aligning this schema with
 plugin.v1 in the open-design repository is a follow-up. Two envelope items of the architecture
 plan are reserved and not defined yet: the declaration of internal tokens, and the rules for
-tool namespaces (`od.tools` only holds the namespace).
+Agent tools, whose namespace will be the product's `name` (§1.4).
 
 - Validate in code with `validateManifest(value)` (returns problems with paths) or
   `isProductManifest(value)`.
@@ -253,18 +249,18 @@ the platform names a product uses it as is. `title` and `title_i18n` are the dis
 (`OpenMotion`) and are never used as an id. `productBinding(manifest)` derives the values
 below and is the one place these rules live.
 
-| Where                                                  | Value                                           | Motion          |
-| ------------------------------------------------------ | ----------------------------------------------- | --------------- |
-| Registry product name (`registry/products.json`)       | `name`                                          | `motion`        |
-| API path: the gateway forwards `/api/<name>/*`         | `name` (`productApiPrefix()`)                   | `/api/motion/`  |
-| Storage prefix (`storage@1`)                           | `name`, then `od.storage.schemaVersion`         | `od.motion.v1.` |
-| Event namespace (`events@1`)                           | `name`                                          | `motion:`       |
-| `HostInfo.product`, the product a bridge is bound to   | `name`                                          | `motion`        |
-| `data-od-product` on the mount element                 | `name`                                          | `motion`        |
-| Analytics product (`tracking@1`, added by the shell)   | `od.tracking.product` if set, else `name`       | `motion`        |
-| i18n namespace                                         | `od.app.i18n.namespace`, set to `name`          | `motion`        |
-| Agent tool namespace (reserved, not read by the shell) | `od.tools.namespace`, set to `name`             | `motion`        |
-| Display name (navigation, product switcher, notices)   | `title_i18n[locale]`, else `title`, else `name` | `OpenMotion`    |
+| Where                                                | Value                                           | Motion          |
+| ---------------------------------------------------- | ----------------------------------------------- | --------------- |
+| Registry product name (`registry/products.json`)     | `name`                                          | `motion`        |
+| API path: the gateway forwards `/api/<name>/*`       | `name` (`productApiPrefix()`)                   | `/api/motion/`  |
+| Storage prefix (`storage@1`)                         | `name`, then `od.storage.schemaVersion`         | `od.motion.v1.` |
+| Event namespace (`events@1`)                         | `name`                                          | `motion:`       |
+| `HostInfo.product`, the product a bridge is bound to | `name`                                          | `motion`        |
+| `data-od-product` on the mount element               | `name`                                          | `motion`        |
+| Analytics product (`tracking@1`, added by the shell) | `od.tracking.product` if set, else `name`       | `motion`        |
+| Message namespace (`i18n@1`, `od.app.nav` labels)    | `name`                                          | `motion`        |
+| Agent tool namespace (reserved)                      | `name`                                          | `motion`        |
+| Display name (navigation, product switcher, notices) | `title_i18n[locale]`, else `title`, else `name` | `OpenMotion`    |
 
 - There is no separate service prefix: the API path is always `/api/<name>/`, which is also how
   `apps/gateway` routes (`/api/:product/*`, looked up by registry name).
@@ -326,10 +322,10 @@ Products own event names and property rules.
 | `listLocales`         | → `{ locales: [{ code, label }] }`                           |
 | event `localeChanged` | `{ locale }`                                                 |
 
-Products translate their own namespace (`od.app.i18n.namespace`) with their own catalog, seeded
-from `ctx.locale`; React products connect it with `createI18n` from
+Products translate their own message namespace, named by their `name`, with their own catalog,
+seeded from `ctx.locale`; React products connect it with `createI18n` from
 `@open-design/shell-sdk/react`. The namespace model and the platform's `common` namespace are
-in §8, i18n namespaces.
+in §8, message namespaces.
 
 ### `storage@1` — per-product storage
 
@@ -623,16 +619,16 @@ How Motion's imports of the shell's modules move to `@open-design/shell-sdk/reac
 symbol, is in [Motion's migration](motion-migration.md#1-moving-off-the-shell-modules). The
 namespace rules below are part of the contract.
 
-### i18n namespaces
+### Message namespaces
 
 - The shell owns the language: it chooses it, passes it as `ctx.locale`, announces changes
   with `localeChanged`, and is the only one to write `<html lang>`.
-- Each product owns one message namespace, named in `od.app.i18n.namespace` (its `name`). Its
-  messages ship in the product package and load per locale on demand; the product translates
-  with its own catalog and runtime, which `createI18n` connects to the shell's language. The
-  shell reads the namespace to keep namespaces unique across products, to translate
-  `od.app.nav` labels and for tooling such as message extraction; in v1 it does not load
-  product messages for the product.
+- Each product owns one message namespace, named by its `name`; the manifest has no separate
+  field for it, and names are unique, so namespaces are too. Its messages ship in the product
+  package and load per locale on demand; the product translates with its own catalog and
+  runtime, which `createI18n` connects to the shell's language. The shell uses the namespace to
+  translate `od.app.nav` labels and for tooling such as message extraction; in v1 it does not
+  load product messages for the product.
 - The platform owns two namespaces: `common`, strings every product uses (actions, units,
   errors), and `shell`, the frame's own strings, which products do not use.
 - `i18n@1` offers no way to read `common` yet, and how the shell gets a product's messages for
@@ -660,9 +656,7 @@ differences are `features` (§1.2), Motion keeps all of its pages during the pil
    through a new optional `i18n@1` method (for example `getMessages({ namespace, locale })`), a
    published package they bundle, or the React entry. The same choice decides how the shell
    translates `od.app.nav` labels without loading the product.
-3. **Separate namespace fields.** `od.app.i18n.namespace` and `od.tools.namespace` are still
-   their own fields, set to `name` by convention. They could be dropped and derived from `name`.
-4. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
+3. **Motion's analytics series.** Whether Motion needs `od.tracking.product` to continue an
    existing series depends on the id its current events carry; B3 checks.
 
 Not verified yet: a product that brings its own router and React root through `mount()` has not

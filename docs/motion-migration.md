@@ -2,7 +2,13 @@
 
 How Motion moves onto the platform contract ([`contract.md`](contract.md)): its imports of the
 shell's modules (§1) and its URLs (§2). Motion makes the changes in B3; the shell's side of the
-URL move (the redirects) is built in B2.
+URL move (the redirects) is built in B2. Motion's manifest is
+`packages/contracts/examples/motion.open-design.json`.
+
+Unpublished drafts of the contract had two namespace fields, `od.app.i18n.namespace` and
+`od.tools.namespace`. They were removed before the first release: a product's message and tool
+namespaces are its `name`. A manifest that still has them is valid; negotiation lists them in
+`ignoredFields`.
 
 ## 1. Moving off the shell modules
 

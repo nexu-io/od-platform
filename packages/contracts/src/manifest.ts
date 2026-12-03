@@ -4,9 +4,10 @@
  * Only the envelope is frozen: `specVersion`, `name`, `version`, `od.kind`,
  * `od.capabilities` and `od.optionalCapabilities`. Everything else is an optional field:
  * the display name (`title`, `title_i18n`), the mount entry (`od.app.mount`, with its own
- * version), the analytics override (`od.tracking`) and other namespaces (`od.tools`).
- * `name` is the product's only id: the API path, storage prefix, event namespace, registry
- * name, `HostInfo.product` and the mount path `/<name>` all use it (see `productBinding`).
+ * version), navigation (`od.app.nav`), the analytics override (`od.tracking`) and the storage
+ * schema version (`od.storage`). `name` is the product's only id: the API path, storage prefix,
+ * event namespace, message namespace, registry name, `HostInfo.product` and the mount path
+ * `/<name>` all use it (see `productBinding`).
  * A host ignores fields it does not know; Super Agent modes and other entry points arrive
  * later as new optional fields, each with its own version.
  */
@@ -34,7 +35,7 @@ export const NAV_PATH_PATTERN =
   "^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*)?$";
 /** Longest message key a manifest may use (`od.app.nav[].label`). */
 export const MESSAGE_KEY_MAX_LENGTH = 128;
-/** Namespaces and ids (`od.app.i18n.namespace`, `od.tools.namespace`, `od.tracking.product`). */
+/** Ids a manifest may set besides `name`: `od.tracking.product`. */
 export const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
 export const NAMESPACE_MAX_LENGTH = 64;
 /** Highest `od.storage.schemaVersion`; versions are integers from 1. */
@@ -61,7 +62,7 @@ export interface ProductMountEntry {
 export interface ProductNavItem {
   /** Path inside the product, relative to `basePath`: `/` or `/brand-kit` (`NAV_PATH_PATTERN`). */
   path: string;
-  /** Message key of the label in the product's namespace (`od.app.i18n.namespace`). */
+  /** Message key of the label in the product's message namespace, which is its `name`. */
   label: string;
 }
 
@@ -70,8 +71,6 @@ export interface ProductApp {
   mount: ProductMountEntry;
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
-  /** The product's message namespace: its `name` (docs/contract.md, i18n namespaces). */
-  i18n?: { namespace: string };
 }
 
 export interface ProductManifestOd {
@@ -81,8 +80,6 @@ export interface ProductManifestOd {
   /** Capabilities the product uses when present and hides features for when absent. */
   optionalCapabilities?: CapabilityId[];
   app?: ProductApp;
-  /** Namespace of the product's Agent tools (`motion_*`). Reserved: the shell does not read it yet. */
-  tools?: { namespace: string };
   /**
    * Overrides the product id the shell adds to every analytics event, to continue an existing
    * series; defaults to `name`. Nothing else reads it.
@@ -134,12 +131,10 @@ const NAMESPACE = stringRule(NAMESPACE_PATTERN, NAMESPACE_MAX_LENGTH);
 /** Fields the contract defines, per object; everything else is reported as unknown. */
 const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "": ["$schema", "specVersion", "name", "title", "title_i18n", "version", "od"],
-  od: ["kind", "capabilities", "optionalCapabilities", "app", "tools", "tracking", "storage"],
-  "od.app": ["mount", "nav", "i18n"],
+  od: ["kind", "capabilities", "optionalCapabilities", "app", "tracking", "storage"],
+  "od.app": ["mount", "nav"],
   "od.app.mount": ["expose", "version"],
   "od.app.nav[]": ["path", "label"],
-  "od.app.i18n": ["namespace"],
-  "od.tools": ["namespace"],
   "od.tracking": ["product"],
   "od.storage": ["schemaVersion"],
 };
@@ -200,9 +195,6 @@ export function validateManifest(value: unknown): ManifestProblem[] {
     problems.push(...validateCapabilityList(od.optionalCapabilities, "od.optionalCapabilities"));
   }
   if ("app" in od) problems.push(...validateApp(od.app));
-  if ("tools" in od) {
-    problems.push(...validateField(od.tools, "od.tools", "namespace", NAMESPACE));
-  }
   if ("tracking" in od) {
     problems.push(...validateField(od.tracking, "od.tracking", "product", NAMESPACE));
   }
@@ -263,9 +255,6 @@ function validateApp(app: unknown): ManifestProblem[] {
       problems.push(problem("od.app.nav", "must be an array of navigation entries", app.nav));
     }
   }
-  if ("i18n" in app) {
-    problems.push(...validateField(app.i18n, "od.app.i18n", "namespace", NAMESPACE));
-  }
   return problems;
 }
 
@@ -309,7 +298,7 @@ function validateNavItem(item: unknown, path: string): ManifestProblem[] {
   ];
 }
 
-/** An object with one required string field, e.g. `od.tools` with `namespace`. */
+/** An object with one required string field, e.g. `od.tracking` with `product`. */
 function validateField(
   value: unknown,
   path: string,
@@ -365,7 +354,7 @@ export function unknownManifestFields(value: unknown): string[] {
   if (!isPlainObject(value) || !isPlainObject(value.od)) return unknown;
   const od = value.od;
   visit(od, "od", "od");
-  for (const field of ["app", "tools", "tracking", "storage"]) {
+  for (const field of ["app", "tracking", "storage"]) {
     visit(od[field], `od.${field}`, `od.${field}`);
   }
   if (isPlainObject(od.app)) {
@@ -375,7 +364,6 @@ export function unknownManifestFields(value: unknown): string[] {
         visit(item, `od.app.nav[${index}]`, "od.app.nav[]");
       });
     }
-    visit(od.app.i18n, "od.app.i18n", "od.app.i18n");
   }
   return unknown;
 }

@@ -249,7 +249,7 @@ export declare const NAV_PATH_PATTERN =
   "^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*)?$";
 /** Longest message key a manifest may use (`od.app.nav[].label`). */
 export declare const MESSAGE_KEY_MAX_LENGTH = 128;
-/** Namespaces and ids (`od.app.i18n.namespace`, `od.tools.namespace`, `od.tracking.product`). */
+/** Ids a manifest may set besides `name`: `od.tracking.product`. */
 export declare const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
 export declare const NAMESPACE_MAX_LENGTH = 64;
 /** Highest `od.storage.schemaVersion`; versions are integers from 1. */
@@ -274,7 +274,7 @@ export interface ProductMountEntry {
 export interface ProductNavItem {
   /** Path inside the product, relative to `basePath`: `/` or `/brand-kit` (`NAV_PATH_PATTERN`). */
   path: string;
-  /** Message key of the label in the product's namespace (`od.app.i18n.namespace`). */
+  /** Message key of the label in the product's message namespace, which is its `name`. */
   label: string;
 }
 /** The product's user interface: one mount point, under `/<name>`. */
@@ -282,10 +282,6 @@ export interface ProductApp {
   mount: ProductMountEntry;
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
-  /** The product's message namespace: its `name` (docs/contract.md, i18n namespaces). */
-  i18n?: {
-    namespace: string;
-  };
 }
 export interface ProductManifestOd {
   kind: "product";
@@ -294,10 +290,6 @@ export interface ProductManifestOd {
   /** Capabilities the product uses when present and hides features for when absent. */
   optionalCapabilities?: CapabilityId[];
   app?: ProductApp;
-  /** Namespace of the product's Agent tools (`motion_*`). Reserved: the shell does not read it yet. */
-  tools?: {
-    namespace: string;
-  };
   /**
    * Overrides the product id the shell adds to every analytics event, to continue an existing
    * series; defaults to `name`. Nothing else reads it.

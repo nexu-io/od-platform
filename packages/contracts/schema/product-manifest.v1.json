@@ -16,7 +16,7 @@
       "pattern": "^[1-9][0-9]*$"
     },
     "name": {
-      "description": "The product id, short and the only one (`motion`, `game`): the API path (`/api/<name>/`), the storage prefix (`od.<name>.`), the event namespace (`<name>:`), the registry name and `HostInfo.product`. See docs/contract.md, product identity.",
+      "description": "The product id, short and the only one (`motion`, `game`): the API path (`/api/<name>/`), the storage prefix (`od.<name>.`), the event namespace (`<name>:`), the message namespace, the registry name and `HostInfo.product`. See docs/contract.md, product identity.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$",
       "maxLength": 64
@@ -74,28 +74,6 @@
               "items": {
                 "$ref": "#/$defs/NavItem"
               }
-            },
-            "i18n": {
-              "type": "object",
-              "required": ["namespace"],
-              "additionalProperties": true,
-              "properties": {
-                "namespace": {
-                  "$ref": "#/$defs/Namespace",
-                  "description": "The product's message namespace."
-                }
-              }
-            }
-          }
-        },
-        "tools": {
-          "description": "Namespace of the product's Agent tools. Reserved: the shell does not read it yet.",
-          "type": "object",
-          "required": ["namespace"],
-          "additionalProperties": true,
-          "properties": {
-            "namespace": {
-              "$ref": "#/$defs/Namespace"
             }
           }
         },
@@ -160,7 +138,7 @@
           "pattern": "^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*)?$"
         },
         "label": {
-          "description": "Message key of the label in the product's namespace (`od.app.i18n.namespace`).",
+          "description": "Message key of the label in the product's message namespace, which is its `name`.",
           "type": "string",
           "minLength": 1,
           "maxLength": 128
