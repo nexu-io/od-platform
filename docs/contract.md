@@ -123,7 +123,27 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise
 | `locale`   | BCP 47 locale chosen by the shell. Products never negotiate the language; changes arrive as `i18n@1` `localeChanged`.                                                                                 |
 | `env`      | `{ mode, features }`. `mode` is `cloud`, `desktop` or `embedded` (treat unknown modes as `cloud`); `features` are the shell's feature switches (absent key = off). Fixed for the lifetime of a mount. |
 
-Runtime environment and feature switches are mount parameters, not a capability.
+Three groups of shell modules Motion uses today were not in the first capability list. Where
+they went, and why:
+
+- **Frame and navigation** (`useWorkspaceChrome`: settings, guest sign-in, the editor's leave
+  guard, the page title, navigating outside the product) became the `chrome@1` capability. The
+  product calls them at any time, the shell owns what they open, and they will grow, so they
+  are versioned calls like every other capability.
+- **`window` custom events** (`motion:account-changed`, `motion:agents-*`, …) became `events@1`
+  and the events of each capability (`accountChanged`, `localeChanged`, …). Events must obey
+  the same boundary rules as calls (JSON only, per-product namespaces), which `window` does
+  not enforce, and a product in an iframe has a `window` of its own.
+- **Runtime environment and feature switches** (`cloudRuntime`, `cloudFeatures`,
+  `isDesktopApp`, `useCloudWebMode`) became `ctx.env`, a mount parameter. They are fixed for
+  the lifetime of a mount and read synchronously while the product first renders; as a
+  capability every read would be asynchronous.
+
+Pending owner confirmation: whether `RuntimeMode` needs a value for local development and
+self-hosted shells. The architecture plan has "local development and open-source users" and
+self-hosting; the three forms agreed in the meeting do not. A product treats an unknown mode
+like `cloud`, which may be wrong there. The options are to add the value in v1 or to express
+it through `features`; adding it later is a union change the API guard reports (§6).
 
 #### Routes and `basePath` (pending owner confirmation)
 
@@ -281,7 +301,8 @@ Products own event names and property rules.
 | `listLocales`         | → `{ locales: [{ code, label }] }`                           |
 | event `localeChanged` | `{ locale }`                                                 |
 
-Products translate their own namespace with any runtime, seeded from `ctx.locale`.
+Products translate their own namespace (`od.app.i18n.namespace`) with any runtime, seeded from
+`ctx.locale`. The namespace model and the platform's `common` namespace are in §8.
 
 ### `storage@1` — per-product storage
 
@@ -554,3 +575,51 @@ and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
 - **Theme** (light/dark) and **diagnostics**: no capability yet.
 - **UI components** (entitlement gates, model avatars, settings primitives): UI cannot cross a
   JSON bridge; they belong in a shared UI package.
+- **Prompts and dialogs** (toasts, confirmations): UI as well, so they go into the design
+  system or the shared UI package. A capability is added later only if the shell has to own
+  them, for example to queue dialogs across products.
+
+## 8. Migrating from the shell modules
+
+The S2 survey of what Motion imports from the shell classed eight symbols as mechanical
+replacements, 166 import sites in Motion's code. Their replacements in this contract:
+
+| Symbol (shell module)                        | Sites | Replacement                                                                                                                                                                                                                                          | Same signature                                                |
+| -------------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `useI18n` (`i18n/I18n.tsx`)                  | 141   | A product hook over `ctx.locale` and `i18n@1` `localeChanged`, returning `{ locale, t, formatDate, formatNumber, setLocale }`; `setLocale` calls `i18n@1` `setLocale`, `t` reads the product's own messages.                                         | No: shell-sdk has no React layer. Only via an adapter         |
+| `I18nProvider` (`i18n/I18n.tsx`)             | 1     | A provider seeded from `ctx.locale` that subscribes to `localeChanged`. Unlike today's it must not write `<html lang>` or store the locale in `localStorage` (§4).                                                                                   | No (adapter)                                                  |
+| `languages` (`i18n/I18n.tsx`)                | 1     | `i18n@1` `listLocales()` → `{ locales: [{ code, label }] }`: asynchronous, and the field is `code`, not `locale`.                                                                                                                                    | No                                                            |
+| `sourceMessage` (`i18n/messages.ts`)         | 2     | None in the shell: it maps translated text back to the source message in Motion's own catalog, so it moves with Motion's messages.                                                                                                                   | n/a: stays in the product                                     |
+| `useRouteDocumentTitle` (`i18n/I18n.tsx`)    | 1     | `chrome@1` `setTitle({ title })` while the view is mounted and `setTitle({ title: null })` when it unmounts. Not mechanical: today's hook pushes onto a title stack that `I18nProvider` writes to `document.title`.                                  | No                                                            |
+| `trackMotion` (`motion/tracking.ts`)         | 11    | `tracking@1` `track({ event, properties })`; the shell adds the product id. Resolves to `HostInvokeResult<{ accepted }>` instead of receipts such as `"disabled"` or `"invalid"`; checking properties against Motion's event schema stays in Motion. | No                                                            |
+| `send` (`motion/reporting.ts`)               | 8     | `void sdk.tracking.track({ event, properties })`, fire and forget as today.                                                                                                                                                                          | Not as is; a one-line adapter keeps `send(event, properties)` |
+| `flushMotionTracking` (`motion/tracking.ts`) | 1     | `tracking@1` `flush()`, resolving to `null` instead of a receipt.                                                                                                                                                                                    | No                                                            |
+
+None of the eight has a replacement with the same signature in `@open-design/shell-sdk`, so the
+replacement is mechanical only on top of an adapter layer. **Who writes the adapters is
+pending owner confirmation:**
+
+1. a `@open-design/shell-sdk/react` entry, with React as a peer dependency pinned by the
+   catalog, providing `useI18n`, `I18nProvider`, `languages`, `trackMotion`, `send` and
+   `flushMotionTracking` with today's signatures (not built yet); or
+2. Motion writes them on its side in B3, and B3's estimate grows accordingly.
+
+Either way the adapters reach the shell only through the four bridge methods.
+
+### i18n namespaces
+
+- The shell owns the language: it chooses it, passes it as `ctx.locale`, announces changes
+  with `localeChanged`, and is the only one to write `<html lang>`.
+- Each product owns one message namespace, named in `od.app.i18n.namespace` (`motion`). Its
+  messages ship in the product package and load per locale on demand; the product translates
+  with them. The shell reads the name to keep namespaces unique across products and for
+  tooling such as message extraction; in v1 it does not load product messages itself.
+- The platform owns two namespaces: `common`, strings every product uses (actions, units,
+  errors), and `shell`, the frame's own strings, which products do not use.
+- `i18n@1` offers no way to read `common` yet. **Pending owner confirmation:** whether
+  products get it through a new optional `i18n@1` method (for example
+  `getMessages({ namespace, locale })`), as a published package they bundle, or from the
+  adapter above. Until then a product keeps the few common strings it needs in its own
+  namespace. This is the same decision as who runs i18n: the architecture plan has the
+  platform runtime manage namespaces, the 12-03 decision wraps today's SDK as is, and this
+  contract lets each product bring its own runtime.
