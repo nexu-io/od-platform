@@ -1,0 +1,30 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Exact versions only. Tooling follows the stack baseline (decision 12 in the
+# implementation plan); UI dependencies match openmotion so the build-time
+# composition step (B4) resolves a single copy of each.
+catalog:
+  # tooling
+  typescript: 7.0.2
+  vite: 8.4.1
+  vitest: 5.1.2
+  oxlint: 1.96.0
+  oxfmt: 0.81.0
+  tsdown: 0.23.8
+  knip: 6.50.0
+  "@types/node": 26.6.11
+  # UI (same versions as openmotion)
+  react: 19.2.9
+  react-dom: 19.2.9
+  "@types/react": 19.2.7
+  "@types/react-dom": 19.2.3
+  "@vitejs/plugin-react": 6.3.1
+  # gateway
+  hono: 4.13.23
+  "@hono/node-server": 2.1.11
+
+permissions:
+  tsdown:
+    skills: false
