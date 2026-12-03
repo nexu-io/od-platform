@@ -247,6 +247,10 @@ Products never see tokens or cookies. `state` is `signed-in`, `signed-out`,
 | `openCheckout`         | `{ url?, hookId?, entryId? }` → `{ opened }`: opens pricing or billing outside the app and refreshes on return. The shell may refuse untrusted URLs (`POLICY_DENIED`). |
 | event `summaryChanged` | the new summary                                                                                                                                                        |
 
+`openCheckout.url` leaves the app, so the shell must check it against an allowlist of billing
+origins and answer `POLICY_DENIED` otherwise. The fake shell (§5) accepts in-app paths and
+`https:` URLs only.
+
 ### `tracking@1` — analytics
 
 | Method  | Params → data                                                                              |
@@ -318,6 +322,12 @@ the product's service.
 | `setTitle`             | `{ title \| null }` → `null`. The only way to change `document.title`.                                   |
 | `setLeaveGuard`        | `{ guard: { message } \| null }` → `null`                                                                |
 | event `leaveRequested` | `{ reason: "navigate" \| "unmount" \| "close" }`                                                         |
+
+In-app paths: every path a product hands the shell to go to later (`navigate.to`,
+`back.fallback`, and `returnTo` in `requestSignIn`, `savePendingIntent`, `reportAuthFailure`
+and `openUpgrade`) must pass `isInAppPath()`: a single leading `/`, no backslash, whitespace or
+control character, and no empty or dot segments, so it cannot resolve to `//other.host`. Shells
+answer anything else with `INVALID_PARAMS`.
 
 Leave guard: set a guard while there is unsaved work. Before leaving the product the shell
 emits `leaveRequested`; the product flushes its saves and clears the guard. If the guard is

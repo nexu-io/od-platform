@@ -11,6 +11,7 @@ export * from "./json.ts";
 export * from "./manifest.ts";
 export * from "./mount.ts";
 export * from "./negotiate.ts";
+export * from "./paths.ts";
 export * from "./product-binding.ts";
 export * from "./registry.ts";
 export * from "./routes.ts";

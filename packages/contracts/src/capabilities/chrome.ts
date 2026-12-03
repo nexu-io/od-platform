@@ -7,7 +7,7 @@ import type { PendingIntent } from "./session.ts";
 import type { CapabilityDefinition } from "./types.ts";
 
 export type NavigateRequest = {
-  /** Absolute in-app path, e.g. `/explore` or `/settings/models`. */
+  /** In-app path (`isInAppPath`), e.g. `/explore` or `/settings/models`. */
   to: string;
   replace?: boolean;
 };

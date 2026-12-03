@@ -47,7 +47,10 @@ export type UpgradeRequest = {
 };
 
 export type CheckoutRequest = {
-  /** Pricing or billing page to open; the shell picks its default when omitted. */
+  /**
+   * Pricing or billing page to open; the shell picks its default when omitted. The shell
+   * checks it against an allowlist of billing origins (`POLICY_DENIED` otherwise).
+   */
   url?: string;
   hookId?: string;
   entryId?: string;

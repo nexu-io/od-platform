@@ -5,6 +5,7 @@ import {
   describeCapability,
   enabledProducts,
   isBasePath,
+  isInAppPath,
   isJsonSerializable,
   parseEventTopic,
   toPublicRegistry,
@@ -80,5 +81,37 @@ describe("small helpers", () => {
     expect(isBasePath("/studios/motion")).toBe(true);
     expect(isBasePath("/motion/")).toBe(false);
     expect(isBasePath("motion")).toBe(false);
+  });
+
+  it("accepts in-app paths only", () => {
+    const inside = [
+      "/",
+      "/explore",
+      "/explore/",
+      "/editor/p_1?tab=a#top",
+      "/a/b.c/%2F",
+      "/javascript:x",
+    ];
+    const outside = [
+      "",
+      "explore",
+      "//evil.example/x",
+      "/\\evil.example",
+      "/foo\\bar",
+      "https://evil.example",
+      "javascript:alert(1)",
+      "/a//b",
+      "/a/../..//evil.example",
+      "/./x",
+      "/a b",
+      "/a\tb",
+      "/\n/evil.example",
+      "/a\u0000",
+      "/a\u2028",
+      "/a\u007f",
+    ];
+    expect(inside.filter((path) => !isInAppPath(path))).toEqual([]);
+    expect(outside.filter((path) => isInAppPath(path))).toEqual([]);
+    expect(isInAppPath(42)).toBe(false);
   });
 });

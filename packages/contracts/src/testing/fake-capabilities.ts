@@ -1,5 +1,5 @@
 /** In-memory implementations of every v1 capability, used by the fake host. */
-import { hostErr, hostOk } from "../bridge.ts";
+import { hostErr, hostOk, type HostInvokeFailure } from "../bridge.ts";
 import type { BillingSummary } from "../capabilities/billing.ts";
 import type { LeaveGuard, NavigateRequest } from "../capabilities/chrome.ts";
 import { parseEventTopic } from "../capabilities/events.ts";
@@ -11,6 +11,7 @@ import { isStorageKey, storageKey, type StorageArea } from "../capabilities/stor
 import type { TrackEvent } from "../capabilities/tracking.ts";
 import { provideCapability, type HostCapabilityProvider } from "../host-bridge.ts";
 import type { JsonValue } from "../json.ts";
+import { isInAppPath } from "../paths.ts";
 
 /** Everything the fake host remembers; tests read and seed it directly. */
 export interface FakeHostState {
@@ -82,8 +83,26 @@ function area(value: unknown): StorageArea | null {
   return AREAS.has(value) ? (value as StorageArea) : null;
 }
 
-function isPath(value: unknown): value is string {
-  return typeof value === "string" && value.startsWith("/");
+/** `INVALID_PARAMS` for the first given path that is present and not an in-app path. */
+function invalidPath(paths: Record<string, unknown>): HostInvokeFailure | null {
+  for (const [name, value] of Object.entries(paths)) {
+    if (value !== undefined && !isInAppPath(value)) {
+      return hostErr("INVALID_PARAMS", `${name} must be an in-app path`);
+    }
+  }
+  return null;
+}
+
+function invalidIntent(intent: PendingIntent | undefined): HostInvokeFailure | null {
+  if (typeof intent?.action === "string" && isInAppPath(intent.returnTo)) return null;
+  return hostErr("INVALID_PARAMS", "intent needs an action and an in-app returnTo");
+}
+
+/** Real shells check against an allowlist of billing origins; the fake one wants https:. */
+function isCheckoutUrl(url: unknown): boolean {
+  if (url === undefined || isInAppPath(url)) return true;
+  if (typeof url !== "string" || !URL.canParse(url)) return false;
+  return new URL(url).protocol === "https:";
 }
 
 /** How the fake shell binds the product, as a real shell would from its manifest. */
@@ -99,7 +118,9 @@ export function fakeProviders(
   return [
     provideCapability("session@1", {
       getAccount: () => hostOk(state.account),
-      reportAuthFailure: ({ status }) => {
+      reportAuthFailure: ({ status, returnTo }) => {
+        const bad = invalidPath({ returnTo });
+        if (bad) return bad;
         if (status === 401) {
           return hostOk({ handled: true, kind: "auth_required", sessionExpired: true });
         }
@@ -107,9 +128,8 @@ export function fakeProviders(
         return hostOk({ handled: false });
       },
       savePendingIntent: ({ intent }) => {
-        if (typeof intent?.action !== "string" || !isPath(intent.returnTo)) {
-          return hostErr("INVALID_PARAMS", "intent needs an action and an absolute returnTo");
-        }
+        const bad = invalidIntent(intent);
+        if (bad) return bad;
         state.pendingIntent = intent;
         return hostOk(null);
       },
@@ -123,10 +143,15 @@ export function fakeProviders(
       getSummary: () => hostOk(state.billing),
       getResolutionCap: () => hostOk({ cap: null }),
       openUpgrade: (params) => {
+        const bad = invalidPath({ returnTo: params.returnTo });
+        if (bad) return bad;
         state.billingFlows.push({ method: "openUpgrade", params });
         return hostOk({ opened: true });
       },
       openCheckout: (params) => {
+        if (!isCheckoutUrl(params.url)) {
+          return hostErr("POLICY_DENIED", "checkout URLs must be https: or in-app paths");
+        }
         state.billingFlows.push({ method: "openCheckout", params });
         return hostOk({ opened: true });
       },
@@ -233,12 +258,16 @@ function chromeProvider(state: FakeHostState): HostCapabilityProvider {
   };
   return provideCapability("chrome@1", {
     navigate: (params: NavigateRequest) => {
-      if (!isPath(params.to)) return hostErr("INVALID_PARAMS", "to must be an absolute path");
+      if (!isInAppPath(params.to)) return hostErr("INVALID_PARAMS", "to must be an in-app path");
       return record("navigate", params);
     },
-    back: (params) => record("back", params),
+    back: (params) => invalidPath({ fallback: params.fallback }) ?? record("back", params),
     openSettings: (params) => record("openSettings", params),
     requestSignIn: (params) => {
+      const bad =
+        invalidPath({ returnTo: params.returnTo }) ??
+        (params.intent === undefined ? null : invalidIntent(params.intent));
+      if (bad) return bad;
       state.chrome.push({ method: "requestSignIn", params });
       return hostOk({ started: true });
     },

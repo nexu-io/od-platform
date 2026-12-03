@@ -168,6 +168,48 @@ describe("fake host: other capabilities", () => {
     expect(host.state.title).toBe("Editor");
   });
 
+  it("rejects paths that leave the app wherever a product passes one", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const outside = ["//evil.example/x", "/\\evil.example", "https://evil.example/x"];
+    const accepted: string[] = [];
+    for (const path of outside) {
+      for (const [capability, method, params] of [
+        ["chrome@1", "navigate", { to: path }],
+        ["chrome@1", "back", { fallback: path }],
+        ["chrome@1", "requestSignIn", { returnTo: path }],
+        ["chrome@1", "requestSignIn", { intent: { action: "export", returnTo: path } }],
+        ["session@1", "savePendingIntent", { intent: { action: "export", returnTo: path } }],
+        ["session@1", "reportAuthFailure", { status: 401, returnTo: path }],
+        ["billing@1", "openUpgrade", { mode: "upgrade", hookId: "gate", returnTo: path }],
+      ] as const) {
+        const result = await host.bridge.invoke(capability, method, params);
+        if (result.ok || result.error.code !== "INVALID_PARAMS") {
+          accepted.push(`${capability} ${method} ${path}`);
+        }
+      }
+    }
+    expect(accepted).toEqual([]);
+    expect(host.state.chrome).toEqual([]);
+    expect(host.state.pendingIntent).toBeNull();
+    expect(host.state.billingFlows).toEqual([]);
+  });
+
+  it("opens checkout only for https: URLs and in-app paths", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const codes: Record<string, string> = {};
+    for (const url of ["javascript:alert(1)", "http://pay.example", "//pay.example", "data:,x"]) {
+      const result = await host.bridge.invoke("billing@1", "openCheckout", { url });
+      codes[url] = result.ok ? "ok" : result.error.code;
+    }
+    expect(Object.values(codes)).toEqual(Array(4).fill("POLICY_DENIED"));
+    for (const url of [undefined, "/pricing", "https://open-design.ai/pricing"]) {
+      await expect(host.bridge.invoke("billing@1", "openCheckout", { url })).resolves.toEqual({
+        ok: true,
+        data: { opened: true },
+      });
+    }
+  });
+
   it("offers only the chosen capabilities, with overrides and statuses", async () => {
     const host = createFakeHost({
       product: "motion",

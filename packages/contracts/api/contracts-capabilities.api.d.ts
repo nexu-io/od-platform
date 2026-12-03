@@ -64,7 +64,10 @@ export type UpgradeRequest = {
   attribution?: UpgradeAttribution;
 };
 export type CheckoutRequest = {
-  /** Pricing or billing page to open; the shell picks its default when omitted. */
+  /**
+   * Pricing or billing page to open; the shell picks its default when omitted. The shell
+   * checks it against an allowlist of billing origins (`POLICY_DENIED` otherwise).
+   */
   url?: string;
   hookId?: string;
   entryId?: string;
@@ -186,7 +189,7 @@ export type SessionV1 = {
 };
 export declare const SESSION_V1: CapabilityDefinition;
 export type NavigateRequest = {
-  /** Absolute in-app path, e.g. `/explore` or `/settings/models`. */
+  /** In-app path (`isInAppPath`), e.g. `/explore` or `/settings/models`. */
   to: string;
   replace?: boolean;
 };

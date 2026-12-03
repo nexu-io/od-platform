@@ -404,6 +404,19 @@ export interface NegotiationResult {
   problems: ManifestProblem[];
 }
 export declare function negotiate(manifest: unknown, host: HostOffer): NegotiationResult;
+/**
+ * In-app paths: every path a product hands the shell to navigate to later (`chrome@1`
+ * `navigate.to` and `back.fallback`, every `returnTo`). The shell must not be talked into
+ * leaving the app, so it accepts only paths `isInAppPath()` accepts.
+ */
+/**
+ * True for a path inside the app: it starts with a single `/`; it has no backslash,
+ * whitespace or control character (browsers drop or rewrite those, turning `/\evil.example`
+ * into `//evil.example`); and its path part has no empty (`//`) or dot (`.`, `..`) segments,
+ * so normalising it cannot produce `//host`. A query and a hash may follow.
+ * `/explore?tab=new#top` passes; `//evil.example/x`, `/\evil.example`, `https://x` do not.
+ */
+export declare function isInAppPath(value: unknown): value is string;
 export interface ProductBinding {
   /**
    * The product id: registry key, `HostInfo.product`, `data-od-product`, the storage prefix
