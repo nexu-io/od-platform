@@ -9,11 +9,12 @@ import {
 import {
   ENTRY_VERSION_PATTERN,
   EXPOSE_PATTERN,
+  MESSAGE_KEY_MAX_LENGTH,
   NAMESPACE_MAX_LENGTH,
   NAMESPACE_PATTERN,
+  NAV_PATH_PATTERN,
   PRODUCT_NAME_MAX_LENGTH,
   PRODUCT_NAME_PATTERN,
-  ROUTE_PATH_PATTERN,
   SPEC_VERSION_PATTERN,
   STORAGE_SCHEMA_VERSION_MAX,
   compareSpecVersions,
@@ -37,10 +38,11 @@ function withOd(od: Record<string, unknown>) {
   return { ...valid, od: { ...valid.od, ...od } };
 }
 
-const route = (fields: Record<string, unknown>) =>
-  withOd({
-    app: { routes: [{ path: "/motion", expose: "./MotionStudio", mount: "1", ...fields }] },
-  });
+const mountEntry = { expose: "./App", version: "1" };
+const app = (fields: Record<string, unknown>) => withOd({ app: { mount: mountEntry, ...fields } });
+const mount = (fields: Record<string, unknown>) => app({ mount: { ...mountEntry, ...fields } });
+const nav = (fields: Record<string, unknown>) =>
+  app({ nav: [{ path: "/brand-kit", label: "Brand Kit", ...fields }] });
 
 /** Manifests on both sides of every rule; each must get the same verdict from TS and schema. */
 const corpus: [string, unknown][] = [
@@ -48,7 +50,7 @@ const corpus: [string, unknown][] = [
   ["no optional capabilities", withOd({ optionalCapabilities: undefined })],
   ["empty capabilities", withOd({ capabilities: [] })],
   ["dotted camelCase capability", withOd({ capabilities: ["atom.installComponent@1"] })],
-  ["unknown fields everywhere", { ...valid, author: { name: "x" }, od: { ...valid.od, app: {} } }],
+  ["unknown fields everywhere", { ...valid, author: { name: "x" }, od: { ...valid.od, x: {} } }],
   ["$schema string", { ...valid, $schema: "https://open-design.ai/schemas/product.v1.json" }],
   ["$schema number", { ...valid, $schema: 1 }],
   ["root array", [valid]],
@@ -96,36 +98,47 @@ const corpus: [string, unknown][] = [
   ["optional duplicate", withOd({ optionalCapabilities: ["models@1", "models@1"] })],
   ["same id required and optional", withOd({ optionalCapabilities: ["session@1"] })],
   // Optional fields: checked only when present; unknown sub-fields are allowed.
-  ["empty app", withOd({ app: {} })],
+  ["app with a mount entry", app({})],
+  ["app without a mount entry", withOd({ app: {} })],
   ["app not object", withOd({ app: [] })],
-  ["routes not array", withOd({ app: { routes: {} } })],
-  ["route not object", withOd({ app: { routes: ["/motion"] } })],
-  ["valid route", route({})],
-  ["route with unknown fields", route({ title: "Motion", preload: true })],
-  ["route at root", route({ path: "/" })],
-  ["route with params", route({ path: "/studios/:studioId/:scene" })],
-  ["route with optional param", route({ path: "/sound/:tab?" })],
-  ["route with splat", route({ path: "/models/*" })],
-  ["route splat only", route({ path: "/*" })],
-  ["route without leading slash", route({ path: "motion" })],
-  ["route with trailing slash", route({ path: "/motion/" })],
-  ["route with dot segment", route({ path: "/motion/../x" })],
-  ["route with splat in the middle", route({ path: "/models/*/x" })],
-  ["route with empty param", route({ path: "/editor/:" })],
-  ["route missing path", route({ path: undefined })],
-  ["expose nested", route({ expose: "./motion/Editor" })],
-  ["expose without ./", route({ expose: "MotionStudio" })],
-  ["expose with parent", route({ expose: "../MotionStudio" })],
-  ["expose with extension", route({ expose: "./MotionStudio.js" })],
-  ["mount 99", route({ mount: "99" })],
-  ["mount number", route({ mount: 1 })],
-  ["mount 0", route({ mount: "0" })],
-  ["mount 1.0", route({ mount: "1.0" })],
-  ["missing mount", route({ mount: undefined })],
-  ["i18n namespace", withOd({ app: { i18n: { namespace: "motion" } } })],
-  ["i18n without namespace", withOd({ app: { i18n: {} } })],
-  ["i18n namespace upper-case", withOd({ app: { i18n: { namespace: "Motion" } } })],
-  ["i18n namespace over max length", withOd({ app: { i18n: { namespace: "a".repeat(65) } } })],
+  ["mount not object", app({ mount: "./App" })],
+  ["mount with unknown fields", mount({ preload: true })],
+  ["expose nested", mount({ expose: "./motion/App" })],
+  ["expose without ./", mount({ expose: "App" })],
+  ["expose with parent", mount({ expose: "../App" })],
+  ["expose with extension", mount({ expose: "./App.js" })],
+  ["missing expose", mount({ expose: undefined })],
+  ["mount version 99", mount({ version: "99" })],
+  ["mount version number", mount({ version: 1 })],
+  ["mount version 0", mount({ version: "0" })],
+  ["mount version 1.0", mount({ version: "1.0" })],
+  ["missing mount version", mount({ version: undefined })],
+  ["old routes field (unknown)", app({ routes: [{ path: "/motion" }] })],
+  ["empty nav", app({ nav: [] })],
+  ["nav not array", app({ nav: {} })],
+  ["nav item not object", app({ nav: ["/brand-kit"] })],
+  ["nav item", nav({})],
+  ["nav item with unknown fields", nav({ icon: "palette" })],
+  ["nav item at home", nav({ path: "/" })],
+  ["nav item nested", nav({ path: "/models/hub" })],
+  ["nav item without leading slash", nav({ path: "brand-kit" })],
+  ["nav item with trailing slash", nav({ path: "/brand-kit/" })],
+  ["nav item with param", nav({ path: "/editor/:projectId" })],
+  ["nav item with dot segment", nav({ path: "/x/../y" })],
+  ["nav item with query", nav({ path: "/explore?tab=new" })],
+  ["nav item absolute URL", nav({ path: "https://example.com" })],
+  ["nav item missing path", nav({ path: undefined })],
+  ["nav label dotted key", nav({ label: "nav.brandKit" })],
+  ["nav label empty", nav({ label: "" })],
+  ["nav label number", nav({ label: 1 })],
+  ["nav label at max length", nav({ label: "a".repeat(MESSAGE_KEY_MAX_LENGTH) })],
+  ["nav label over max length", nav({ label: "a".repeat(MESSAGE_KEY_MAX_LENGTH + 1) })],
+  ["nav label of astral characters", nav({ label: "🎬".repeat(MESSAGE_KEY_MAX_LENGTH) })],
+  ["missing nav label", nav({ label: undefined })],
+  ["i18n namespace", app({ i18n: { namespace: "motion" } })],
+  ["i18n without namespace", app({ i18n: {} })],
+  ["i18n namespace upper-case", app({ i18n: { namespace: "Motion" } })],
+  ["i18n namespace over max length", app({ i18n: { namespace: "a".repeat(65) } })],
   // `od.service` is not part of the contract: the API path is always /api/<name>.
   ["service prefix (unknown field)", withOd({ service: { prefix: "/motion-api" } })],
   ["tools namespace", withOd({ tools: { namespace: "motion", profile: "motion" } })],
@@ -192,12 +205,15 @@ describe("validateManifest agrees with schema/product-manifest.v1.json", () => {
     expect(properties.name?.pattern).toBe(PRODUCT_NAME_PATTERN);
     expect(properties.name?.maxLength).toBe(PRODUCT_NAME_MAX_LENGTH);
     expect(defs.CapabilityId?.pattern).toBe(CAPABILITY_ID_PATTERN);
-    const routeSchema = defs.ProductRoute as unknown as {
-      properties: Record<string, { pattern: string }>;
-    };
-    expect(routeSchema.properties.path?.pattern).toBe(ROUTE_PATH_PATTERN);
-    expect(routeSchema.properties.expose?.pattern).toBe(EXPOSE_PATTERN);
-    expect(routeSchema.properties.mount?.pattern).toBe(ENTRY_VERSION_PATTERN);
+    const entry = (name: string) =>
+      (defs[name] as unknown as { properties: Record<string, Record<string, unknown>> }).properties;
+    expect(entry("MountEntry").expose?.pattern).toBe(EXPOSE_PATTERN);
+    expect(entry("MountEntry").version?.pattern).toBe(ENTRY_VERSION_PATTERN);
+    expect(entry("NavItem").path?.pattern).toBe(NAV_PATH_PATTERN);
+    expect(entry("NavItem").label).toMatchObject({
+      minLength: 1,
+      maxLength: MESSAGE_KEY_MAX_LENGTH,
+    });
     expect(defs.Namespace).toEqual({
       type: "string",
       pattern: NAMESPACE_PATTERN,
@@ -256,7 +272,12 @@ describe("validateManifest", () => {
         od: {
           ...valid.od,
           superAgentModes: [],
-          app: { routes: [{ path: "/x", expose: "./X", mount: "1", title: "X" }], panels: [] },
+          app: {
+            mount: { expose: "./App", version: "1", preload: true },
+            nav: [{ path: "/", label: "Home", icon: "home" }],
+            routes: [],
+            panels: [],
+          },
           tools: { namespace: "motion", profile: "motion" },
           service: { prefix: "/api/motion" },
         },
@@ -265,9 +286,11 @@ describe("validateManifest", () => {
       "tools",
       "od.superAgentModes",
       "od.service",
+      "od.app.routes",
       "od.app.panels",
       "od.tools.profile",
-      "od.app.routes[0].title",
+      "od.app.mount.preload",
+      "od.app.nav[0].icon",
     ]);
     expect(unknownManifestFields("nope")).toEqual([]);
   });

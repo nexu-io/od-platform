@@ -3,12 +3,12 @@
  *
  * Only the envelope is frozen: `specVersion`, `name`, `version`, `od.kind`,
  * `od.capabilities` and `od.optionalCapabilities`. Everything else is an optional field:
- * the display name (`title`, `title_i18n`), entry points (`od.app.routes`, each with its own
- * mount version), the analytics override (`od.tracking`) and other namespaces (`od.tools`).
+ * the display name (`title`, `title_i18n`), the mount entry (`od.app.mount`, with its own
+ * version), the analytics override (`od.tracking`) and other namespaces (`od.tools`).
  * `name` is the product's only id: the API path, storage prefix, event namespace, registry
- * name and `HostInfo.product` all use it (see `productBinding`). A host ignores fields it does
- * not know, and routes whose mount version it does not know; Super Agent modes and other entry
- * points arrive later the same way.
+ * name, `HostInfo.product` and the mount path `/<name>` all use it (see `productBinding`).
+ * A host ignores fields it does not know; Super Agent modes and other entry points arrive
+ * later as new optional fields, each with its own version.
  */
 import { CAPABILITY_ID_PATTERN, parseCapabilityId, type CapabilityId } from "./capability-id.ts";
 import { isPlainObject } from "./json.ts";
@@ -22,39 +22,55 @@ export const PRODUCT_NAME_PATTERN = "^[a-z][a-z0-9-]*$";
 export const PRODUCT_NAME_MAX_LENGTH = 64;
 export const SPEC_VERSION_PATTERN = "^[1-9][0-9]*$";
 
-/**
- * A route path: `/`, static segments, `:param` and `:param?` segments, and an optional final
- * `*`, e.g. `/editor/:projectId` or `/models/*`.
- */
-export const ROUTE_PATH_PATTERN =
-  "^/(?:(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??)(?:/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??))*(?:/\\*)?|\\*)?$";
-/** An exposed module, written like a package export subpath: `./MotionEditor`. */
+/** An exposed module, written like a package export subpath: `./App`. */
 export const EXPOSE_PATTERN = "^\\./[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*$";
-/** The version of an entry point, such as a route's `mount`: a positive integer string. */
+/** The version of an entry point, such as `od.app.mount.version`: a positive integer string. */
 export const ENTRY_VERSION_PATTERN = "^[1-9][0-9]*$";
+/**
+ * A path inside a product, relative to its `basePath`: `/` (the product's home) or static
+ * segments such as `/brand-kit`, with no trailing slash, parameters or dot segments.
+ */
+export const NAV_PATH_PATTERN =
+  "^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*)?$";
+/** Longest message key a manifest may use (`od.app.nav[].label`). */
+export const MESSAGE_KEY_MAX_LENGTH = 128;
 /** Namespaces and ids (`od.app.i18n.namespace`, `od.tools.namespace`, `od.tracking.product`). */
 export const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
 export const NAMESPACE_MAX_LENGTH = 64;
 /** Highest `od.storage.schemaVersion`; versions are integers from 1. */
 export const STORAGE_SCHEMA_VERSION_MAX = 999_999_999;
 
-/** One route a product offers the shell. The shell mounts `expose` when the URL matches `path`. */
-export interface ProductRoute {
-  /** URL path, e.g. `/editor/:projectId`; see `ROUTE_PATH_PATTERN`. */
-  path: string;
+/**
+ * The product's one mount entry. The shell mounts it on `/<name>/*` with `basePath` `/<name>`;
+ * the product's own router handles every path below.
+ */
+export interface ProductMountEntry {
   /**
-   * Module that exports `mount`, as a package export subpath (`./MotionEditor`). The same name
-   * is the exposed module under module federation, so the product code does not change.
+   * Module that exports `mount`, as a package export subpath (`./App`). The same name is the
+   * exposed module under module federation, so the product code does not change.
    */
   expose: string;
-  /** Version of the mount entry the module exports. Hosts skip routes with a version they do not know. */
-  mount: string;
+  /**
+   * Version of the mount entry the module implements (`MOUNT_ENTRY_VERSIONS`). A host that does
+   * not know it does not load the product.
+   */
+  version: string;
 }
 
-/** Entry points a product offers the shell. */
+/** A navigation entry the shell shows for the product, in manifest order. */
+export interface ProductNavItem {
+  /** Path inside the product, relative to `basePath`: `/` or `/brand-kit` (`NAV_PATH_PATTERN`). */
+  path: string;
+  /** Message key of the label in the product's namespace (`od.app.i18n.namespace`). */
+  label: string;
+}
+
+/** The product's user interface: one mount point, under `/<name>`. */
 export interface ProductApp {
-  routes?: ProductRoute[];
-  /** The product's message namespace, e.g. `motion` (docs/contract.md, i18n namespaces). */
+  mount: ProductMountEntry;
+  /** Optional navigation entries for the shell's frame. */
+  nav?: ProductNavItem[];
+  /** The product's message namespace: its `name` (docs/contract.md, i18n namespaces). */
   i18n?: { namespace: string };
 }
 
@@ -110,18 +126,19 @@ const stringRule = (pattern: string, maxLength?: number): StringRule =>
   maxLength === undefined
     ? { pattern, re: new RegExp(pattern) }
     : { pattern, re: new RegExp(pattern), maxLength };
-const ROUTE_PATH = stringRule(ROUTE_PATH_PATTERN);
 const EXPOSE = stringRule(EXPOSE_PATTERN);
 const ENTRY_VERSION = stringRule(ENTRY_VERSION_PATTERN);
+const NAV_PATH = stringRule(NAV_PATH_PATTERN);
 const NAMESPACE = stringRule(NAMESPACE_PATTERN, NAMESPACE_MAX_LENGTH);
 
 /** Fields the contract defines, per object; everything else is reported as unknown. */
 const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "": ["$schema", "specVersion", "name", "title", "title_i18n", "version", "od"],
   od: ["kind", "capabilities", "optionalCapabilities", "app", "tools", "tracking", "storage"],
-  "od.app": ["routes", "i18n"],
+  "od.app": ["mount", "nav", "i18n"],
+  "od.app.mount": ["expose", "version"],
+  "od.app.nav[]": ["path", "label"],
   "od.app.i18n": ["namespace"],
-  "od.app.routes[]": ["path", "expose", "mount"],
   "od.tools": ["namespace"],
   "od.tracking": ["product"],
   "od.storage": ["schemaVersion"],
@@ -228,13 +245,22 @@ function validateLocalizedText(value: unknown, path: string): ManifestProblem[] 
 function validateApp(app: unknown): ManifestProblem[] {
   if (!isPlainObject(app)) return [problem("od.app", "must be an object", app)];
   const problems: ManifestProblem[] = [];
-  if ("routes" in app) {
-    if (Array.isArray(app.routes)) {
-      app.routes.forEach((route: unknown, index) => {
-        problems.push(...validateRoute(route, `od.app.routes[${index}]`));
+  const mount = app.mount;
+  if (isPlainObject(mount)) {
+    problems.push(
+      ...validateString(mount.expose, "od.app.mount.expose", EXPOSE),
+      ...validateString(mount.version, "od.app.mount.version", ENTRY_VERSION),
+    );
+  } else {
+    problems.push(problem("od.app.mount", 'must be an object with "expose" and "version"', mount));
+  }
+  if ("nav" in app) {
+    if (Array.isArray(app.nav)) {
+      app.nav.forEach((item: unknown, index) => {
+        problems.push(...validateNavItem(item, `od.app.nav[${index}]`));
       });
     } else {
-      problems.push(problem("od.app.routes", "must be an array of routes", app.routes));
+      problems.push(problem("od.app.nav", "must be an array of navigation entries", app.nav));
     }
   }
   if ("i18n" in app) {
@@ -263,12 +289,23 @@ function validateStorage(storage: unknown): ManifestProblem[] {
       ];
 }
 
-function validateRoute(route: unknown, path: string): ManifestProblem[] {
-  if (!isPlainObject(route)) return [problem(path, "must be an object", route)];
+function validateNavItem(item: unknown, path: string): ManifestProblem[] {
+  if (!isPlainObject(item)) return [problem(path, "must be an object", item)];
+  const label = item.label;
+  // Counted in code points, as JSON Schema's maxLength does.
+  const length = typeof label === "string" ? [...label].length : 0;
+  const labelOk = length > 0 && length <= MESSAGE_KEY_MAX_LENGTH;
   return [
-    ...validateString(route.path, `${path}.path`, ROUTE_PATH),
-    ...validateString(route.expose, `${path}.expose`, EXPOSE),
-    ...validateString(route.mount, `${path}.mount`, ENTRY_VERSION),
+    ...validateString(item.path, `${path}.path`, NAV_PATH),
+    ...(labelOk
+      ? []
+      : [
+          problem(
+            `${path}.label`,
+            `must be a message key of 1 to ${MESSAGE_KEY_MAX_LENGTH} characters`,
+            label,
+          ),
+        ]),
   ];
 }
 
@@ -313,7 +350,7 @@ export function isProductManifest(value: unknown): value is ProductManifest {
 
 /**
  * Fields the contract does not define, as dotted paths (`author`, `od.superAgentModes`,
- * `od.app.routes[0].title`). Hosts ignore them; negotiation reports them so authors notice typos.
+ * `od.app.nav[0].icon`). Hosts ignore them; negotiation reports them so authors notice typos.
  */
 export function unknownManifestFields(value: unknown): string[] {
   const unknown: string[] = [];
@@ -332,12 +369,13 @@ export function unknownManifestFields(value: unknown): string[] {
     visit(od[field], `od.${field}`, `od.${field}`);
   }
   if (isPlainObject(od.app)) {
-    visit(od.app.i18n, "od.app.i18n", "od.app.i18n");
-    if (Array.isArray(od.app.routes)) {
-      od.app.routes.forEach((route: unknown, index) => {
-        visit(route, `od.app.routes[${index}]`, "od.app.routes[]");
+    visit(od.app.mount, "od.app.mount", "od.app.mount");
+    if (Array.isArray(od.app.nav)) {
+      od.app.nav.forEach((item: unknown, index) => {
+        visit(item, `od.app.nav[${index}]`, "od.app.nav[]");
       });
     }
+    visit(od.app.i18n, "od.app.i18n", "od.app.i18n");
   }
   return unknown;
 }

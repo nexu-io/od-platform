@@ -415,6 +415,45 @@ describe("checkProduct: capabilities and manifest", () => {
     expect(report.negotiation?.missingRequired).toEqual(["atom.exec@1"]);
   });
 
+  it("does not mount a product whose mount entry version the shell does not know", async () => {
+    let mounted = false;
+    const report = await checkProduct({
+      manifest: {
+        ...manifest,
+        od: { ...manifest.od, app: { mount: { expose: "./App", version: "2" } } },
+      },
+      mount: () => {
+        mounted = true;
+        return { unmount() {} };
+      },
+    });
+    expect(failed(report)).toEqual(["manifest.negotiation"]);
+    expect(mounted).toBe(false);
+    expect(report.negotiation).toMatchObject({
+      outcome: "unsupported-mount-version",
+      unsupportedMountVersion: "2",
+    });
+    expect(details(report, "manifest.negotiation")).toEqual([
+      "mount entry version 2 is not supported",
+    ]);
+  });
+
+  it("mounts the product on its one base path, /<name>", async () => {
+    const basePaths: string[] = [];
+    const report = await checkProduct({
+      manifest: {
+        ...manifest,
+        od: { ...manifest.od, app: { mount: { expose: "./App", version: "1" } } },
+      },
+      mount: (el, ctx) => {
+        basePaths.push(ctx.basePath);
+        return goodMount(el, ctx);
+      },
+    });
+    assertContract(report);
+    expect(basePaths).toEqual(["/motion"]);
+  });
+
   it("lets a test simulate a shell without an optional capability", async () => {
     const report = await checkProduct({
       manifest,

@@ -120,6 +120,9 @@ export async function checkProduct(options: CheckProductOptions): Promise<Contra
         ? "the fake shell would load this product"
         : `not loaded: ${negotiation.outcome}`,
       [
+        ...(negotiation.unsupportedMountVersion === undefined
+          ? []
+          : [`mount entry version ${negotiation.unsupportedMountVersion} is not supported`]),
         ...negotiation.missingRequired.map((id) => `missing required capability ${id}`),
         ...negotiation.missingOptional.map((id) => `missing optional capability ${id}`),
         ...negotiation.ignoredFields.map((field) => `ignored manifest field ${field}`),

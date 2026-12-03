@@ -1,14 +1,21 @@
 /**
  * The mount entry: the frozen signature every product app exports.
  *
- * The shell creates an element, marks it with `data-od-product="<name>"`, and calls
- * `mount(el, ctx)`. The product renders inside `el` only, owns its React root and router
- * (using `ctx.basePath`), and reaches everything else through `ctx.bridge`.
+ * Each product has one mount point. The shell routes `/<name>/*` to it, creates an element,
+ * marks it with `data-od-product="<name>"`, and calls `mount(el, ctx)` with `ctx.basePath`
+ * `/<name>`. The product renders inside `el` only, owns its React root and its router (with
+ * `ctx.basePath` as the basename), and reaches everything else through `ctx.bridge`.
  */
 import type { UniversalHostBridge } from "./bridge.ts";
 
 /** Attribute the shell sets on the mount element; product styles scope themselves to it. */
 export const PRODUCT_ROOT_ATTRIBUTE = "data-od-product";
+
+/**
+ * Mount entry versions this package implements (`od.app.mount.version`). Version 1 is the
+ * `mount(el, ctx)` signature below. A host does not load a product whose version it lacks.
+ */
+export const MOUNT_ENTRY_VERSIONS: readonly string[] = ["1"];
 
 /**
  * How the shell is running. Products must treat a mode they do not know like `cloud`.
@@ -29,10 +36,9 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Path prefix of the mounted route, e.g. `/editor` for the route `/editor/:projectId`: the
-   * route's static prefix (`routeBasePath`). Starts with `/` and has no trailing slash.
-   * Navigation outside it goes through `chrome@1`. How routes map to mounts is pending owner
-   * confirmation (docs/contract.md §1.2).
+   * Where the product is mounted: always `/<name>` (`productBasePath`), e.g. `/motion`. The
+   * product's router uses it as its basename and handles every path below it. Navigation to
+   * other products or shell pages goes through `chrome@1`.
    */
   basePath: string;
   /**

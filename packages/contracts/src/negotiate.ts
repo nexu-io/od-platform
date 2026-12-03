@@ -10,11 +10,13 @@
  * | Optional capability missing                            | loaded; listed in `missingOptional`      |
  * | Host offers capabilities the product did not declare   | ignored; listed in `ignoredHostCapabilities` |
  * | Manifest has fields or entry points the host does not know | ignored; listed in `ignoredFields`   |
- *
- * An entry point the host does not know is a route whose `mount` version is not in
- * `MOUNT_ENTRY_VERSIONS`: only that route is skipped (`od.app.routes[1]`); the rest loads.
  * | Manifest `specVersion` above the host's                | not loaded; keep the last usable version |
  * | Unknown capability or method invoked at runtime        | `UNSUPPORTED` from the bridge (not here) |
+ *
+ * The mount entry is the exception to the fourth row: it is how the product is shown at all,
+ * so an `od.app.mount.version` outside `MOUNT_ENTRY_VERSIONS` means the product is not loaded
+ * (`unsupported-mount-version`). Other entry points the host does not know, such as future
+ * Super Agent modes, are unknown fields and ignored.
  */
 import type { HostCapabilityDescriptor } from "./bridge.ts";
 import { toCapabilityId, type CapabilityId } from "./capability-id.ts";
@@ -25,7 +27,7 @@ import {
   type ManifestProblem,
   type ProductManifest,
 } from "./manifest.ts";
-import { unknownEntryPoints } from "./routes.ts";
+import { MOUNT_ENTRY_VERSIONS } from "./mount.ts";
 
 export interface HostOffer {
   /** Highest manifest `specVersion` the host accepts. Lower versions are always accepted. */
@@ -37,6 +39,7 @@ export type NegotiationOutcome =
   | "load"
   | "invalid-manifest"
   | "unsupported-spec-version"
+  | "unsupported-mount-version"
   | "missing-required-capabilities";
 
 export interface NegotiationResult {
@@ -49,14 +52,19 @@ export interface NegotiationResult {
   /** Declared capabilities the host offers with status `degraded`. */
   degraded: CapabilityId[];
   /**
-   * Manifest fields the contract does not define (`author`, `od.superAgentModes`) and entry
-   * points with a version this host does not know (`od.app.routes[1]`); they are ignored.
+   * Manifest fields the contract does not define, including entry points this host does not
+   * know (`author`, `od.superAgentModes`); they are ignored.
    */
   ignoredFields: string[];
   /** Capabilities the host offers that the product did not declare; they are ignored. */
   ignoredHostCapabilities: CapabilityId[];
   /** Validation problems; non-empty exactly when `outcome` is `invalid-manifest`. */
   problems: ManifestProblem[];
+  /**
+   * The manifest's `od.app.mount.version`, set exactly when `outcome` is
+   * `unsupported-mount-version`: this host does not implement that mount entry version.
+   */
+  unsupportedMountVersion?: string;
 }
 
 export function negotiate(manifest: unknown, host: HostOffer): NegotiationResult {
@@ -66,7 +74,7 @@ export function negotiate(manifest: unknown, host: HostOffer): NegotiationResult
     missingRequired: [],
     missingOptional: [],
     degraded: [],
-    ignoredFields: [...unknownManifestFields(manifest), ...unknownEntryPoints(manifest)],
+    ignoredFields: unknownManifestFields(manifest),
     ignoredHostCapabilities: [],
     problems: validateManifest(manifest),
   };
@@ -76,6 +84,13 @@ export function negotiate(manifest: unknown, host: HostOffer): NegotiationResult
   // NaN (a malformed host version) also refuses the manifest.
   if (!(compareSpecVersions(valid.specVersion, host.specVersion) <= 0)) {
     result.outcome = "unsupported-spec-version";
+    return result;
+  }
+
+  const mount = valid.od.app?.mount;
+  if (mount && !MOUNT_ENTRY_VERSIONS.includes(mount.version)) {
+    result.outcome = "unsupported-mount-version";
+    result.unsupportedMountVersion = mount.version;
     return result;
   }
 

@@ -16,11 +16,26 @@ describe("acme against the published contract", () => {
         expect(host.state.chrome).toEqual([{ method: "navigate", params: { to: "/explore" } }]);
         // The fake shell adds the manifest's od.tracking.product to the mount's event.
         expect(host.state.tracked.map((event) => event.product)).toEqual(["acme-web"]);
+        // One mount point per product, at /<name>.
+        expect(element.dataset.basePath).toBe("/acme");
       },
     });
     assertContract(report);
-    // A route with a mount version this contract does not know is skipped; the rest loads.
-    expect(report.negotiation?.ignoredFields).toEqual(["od.app.routes[1]"]);
+    // An entry point this contract does not know (od.app.panels) is ignored; the rest loads.
+    expect(report.negotiation?.ignoredFields).toEqual(["od.app.panels"]);
+  });
+
+  it("is not loaded when the shell does not know its mount entry version", () => {
+    const next = {
+      ...manifest,
+      od: { ...manifest.od, app: { mount: { expose: "./A", version: "2" } } },
+    };
+    const offer = { specVersion: "1", capabilities: [] };
+    expect(negotiate(next, offer)).toMatchObject({
+      load: false,
+      outcome: "unsupported-mount-version",
+      unsupportedMountVersion: "2",
+    });
   });
 
   it("still mounts when the shell lacks the optional models@1", async () => {

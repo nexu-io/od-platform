@@ -14,7 +14,6 @@ export * from "./negotiate.ts";
 export * from "./paths.ts";
 export * from "./product-binding.ts";
 export * from "./registry.ts";
-export * from "./routes.ts";
 export * from "./capabilities/billing.ts";
 export * from "./capabilities/catalog.ts";
 export * from "./capabilities/chrome.ts";

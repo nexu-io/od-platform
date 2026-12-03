@@ -43,10 +43,11 @@ The envelope is additive-only: fields and methods are added, never changed or re
     ],
     "optionalCapabilities": ["models@1"],
     "app": {
-      "routes": [
-        { "path": "/motion", "expose": "./MotionStudio", "mount": "1" },
-        { "path": "/editor/:projectId", "expose": "./MotionEditor", "mount": "1" },
-        { "path": "/studios/:studioId", "expose": "./Skills", "mount": "1" }
+      "mount": { "expose": "./App", "version": "1" },
+      "nav": [
+        { "path": "/", "label": "Motion Studio" },
+        { "path": "/skills", "label": "Skills" },
+        { "path": "/brand-kit", "label": "Brand Kit" }
       ],
       "i18n": { "namespace": "motion" }
     },
@@ -55,29 +56,33 @@ The envelope is additive-only: fields and methods are added, never changed or re
 }
 ```
 
-The full Motion manifest, with every path of its 15 route ids from the S2 route table, is
-`packages/contracts/examples/motion.open-design.json`; a test validates it and resolves the
-`/studios` overlap with Game.
+The same manifest is `packages/contracts/examples/motion.open-design.json`; a test validates it
+with both validators and negotiates it. Motion's pages all live under `/motion` now (§1.2); how
+its current URLs move is in §9.
 
-| Field                      | Rule                                                                                                                                                                                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `specVersion`              | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                                                                   |
-| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id, short and the only one: `motion`, `game` (§1.4).                                                                                                                                                                                                                                |
-| `title`                    | Optional. Non-empty string: the display name, `OpenMotion`. Shown to people only, never used as an id.                                                                                                                                                                                                                                      |
-| `title_i18n`               | Optional. The display name per locale, `{ "zh-CN": "…" }`: an object of strings with at least one entry. Falls back to `title`.                                                                                                                                                                                                             |
-| `version`                  | Non-empty string: the product package version.                                                                                                                                                                                                                                                                                              |
-| `od.kind`                  | Always `"product"`.                                                                                                                                                                                                                                                                                                                         |
-| `od.capabilities`          | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                                                                   |
-| `od.optionalCapabilities`  | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                                                                 |
-| `od.app.routes`            | Optional. Routes the shell mounts, each `{ path, expose, mount }` (§1.2). `path`: static segments, `:param`, `:param?` and a final `*`. `expose`: the module exporting `mount`, as a package export subpath (`./MotionEditor`); under module federation the same name is the exposed module. `mount`: the mount entry version, `"1"` today. |
-| `od.app.i18n.namespace`    | Optional. The product's message namespace (§2, `i18n@1`). `^[a-z][a-z0-9-]*$`.                                                                                                                                                                                                                                                              |
-| `od.tools.namespace`       | Optional, reserved. Namespace of the product's Agent tools; the shell does not read it yet.                                                                                                                                                                                                                                                 |
-| `od.tracking.product`      | Optional. Overrides the product id the shell adds to analytics events, to continue an existing series; defaults to `name`.                                                                                                                                                                                                                  |
-| `od.storage.schemaVersion` | Optional. Integer from 1: the schema version in every storage key (§2, `storage@1`); defaults to 1.                                                                                                                                                                                                                                         |
+| Field                      | Rule                                                                                                                                                                                                                                                                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `specVersion`              | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                    |
+| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id, short and the only one: `motion`, `game` (§1.4).                                                                                                                                                                                 |
+| `title`                    | Optional. Non-empty string: the display name, `OpenMotion`. Shown to people only, never used as an id.                                                                                                                                                                                       |
+| `title_i18n`               | Optional. The display name per locale, `{ "zh-CN": "…" }`: an object of strings with at least one entry. Falls back to `title`.                                                                                                                                                              |
+| `version`                  | Non-empty string: the product package version.                                                                                                                                                                                                                                               |
+| `od.kind`                  | Always `"product"`.                                                                                                                                                                                                                                                                          |
+| `od.capabilities`          | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                    |
+| `od.optionalCapabilities`  | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                  |
+| `od.app.mount`             | Required when `od.app` is present: the product's one mount entry, `{ expose, version }` (§1.2). `expose`: the module exporting `mount`, as a package export subpath (`./App`); under module federation the same name is the exposed module. `version`: the mount entry version, `"1"` today. |
+| `od.app.nav`               | Optional. Navigation entries the shell shows for the product, in order, each `{ path, label }`. `path` is relative to the product's `basePath`: `/` or static segments (`/brand-kit`). `label` is a message key (1–128 characters) in the product's namespace.                               |
+| `od.app.i18n.namespace`    | Optional. The product's message namespace (§2, `i18n@1`). `^[a-z][a-z0-9-]*$`.                                                                                                                                                                                                               |
+| `od.tools.namespace`       | Optional, reserved. Namespace of the product's Agent tools; the shell does not read it yet.                                                                                                                                                                                                  |
+| `od.tracking.product`      | Optional. Overrides the product id the shell adds to analytics events, to continue an existing series; defaults to `name`.                                                                                                                                                                   |
+| `od.storage.schemaVersion` | Optional. Integer from 1: the schema version in every storage key (§2, `storage@1`); defaults to 1.                                                                                                                                                                                          |
 
 Optional fields are checked only when present. Every other field is allowed and ignored by a
-shell that does not know it, and so is a route whose `mount` version the shell does not know;
-Super Agent modes and other entry points arrive later the same way, each with its own version.
+shell that does not know it. Super Agent modes and other entry points arrive later as new
+optional fields, each with its own version; a shell that does not know one ignores it. The
+mount entry is the exception: a shell that does not know `od.app.mount.version` does not load
+the product (§3). A product without `od.app` has no user interface, and the shell creates no
+route for it.
 
 The envelope reuses the field names of the plugin manifest schema (`open-design.plugin.v1.json`):
 `specVersion`, `name`, `version`, `od.kind`, `od.capabilities`, and the optional `title` and
@@ -120,7 +125,7 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise
 | Field      | Meaning                                                                                                                                                                                               |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bridge`   | The host bridge, bound to this product (storage prefix, event namespace, tracking product id).                                                                                                        |
-| `basePath` | Static prefix of the mounted route, e.g. `/editor` for `/editor/:projectId` (see below). Starts with `/`, no trailing slash. Navigation outside it goes through `chrome@1`.                           |
+| `basePath` | Always `/<name>`, e.g. `/motion`: the product's router uses it as its basename (see below). Navigation outside it goes through `chrome@1`.                                                            |
 | `locale`   | BCP 47 locale chosen by the shell. Products never negotiate the language; changes arrive as `i18n@1` `localeChanged`.                                                                                 |
 | `env`      | `{ mode, features }`. `mode` is `cloud`, `desktop` or `embedded` (treat unknown modes as `cloud`); `features` are the shell's feature switches (absent key = off). Fixed for the lifetime of a mount. |
 
@@ -146,23 +151,20 @@ self-hosting; the three forms agreed in the meeting do not. A product treats an 
 like `cloud`, which may be wrong there. The options are to add the value in v1 or to express
 it through `features`; adding it later is a union change the API guard reports (§6).
 
-#### Routes and `basePath` (pending owner confirmation)
+#### One mount point per product
 
-The default rule, implemented by `routeBasePath()`, `matchRoute()` and `mountableRoutes()`:
-
-- Every entry in `od.app.routes` is mounted on its own: the shell loads that entry's `expose`
-  module and calls its `mount`.
-- `ctx.basePath` is the route's static prefix, the segments before the first `:param` or `*`:
-  `/editor/:projectId` mounts with `/editor`. The product's router handles the rest of the URL.
-- When the prefixes of several routes match a URL, within one product or across products, the
-  longest prefix wins, on segment boundaries; a tie goes to the route listed first. Game's
-  `/studios/game` therefore takes `/studios/game/…` from Motion's `/studios/:studioId`.
-- A route whose `mount` version the shell does not know is skipped (§3).
-
-The alternative, one mount point per product with a single `basePath`, does not fit Motion:
-its routes sit under many top-level prefixes (`/motion`, `/editor`, `/explore`, `/create`,
-`/studios`, …), and `/studios` is shared with Game. Which rule holds is for the owner to
-confirm; changing it means changing those three functions.
+- The shell creates one route per product, `/<name>/*`, and mounts the module named by
+  `od.app.mount.expose` there with `ctx.basePath` set to `/<name>` (`productBasePath()`).
+- The product's own router handles every path below it, with `ctx.basePath` as its basename:
+  `/motion/editor/p_1` reaches Motion's router as `/editor/p_1`.
+- Navigation to another product or to a shell page goes through `chrome@1` `navigate`, with an
+  absolute in-app path (`/game`, `/settings/models`).
+- `od.app.nav` lets the shell build its navigation without loading the product. Each `path` is
+  resolved against the base path (`/skills` → `/motion/skills`, `resolveProductPath()`); the
+  shell translates `label` in the product's namespace. `productBinding(manifest).nav` returns
+  the resolved entries.
+- Because every product lives under its own name, two products never share a URL prefix. The
+  `/studios` prefix that Motion and Game share today goes away (§9).
 
 ### 1.3 Host bridge
 
@@ -345,7 +347,7 @@ the product's service.
 
 | Method / event         | Params → data                                                                                            |
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `navigate`             | `{ to, replace? }` → `null`. `to` is an absolute in-app path outside the product's `basePath`.           |
+| `navigate`             | `{ to, replace? }` → `null`. `to` is an absolute in-app path: another product or a shell page.           |
 | `back`                 | `{ fallback? }` → `null`                                                                                 |
 | `openSettings`         | `{ section?, provider?, source? }` → `null` (`account`, `subscription`, `models`, `providers`, `mcp`, …) |
 | `requestSignIn`        | `{ mode?: "account" \| "guest", returnTo?, intent?, hookId?, entryId? }` → `{ started }`                 |
@@ -419,14 +421,15 @@ group has an `on(event, callback)`, so no capability may define a method named `
 `negotiate(manifest, { specVersion, capabilities })` is a pure function the shell, the
 registry pipeline and the contract tests share. It follows the table in the architecture plan:
 
-| Case                                                            | Result                                                                                                                                                                                                                    |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A required capability is missing, or offered at another major   | `load: false`, `outcome: "missing-required-capabilities"`, listed in `missingRequired`. The product's routes show a notice; other products are unaffected.                                                                |
-| An optional capability is missing                               | `load: true`, listed in `missingOptional`; the product hides those features.                                                                                                                                              |
-| The shell offers capabilities the product did not declare       | Ignored; listed in `ignoredHostCapabilities`.                                                                                                                                                                             |
-| The manifest has fields or entry points the shell does not know | Ignored, the rest loads; listed in `ignoredFields` (`author`, `od.superAgentModes`, …). A route whose `mount` version the shell does not know is an unknown entry point: only that route is skipped (`od.app.routes[1]`). |
-| The manifest `specVersion` is above the shell's                 | `load: false`, `outcome: "unsupported-spec-version"`. The registry keeps the last usable version.                                                                                                                         |
-| An unknown capability or method is invoked at runtime           | The bridge returns `UNSUPPORTED`; nothing throws.                                                                                                                                                                         |
+| Case                                                                     | Result                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A required capability is missing, or offered at another major            | `load: false`, `outcome: "missing-required-capabilities"`, listed in `missingRequired`. The product's route shows a notice; other products are unaffected.                                                                              |
+| An optional capability is missing                                        | `load: true`, listed in `missingOptional`; the product hides those features.                                                                                                                                                            |
+| The shell offers capabilities the product did not declare                | Ignored; listed in `ignoredHostCapabilities`.                                                                                                                                                                                           |
+| The manifest has fields or entry points the shell does not know          | Ignored, the rest loads; listed in `ignoredFields` (`author`, `od.superAgentModes`, …).                                                                                                                                                 |
+| The shell does not know the mount entry version (`od.app.mount.version`) | `load: false`, `outcome: "unsupported-mount-version"`, the version in `unsupportedMountVersion`. The mount entry is how the product appears at all, so unlike other entry points it is not skipped; the product's route shows a notice. |
+| The manifest `specVersion` is above the shell's                          | `load: false`, `outcome: "unsupported-spec-version"`. The registry keeps the last usable version.                                                                                                                                       |
+| An unknown capability or method is invoked at runtime                    | The bridge returns `UNSUPPORTED`; nothing throws.                                                                                                                                                                                       |
 
 Also: an invalid manifest gives `outcome: "invalid-manifest"` with `problems`; a capability
 offered with status `unavailable` counts as missing; one offered as `degraded` counts as present
@@ -623,3 +626,50 @@ Either way the adapters reach the shell only through the four bridge methods.
   namespace. This is the same decision as who runs i18n: the architecture plan has the
   platform runtime manage namespaces, the 12-03 decision wraps today's SDK as is, and this
   contract lets each product bring its own runtime.
+
+## 9. Motion's URL migration
+
+With one mount point per product (§1.2), every Motion page moves under `/motion`. The table
+lists Motion's current URLs from the S2 route survey (`studio/src/router/createAppRouter.tsx`,
+line numbers in brackets) and where each one goes. It is the input for B3, which moves Motion's
+router under the `/motion` basename.
+
+- **Redirects are the shell's job.** The shell answers every old URL with a redirect to the new
+  one, keeping the query string and hash, so bookmarks, shared links and links in sent emails
+  keep working. The redirect table and its tests are built in B2; Motion does not keep the old
+  paths.
+- **Ownership pending** marks pages that might become shell pages instead of Motion's (the
+  impl plan counts Explore, Assets, Models, Design and Agent under Motion for now). If one of
+  them moves to the shell, its old URL redirects to the shell page instead, and its new URL
+  below is not created.
+- Parameters keep their names; `*` keeps the rest of the path.
+
+| Route id       | Current URL (createAppRouter line)                                                                                                                   | New URL                                                                                                                                                            | Owner                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| motion         | `/motion` (51)                                                                                                                                       | `/motion` (Motion's home; unchanged)                                                                                                                               | Motion                                               |
+| editor         | `/editor` (85), `/editor/:projectId` (86)                                                                                                            | `/motion/editor`, `/motion/editor/:projectId`                                                                                                                      | Motion                                               |
+| studio         | `/create/:scene` (50), `/cinema/:scene` (53), `/sound` (57), `/sound/:tab` (58), `/audio` (59), `/audio/:tab` (60), `/studios/:studioId/:scene` (63) | `/motion/create/:scene`, `/motion/cinema/:scene`, `/motion/sound`, `/motion/sound/:tab`, `/motion/audio`, `/motion/audio/:tab`, `/motion/studios/:studioId/:scene` | Motion                                               |
+| cinema         | `/cinema` (52)                                                                                                                                       | `/motion/cinema`                                                                                                                                                   | Motion                                               |
+| scenarios      | `/scenarios` (64)                                                                                                                                    | `/motion/scenarios`                                                                                                                                                | Motion                                               |
+| scenario       | `/scenarios/:id` (65)                                                                                                                                | `/motion/scenarios/:id`                                                                                                                                            | Motion                                               |
+| skills         | `/studios/:studioId` (62), `/skills` (69), `/skills/:id` (70)                                                                                        | `/motion/studios/:studioId`, `/motion/skills`, `/motion/skills/:id`                                                                                                | Motion                                               |
+| brand-kit      | `/brand-kit` (78), `/brand-kit/:id` (79)                                                                                                             | `/motion/brand-kit`, `/motion/brand-kit/:id`                                                                                                                       | Motion                                               |
+| templates      | `/templates` (84), an overlay                                                                                                                        | `/motion/templates`                                                                                                                                                | Motion                                               |
+| explore        | `/` (47, redirects to `/explore` today), `/explore` (48), `/explore/:community` (49)                                                                 | `/motion/explore`, `/motion/explore/:community`; `/` is the shell's (no product owns it) and leads to Explore wherever it ends up                                  | Ownership pending: shell or Motion                   |
+| assets         | `/assets` (76), `/assets/:id` (77)                                                                                                                   | `/motion/assets`, `/motion/assets/:id`                                                                                                                             | Ownership pending: shell or Motion                   |
+| model-hub      | `/model-hub` (71), `/model-hub/:id` (72), `/models/hub/:id` (73)                                                                                     | `/motion/model-hub`, `/motion/model-hub/:id`, `/motion/models/hub/:id`                                                                                             | Ownership pending: shell or Motion                   |
+| model-overview | `/models/:id` (74), `/models/*` (75)                                                                                                                 | `/motion/models/:id`, `/motion/models/*`                                                                                                                           | Ownership pending: shell or Motion                   |
+| design         | `/design` (54), `/design/projects/:projectId` (55), `/design/:scene` (56)                                                                            | `/motion/design`, `/motion/design/projects/:projectId`, `/motion/design/:scene`                                                                                    | Ownership pending: Motion or a future Design product |
+| agent          | `/agent` (67), `/super-agent` (68)                                                                                                                   | `/motion/agent`, `/motion/super-agent`                                                                                                                             | Ownership pending: shell or Motion                   |
+
+URLs that are not Motion's:
+
+| Current URL                                  | New URL                              | Owner             |
+| -------------------------------------------- | ------------------------------------ | ----------------- |
+| `/settings` (80), `/settings/:section` (81)  | unchanged                            | shell             |
+| `/404` (87), `*` (88)                        | unchanged                            | shell             |
+| `/game` (66), `/studios/game` (61)           | `/game`                              | Game              |
+| `/mcp-setup` (82), `/mcp-setup/:client` (83) | unchanged until its owner is decided | Ownership pending |
+
+Order matters in the redirect table: `/studios/game` goes to `/game` and must be matched before
+Motion's `/studios/:studioId`. After the move the two products no longer share `/studios`.

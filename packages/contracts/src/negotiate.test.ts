@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type HostCapabilityDescriptor } from "./bridge.ts";
 import { createHostBridge } from "./host-bridge.ts";
+import { MOUNT_ENTRY_VERSIONS } from "./mount.ts";
 import { negotiate, type HostOffer } from "./negotiate.ts";
 
 const offered = (...ids: string[]): HostCapabilityDescriptor[] =>
@@ -18,6 +19,8 @@ const manifest = (od: Record<string, unknown>, extra: Record<string, unknown> = 
   od: { kind: "product", ...od },
   ...extra,
 });
+
+const app = (version: string) => ({ mount: { expose: "./App", version } });
 
 // One test per row of the "when capabilities do not match" table (architecture plan 4.3).
 describe("negotiate: the six cases", () => {
@@ -56,34 +59,35 @@ describe("negotiate: the six cases", () => {
       manifest(
         {
           capabilities: ["session@1"],
-          app: { routes: [{ path: "/motion", expose: "./MotionStudio", mount: "1" }] },
-          superAgentModes: [{ id: "motion" }],
+          app: { ...app("1"), panels: [{ id: "motion" }] },
+          superAgentModes: [{ id: "motion", composer: { expose: "./Composer", version: "1" } }],
         },
         { author: { name: "OpenDesign" }, license: "Apache-2.0", title: "Motion Studio" },
       ),
       host("session@1"),
     );
     expect(result.load).toBe(true);
-    expect(result.ignoredFields).toEqual(["author", "license", "od.superAgentModes"]);
+    expect(result.outcome).toBe("load");
+    expect(result.ignoredFields).toEqual([
+      "author",
+      "license",
+      "od.superAgentModes",
+      "od.app.panels",
+    ]);
+    expect(result.unsupportedMountVersion).toBeUndefined();
   });
 
-  it("4. a route with a mount version the host does not know: only that route is ignored", () => {
+  it("4. except the mount entry: a version the host does not know means not loaded", () => {
+    expect(MOUNT_ENTRY_VERSIONS).toEqual(["1"]);
     const result = negotiate(
-      manifest({
-        capabilities: ["session@1"],
-        app: {
-          routes: [
-            { path: "/motion", expose: "./MotionStudio", mount: "1" },
-            { path: "/editor/:projectId", expose: "./MotionEditor", mount: "99" },
-          ],
-          panels: [{ id: "motion" }],
-        },
-      }),
+      manifest({ capabilities: ["session@1"], app: app("2") }),
       host("session@1"),
     );
-    expect(result.load).toBe(true);
-    expect(result.outcome).toBe("load");
-    expect(result.ignoredFields).toEqual(["od.app.panels", "od.app.routes[1]"]);
+    expect(result.load).toBe(false);
+    expect(result.outcome).toBe("unsupported-mount-version");
+    expect(result.unsupportedMountVersion).toBe("2");
+    // A product without an app has nothing to mount and nothing to refuse.
+    expect(negotiate(manifest({ capabilities: [] }), host()).load).toBe(true);
   });
 
   it("5. the manifest specVersion is above the host's: the whole manifest is refused", () => {

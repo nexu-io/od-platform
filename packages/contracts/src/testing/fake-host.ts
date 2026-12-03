@@ -15,6 +15,7 @@ import {
 import { SPEC_VERSION } from "../manifest.ts";
 import type { MountContext, RuntimeEnv } from "../mount.ts";
 import type { HostOffer } from "../negotiate.ts";
+import { productBasePath } from "../product-binding.ts";
 import { defaultFakeHostState, fakeProviders, type FakeHostState } from "./fake-capabilities.ts";
 
 export interface FakeHostOptions {
@@ -30,6 +31,7 @@ export interface FakeHostOptions {
   status?: Readonly<Partial<Record<CapabilityId, HostCapabilityStatus>>>;
   /** Highest manifest `specVersion` the fake host accepts; defaults to this package's. */
   specVersion?: string;
+  /** `MountContext.basePath`; defaults to `/<product>`, the only one a real shell uses. */
   basePath?: string;
   env?: Partial<RuntimeEnv>;
   /** Seeds the host state (account, billing, locale, models, …). */
@@ -85,7 +87,7 @@ export function createFakeHost(options: FakeHostOptions): FakeHost {
     state,
     context: () => ({
       bridge: host.bridge,
-      basePath: options.basePath ?? `/${options.product}`,
+      basePath: options.basePath ?? productBasePath(options.product),
       locale: state.locale,
       env,
     }),

@@ -17,6 +17,8 @@ export async function mount(el, ctx) {
     void bridge.invoke("chrome@1", "navigate", { to: "/explore" });
   });
   el.append(heading, button);
+  // The shell mounts every product once, on /<name>; the product's router uses it as basename.
+  el.dataset.basePath = ctx.basePath;
 
   const render = (locale) => {
     heading.textContent = locale.startsWith("zh") ? "你好，Acme" : "Hello, Acme";
@@ -43,6 +45,7 @@ export async function mount(el, ctx) {
       offLocale();
       el.replaceChildren();
       delete el.dataset.models;
+      delete el.dataset.basePath;
       style.remove();
     },
   };

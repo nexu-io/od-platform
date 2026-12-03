@@ -236,38 +236,53 @@ export declare const MANIFEST_FILE_NAME = "open-design.json";
 export declare const PRODUCT_NAME_PATTERN = "^[a-z][a-z0-9-]*$";
 export declare const PRODUCT_NAME_MAX_LENGTH = 64;
 export declare const SPEC_VERSION_PATTERN = "^[1-9][0-9]*$";
-/**
- * A route path: `/`, static segments, `:param` and `:param?` segments, and an optional final
- * `*`, e.g. `/editor/:projectId` or `/models/*`.
- */
-export declare const ROUTE_PATH_PATTERN =
-  "^/(?:(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??)(?:/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??))*(?:/\\*)?|\\*)?$";
-/** An exposed module, written like a package export subpath: `./MotionEditor`. */
+/** An exposed module, written like a package export subpath: `./App`. */
 export declare const EXPOSE_PATTERN =
   "^\\./[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*$";
-/** The version of an entry point, such as a route's `mount`: a positive integer string. */
+/** The version of an entry point, such as `od.app.mount.version`: a positive integer string. */
 export declare const ENTRY_VERSION_PATTERN = "^[1-9][0-9]*$";
+/**
+ * A path inside a product, relative to its `basePath`: `/` (the product's home) or static
+ * segments such as `/brand-kit`, with no trailing slash, parameters or dot segments.
+ */
+export declare const NAV_PATH_PATTERN =
+  "^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*)?$";
+/** Longest message key a manifest may use (`od.app.nav[].label`). */
+export declare const MESSAGE_KEY_MAX_LENGTH = 128;
 /** Namespaces and ids (`od.app.i18n.namespace`, `od.tools.namespace`, `od.tracking.product`). */
 export declare const NAMESPACE_PATTERN = "^[a-z][a-z0-9-]*$";
 export declare const NAMESPACE_MAX_LENGTH = 64;
 /** Highest `od.storage.schemaVersion`; versions are integers from 1. */
 export declare const STORAGE_SCHEMA_VERSION_MAX = 999999999;
-/** One route a product offers the shell. The shell mounts `expose` when the URL matches `path`. */
-export interface ProductRoute {
-  /** URL path, e.g. `/editor/:projectId`; see `ROUTE_PATH_PATTERN`. */
-  path: string;
+/**
+ * The product's one mount entry. The shell mounts it on `/<name>/*` with `basePath` `/<name>`;
+ * the product's own router handles every path below.
+ */
+export interface ProductMountEntry {
   /**
-   * Module that exports `mount`, as a package export subpath (`./MotionEditor`). The same name
-   * is the exposed module under module federation, so the product code does not change.
+   * Module that exports `mount`, as a package export subpath (`./App`). The same name is the
+   * exposed module under module federation, so the product code does not change.
    */
   expose: string;
-  /** Version of the mount entry the module exports. Hosts skip routes with a version they do not know. */
-  mount: string;
+  /**
+   * Version of the mount entry the module implements (`MOUNT_ENTRY_VERSIONS`). A host that does
+   * not know it does not load the product.
+   */
+  version: string;
 }
-/** Entry points a product offers the shell. */
+/** A navigation entry the shell shows for the product, in manifest order. */
+export interface ProductNavItem {
+  /** Path inside the product, relative to `basePath`: `/` or `/brand-kit` (`NAV_PATH_PATTERN`). */
+  path: string;
+  /** Message key of the label in the product's namespace (`od.app.i18n.namespace`). */
+  label: string;
+}
+/** The product's user interface: one mount point, under `/<name>`. */
 export interface ProductApp {
-  routes?: ProductRoute[];
-  /** The product's message namespace, e.g. `motion` (docs/contract.md, i18n namespaces). */
+  mount: ProductMountEntry;
+  /** Optional navigation entries for the shell's frame. */
+  nav?: ProductNavItem[];
+  /** The product's message namespace: its `name` (docs/contract.md, i18n namespaces). */
   i18n?: {
     namespace: string;
   };
@@ -329,13 +344,18 @@ export declare function validateManifest(value: unknown): ManifestProblem[];
 export declare function isProductManifest(value: unknown): value is ProductManifest;
 /**
  * Fields the contract does not define, as dotted paths (`author`, `od.superAgentModes`,
- * `od.app.routes[0].title`). Hosts ignore them; negotiation reports them so authors notice typos.
+ * `od.app.nav[0].icon`). Hosts ignore them; negotiation reports them so authors notice typos.
  */
 export declare function unknownManifestFields(value: unknown): string[];
 /** Compares two `specVersion` strings; NaN when either is malformed. */
 export declare function compareSpecVersions(a: string, b: string): number;
 /** Attribute the shell sets on the mount element; product styles scope themselves to it. */
 export declare const PRODUCT_ROOT_ATTRIBUTE = "data-od-product";
+/**
+ * Mount entry versions this package implements (`od.app.mount.version`). Version 1 is the
+ * `mount(el, ctx)` signature below. A host does not load a product whose version it lacks.
+ */
+export declare const MOUNT_ENTRY_VERSIONS: readonly string[];
 /**
  * How the shell is running. Products must treat a mode they do not know like `cloud`.
  *
@@ -353,10 +373,9 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Path prefix of the mounted route, e.g. `/editor` for the route `/editor/:projectId`: the
-   * route's static prefix (`routeBasePath`). Starts with `/` and has no trailing slash.
-   * Navigation outside it goes through `chrome@1`. How routes map to mounts is pending owner
-   * confirmation (docs/contract.md §1.2).
+   * Where the product is mounted: always `/<name>` (`productBasePath`), e.g. `/motion`. The
+   * product's router uses it as its basename and handles every path below it. Navigation to
+   * other products or shell pages goes through `chrome@1`.
    */
   basePath: string;
   /**
@@ -389,6 +408,7 @@ export type NegotiationOutcome =
   | "load"
   | "invalid-manifest"
   | "unsupported-spec-version"
+  | "unsupported-mount-version"
   | "missing-required-capabilities";
 export interface NegotiationResult {
   load: boolean;
@@ -400,14 +420,19 @@ export interface NegotiationResult {
   /** Declared capabilities the host offers with status `degraded`. */
   degraded: CapabilityId[];
   /**
-   * Manifest fields the contract does not define (`author`, `od.superAgentModes`) and entry
-   * points with a version this host does not know (`od.app.routes[1]`); they are ignored.
+   * Manifest fields the contract does not define, including entry points this host does not
+   * know (`author`, `od.superAgentModes`); they are ignored.
    */
   ignoredFields: string[];
   /** Capabilities the host offers that the product did not declare; they are ignored. */
   ignoredHostCapabilities: CapabilityId[];
   /** Validation problems; non-empty exactly when `outcome` is `invalid-manifest`. */
   problems: ManifestProblem[];
+  /**
+   * The manifest's `od.app.mount.version`, set exactly when `outcome` is
+   * `unsupported-mount-version`: this host does not implement that mount entry version.
+   */
+  unsupportedMountVersion?: string;
 }
 export declare function negotiate(manifest: unknown, host: HostOffer): NegotiationResult;
 /**
@@ -423,21 +448,36 @@ export declare function negotiate(manifest: unknown, host: HostOffer): Negotiati
  * `/explore?tab=new#top` passes; `//evil.example/x`, `/\evil.example`, `https://x` do not.
  */
 export declare function isInAppPath(value: unknown): value is string;
+/** A navigation entry resolved against the product's `basePath`. */
+export interface ProductNavLink {
+  /** Absolute in-app path, e.g. `/motion/brand-kit`. */
+  href: string;
+  /** Message key of the label in the product's namespace. */
+  label: string;
+}
 export interface ProductBinding {
   /**
    * The product id, the manifest `name`: the registry name, `HostInfo.product`,
    * `data-od-product`, the storage prefix and the event namespace.
    */
   product: string;
+  /** The product's one mount point and its `MountContext.basePath`: `/<name>`. */
+  basePath: string;
   /** Where the gateway forwards the product's API: `/api/<name>` (`productApiPrefix`). */
   apiPrefix: string;
   /** Product id the shell adds to analytics events: `od.tracking.product`, else `name`. */
   trackingProduct: string;
   /** Schema version in the product's storage keys: `od.storage.schemaVersion`, else 1. */
   storageSchemaVersion: number;
+  /** `od.app.nav`, resolved against `basePath`; empty when the manifest has none. */
+  nav: ProductNavLink[];
 }
+/** Where the shell mounts a product, and the `MountContext.basePath` it gets: `/<name>`. */
+export declare function productBasePath(name: string): string;
 /** The path prefix of a product's API on the gateway: `/api/<name>`. */
 export declare function productApiPrefix(name: string): string;
+/** A path inside a product (`/`, `/brand-kit`) as an absolute in-app path under `basePath`. */
+export declare function resolveProductPath(basePath: string, path: string): string;
 export declare function productBinding(manifest: ProductManifest): ProductBinding;
 /** The product registry: which products an environment knows and where their services run. */
 /** One product as the platform knows it. A product without `serviceUrl` is disabled. */
@@ -458,37 +498,3 @@ export interface PublicRegistry {
 /** Products are enabled exactly when a service URL is configured for them. */
 export declare function enabledProducts(registry: ProductRegistry): RegistryEntry[];
 export declare function toPublicRegistry(registry: ProductRegistry): PublicRegistry;
-/** Mount entry versions this package understands. A route with another `mount` is skipped. */
-export declare const MOUNT_ENTRY_VERSIONS: readonly string[];
-/**
- * Entry points whose version this host does not know, as dotted paths (`od.app.routes[1]`).
- * The host ignores just those; the rest of the manifest loads.
- */
-export declare function unknownEntryPoints(value: unknown): string[];
-/** The routes a host can mount: those with a mount version in `MOUNT_ENTRY_VERSIONS`. */
-export declare function mountableRoutes(manifest: ProductManifest): ProductRoute[];
-/**
- * The static prefix of a route path: its segments before the first `:param` or `*`.
- * `/editor/:projectId` → `/editor`; `/studios/game` → `/studios/game`; `/*` → `/`.
- */
-export declare function routeBasePath(path: string): string;
-export interface RouteMatch<
-  R extends {
-    path: string;
-  },
-> {
-  route: R;
-  /** The `basePath` the shell mounts the route with. */
-  basePath: string;
-}
-/**
- * The route that owns `pathname`: the one whose static prefix is the longest prefix of it,
- * on segment boundaries; the first listed wins a tie. Pass routes from several products
- * (with extra fields of your own) to resolve overlaps between them, e.g. Game's
- * `/studios/game` against Motion's `/studios/:studioId`. Null when no route matches.
- */
-export declare function matchRoute<
-  R extends {
-    path: string;
-  },
->(routes: readonly R[], pathname: string): RouteMatch<R> | null;

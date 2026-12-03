@@ -60,15 +60,19 @@
           }
         },
         "app": {
-          "description": "Entry points the product offers the shell.",
+          "description": "The product's user interface: one mount point. The shell routes `/<name>/*` to it and mounts it with `basePath` `/<name>`.",
           "type": "object",
+          "required": ["mount"],
           "additionalProperties": true,
           "properties": {
-            "routes": {
-              "description": "Routes the shell mounts. A host skips a route whose `mount` version it does not know.",
+            "mount": {
+              "$ref": "#/$defs/MountEntry"
+            },
+            "nav": {
+              "description": "Navigation entries the shell shows for the product, in this order.",
               "type": "array",
               "items": {
-                "$ref": "#/$defs/ProductRoute"
+                "$ref": "#/$defs/NavItem"
               }
             },
             "i18n": {
@@ -127,25 +131,39 @@
       "type": "string",
       "pattern": "^([a-z][a-zA-Z0-9-]*(?:\\.[a-z][a-zA-Z0-9-]*)*)@([1-9][0-9]{0,8})$"
     },
-    "ProductRoute": {
+    "MountEntry": {
+      "description": "The product's mount entry. A host that does not know `version` does not load the product.",
       "type": "object",
-      "required": ["path", "expose", "mount"],
+      "required": ["expose", "version"],
       "additionalProperties": true,
       "properties": {
-        "path": {
-          "description": "URL path: static segments, `:param`, `:param?` and a final `*`.",
-          "type": "string",
-          "pattern": "^/(?:(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??)(?:/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*|:[A-Za-z_][A-Za-z0-9_]*\\??))*(?:/\\*)?|\\*)?$"
-        },
         "expose": {
           "description": "Module exporting `mount`, as a package export subpath; also the module federation exposed module.",
           "type": "string",
           "pattern": "^\\./[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*$"
         },
-        "mount": {
-          "description": "Version of the mount entry the module exports.",
+        "version": {
+          "description": "Version of the mount entry the module implements; `1` is `mount(el, ctx)`.",
           "type": "string",
           "pattern": "^[1-9][0-9]*$"
+        }
+      }
+    },
+    "NavItem": {
+      "type": "object",
+      "required": ["path", "label"],
+      "additionalProperties": true,
+      "properties": {
+        "path": {
+          "description": "Path inside the product, relative to its `basePath`: `/` or static segments such as `/brand-kit`.",
+          "type": "string",
+          "pattern": "^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*)?$"
+        },
+        "label": {
+          "description": "Message key of the label in the product's namespace (`od.app.i18n.namespace`).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         }
       }
     },
