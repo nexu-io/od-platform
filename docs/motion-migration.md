@@ -12,7 +12,10 @@ replacements, 166 import sites in Motion's code. The platform replaces them with
 
 - React is a peer dependency (`react` `^19`, optional for products that do not import this
   entry); the build keeps React out of the package and fails if it would bundle it.
-- The adapters keep the old signatures, so each import site changes its path and nothing else.
+- The adapters keep the old signatures, so each import site changes its path and nothing else,
+  except where code passes `trackMotion` or `send` as a value or wraps them in a function
+  generic in the event: three type annotations in Motion, listed under "Passing `trackMotion`
+  and `send` as values" below.
 - Every adapter reaches the shell through `MountContext.bridge` and the core SDK. None imports
   shell code, and none writes `<html lang>`, `document.title`, `<meta>` tags or storage
   ([contract §4](contract.md#4-global-side-effects)).
@@ -30,8 +33,8 @@ import type { StudioEvent, studioEvents } from "../../tracking/events";
 
 export const { I18nProvider, useI18n, languages, sourceMessage } = createI18n(messages);
 export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";
-export const tracker =
-  createTracker<{ [E in StudioEvent]: EventFields<(typeof studioEvents)[E]> }>();
+export type MotionEvents = { [E in StudioEvent]: EventFields<(typeof studioEvents)[E]> };
+export const tracker = createTracker<MotionEvents>();
 export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;
 ```
 
@@ -53,19 +56,20 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle {
 }
 ```
 
-| Symbol (shell module)                        | Sites | Replacement                                         | Same signature                                                          | Product-side line                                                                          |
-| -------------------------------------------- | ----- | --------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `useI18n` (`i18n/I18n.tsx`)                  | 141   | `createI18n(catalog).useI18n`                       | Yes                                                                     | `export const { I18nProvider, useI18n, languages, sourceMessage } = createI18n(messages);` |
-| `I18nProvider` (`i18n/I18n.tsx`)             | 1     | `createI18n(catalog).I18nProvider`                  | Yes                                                                     | (same line)                                                                                |
-| `languages` (`i18n/I18n.tsx`)                | 1     | `createI18n(catalog).languages`: the catalog's list | Yes                                                                     | (same line)                                                                                |
-| `sourceMessage` (`i18n/messages.ts`)         | 2     | `createI18n(catalog).sourceMessage`: the catalog's  | Yes                                                                     | (same line)                                                                                |
-| `useRouteDocumentTitle` (`i18n/I18n.tsx`)    | 1     | `useRouteDocumentTitle`, over `chrome@1` `setTitle` | Yes                                                                     | `export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";`                    |
-| `trackMotion` (`motion/tracking.ts`)         | 11    | `createTracker<Events>().track`, over `tracking@1`  | At every call site: the same parameters per event and the same receipts | `export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;`         |
-| `send` (`motion/reporting.ts`)               | 8     | `tracker.send`                                      | At every call site, as `trackMotion`                                    | (same line)                                                                                |
-| `flushMotionTracking` (`motion/tracking.ts`) | 1     | `tracker.flush`, over `tracking@1` `flush`          | Yes, receipts included                                                  | (same line)                                                                                |
+| Symbol (shell module)                        | Sites | Replacement                                         | Same signature                                                                                              | Product-side line                                                                          |
+| -------------------------------------------- | ----- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `useI18n` (`i18n/I18n.tsx`)                  | 141   | `createI18n(catalog).useI18n`                       | Yes                                                                                                         | `export const { I18nProvider, useI18n, languages, sourceMessage } = createI18n(messages);` |
+| `I18nProvider` (`i18n/I18n.tsx`)             | 1     | `createI18n(catalog).I18nProvider`                  | Yes                                                                                                         | (same line)                                                                                |
+| `languages` (`i18n/I18n.tsx`)                | 1     | `createI18n(catalog).languages`: the catalog's list | Yes                                                                                                         | (same line)                                                                                |
+| `sourceMessage` (`i18n/messages.ts`)         | 2     | `createI18n(catalog).sourceMessage`: the catalog's  | Yes                                                                                                         | (same line)                                                                                |
+| `useRouteDocumentTitle` (`i18n/I18n.tsx`)    | 1     | `useRouteDocumentTitle`, over `chrome@1` `setTitle` | Yes                                                                                                         | `export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";`                    |
+| `trackMotion` (`motion/tracking.ts`)         | 11    | `createTracker<Events>().track`, over `tracking@1`  | At every call site: the same parameters per event and the same receipts; not when passed as a value (below) | `export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;`         |
+| `send` (`motion/reporting.ts`)               | 8     | `tracker.send`                                      | At every call site, as `trackMotion`; not when passed as a value (below)                                    | (same line)                                                                                |
+| `flushMotionTracking` (`motion/tracking.ts`) | 1     | `tracker.flush`, over `tracking@1` `flush`          | Yes, receipts included                                                                                      | (same line)                                                                                |
 
 "Yes" is checked by a type test (`packages/shell-sdk/src/react/signatures.test.ts`) against the
-original declarations, transcribed from the Motion snapshot S2 surveyed. Every adapter also has
+original declarations, transcribed from the Motion snapshot S2 surveyed. For `trackMotion` and
+`send` it checks both uses: called directly, and passed as a value. Every adapter also has
 behaviour tests rendered in happy-dom.
 
 What changes behind the same signatures:
@@ -94,19 +98,40 @@ What changes behind the same signatures:
   connected shell → `config_unavailable`; for `flush`, success → `accepted`, `BUSY` or `TIMEOUT`
   → `retry`, `UNSUPPORTED` or no shell → `disabled`, other errors → `drop` (`empty` is never
   returned). Before `tracker.connect(ctx)` and after its disconnect, nothing is sent.
-- **Generic wrappers around `trackMotion`.** A wrapper generic in the event, such as
-  `report<E extends …>(event: E, properties: EventFields<(typeof studioEvents)[E]>)`, cannot pass
-  its `properties` to the adapter: TypeScript does not relate `EventFields<…[E]>` to the
-  adapter's `Events[E]` for an unresolved `E`. Such a wrapper types its parameter as
-  `Events[E]` (one type annotation). None of the 166 sites is such a wrapper; Motion's
-  `webmcp/tracking.ts` `report` is one.
+
+### Passing `trackMotion` and `send` as values
+
+Called directly, `tracker.track` and `tracker.send` take the same parameters as the originals
+for every event. Their generic function types differ, though: the adapter's `properties` is
+`Events[E]`, the original's `EventFields<(typeof studioEvents)[E]>`, and TypeScript does not
+relate the two while `E` is unresolved. So the adapter does not fit a parameter declared with the
+old generic type, and a wrapper generic in the event cannot forward its `properties` to it. A
+type check of the Motion snapshot S2 surveyed, with the adapters bound at the old paths, reports
+errors at these places only:
+
+- `studio/src/motion/MotionStudioHost.tsx:30` (one of the 166 sites) and
+  `studio/src/motion/MotionAppShell.tsx:12` (shell code, which B2 moves into the shell) pass
+  `trackMotion` to `installEditorTracking`. Its parameter type `Send`
+  (`studio/src/motion/editorTracking.ts:6`) is the old generic type.
+- `studio/src/webmcp/tracking.ts:12-15`: `report` is generic in the event and forwards its
+  `properties` to `trackMotion`.
+- `studio/src/motion/reporting.ts:15-20`: the old `send` does the same, but the binding module
+  replaces it with `tracker.send`, so it needs no change.
+
+Motion's change is three type annotations, nothing else. With `MotionEvents` from the binding
+module above (the event map it passes to `createTracker`), three places type `properties` as
+`MotionEvents[E]` instead of `EventFields<typeof studioEvents[E]>`: `Send`
+(`editorTracking.ts:6`), the local `trackMotion` (`editorTracking.ts:14`) and `report`
+(`webmcp/tracking.ts:12`). `webmcp/tracking.ts` does not import `StudioEvent` today; it needs
+that type import only if it declares `MotionEvents` itself instead of importing it.
+`MotionStudioHost.tsx` and `MotionAppShell.tsx` then type-check as they are.
 
 ## 2. URLs
 
-With one mount point per product ([contract §1.2](contract.md#12-mount-entry)), every Motion page moves under `/motion`. The table
-lists Motion's current URLs from the S2 route survey (`studio/src/router/createAppRouter.tsx`,
-line numbers in brackets) and where each one goes. It is the input for B3, which moves Motion's
-router under the `/motion` basename.
+With one mount point per product ([contract §1.2](contract.md#12-mount-entry)), every Motion
+page moves under `/motion`. The table lists Motion's current URLs from the S2 route survey
+(`studio/src/router/createAppRouter.tsx`, line numbers in brackets) and where each one goes. It
+is the input for B3, which moves Motion's router under the `/motion` basename.
 
 - **Redirects are the shell's job.** The shell answers every old URL with a redirect to the new
   one, keeping the query string and hash, so bookmarks, shared links and links in sent emails

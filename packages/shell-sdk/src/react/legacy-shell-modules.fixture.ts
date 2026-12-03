@@ -1,9 +1,11 @@
 /**
  * The eight shell-module symbols the S2 survey classed as mechanical replacements, with the
- * signatures they have in the Motion snapshot it surveyed. Transcribed by hand from
- * `studio/src/i18n/I18n.tsx`, `studio/src/i18n/messages.ts`, `studio/src/i18n/manifest.ts`,
- * `studio/src/motion/tracking.ts`, `studio/src/motion/reporting.ts` and `tracking/core.ts`;
- * inferred return types are written out. Types only, for `signatures.test.ts`. The event
+ * signatures they have in the Motion snapshot it surveyed. Transcribed by hand from openmotion
+ * (Apache-2.0) `studio/src/i18n/I18n.tsx`, `studio/src/i18n/messages.ts`,
+ * `studio/src/i18n/manifest.ts`, `studio/src/motion/tracking.ts`, `studio/src/motion/reporting.ts`
+ * and `tracking/core.ts`; inferred return types are written out. Types only, for
+ * `signatures.test.ts`, which covers both ways product code uses them: called directly, and
+ * passed as a value (`trackMotion` handed to a parameter typed the old generic way). The event
  * registry is cut down to two events; the generic signatures do not depend on it.
  */
 import type { JSX, ReactNode } from "react";

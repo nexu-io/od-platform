@@ -1,7 +1,9 @@
 /**
  * The adapters keep the signatures of the shell-module symbols they replace, so product code
- * changes its import path and nothing else (docs/contract.md §8). `pnpm typecheck` checks the
- * assertions below against the original declarations in `legacy-shell-modules.fixture.ts`.
+ * changes its import path and nothing else, except where it passes `trackMotion` or `send` as a
+ * value to a parameter typed the old generic way (docs/motion-migration.md, "Passing `trackMotion`
+ * and `send` as values"). `pnpm typecheck` checks the assertions below against the original
+ * declarations in `legacy-shell-modules.fixture.ts`.
  */
 import { describe, expectTypeOf, it } from "vitest";
 import { createI18n, createTracker, useRouteDocumentTitle } from "./index.ts";
@@ -83,6 +85,20 @@ describe("adapter signatures match the shell modules they replace", () => {
       typeof legacy.send<"ui_click">
     >();
     expectTypeOf<Legacy["send"]>().toExtend<Adapters["send"]>();
+  });
+
+  it("trackMotion and send as values: they fit the product's event map, not the old generic type", () => {
+    // Motion's editorTracking.ts types the sender it installs the old way; B3 retypes it.
+    type OldSend = <E extends StudioEvent>(
+      event: E,
+      properties: EventFields<StudioEvents[E]>,
+    ) => unknown;
+    type NewSend = <E extends StudioEvent>(event: E, properties: ProductEvents[E]) => unknown;
+    expectTypeOf<Adapters["trackMotion"]>().not.toExtend<OldSend>();
+    expectTypeOf<Adapters["send"]>().not.toExtend<OldSend>();
+    expectTypeOf<Adapters["trackMotion"]>().toExtend<NewSend>();
+    expectTypeOf<Adapters["send"]>().toExtend<NewSend>();
+    expectTypeOf<Legacy["trackMotion"]>().toExtend<NewSend>();
   });
 
   it("rejects the calls the originals reject", () => {
