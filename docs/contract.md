@@ -254,7 +254,10 @@ Products never see tokens or cookies. `state` is `signed-in`, `signed-out`,
 | `track` | `{ event, properties? }` → `{ accepted }`. Fire and forget; `false` means tracking is off. |
 | `flush` | → `null`                                                                                   |
 
-The shell adds product id, device id and identity. Products own event names and property rules.
+The shell adds the product id, device id and identity. The product id is the manifest's
+`od.tracking.product`, else the product the bridge is bound to (`productBinding()`, §1.4);
+`TrackEvent` has no `product` field and the shell overwrites one if a product sends it anyway.
+Products own event names and property rules.
 
 ### `i18n@1` — language
 

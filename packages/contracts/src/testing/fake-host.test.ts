@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { hostOk } from "../bridge.ts";
 import { STORAGE_KEY_PREFIX, storageKey } from "../capabilities/storage.ts";
+import type { ProductManifest } from "../manifest.ts";
 import { negotiate } from "../negotiate.ts";
+import { productBinding } from "../product-binding.ts";
 import { createFakeHost } from "./fake-host.ts";
 
 describe("fake host: storage@1", () => {
@@ -62,6 +64,47 @@ describe("fake host: storage@1", () => {
     await host.bridge.invoke("storage@1", "set", { key: "gone", value: "x" });
     await host.bridge.invoke("storage@1", "remove", { key: "gone" });
     expect(host.state.storage.local.size).toBe(0);
+  });
+});
+
+describe("fake host: tracking@1", () => {
+  const manifest: ProductManifest = {
+    specVersion: "1",
+    name: "motion",
+    version: "0.1.0",
+    od: { kind: "product", capabilities: ["tracking@1"], tracking: { product: "openmotion" } },
+  };
+
+  it("records each event with the product id from the manifest, which the product cannot set", async () => {
+    const { product, trackingProduct } = productBinding(manifest);
+    const host = createFakeHost({ product, trackingProduct });
+    await expect(
+      host.bridge.invoke("tracking@1", "track", { event: "editor_opened" }),
+    ).resolves.toEqual({ ok: true, data: { accepted: true } });
+    await host.bridge.invoke("tracking@1", "track", {
+      event: "export_done",
+      properties: { format: "mp4" },
+      product: "spoofed",
+    });
+    expect(host.state.tracked[0]?.product).toBe(manifest.od.tracking?.product);
+    expect(host.state.tracked).toEqual([
+      { event: "editor_opened", product: "openmotion" },
+      { event: "export_done", properties: { format: "mp4" }, product: "openmotion" },
+    ]);
+  });
+
+  it("falls back to the bound product and rejects events without a name", async () => {
+    const host = createFakeHost({ product: "motion" });
+    await host.bridge.invoke("tracking@1", "track", { event: "opened" });
+    expect(host.state.tracked).toEqual([{ event: "opened", product: "motion" }]);
+    await expect(host.bridge.invoke("tracking@1", "track", { event: "" })).resolves.toMatchObject({
+      ok: false,
+      error: { code: "INVALID_PARAMS" },
+    });
+    await expect(host.bridge.invoke("tracking@1", "flush")).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
   });
 });
 

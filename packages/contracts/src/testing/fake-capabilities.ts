@@ -29,7 +29,8 @@ export interface FakeHostState {
   chrome: { method: string; params: Record<string, unknown> }[];
   /** Billing flows the product opened: openUpgrade and openCheckout. */
   billingFlows: { method: string; params: Record<string, unknown> }[];
-  tracked: TrackEvent[];
+  /** Events as the shell records them: what the product sent, plus the shell's product id. */
+  tracked: (TrackEvent & { product: string })[];
   published: { topic: string; payload: JsonValue }[];
 }
 
@@ -88,6 +89,7 @@ function isPath(value: unknown): value is string {
 /** How the fake shell binds the product, as a real shell would from its manifest. */
 export interface FakeBinding {
   storageSchemaVersion: number;
+  trackingProduct: string;
 }
 
 export function fakeProviders(
@@ -134,7 +136,8 @@ export function fakeProviders(
         if (typeof params.event !== "string" || params.event.length === 0) {
           return hostErr("INVALID_PARAMS", "event must be a non-empty string");
         }
-        state.tracked.push(params);
+        // The shell adds the product id; a `product` the product sends never wins.
+        state.tracked.push({ ...params, product: binding.trackingProduct });
         return hostOk({ accepted: true });
       },
       flush: () => hostOk(null),

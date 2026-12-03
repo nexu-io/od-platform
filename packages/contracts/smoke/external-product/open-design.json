@@ -19,6 +19,9 @@
           "mount": "2"
         }
       ]
+    },
+    "tracking": {
+      "product": "acme-web"
     }
   }
 }

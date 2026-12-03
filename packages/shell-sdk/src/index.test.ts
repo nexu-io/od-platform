@@ -1,4 +1,4 @@
-import { hostOk, type UniversalHostBridge } from "@open-design/contracts";
+import { hostOk, type TrackEvent, type UniversalHostBridge } from "@open-design/contracts";
 import { createFakeHost } from "@open-design/contracts/testing";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { connectShell, createShellSdk } from "./index.ts";
@@ -102,6 +102,9 @@ describe("createShellSdk", () => {
       .toEqualTypeOf<{ refresh?: boolean } | undefined>();
     expectTypeOf(sdk.chrome.on).parameter(0).toEqualTypeOf<"leaveRequested">();
     expectTypeOf(sdk.session).not.toHaveProperty("deleteAccount");
+    // The shell adds the product id to analytics events; products cannot send one.
+    expectTypeOf<TrackEvent>().not.toHaveProperty("product");
+    expectTypeOf(sdk.tracking.track).parameter(0).toEqualTypeOf<TrackEvent>();
     expect("deleteAccount" in sdk.session).toBe(false);
   });
 });

@@ -56,7 +56,10 @@ interface FakeHostState {
     method: string;
     params: Record<string, unknown>;
   }[];
-  tracked: TrackEvent[];
+  /** Events as the shell records them: what the product sent, plus the shell's product id. */
+  tracked: (TrackEvent & {
+    product: string;
+  })[];
   published: {
     topic: string;
     payload: JsonValue;
@@ -68,6 +71,8 @@ interface FakeHostOptions {
   product: string;
   /** Schema version in storage keys, as the manifest's `od.storage.schemaVersion`; defaults to 1. */
   storageSchemaVersion?: number;
+  /** Product id the shell adds to analytics events, as `od.tracking.product`; defaults to `product`. */
+  trackingProduct?: string;
   /** Capabilities to offer; defaults to every v1 capability. */
   capabilities?: readonly CapabilityId[];
   /** Offer some capabilities with another status, e.g. `{ "models@1": "degraded" }`. */

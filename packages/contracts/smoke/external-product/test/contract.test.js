@@ -14,6 +14,8 @@ describe("acme against the published contract", () => {
         await host.bridge.invoke("i18n@1", "setLocale", { locale: "zh-CN" });
         expect(element.querySelector("h1")?.textContent).toBe("你好，Acme");
         expect(host.state.chrome).toEqual([{ method: "navigate", params: { to: "/explore" } }]);
+        // The fake shell adds the manifest's od.tracking.product to the mount's event.
+        expect(host.state.tracked.map((event) => event.product)).toEqual(["acme-web"]);
       },
     });
     assertContract(report);

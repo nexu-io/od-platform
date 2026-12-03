@@ -104,7 +104,12 @@ export async function checkProduct(options: CheckProductOptions): Promise<Contra
   const host = createFakeHost({
     ...options.host,
     product: product ?? "product",
-    ...(binding ? { storageSchemaVersion: binding.storageSchemaVersion } : {}),
+    ...(binding
+      ? {
+          storageSchemaVersion: binding.storageSchemaVersion,
+          trackingProduct: binding.trackingProduct,
+        }
+      : {}),
   });
   const negotiation = manifest ? negotiate(manifest, host.offer()) : null;
   if (negotiation) {

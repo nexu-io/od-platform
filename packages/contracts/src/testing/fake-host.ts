@@ -22,6 +22,8 @@ export interface FakeHostOptions {
   product: string;
   /** Schema version in storage keys, as the manifest's `od.storage.schemaVersion`; defaults to 1. */
   storageSchemaVersion?: number;
+  /** Product id the shell adds to analytics events, as `od.tracking.product`; defaults to `product`. */
+  trackingProduct?: string;
   /** Capabilities to offer; defaults to every v1 capability. */
   capabilities?: readonly CapabilityId[];
   /** Offer some capabilities with another status, e.g. `{ "models@1": "degraded" }`. */
@@ -58,6 +60,7 @@ export function createFakeHost(options: FakeHostOptions): FakeHost {
   const offered = new Set<string>(options.capabilities ?? CAPABILITIES_V1.map((d) => d.id));
   const providers = fakeProviders(state, {
     storageSchemaVersion: options.storageSchemaVersion ?? DEFAULT_STORAGE_SCHEMA_VERSION,
+    trackingProduct: options.trackingProduct ?? options.product,
   })
     .filter((provider) => offered.has(provider.id))
     .map((provider) => customise(provider, options));

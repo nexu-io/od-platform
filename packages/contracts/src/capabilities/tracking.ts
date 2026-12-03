@@ -1,6 +1,7 @@
 /**
- * `tracking@1`: analytics events. The shell adds the product id, device id and user
- * identity, and drops events when tracking is off (Do Not Track, consent). Products own
+ * `tracking@1`: analytics events. The shell adds the product id (`od.tracking.product`, else
+ * the product the bridge is bound to), device id and user identity, and drops events when
+ * tracking is off (Do Not Track, consent). Products never send their own id. Products own
  * their event names and property rules.
  */
 import type { JsonObject } from "../json.ts";

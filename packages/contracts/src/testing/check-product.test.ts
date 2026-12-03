@@ -101,6 +101,27 @@ describe("checkProduct: binding the fake shell from the manifest", () => {
     assertContract(report);
     expect(keys).toEqual(["od.motion.v3.visited"]);
   });
+
+  it("adds the manifest's analytics product to every tracked event", async () => {
+    const tracked: unknown[] = [];
+    const report = await checkProduct({
+      manifest: {
+        ...manifest,
+        od: {
+          ...manifest.od,
+          capabilities: [...manifest.od.capabilities, "tracking@1"],
+          tracking: { product: "openmotion" },
+        },
+      },
+      mount: goodMount,
+      exercise: async ({ context, host }) => {
+        await context.bridge.invoke("tracking@1", "track", { event: "opened" });
+        tracked.push(...host.state.tracked);
+      },
+    });
+    assertContract(report);
+    expect(tracked).toEqual([{ event: "opened", product: "openmotion" }]);
+  });
 });
 
 describe("checkProduct: global side effects", () => {
