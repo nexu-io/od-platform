@@ -11,7 +11,10 @@ This is the contract between the od-platform shell and openX product apps (Motio
 | `@open-design/shell-sdk/react`   | React adapters for products moving off the shell's modules (§8). React is a peer dependency.                                              |
 
 Status: `0.1.0-alpha.0`. The contract stays pre-release while Motion is the only product on
-it; it gets a stable version after Game joins as the second one.
+it; it gets a stable version after Game joins as the second one. The packages are distributed
+through the public npm registry under the `@open-design` scope with the `alpha` dist-tag:
+install them with `pnpm add @open-design/contracts@alpha @open-design/shell-sdk@alpha`. CI will
+publish them with npm trusted publishing (OIDC); that is not configured yet. License: Apache-2.0.
 
 The rules follow the desktop host contract (`UniversalHostBridge` in openmotion
 `shared/desktop-contract.ts`): only the envelope is frozen, features live in capabilities that
@@ -478,7 +481,7 @@ Products run the platform's contract tests in their own CI. They need only the p
 package and a DOM (happy-dom, jsdom or a browser):
 
 ```sh
-pnpm add -D @open-design/contracts vitest happy-dom
+pnpm add -D @open-design/contracts@alpha vitest happy-dom
 ```
 
 `test/contract.test.js`:
@@ -568,7 +571,8 @@ and runs that project's tests. Set `OD_KEEP_SMOKE=1` to keep the directory.
   pace and a shell offers both while anyone needs the old one.
 - **`specVersion`:** bumps only when the envelope itself must change incompatibly. A shell
   accepts every `specVersion` up to its own.
-- **Packages:** pre-release (`0.x-alpha`) during the pilot.
+- **Packages:** pre-release (`0.x-alpha`) during the pilot, published under the `alpha`
+  dist-tag.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
   entry point (`@open-design/contracts`, `@open-design/contracts/testing`,
   `@open-design/shell-sdk`, `@open-design/shell-sdk/react`), formatted, one file per entry and split by source module where an
