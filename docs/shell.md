@@ -141,7 +141,9 @@ providers (`src/products/mount-session.ts`, `src/bridge/product-bridge.ts`):
 - The leave waits for that handle at most `SETTLE_TIMEOUT_MS` (10 s), so a product that is slow
   to start does not hold up leaving it: after that the shell closes the bridge, logs an error
   and completes the leave. A handle that arrives later is still unmounted, once, and recorded
-  as `unmounted-late` in the diagnostics.
+  as `unmounted-late` in the diagnostics. Until then the late product runs on the current URL,
+  already outside its base path, and creates its router there (the B2a review saw
+  `[beta] router saw /alpha`; contract §1.2).
 - A `mount()` that throws or rejects has no `unmount()`: the shell removes what it rendered,
   releases its subscriptions and shows the `mount` notice. Anything else the product created
   (its router, listeners) is the product's to release before it fails (contract §1.2).
@@ -242,8 +244,8 @@ Known limits:
   router with a URL outside its base path: code that clicks a shell link and calls
   `history.back()` in one go (or a product calling `chrome@1` `navigate`, then `back`, in one
   handler) made the test products report foreign URLs, and in the production build the route
-  sometimes stayed empty with the URL on the other product. People cannot click that fast. The
-  B2a review reproduced it in 6 runs out of 6 (`review-race2.spec.ts`: from `/alpha`, ten
+  stayed empty, with the URL on the other product, in most runs. People cannot click that
+  fast. The B2a review reproduced it in 6 runs out of 6 (`review-race2.spec.ts`: from `/alpha`, ten
   rounds, each in one task, of: click the shell's `/beta/settings` link, `history.back()`,
   click its `/alpha` link, `history.forward()`). A fix, holding every traversal while a leave
   or a navigation is in progress, is left to B2c.

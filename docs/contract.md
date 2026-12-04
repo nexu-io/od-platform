@@ -216,8 +216,11 @@ ways. What the shell does and what each failure looked like is in
   version** (8 today). The shell holds a back or forward that would leave the product, and
   measures how far it goes, by the position react-router writes into each history entry
   (`history.state.idx`). Another router, or an entry without that position, gives the shell
-  nothing to measure: such a traversal passes unchecked, without the leave flow. The shell
-  warns about it in the console in development builds and records it in diagnostics builds;
+  nothing to measure: such a traversal passes unchecked, without the leave flow. So a product
+  makes history entries only through its router: no `#fragment` links, no assignment to
+  `location.hash`, no `history.pushState` or `history.replaceState` of its own. The shell
+  warns about such a traversal in the console in development builds and records it in
+  diagnostics builds;
   production builds report nothing yet. Once the shell provides `tracking@1` (B2b), it reports
   such traversals there.
 - **Dispose the router in `unmount()`.** A react-router data router listens to `popstate`
@@ -227,8 +230,10 @@ ways. What the shell does and what each failure looked like is in
   under its basename, so other products and shell pages are reached with `chrome@1`
   `navigate`. The product's router never sees a URL outside its base path: before a back or
   forward out of the product reaches any router, the shell runs the leave flow and unmounts
-  the product. One exception is known: a navigation and a traversal started in the same task
-  ([the shell](shell.md#two-routers-one-history), known limits).
+  the product. Two exceptions are known: a navigation and a traversal started in the same task
+  ([the shell](shell.md#two-routers-one-history), known limits), and a `mount()` that settles
+  after the shell stopped waiting for it. That product creates its router on the URL of that
+  moment, already outside its base path, and the shell unmounts it right after.
 - **`navigate` with `replace: true` into the product's own pages is a push.** The shell's push
   reaches the product's router as a traversal; a replace would reach a product's `useBlocker`
   as a traversal of 0, which react-router answers with `history.go(0)`, a reload.
