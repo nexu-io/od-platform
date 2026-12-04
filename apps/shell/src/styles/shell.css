@@ -7,9 +7,11 @@
  * - The shell carries the only preflight (`od.base`); products ship none.
  * - Tailwind utilities use the `od` prefix (`od:flex`) and the shell's own classes start with
  *   `od-`, so a product's unprefixed class names never match the shell's elements.
- * - Design tokens are `--od-*` CSS variables on `:root` (Tailwind's prefix applies to its theme
- *   variables too). Products only read them. B2b brings the real tokens and the transitional
- *   `--motion-*` aliases; B2a only fixes the layer and the names.
+ * - Design tokens are `--od-*` CSS variables (Tailwind's prefix applies to its theme variables
+ *   too). Products only read them. The B2a placeholders below sit where Tailwind's `@theme`
+ *   puts them, on `:root`; B2b brings the real tokens and the transitional `--motion-*`
+ *   aliases under `:where([data-od-ui])`, with `data-od-ui` and `data-theme` on `<html>`
+ *   (docs/contract.md §4, theme and tokens).
  */
 @layer od.theme, od.base, od.components, od.utilities;
 @import "tailwindcss/theme.css" layer(od.theme) prefix(od);

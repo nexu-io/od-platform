@@ -24,7 +24,8 @@ export interface ProductRegistry {
   products: RegistryEntry[];
   /**
    * Where `/` leads in this environment: an in-app path (`/motion/explore`). Without it, or
-   * when it points into a product that is not enabled, `/` leads to the first enabled product.
+   * when it points into a product that is not enabled, `/` leads to the first enabled product
+   * that can load, else the first enabled product.
    */
   home?: string;
   /**

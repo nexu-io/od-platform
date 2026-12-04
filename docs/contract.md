@@ -305,8 +305,11 @@ below and is the one place these rules live.
 | Analytics product (`tracking@1`, added by the shell) | `od.tracking.product` if set, else `name`       | `motion`        |
 | Message namespace (`i18n@1`, message keys)           | `name`                                          | `motion`        |
 | Agent tool namespace (reserved)                      | `name`                                          | `motion`        |
-| Display name (navigation, product switcher, notices) | `title_i18n[locale]`, else `title`, else `name` | `OpenMotion`    |
-| Navigation label (`od.app.nav[]`)                    | `label_i18n[locale]`, else `label`              | `Motion Studio` |
+| Display name (navigation, product switcher, notices) | `title_i18n` (below), else `title`, else `name` | `OpenMotion`    |
+| Navigation label (`od.app.nav[]`)                    | `label_i18n` (below), else `label`              | `Motion Studio` |
+
+`title_i18n` and `label_i18n` give the text for the shell's locale: the exact locale, else
+the same language (`zh-CN` for `zh-TW`, `zh` for `zh-CN`, and back); only then the fallback.
 
 - There is no separate service prefix: the API path is always `/api/<name>/`, which is also how
   `apps/gateway` routes (`/api/:product/*`, looked up by registry name).
@@ -416,18 +419,19 @@ the product's service.
 
 ### `chrome@1` — frame and navigation
 
-| Method / event         | Params → data                                                                                            |
-| ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `navigate`             | `{ to, replace? }` → `null`. `to` is an absolute in-app path: another product or a shell page.           |
-| `back`                 | `{ fallback? }` → `null`                                                                                 |
-| `openSettings`         | `{ section?, provider?, source? }` → `null` (`account`, `subscription`, `models`, `providers`, `mcp`, …) |
-| `requestSignIn`        | `{ mode?: "account" \| "guest", returnTo?, intent?, hookId?, entryId? }` → `{ started }`                 |
-| `setTitle`             | `{ title \| null }` → `null`. The only way to change `document.title`.                                   |
-| `setLeaveGuard`        | `{ guard: { message } \| null }` → `null`                                                                |
-| event `leaveRequested` | `{ reason: "navigate" \| "unmount" \| "close" }`                                                         |
+| Method / event         | Params → data                                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `navigate`             | `{ to, replace? }` → `null`. `to` is an absolute in-app path: another product or a shell page.                         |
+| `back`                 | `{ fallback? }` → `null`                                                                                               |
+| `openSettings`         | `{ section?, provider?, source? }` → `null` (`account`, `subscription`, `models`, `providers`, `mcp`, `appearance`, …) |
+| `requestSignIn`        | `{ mode?: "account" \| "guest", returnTo?, intent?, hookId?, entryId? }` → `{ started }`                               |
+| `setTitle`             | `{ title \| null }` → `null`. The only way to change `document.title`.                                                 |
+| `setLeaveGuard`        | `{ guard: { message } \| null }` → `null`                                                                              |
+| event `leaveRequested` | `{ reason: "navigate" \| "unmount" \| "close" }`                                                                       |
 
 Settings sections belong to the shell. During the pilot the `mcp` section only holds a link to
 Motion's MCP setup page, `/motion/mcp-setup`; who owns MCP setup in the end is decided with C6.
+`appearance` holds the theme switch (§4, theme and tokens).
 
 In-app paths: every path a product hands the shell to go to later (`navigate.to`,
 `back.fallback`, and `returnTo` in `requestSignIn`, `savePendingIntent`, `reportAuthFailure`
@@ -517,11 +521,11 @@ it when a required capability is missing.
 Products share one document with the shell and with each other. A product must not change:
 
 1. **The shell's global styles.** No rules on `html`, `body` or `:root`, no global preflight
-   (`*`, `::before`, bare element selectors such as `h1` or `button`), no inline styles or
-   classes on `<html>` or `<body>`. Scope every rule to the product root
-   (`[data-od-product="motion"] …`, `@scope ([data-od-product="motion"])`, or class names
-   from a Tailwind `prefix(…)` build without preflight). Design tokens come from the shell as
-   CSS variables.
+   (`*`, `::before`, bare element selectors such as `h1` or `button`), no inline styles,
+   classes or other attributes (`data-theme`) on `<html>` or `<body>`. Scope every rule to
+   the product root (`[data-od-product="motion"] …`, `@scope ([data-od-product="motion"])`,
+   or class names from a Tailwind `prefix(…)` build without preflight). Design tokens come
+   from the shell as CSS variables.
 2. **`document.title`.** Use `chrome@1` `setTitle`.
 3. **`<html lang>` (and `dir`).** The shell owns the language; read `ctx.locale` and
    `i18n@1`. Do not let an i18n provider write `lang`, the title or `<meta>` tags.
@@ -530,10 +534,15 @@ Products share one document with the shell and with each other. A product must n
    lazily loaded chunk fails after a deploy, the shell reloads once and, within a cooldown,
    lets later failures through so a chunk that is really gone cannot loop; the product's
    route then shows a notice. A product that needs fresh code asks the user to reload.
+5. **`document.body`.** A product renders inside its mount element only. Portals (menus,
+   dialogs, toasts, tooltips) go into a container inside `el`, not into `document.body`:
+   outside `el` they lose the product's scope and theme markers (theme and tokens, below),
+   and every node there is a global side effect.
 
-The contract tests detect the first three (section 5); the fourth is a rule only. Stylesheets
-the shell owns carry `data-od-host`; every other stylesheet in the document is attributed to
-the product.
+The contract tests detect the first three (section 5; on `<html>` they watch `lang`, `dir`,
+`style` and `class` only), and of the fifth the nodes still in `<body>` after `unmount()`; the
+fourth is a rule only. Stylesheets the shell owns carry `data-od-host`; every other stylesheet
+in the document is attributed to the product.
 
 ### Cascade layers
 
@@ -541,6 +550,9 @@ the product.
   first in `<head>`), so `od` is the first layer and every other layer wins over it. Its own
   styles are inside it, in this order: `od.theme`, `od.base`, `od.components`,
   `od.utilities`.
+- **`od` is the shell's alone.** Products never declare it and never write into it: no
+  `@layer od` or `od.*` block, no `@import … layer(od…)`. A product rule there would rank with
+  the shell's base and could reorder its sublayers.
 - `od.base` holds the only preflight and the design system's base styles. **Products carry no
   preflight**: their styles, layered (`theme`, `base`, `components`, `utilities` of a Tailwind
   build) or not, come after `od` and win over the shell's base inside the product root, while
@@ -557,48 +569,42 @@ the product.
 
 ### Theme and tokens
 
-- The shell owns the theme and the design tokens. The theme stays on `<html data-theme>`, as
-  in Motion today. Products read tokens as CSS variables and never define them.
+The shell owns the theme and the design tokens. Products read them and never define or set
+them.
+
+- **Root attributes.** The shell writes `data-od-ui` and `data-theme` on `<html>`. Every token,
+  `--od-*` and the transitional `--motion-*` aliases, is defined under `:where([data-od-ui])`,
+  not on `:root`: the embedded form and documents in an iframe then reuse the same tokens on
+  a subtree by putting `data-od-ui` on its root. The `:where()` adds no specificity.
+- **`data-theme` is `light` or `dark`.** The shell always writes the computed value and never
+  leaves it out; Motion's `paper` is retired. The user's preference (`system`, `light` or
+  `dark`) is the shell's to keep and is not written to the DOM. `meta[name=theme-color]` and
+  `color-scheme` are the shell's too.
+- **Defaults.** `web` defaults to `dark`; `embedded` follows the system, as Motion does today.
+  They are aligned when Game joins.
+- **Products read `<html data-theme>` and never write it.** The switch is in the shell's
+  appearance settings; a product that offers one opens them with `chrome@1`
+  `openSettings({ section: "appearance" })`. There is no `theme@1` capability and no event: a
+  product that needs to know when the theme changes watches the attribute (a
+  `MutationObserver`).
+- **Product markers stay on the product.** A product's own scope attributes (Motion's
+  `data-motion-ui`, `data-motion-studio`) go on its mount root: `el`, or the product's own root
+  element inside it. A product that styles by theme copies `data-theme` to that root and keeps
+  it in step. The shell writes no product's attribute on `<html>`.
 - Token variables are named `--od-*` (`--od-color-accent`). During the migration the shell also
   defines Motion's current names as aliases (`--motion-x: var(--od-x)`), removed once B3 has
   moved Motion to `--od-*`.
-- There is no `theme@1` capability. The tokens themselves arrive with the shell's providers
-  (B2b); the B2a shell defines only the names and the layer.
+- The tokens and the attributes arrive with the shell's providers (B2b); the B2a shell defines
+  only the names, the layer and these rules. How Motion moves:
+  [Motion's migration](motion-migration.md#3-b3-theme-migration).
 
 ## 5. Contract tests
 
-Products run the platform's contract tests in their own CI. They need only the published
-package and a DOM (happy-dom, jsdom or a browser):
-
-```sh
-pnpm add -D @open-design/contracts@alpha vitest happy-dom
-```
-
-`test/contract.test.js`:
-
-```js
-// @vitest-environment happy-dom
-import { assertContract, checkProduct } from "@open-design/contracts/testing";
-import { it } from "vitest";
-import manifest from "../open-design.json" with { type: "json" };
-
-it("honours the platform contract", async () => {
-  const report = await checkProduct({
-    manifest,
-    // `load` lets the check also see stylesheets injected when the module is imported.
-    load: () => import("../src/mount.js"),
-    // Optional: drive the UI so the product exercises its capabilities.
-    exercise: async ({ element, host }) => {
-      element.querySelector("button")?.click();
-      await host.bridge.invoke("i18n@1", "setLocale", { locale: "zh-CN" });
-    },
-  });
-  assertContract(report); // throws with one line per failed check
-});
-```
-
-`checkProduct()` returns a `ContractReport` (`{ ok, product, checks, negotiation, calls }`)
-and does not depend on any test framework; `assertContract()` throws a plain `Error`.
+Products run the platform's contract tests in their own CI, from the published package
+`@open-design/contracts/testing`: `checkProduct({ manifest, load })` mounts the product in a
+fake shell, exercises it, unmounts it and returns a `ContractReport`; `assertContract()`
+throws with one line per failed check. Setup, options and the limits of each check are in
+[contract tests](contract-tests.md).
 
 | Check                            | Fails when                                                                                                                      |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -615,44 +621,6 @@ and does not depend on any test framework; `assertContract()` throws a plain `Er
 | `globals.title`                  | `document.title` changed, even if restored later                                                                                |
 | `globals.lang`                   | `<html lang>` or `dir` changed, even if restored later                                                                          |
 | `capabilities.declared`          | the product invoked or subscribed to a capability its manifest does not declare                                                 |
-
-Notes:
-
-- Before `unmount()` the check emits `chrome@1` `leaveRequested`, as the shell does.
-- The check restores the title, `lang`, `dir` and `<html>`/`<body>` attributes it found changed.
-- Run one product per test file (Vitest isolates files), and enable CSS processing in Vitest
-  (`css: true`) if styles are imported from CSS files, so they reach the document.
-- React products render asynchronously; pass `settle: () => act(async () => {})` if two
-  macrotasks are not enough.
-- Simulate other shells with `host`: `{ capabilities: [...] }` (offer fewer),
-  `{ status: { "models@1": "degraded" } }`, `{ state: { account: … } }`,
-  `{ handlers: { "billing@1": { getSummary: () => hostOk(…) } } }`.
-- `createFakeHost({ product })` is also usable on its own: it records every call in `calls`
-  and its in-memory state (storage under `od.<product>.v<schemaVersion>.`, title, navigation,
-  tracking) in `state`. `checkProduct()` binds it from the manifest like a real shell
-  (`productBinding()`): product id, storage schema version and analytics product.
-- A successful `exercise` step is reported as a passing `mount.exercise` check.
-
-Limits of `globals.styles`: it reads CSS text and samples computed styles; it does not run the
-cascade.
-
-- Any selector with a class, id or attribute counts as scoped, so an unprefixed class such as
-  `.button` passes even though it can match outside the product. Prefix class names (Tailwind
-  `prefix(…)`) or scope rules to `[data-od-product]`.
-- On `<html>` only `lang`, `dir`, `style` and `class` are watched; other attributes such as
-  `data-theme` are not. On `<body>`, `style` and `class`.
-- The computed-style probe covers margins, padding, `box-sizing`, font, `color`,
-  `background-color` and `overflow` of `<html>` and `<body>`. happy-dom applies no user-agent
-  stylesheet, so values can differ from a browser.
-- Stylesheets the check cannot read (cross-origin `<link>`) are a warning; only the computed
-  styles cover them.
-
-`pnpm contract:pack` (part of `pnpm check`) proves this works outside od-platform: it packs
-`@open-design/contracts` and `@open-design/shell-sdk`, installs the tarballs with React into a
-copy of `packages/contracts/smoke/external-product` in a temporary directory outside the
-workspace, and runs that project's tests: the contract tests, the SDK over the fake shell, and
-the React entry rendered with the project's own React. Set `OD_KEEP_SMOKE=1` to keep the
-directory.
 
 ## 6. Versioning
 
@@ -706,7 +674,7 @@ directory.
   tools and the MCP contract**: added later as new entry points, i.e. new optional manifest
   fields, each with its own version. Shells that do not know them ignore them.
 - **Theme** (light/dark) and **diagnostics**: no capability yet; products read the shell's
-  tokens as CSS variables (§4).
+  tokens as CSS variables and the theme from `<html data-theme>` (§4).
 - **UI components** (entitlement gates, model avatars, settings primitives): UI cannot cross a
   JSON bridge; they belong in a shared UI package.
 - **Prompts and dialogs** (toasts, confirmations): UI as well, so they go into the design
@@ -766,9 +734,10 @@ Decided in this version:
 - **`features`** are set per product and environment in the registry entry, published by
   `/__od/registry` and passed as `env.features`; values are booleans, keys are named by the
   product that reads them (§1.2). The shell's own settings live in the same registry file.
-- **`/`** leads to the registry's `home` (`/motion/explore` during the pilot); without one, to
-  the first enabled product. The settings page's MCP link comes from the registry's `links`
-  ([the shell](shell.md#registry)).
+- **`/`** leads to the registry's `home` (`/motion/explore` during the pilot); without one, or
+  when it leads into a product that is not enabled, to the first enabled product that can
+  load, else the first enabled product. The settings page's MCP link comes from the
+  registry's `links` ([the shell](shell.md#registry)).
 - **Redirects** of old URLs are a data file in this repository, `registry/redirects.json`,
   run by the shell's generic matcher. Old links on `/` with a query string or a hash go to
   `/motion/` as they are, and Motion reads them
@@ -776,8 +745,15 @@ Decided in this version:
 - **Styles.** The shell alone carries a preflight and the design system's base styles, in the
   first layer, `od`; products carry no preflight and need no class prefix; the shell's classes
   start with `od-` (§4).
-- **Theme.** The shell owns the theme (`<html data-theme>`) and the tokens, named `--od-*`, with
-  `--motion-*` aliases until B3 is done; no `theme@1` (§4).
+- **Theme.** The shell owns the theme and the tokens. It writes `data-od-ui` and `data-theme`
+  (`light` or `dark`, never absent; `paper` is retired) on `<html>`, and defines the tokens,
+  `--od-*` with `--motion-*` aliases until B3 is done, under `:where([data-od-ui])`. It keeps
+  the preference and owns `theme-color` and `color-scheme`; `web` defaults to `dark`,
+  `embedded` follows the system. Products read `data-theme`, never write it, keep their own
+  markers on their mount root and open the switch with `openSettings({ section:
+  "appearance" })`; no `theme@1` (§4).
+- **Portals** stay inside the product's mount element, never in `document.body` (§4).
+- **The `od` layer** is the shell's alone: products never declare it or write into it (§4).
 - **Reloads.** Only the shell reloads the page (§4).
 
 Still open, with the step that has to settle each one and the current leaning:
