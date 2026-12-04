@@ -1,0 +1,15 @@
+{
+  "$schema": "../../packages/contracts/schema/product-manifest.v1.json",
+  "specVersion": "1",
+  "name": "hidden",
+  "title": "Hidden",
+  "version": "0.0.0",
+  "od": {
+    "kind": "product",
+    "capabilities": [],
+    "app": {
+      "mount": { "expose": "./App", "version": "1" },
+      "nav": [{ "path": "/", "label": "Hidden home" }]
+    }
+  }
+}

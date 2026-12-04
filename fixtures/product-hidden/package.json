@@ -1,0 +1,12 @@
+{
+  "name": "@open-design/fixture-product-hidden",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test-only product built into the shell but not enabled in the registry: the shell must show it nowhere. Never published.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./App": "./src/app.js",
+    "./open-design.json": "./open-design.json"
+  }
+}

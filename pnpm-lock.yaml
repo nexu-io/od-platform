@@ -355,6 +355,9 @@ importers:
       '@open-design/fixture-product-gamma':
         specifier: workspace:*
         version: link:../fixtures/product-gamma
+      '@open-design/fixture-product-hidden':
+        specifier: workspace:*
+        version: link:../fixtures/product-hidden
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.65.2
@@ -429,6 +432,8 @@ importers:
   fixtures/product-delta: {}
 
   fixtures/product-gamma: {}
+
+  fixtures/product-hidden: {}
 
   packages/contracts:
     devDependencies:

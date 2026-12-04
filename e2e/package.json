@@ -15,6 +15,7 @@
     "@open-design/fixture-product-beta": "workspace:*",
     "@open-design/fixture-product-delta": "workspace:*",
     "@open-design/fixture-product-gamma": "workspace:*",
+    "@open-design/fixture-product-hidden": "workspace:*",
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:"

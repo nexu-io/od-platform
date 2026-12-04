@@ -12,7 +12,8 @@
         "@open-design/fixture-product-alpha",
         "@open-design/fixture-product-beta",
         "@open-design/fixture-product-delta",
-        "@open-design/fixture-product-gamma"
+        "@open-design/fixture-product-gamma",
+        "@open-design/fixture-product-hidden"
       ]
     }
   },

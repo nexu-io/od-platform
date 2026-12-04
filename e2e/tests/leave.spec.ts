@@ -1,5 +1,5 @@
 import { LEAVE_GUARD_TIMEOUT_MS } from "@open-design/contracts";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Dialog, type Page } from "@playwright/test";
 import {
   consoleLog,
   expectCleanUnmounts,
@@ -41,25 +41,29 @@ test("a guard still set after the timeout asks the user: cancel stays, confirm l
 }) => {
   await dirtyEditor(page, { flushOnLeave: false });
   const link = shellNav(page).getByRole("link", { name: "Beta settings" });
+  // Every dialog, kept open until the test answers it.
+  const dialogs: Dialog[] = [];
+  page.on("dialog", (dialog) => dialogs.push(dialog));
 
-  let dialog = page.waitForEvent("dialog");
   await link.click();
-  // Nothing is asked before the timeout.
+  // Nothing is asked before the timeout. (An open dialog would also block the page, so the
+  // count comes first: checking the page would only time out.)
   await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS - 1_000);
+  expect(dialogs).toHaveLength(0);
   await expect(page.getByRole("heading", { name: "Alpha editor" })).toBeVisible();
   await page.clock.fastForward(1_000);
-  let asked = await dialog;
-  expect(asked.type()).toBe("confirm");
-  expect(asked.message()).toBe("Alpha has unsaved changes.");
-  await asked.dismiss();
+  await expect.poll(() => dialogs.length).toBe(1);
+  const [asked] = dialogs;
+  expect(asked?.type()).toBe("confirm");
+  expect(asked?.message()).toBe("Alpha has unsaved changes.");
+  await asked?.dismiss();
   await expect(page).toHaveURL(/\/alpha\/editor$/);
   await expect(page.getByLabel("Draft")).toHaveValue("unsaved words");
 
-  dialog = page.waitForEvent("dialog");
   await link.click();
   await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
-  asked = await dialog;
-  await asked.accept();
+  await expect.poll(() => dialogs.length).toBe(2);
+  await dialogs[1]?.accept();
   await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
   await expectNotReloaded(page);
   await expectCleanUnmounts(page);

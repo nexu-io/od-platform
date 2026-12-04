@@ -67,8 +67,16 @@ test("products that cannot load show a notice in their route; the others keep wo
   expect(log.filter((line) => line.includes("gamma should not"))).toEqual([]);
 });
 
-test("a product without a service URL has no route and no navigation", async ({ page }) => {
+test("a product built into the shell without a service URL has no route and no navigation", async ({
+  page,
+}) => {
+  // `hidden` is in e2e/composition.json, so its code and manifest are in this build, but its
+  // registry entry has no service URL (B5: removing the service URL removes the product).
+  const log = consoleLog(page);
   await page.goto("/hidden");
   await expect(page.getByTestId("not-found")).toBeVisible();
-  await expect(shellNav(page).getByText("hidden")).toHaveCount(0);
+  await expect(productRoot(page)).toHaveCount(0);
+  await expect(shellNav(page).getByText("Alpha home")).toBeVisible();
+  await expect(shellNav(page).getByText(/hidden/i)).toHaveCount(0);
+  expect(log.filter((line) => line.startsWith("[hidden]"))).toEqual([]);
 });
