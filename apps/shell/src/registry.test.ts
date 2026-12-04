@@ -141,6 +141,23 @@ describe("parsePublicRegistry", () => {
     });
   });
 
+  it("keeps the links the gateway accepts: in-app paths and https URLs", () => {
+    const links = {
+      path: "/motion/mcp-setup",
+      https: "https://open-design.ai/pricing",
+      protocolRelative: "//evil.example",
+      backslash: "/\\evil.example",
+      http: "http://x",
+      noHost: "https:///x",
+      script: "javascript:x",
+      number: 1,
+    };
+    expect(parsePublicRegistry({ products: [], links })).toEqual({
+      products: [],
+      links: { path: "/motion/mcp-setup", https: "https://open-design.ai/pricing" },
+    });
+  });
+
   it("drops features that are not a map of booleans, and keeps a repeated name's first entry", () => {
     expect(
       parsePublicRegistry({

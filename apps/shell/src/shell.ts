@@ -1,5 +1,5 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
-import type { HostCapabilityProvider, HostOffer, PublicRegistry } from "@open-design/contracts";
+import type { HostCapabilityProvider, HostOffer } from "@open-design/contracts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { placeholderProviders } from "./bridge/placeholders.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
@@ -10,6 +10,7 @@ import type { HistoryCoordinator } from "./routing/history.ts";
 import { createLeaveGuards, type LeaveGuards } from "./routing/leave.ts";
 import type { ShellNavigation } from "./routing/navigation.ts";
 import { compileRedirects, matchRedirect, type RedirectTable } from "./routing/redirects.ts";
+import type { ShellRegistry } from "./registry.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
 export interface Shell {
@@ -33,7 +34,7 @@ export interface Shell {
 }
 
 export interface ShellOptions {
-  registry: PublicRegistry;
+  registry: ShellRegistry;
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
   locale: string;

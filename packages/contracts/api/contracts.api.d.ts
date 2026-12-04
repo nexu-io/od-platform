@@ -486,6 +486,14 @@ export declare function productApiPrefix(name: string): string;
 /** A path inside a product (`/`, `/brand-kit`) as an absolute in-app path under `basePath`. */
 export declare function resolveProductPath(basePath: string, path: string): string;
 export declare function productBinding(manifest: ProductManifest): ProductBinding;
+/**
+ * The product registry: one file per environment (`registry/products.json`) saying which
+ * products are enabled there, where their services run and the feature switches each product
+ * gets. The gateway serves the public part at `/__od/registry`; service URLs never leave it.
+ *
+ * The file and the payload may hold other fields, the shell's own settings. They belong to the
+ * gateway and the shell and are not part of this contract.
+ */
 /** One product as the platform knows it. A product without `serviceUrl` is disabled. */
 export interface RegistryEntry {
   /** The product's manifest `name`; the gateway forwards `/api/<name>/*` to `serviceUrl`. */
@@ -500,21 +508,10 @@ export interface RegistryEntry {
 }
 export interface ProductRegistry {
   products: RegistryEntry[];
-  /**
-   * Where `/` leads in this environment: an in-app path (`/motion/explore`). Without it, or
-   * when it points into a product that is not enabled, `/` leads to the first enabled product
-   * that can load, else the first enabled product.
-   */
-  home?: string;
-  /**
-   * Named destinations the shell links to, each an in-app path or an `https:` URL, e.g.
-   * `{ "mcpSetup": "/motion/mcp-setup" }`. The shell names the keys it reads.
-   */
-  links?: Record<string, string>;
 }
 /**
- * What the gateway exposes to the browser: the enabled products, their feature switches and
- * the shell settings. Never service URLs.
+ * What the gateway exposes to the browser about products: the enabled ones and their feature
+ * switches. Never service URLs.
  */
 export interface PublicRegistry {
   /**
@@ -525,8 +522,6 @@ export interface PublicRegistry {
     name: string;
     features?: Record<string, boolean>;
   }[];
-  home?: string;
-  links?: Record<string, string>;
 }
 /**
  * Names no product may have (§1.4), each with the reason: a product lives at `/<name>`, so its
@@ -538,11 +533,9 @@ export interface PublicRegistry {
 export declare const RESERVED_PRODUCT_NAMES: ReadonlyMap<string, string>;
 /** Products are enabled exactly when a service URL is configured for them. */
 export declare function enabledProducts(registry: ProductRegistry): RegistryEntry[];
-/** True for a value `links` may hold: an in-app path or an `https:` URL. */
-export declare function isRegistryLink(value: unknown): value is string;
 /**
  * The public registry, built field by field from an allowlist: nothing else in the file
- * reaches the browser, a misplaced secret included. Feature values that are not booleans, a
- * `home` that is not an in-app path and links that `isRegistryLink` refuses are dropped.
+ * reaches the browser, a misplaced secret included. Feature values that are not booleans are
+ * dropped.
  */
 export declare function toPublicRegistry(registry: ProductRegistry): PublicRegistry;

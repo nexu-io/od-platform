@@ -1,12 +1,24 @@
 import {
   isInAppPath,
   isProductName,
-  isRegistryLink,
   RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
 } from "@open-design/contracts";
 
-export const EMPTY_REGISTRY: PublicRegistry = { products: [] };
+/**
+ * What the shell reads from `/__od/registry`: the contract's public registry and the shell's
+ * own settings. The settings are the gateway's and the shell's, not part of the contract
+ * (`@open-design/contracts` has no type for them); the gateway checks and publishes the same
+ * fields (`apps/gateway/src/registry.ts`, docs/shell.md, registry).
+ */
+export interface ShellRegistry extends PublicRegistry {
+  /** Where `/` leads: an in-app path. */
+  home?: string;
+  /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
+  links?: Record<string, string>;
+}
+
+export const EMPTY_REGISTRY: ShellRegistry = { products: [] };
 
 /** How long the shell waits for `/__od/registry` before it starts with no products. */
 export const REGISTRY_TIMEOUT_MS = 5_000;
@@ -21,7 +33,7 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 export async function loadRegistry(
   fetchImpl: Fetch = fetch,
   timeoutMs: number = REGISTRY_TIMEOUT_MS,
-): Promise<PublicRegistry> {
+): Promise<ShellRegistry> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<"timeout">((resolve) => {
@@ -39,7 +51,7 @@ export async function loadRegistry(
   }
 }
 
-async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<PublicRegistry> {
+async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistry> {
   try {
     const res = await fetchImpl("/__od/registry", { signal });
     if (!res.ok) return EMPTY_REGISTRY;
@@ -57,13 +69,13 @@ async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<PublicRegist
  * an earlier one are dropped, as are feature values other than booleans, a `home` that is not
  * an in-app path and links `isRegistryLink` refuses.
  */
-export function parsePublicRegistry(value: unknown): PublicRegistry {
+export function parsePublicRegistry(value: unknown): ShellRegistry {
   if (!isObject(value) || !Array.isArray(value.products)) return EMPTY_REGISTRY;
   const entries = value.products;
   if (!entries.every((entry) => isObject(entry) && typeof entry.name === "string")) {
     return EMPTY_REGISTRY;
   }
-  const registry: PublicRegistry = { products: [] };
+  const registry: ShellRegistry = { products: [] };
   const names = new Set<string>();
   for (const { name, features } of entries as { name: string; features?: unknown }[]) {
     if (!isProductName(name) || RESERVED_PRODUCT_NAMES.has(name) || names.has(name)) continue;
@@ -75,6 +87,11 @@ export function parsePublicRegistry(value: unknown): PublicRegistry {
   const links = pick(value.links, isRegistryLink);
   if (links) registry.links = links;
   return registry;
+}
+
+/** The gateway's rule for a value `links` may hold: an in-app path or an `https:` URL. */
+function isRegistryLink(value: unknown): value is string {
+  return isInAppPath(value) || (typeof value === "string" && /^https:\/\/[^/\\]/.test(value));
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

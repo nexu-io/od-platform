@@ -175,7 +175,8 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
   (`products[].features`), and the shell passes a product its own switches as
   `ctx.env.features`. Settings that are not on/off (an address, a domain) are never features:
   addresses go in the registry's `links`, next to `home`, the shell's own settings in the same
-  file ([the shell](shell.md#registry)).
+  file ([the shell](shell.md#registry)). Those two are not part of the contract: `PublicRegistry`
+  has `products[].features` only, and their types live in the gateway and the shell.
 - **Local development** (`@open-design/dev-runtime`, B6) mounts with `mode: "web"` and describes
   the local backend through `features` as well. There is no mode for local development or
   self-hosting.
@@ -742,7 +743,8 @@ Decided in this version:
   `label` as the source text (§1.1). The shell shows them without loading the product.
 - **`features`** are set per product and environment in the registry entry, published by
   `/__od/registry` and passed as `env.features`; values are booleans, keys are named by the
-  product that reads them (§1.2). The shell's own settings live in the same registry file.
+  product that reads them (§1.2). The shell's own settings (`home`, `links`) live in the same
+  registry file but outside this package, so changing them is no change to the contract.
 - **`/`** leads to the registry's `home` (`/motion/explore` during the pilot); without one, or
   when it leads into a product that is not enabled, to the first enabled product that can
   load, else the first enabled product. The settings page's MCP link comes from the

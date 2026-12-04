@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { PublicRegistry } from "@open-design/contracts";
 import type { ShellProduct } from "./products/catalog.ts";
+import type { ShellRegistry } from "./registry.ts";
 import type { HistoryCoordinator } from "./routing/history.ts";
 import { createShell, resolveHome, shellOffer } from "./shell.ts";
 
@@ -26,7 +26,7 @@ function product(name: string, loadable: boolean): ShellProduct {
 
 const history = {} as HistoryCoordinator;
 
-function shellFor(registry: PublicRegistry) {
+function shellFor(registry: ShellRegistry) {
   const setDocumentTitle = vi.fn<(title: string) => void>();
   const shell = createShell({
     registry,

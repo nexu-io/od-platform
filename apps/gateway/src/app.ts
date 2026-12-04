@@ -1,9 +1,10 @@
-import { enabledProducts, toPublicRegistry, type ProductRegistry } from "@open-design/contracts";
+import { enabledProducts } from "@open-design/contracts";
 import { Hono } from "hono";
 import { proxy } from "hono/proxy";
+import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 
 export interface GatewayOptions {
-  registry: ProductRegistry;
+  registry: GatewayRegistry;
   /** Injected for tests; defaults to the global fetch. */
   fetch?: (request: Request) => Promise<Response>;
 }
@@ -23,7 +24,7 @@ export function createGateway(options: GatewayOptions): Hono {
 
   app.get("/healthz", (c) => c.json({ ok: true }));
 
-  app.get("/__od/registry", (c) => c.json(toPublicRegistry(options.registry)));
+  app.get("/__od/registry", (c) => c.json(publishRegistry(options.registry)));
 
   app.all("/api/:product/*", async (c) => {
     const product = c.req.param("product");

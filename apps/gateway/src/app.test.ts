@@ -1,6 +1,6 @@
-import type { ProductRegistry } from "@open-design/contracts";
 import { describe, expect, it } from "vitest";
 import { createGateway } from "./app.ts";
+import type { GatewayRegistry } from "./registry.ts";
 
 const registry = {
   products: [{ name: "motion", serviceUrl: "http://motion.internal:3000" }, { name: "game" }],
@@ -48,7 +48,7 @@ describe("gateway", () => {
       products: [{ name: "motion", serviceUrl: secret, features: { serviceUrl: secret } }],
       serviceUrl: secret,
       links: { service: secret },
-    } as unknown as ProductRegistry;
+    } as unknown as GatewayRegistry;
     const gateway = createGateway({ registry: leaky });
     for (const [path, init] of [
       ["/__od/registry", {}],

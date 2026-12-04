@@ -1,13 +1,57 @@
 import {
   isInAppPath,
   isProductName,
-  isRegistryLink,
   RESERVED_PRODUCT_NAMES,
+  toPublicRegistry,
   type ProductRegistry,
+  type PublicRegistry,
 } from "@open-design/contracts";
+
+/**
+ * The shell's own settings for an environment, kept in the registry file next to `products`
+ * (docs/shell.md, registry). They are the gateway's and the shell's, not part of the contract:
+ * `@open-design/contracts` has no type for them, so changing them touches only the two apps.
+ * The shell reads the same fields with the same rules (`apps/shell/src/registry.ts`).
+ */
+interface ShellSettings {
+  /** Where `/` leads: an in-app path (`/motion/explore`). */
+  home?: string;
+  /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
+  links?: Record<string, string>;
+}
+
+/** The registry file: the contract's products and the shell's settings. */
+export type GatewayRegistry = ProductRegistry & ShellSettings;
+
+/** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
+type PublishedRegistry = PublicRegistry & ShellSettings;
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
+
+/** True for a value `links` may hold: an in-app path or an `https:` URL. */
+export function isRegistryLink(value: unknown): value is string {
+  return isInAppPath(value) || (typeof value === "string" && /^https:\/\/[^/\\]/.test(value));
+}
+
+/**
+ * The payload of `/__od/registry`, built field by field from an allowlist: the products through
+ * the contract's `toPublicRegistry()`, then a `home` that is an in-app path and the links
+ * `isRegistryLink` accepts. Nothing else in the file reaches the browser.
+ */
+export function publishRegistry(registry: GatewayRegistry): PublishedRegistry {
+  const result: PublishedRegistry = toPublicRegistry(registry);
+  if (isInAppPath(registry.home)) result.home = registry.home;
+  const links = isObject(registry.links)
+    ? Object.fromEntries(
+        Object.entries(registry.links).filter(
+          ([name, link]) => name !== "__proto__" && isRegistryLink(link),
+        ),
+      )
+    : {};
+  if (Object.keys(links).length > 0) result.links = links;
+  return result;
+}
 
 /**
  * Checks a registry file (`registry/products.json`) before the gateway serves it. The gateway
@@ -104,13 +148,13 @@ function serviceHosts(url: URL): string[] {
 }
 
 /** Parses and validates a registry file; throws with every problem when it is invalid. */
-export function parseRegistry(text: string): ProductRegistry {
+export function parseRegistry(text: string): GatewayRegistry {
   const value: unknown = JSON.parse(text);
   const problems = validateRegistry(value);
   if (problems.length > 0) {
     throw new Error(`invalid product registry:\n  ${problems.join("\n  ")}`);
   }
-  return value as ProductRegistry;
+  return value as GatewayRegistry;
 }
 
 function checkMap(

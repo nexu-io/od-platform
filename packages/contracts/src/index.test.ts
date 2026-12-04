@@ -7,7 +7,6 @@ import {
   isBasePath,
   isInAppPath,
   isJsonSerializable,
-  isRegistryLink,
   parseEventTopic,
   toPublicRegistry,
   type ProductRegistry,
@@ -26,24 +25,21 @@ describe("registry", () => {
     expect(toPublicRegistry(registry)).toEqual({ products: [{ name: "motion" }] });
   });
 
-  it("publishes features, home and links of enabled products only", () => {
+  it("publishes the features of enabled products only", () => {
     const configured: ProductRegistry = {
       products: [
         { name: "motion", serviceUrl: "http://motion:3000", features: { diskless: true } },
         { name: "game", features: { arcade: true } },
       ],
-      home: "/motion/explore",
-      links: { mcpSetup: "/motion/mcp-setup" },
     };
     expect(toPublicRegistry(configured)).toEqual({
       products: [{ name: "motion", features: { diskless: true } }],
-      home: "/motion/explore",
-      links: { mcpSetup: "/motion/mcp-setup" },
     });
   });
 
   it("copies an allowlist, so nothing else in the file reaches the browser", () => {
-    // A file edited by hand: secrets in the wrong place, values of the wrong type.
+    // A file edited by hand: secrets in the wrong place, values of the wrong type. The shell's
+    // settings (`home`, `links`) are not the contract's: the gateway publishes them itself.
     const careless = {
       products: [
         {
@@ -55,49 +51,22 @@ describe("registry", () => {
       ],
       serviceUrl: "http://gateway.internal",
       home: "/motion/explore",
-      links: {
-        mcpSetup: "/motion/mcp-setup",
-        pricing: "https://open-design.ai/pricing",
-        internal: { serviceUrl: "http://x" },
-        plain: "http://motion.internal:3000",
-        protocolRelative: "//evil.example",
-      },
+      links: { mcpSetup: "/motion/mcp-setup" },
     } as unknown as ProductRegistry;
     const published = toPublicRegistry(careless);
-    expect(published).toEqual({
-      products: [{ name: "motion", features: { diskless: true } }],
-      home: "/motion/explore",
-      links: { mcpSetup: "/motion/mcp-setup", pricing: "https://open-design.ai/pricing" },
-    });
+    expect(published).toEqual({ products: [{ name: "motion", features: { diskless: true } }] });
     expect(JSON.stringify(published)).not.toContain("http://");
     expect(JSON.stringify(published)).not.toContain("secret");
   });
 
-  it("leaves out empty or malformed feature and link maps", () => {
+  it("leaves out empty or malformed feature maps", () => {
     const sparse = {
       products: [
         { name: "a", serviceUrl: "http://a", features: {} },
         { name: "b", serviceUrl: "http://b", features: ["x"] },
       ],
-      home: "http://motion.internal:3000/explore",
-      links: null,
     } as unknown as ProductRegistry;
     expect(toPublicRegistry(sparse)).toEqual({ products: [{ name: "a" }, { name: "b" }] });
-  });
-
-  it("accepts in-app paths and https URLs as links", () => {
-    expect(isRegistryLink("/motion/mcp-setup")).toBe(true);
-    expect(isRegistryLink("https://open-design.ai/pricing")).toBe(true);
-    for (const value of [
-      "//evil.example",
-      "/\\evil.example",
-      "http://x",
-      "https:///x",
-      "javascript:x",
-      1,
-    ]) {
-      expect(isRegistryLink(value)).toBe(false);
-    }
   });
 });
 

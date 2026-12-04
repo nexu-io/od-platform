@@ -49,8 +49,9 @@ port. The scheme is not compared, so `https://game.internal:3000/levels` leads t
 `http://game.internal:3000`, and `https://motion.internal` to `http://motion.internal` (both on
 their default port). A service address written inside a URL's query is not looked for.
 
-`GET /__od/registry` publishes an allowlist built field by field (`toPublicRegistry()`), so a
-secret put in the wrong place does not reach the browser:
+`GET /__od/registry` publishes an allowlist built field by field (the gateway's
+`publishRegistry()`: the contract's `toPublicRegistry()` for the products, then `home` and
+`links`), so a secret put in the wrong place does not reach the browser:
 
 ```json
 {
@@ -62,6 +63,12 @@ secret put in the wrong place does not reach the browser:
 
 Each product's switches travel in its own entry (`PublicRegistry.products[].features`); a
 product without switches has no `features`.
+
+`home` and `links` are the shell's own settings, not part of the contract (decided 12-04):
+`@open-design/contracts` types the products only (`ProductRegistry`, `PublicRegistry`). The
+gateway (`GatewayRegistry`, `apps/gateway/src/registry.ts`) and the shell (`ShellRegistry`,
+`apps/shell/src/registry.ts`) each declare the two fields and check links with the same rule, so
+changing them touches these two apps and no published type.
 
 The shell waits for the registry before it renders its routes, at most `REGISTRY_TIMEOUT_MS`
 (5 s). A slow, failing or malformed answer gives the empty registry: the shell starts with no
