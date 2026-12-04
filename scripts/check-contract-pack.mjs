@@ -25,6 +25,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
+import { keepSmoke } from "./lib/env.mjs";
 import { pnpm } from "./lib/pnpm.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -104,7 +105,7 @@ try {
   ok = true;
   console.log("\nContract and SDK tests pass outside the workspace, against the packed tarballs.");
 } finally {
-  if (ok && process.env.OD_KEEP_SMOKE !== "1") rmSync(work, { recursive: true, force: true });
+  if (ok && !keepSmoke) rmSync(work, { recursive: true, force: true });
   else console.error(`Kept ${work}`);
 }
 
