@@ -240,6 +240,315 @@ describe("compareApis: unions", () => {
   });
 });
 
+// Arrays of object literals in an object type, like `PublicRegistry.products` in the contracts,
+// and the same element types where the guard compares them as written: the parameters and
+// return type of a function or method, and a function type.
+const ARRAYS = `export type Registry = {
+  products: { name: string; title?: string }[];
+  links: Array<{ href: string }>;
+  pinned: readonly { slot: number }[];
+  frozen: ReadonlyArray<{ key: string }>;
+  groups: { label: string; items: { id: string }[] }[];
+  grid: { x: number }[][];
+  catalog: { entries: { sku: string }[] };
+  tags: string[];
+  refs: ProductRef[];
+  mixed: Array<{ m: string }>[];
+  maybe: { tag: string }[] | null;
+};
+export type ProductRef = { ref: string };
+export declare function register(entries: { name: string }[]): void;
+export declare function listProducts(): { name: string }[];
+export interface Host {
+  add(items: Array<{ name: string }>): void;
+  onChange: (products: readonly { name: string }[]) => void;
+}
+`;
+
+/**
+ * One edit of `ARRAYS` per row, and what the guard must report: `breaking` names the member
+ * (`about`); a row without it must pass as an addition.
+ *
+ * @typedef {{ title: string, edits: [string, string][], breaking?: unknown[] }} ArrayCase
+ */
+
+/** Matches a report about the member at `path` (`Name.member`) or about something inside it. */
+function about(path) {
+  return expect.stringMatching(new RegExp(`^${path.replace(/[.[\]]/g, "\\$&")}[:.[]`));
+}
+
+/**
+ * Rows that change only the element type of an array property: the new rules apply.
+ *
+ * @type {Record<string, ArrayCase[]>}
+ */
+const ELEMENT_CASES = {
+  "an element gains an optional member: an addition": [
+    {
+      title: "{ … }[]",
+      edits: [["title?: string }[]", "title?: string; features?: Record<string, boolean> }[]"]],
+    },
+    { title: "Array<{ … }>", edits: [["{ href: string }", "{ href: string; rel?: string }"]] },
+    {
+      title: "readonly { … }[]",
+      edits: [["{ slot: number }", "{ slot: number; label?: string }"]],
+    },
+    {
+      title: "ReadonlyArray<{ … }>",
+      edits: [["{ key: string }", "{ key: string; label?: string }"]],
+    },
+    {
+      title: "an array in an array's element",
+      edits: [["{ id: string }", "{ id: string; label?: string }"]],
+    },
+    {
+      title: "an array of arrays",
+      edits: [["{ x: number }[][]", "{ x: number; y?: number }[][]"]],
+    },
+    {
+      title: "an array in an object literal",
+      edits: [["{ sku: string }", "{ sku: string; label?: string }"]],
+    },
+    { title: "Array<{ … }>[]", edits: [["{ m: string }", "{ m: string; label?: string }"]] },
+  ],
+  "an element gains a required member: breaking": [
+    {
+      title: "{ … }[]",
+      edits: [["title?: string }[]", "title?: string; features: Record<string, boolean> }[]"]],
+      breaking: [about("Registry.products")],
+    },
+    {
+      title: "Array<{ … }>",
+      edits: [["{ href: string }", "{ href: string; rel: string }"]],
+      breaking: [about("Registry.links")],
+    },
+    {
+      title: "readonly { … }[]",
+      edits: [["{ slot: number }", "{ slot: number; label: string }"]],
+      breaking: [about("Registry.pinned")],
+    },
+    {
+      title: "ReadonlyArray<{ … }>",
+      edits: [["{ key: string }", "{ key: string; label: string }"]],
+      breaking: [about("Registry.frozen")],
+    },
+    {
+      title: "an array in an array's element",
+      edits: [["{ id: string }", "{ id: string; label: string }"]],
+      breaking: [about("Registry.groups")],
+    },
+    {
+      title: "an array of arrays",
+      edits: [["{ x: number }[][]", "{ x: number; y: number }[][]"]],
+      breaking: [about("Registry.grid")],
+    },
+    {
+      title: "Array<{ … }>[]",
+      edits: [["{ m: string }", "{ m: string; label: string }"]],
+      breaking: [about("Registry.mixed")],
+    },
+  ],
+  "an element loses a member: breaking": [
+    {
+      title: "{ … }[]",
+      edits: [["; title?: string }[]", " }[]"]],
+      breaking: [about("Registry.products")],
+    },
+    {
+      title: "ReadonlyArray<{ … }>",
+      edits: [["ReadonlyArray<{ key: string }>", "ReadonlyArray<{}>"]],
+      breaking: [about("Registry.frozen")],
+    },
+    {
+      title: "the element of an array that holds an array",
+      edits: [["{ label: string; items:", "{ items:"]],
+      breaking: [about("Registry.groups")],
+    },
+  ],
+  "an element member changes its type: breaking": [
+    {
+      title: "{ … }[]",
+      edits: [["{ name: string; title?:", "{ name: number; title?:"]],
+      breaking: [about("Registry.products")],
+    },
+    {
+      title: "{ … }[], optional becoming required",
+      edits: [["title?: string }[]", "title: string }[]"]],
+      breaking: [about("Registry.products")],
+    },
+    {
+      title: "{ … }[], required becoming optional",
+      edits: [["{ name: string; title?:", "{ name?: string; title?:"]],
+      breaking: [about("Registry.products")],
+    },
+    {
+      title: "Array<{ … }>, a member becoming readonly",
+      edits: [["{ href: string }", "{ readonly href: string }"]],
+      breaking: [about("Registry.links")],
+    },
+    {
+      title: "Array<{ … }>",
+      edits: [["{ href: string }", "{ href: string | URL }"]],
+      breaking: [about("Registry.links")],
+    },
+    {
+      title: "an array in an object literal",
+      edits: [["{ sku: string }", "{ sku: number }"]],
+      breaking: [about("Registry.catalog")],
+    },
+    {
+      title: "an array of arrays",
+      edits: [["{ x: number }[][]", "{ x: string }[][]"]],
+      breaking: [about("Registry.grid")],
+    },
+  ],
+};
+
+/**
+ * Rows the new rules leave alone: the guard reports them as it did before.
+ *
+ * @type {Record<string, ArrayCase[]>}
+ */
+const UNCHANGED_CASES = {
+  "the array itself changes: breaking": [
+    {
+      title: "{ … }[] becoming readonly, with an optional member added",
+      edits: [
+        ["products: {", "products: readonly {"],
+        ["title?: string }[]", "title?: string; a?: 1 }[]"],
+      ],
+      breaking: [about("Registry.products")],
+    },
+    {
+      title: "Array<{ … }> written as { … }[]",
+      edits: [["links: Array<{ href: string }>", "links: { href: string }[]"]],
+      breaking: [about("Registry.links")],
+    },
+    {
+      title: "an array becoming nullable",
+      edits: [["{ x: number }[][]", "{ x: number }[][] | null"]],
+      breaking: [about("Registry.grid")],
+    },
+    {
+      title: "readonly { … }[] becoming mutable",
+      edits: [["pinned: readonly {", "pinned: {"]],
+      breaking: [about("Registry.pinned")],
+    },
+    {
+      title: "ReadonlyArray<{ … }> becoming Array<{ … }>",
+      edits: [["frozen: ReadonlyArray<", "frozen: Array<"]],
+      breaking: [about("Registry.frozen")],
+    },
+    {
+      title: "an array becoming its element",
+      edits: [["entries: { sku: string }[]", "entries: { sku: string }"]],
+      breaking: [about("Registry.catalog")],
+    },
+    {
+      title: "an element becoming a named type",
+      edits: [["links: Array<{ href: string }>", "links: Array<ProductRef>"]],
+      breaking: [about("Registry.links")],
+    },
+  ],
+  "an array in a union gains an optional element member: compared as written": [
+    {
+      title: "{ … }[] | null",
+      edits: [["{ tag: string }[] | null", "{ tag: string; label?: string }[] | null"]],
+      breaking: [about("Registry.maybe")],
+    },
+  ],
+  "the element is a named or primitive type: as before": [
+    {
+      title: "ProductRef[] with another element type",
+      edits: [["refs: ProductRef[]", "refs: (ProductRef | null)[]"]],
+      breaking: [about("Registry.refs")],
+    },
+    {
+      title: "string[] with another element type",
+      edits: [["tags: string[]", "tags: (string | number)[]"]],
+      breaking: [about("Registry.tags")],
+    },
+    {
+      title: "ProductRef gaining an optional member, judged on its own declaration",
+      edits: [["{ ref: string }", "{ ref: string; title?: string }"]],
+    },
+    {
+      title: "ProductRef gaining a required member, judged on its own declaration",
+      edits: [["{ ref: string }", "{ ref: string; title: string }"]],
+      breaking: [about("ProductRef")],
+    },
+  ],
+  "an array in an input position gains an optional element member: compared as written": [
+    {
+      title: "a function parameter",
+      edits: [["entries: { name: string }[]", "entries: { name: string; title?: string }[]"]],
+      breaking: [about("register")],
+    },
+    {
+      title: "a method parameter",
+      edits: [["Array<{ name: string }>): void", "Array<{ name: string; title?: string }>): void"]],
+      breaking: [about("Host.add")],
+    },
+    {
+      title: "a parameter of a function type",
+      edits: [
+        ["readonly { name: string }[]) =>", "readonly { name: string; title?: string }[]) =>"],
+      ],
+      breaking: [about("Host.onChange")],
+    },
+    {
+      title: "a function's return type, too",
+      edits: [
+        [
+          "listProducts(): { name: string }[]",
+          "listProducts(): { name: string; title?: string }[]",
+        ],
+      ],
+      breaking: [about("listProducts")],
+    },
+  ],
+};
+
+describe.each([...Object.entries(ELEMENT_CASES), ...Object.entries(UNCHANGED_CASES)])(
+  "compareApis: arrays of object literals, %s",
+  (_group, cases) => {
+    it.each(cases)("$title", ({ edits, breaking = [] }) => {
+      expect(check(edit(ARRAYS, ...edits), ARRAYS)).toEqual({ breaking, added: [], widened: [] });
+    });
+  },
+);
+
+describe("compareApis: reports inside arrays", () => {
+  it("names the member of the element that breaks, through nested arrays", () => {
+    const after = edit(
+      ARRAYS,
+      [
+        "{ name: string; title?: string }[]",
+        "{ name: number; features: Record<string, boolean> }[]",
+      ],
+      ["{ id: string }", "{ id: string; kind: string }"],
+      ["{ x: number }[][]", "{ x: string }[][]"],
+    );
+    expect(check(after, ARRAYS).breaking).toEqual([
+      "Registry.products[].name: changed (name:string → name:number)",
+      "Registry.products[].title: removed",
+      "Registry.products[].features: added as required (features:Record<string,boolean>); make it optional",
+      "Registry.groups[].items[].kind: added as required (kind:string); make it optional",
+      "Registry.grid[][].x: changed (x:number → x:string)",
+    ]);
+  });
+
+  it("follows the parentheses an array of readonly arrays needs", () => {
+    const before = "export type Grid = { rows: (readonly { x: number }[])[] };";
+    const optional = "export type Grid = { rows: (readonly { x: number; y?: number }[])[] };";
+    const required = "export type Grid = { rows: (readonly { x: number; y: number }[])[] };";
+    expect(check(optional, before).breaking).toEqual([]);
+    expect(check(required, before).breaking).toEqual([
+      "Grid.rows[][].y: added as required (y:number); make it optional",
+    ]);
+  });
+});
+
 describe("apiOf", () => {
   it("resolves export lists, re-exports and local declarations", () => {
     const api =
