@@ -320,12 +320,14 @@ cannot loop.
 
 The shell alone (no products composed, `pnpm --filter @open-design/shell build`), measured the
 way S3 measured Motion's shell (`measure.py`: the entry script, its modulepreloads and the
-entry CSS; gzip level 9; 1 KiB = 1,024 bytes):
+entry CSS; gzip level 9; 1 KiB = 1,024 bytes). Measured on the B2a branch after the review
+fixes; the second row is the browser tests' production build (`e2e/composition.json`,
+`VITE_OD_DIAGNOSTICS=1`):
 
 | Build                                   | JS raw    | JS gzip   | CSS raw | CSS gzip | Total raw | Total gzip |
 | --------------------------------------- | --------- | --------- | ------- | -------- | --------- | ---------- |
-| Shell alone (B2a)                       | 310.2 KiB | 98.1 KiB  | 6.1 KiB | 2.0 KiB  | 316.3 KiB | 100.1 KiB  |
-| Shell with the four test products (e2e) | 315.5 KiB | 101.1 KiB | 6.1 KiB | 2.0 KiB  | 321.6 KiB | 103.1 KiB  |
+| Shell alone (B2a)                       | 310.5 KiB | 98.2 KiB  | 6.1 KiB | 2.0 KiB  | 316.6 KiB | 100.2 KiB  |
+| Shell with the five test products (e2e) | 316.2 KiB | 101.3 KiB | 6.1 KiB | 2.0 KiB  | 322.3 KiB | 103.3 KiB  |
 
 React, react-dom and react-router are most of it; with products composed they move into one
 shared chunk that the shell and every product use (a single copy). The products' own code
@@ -333,12 +335,14 @@ loads with their route. B4's budget for the shell with Motion is 2.25 MiB, 650 K
 
 ## Browser tests
 
-`e2e/` runs the shell in Chromium against four test products in `fixtures/` (never
+`e2e/` runs the shell in Chromium against five test products in `fixtures/` (never
 published): `alpha` (React, its own router, Tailwind 4 without preflight, `chrome@1` and
-`i18n@1` through the shell SDK, a leave guard and a `useBlocker`), `beta` (plain DOM, its own
-router), `gamma` (requires `models@1`, refused) and `delta` (`mount()` fails). Three shells are
-served, each behind its own gateway: the dev server, a production build, and a production build
-with no products and the repository's empty registry.
+`i18n@1` through the shell SDK, a leave guard and a `useBlocker`), `beta` (plain ES modules,
+React through `createElement`, no build step; its own router), `gamma` (requires `models@1`,
+refused), `delta` (`mount()` fails) and `hidden` (built in, but without a service URL in the
+registry, so never shown). Three shells are served, each behind its own gateway: the dev
+server, a production build, and a production build with no products and the repository's
+empty registry.
 
 ```sh
 pnpm build                                            # builds the test products too
@@ -346,6 +350,6 @@ pnpm --filter @open-design/e2e exec playwright install chromium
 pnpm e2e                                              # or OD_E2E_CHROME=/path/to/chrome pnpm e2e
 ```
 
-CI runs them in the `browser-tests` job. Diagnostics for the tests (`window.odShellDiagnostics`,
-mount and unmount events with leftover counts) exist only in builds with
-`VITE_OD_DIAGNOSTICS=1`.
+CI runs them in the `browser-tests` job. Diagnostics for the tests (`window.odShellDiagnostics`:
+mount and unmount events with leftover counts, late unmounts, traversals the coordinator could
+not place) exist only in builds with `VITE_OD_DIAGNOSTICS=1`.
