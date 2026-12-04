@@ -1,6 +1,7 @@
 // Runs pnpm the way the calling `pnpm <script>` was started (corepack, a standalone binary or
 // a global install), so nested commands use the pinned version.
 import { execFileSync } from "node:child_process";
+import { npmExecPath } from "./env.mjs";
 
 /**
  * @param {string[]} args
@@ -8,7 +9,7 @@ import { execFileSync } from "node:child_process";
  * @param {import("node:child_process").StdioOptions} [stdio]
  */
 export function pnpm(args, cwd, stdio = "inherit") {
-  const exec = process.env.npm_execpath;
+  const exec = npmExecPath;
   const [command, prefix] =
     exec && /pnpm/.test(exec)
       ? /\.[cm]?js$/.test(exec)

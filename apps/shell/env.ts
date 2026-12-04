@@ -1,0 +1,9 @@
+/**
+ * Environment variables the shell's Vite config reads (Node side: dev server and build): name,
+ * default and meaning, in one place. Browser code reads none. This is the only shell module that
+ * reads `process.env` (od/no-process-env, exemption in `.oxlintrc.json`, reason in
+ * docs/harness.md).
+ */
+
+/** `OD_GATEWAY_URL`: the gateway the dev server proxies to. Defaults to a local gateway. */
+export const gatewayUrl = process.env.OD_GATEWAY_URL ?? "http://localhost:8787";

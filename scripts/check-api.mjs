@@ -11,8 +11,10 @@
 //    base, so updating the snapshot cannot wave a breaking change through.
 //
 // Usage: node scripts/check-api.mjs [--update] [--base <commit> | --merge-base <ref>]
-//   --base <commit>     compare with the snapshots at <commit>; CI passes the PR base or the
-//                       previous main commit. An unknown commit fails (fetch the full history).
+//   --base <commit>     compare with the snapshots at <commit>. CI passes `$HARNESS_BASE_REF`
+//                       from od-harness's gates.yml: the PR base, the merge-queue base or the
+//                       previous commit of a push, and `HEAD` when there is none (a first push),
+//                       which skips the check. An unknown commit fails (fetch the full history).
 //   --merge-base <ref>  compare with the snapshots at `git merge-base HEAD <ref>`; local runs
 //                       use origin/main. Skipped with a warning when there is no merge base.
 // A base without snapshots (from before they existed) skips the base check.
@@ -179,6 +181,8 @@ function resolveBase({ base, mergeBase }) {
     if (/^0+$/.test(base)) return { skip: "the base is the null commit" };
     const [sha] = git(["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
     if (!sha) return { error: `base commit ${base} not found (check out with fetch-depth: 0)` };
+    const [head] = git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    if (sha === head) return { skip: `the base ${base} is the commit being checked` };
     return { sha, label: `base ${sha.slice(0, 12)}` };
   }
   if (mergeBase !== undefined) {

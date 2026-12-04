@@ -113,7 +113,7 @@ export async function connectShell(bridge: UniversalHostBridge): Promise<ShellSd
     const listed: unknown = await bridge.capabilities();
     if (Array.isArray(listed)) capabilities = listed as HostCapabilityDescriptor[];
   } catch {
-    // A shell that cannot list capabilities offers none.
+    // fail-open: a shell that cannot list capabilities offers none; `connectShell` never rejects.
   }
   return createShellSdk(bridge, capabilities);
 }
@@ -160,7 +160,7 @@ function subscribe(
       try {
         unsubscribe();
       } catch {
-        // Unsubscribing never fails from the product's point of view.
+        // fail-open: unsubscribing never fails from the product's point of view.
       }
     };
   } catch {

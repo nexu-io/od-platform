@@ -1,4 +1,6 @@
 // A well-behaved product: plain DOM, styles scoped to its root, every effect undone on unmount.
+import { MESSAGES } from "./messages.js";
+
 const STYLE = `[data-od-product="acme"] h1 { margin: 0; font-size: 20px }
 .acme-button { padding: 4px 8px }`;
 
@@ -24,8 +26,10 @@ export async function mount(el, ctx) {
   el.dataset.basePath = ctx.basePath;
   el.dataset.mode = MODES.includes(ctx.env.mode) ? ctx.env.mode : "web";
 
+  // Copy comes from the catalog by the locale's language (`zh-CN` → `zh`), English otherwise.
   const render = (locale) => {
-    heading.textContent = locale.startsWith("zh") ? "你好，Acme" : "Hello, Acme";
+    const messages = MESSAGES.get(locale.split("-")[0]) ?? MESSAGES.get("en");
+    heading.textContent = messages.greeting;
   };
   render(ctx.locale);
   const offLocale = bridge.subscribe("i18n@1", "localeChanged", (payload) =>

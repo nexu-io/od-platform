@@ -122,7 +122,7 @@ export function createHostBridge(options: HostBridgeOptions): HostBridge {
     try {
       options.onCall?.(call);
     } catch {
-      // Observers never affect the product.
+      // fail-open: `onCall` only observes; an observer that throws must never affect the product.
     }
   };
 

@@ -19,6 +19,12 @@ pnpm install
 pnpm check
 ```
 
+`pnpm check` runs what CI runs. The lint rules, the file size budget and the baseline ratchet
+come from [od-harness](https://github.com/nexu-io/od-harness) (`@opendesignai/harness`), the
+gates shared by the OpenDesign repositories; CI calls its reusable workflow, and the required
+check is `harness-gates / harness-gates`. The repository adopted it with no baselines. Its own
+rules and exemptions are in [`docs/harness.md`](docs/harness.md).
+
 ## Installing the packages
 
 Product repositories install the contract and the shell SDK from the public npm registry, where

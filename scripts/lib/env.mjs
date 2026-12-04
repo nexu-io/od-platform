@@ -1,0 +1,9 @@
+// Environment variables the repository scripts read: name, default and meaning, in one place.
+// This is the only script module that reads `process.env` (od/no-process-env, exemption in
+// `.oxlintrc.json`, reason in docs/harness.md).
+
+/** `npm_execpath`: the pnpm CLI that started the current `pnpm <script>` run (set by pnpm). */
+export const npmExecPath = process.env.npm_execpath;
+
+/** `OD_KEEP_SMOKE=1` keeps the temporary directory of `pnpm contract:pack` after a pass. */
+export const keepSmoke = process.env.OD_KEEP_SMOKE === "1";
