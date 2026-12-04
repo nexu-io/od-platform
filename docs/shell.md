@@ -254,8 +254,14 @@ Known limits:
   stayed empty, with the URL on the other product, in most runs. People cannot click that
   fast. The B2a review reproduced it in 6 runs out of 6 (`review-race2.spec.ts`: from `/alpha`, ten
   rounds, each in one task, of: click the shell's `/beta/settings` link, `history.back()`,
-  click its `/alpha` link, `history.forward()`). A fix, holding every traversal while a leave
-  or a navigation is in progress, is left to B2c.
+  click its `/alpha` link, `history.forward()`). In the production build the shell's replayed
+  or reverted traversal can also go past its first history entry (`history.go(-2)` at `idx`
+  0), so the page leaves the shell's document: to the page before it, or a reload of an older
+  entry. A real tab would land on whatever came before the shell, skipping the leave flow, so
+  unsaved work is lost (inferred, not run). The B2a review saw the page leave in 10 of 90 runs,
+  and in 3 of 60 before the second round of fixes. A fix, holding every traversal while a leave
+  or a navigation is in progress, is left to B2c; its tests should also check that the page
+  stays in one document.
 
 ## Leave guards
 
