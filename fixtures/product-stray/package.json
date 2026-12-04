@@ -1,0 +1,12 @@
+{
+  "name": "@open-design/fixture-product-stray",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test-only product that breaks the contract on purpose: it puts a node into document.body, outside its mount element, and removes it in unmount(). Never published.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./App": "./src/app.js",
+    "./open-design.json": "./open-design.json"
+  }
+}

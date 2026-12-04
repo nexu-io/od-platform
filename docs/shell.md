@@ -348,14 +348,17 @@ loads with their route. B4's budget for the shell with Motion is 2.25 MiB, 650 K
 
 ## Browser tests
 
-`e2e/` runs the shell in Chromium against five test products in `fixtures/` (never
+`e2e/` runs the shell in Chromium against six test products in `fixtures/` (never
 published): `alpha` (React, its own router, Tailwind 4 without preflight, `chrome@1` and
-`i18n@1` through the shell SDK, a leave guard and a `useBlocker`), `beta` (plain ES modules,
-React through `createElement`, no build step; its own router), `gamma` (requires `models@1`,
-refused), `delta` (`mount()` fails) and `hidden` (built in, but without a service URL in the
-registry, so never shown). Three shells are served, each behind its own gateway: the dev
-server, a production build, and a production build with no products and the repository's
-empty registry.
+`i18n@1` through the shell SDK, a leave guard, a `useBlocker` and a portal inside its mount
+element; the reference that follows the contract), `beta` (plain ES modules, React through
+`createElement`, no build step; its own router), `gamma` (requires `models@1`, refused),
+`delta` (`mount()` fails), `hidden` (built in, but without a service URL in the registry, so
+never shown) and `stray`, a counter-example that breaks the contract on purpose: it puts a node
+into `document.body`, outside its mount element, which only its `unmount()` removes, so the
+tests can check that the shell calls it. Three shells are served, each behind its own gateway:
+the dev server, a production build, and a production build with no products and the
+repository's empty registry.
 
 ```sh
 pnpm build                                            # builds the test products too

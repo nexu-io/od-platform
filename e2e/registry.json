@@ -4,6 +4,7 @@
     { "name": "beta", "serviceUrl": "http://127.0.0.1:9" },
     { "name": "gamma", "serviceUrl": "http://127.0.0.1:9" },
     { "name": "delta", "serviceUrl": "http://127.0.0.1:9" },
+    { "name": "stray", "serviceUrl": "http://127.0.0.1:9" },
     { "name": "motion", "serviceUrl": "http://127.0.0.1:9" },
     { "name": "game", "serviceUrl": "http://127.0.0.1:9" },
     { "name": "hidden" }

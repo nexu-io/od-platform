@@ -31,6 +31,9 @@ const link = "rounded px-2 py-1 text-sm hover:bg-black/5 aria-[current=page]:fon
 
 function Layout() {
   const { ctx } = useAlpha();
+  // Portals go into a container inside the mount element, never into document.body
+  // (contract §4, rule 5): there they keep alpha's scope and theme markers.
+  const [portals, setPortals] = useState<HTMLDivElement | null>(null);
   return (
     <div className="flex flex-col gap-4 p-4" data-testid="alpha-layout">
       <nav aria-label="Alpha" className="flex gap-2 border-b border-black/10 pb-2">
@@ -50,16 +53,17 @@ function Layout() {
         </p>
       )}
       <Outlet />
-      {/* Rendered outside the mount element: unmount() must remove it too. */}
-      {createPortal(
-        <div
-          data-testid="alpha-portal"
-          className="fixed right-4 bottom-4 rounded bg-black/80 px-3 py-1 text-xs text-white"
-        >
-          alpha portal
-        </div>,
-        document.body,
-      )}
+      <div ref={setPortals} data-testid="alpha-portals" />
+      {portals &&
+        createPortal(
+          <div
+            data-testid="alpha-portal"
+            className="fixed right-4 bottom-4 rounded bg-black/80 px-3 py-1 text-xs text-white"
+          >
+            alpha portal
+          </div>,
+          portals,
+        )}
     </div>
   );
 }

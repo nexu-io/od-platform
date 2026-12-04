@@ -358,6 +358,9 @@ importers:
       '@open-design/fixture-product-hidden':
         specifier: workspace:*
         version: link:../fixtures/product-hidden
+      '@open-design/fixture-product-stray':
+        specifier: workspace:*
+        version: link:../fixtures/product-stray
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.65.2
@@ -434,6 +437,8 @@ importers:
   fixtures/product-gamma: {}
 
   fixtures/product-hidden: {}
+
+  fixtures/product-stray: {}
 
   packages/contracts:
     devDependencies:

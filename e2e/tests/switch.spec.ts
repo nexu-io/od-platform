@@ -20,11 +20,11 @@ test("switching products leaves no nodes, subscriptions or listeners behind", as
   for (let round = 0; round < 3; round += 1) {
     await nav.getByRole("link", { name: "Explore" }).click();
     await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
-    await expect(page.getByTestId("alpha-portal")).toHaveCount(1);
+    // Alpha's portal is inside its mount element, as the contract asks (§4, rule 5).
+    await expect(productRoot(page, "alpha").getByTestId("alpha-portal")).toHaveCount(1);
     await nav.getByRole("link", { name: "Beta home" }).click();
     await expect(page.getByTestId("beta-title")).toHaveText("Beta home");
     await expect(productRoot(page)).toHaveCount(1);
-    // Alpha's portal lived outside its mount element; unmount() removed it as well.
     await expect(page.getByTestId("alpha-portal")).toHaveCount(0);
   }
   await expect.poll(() => liveMounts(page)).toMatchObject({ alpha: 0, beta: 1 });
@@ -32,6 +32,27 @@ test("switching products leaves no nodes, subscriptions or listeners behind", as
   // Each product router disposed its popstate listener: the count is back where it was.
   expect(await popstateListeners(page)).toBe(baseline);
   expect(log.filter(sawForeignUrl)).toEqual([]);
+});
+
+test("a node a product put outside its mount element goes with its unmount()", async ({ page }) => {
+  // Counter-example: stray breaks the contract on purpose (§4, rule 5) and puts a toast into
+  // document.body. The shell cannot see nodes outside the mount element, so only stray's
+  // unmount() removes it: this checks that the shell calls unmount() when the product goes.
+  await page.goto("/stray");
+  const nav = shellNav(page);
+  const toast = page.getByTestId("stray-toast");
+  for (let round = 0; round < 3; round += 1) {
+    await expect(page.getByTestId("stray-title")).toBeVisible();
+    await expect(toast).toHaveCount(1);
+    await expect(productRoot(page, "stray").getByTestId("stray-toast")).toHaveCount(0);
+    await nav.getByRole("link", { name: "Beta home" }).click();
+    await expect(page.getByTestId("beta-title")).toHaveText("Beta home");
+    await expect(toast).toHaveCount(0);
+    await nav.getByRole("link", { name: "Stray home" }).click();
+  }
+  await expect(toast).toHaveCount(1);
+  await expect.poll(() => liveMounts(page)).toMatchObject({ stray: 1, beta: 0 });
+  await expectCleanUnmounts(page);
 });
 
 test("leaving while mount() is still running unmounts the product when it arrives", async ({
