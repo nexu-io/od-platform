@@ -43,7 +43,7 @@ describe("validateRegistry", () => {
       'products[1].features: key "" must match ^[A-Za-z][A-Za-z0-9._-]{0,63}$',
       "products[2].name game is listed more than once",
       "products[3] must be an object",
-      "home must be an in-app path such as /motion/explore",
+      "home must be an in-app path such as /<product>/<page>",
       'links: key "mcp-setup" must match ^[a-z][A-Za-z0-9]{0,63}$',
       "links.mcp-setup must be an in-app path or an https: URL",
     ]);
@@ -96,7 +96,7 @@ describe("validateRegistry", () => {
         },
       }),
     ).toEqual([
-      "home must be an in-app path such as /motion/explore",
+      "home must be an in-app path such as /<product>/<page>",
       "home must not lead to the service of products[0] (motion): the registry's home is public",
       "links.docs must not lead to the service of products[0] (motion): links are public",
     ]);

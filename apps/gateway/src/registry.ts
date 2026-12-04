@@ -65,7 +65,7 @@ export function validateRegistry(value: unknown): string[] {
       );
   });
   if ("home" in value && !isInAppPath(value.home)) {
-    problems.push("home must be an in-app path such as /motion/explore");
+    problems.push("home must be an in-app path such as /<product>/<page>");
   }
   const service = serviceAt(value.home, services);
   if (service) {
