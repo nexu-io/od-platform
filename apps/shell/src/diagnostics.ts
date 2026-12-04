@@ -1,13 +1,19 @@
 /**
- * A log of mount events. Builds made with `VITE_OD_DIAGNOSTICS=1` (the browser tests) expose
- * it as `window.odShellDiagnostics`; other builds keep nothing.
+ * A log of mount events and of what the shell could not check. Builds made with
+ * `VITE_OD_DIAGNOSTICS=1` (the browser tests) expose it as `window.odShellDiagnostics`; other
+ * builds keep nothing.
  */
 export type ShellEvent =
   | { type: "mount-start" | "mounted"; product: string }
   | { type: "mount-failed"; product: string; detail: string }
   | { type: "unmounted"; product: string; leftoverNodes: number; leakedSubscriptions: number }
   /** A `mount()` that settled after `unmounted` (the shell stopped waiting) was unmounted. */
-  | { type: "unmounted-late"; product: string; leftoverNodes: number };
+  | { type: "unmounted-late"; product: string; leftoverNodes: number }
+  /**
+   * A back or forward to or from an entry without `history.state.idx`: the history coordinator
+   * could not place it and let it through unchecked (`routing/history.ts`).
+   */
+  | { type: "traversal-without-index"; from: string; to: string };
 
 const enabled = import.meta.env.VITE_OD_DIAGNOSTICS === "1";
 const events: (ShellEvent & { at: number })[] = [];

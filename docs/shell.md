@@ -194,6 +194,12 @@ What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
   product's router never sees a URL outside its base path. Traversals inside the product, or
   that start outside any product, pass untouched; the product's own `useBlocker` keeps
   working.
+- **How far a traversal goes** (`delta`) is the difference of the `history.state.idx` values
+  that react-router writes into each entry, which is why products must use react-router's
+  browser data router (contract §1.2). A traversal to or from an entry without `idx` (another
+  router, a plain `pushState`, a `#fragment` link) cannot be placed. It passes as before,
+  unchecked: no leave flow, and the product's router may see a URL outside its base path. The
+  coordinator records it as `traversal-without-index` (`from`, `to`) in the diagnostics.
 - **Navigation from the shell into the mounted product is a push followed by a marked
   `popstate`** (`syncRouters()`), which the product's router handles as a traversal. A replace
   is turned into a push (see the table).
@@ -215,6 +221,16 @@ Known limits:
 - `chrome@1` `navigate` with `replace: true` into the product's own pages adds a history entry.
 - If a replayed traversal does not leave the product after all (the session history changed in
   between), the product's route stays empty until the next navigation to another route.
+- A back or forward to or from an entry without `history.state.idx` passes unchecked (above).
+- **A navigation and a traversal started in the same task** can still reach a product's
+  router with a URL outside its base path: code that clicks a shell link and calls
+  `history.back()` in one go (or a product calling `chrome@1` `navigate`, then `back`, in one
+  handler) made the test products report foreign URLs, and in the production build the route
+  sometimes stayed empty with the URL on the other product. People cannot click that fast. The
+  B2a review reproduced it in 6 runs out of 6 (`review-race2.spec.ts`: from `/alpha`, ten
+  rounds, each in one task, of: click the shell's `/beta/settings` link, `history.back()`,
+  click its `/alpha` link, `history.forward()`). A fix, holding every traversal while a leave
+  or a navigation is in progress, is left to B2c.
 
 ## Leave guards
 

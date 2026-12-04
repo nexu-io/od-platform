@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { record, type ShellEvent } from "../diagnostics.ts";
 import { installHistoryCoordinator, type HistoryCoordinator, type PopHandler } from "./history.ts";
+
+vi.mock("../diagnostics.ts", () => ({ record: vi.fn<(event: ShellEvent) => void>() }));
 
 const ORIGIN = "https://shell.test";
 
@@ -82,6 +85,7 @@ async function settled() {
 afterEach(() => {
   coordinator?.dispose();
   coordinator = undefined;
+  vi.mocked(record).mockClear();
 });
 
 describe("installHistoryCoordinator", () => {
@@ -161,15 +165,36 @@ describe("installHistoryCoordinator", () => {
     expect(view.location.pathname).toBe("/alpha");
   });
 
-  it("passes traversals between entries without an index", async () => {
-    const { history, router: alpha } = setup();
-    view.history.pushState(null, "", "/plain");
+  it("passes traversals between entries without an index, and records each one", async () => {
+    const { history, router: alpha } = setup(["/alpha"]);
+    view.history.pushState(null, "", "/plain#section");
     const handler = vi.fn<PopHandler>(() => "hold");
     history.setPopHandler(handler);
     view.history.go(-1);
     await settled();
+    view.history.go(1);
+    await settled();
+    // Not a react-router entry on one side: the shell cannot tell how far the traversal goes,
+    // so it lets it through, as before, but no longer silently.
     expect(handler).not.toHaveBeenCalled();
-    expect(alpha.heard).toEqual(["/"]);
+    expect(alpha.heard).toEqual(["/alpha", "/plain"]);
+    expect(vi.mocked(record).mock.calls).toEqual([
+      [{ type: "traversal-without-index", from: "/plain#section", to: "/alpha" }],
+      [{ type: "traversal-without-index", from: "/alpha", to: "/plain#section" }],
+    ]);
+  });
+
+  it("records nothing for traversals it can place, its own reverts and replays", async () => {
+    const { history } = setup(["/alpha", "/beta"]);
+    history.setPopHandler((_attempt, resume) => {
+      resume();
+      return "hold";
+    });
+    view.history.go(-1);
+    await settled();
+    history.syncRouters();
+    expect(history.href()).toBe("/alpha");
+    expect(record).not.toHaveBeenCalled();
   });
 
   it("restores history and stops listening on dispose", async () => {

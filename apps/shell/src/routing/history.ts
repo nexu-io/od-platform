@@ -13,7 +13,12 @@
  *   traversal is stopped and reverted with `history.go(-delta)`, both invisible to the routers;
  *   `resume()` replays it later. The shell uses this so that a product's router never sees a
  *   traversal out of its base path: the shell takes the product down first.
+ * - How far a traversal goes comes from `history.state.idx`, which react-router's browser
+ *   routers write; that is why products must use one (contract §1.2). A traversal to or from an
+ *   entry without `idx` (another router, a plain `pushState`, a `#fragment` link) cannot be
+ *   placed: it passes unchecked, as it always did, and is recorded as a diagnostic event.
  */
+import { record } from "../diagnostics.ts";
 
 const SYNTHETIC = new WeakSet<Event>();
 
@@ -99,6 +104,9 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
       return changed();
     }
     const next = readIndex();
+    if (next === null || index === null) {
+      record({ type: "traversal-without-index", from: href, to: currentHref() });
+    }
     const delta = next === null || index === null ? 0 : next - index;
     if (handler && delta !== 0) {
       const attempt = {

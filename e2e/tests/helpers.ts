@@ -1,9 +1,16 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-/** The shell's mount log (`window.odShellDiagnostics`, diagnostics builds only). */
+/** The shell's diagnostics log (`window.odShellDiagnostics`, diagnostics builds only). */
 export type ShellEvent = {
-  type: "mount-start" | "mounted" | "mount-failed" | "unmounted" | "unmounted-late";
-  product: string;
+  type:
+    | "mount-start"
+    | "mounted"
+    | "mount-failed"
+    | "unmounted"
+    | "unmounted-late"
+    | "traversal-without-index";
+  /** Absent on `traversal-without-index`. */
+  product?: string;
   leftoverNodes?: number;
   leakedSubscriptions?: number;
 };
@@ -20,6 +27,7 @@ export async function shellEvents(page: Page): Promise<ShellEvent[]> {
 export async function liveMounts(page: Page): Promise<Record<string, number>> {
   const live: Record<string, number> = {};
   for (const event of await shellEvents(page)) {
+    if (!event.product) continue;
     const delta = event.type === "mount-start" ? 1 : event.type === "unmounted" ? -1 : 0;
     live[event.product] = (live[event.product] ?? 0) + delta;
   }

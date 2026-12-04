@@ -208,8 +208,14 @@ nodes, subscriptions or `popstate` listeners left after unmount; a `mount()` tha
 the product's route is gone, however late, is unmounted when it does. Two routers sharing one
 `window.history` need the shell to coordinate them; without that, the tests failed in four
 ways. What the shell does and what each failure looked like is in
-[the shell](shell.md#two-routers-one-history). For products this adds three rules:
+[the shell](shell.md#two-routers-one-history). For products this adds four rules:
 
+- **Use react-router's browser data router (`createBrowserRouter`), at the shell's major
+  version** (8 today). The shell holds a back or forward that would leave the product, and
+  measures how far it goes, by the position react-router writes into each history entry
+  (`history.state.idx`). Another router, or an entry without that position, gives the shell
+  nothing to measure: such a traversal passes unchecked, without the leave flow, and the shell
+  only records it as a diagnostic event.
 - **Dispose the router in `unmount()`.** A react-router data router listens to `popstate`
   until `router.dispose()`; a product that only unmounts its React root leaves a listener that
   keeps reacting to every later URL.
@@ -217,7 +223,8 @@ ways. What the shell does and what each failure looked like is in
   under its basename, so other products and shell pages are reached with `chrome@1`
   `navigate`. The product's router never sees a URL outside its base path: before a back or
   forward out of the product reaches any router, the shell runs the leave flow and unmounts
-  the product.
+  the product. One exception is known: a navigation and a traversal started in the same task
+  ([the shell](shell.md#two-routers-one-history), known limits).
 - **`navigate` with `replace: true` into the product's own pages is a push.** The shell's push
   reaches the product's router as a traversal; a replace would reach a product's `useBlocker`
   as a traversal of 0, which react-router answers with `history.go(0)`, a reload.
