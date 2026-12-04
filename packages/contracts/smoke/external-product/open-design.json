@@ -1,0 +1,32 @@
+{
+  "specVersion": "1",
+  "name": "acme",
+  "title": "Acme Studio",
+  "version": "1.0.0",
+  "od": {
+    "kind": "product",
+    "capabilities": ["storage@1", "chrome@1", "i18n@1", "tracking@1"],
+    "optionalCapabilities": ["models@1"],
+    "app": {
+      "mount": {
+        "expose": "./AcmeStudio",
+        "version": "1"
+      },
+      "nav": [
+        {
+          "path": "/",
+          "label": "nav.home"
+        }
+      ],
+      "panels": [
+        {
+          "expose": "./AcmePanel",
+          "version": "1"
+        }
+      ]
+    },
+    "tracking": {
+      "product": "acme-web"
+    }
+  }
+}

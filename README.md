@@ -9,10 +9,31 @@
 The OpenDesign platform: shell, contracts, shell SDK, gateway and deployment config for
 openX product apps. Product apps (Motion, Game, …) live in their own repositories.
 
-Status: early pilot (B0 skeleton). See `AGENTS.md` for layout and commands.
+Status: early pilot. The contract and the shell SDK (`packages/contracts`, `packages/shell-sdk`)
+are pre-release, at `0.1.0-alpha.0`; the shell, the gateway, the dev runtime and the deployment
+config are still the B0 skeleton. See `AGENTS.md` for layout and commands.
 
 ```sh
 corepack enable
 pnpm install
 pnpm check
 ```
+
+## Installing the packages
+
+Product repositories install the contract and the shell SDK from the public npm registry, where
+they are distributed under the `@open-design` scope with the `alpha` dist-tag while the contract
+is pre-release:
+
+```sh
+pnpm add @open-design/contracts@alpha @open-design/shell-sdk@alpha
+```
+
+`@open-design/dev-runtime` (B6) will be distributed the same way. Publishing will run in CI with
+npm trusted publishing (OIDC), without a stored token; that workflow is not configured yet. See
+[`docs/contract.md`](docs/contract.md) for the contract itself.
+
+## License
+
+Apache-2.0. The text is in [`LICENSE`](LICENSE); every package published from `packages/`
+carries the same file.

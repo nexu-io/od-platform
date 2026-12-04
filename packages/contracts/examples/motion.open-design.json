@@ -1,0 +1,41 @@
+{
+  "$schema": "../schema/product-manifest.v1.json",
+  "specVersion": "1",
+  "name": "motion",
+  "title": "OpenMotion",
+  "version": "0.1.0",
+  "od": {
+    "kind": "product",
+    "capabilities": [
+      "session@1",
+      "billing@1",
+      "tracking@1",
+      "i18n@1",
+      "storage@1",
+      "projects@1",
+      "chrome@1",
+      "events@1"
+    ],
+    "optionalCapabilities": ["models@1"],
+    "app": {
+      "mount": {
+        "expose": "./App",
+        "version": "1"
+      },
+      "nav": [
+        {
+          "path": "/",
+          "label": "Motion Studio"
+        },
+        {
+          "path": "/skills",
+          "label": "Skills"
+        },
+        {
+          "path": "/brand-kit",
+          "label": "Brand Kit"
+        }
+      ]
+    }
+  }
+}

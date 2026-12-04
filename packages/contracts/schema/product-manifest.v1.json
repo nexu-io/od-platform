@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://open-design.ai/schemas/product.v1.json",
+  "title": "OpenDesign product manifest (v1)",
+  "description": "Schema for the `open-design.json` of a product app (`od.kind = \"product\"`). The envelope (`specVersion`, `name`, `version`, `od.kind`, `od.capabilities`, `od.optionalCapabilities`) is frozen; every other field below is optional and checked only when present. Any field not listed here is allowed and ignored by hosts that do not know it. Kept in agreement with `validateManifest()` in @open-design/contracts by a test.",
+  "type": "object",
+  "required": ["specVersion", "name", "version", "od"],
+  "additionalProperties": true,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "specVersion": {
+      "description": "Manifest spec version, a positive integer string. A host refuses manifests above the highest version it supports.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "name": {
+      "description": "The product id, short and the only one (`motion`, `game`): the API path (`/api/<name>/`), the storage prefix (`od.<name>.`), the event namespace (`<name>:`), the message namespace, the registry name and `HostInfo.product`. See docs/contract.md, product identity.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "maxLength": 64
+    },
+    "title": {
+      "description": "Display name, e.g. `OpenMotion`. Only shown to people; never an id.",
+      "type": "string",
+      "minLength": 1
+    },
+    "title_i18n": {
+      "description": "Display name per locale; falls back to `title`.",
+      "$ref": "#/$defs/LocalizedText"
+    },
+    "version": {
+      "description": "Version of the product package.",
+      "type": "string",
+      "minLength": 1
+    },
+    "od": {
+      "type": "object",
+      "required": ["kind", "capabilities"],
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "const": "product"
+        },
+        "capabilities": {
+          "description": "Capabilities the product cannot run without, as `name@major`.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/CapabilityId"
+          }
+        },
+        "optionalCapabilities": {
+          "description": "Capabilities the product uses when the host offers them and hides features for otherwise.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/CapabilityId"
+          }
+        },
+        "app": {
+          "description": "The product's user interface: one mount point. The shell routes `/<name>/*` to it and mounts it with `basePath` `/<name>`.",
+          "type": "object",
+          "required": ["mount"],
+          "additionalProperties": true,
+          "properties": {
+            "mount": {
+              "$ref": "#/$defs/MountEntry"
+            },
+            "nav": {
+              "description": "Navigation entries the shell shows for the product, in this order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NavItem"
+              }
+            }
+          }
+        },
+        "tracking": {
+          "description": "Overrides the product id the shell adds to every analytics event, to continue an existing series; defaults to `name`.",
+          "type": "object",
+          "required": ["product"],
+          "additionalProperties": true,
+          "properties": {
+            "product": {
+              "$ref": "#/$defs/Namespace"
+            }
+          }
+        },
+        "storage": {
+          "description": "The product's stored data.",
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "schemaVersion": {
+              "description": "Schema version of the stored data, part of every storage key (`od.<name>.v<schemaVersion>.<key>`). Defaults to 1.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "CapabilityId": {
+      "type": "string",
+      "pattern": "^([a-z][a-zA-Z0-9-]*(?:\\.[a-z][a-zA-Z0-9-]*)*)@([1-9][0-9]{0,8})$"
+    },
+    "MountEntry": {
+      "description": "The product's mount entry. A host that does not know `version` does not load the product.",
+      "type": "object",
+      "required": ["expose", "version"],
+      "additionalProperties": true,
+      "properties": {
+        "expose": {
+          "description": "Module exporting `mount`, as a package export subpath; also the module federation exposed module.",
+          "type": "string",
+          "pattern": "^\\./[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*$"
+        },
+        "version": {
+          "description": "Version of the mount entry the module implements; `1` is `mount(el, ctx)`.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      }
+    },
+    "NavItem": {
+      "type": "object",
+      "required": ["path", "label"],
+      "additionalProperties": true,
+      "properties": {
+        "path": {
+          "description": "Path inside the product, relative to its `basePath`: `/` or static segments such as `/brand-kit`.",
+          "type": "string",
+          "pattern": "^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*)?$"
+        },
+        "label": {
+          "description": "Message key of the label in the product's message namespace, which is its `name`.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "LocalizedText": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "Namespace": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "maxLength": 64
+    }
+  }
+}

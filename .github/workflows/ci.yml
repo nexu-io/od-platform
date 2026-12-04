@@ -20,6 +20,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The API check reads the snapshots on the base commit.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -34,9 +37,18 @@ jobs:
         run: pnpm size
       - name: Build
         run: pnpm build
+      - name: API snapshot and base comparison
+        # Pull requests compare with the base branch, pushes to main with the previous main.
+        run: node scripts/check-api.mjs --base "$API_BASE"
+        env:
+          API_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
       - name: Typecheck
         run: pnpm typecheck
       - name: Test
         run: pnpm test
+      - name: Contract tests from the packed tarball
+        run: pnpm contract:pack
+      - name: License in every package and tarball
+        run: pnpm license:check
       - name: Unused code (knip)
         run: pnpm knip

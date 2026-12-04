@@ -6,5 +6,7 @@
     },
     "apps/*": {},
     "packages/*": {}
-  }
+  },
+  "ignore": ["packages/contracts/smoke/**"],
+  "ignoreFiles": ["packages/*/api/*.api.d.ts"]
 }
