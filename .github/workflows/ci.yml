@@ -13,42 +13,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Single required check. od-harness (A3) will provide this job as a reusable
-  # workflow; until then it lives here with the same name.
+  # The single required check, reported as `harness-gates / harness-gates`. od-harness's
+  # reusable workflow checks out the full history, installs with the frozen lockfile and runs
+  # its gates (oxlint with .oxlintrc.json, `od-harness size`, `od-harness ratchet` against the
+  # base), then the commands below in order. Every command runs even after a failure; the job
+  # fails if any failed. `pnpm check` runs the same steps locally.
   harness-gates:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          # The API check reads the snapshots on the base commit.
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Format
-        run: pnpm format:check
-      - name: Lint
-        run: pnpm lint
-      - name: File size budget
-        run: pnpm size
-      - name: Build
-        run: pnpm build
-      - name: API snapshot and base comparison
-        # Pull requests compare with the base branch, pushes to main with the previous main.
-        run: node scripts/check-api.mjs --base "$API_BASE"
-        env:
-          API_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-      - name: Typecheck
-        run: pnpm typecheck
-      - name: Test
-        run: pnpm test
-      - name: Contract tests from the packed tarball
-        run: pnpm contract:pack
-      - name: License in every package and tarball
-        run: pnpm license:check
-      - name: Unused code (knip)
-        run: pnpm knip
+    uses: nexu-io/od-harness/.github/workflows/gates.yml@v1
+    with:
+      commands: |
+        pnpm format:check
+        pnpm build
+        # API snapshots, and no breaking change against the base: the PR base, or the previous
+        # main commit on a push (HARNESS_BASE_REF, set by gates.yml).
+        node scripts/check-api.mjs --base "$HARNESS_BASE_REF"
+        pnpm typecheck
+        pnpm test
+        pnpm contract:pack
+        pnpm license:check
+        pnpm knip
