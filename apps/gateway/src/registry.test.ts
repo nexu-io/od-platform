@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import { parseRegistry, validateRegistry } from "./registry.ts";
 
 describe("validateRegistry", () => {
-  it.each(["../../../registry/products.json"])("accepts the registry file %s", (file) => {
-    const text = readFileSync(new URL(file, import.meta.url), "utf8");
-    expect(validateRegistry(JSON.parse(text))).toEqual([]);
-  });
+  it.each(["../../../registry/products.json", "../../../e2e/registry.json"])(
+    "accepts the registry file %s",
+    (file) => {
+      const text = readFileSync(new URL(file, import.meta.url), "utf8");
+      expect(validateRegistry(JSON.parse(text))).toEqual([]);
+    },
+  );
 
   it("accepts products with features, home and links", () => {
     expect(

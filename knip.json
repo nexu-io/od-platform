@@ -5,7 +5,16 @@
       "entry": ["scripts/*.mjs"]
     },
     "apps/*": {},
-    "packages/*": {}
+    "packages/*": {},
+    "fixtures/*": {},
+    "e2e": {
+      "ignoreDependencies": [
+        "@open-design/fixture-product-alpha",
+        "@open-design/fixture-product-beta",
+        "@open-design/fixture-product-delta",
+        "@open-design/fixture-product-gamma"
+      ]
+    }
   },
   "ignore": ["packages/contracts/smoke/**"],
   "ignoreFiles": ["packages/*/api/*.api.d.ts"]

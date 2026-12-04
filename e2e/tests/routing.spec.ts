@@ -1,0 +1,141 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  consoleLog,
+  expectCleanUnmounts,
+  expectNotReloaded,
+  markPage,
+  productRoot,
+  sawForeignUrl,
+  shellEvents,
+  shellNav,
+} from "./helpers.ts";
+
+const starts = async (page: Page, product: string) =>
+  (await shellEvents(page)).filter((e) => e.type === "mount-start" && e.product === product).length;
+
+test("navigation inside a product stays in its router, and the shell's navigation follows", async ({
+  page,
+}) => {
+  await page.goto("/alpha");
+  await expect(page.getByTestId("alpha-title")).toBeVisible();
+  await markPage(page);
+  const mounts = await starts(page, "alpha");
+  const alphaNav = page.getByRole("navigation", { name: "Alpha" });
+
+  await alphaNav.getByRole("link", { name: "Explore" }).click();
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
+  await expect(page).toHaveURL(/\/alpha\/explore$/);
+  // The shell's router did not see that push; its navigation reads the URL from the coordinator.
+  await expect(shellNav(page).getByRole("link", { name: "Explore" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(shellNav(page).getByRole("link", { name: "Alpha home" })).not.toHaveAttribute(
+    "aria-current",
+  );
+
+  await page.getByRole("link", { name: "quasar" }).click();
+  await expect(page.getByRole("heading", { name: "Alpha item quasar" })).toBeVisible();
+  await expect(page).toHaveTitle("Alpha · quasar");
+  expect(await starts(page, "alpha")).toBe(mounts);
+  await expectNotReloaded(page);
+});
+
+test("the shell's navigation reaches a product's sub-paths without remounting it", async ({
+  page,
+}) => {
+  await page.goto("/alpha");
+  await expect(page.getByTestId("alpha-title")).toBeVisible();
+  await markPage(page);
+  const mounts = await starts(page, "alpha");
+
+  await shellNav(page).getByRole("link", { name: "Explore" }).click();
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
+  await expect(page).toHaveURL(/\/alpha\/explore$/);
+  await shellNav(page).getByRole("link", { name: "Editor" }).click();
+  await expect(page.getByRole("heading", { name: "Alpha editor" })).toBeVisible();
+  // Back in the product's router, after a shell push into it.
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
+  // Same page as the shell's current entry: still a push, and the product follows.
+  await shellNav(page).getByRole("link", { name: "Alpha home" }).click();
+  await expect(page.getByTestId("alpha-title")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
+
+  expect(await starts(page, "alpha")).toBe(mounts);
+  await expectNotReloaded(page);
+});
+
+test("back and forward move through both products and both routers", async ({ page }) => {
+  const log = consoleLog(page);
+  await page.goto("/alpha");
+  await expect(page.getByTestId("alpha-title")).toBeVisible();
+  await markPage(page);
+  const alphaNav = page.getByRole("navigation", { name: "Alpha" });
+  await alphaNav.getByRole("link", { name: "Explore" }).click();
+  await page.getByRole("link", { name: "comet" }).click();
+  await expect(page.getByRole("heading", { name: "Alpha item comet" })).toBeVisible();
+  await shellNav(page).getByRole("link", { name: "Beta settings" }).click();
+  await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+
+  const steps: [() => Promise<unknown>, RegExp, () => Promise<void>][] = [
+    [
+      () => page.goBack(),
+      /\/alpha\/explore\/comet$/,
+      () => expect(page.getByRole("heading", { name: "Alpha item comet" })).toBeVisible(),
+    ],
+    [
+      () => page.goBack(),
+      /\/alpha\/explore$/,
+      () => expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible(),
+    ],
+    [() => page.goBack(), /\/alpha$/, () => expect(page.getByTestId("alpha-title")).toBeVisible()],
+    [
+      () => page.goForward(),
+      /\/alpha\/explore$/,
+      () => expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible(),
+    ],
+    [
+      () => page.goForward(),
+      /\/alpha\/explore\/comet$/,
+      () => expect(page.getByRole("heading", { name: "Alpha item comet" })).toBeVisible(),
+    ],
+    [
+      () => page.goForward(),
+      /\/beta\/settings$/,
+      () => expect(page.getByTestId("beta-title")).toHaveText("Beta settings"),
+    ],
+    [
+      () => page.goBack(),
+      /\/alpha\/explore\/comet$/,
+      () => expect(page.getByRole("heading", { name: "Alpha item comet" })).toBeVisible(),
+    ],
+  ];
+  for (const [move, url, check] of steps) {
+    await move();
+    await expect(page).toHaveURL(url);
+    await check();
+    await expect(productRoot(page)).toHaveCount(1);
+  }
+  await expectNotReloaded(page);
+  await expectCleanUnmounts(page);
+  // Neither product's router ever saw a URL outside its base path.
+  expect(log.filter(sawForeignUrl)).toEqual([]);
+});
+
+test("a product moves to another product through chrome@1 navigate", async ({ page }) => {
+  const log = consoleLog(page);
+  await page.goto("/alpha");
+  await page.getByTestId("alpha-open-beta").click();
+  await expect(page).toHaveURL(/\/beta\/settings$/);
+  await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+  await expect(page).toHaveTitle("Beta · Beta settings");
+  await page.getByTestId("beta-open-alpha").click();
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
+  await expect(productRoot(page)).toHaveCount(1);
+  await page.goBack();
+  await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+  await expectCleanUnmounts(page);
+  expect(log.filter(sawForeignUrl)).toEqual([]);
+});

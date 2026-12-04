@@ -1,0 +1,22 @@
+{
+  "name": "@open-design/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Browser tests of the shell with test-only products (B2a). Never published.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "e2e": "playwright test",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@open-design/contracts": "workspace:*",
+    "@open-design/fixture-product-alpha": "workspace:*",
+    "@open-design/fixture-product-beta": "workspace:*",
+    "@open-design/fixture-product-delta": "workspace:*",
+    "@open-design/fixture-product-gamma": "workspace:*",
+    "@playwright/test": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,10 @@
+/*
+ * Alpha's styles: Tailwind CSS 4 without preflight (the shell carries the only one) and with
+ * the theme as a reference, so utilities fall back to Tailwind's values instead of emitting
+ * variables on :root. Design tokens come from the shell as `--od-*` variables.
+ * vite.config.ts strips Tailwind's `@layer properties` fallback, a global `*` rule.
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme) theme(reference);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "./";

@@ -1,0 +1,140 @@
+import { LEAVE_GUARD_TIMEOUT_MS } from "@open-design/contracts";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  consoleLog,
+  expectCleanUnmounts,
+  expectNotReloaded,
+  forbidDialogs,
+  markPage,
+  productRoot,
+  sawForeignUrl,
+  shellNav,
+} from "./helpers.ts";
+
+/** Opens alpha's editor from beta, so that "back" leads out of alpha, and leaves a draft. */
+async function dirtyEditor(page: Page, { flushOnLeave }: { flushOnLeave: boolean }) {
+  await page.clock.install();
+  await page.goto("/beta");
+  await expect(page.getByTestId("beta-title")).toHaveText("Beta home");
+  await shellNav(page).getByRole("link", { name: "Editor" }).click();
+  await expect(page.getByRole("heading", { name: "Alpha editor" })).toBeVisible();
+  if (!flushOnLeave) await page.getByLabel("Save when the shell asks to leave").uncheck();
+  await page.getByLabel("Draft").fill("unsaved words");
+  await expect(page.getByTestId("alpha-dirty")).toHaveText("unsaved · guarded");
+  await markPage(page);
+}
+
+test("a product that saves when asked to leave is left without a question", async ({ page }) => {
+  forbidDialogs(page);
+  const log = consoleLog(page);
+  await dirtyEditor(page, { flushOnLeave: true });
+  await shellNav(page).getByRole("link", { name: "Beta settings" }).click();
+  await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+  expect(log).toContain("[alpha] leaveRequested navigate");
+  await expect(productRoot(page, "alpha")).toHaveCount(0);
+  await expectNotReloaded(page);
+  await expectCleanUnmounts(page);
+});
+
+test("a guard still set after the timeout asks the user: cancel stays, confirm leaves", async ({
+  page,
+}) => {
+  await dirtyEditor(page, { flushOnLeave: false });
+  const link = shellNav(page).getByRole("link", { name: "Beta settings" });
+
+  let dialog = page.waitForEvent("dialog");
+  await link.click();
+  // Nothing is asked before the timeout.
+  await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS - 1_000);
+  await expect(page.getByRole("heading", { name: "Alpha editor" })).toBeVisible();
+  await page.clock.fastForward(1_000);
+  let asked = await dialog;
+  expect(asked.type()).toBe("confirm");
+  expect(asked.message()).toBe("Alpha has unsaved changes.");
+  await asked.dismiss();
+  await expect(page).toHaveURL(/\/alpha\/editor$/);
+  await expect(page.getByLabel("Draft")).toHaveValue("unsaved words");
+
+  dialog = page.waitForEvent("dialog");
+  await link.click();
+  await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
+  asked = await dialog;
+  await asked.accept();
+  await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+  await expectNotReloaded(page);
+  await expectCleanUnmounts(page);
+});
+
+test("back out of a guarded product asks too; cancel keeps the product as it was", async ({
+  page,
+}) => {
+  const log = consoleLog(page);
+  await dirtyEditor(page, { flushOnLeave: false });
+
+  let dialog = page.waitForEvent("dialog");
+  await page.goBack({ waitUntil: "commit" });
+  await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
+  await (await dialog).dismiss();
+  // The traversal was undone before either router saw it: same URL, same mounted editor.
+  await expect(page).toHaveURL(/\/alpha\/editor$/);
+  await expect(page.getByLabel("Draft")).toHaveValue("unsaved words");
+  await expect(shellNav(page).getByRole("link", { name: "Editor" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+
+  dialog = page.waitForEvent("dialog");
+  await page.goBack({ waitUntil: "commit" });
+  await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
+  await (await dialog).accept();
+  await expect(page.getByTestId("beta-title")).toHaveText("Beta home");
+  await expect(page).toHaveURL(/\/beta$/);
+  await expect(productRoot(page, "alpha")).toHaveCount(0);
+
+  // Forward returns to a fresh editor.
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "Alpha editor" })).toBeVisible();
+  await expect(page.getByLabel("Draft")).toHaveValue("");
+  await expectNotReloaded(page);
+  await expectCleanUnmounts(page);
+  expect(log.filter(sawForeignUrl)).toEqual([]);
+});
+
+test("the product's own blocker guards its pages, against the shell's navigation too", async ({
+  page,
+}) => {
+  forbidDialogs(page);
+  await dirtyEditor(page, { flushOnLeave: true });
+  const discard = page.getByRole("dialog", { name: "Discard changes?" });
+
+  // A link inside the product: the product's router blocks the push.
+  await page
+    .getByRole("navigation", { name: "Alpha" })
+    .getByRole("link", { name: "Explore" })
+    .click();
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Stay" }).click();
+  await expect(page).toHaveURL(/\/alpha\/editor$/);
+
+  // The shell's navigation into the product: a push plus a popstate, which the product's
+  // blocker undoes with history.go(-1).
+  await shellNav(page).getByRole("link", { name: "Explore" }).click();
+  await expect(discard).toBeVisible();
+  await expect(page).toHaveURL(/\/alpha\/editor$/);
+  await discard.getByRole("button", { name: "Stay" }).click();
+  await expect(page.getByLabel("Draft")).toHaveValue("unsaved words");
+  await expect(shellNav(page).getByRole("link", { name: "Editor" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+
+  await shellNav(page).getByRole("link", { name: "Explore" }).click();
+  await discard.getByRole("button", { name: "Discard" }).click();
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
+  await expect(page).toHaveURL(/\/alpha\/explore$/);
+  await expect(shellNav(page).getByRole("link", { name: "Explore" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expectNotReloaded(page);
+});

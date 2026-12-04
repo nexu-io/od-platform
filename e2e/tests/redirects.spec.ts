@@ -1,0 +1,43 @@
+import { expect, test } from "@playwright/test";
+
+test("/ leads to the registry's home", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/alpha\/explore$/);
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
+});
+
+test("old URLs move under their product, with the query string and the hash", async ({ page }) => {
+  const cases: [string, string][] = [
+    ["/editor/p_1?session=s_1#project/p_1?t=3", "/motion/editor/p_1?session=s_1#project/p_1?t=3"],
+    ["/models/openai/gpt-image?tab=pricing", "/motion/models/openai/gpt-image?tab=pricing"],
+    ["/studios/game", "/game"],
+    ["/studios/shorts", "/motion/studios/shorts"],
+    ["/?page=skills&embed=1#project/p_2", "/motion/?page=skills&embed=1#project/p_2"],
+    ["/#project/p_3", "/motion/#project/p_3"],
+  ];
+  for (const [from, to] of cases) {
+    await page.goto(from);
+    await expect(page, from).toHaveURL(new RegExp(`${to.replace(/[?.*+^$()[\]{}|\\]/g, "\\$&")}$`));
+    // Motion and Game are enabled in the registry but not built into this shell.
+    await expect(page.getByTestId("product-notice")).toHaveAttribute(
+      "data-od-notice",
+      "unavailable",
+    );
+  }
+});
+
+test("unknown and hostile URLs stay in the app and show not found", async ({ page, baseURL }) => {
+  const origin = new URL(baseURL ?? "").origin;
+  for (const path of [
+    "/nowhere",
+    "//evil.example/editor",
+    "/editor//evil.example",
+    "/models//evil.example",
+  ]) {
+    // Absolute, so that `//evil.example` is a path on the shell's origin, as a pasted link is.
+    await page.goto(`${origin}${path}`);
+    await expect(page.getByTestId("not-found"), path).toBeVisible();
+    expect(new URL(page.url()).origin, path).toBe(origin);
+    expect(page.url(), path).not.toContain("/motion");
+  }
+});

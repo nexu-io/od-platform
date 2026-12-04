@@ -24,7 +24,13 @@
       "error",
       {
         "shell": ["apps/shell/"],
-        "product": ["fixtures/", "packages/contracts/smoke/external-product/"]
+        "product": ["fixtures/", "packages/contracts/smoke/external-product/"],
+        "aliases": {
+          "@open-design/fixture-product-alpha": "fixtures/product-alpha/",
+          "@open-design/fixture-product-beta": "fixtures/product-beta/",
+          "@open-design/fixture-product-delta": "fixtures/product-delta/",
+          "@open-design/fixture-product-gamma": "fixtures/product-gamma/"
+        }
       }
     ]
   },
@@ -41,6 +47,10 @@
     },
     {
       "files": ["apps/gateway/src/env.ts", "apps/shell/env.ts", "scripts/lib/env.mjs"],
+      "rules": { "od/no-process-env": "off" }
+    },
+    {
+      "files": ["e2e/env.ts"],
       "rules": { "od/no-process-env": "off" }
     },
     {

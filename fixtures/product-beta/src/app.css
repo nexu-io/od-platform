@@ -1,0 +1,16 @@
+/* Beta scopes plain CSS to its root instead of using Tailwind (docs/contract.md §4). */
+[data-od-product="beta"] .beta-page {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+
+[data-od-product="beta"] .beta-title {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+[data-od-product="beta"] .beta-link {
+  color: var(--od-color-accent);
+  text-decoration: underline;
+}

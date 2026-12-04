@@ -1,6 +1,9 @@
 packages:
   - apps/*
   - packages/*
+  # Test-only products and the browser tests; private, never published.
+  - fixtures/*
+  - e2e
 
 # Exact versions only. Tooling follows the stack baseline (decision 12 in the
 # implementation plan); UI dependencies match openmotion so the build-time
@@ -32,6 +35,8 @@ catalog:
   # gateway
   hono: 4.13.23
   "@hono/node-server": 2.1.11
+  # browser tests (e2e/)
+  "@playwright/test": 1.65.2
 
 # pnpm installs a version only once it is a day old (minimumReleaseAge). od-harness's first
 # release was published on 2026-12-04; drop this entry in the next change after 2026-12-05.
