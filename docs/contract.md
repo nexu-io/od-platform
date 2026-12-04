@@ -216,8 +216,10 @@ ways. What the shell does and what each failure looked like is in
   version** (8 today). The shell holds a back or forward that would leave the product, and
   measures how far it goes, by the position react-router writes into each history entry
   (`history.state.idx`). Another router, or an entry without that position, gives the shell
-  nothing to measure: such a traversal passes unchecked, without the leave flow, and the shell
-  only records it as a diagnostic event.
+  nothing to measure: such a traversal passes unchecked, without the leave flow. The shell
+  warns about it in the console in development builds and records it in diagnostics builds;
+  production builds report nothing yet. Once the shell provides `tracking@1` (B2b), it reports
+  such traversals there.
 - **Dispose the router in `unmount()`.** A react-router data router listens to `popstate`
   until `router.dispose()`; a product that only unmounts its React root leaves a listener that
   keeps reacting to every later URL.

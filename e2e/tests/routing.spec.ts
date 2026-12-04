@@ -195,3 +195,25 @@ test("a product moves to another product through chrome@1 navigate", async ({ pa
   await expectCleanUnmounts(page);
   expect(log.filter(sawForeignUrl)).toEqual([]);
 });
+
+test("a back or forward the shell cannot place warns in development and is recorded", async ({
+  page,
+}, testInfo) => {
+  // An entry without history.state.idx (here a plain pushState) leaves the shell nothing to
+  // measure: the traversal passes unchecked. The dev server warns; this build, like the
+  // preview, has diagnostics on and records it; a production build says nothing (empty.spec).
+  const log = consoleLog(page);
+  await page.goto("/alpha");
+  await expect(page.getByTestId("alpha-title")).toBeVisible();
+  await page.evaluate(() => history.pushState(null, "", "/alpha/plain"));
+  await page.goBack();
+  await expect(page).toHaveURL(/\/alpha$/);
+  const traversals = (await shellEvents(page)).filter(
+    (event) => event.type === "traversal-without-index",
+  );
+  expect(traversals).toEqual([
+    expect.objectContaining({ from: "/alpha/plain", to: "/alpha" }) as unknown,
+  ]);
+  const warnings = log.filter((line) => line.includes("passed unchecked"));
+  expect(warnings).toHaveLength(testInfo.project.name === "dev" ? 1 : 0);
+});

@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { record, type ShellEvent } from "../diagnostics.ts";
+import { reportUnchecked, type ShellEvent } from "../diagnostics.ts";
 import { installHistoryCoordinator, type HistoryCoordinator, type PopHandler } from "./history.ts";
 
-vi.mock("../diagnostics.ts", () => ({ record: vi.fn<(event: ShellEvent) => void>() }));
+vi.mock("../diagnostics.ts", () => ({
+  reportUnchecked: vi.fn<(event: ShellEvent, warning: string) => void>(),
+}));
 
 const ORIGIN = "https://shell.test";
 
@@ -85,7 +87,7 @@ async function settled() {
 afterEach(() => {
   coordinator?.dispose();
   coordinator = undefined;
-  vi.mocked(record).mockClear();
+  vi.mocked(reportUnchecked).mockClear();
 });
 
 describe("installHistoryCoordinator", () => {
@@ -165,7 +167,7 @@ describe("installHistoryCoordinator", () => {
     expect(view.location.pathname).toBe("/alpha");
   });
 
-  it("passes traversals between entries without an index, and records each one", async () => {
+  it("passes traversals between entries without an index, and reports each one", async () => {
     const { history, router: alpha } = setup(["/alpha"]);
     view.history.pushState(null, "", "/plain#section");
     const handler = vi.fn<PopHandler>(() => "hold");
@@ -178,13 +180,14 @@ describe("installHistoryCoordinator", () => {
     // so it lets it through, as before, but no longer silently.
     expect(handler).not.toHaveBeenCalled();
     expect(alpha.heard).toEqual(["/alpha", "/plain"]);
-    expect(vi.mocked(record).mock.calls).toEqual([
-      [{ type: "traversal-without-index", from: "/plain#section", to: "/alpha" }],
-      [{ type: "traversal-without-index", from: "/alpha", to: "/plain#section" }],
+    const warning = expect.stringContaining("passed unchecked, without the leave flow") as string;
+    expect(vi.mocked(reportUnchecked).mock.calls).toEqual([
+      [{ type: "traversal-without-index", from: "/plain#section", to: "/alpha" }, warning],
+      [{ type: "traversal-without-index", from: "/alpha", to: "/plain#section" }, warning],
     ]);
   });
 
-  it("records nothing for traversals it can place, its own reverts and replays", async () => {
+  it("reports nothing for traversals it can place, its own reverts and replays", async () => {
     const { history } = setup(["/alpha", "/beta"]);
     history.setPopHandler((_attempt, resume) => {
       resume();
@@ -194,7 +197,7 @@ describe("installHistoryCoordinator", () => {
     await settled();
     history.syncRouters();
     expect(history.href()).toBe("/alpha");
-    expect(record).not.toHaveBeenCalled();
+    expect(reportUnchecked).not.toHaveBeenCalled();
   });
 
   it("restores history and stops listening on dispose", async () => {

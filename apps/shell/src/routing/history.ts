@@ -16,9 +16,11 @@
  * - How far a traversal goes comes from `history.state.idx`, which react-router's browser
  *   routers write; that is why products must use one (contract §1.2). A traversal to or from an
  *   entry without `idx` (another router, a plain `pushState`, a `#fragment` link) cannot be
- *   placed: it passes unchecked, as it always did, and is recorded as a diagnostic event.
+ *   placed: it passes unchecked, as it always did, and is reported (`reportUnchecked`: a
+ *   warning in development builds, an event in diagnostics builds, nothing yet in production
+ *   builds).
  */
-import { record } from "../diagnostics.ts";
+import { reportUnchecked } from "../diagnostics.ts";
 
 const SYNTHETIC = new WeakSet<Event>();
 
@@ -105,7 +107,11 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
     }
     const next = readIndex();
     if (next === null || index === null) {
-      record({ type: "traversal-without-index", from: href, to: currentHref() });
+      const to = currentHref();
+      reportUnchecked(
+        { type: "traversal-without-index", from: href, to },
+        `back or forward from ${href} to ${to} passed unchecked, without the leave flow: an entry without history.state.idx, which react-router's browser router writes (contract §1.2)`,
+      );
     }
     const delta = next === null || index === null ? 0 : next - index;
     if (handler && delta !== 0) {

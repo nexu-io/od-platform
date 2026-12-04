@@ -202,7 +202,10 @@ What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
   browser data router (contract §1.2). A traversal to or from an entry without `idx` (another
   router, a plain `pushState`, a `#fragment` link) cannot be placed. It passes as before,
   unchecked: no leave flow, and the product's router may see a URL outside its base path. The
-  coordinator records it as `traversal-without-index` (`from`, `to`) in the diagnostics.
+  coordinator reports it (`reportUnchecked()` in `diagnostics.ts`): a `console.warn` in
+  development builds, a `traversal-without-index` event (`from`, `to`) in diagnostics builds,
+  nothing yet in production builds. B2b reports it through `tracking@1` once the shell
+  provides that capability.
 - **Navigation from the shell into the mounted product is a push followed by a marked
   `popstate`** (`syncRouters()`), which the product's router handles as a traversal. A replace
   is turned into a push (see the table).
