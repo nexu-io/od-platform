@@ -21,7 +21,7 @@
     "license:check": "node scripts/check-license.mjs"
   },
   "devDependencies": {
-    "@opendesignai/harness": "file:/Users/heggria/code/.repro/mfe-pilot-20261203/out/release/opendesignai-harness-0.1.0-alpha.0.tgz",
+    "@opendesignai/harness": "0.1.0-alpha.0",
     "@types/node": "catalog:",
     "knip": "catalog:",
     "oxfmt": "catalog:",

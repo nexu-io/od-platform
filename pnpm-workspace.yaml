@@ -28,6 +28,11 @@ catalog:
   hono: 4.13.23
   "@hono/node-server": 2.1.11
 
+# pnpm installs a version only once it is a day old (minimumReleaseAge). od-harness's first
+# release was published on 2026-12-04; drop this entry in the next change after 2026-12-05.
+minimumReleaseAgeExclude:
+  - "@opendesignai/harness@0.1.0-alpha.0"
+
 permissions:
   tsdown:
     skills: false

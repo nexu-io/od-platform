@@ -240,8 +240,8 @@ importers:
   .:
     devDependencies:
       '@opendesignai/harness':
-        specifier: file:/Users/heggria/code/.repro/mfe-pilot-20261203/out/release/opendesignai-harness-0.1.0-alpha.0.tgz
-        version: file:../../../.repro/mfe-pilot-20261203/out/release/opendesignai-harness-0.1.0-alpha.0.tgz(eslint@10.16.0(jiti@2.7.0))(oxlint@1.96.0)
+        specifier: 0.1.0-alpha.0
+        version: 0.1.0-alpha.0(eslint@10.16.0(jiti@2.7.0))(oxlint@1.96.0)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -481,9 +481,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
 
-  '@opendesignai/harness@file:../../../.repro/mfe-pilot-20261203/out/release/opendesignai-harness-0.1.0-alpha.0.tgz':
-    resolution: {integrity: sha512-iFP6HRfaOO+Z9UFZcK/uyjBvP8z9pjRa5VkWaIc4ExjkCd4L/pzPzng0g343as9EcNg1KtVVCFp7a5dLx7bCvA==, tarball: file:../../../.repro/mfe-pilot-20261203/out/release/opendesignai-harness-0.1.0-alpha.0.tgz}
-    version: 0.1.0-alpha.0
+  '@opendesignai/harness@0.1.0-alpha.0':
+    resolution: {integrity: sha512-iFP6HRfaOO+Z9UFZcK/uyjBvP8z9pjRa5VkWaIc4ExjkCd4L/pzPzng0g343as9EcNg1KtVVCFp7a5dLx7bCvA==}
     engines: {node: '>=22.18.0'}
     hasBin: true
     peerDependencies:
@@ -2165,7 +2164,7 @@ snapshots:
       '@tybys/wasm-util': 0.10.5
     optional: true
 
-  '@opendesignai/harness@file:../../../.repro/mfe-pilot-20261203/out/release/opendesignai-harness-0.1.0-alpha.0.tgz(eslint@10.16.0(jiti@2.7.0))(oxlint@1.96.0)':
+  '@opendesignai/harness@0.1.0-alpha.0(eslint@10.16.0(jiti@2.7.0))(oxlint@1.96.0)':
     dependencies:
       '@eslint-community/eslint-plugin-eslint-comments': 4.8.1(eslint@10.16.0(jiti@2.7.0))
       oxlint: 1.96.0
