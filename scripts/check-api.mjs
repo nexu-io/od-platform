@@ -17,11 +17,13 @@
 //                       which skips the check. An unknown commit fails (fetch the full history).
 //   --merge-base <ref>  compare with the snapshots at `git merge-base HEAD <ref>`; local runs
 //                       use origin/main. Skipped with a warning when there is no merge base.
+// A missing or empty value, an unknown option or both bases at once exits 2 (lib/api-args.mjs).
 // A base without snapshots (from before they existed) skips the base check.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { format } from "oxfmt";
+import { USAGE, parseApiArgs } from "./lib/api-args.mjs";
 import { apiOf, compareApis, splitStatements } from "./lib/api-diff.mjs";
 
 /**
@@ -68,7 +70,13 @@ const ENTRIES = [
 const API_DIRS = [...new Set(ENTRIES.flatMap((e) => e.parts.map((p) => dirname(p.snapshot))))];
 const SNAPSHOT_FILE = /\.api\.d\.ts$/;
 
-const args = parseArgs(process.argv.slice(2));
+let args;
+try {
+  args = parseApiArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(`check-api: ${error.message}\n${USAGE}`);
+  process.exit(2);
+}
 let failed = false;
 
 const built = new Map();
@@ -302,17 +310,4 @@ function git(gitArgs) {
   } catch {
     return [];
   }
-}
-
-function parseArgs(argv) {
-  const parsed = { update: false, base: undefined, mergeBase: undefined };
-  for (let index = 0; index < argv.length; index += 1) {
-    const [flag, inline] = argv[index].split("=", 2);
-    const value = () => inline ?? argv[++index];
-    if (flag === "--update") parsed.update = true;
-    else if (flag === "--base") parsed.base = value();
-    else if (flag === "--merge-base") parsed.mergeBase = value();
-    else throw new Error(`unknown argument ${argv[index]}`);
-  }
-  return parsed;
 }
