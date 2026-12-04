@@ -49,7 +49,11 @@ The envelope is additive-only: fields and methods are added, never changed or re
     "app": {
       "mount": { "expose": "./App", "version": "1" },
       "nav": [
-        { "path": "/", "label": "Motion Studio" },
+        {
+          "path": "/",
+          "label": "Motion Studio",
+          "label_i18n": { "zh-CN": "Motion 工作室", "ja": "モーションスタジオ" }
+        },
         { "path": "/skills", "label": "Skills" },
         { "path": "/brand-kit", "label": "Brand Kit" }
       ]
@@ -62,20 +66,20 @@ The same manifest is `packages/contracts/examples/motion.open-design.json`; a te
 with both validators and negotiates it. Motion's pages all live under `/motion` now (§1.2); how
 its current URLs move is in [Motion's migration](motion-migration.md#2-urls).
 
-| Field                      | Rule                                                                                                                                                                                                                                                                                         |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `specVersion`              | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                    |
-| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id, short and the only one: `motion`, `game` (§1.4).                                                                                                                                                                                 |
-| `title`                    | Optional. Non-empty string: the display name, `OpenMotion`. Shown to people only, never used as an id.                                                                                                                                                                                       |
-| `title_i18n`               | Optional. The display name per locale, `{ "zh-CN": "…" }`: an object of strings with at least one entry. Falls back to `title`.                                                                                                                                                              |
-| `version`                  | Non-empty string: the product package version.                                                                                                                                                                                                                                               |
-| `od.kind`                  | Always `"product"`.                                                                                                                                                                                                                                                                          |
-| `od.capabilities`          | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                    |
-| `od.optionalCapabilities`  | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                  |
-| `od.app.mount`             | Required when `od.app` is present: the product's one mount entry, `{ expose, version }` (§1.2). `expose`: the module exporting `mount`, as a package export subpath (`./App`); under module federation the same name is the exposed module. `version`: the mount entry version, `"1"` today. |
-| `od.app.nav`               | Optional. Navigation entries the shell shows for the product, in order, each `{ path, label }`. `path` is relative to the product's `basePath`: `/` or static segments (`/brand-kit`). `label` is a message key (1–128 characters) in the product's message namespace, its `name`.           |
-| `od.tracking.product`      | Optional. Overrides the product id the shell adds to analytics events, to continue an existing series; defaults to `name`.                                                                                                                                                                   |
-| `od.storage.schemaVersion` | Optional. Integer from 1: the schema version in every storage key (§2, `storage@1`); defaults to 1.                                                                                                                                                                                          |
+| Field                      | Rule                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `specVersion`              | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                                                                                                                                                  |
+| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id, short and the only one: `motion`, `game` (§1.4).                                                                                                                                                                                                                                                                                                               |
+| `title`                    | Optional. Non-empty string: the display name, `OpenMotion`. Shown to people only, never used as an id.                                                                                                                                                                                                                                                                                                                     |
+| `title_i18n`               | Optional. The display name per locale, `{ "zh-CN": "…" }`: an object of strings with at least one entry. Falls back to `title`.                                                                                                                                                                                                                                                                                            |
+| `version`                  | Non-empty string: the product package version.                                                                                                                                                                                                                                                                                                                                                                             |
+| `od.kind`                  | Always `"product"`.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `od.capabilities`          | Required capabilities, as `name@major`. Required field; use `[]` for none. No duplicates.                                                                                                                                                                                                                                                                                                                                  |
+| `od.optionalCapabilities`  | Capabilities the product uses when offered and hides features for otherwise. No duplicates.                                                                                                                                                                                                                                                                                                                                |
+| `od.app.mount`             | Required when `od.app` is present: the product's one mount entry, `{ expose, version }` (§1.2). `expose`: the module exporting `mount`, as a package export subpath (`./App`); under module federation the same name is the exposed module. `version`: the mount entry version, `"1"` today.                                                                                                                               |
+| `od.app.nav`               | Optional. Navigation entries the shell shows for the product, in order, each `{ path, label, label_i18n? }`. `path` is relative to the product's `basePath`: `/` or static segments (`/brand-kit`). `label` is the source text (1–128 characters) and also the message key in the product's message namespace, its `name`. `label_i18n` is the label per locale, with the rules of `title_i18n`; it falls back to `label`. |
+| `od.tracking.product`      | Optional. Overrides the product id the shell adds to analytics events, to continue an existing series; defaults to `name`.                                                                                                                                                                                                                                                                                                 |
+| `od.storage.schemaVersion` | Optional. Integer from 1: the schema version in every storage key (§2, `storage@1`); defaults to 1.                                                                                                                                                                                                                                                                                                                        |
 
 Optional fields are checked only when present. Every other field is allowed and ignored by a
 shell that does not know it. Super Agent modes and other entry points arrive later as new
@@ -162,6 +166,13 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
   On the platform the shell sets a switch such as `features.diskless` and Motion reads
   `ctx.env.features.diskless`. The product that reads a key names it; the platform packages
   define no keys and name no product.
+- **Switches come from the registry.** Each entry of the environment's registry
+  (`registry/products.json`) carries that product's switches as `features`, JSON booleans
+  only, like `env.features`. The gateway publishes them in `/__od/registry` as
+  `productFeatures`, by product name, and the shell passes a product its own switches as
+  `ctx.env.features`. Settings that are not on/off (an address, a domain) are not features;
+  the shell's own settings sit next to the products in the same file (`home`, `links`;
+  [the shell](shell.md#registry)).
 - **Local development** (`@open-design/dev-runtime`, B6) mounts with `mode: "web"` and describes
   the local backend through `features` as well. There is no mode for local development or
   self-hosting.
@@ -178,11 +189,33 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
   absolute in-app path (`/game`, `/settings/models`).
 - `od.app.nav` lets the shell build its navigation without loading the product. Each `path` is
   resolved against the base path (`/skills` → `/motion/skills`, `resolveProductPath()`); the
-  shell translates `label` in the product's namespace. `productBinding(manifest).nav` returns
-  the resolved entries.
+  shell shows `label_i18n` for its locale (the exact locale, then the same language), else
+  `label`. `productBinding(manifest).nav` returns the resolved entries.
 - Because every product lives under its own name, two products never share a URL prefix. The
   `/studios` prefix that Motion and Game share today goes away
   ([Motion's migration](motion-migration.md#2-urls)).
+
+Verified in a browser (B2a, `e2e/`): two test products, each with its own React root and its
+own react-router browser router (basename `ctx.basePath`), mounted by the shell's router in
+Chromium, in the dev server and in a production build. Deep links, navigation inside a
+product, the shell's navigation into a product's sub-paths, back and forward across products,
+leave guards (kept and released), switching products and asynchronous `mount()` work, with no
+nodes, subscriptions or `popstate` listeners left after unmount. Two routers sharing one
+`window.history` need the shell to coordinate them; without that, the tests failed in four
+ways. What the shell does and what each failure looked like is in
+[the shell](shell.md#two-routers-one-history). For products this adds three rules:
+
+- **Dispose the router in `unmount()`.** A react-router data router listens to `popstate`
+  until `router.dispose()`; a product that only unmounts its React root leaves a listener that
+  keeps reacting to every later URL.
+- **Leave the product only through `chrome@1`.** The router resolves the product's own links
+  under its basename, so other products and shell pages are reached with `chrome@1`
+  `navigate`. The product's router never sees a URL outside its base path: before a back or
+  forward out of the product reaches any router, the shell runs the leave flow and unmounts
+  the product.
+- **`navigate` with `replace: true` into the product's own pages is a push.** The shell's push
+  reaches the product's router as a traversal; a replace would reach a product's `useBlocker`
+  as a traversal of 0, which react-router answers with `history.go(0)`, a reload.
 
 ### 1.3 Host bridge
 
@@ -258,9 +291,10 @@ below and is the one place these rules live.
 | `HostInfo.product`, the product a bridge is bound to | `name`                                          | `motion`        |
 | `data-od-product` on the mount element               | `name`                                          | `motion`        |
 | Analytics product (`tracking@1`, added by the shell) | `od.tracking.product` if set, else `name`       | `motion`        |
-| Message namespace (`i18n@1`, `od.app.nav` labels)    | `name`                                          | `motion`        |
+| Message namespace (`i18n@1`, message keys)           | `name`                                          | `motion`        |
 | Agent tool namespace (reserved)                      | `name`                                          | `motion`        |
 | Display name (navigation, product switcher, notices) | `title_i18n[locale]`, else `title`, else `name` | `OpenMotion`    |
+| Navigation label (`od.app.nav[]`)                    | `label_i18n[locale]`, else `label`              | `Motion Studio` |
 
 - There is no separate service prefix: the API path is always `/api/<name>/`, which is also how
   `apps/gateway` routes (`/api/:product/*`, looked up by registry name).
@@ -472,9 +506,45 @@ Products share one document with the shell and with each other. A product must n
 2. **`document.title`.** Use `chrome@1` `setTitle`.
 3. **`<html lang>` (and `dir`).** The shell owns the language; read `ctx.locale` and
    `i18n@1`. Do not let an i18n provider write `lang`, the title or `<meta>` tags.
+4. **The page itself.** Products must not reload the page: no `location.reload()`, no
+   assignment to `location` to start over, and no listener for `vite:preloadError`. When a
+   lazily loaded chunk fails after a deploy, the shell reloads once and, within a cooldown,
+   lets later failures through so a chunk that is really gone cannot loop; the product's
+   route then shows a notice. A product that needs fresh code asks the user to reload.
 
-The contract tests detect all three (section 5). Stylesheets the shell owns carry
-`data-od-host`; every other stylesheet in the document is attributed to the product.
+The contract tests detect the first three (section 5); the fourth is a rule only. Stylesheets
+the shell owns carry `data-od-host`; every other stylesheet in the document is attributed to
+the product.
+
+### Cascade layers
+
+- The shell declares the `od` layer before any stylesheet loads (`<style>@layer od;</style>`
+  first in `<head>`), so `od` is the first layer and every other layer wins over it. Its own
+  styles are inside it, in this order: `od.theme`, `od.base`, `od.components`,
+  `od.utilities`.
+- `od.base` holds the only preflight and the design system's base styles. **Products carry no
+  preflight**: their styles, layered (`theme`, `base`, `components`, `utilities` of a Tailwind
+  build) or not, come after `od` and win over the shell's base inside the product root, while
+  the scoping rules above keep them out of the shell's frame.
+- The shell's class names start with `od-` (`od-frame`; its Tailwind build uses `prefix(od)`,
+  so utilities are `od:flex`). Product class names need no prefix.
+- Tailwind CSS 4 in a product: import `tailwindcss/theme.css` with `theme(reference)` and
+  `tailwindcss/utilities.css`, not `tailwindcss` (which brings the preflight and puts the theme
+  on `:root`), and use the shell's tokens (`text-(--od-color-accent)`). Tailwind 4 also emits a fallback for browsers without `@property`,
+  `@layer properties { @supports (…) { *, ::before, ::after, ::backdrop { … } } }`; its `*`
+  rule is global, `globals.styles` fails on it, and `@tailwindcss/vite` cannot turn it off.
+  Remove it in the build; the browsers it serves are below Tailwind 4's own baseline. How the
+  test products do it: [the shell](shell.md#styles).
+
+### Theme and tokens
+
+- The shell owns the theme and the design tokens. The theme stays on `<html data-theme>`, as
+  in Motion today. Products read tokens as CSS variables and never define them.
+- Token variables are named `--od-*` (`--od-color-accent`). During the migration the shell also
+  defines Motion's current names as aliases (`--motion-x: var(--od-x)`), removed once B3 has
+  moved Motion to `--od-*`.
+- There is no `theme@1` capability. The tokens themselves arrive with the shell's providers
+  (B2b); the B2a shell defines only the names and the layer.
 
 ## 5. Contract tests
 
@@ -616,7 +686,8 @@ directory.
 - **Super Agent entry points** (composer options, tools, artifact cards, panel), **Agent
   tools and the MCP contract**: added later as new entry points, i.e. new optional manifest
   fields, each with its own version. Shells that do not know them ignore them.
-- **Theme** (light/dark) and **diagnostics**: no capability yet.
+- **Theme** (light/dark) and **diagnostics**: no capability yet; products read the shell's
+  tokens as CSS variables (§4).
 - **UI components** (entitlement gates, model avatars, settings primitives): UI cannot cross a
   JSON bridge; they belong in a shared UI package.
 - **Prompts and dialogs** (toasts, confirmations): UI as well, so they go into the design
@@ -636,14 +707,13 @@ namespace rules below are part of the contract.
 - Each product owns one message namespace, named by its `name`; the manifest has no separate
   field for it, and names are unique, so namespaces are too. Its messages ship in the product
   package and load per locale on demand; the product translates with its own catalog and
-  runtime, which `createI18n` connects to the shell's language. The shell uses the namespace to
-  translate `od.app.nav` labels and for tooling such as message extraction; in v1 it does not
-  load product messages for the product.
+  runtime, which `createI18n` connects to the shell's language. The shell uses the namespace for
+  tooling such as message extraction; it does not load product messages. Navigation labels
+  come from the manifest (`label_i18n`), so the shell shows them without loading the product.
 - The platform owns two namespaces: `common`, strings every product uses (actions, units,
   errors), and `shell`, the frame's own strings, which products do not use.
-- `i18n@1` offers no way to read `common` yet, and how the shell gets a product's messages for
-  its navigation labels is not defined either (§10). Until then a product keeps the few common
-  strings it needs in its own namespace.
+- During the pilot there is no way to read `common`: a product keeps the few common strings it
+  needs in its own namespace. How `common` reaches products is decided when Game joins (§10).
 
 ## 9. Motion's URL migration
 
@@ -656,7 +726,9 @@ Decided in this version:
 
 - The product id is the manifest `name` (§1.4). The product's message and tool namespaces are
   that name; the manifest has no separate fields for them.
-- Each product has one mount point, under `/<name>` (§1.2).
+- Each product has one mount point, under `/<name>` (§1.2). A product with its own React root
+  and router mounted there works in a browser, with the shell coordinating the two routers
+  (§1.2, verified in B2a).
 - Runtime modes say where the app is presented; backend differences are `features` (§1.2).
 - Storage keys are `od.<name>.v<schemaVersion>.<key>` (§2, `storage@1`).
 - The platform provides `@open-design/shell-sdk/react` (§8).
@@ -668,37 +740,41 @@ Decided in this version:
 - Motion keeps all of its pages during the pilot
   ([Motion's migration](motion-migration.md#2-urls)), and the settings page's MCP section only
   links to Motion's MCP setup page (§2, `chrome@1`).
+- **`common` messages.** There is no `common` mechanism during the pilot; products keep the
+  common strings they need (§8). Decided again when Game joins.
+- **Navigation labels** are written per locale in the manifest, `od.app.nav[].label_i18n`, with
+  `label` as the source text (§1.1). The shell shows them without loading the product.
+- **`features`** are set per product and environment in the registry entry, published by
+  `/__od/registry` and passed as `env.features`; values are booleans, keys are named by the
+  product that reads them (§1.2). The shell's own settings live in the same registry file.
+- **`/`** leads to the registry's `home` (`/motion/explore` during the pilot); without one, to
+  the first enabled product. The settings page's MCP link comes from the registry's `links`
+  ([the shell](shell.md#registry)).
+- **Redirects** of old URLs are a data file in this repository, `registry/redirects.json`,
+  run by the shell's generic matcher. Old links on `/` with a query string or a hash go to
+  `/motion/` as they are, and Motion reads them
+  ([Motion's migration](motion-migration.md#2-urls)).
+- **Styles.** The shell alone carries a preflight and the design system's base styles, in the
+  first layer, `od`; products carry no preflight and need no class prefix; the shell's classes
+  start with `od-` (§4).
+- **Theme.** The shell owns the theme (`<html data-theme>`) and the tokens, named `--od-*`, with
+  `--motion-*` aliases until B3 is done; no `theme@1` (§4).
+- **Reloads.** Only the shell reloads the page (§4).
 
 Still open, with the step that has to settle each one and the current leaning:
 
-1. **The `common` namespace and navigation labels** (§8, message namespaces). Settle before B2
-   starts: the shell's navigation needs the answer. `i18n@1` has no way to read `common`, and
-   the shell does not load a product's messages, so it cannot translate `od.app.nav` labels.
-   Options for `common`: a new optional `i18n@1` method such as
-   `getMessages({ namespace, locale })`, a published package products bundle, or the React
-   entry. Options for labels: the same mechanism, or labels written per locale in the manifest,
-   following `title` and `title_i18n`. Leaning: labels in the manifest, so the shell shows them
-   without loading the product; `common` through the optional method, which works under module
-   federation and in an iframe alike.
-2. **`/` with more than one product enabled.** Settle in B2, which builds the shell's routes.
-   Only the case with Motion alone is decided: `/` redirects to `/motion/explore`. Options:
-   redirect to the first enabled product in the registry, or a shell home page. Leaning: the
-   redirect, which is enough until Game joins.
-3. **Where `features` come from** (§1.2). Settle before B2 starts. The platform packages define
-   no keys; the product that reads a key names it. The shell could take the values from each
-   registry entry, per environment, or from deployment config. Leaning: the registry entry,
-   next to `serviceUrl`.
-4. **Motion's analytics series** (§1.4). Settle in B3. Whether Motion needs
+1. **Motion's analytics series** (§1.4). Settle in B3. Whether Motion needs
    `od.tracking.product` to continue its series depends on how its current events record the
    product on the server; B3 checks that first. Motion's tracker sends no product field today,
    so the server probably derives it from the endpoint (not verified).
-5. **Tracker receipts** ([Motion's migration](motion-migration.md#1-moving-off-the-shell-modules)).
+2. **Tracker receipts** ([Motion's migration](motion-migration.md#1-moving-off-the-shell-modules)).
    Settle in B3. The tracker maps the shell's answers to Motion's old receipts; the alternative
    is an optional field in the `tracking@1` results that carries the receipt. Leaning: keep the
    mapping, and close this once B3 confirms that no Motion code depends on the receipt values;
    a search found only code that waits for the promise.
 
-Not verified yet: a product that brings its own router and React root through `mount()` has not
-been run under module federation (S3 verified remote components under the host's router). This
-needs a run, not a decision: B4 adds a minimal case, a remote module that exports `mount`,
-creates its own root and gives its router `basePath` as the basename, or B7 runs it.
+Not verified yet: a product that brings its own router and React root through `mount()` has run
+in a browser only with build-time composition (B2a: the product is a package in the shell's
+build). Under module federation (S3 verified remote components under the host's router) it has
+not run. This needs a run, not a decision: B4 adds a minimal case, a remote module that exports
+`mount`, or B7 runs it.

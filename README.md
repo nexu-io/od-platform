@@ -10,8 +10,10 @@ The OpenDesign platform: shell, contracts, shell SDK, gateway and deployment con
 openX product apps. Product apps (Motion, Game, …) live in their own repositories.
 
 Status: early pilot. The contract and the shell SDK (`packages/contracts`, `packages/shell-sdk`)
-are pre-release, at `0.1.0-alpha.0`; the shell, the gateway, the dev runtime and the deployment
-config are still the B0 skeleton. See `AGENTS.md` for layout and commands.
+are pre-release, at `0.1.0-alpha.0`. The shell mounts products from the registry, with
+placeholder capabilities and a minimal frame (B2a, [`docs/shell.md`](docs/shell.md)); the dev
+runtime and the deployment config are still the B0 skeleton. See `AGENTS.md` for layout and
+commands.
 
 ```sh
 corepack enable

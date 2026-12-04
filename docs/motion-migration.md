@@ -142,16 +142,20 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
 
 - **Redirects are the shell's job.** The shell answers every old URL with a redirect to the new
   one, keeping the query string and hash, so bookmarks, shared links and links in sent emails
-  keep working. The redirect table and its tests are built in B2; Motion does not keep the old
-  paths.
+  keep working. The table is data, `registry/redirects.json`, run by the shell's generic
+  matcher ([the shell](shell.md#redirects)); its tests cover every row below. Motion does not
+  keep the old paths.
+- **Old links on `/` are Motion's to read.** Links to `/` with a query string or a hash (the
+  links `resolveLegacyQueryRedirect` handles today, and links from embeds) go to `/motion/` as
+  they are; Motion reads them under its new base path (B3).
 - **Owners are decided for the pilot.** Every page in the first table is Motion's: Explore,
   Assets, Models (model hub and model overview), Design, the Agent placeholder, Templates,
   Skills, Scenarios and Brand kit included. The MCP setup page is Motion's during the pilot; its
   final owner is decided together with C6. Settings and the 404 page are the shell's; the
   settings page's MCP section (`/settings/mcp`) only links to `/motion/mcp-setup` during the
   pilot. `/game` and `/studios/game` are Game's.
-- **`/` is the shell's.** While Motion is the only enabled product, the shell redirects `/` to
-  `/motion/explore`, as `/` leads to `/explore` today. B2 implements it.
+- **`/` is the shell's.** It leads to the registry's `home`, which is `/motion/explore` during
+  the pilot, as `/` leads to `/explore` today; without `home`, to the first enabled product.
 - **Platform pages are added, not moved.** A page shared across products later becomes a new
   shell route; Motion's paths in this table do not change.
 - Parameters keep their names; `*` keeps the rest of the path.
@@ -177,12 +181,13 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
 
 URLs that are not Motion's:
 
-| Current URL                                 | New URL                                                                             | Owner |
-| ------------------------------------------- | ----------------------------------------------------------------------------------- | ----- |
-| `/settings` (80), `/settings/:section` (81) | unchanged                                                                           | shell |
-| `/404` (87), `*` (88)                       | unchanged                                                                           | shell |
-| `/` (47, redirects to `/explore` today)     | `/`, redirecting to `/motion/explore` while Motion is the only enabled product (B2) | shell |
-| `/game` (66), `/studios/game` (61)          | `/game`                                                                             | Game  |
+| Current URL                                 | New URL                                                                       | Owner |
+| ------------------------------------------- | ----------------------------------------------------------------------------- | ----- |
+| `/settings` (80), `/settings/:section` (81) | unchanged                                                                     | shell |
+| `/404` (87), `*` (88)                       | unchanged                                                                     | shell |
+| `/` (47, redirects to `/explore` today)     | `/`, redirecting to the registry's `home`, `/motion/explore` during the pilot | shell |
+| `/game` (66), `/studios/game` (61)          | `/game`                                                                       | Game  |
 
-Order matters in the redirect table: `/studios/game` goes to `/game` and must be matched before
-Motion's `/studios/:studioId`. After the move the two products no longer share `/studios`.
+`/studios/game` goes to `/game`, ahead of Motion's `/studios/:studioId`: the shell's matcher
+prefers a static segment to a parameter, whatever the order of the rules. After the move the
+two products no longer share `/studios`.
