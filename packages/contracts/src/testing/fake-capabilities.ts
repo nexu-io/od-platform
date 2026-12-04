@@ -12,6 +12,7 @@ import type { TrackEvent } from "../capabilities/tracking.ts";
 import { provideCapability, type HostCapabilityProvider } from "../host-bridge.ts";
 import type { JsonValue } from "../json.ts";
 import { isInAppPath } from "../paths.ts";
+import { defaultFakeLocales } from "./fake-locales.ts";
 
 /** Everything the fake host remembers; tests read and seed it directly. */
 export interface FakeHostState {
@@ -60,10 +61,7 @@ export function defaultFakeHostState(): FakeHostState {
       defaults: { image: "opendesign:image-1" },
     },
     locale: "en",
-    locales: [
-      { code: "en", label: "English" },
-      { code: "zh-CN", label: "简体中文" },
-    ],
+    locales: defaultFakeLocales(),
     storage: { local: new Map(), session: new Map() },
     pendingIntent: null,
     title: null,
