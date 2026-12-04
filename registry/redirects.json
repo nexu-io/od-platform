@@ -1,0 +1,49 @@
+{
+  "$comment": "Old URLs the shell redirects, by the product that owns the new URL (docs/motion-migration.md §2). The query string and hash are kept. Rules are matched by specificity, so their order does not matter: a static segment beats a :param, which beats *. A rule applies only while its product is enabled. Product routes (/<name>/*) take precedence over these rules. `when: query-or-hash` limits a rule to URLs that have a query string or a hash.",
+  "sections": [
+    {
+      "product": "motion",
+      "rules": [
+        { "from": "/", "when": "query-or-hash", "to": "/motion/" },
+        { "from": "/editor", "to": "/motion/editor" },
+        { "from": "/editor/:projectId", "to": "/motion/editor/:projectId" },
+        { "from": "/create/:scene", "to": "/motion/create/:scene" },
+        { "from": "/cinema/:scene", "to": "/motion/cinema/:scene" },
+        { "from": "/sound", "to": "/motion/sound" },
+        { "from": "/sound/:tab", "to": "/motion/sound/:tab" },
+        { "from": "/audio", "to": "/motion/audio" },
+        { "from": "/audio/:tab", "to": "/motion/audio/:tab" },
+        { "from": "/studios/:studioId/:scene", "to": "/motion/studios/:studioId/:scene" },
+        { "from": "/cinema", "to": "/motion/cinema" },
+        { "from": "/scenarios", "to": "/motion/scenarios" },
+        { "from": "/scenarios/:id", "to": "/motion/scenarios/:id" },
+        { "from": "/studios/:studioId", "to": "/motion/studios/:studioId" },
+        { "from": "/skills", "to": "/motion/skills" },
+        { "from": "/skills/:id", "to": "/motion/skills/:id" },
+        { "from": "/brand-kit", "to": "/motion/brand-kit" },
+        { "from": "/brand-kit/:id", "to": "/motion/brand-kit/:id" },
+        { "from": "/templates", "to": "/motion/templates" },
+        { "from": "/explore", "to": "/motion/explore" },
+        { "from": "/explore/:community", "to": "/motion/explore/:community" },
+        { "from": "/assets", "to": "/motion/assets" },
+        { "from": "/assets/:id", "to": "/motion/assets/:id" },
+        { "from": "/model-hub", "to": "/motion/model-hub" },
+        { "from": "/model-hub/:id", "to": "/motion/model-hub/:id" },
+        { "from": "/models/hub/:id", "to": "/motion/models/hub/:id" },
+        { "from": "/models/:id", "to": "/motion/models/:id" },
+        { "from": "/models/*", "to": "/motion/models/*" },
+        { "from": "/design", "to": "/motion/design" },
+        { "from": "/design/projects/:projectId", "to": "/motion/design/projects/:projectId" },
+        { "from": "/design/:scene", "to": "/motion/design/:scene" },
+        { "from": "/agent", "to": "/motion/agent" },
+        { "from": "/super-agent", "to": "/motion/super-agent" },
+        { "from": "/mcp-setup", "to": "/motion/mcp-setup" },
+        { "from": "/mcp-setup/:client", "to": "/motion/mcp-setup/:client" }
+      ]
+    },
+    {
+      "product": "game",
+      "rules": [{ "from": "/studios/game", "to": "/game" }]
+    }
+  ]
+}

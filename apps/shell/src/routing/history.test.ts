@@ -1,0 +1,189 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { installHistoryCoordinator, type HistoryCoordinator, type PopHandler } from "./history.ts";
+
+const ORIGIN = "https://shell.test";
+
+/**
+ * A window with the history behaviour the coordinator depends on, as browsers have it:
+ * `pushState`/`replaceState` fire nothing, `go()` moves later and then fires `popstate`.
+ */
+class FakeWindow extends EventTarget {
+  entries: { url: URL; state: unknown }[] = [{ url: new URL(`${ORIGIN}/`), state: { idx: 0 } }];
+  position = 0;
+  readonly location = {
+    get pathname() {
+      return view.current().url.pathname;
+    },
+    get search() {
+      return view.current().url.search;
+    },
+    get hash() {
+      return view.current().url.hash;
+    },
+    get href() {
+      return view.current().url.href;
+    },
+  };
+  readonly history = {
+    get state() {
+      return view.current().state;
+    },
+    pushState(state: unknown, _unused: string, url: string) {
+      view.entries.splice(view.position + 1, Infinity, { url: new URL(url, ORIGIN), state });
+      view.position += 1;
+    },
+    replaceState(state: unknown, _unused: string, url: string) {
+      view.entries[view.position] = { url: new URL(url, ORIGIN), state };
+    },
+    go(delta: number) {
+      setTimeout(() => {
+        const next = view.position + delta;
+        if (delta === 0 || next < 0 || next >= view.entries.length) return;
+        view.position = next;
+        view.dispatchEvent(new PopStateEvent("popstate", { state: view.current().state }));
+      }, 0);
+    },
+  };
+
+  current() {
+    return this.entries[this.position]!;
+  }
+}
+
+let view: FakeWindow;
+let coordinator: HistoryCoordinator | undefined;
+
+/** A router as react-router has one: it pushes with `idx` and hears only `popstate`. */
+function router(win: FakeWindow) {
+  const heard: string[] = [];
+  win.addEventListener("popstate", () => heard.push(win.location.pathname));
+  return {
+    heard,
+    push(path: string) {
+      const idx = (win.history.state as { idx: number }).idx + 1;
+      win.history.pushState({ idx }, "", path);
+    },
+  };
+}
+
+function setup(paths: string[] = []) {
+  view = new FakeWindow();
+  coordinator = installHistoryCoordinator(view as unknown as Window);
+  const products = router(view);
+  for (const path of paths) products.push(path);
+  return { history: coordinator, router: products };
+}
+
+async function settled() {
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+afterEach(() => {
+  coordinator?.dispose();
+  coordinator = undefined;
+});
+
+describe("installHistoryCoordinator", () => {
+  it("sees pushes and replaces from any router", () => {
+    const { history, router: alpha } = setup();
+    const listener = vi.fn<() => void>();
+    history.subscribe(listener);
+    alpha.push("/alpha/explore?q=1#top");
+    expect(history.href()).toBe("/alpha/explore?q=1#top");
+    expect(history.index()).toBe(1);
+    view.history.replaceState({ idx: 1 }, "", "/alpha/editor");
+    expect(history.href()).toBe("/alpha/editor");
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports no index for an entry react-router did not create", () => {
+    const { history } = setup();
+    view.history.replaceState(null, "", "/elsewhere");
+    expect(history.index()).toBeNull();
+  });
+
+  it("lets routers re-read the URL with a popstate the pop handler never sees", () => {
+    const { history, router: alpha } = setup(["/alpha"]);
+    const handler = vi.fn<PopHandler>(() => "hold");
+    history.setPopHandler(handler);
+    history.syncRouters();
+    expect(alpha.heard).toEqual(["/alpha"]);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("asks the pop handler about every traversal and passes what it lets through", async () => {
+    const { history, router: alpha } = setup(["/alpha", "/alpha/explore"]);
+    const handler = vi.fn<PopHandler>(() => "pass");
+    history.setPopHandler(handler);
+    view.history.go(-2);
+    await settled();
+    expect(handler).toHaveBeenCalledOnce();
+    const [attempt] = handler.mock.calls[0]!;
+    expect(attempt.from.pathname).toBe("/alpha/explore");
+    expect(attempt.to.pathname).toBe("/");
+    expect(attempt.delta).toBe(-2);
+    expect(alpha.heard).toEqual(["/"]);
+    expect(history.href()).toBe("/");
+  });
+
+  it("hides a held traversal and its revert from the routers, and replays it on resume", async () => {
+    const { history, router: alpha } = setup(["/alpha", "/beta"]);
+    const held: (() => void)[] = [];
+    history.setPopHandler((_attempt, resume) => {
+      held.push(resume);
+      return "hold";
+    });
+    view.history.go(-1);
+    await settled();
+    expect(alpha.heard).toEqual([]);
+    expect(view.location.pathname).toBe("/beta");
+    expect(history.href()).toBe("/beta");
+
+    history.setPopHandler(null);
+    expect(held).toHaveLength(1);
+    held[0]?.();
+    held[0]?.();
+    await settled();
+    expect(alpha.heard).toEqual(["/alpha"]);
+    expect(history.href()).toBe("/alpha");
+  });
+
+  it("waits for the revert before it replays a traversal resumed at once", async () => {
+    const { history, router: alpha } = setup(["/alpha", "/beta"]);
+    history.setPopHandler((_attempt, resume) => {
+      resume();
+      return "hold";
+    });
+    view.history.go(-1);
+    await settled();
+    expect(alpha.heard).toEqual(["/alpha"]);
+    expect(view.location.pathname).toBe("/alpha");
+  });
+
+  it("passes traversals between entries without an index", async () => {
+    const { history, router: alpha } = setup();
+    view.history.pushState(null, "", "/plain");
+    const handler = vi.fn<PopHandler>(() => "hold");
+    history.setPopHandler(handler);
+    view.history.go(-1);
+    await settled();
+    expect(handler).not.toHaveBeenCalled();
+    expect(alpha.heard).toEqual(["/"]);
+  });
+
+  it("restores history and stops listening on dispose", async () => {
+    const original = new FakeWindow();
+    const { pushState } = original.history;
+    view = original;
+    const history = installHistoryCoordinator(view as unknown as Window);
+    const listener = vi.fn<() => void>();
+    history.subscribe(listener);
+    history.dispose();
+    expect(view.history.pushState).toBe(pushState);
+    view.history.pushState({ idx: 1 }, "", "/after");
+    view.history.go(-1);
+    await settled();
+    expect(listener).not.toHaveBeenCalled();
+  });
+});

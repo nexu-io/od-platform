@@ -1,15 +1,62 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App.tsx";
+import { RouterProvider } from "react-router";
+import { packageProducts } from "virtual:od-products";
+import { installChunkReload } from "./chunk-reload.ts";
+import { packageLoader } from "./products/sources.ts";
 import { loadRegistry } from "./registry.ts";
-import "./shell.css";
+import { installHistoryCoordinator } from "./routing/history.ts";
+import { createNavigation } from "./routing/navigation.ts";
+import { createShell } from "./shell.ts";
+import { ShellContext } from "./ui/context.ts";
+import { createShellRouter } from "./ui/routes.tsx";
+import "./styles/shell.css";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("#root is missing from index.html");
 
+installChunkReload();
+// Before any router exists, so it sees every traversal first.
+const history = installHistoryCoordinator(window);
+const root = createRoot(container);
+root.render(<p className="od-boot od:p-5">Loading…</p>);
+
 const registry = await loadRegistry();
-createRoot(container).render(
+// B2b brings the shell's language handling; until then the browser's language.
+const locale = navigator.language || "en";
+document.documentElement.lang = locale;
+
+const shell = createShell({
+  registry,
+  loaders: [packageLoader(packageProducts)],
+  history,
+  locale,
+  ask: (message) => window.confirm(message),
+  setDocumentTitle: (title) => {
+    document.title = title;
+  },
+  defaultTitle: document.title,
+});
+const router = createShellRouter(shell);
+shell.navigation = createNavigation({
+  router,
+  history,
+  sessions: shell.sessions,
+  guards: shell.guards,
+  products: shell.products.map((product) => product.name),
+  goBack: () => window.history.back(),
+});
+window.addEventListener("beforeunload", (event) => {
+  const product = shell.sessions.mounted();
+  if (!product) return;
+  shell.sessions.emit(product, "chrome@1", "leaveRequested", { reason: "close" });
+  if (shell.guards.get(product)) event.preventDefault();
+});
+
+root.render(
   <StrictMode>
-    <App registry={registry} />
+    <ShellContext value={shell}>
+      <RouterProvider router={router} />
+    </ShellContext>
   </StrictMode>,
 );

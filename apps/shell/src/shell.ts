@@ -1,0 +1,121 @@
+/** Assembles the shell from the registry: products, capability providers, routing. */
+import type { HostCapabilityProvider, HostOffer, PublicRegistry } from "@open-design/contracts";
+import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
+import { placeholderProviders } from "./bridge/placeholders.ts";
+import { offerOf } from "./bridge/product-bridge.ts";
+import { buildCatalog, isLoadable, type ShellProduct } from "./products/catalog.ts";
+import { createSessions, type Sessions } from "./products/sessions.ts";
+import type { ProductLoader } from "./products/sources.ts";
+import type { HistoryCoordinator } from "./routing/history.ts";
+import { createLeaveGuards, type LeaveGuards } from "./routing/leave.ts";
+import type { ShellNavigation } from "./routing/navigation.ts";
+import { compileRedirects, matchRedirect, type RedirectTable } from "./routing/redirects.ts";
+import redirectTable from "../../../registry/redirects.json" with { type: "json" };
+
+export interface Shell {
+  locale: string;
+  products: ShellProduct[];
+  /** Where `/` leads, or null when no product is enabled. */
+  home: string | null;
+  /** Named destinations from the registry (`mcpSetup`, …), for B2c's pages. */
+  links: Readonly<Record<string, string>>;
+  history: HistoryCoordinator;
+  sessions: Sessions;
+  guards: LeaveGuards;
+  /** Set by `connectNavigation` once the router exists. */
+  navigation: ShellNavigation;
+  /** The new URL for an old one, while the product that owns it is enabled. */
+  redirect(location: { pathname: string; search: string; hash: string }): string | null;
+  /** Capability providers bound to one product; a new set for each mount. */
+  providersFor(product: string): HostCapabilityProvider[];
+  /** Restores the default title if `product` set the current one. */
+  resetTitle(product: string): void;
+}
+
+export interface ShellOptions {
+  registry: PublicRegistry;
+  loaders: readonly ProductLoader[];
+  history: HistoryCoordinator;
+  locale: string;
+  ask(message: string): boolean;
+  setDocumentTitle(title: string): void;
+  defaultTitle: string;
+}
+
+export function createShell(options: ShellOptions): Shell {
+  const { registry, locale } = options;
+  const switches = registry.productFeatures ?? {};
+  const entries = registry.products.map(({ name }) => ({
+    name,
+    features: (Object.hasOwn(switches, name) ? switches[name] : undefined) ?? {},
+  }));
+  const products = buildCatalog(entries, options.loaders, shellOffer(locale));
+  const sessions = createSessions();
+  const guards = createLeaveGuards(options.ask);
+  const rules = compileRedirects(redirectTable as RedirectTable);
+  let titleOwner: string | null = null;
+  const shell: Shell = {
+    locale,
+    products,
+    home: resolveHome(registry.home, products),
+    links: { ...registry.links },
+    history: options.history,
+    sessions,
+    guards,
+    navigation: unconnected,
+    redirect(location) {
+      const found = matchRedirect(rules, location);
+      return found && products.some((p) => p.name === found.product) ? found.to : null;
+    },
+    providersFor(product) {
+      const host: ChromeHost = {
+        navigate: (to, { replace }) => shell.navigation.navigate(to, { replace }),
+        back: (fallback) => shell.navigation.back(fallback),
+        setTitle(title) {
+          if (sessions.mounted() !== product) return;
+          titleOwner = title === null ? null : product;
+          options.setDocumentTitle(title ?? options.defaultTitle);
+        },
+        setLeaveGuard: (guard) => guards.set(product, guard),
+      };
+      return [...placeholderProviders(locale), chromeProvider(host)];
+    },
+    resetTitle(product) {
+      if (titleOwner !== product) return;
+      titleOwner = null;
+      options.setDocumentTitle(options.defaultTitle);
+    },
+  };
+  return shell;
+}
+
+/** What the shell offers in negotiation; the same for every product. */
+export function shellOffer(locale: string): HostOffer {
+  const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
+  return offerOf([...placeholderProviders(locale), chromeProvider(inert)]);
+}
+
+/**
+ * `home` from the registry when it leads into an enabled product (B2 decision 4); otherwise
+ * the first enabled product that can load, else the first enabled product.
+ */
+export function resolveHome(
+  home: string | undefined,
+  products: readonly ShellProduct[],
+): string | null {
+  const first = home?.split(/[/?#]/)[1];
+  if (home && products.some((product) => product.name === first)) return home;
+  return (products.find(isLoadable) ?? products[0])?.basePath ?? null;
+}
+
+const unconnected: ShellNavigation = {
+  navigate() {
+    throw new Error("the shell's navigation is not connected yet");
+  },
+  back() {
+    throw new Error("the shell's navigation is not connected yet");
+  },
+  leaving: () => null,
+  left() {},
+  subscribe: () => () => {},
+};
