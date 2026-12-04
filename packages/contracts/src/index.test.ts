@@ -36,8 +36,7 @@ describe("registry", () => {
       links: { mcpSetup: "/motion/mcp-setup" },
     };
     expect(toPublicRegistry(configured)).toEqual({
-      products: [{ name: "motion" }],
-      productFeatures: { motion: { diskless: true } },
+      products: [{ name: "motion", features: { diskless: true } }],
       home: "/motion/explore",
       links: { mcpSetup: "/motion/mcp-setup" },
     });
@@ -66,8 +65,7 @@ describe("registry", () => {
     } as unknown as ProductRegistry;
     const published = toPublicRegistry(careless);
     expect(published).toEqual({
-      products: [{ name: "motion" }],
-      productFeatures: { motion: { diskless: true } },
+      products: [{ name: "motion", features: { diskless: true } }],
       home: "/motion/explore",
       links: { mcpSetup: "/motion/mcp-setup", pricing: "https://open-design.ai/pricing" },
     });

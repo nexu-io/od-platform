@@ -171,11 +171,11 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
   define no keys and name no product.
 - **Switches come from the registry.** Each entry of the environment's registry
   (`registry/products.json`) carries that product's switches as `features`, JSON booleans
-  only, like `env.features`. The gateway publishes them in `/__od/registry` as
-  `productFeatures`, by product name, and the shell passes a product its own switches as
-  `ctx.env.features`. Settings that are not on/off (an address, a domain) are not features;
-  the shell's own settings sit next to the products in the same file (`home`, `links`;
-  [the shell](shell.md#registry)).
+  only, like `env.features`. The gateway publishes them in `/__od/registry` in the same entry
+  (`products[].features`), and the shell passes a product its own switches as
+  `ctx.env.features`. Settings that are not on/off (an address, a domain) are never features:
+  addresses go in the registry's `links`, next to `home`, the shell's own settings in the same
+  file ([the shell](shell.md#registry)).
 - **Local development** (`@open-design/dev-runtime`, B6) mounts with `mode: "web"` and describes
   the local backend through `features` as well. There is no mode for local development or
   self-hosting.

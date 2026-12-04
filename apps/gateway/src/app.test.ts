@@ -34,8 +34,7 @@ describe("gateway", () => {
     const res = await createGateway({ registry: configured }).request("/__od/registry");
     const text = await res.text();
     expect(JSON.parse(text)).toEqual({
-      products: [{ name: "motion" }],
-      productFeatures: { motion: { diskless: true, localAgents: false } },
+      products: [{ name: "motion", features: { diskless: true, localAgents: false } }],
       home: "/motion/explore",
       links: { mcpSetup: "/motion/mcp-setup" },
     });

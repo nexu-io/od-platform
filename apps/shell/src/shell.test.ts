@@ -74,8 +74,7 @@ describe("shellOffer", () => {
 describe("createShell", () => {
   it("gives each product its own switches from the registry", () => {
     const { shell } = shellFor({
-      products: [{ name: "motion" }, { name: "constructor" }],
-      productFeatures: { motion: { diskless: true } },
+      products: [{ name: "motion", features: { diskless: true } }, { name: "constructor" }],
     });
     expect(shell.products.map((p) => [p.name, p.features])).toEqual([
       ["motion", { diskless: true }],

@@ -30,8 +30,7 @@ afterEach(() => {
 describe("loadRegistry", () => {
   it("returns the gateway's enabled products and shell settings", async () => {
     const body = {
-      products: [{ name: "motion" }],
-      productFeatures: { motion: { diskless: true } },
+      products: [{ name: "motion", features: { diskless: true } }, { name: "game" }],
       home: "/motion/explore",
       links: { mcpSetup: "/motion/mcp-setup" },
     };
@@ -112,34 +111,40 @@ describe("parsePublicRegistry", () => {
     ).toEqual({ products: [{ name: "motion" }, { name: "game" }] });
   });
 
-  it("keeps boolean features of listed products, an in-app home and valid links only", () => {
+  it("keeps boolean features, an in-app home and valid links only", () => {
     expect(
       parsePublicRegistry({
-        products: [{ name: "motion" }, { name: "game" }],
-        productFeatures: {
-          motion: { a: true, b: "yes", c: false, d: null },
-          game: ["x"],
-          hidden: { a: true },
-        },
+        products: [
+          { name: "motion", features: { a: true, b: "yes", c: false, d: null } },
+          { name: "game", features: ["x"] },
+        ],
         home: "//evil.example",
         links: { mcpSetup: "/motion/mcp-setup", bad: "javascript:alert(1)", ext: "https://x.y/z" },
       }),
     ).toEqual({
-      products: [{ name: "motion" }, { name: "game" }],
-      productFeatures: { motion: { a: true, c: false } },
+      products: [{ name: "motion", features: { a: true, c: false } }, { name: "game" }],
       links: { mcpSetup: "/motion/mcp-setup", ext: "https://x.y/z" },
     });
   });
 
-  it("ignores switches that are not a map of product names", () => {
-    expect(
-      parsePublicRegistry({ products: [{ name: "motion" }], productFeatures: [{ a: true }] }),
-    ).toEqual({ products: [{ name: "motion" }] });
+  it("drops features that are not a map of booleans, and keeps a repeated name's first entry", () => {
     expect(
       parsePublicRegistry({
-        products: [{ name: "constructor" }],
-        productFeatures: {},
+        products: [
+          { name: "motion", features: { a: true } },
+          { name: "motion", features: { b: true } },
+          { name: "game", features: "arcade" },
+          { name: "constructor", features: {} },
+          { name: "hidden", features: { __proto__: { a: true }, "": 1 } },
+        ],
       }),
-    ).toEqual({ products: [{ name: "constructor" }] });
+    ).toEqual({
+      products: [
+        { name: "motion", features: { a: true } },
+        { name: "game" },
+        { name: "constructor" },
+        { name: "hidden" },
+      ],
+    });
   });
 });

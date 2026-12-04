@@ -44,12 +44,7 @@ export interface ShellOptions {
 
 export function createShell(options: ShellOptions): Shell {
   const { registry, locale } = options;
-  const switches = registry.productFeatures ?? {};
-  const entries = registry.products.map(({ name }) => ({
-    name,
-    features: (Object.hasOwn(switches, name) ? switches[name] : undefined) ?? {},
-  }));
-  const products = buildCatalog(entries, options.loaders, shellOffer(locale));
+  const products = buildCatalog(registry.products, options.loaders, shellOffer(locale));
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
   const rules = compileRedirects(redirectTable as RedirectTable);

@@ -52,28 +52,23 @@ async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<PublicRegist
  * Reads the gateway's payload defensively. A payload without a `products` list of named
  * entries is unusable and gives the empty registry. Otherwise each part is checked on its
  * own: entries whose name is not a product name (so not a safe path segment) or repeats an
- * earlier one are dropped, as are switches of products not in the list, feature values other
- * than booleans, a `home` that is not an in-app path and links `isRegistryLink` refuses.
+ * earlier one are dropped, as are feature values other than booleans, a `home` that is not an
+ * in-app path and links `isRegistryLink` refuses.
  */
 export function parsePublicRegistry(value: unknown): PublicRegistry {
   if (!isObject(value) || !Array.isArray(value.products)) return EMPTY_REGISTRY;
-  if (!value.products.every((entry) => isObject(entry) && typeof entry.name === "string")) {
+  const entries = value.products;
+  if (!entries.every((entry) => isObject(entry) && typeof entry.name === "string")) {
     return EMPTY_REGISTRY;
   }
+  const registry: PublicRegistry = { products: [] };
   const names = new Set<string>();
-  for (const entry of value.products as { name: string }[]) {
-    if (isProductName(entry.name)) names.add(entry.name);
+  for (const { name, features } of entries as { name: string; features?: unknown }[]) {
+    if (!isProductName(name) || names.has(name)) continue;
+    names.add(name);
+    const switches = pick(features, (v): v is boolean => typeof v === "boolean");
+    registry.products.push(switches ? { name, features: switches } : { name });
   }
-  const registry: PublicRegistry = { products: [...names].map((name) => ({ name })) };
-  const productFeatures: Record<string, Record<string, boolean>> = {};
-  const declared = isObject(value.productFeatures) ? value.productFeatures : {};
-  for (const name of names) {
-    const switches = Object.hasOwn(declared, name)
-      ? pick(declared[name], (v): v is boolean => typeof v === "boolean")
-      : undefined;
-    if (switches) productFeatures[name] = switches;
-  }
-  if (Object.keys(productFeatures).length > 0) registry.productFeatures = productFeatures;
   if (isInAppPath(value.home)) registry.home = value.home;
   const links = pick(value.links, isRegistryLink);
   if (links) registry.links = links;

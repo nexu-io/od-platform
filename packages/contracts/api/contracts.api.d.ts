@@ -516,15 +516,14 @@ export interface ProductRegistry {
  * the shell settings. Never service URLs.
  */
 export interface PublicRegistry {
+  /**
+   * The enabled products. `features` are the entry's switches (`RegistryEntry.features`), JSON
+   * booleans only; absent when the product has none.
+   */
   products: {
     name: string;
+    features?: Record<string, boolean>;
   }[];
-  /**
-   * Each enabled product's feature switches (`RegistryEntry.features`), by product name. A
-   * product without switches has no key. Kept next to `products`, not in its entries, so the
-   * published entry type stays as it was.
-   */
-  productFeatures?: Record<string, Record<string, boolean>>;
   home?: string;
   links?: Record<string, string>;
 }

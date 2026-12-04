@@ -39,13 +39,11 @@ export interface ProductRegistry {
  * the shell settings. Never service URLs.
  */
 export interface PublicRegistry {
-  products: { name: string }[];
   /**
-   * Each enabled product's feature switches (`RegistryEntry.features`), by product name. A
-   * product without switches has no key. Kept next to `products`, not in its entries, so the
-   * published entry type stays as it was.
+   * The enabled products. `features` are the entry's switches (`RegistryEntry.features`), JSON
+   * booleans only; absent when the product has none.
    */
-  productFeatures?: Record<string, Record<string, boolean>>;
+  products: { name: string; features?: Record<string, boolean> }[];
   home?: string;
   links?: Record<string, string>;
 }
@@ -66,14 +64,12 @@ export function isRegistryLink(value: unknown): value is string {
  * `home` that is not an in-app path and links that `isRegistryLink` refuses are dropped.
  */
 export function toPublicRegistry(registry: ProductRegistry): PublicRegistry {
-  const enabled = enabledProducts(registry);
-  const result: PublicRegistry = { products: enabled.map(({ name }) => ({ name })) };
-  const productFeatures: Record<string, Record<string, boolean>> = {};
-  for (const { name, features } of enabled) {
-    const switches = pick(features, (entry): entry is boolean => typeof entry === "boolean");
-    if (switches && name !== "__proto__") productFeatures[name] = switches;
-  }
-  if (Object.keys(productFeatures).length > 0) result.productFeatures = productFeatures;
+  const result: PublicRegistry = {
+    products: enabledProducts(registry).map(({ name, features }) => {
+      const switches = pick(features, (entry): entry is boolean => typeof entry === "boolean");
+      return switches ? { name, features: switches } : { name };
+    }),
+  };
   if (isInAppPath(registry.home)) result.home = registry.home;
   const links = pick(registry.links, isRegistryLink);
   if (links) result.links = links;

@@ -48,24 +48,27 @@ secret put in the wrong place does not reach the browser:
 
 ```json
 {
-  "products": [{ "name": "motion" }],
-  "productFeatures": { "motion": { "diskless": true } },
+  "products": [{ "name": "motion", "features": { "diskless": true } }],
   "home": "/motion/explore",
   "links": { "mcpSetup": "/motion/mcp-setup" }
 }
 ```
 
-The switches travel in `productFeatures`, by product name, not inside `products[]`: the
-published type of a `products` entry is `{ name }`, and the API guard does not let it change.
+Each product's switches travel in its own entry (`PublicRegistry.products[].features`); a
+product without switches has no `features`.
 
 The shell waits for the registry before it renders its routes, at most `REGISTRY_TIMEOUT_MS`
 (5 s). A slow, failing or malformed answer gives the empty registry: the shell starts with no
 products, and its own pages work. Each field is checked again in the browser
 (`parsePublicRegistry()`).
 
-Not covered yet: string settings. A product setting that is not on/off (Motion's preview
-domain) has no place in `features`; it needs an optional field next to them when B3 lists
-Motion's runtime `<meta>` values.
+- **The shell's own switches: none yet.** The B2a shell reads no switch of its own. When one is
+  needed (B2c's settings page showing a section or not), it arrives as a new optional field
+  of the registry, not as a product's `features`.
+- **`features` hold booleans only.** Addresses and other settings that are not on/off go in
+  `links`, never in `features`. Motion's preview domain is such an address: B3 lists Motion's
+  runtime `<meta>` values and sorts them into the two; how Motion then reads an address is
+  B3's to settle.
 
 ## Products
 
