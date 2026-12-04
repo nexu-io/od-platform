@@ -143,14 +143,16 @@ export declare function useRouteDocumentTitle(title: string | null | undefined):
  * - `invalid`: the shell refused the event (`INVALID_PARAMS`), e.g. properties that are not JSON.
  * - `duplicate`: the shell already had this event (`CONFLICT`).
  * - `full`: the shell is busy or its queue is full (`BUSY`, `QUOTA_EXCEEDED`).
- * - `config_unavailable`: no shell to send to: the tracker is not connected, the shell lacks
+ * - `config_unavailable`: no shell to send to: the tracker is not connected, mounts with
+ *   different bridges are connected to it at once (see `Tracker.connect`), the shell lacks
  *   `tracking@1`, or the call failed.
  */
 type TrackReceipt = "config_unavailable" | "disabled" | "invalid" | "duplicate" | "full" | "queued";
 /**
  * How `flush` ended: `accepted` (sent), `retry` (the shell is busy or timed out), `drop` (the
- * call failed), `disabled` (no shell, or it lacks `tracking@1`). `empty` is never returned
- * through the bridge; it stays in the type for code written against older receipts.
+ * call failed), `disabled` (no shell, mounts with different bridges connected at once, or the
+ * shell lacks `tracking@1`). `empty` is never returned through the bridge; it stays in the type
+ * for code written against older receipts.
  */
 type FlushReceipt = "accepted" | "retry" | "drop" | "disabled" | "empty";
 /** A product's events: event name → its properties. */
@@ -159,6 +161,13 @@ interface Tracker<Events extends TrackedEvents> {
   /**
    * Sends events from now on through this mount's bridge; call it in `mount()` and the returned
    * function in `unmount()`. Before that, `track` resolves to `config_unavailable`.
+   *
+   * Each mount gets its own connection, and disconnecting one never affects another. While
+   * every connected mount has the same bridge, calls go to it. Mounts with different bridges at
+   * once (an overlapping remount, several instances of the product) leave a call no way to say
+   * which mount it comes from, so the tracker sends nothing (`config_unavailable`, `disabled`)
+   * and reports it with `console.error` until one bridge is left. A product that runs several
+   * mounts at once creates one tracker per mount.
    */
   connect: (context: Pick<MountContext, "bridge">) => () => void;
   /** Sends an event; never rejects. */
@@ -176,6 +185,9 @@ interface Tracker<Events extends TrackedEvents> {
  * export const tracker = createTracker<ProductEvents>();
  * export const { track, send, flush } = tracker;
  * ```
+ *
+ * The exported functions know no mount: they serve whichever mounts are connected, as long as
+ * those share one bridge (see `connect`).
  */
 export declare function createTracker<Events extends TrackedEvents>(): Tracker<Events>;
 export type {
