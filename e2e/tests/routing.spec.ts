@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import {
   consoleLog,
   expectCleanUnmounts,
@@ -134,6 +134,50 @@ test("a product's route matches its name exactly: /ALPHA/editor is not alpha's",
   await expect(page).toHaveURL(/\/ALPHA\/editor$/);
   await expect(productRoot(page)).toHaveCount(0);
   expect(await shellEvents(page)).toEqual([]);
+});
+
+test("a product's route matches its name as written: percent-encoded letters are not its", async ({
+  page,
+}) => {
+  // react-router decodes each segment before it matches routes, so /%61lpha/editor matched
+  // alpha's route while the shell and alpha's router, which read the raw path, saw no alpha: the
+  // product's router got a URL outside its base path and leaving it skipped the leave flow. Like
+  // another letter case, it is not found and not rewritten (B2 decision), and nothing of the
+  // product loads.
+  const log = consoleLog(page);
+  const visit = async (path: string, check: () => Promise<void>) => {
+    const requested = new Set<string>();
+    const listener = (request: Request) => requested.add(new URL(request.url()).pathname);
+    page.on("request", listener);
+    await page.goto(path);
+    await check();
+    page.off("request", listener);
+    return requested;
+  };
+  const notFound = (path: string) => async () => {
+    await expect(page.getByTestId("not-found")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(path);
+    await expect(productRoot(page)).toHaveCount(0);
+    expect(await shellEvents(page)).toEqual([]);
+  };
+
+  const shellOnly = await visit("/nowhere", notFound("/nowhere"));
+  const encoded = new Set<string>();
+  for (const path of ["/%61lpha/editor", "/al%70ha", "/%61%6C%70%68%61/", "/%62eta/settings"]) {
+    for (const url of await visit(path, notFound(path))) encoded.add(url);
+  }
+  expect(log.filter(sawForeignUrl)).toEqual([]);
+
+  // The exact names still mount the products; what they load beyond the shell is theirs.
+  const productFiles = new Set<string>();
+  for (const name of ["alpha", "beta"]) {
+    const requested = await visit(`/${name}`, async () => {
+      await expect(productRoot(page, name)).toHaveCount(1);
+    });
+    for (const url of requested) if (!shellOnly.has(url)) productFiles.add(url);
+  }
+  expect(productFiles.size).toBeGreaterThan(0);
+  expect([...encoded].filter((url) => productFiles.has(url))).toEqual([]);
 });
 
 test("a product moves to another product through chrome@1 navigate", async ({ page }) => {

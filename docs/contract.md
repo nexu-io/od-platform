@@ -186,7 +186,9 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
 
 - The shell creates one route per product, `/<name>/*`, and mounts the module named by
   `od.app.mount.expose` there with `ctx.basePath` set to `/<name>` (`productBasePath()`). The
-  route matches the name exactly: `/Motion/…` is not Motion's and shows not found.
+  route matches the name as written: the first segment of the URL's path must be the name
+  itself, so another letter case (`/Motion/…`) or percent-encoded letters (`/%6Dotion/…`) are
+  not Motion's and show not found. The shell does not rewrite them.
 - The product's own router handles every path below it, with `ctx.basePath` as its basename:
   `/motion/editor/p_1` reaches Motion's router as `/editor/p_1`.
 - Navigation to another product or to a shell page goes through `chrome@1` `navigate`, with an

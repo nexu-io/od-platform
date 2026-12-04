@@ -209,11 +209,16 @@ What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
 - **Leaving a product** (the shell's links, `chrome@1` `navigate`) emits `leaveRequested`, waits
   for the guard, then lets the shell's router push; the product's router does not hear that
   push and the product unmounts with its route.
-- **Product routes are case-sensitive.** `/ALPHA/editor` is not alpha's: it shows not found,
-  and is not rewritten to `/alpha/editor` (B2 decision). The shell decides which product a URL
-  belongs to by the exact name, while react-router matches routes without case by default; a
-  URL in another case mounted the product, but the shell saw no product there and skipped the
-  leave flow, so leaving lost unsaved work (`routing.spec.ts`).
+- **A product's route matches its name as written.** `/ALPHA/editor` and `/%61lpha/editor` are
+  not alpha's: they show not found, and are not rewritten to `/alpha/editor` (B2 decision). The
+  shell decides which product a URL belongs to by the first segment of the raw path, and the
+  product's router strips its basename from the raw path too. react-router, by default, matches
+  routes without case, and it always decodes each segment before matching. A URL in another
+  case mounted the product, but the shell saw no product there and skipped the leave flow, so
+  leaving lost unsaved work; with percent-encoded letters the product's router also saw a URL
+  outside its base path. Product routes are case-sensitive, and the route renders the product
+  only when the raw segment is its name (`ExactProductRoute` in `ui/routes.tsx`), before
+  anything of the product loads (`routing.spec.ts`).
 
 Known limits:
 
