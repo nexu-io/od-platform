@@ -2,7 +2,9 @@
  * One mount of one product (contract §1.2): creates the mount element, calls `mount(el, ctx)`
  * (sync or async), and takes everything down again. Disposal may come at any time, also while
  * `mount()` is still running (React StrictMode, fast switching): the handle is then unmounted
- * as soon as it arrives, and the element is never reused.
+ * as soon as it arrives, however late, and the element is never reused. Disposal waits for the
+ * handle at most `SETTLE_TIMEOUT_MS`, so a slow product does not hold up the leave; a handle
+ * that arrives after that is unmounted then, once.
  */
 import {
   PRODUCT_ROOT_ATTRIBUTE,
@@ -65,17 +67,36 @@ export function startMount(container: HTMLElement, options: MountSessionOptions)
     },
   );
 
+  /** Calls `unmount()` once; never throws, gives up after the timeout. */
+  const unmount = async (mounted: MountHandle) => {
+    const result = await settle(
+      Promise.resolve().then(() => mounted.unmount()),
+      timeoutMs,
+    );
+    if (result === "timeout") console.error(`[od-shell] ${product}: unmount() timed out`);
+  };
+
+  /** The handle arrived after `dispose()` stopped waiting: unmount it now. */
+  const unmountLate = async () => {
+    // fail-open: a rejected mount() is reported and cleaned up by the failed-mount path above
+    const late = await handle.catch(() => null);
+    if (!late) return;
+    await unmount(late);
+    const leftoverNodes = element.childNodes.length;
+    element.replaceChildren();
+    record({ type: "unmounted-late", product, leftoverNodes });
+  };
+
   const dispose = async () => {
     element.remove();
     const mounted = await settle(handle, timeoutMs);
     if (mounted === "timeout") {
-      console.error(`[od-shell] ${product}: mount() did not settle within ${timeoutMs} ms`);
-    } else if (mounted) {
-      const result = await settle(
-        Promise.resolve().then(() => mounted.unmount()),
-        timeoutMs,
+      console.error(
+        `[od-shell] ${product}: mount() did not settle within ${timeoutMs} ms; it is unmounted when it does`,
       );
-      if (result === "timeout") console.error(`[od-shell] ${product}: unmount() timed out`);
+      void unmountLate();
+    } else if (mounted) {
+      await unmount(mounted);
     }
     const leftoverNodes = element.childNodes.length;
     const leakedSubscriptions = bridge.close();

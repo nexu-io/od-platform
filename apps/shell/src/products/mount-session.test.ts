@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MountContext, MountHandle, ProductModule } from "@open-design/contracts";
 import { chromeProvider } from "../bridge/chrome.ts";
 import { createProductBridge, type ProductBridge } from "../bridge/product-bridge.ts";
+import { record, type ShellEvent } from "../diagnostics.ts";
 import { SETTLE_TIMEOUT_MS, startMount, type MountSessionOptions } from "./mount-session.ts";
+
+vi.mock("../diagnostics.ts", () => ({ record: vi.fn<(event: ShellEvent) => void>() }));
 
 function bridgeFor(product: string): ProductBridge {
   return createProductBridge(product, [
@@ -49,6 +52,7 @@ function renders(text: string): ProductModule {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.mocked(record).mockClear();
   vi.useRealTimers();
   document.body.replaceChildren();
 });
@@ -84,6 +88,57 @@ describe("startMount", () => {
     expect(opts.onMounted).not.toHaveBeenCalled();
     await expect(session.dispose()).resolves.toBeUndefined();
     expect(unmount).toHaveBeenCalledOnce();
+  });
+
+  it("unmounts, once, a mount that settles after the shell stopped waiting for it", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const pending = Promise.withResolvers<MountHandle>();
+    const unmount = vi.fn<() => void>();
+    const opts = { ...options({ mount: () => pending.promise }), settleTimeoutMs: 20 };
+    const session = startMount(document.body, opts);
+    // The leave does not wait longer than the timeout…
+    await session.dispose();
+    expect(opts.bridge.activeSubscriptions()).toBe(0);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("mount() did not settle"));
+    const late = await opts.context.bridge.invoke("chrome@1", "setTitle", { title: "x" });
+    expect(late).toMatchObject({ ok: false, error: { code: "UNSUPPORTED" } });
+
+    // …and the handle that arrives afterwards is still unmounted, exactly once.
+    pending.resolve({ unmount });
+    await vi.waitFor(() => expect(unmount).toHaveBeenCalledOnce());
+    await session.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(unmount).toHaveBeenCalledOnce();
+    expect(opts.onMounted).not.toHaveBeenCalled();
+    expect(vi.mocked(record).mock.calls.map(([event]) => event.type)).toEqual([
+      "mount-start",
+      "unmounted",
+      "unmounted-late",
+    ]);
+  });
+
+  it("survives a late mount whose unmount() throws or never settles", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const unmount of [
+      () => {
+        throw new Error("unmount failed on purpose");
+      },
+      () => new Promise<void>(() => {}),
+    ]) {
+      vi.mocked(record).mockClear();
+      const pending = Promise.withResolvers<MountHandle>();
+      const opts = { ...options({ mount: () => pending.promise }), settleTimeoutMs: 20 };
+      const session = startMount(document.body, opts);
+      await session.dispose();
+      pending.resolve({ unmount });
+      await vi.waitFor(() =>
+        expect(vi.mocked(record).mock.calls.map(([event]) => event.type)).toContain(
+          "unmounted-late",
+        ),
+      );
+    }
+    expect(error).toHaveBeenCalledWith("[od-shell]", expect.any(Error));
+    expect(error).toHaveBeenCalledWith("[od-shell] alpha: unmount() timed out");
   });
 
   it("takes down what a failed mount rendered and closes its bridge", async () => {

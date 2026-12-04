@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 /** The shell's mount log (`window.odShellDiagnostics`, diagnostics builds only). */
 export type ShellEvent = {
-  type: "mount-start" | "mounted" | "mount-failed" | "unmounted";
+  type: "mount-start" | "mounted" | "mount-failed" | "unmounted" | "unmounted-late";
   product: string;
   leftoverNodes?: number;
   leakedSubscriptions?: number;

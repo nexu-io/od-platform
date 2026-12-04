@@ -123,6 +123,9 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise
   renders inside `el` only, owns its React root and its router, and returns `{ unmount() }`.
 - `unmount()` (sync or async) removes everything the product rendered, inside and outside
   `el`, and releases every bridge subscription.
+- A `mount()` that fails (throws or rejects) has no `unmount()`, so before it fails it releases
+  what it already created: its router, its React root, its listeners. The shell can only empty
+  `el` and drop the bridge subscriptions.
 
 `MountContext`:
 
@@ -201,7 +204,8 @@ own react-router browser router (basename `ctx.basePath`), mounted by the shell'
 Chromium, in the dev server and in a production build. Deep links, navigation inside a
 product, the shell's navigation into a product's sub-paths, back and forward across products,
 leave guards (kept and released), switching products and asynchronous `mount()` work, with no
-nodes, subscriptions or `popstate` listeners left after unmount. Two routers sharing one
+nodes, subscriptions or `popstate` listeners left after unmount; a `mount()` that settles after
+the product's route is gone, however late, is unmounted when it does. Two routers sharing one
 `window.history` need the shell to coordinate them; without that, the tests failed in four
 ways. What the shell does and what each failure looked like is in
 [the shell](shell.md#two-routers-one-history). For products this adds three rules:

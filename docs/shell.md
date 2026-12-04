@@ -126,12 +126,17 @@ providers (`src/products/mount-session.ts`, `src/bridge/product-bridge.ts`):
 
 - `mount()` may be sync or async. When the route goes away first (fast switching, StrictMode's
   second mount in development), the element is removed at once and the handle is unmounted as
-  soon as it arrives; it is never reused.
+  soon as it arrives, however late; the element is never reused.
+- The leave waits for that handle at most `SETTLE_TIMEOUT_MS` (10 s), so a product that is slow
+  to start does not hold up leaving it: after that the shell closes the bridge, logs an error
+  and completes the leave. A handle that arrives later is still unmounted, once, and recorded
+  as `unmounted-late` in the diagnostics.
 - A `mount()` that throws or rejects has no `unmount()`: the shell removes what it rendered,
-  releases its subscriptions and shows the `mount` notice.
+  releases its subscriptions and shows the `mount` notice. Anything else the product created
+  (its router, listeners) is the product's to release before it fails (contract §1.2).
 - After `unmount()`, the shell counts nodes left in the element and subscriptions left on the
   bridge, warns about them and releases them. The bridge then refuses every call with
-  `UNSUPPORTED`. `mount()` and `unmount()` that do not settle within 10 s are given up on.
+  `UNSUPPORTED`. An `unmount()` that does not settle within 10 s is given up on and logged.
 
 The B2a providers (`src/bridge/placeholders.ts`) answer with fixed values or `UNSUPPORTED`:
 

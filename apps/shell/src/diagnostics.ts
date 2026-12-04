@@ -5,7 +5,9 @@
 export type ShellEvent =
   | { type: "mount-start" | "mounted"; product: string }
   | { type: "mount-failed"; product: string; detail: string }
-  | { type: "unmounted"; product: string; leftoverNodes: number; leakedSubscriptions: number };
+  | { type: "unmounted"; product: string; leftoverNodes: number; leakedSubscriptions: number }
+  /** A `mount()` that settled after `unmounted` (the shell stopped waiting) was unmounted. */
+  | { type: "unmounted-late"; product: string; leftoverNodes: number };
 
 const enabled = import.meta.env.VITE_OD_DIAGNOSTICS === "1";
 const events: (ShellEvent & { at: number })[] = [];
