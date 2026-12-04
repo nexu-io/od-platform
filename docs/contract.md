@@ -541,13 +541,18 @@ function ModelPicker() {
   component renders again when it has. Outside a `ShellProvider` it is `null` too. The adapters
   (`createI18n`, `useRouteDocumentTitle`, `createTracker`) need no list and work from the first
   render either way; the tracker sends, and a shell without `tracking@1` answers `UNSUPPORTED`.
-- **Each mount reaches only its own bridge.** `ShellProvider` throws when `sdk` is connected to
-  another bridge than `context.bridge`; when `context.bridge` changes, `useShellSdk()` is `null`
-  until the new bridge's list arrives. A tracker the product creates once serves the mounts
-  connected to it as long as they share one bridge. With mounts on different bridges at once it
-  sends nothing and reports it with `console.error` until one bridge is left; disconnecting one
-  mount never affects another. A product that runs several mounts at once creates one tracker per
-  mount ([Motion's migration](motion-migration.md#several-mounts-at-once)).
+- **Which bridge a mount's calls reach.** `useShellSdk()`, `I18nProvider` and
+  `useRouteDocumentTitle` reach only the bridge of the `ShellProvider` they render under.
+  `ShellProvider` throws when `sdk` is connected to another bridge than `context.bridge`; when
+  `context.bridge` changes, `useShellSdk()` is `null` until the new bridge's list arrives. A
+  tracker the product creates once serves the mounts connected to it as long as they share one
+  bridge. With mounts on different bridges at once it sends nothing and reports it with
+  `console.error` until one bridge is left; disconnecting one mount never affects another. A
+  tracker created once routes each call by the mounts connected when the call runs, so a call
+  that runs after its mount unmounted (a late `then`, a dynamic `import()`) goes to the mount
+  connected then, or nowhere. A product that runs several mounts at once, or whose events must
+  never reach another mount's bridge, creates one tracker per mount
+  ([Motion's migration](motion-migration.md#several-mounts-at-once)).
 
 ## 3. Negotiation
 

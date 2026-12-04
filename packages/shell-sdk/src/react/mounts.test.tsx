@@ -119,6 +119,22 @@ describe("one tracker, several mounts", () => {
     expect(sent(second)).toEqual([{ page_name: "explore" }]);
   });
 
+  it("a call that runs after its mount unmounted goes to the mount connected then", async () => {
+    const first = createFakeHost({ product: "acme" });
+    const second = createFakeHost({ product: "acme" });
+    const { connect, track } = createTracker<Events>();
+    const disconnectFirst = connect(first.context());
+    // The first mount's code calls late, e.g. in a `then` or after a dynamic import().
+    const late = Promise.withResolvers<void>();
+    const fromFirst = late.promise.then(() => track("page_view", home));
+    disconnectFirst();
+    connect(second.context());
+    late.resolve();
+    await expect(fromFirst).resolves.toBe("queued");
+    expect(sent(first)).toEqual([]);
+    expect(sent(second)).toEqual([{ page_name: "home" }]);
+  });
+
   it("mounts on one bridge (connected twice, as StrictMode does) share it without a conflict", async () => {
     const error = reports();
     const host = createFakeHost({ product: "acme" });

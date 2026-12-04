@@ -150,7 +150,11 @@ per `tracker.connect(ctx)` and decides by the bridges connected when the call is
 
 - **One bridge.** One mount, or several on the same bridge (an effect that connects twice under
   React StrictMode): calls go to that bridge. Disconnecting a mount never disconnects another,
-  whatever the order: after an overlapping remount, the mount that is left keeps sending.
+  whatever the order: after an overlapping remount, the mount that is left keeps sending. The
+  bridge is decided when the call runs, not by the mount whose code makes it: a call that runs
+  after its mount unmounted goes to the mount connected then, or nowhere. In Motion that is a
+  `trackMotion` inside `import('./tracking').then(({ trackMotion }) => …)`, or after any other
+  late `then`, that runs after a remount: the event lands on the new mount's bridge.
 - **Several bridges.** Mounts on different bridges at once: a remount whose new mount starts
   before the old one has unmounted (the shell creates a bridge per mount), or several instances
   of the product on one page. Sending to either bridge could be the wrong mount's, so the
@@ -160,10 +164,11 @@ per `tracker.connect(ctx)` and decides by the bridges connected when the call is
 
 Neither case needs a change at the call sites. Events from the overlap of a remount are lost;
 the overlap lasts until the old mount's `unmount()` has run. A product that runs several
-mounts at once for longer creates the tracker in `mount()`, one per mount, and hands it to its
-code, for example through a React context. That changes the call sites: they take the tracker
-of their mount (`useTracker().track(…)` with the product's own `useTracker` hook) instead of
-importing `trackMotion`.
+mounts at once for longer, or whose events must never reach another mount's bridge, creates
+the tracker in `mount()`, one per mount, and hands it to its code, for example through a React
+context. That changes the call sites: they take the tracker of their mount
+(`useTracker().track(…)` with the product's own `useTracker` hook) instead of importing
+`trackMotion`.
 
 ## 2. URLs
 
