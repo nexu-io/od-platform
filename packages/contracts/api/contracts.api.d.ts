@@ -528,6 +528,14 @@ export interface PublicRegistry {
   home?: string;
   links?: Record<string, string>;
 }
+/**
+ * Names no product may have (§1.4), each with the reason: a product lives at `/<name>`, so its
+ * name must not be the first segment of a URL the gateway or the shell answers itself, or a
+ * namespace the platform keeps. The gateway refuses a registry file that lists a product under
+ * one of them; the shell drops such an entry from `/__od/registry`. `__od` cannot pass as a
+ * product name anyway; it is listed to keep the list complete.
+ */
+export declare const RESERVED_PRODUCT_NAMES: ReadonlyMap<string, string>;
 /** Products are enabled exactly when a service URL is configured for them. */
 export declare function enabledProducts(registry: ProductRegistry): RegistryEntry[];
 /** True for a value `links` may hold: an in-app path or an `https:` URL. */

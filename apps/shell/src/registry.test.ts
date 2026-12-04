@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RESERVED_PRODUCT_NAMES } from "@open-design/contracts";
 import {
   EMPTY_REGISTRY,
   REGISTRY_TIMEOUT_MS,
@@ -109,6 +110,19 @@ describe("parsePublicRegistry", () => {
         ],
       }),
     ).toEqual({ products: [{ name: "motion" }, { name: "game" }] });
+  });
+
+  it("drops entries under a reserved name, as the gateway refuses them", () => {
+    // The shell's own paths (/assets, /settings) and the gateway's (/api, /healthz) must never
+    // become product routes, even from a payload the gateway would not have served.
+    const reserved = [...RESERVED_PRODUCT_NAMES.keys()];
+    expect(reserved).toEqual(["__od", "api", "healthz", "assets", "settings", "shell", "common"]);
+    expect(
+      parsePublicRegistry({
+        products: [{ name: "motion" }, ...reserved.map((name) => ({ name })), { name: "apis" }],
+        home: "/motion/explore",
+      }),
+    ).toEqual({ products: [{ name: "motion" }, { name: "apis" }], home: "/motion/explore" });
   });
 
   it("keeps boolean features, an in-app home and valid links only", () => {

@@ -2,27 +2,12 @@ import {
   isInAppPath,
   isProductName,
   isRegistryLink,
+  RESERVED_PRODUCT_NAMES,
   type ProductRegistry,
 } from "@open-design/contracts";
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
-
-/**
- * Names no product may have (contract §1.4): a product lives at `/<name>`, so its name must not
- * be the first segment of a URL the gateway or the shell answers itself, or a namespace the
- * platform keeps. `__od` cannot pass as a product name anyway; it is listed to keep the list
- * complete.
- */
-export const RESERVED_PRODUCT_NAMES: ReadonlyMap<string, string> = new Map([
-  ["__od", "the gateway's /__od/registry"],
-  ["api", "the gateway's /api/<product>/* routes"],
-  ["healthz", "the gateway's /healthz"],
-  ["assets", "the shell's built files, /assets/*"],
-  ["settings", "the shell's settings pages, /settings/*"],
-  ["shell", "the shell's event and message namespace"],
-  ["common", "the platform's common message namespace"],
-]);
 
 /**
  * Checks a registry file (`registry/products.json`) before the gateway serves it. The gateway

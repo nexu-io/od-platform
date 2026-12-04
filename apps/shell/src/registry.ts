@@ -2,6 +2,7 @@ import {
   isInAppPath,
   isProductName,
   isRegistryLink,
+  RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
 } from "@open-design/contracts";
 
@@ -51,9 +52,10 @@ async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<PublicRegist
 /**
  * Reads the gateway's payload defensively. A payload without a `products` list of named
  * entries is unusable and gives the empty registry. Otherwise each part is checked on its
- * own: entries whose name is not a product name (so not a safe path segment) or repeats an
- * earlier one are dropped, as are feature values other than booleans, a `home` that is not an
- * in-app path and links `isRegistryLink` refuses.
+ * own: entries whose name is not a product name (so not a safe path segment), is reserved
+ * (`RESERVED_PRODUCT_NAMES`: the gateway refuses those, so one here is not from it) or repeats
+ * an earlier one are dropped, as are feature values other than booleans, a `home` that is not
+ * an in-app path and links `isRegistryLink` refuses.
  */
 export function parsePublicRegistry(value: unknown): PublicRegistry {
   if (!isObject(value) || !Array.isArray(value.products)) return EMPTY_REGISTRY;
@@ -64,7 +66,7 @@ export function parsePublicRegistry(value: unknown): PublicRegistry {
   const registry: PublicRegistry = { products: [] };
   const names = new Set<string>();
   for (const { name, features } of entries as { name: string; features?: unknown }[]) {
-    if (!isProductName(name) || names.has(name)) continue;
+    if (!isProductName(name) || RESERVED_PRODUCT_NAMES.has(name) || names.has(name)) continue;
     names.add(name);
     const switches = pick(features, (v): v is boolean => typeof v === "boolean");
     registry.products.push(switches ? { name, features: switches } : { name });

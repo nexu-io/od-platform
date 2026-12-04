@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { RESERVED_PRODUCT_NAMES, parseRegistry, validateRegistry } from "./registry.ts";
+import { RESERVED_PRODUCT_NAMES } from "@open-design/contracts";
+import { parseRegistry, validateRegistry } from "./registry.ts";
 
 /** Whether the gateway refuses `link` next to a product served at `serviceUrl`. */
 const refused = (serviceUrl: string, link: string) =>

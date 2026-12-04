@@ -66,7 +66,9 @@ product without switches has no `features`.
 The shell waits for the registry before it renders its routes, at most `REGISTRY_TIMEOUT_MS`
 (5 s). A slow, failing or malformed answer gives the empty registry: the shell starts with no
 products, and its own pages work. Each field is checked again in the browser
-(`parsePublicRegistry()`).
+(`parsePublicRegistry()`), with the gateway's rules where the public form has them: an entry
+under a reserved name (`RESERVED_PRODUCT_NAMES` from `@open-design/contracts`, the list the
+gateway uses) is dropped.
 
 - **The shell's own switches: none yet.** The B2a shell reads no switch of its own. When one is
   needed (B2c's settings page showing a section or not), it arrives as a new optional field
