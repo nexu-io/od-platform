@@ -129,6 +129,8 @@ export function createI18n<
 
   function I18nProvider({ children, initialLocale }: I18nProviderProps<Locale>): JSX.Element {
     const shell = useShellBinding();
+    // The mount's `i18n@1` client, which stays the same while the capability list arrives.
+    const i18n = shell?.core.i18n;
     // `loaded` changes when a locale's messages arrive, so consumers translate again. Inside a
     // shell, the mount locale resolves like every later `localeChanged`; `initialLocale` is only
     // for use without one.
@@ -171,24 +173,24 @@ export function createI18n<
     }, [locale]);
 
     useEffect(() => {
-      if (!shell) return undefined;
-      return shell.sdk.i18n.on("localeChanged", (payload) => {
+      if (!i18n) return undefined;
+      return i18n.on("localeChanged", (payload) => {
         apply(resolve(payload.locale) ?? fallback);
       });
-    }, [shell, apply]);
+    }, [i18n, apply]);
 
     const setLocale = useCallback(
       (next: Locale) => {
         if (!locales.includes(next)) return;
-        if (!shell) {
+        if (!i18n) {
           apply(next);
           return;
         }
-        void shell.sdk.i18n.setLocale({ locale: next }).then((result) => {
+        void i18n.setLocale({ locale: next }).then((result) => {
           if (result.ok) apply(resolve(result.data.locale) ?? next);
         });
       },
-      [shell, apply],
+      [i18n, apply],
     );
 
     const value = useMemo(() => tools(shown.locale, setLocale), [shown, setLocale]);

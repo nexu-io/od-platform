@@ -6,18 +6,20 @@
  * derived per event some other way (docs/contract.md §8 links the migration guide).
  *
  * Every adapter reaches the shell through `MountContext.bridge` and the core SDK; none imports
- * shell code or writes to the document. React is a peer dependency.
+ * shell code or writes to the document. React is a peer dependency. Components read the SDK,
+ * with the shell's capability list, through `useShellSdk()`.
  *
  * ```ts
- * export function mount(el: HTMLElement, ctx: MountContext): MountHandle {
+ * export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
+ *   const sdk = await connectShell(ctx.bridge);
  *   const disconnect = tracker.connect(ctx);
  *   const root = createRoot(el);
- *   root.render(createElement(ShellProvider, { context: ctx }, createElement(App)));
+ *   root.render(createElement(ShellProvider, { context: ctx, sdk }, createElement(App)));
  *   return { unmount: () => { root.unmount(); disconnect(); } };
  * }
  * ```
  */
-export { ShellProvider, type ShellProviderProps } from "./shell-provider.ts";
+export { ShellProvider, useShellSdk, type ShellProviderProps } from "./shell-provider.ts";
 export {
   createI18n,
   type I18nAdapters,

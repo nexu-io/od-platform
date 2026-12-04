@@ -10,9 +10,10 @@ import { useShellBinding } from "./binding.ts";
  * Never writes `document.title` itself; outside a `ShellProvider` it does nothing.
  */
 export function useRouteDocumentTitle(title: string | null | undefined): void {
-  const shell = useShellBinding();
+  // The mount's title stack, which stays the same while the shell's capability list arrives.
+  const titles = useShellBinding()?.titles;
   useEffect(() => {
-    if (!title || !shell) return undefined;
-    return shell.titles.push(title);
-  }, [title, shell]);
+    if (!title || !titles) return undefined;
+    return titles.push(title);
+  }, [title, titles]);
 }

@@ -11,33 +11,52 @@
  * derived per event some other way (docs/contract.md §8 links the migration guide).
  *
  * Every adapter reaches the shell through `MountContext.bridge` and the core SDK; none imports
- * shell code or writes to the document. React is a peer dependency.
+ * shell code or writes to the document. React is a peer dependency. Components read the SDK,
+ * with the shell's capability list, through `useShellSdk()`.
  *
  * ```ts
- * export function mount(el: HTMLElement, ctx: MountContext): MountHandle {
+ * export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
+ *   const sdk = await connectShell(ctx.bridge);
  *   const disconnect = tracker.connect(ctx);
  *   const root = createRoot(el);
- *   root.render(createElement(ShellProvider, { context: ctx }, createElement(App)));
+ *   root.render(createElement(ShellProvider, { context: ctx, sdk }, createElement(App)));
  *   return { unmount: () => { root.unmount(); disconnect(); } };
  * }
  * ```
  */
 import { MountContext } from "@open-design/contracts";
 import { JSX, ReactNode } from "react";
+import { ShellSdk } from "@open-design/shell-sdk";
 interface ShellProviderProps {
   /** The context the shell passed to `mount(el, ctx)`. */
   context: MountContext;
+  /**
+   * The mount's SDK, from `await connectShell(ctx.bridge)` in `mount()`; it must be connected to
+   * `context.bridge`, or the provider throws. With it, `useShellSdk()` returns it from the first
+   * render. Without it, the provider asks the shell for its capabilities itself when it mounts,
+   * and `useShellSdk()` returns null until they arrive.
+   */
+  sdk?: ShellSdk;
   children?: ReactNode;
 }
 /**
  * Gives the components below it the product's mount context. Render it at the product's root,
- * from `mount()`, with the context the shell passed:
+ * from `mount()`, with the context the shell passed and the SDK connected to its bridge:
  *
  * ```ts
- * root.render(createElement(ShellProvider, { context: ctx }, createElement(App)));
+ * const sdk = await connectShell(ctx.bridge);
+ * root.render(createElement(ShellProvider, { context: ctx, sdk }, createElement(App)));
  * ```
  */
 export declare function ShellProvider({ context, children }: ShellProviderProps): JSX.Element;
+/**
+ * The mount's SDK, with the shell's capability list: `available()` and `models` say what the
+ * shell offers. It is the `sdk` given to the nearest `ShellProvider`, or the SDK the provider
+ * connected itself. Null outside a `ShellProvider` and, when the provider got no `sdk`, until
+ * the shell has answered `capabilities()`; the component renders again when it has. If the
+ * shell cannot list its capabilities, the SDK offers none (as from `connectShell`).
+ */
+export declare function useShellSdk(): ShellSdk | null;
 /** One locale a product has messages for: `{ locale: "zh-CN", label: "简体中文" }`. */
 type LanguageOption = {
   readonly locale: string;
