@@ -210,6 +210,18 @@ describe("the redirect table (registry/redirects.json)", () => {
     expect(matchRedirect(rules, { pathname, search: "?a=1", hash: "#b" })).toBeNull();
   });
 
+  it("checks only the path it builds: a query or hash with a backslash still redirects", () => {
+    // URLs keep a backslash as it is in the query and the hash, where it cannot change the path.
+    expect(redirect("/editor/p_1?next=a\\b#project/\\x")?.to).toBe(
+      "/motion/editor/p_1?next=a\\b#project/\\x",
+    );
+    expect(redirect("/#project/p_1\\t")?.to).toBe("/motion/#project/p_1\\t");
+    // Only a real query string and hash are kept: nothing can be appended to the path.
+    expect(
+      matchRedirect(rules, { pathname: "/editor", search: "x//evil.example", hash: "y" })?.to,
+    ).toBe("/motion/editor");
+  });
+
   it("keeps encoded slashes and query values inside the target, under /motion", () => {
     expect(redirect("/editor/%2F%2Fevil.example")?.to).toBe("/motion/editor/%2F%2Fevil.example");
     expect(redirect("/editor?next=//evil.example")?.to).toBe("/motion/editor?next=//evil.example");

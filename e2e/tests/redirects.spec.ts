@@ -14,6 +14,8 @@ test("old URLs move under their product, with the query string and the hash", as
     ["/studios/shorts", "/motion/studios/shorts"],
     ["/?page=skills&embed=1#project/p_2", "/motion/?page=skills&embed=1#project/p_2"],
     ["/#project/p_3", "/motion/#project/p_3"],
+    // A backslash in the query or the hash does not stop the redirect.
+    ["/editor/p_4?next=a\\b#project/\\x", "/motion/editor/p_4?next=a\\b#project/\\x"],
   ];
   for (const [from, to] of cases) {
     await page.goto(from);

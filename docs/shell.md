@@ -259,8 +259,10 @@ at startup (`src/routing/redirects.ts`):
 - `{ "from": "/", "when": "query-or-hash" }` sends old links on `/` that carry a query string
   or a hash to `/motion/` as they are; Motion reads them (B3). `/` without either goes to
   `home`.
-- A rule applies only while its product is enabled. A result that is not an in-app path is
-  dropped.
+- A rule applies only while its product is enabled. A rule whose new path is not an in-app
+  path (a parameter carried a backslash or an empty segment over) is dropped. The query and
+  the hash cannot change where the path leads and are not checked, so an old link with a
+  backslash there still redirects.
 
 The tests run every row of the migration table and check that the table in the document and
 the file agree (`src/routing/redirects.test.ts`).

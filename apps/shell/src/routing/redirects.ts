@@ -2,7 +2,8 @@
  * Redirects for old URLs (B2 decision 5): the table is data, `registry/redirects.json`, and
  * this generic matcher runs it. Rules match by specificity, segment by segment (a static
  * segment beats a `:param`, which beats `*`), so the file's order does not matter and
- * `/studios/game` wins over `/studios/:studioId`. The query string and the hash are kept.
+ * `/studios/game` wins over `/studios/:studioId`. The query string and the hash are kept as
+ * they are.
  */
 import { isInAppPath } from "@open-design/contracts";
 
@@ -89,9 +90,13 @@ export function matchRedirect(
   }
   if (!best) return null;
   const path = buildPath(best.rule, best.values);
-  const to = `${path}${location.search}${location.hash}`;
-  // Every value comes from the URL being redirected; never send it outside the app.
-  return isInAppPath(to) ? { to, product: best.rule.product, rule: best.rule.rule.from } : null;
+  // Every segment comes from the URL being redirected; never send it outside the app. The
+  // query and the hash cannot change where the path leads, so they are not checked: an old link
+  // with a backslash there still redirects. Only a real query (`?…`) and hash (`#…`) follow.
+  if (!isInAppPath(path)) return null;
+  const search = location.search.startsWith("?") ? location.search : "";
+  const hash = location.hash.startsWith("#") ? location.hash : "";
+  return { to: `${path}${search}${hash}`, product: best.rule.product, rule: best.rule.rule.from };
 }
 
 function parsePattern(path: string, rule: RedirectRule): Segment[] {
