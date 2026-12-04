@@ -587,7 +587,12 @@ directory.
      export, a changed declaration, a removed member or a new required member fails; new
      exports, new optional members (`name?:`, at any depth), new optional trailing parameters
      and new members of an open union (below) pass. The order of union members does not
-     matter. `pnpm api:update` refuses to write snapshots that fail this check, so breaking
+     matter. "At any depth" follows properties whose type is an object literal or an array of
+     one (`{ … }[]`, `Array<{ … }>`, their `readonly` forms, nested): an array element gains
+     optional members like any object type, so `items: { id: string }[]` may become
+     `items: { id: string; label?: string }[]`. Other types, and the parameters and return
+     types of functions and methods, are compared as written.
+     `pnpm api:update` refuses to write snapshots that fail this check, so breaking
      changes are blocked by CI, not by review; `api:update` is only for additions.
 
   Consequences: a method, event or field added to an existing capability within its major is
