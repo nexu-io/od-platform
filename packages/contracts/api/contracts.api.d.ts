@@ -270,12 +270,20 @@ export interface ProductMountEntry {
    */
   version: string;
 }
-/** A navigation entry the shell shows for the product, in manifest order. */
+/**
+ * A navigation entry the shell shows for the product, in manifest order. The shell shows it
+ * without loading the product: `label_i18n[locale]`, else `label`.
+ */
 export interface ProductNavItem {
   /** Path inside the product, relative to `basePath`: `/` or `/brand-kit` (`NAV_PATH_PATTERN`). */
   path: string;
-  /** Message key of the label in the product's message namespace, which is its `name`. */
+  /**
+   * The label's source text (1–128 characters), shown when `label_i18n` has no entry for the
+   * locale. It is also the message key in the product's namespace, its `name`.
+   */
   label: string;
+  /** The label per locale, `{ "zh-CN": "…" }`, as `title_i18n`; falls back to `label`. */
+  label_i18n?: Record<string, string>;
 }
 /** The product's user interface: one mount point, under `/<name>`. */
 export interface ProductApp {
@@ -449,8 +457,10 @@ export declare function isInAppPath(value: unknown): value is string;
 export interface ProductNavLink {
   /** Absolute in-app path, e.g. `/motion/brand-kit`. */
   href: string;
-  /** Message key of the label in the product's namespace. */
+  /** The label's source text; shown when `label_i18n` has no entry for the locale. */
   label: string;
+  /** The label per locale, from the manifest's `label_i18n`. */
+  label_i18n?: Record<string, string>;
 }
 export interface ProductBinding {
   /**
@@ -476,22 +486,55 @@ export declare function productApiPrefix(name: string): string;
 /** A path inside a product (`/`, `/brand-kit`) as an absolute in-app path under `basePath`. */
 export declare function resolveProductPath(basePath: string, path: string): string;
 export declare function productBinding(manifest: ProductManifest): ProductBinding;
-/** The product registry: which products an environment knows and where their services run. */
 /** One product as the platform knows it. A product without `serviceUrl` is disabled. */
 export interface RegistryEntry {
   /** The product's manifest `name`; the gateway forwards `/api/<name>/*` to `serviceUrl`. */
   name: string;
   serviceUrl?: string;
+  /**
+   * Feature switches for this product in this environment, passed to it as
+   * `MountContext.env.features`. Values are JSON booleans; the product that reads a key names
+   * it, and an absent key means "off".
+   */
+  features?: Record<string, boolean>;
 }
 export interface ProductRegistry {
   products: RegistryEntry[];
+  /**
+   * Where `/` leads in this environment: an in-app path (`/motion/explore`). Without it, or
+   * when it points into a product that is not enabled, `/` leads to the first enabled product.
+   */
+  home?: string;
+  /**
+   * Named destinations the shell links to, each an in-app path or an `https:` URL, e.g.
+   * `{ "mcpSetup": "/motion/mcp-setup" }`. The shell names the keys it reads.
+   */
+  links?: Record<string, string>;
 }
-/** What the gateway exposes to the browser: enabled products only, no service URLs. */
+/**
+ * What the gateway exposes to the browser: the enabled products, their feature switches and
+ * the shell settings. Never service URLs.
+ */
 export interface PublicRegistry {
   products: {
     name: string;
   }[];
+  /**
+   * Each enabled product's feature switches (`RegistryEntry.features`), by product name. A
+   * product without switches has no key. Kept next to `products`, not in its entries, so the
+   * published entry type stays as it was.
+   */
+  productFeatures?: Record<string, Record<string, boolean>>;
+  home?: string;
+  links?: Record<string, string>;
 }
 /** Products are enabled exactly when a service URL is configured for them. */
 export declare function enabledProducts(registry: ProductRegistry): RegistryEntry[];
+/** True for a value `links` may hold: an in-app path or an `https:` URL. */
+export declare function isRegistryLink(value: unknown): value is string;
+/**
+ * The public registry, built field by field from an allowlist: nothing else in the file
+ * reaches the browser, a misplaced secret included. Feature values that are not booleans, a
+ * `home` that is not an in-app path and links that `isRegistryLink` refuses are dropped.
+ */
 export declare function toPublicRegistry(registry: ProductRegistry): PublicRegistry;

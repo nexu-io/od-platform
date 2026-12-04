@@ -25,7 +25,11 @@
       "nav": [
         {
           "path": "/",
-          "label": "Motion Studio"
+          "label": "Motion Studio",
+          "label_i18n": {
+            "zh-CN": "Motion 工作室",
+            "ja": "モーションスタジオ"
+          }
         },
         {
           "path": "/skills",

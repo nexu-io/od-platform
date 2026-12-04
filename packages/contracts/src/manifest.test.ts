@@ -135,6 +135,13 @@ const corpus: [string, unknown][] = [
   ["nav label over max length", nav({ label: "a".repeat(MESSAGE_KEY_MAX_LENGTH + 1) })],
   ["nav label of astral characters", nav({ label: "🎬".repeat(MESSAGE_KEY_MAX_LENGTH) })],
   ["missing nav label", nav({ label: undefined })],
+  ["nav label_i18n", nav({ label_i18n: { "zh-CN": "品牌套件", ja: "ブランドキット" } })],
+  ["nav label_i18n empty", nav({ label_i18n: {} })],
+  ["nav label_i18n with a number", nav({ label_i18n: { "zh-CN": "品牌套件", ja: 1 } })],
+  ["nav label_i18n string", nav({ label_i18n: "品牌套件" })],
+  ["nav label_i18n array", nav({ label_i18n: ["品牌套件"] })],
+  ["nav label_i18n null", nav({ label_i18n: null })],
+  ["nav label_i18n without label", nav({ label: undefined, label_i18n: { en: "Brand Kit" } })],
   // Not part of the contract: the namespaces are the product's `name`, so these are unknown
   // fields, allowed with any value.
   ["od.app.i18n (unknown field)", app({ i18n: { namespace: "Motion" } })],
@@ -213,6 +220,10 @@ describe("validateManifest agrees with schema/product-manifest.v1.json", () => {
       minLength: 1,
       maxLength: MESSAGE_KEY_MAX_LENGTH,
     });
+    // `label_i18n` follows the same rule as `title_i18n`.
+    expect(entry("NavItem").label_i18n?.$ref).toBe(
+      (properties.title_i18n as unknown as { $ref: string }).$ref,
+    );
     expect(defs.Namespace).toEqual({
       type: "string",
       pattern: NAMESPACE_PATTERN,
@@ -263,6 +274,25 @@ describe("validateManifest", () => {
     expect(validateManifest({ ...valid, version: undefined })[0]?.message).toBe(
       "must be a non-empty string (missing)",
     );
+  });
+
+  it("checks label_i18n like title_i18n, per navigation entry", () => {
+    const problems = validateManifest(
+      app({
+        nav: [
+          { path: "/", label: "Home", label_i18n: { "zh-CN": "首页" } },
+          { path: "/skills", label: "Skills", label_i18n: { "zh-CN": 1 } },
+          { path: "/brand-kit", label: "Brand Kit", label_i18n: {} },
+        ],
+      }),
+    ).map((problem) => `${problem.path}: ${problem.message}`);
+    expect(problems).toEqual([
+      "od.app.nav[1].label_i18n.zh-CN: must be a string (got 1)",
+      "od.app.nav[2].label_i18n: must be an object of strings with at least one entry (got {})",
+    ]);
+    expect(
+      unknownManifestFields(app({ nav: [{ path: "/", label: "Home", label_i18n: { en: "H" } }] })),
+    ).toEqual([]);
   });
 
   it("lists unknown fields as dotted paths, inside the optional fields too", () => {
