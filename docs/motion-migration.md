@@ -1,8 +1,8 @@
 # Motion's migration to the platform
 
 How Motion moves onto the platform contract ([`contract.md`](contract.md)): its imports of the
-shell's modules (§1) and its URLs (§2). Motion makes the changes in B3; the shell's side of the
-URL move (the redirects) is built in B2. Motion's manifest is
+shell's modules (§1), its URLs (§2) and its theme (§3). Motion makes the changes in B3; the
+shell's side of the URL move (the redirects) is built in B2. Motion's manifest is
 `packages/contracts/examples/motion.open-design.json`.
 
 Unpublished drafts of the contract had two namespace fields, `od.app.i18n.namespace` and
@@ -142,16 +142,23 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
 
 - **Redirects are the shell's job.** The shell answers every old URL with a redirect to the new
   one, keeping the query string and hash, so bookmarks, shared links and links in sent emails
-  keep working. The redirect table and its tests are built in B2; Motion does not keep the old
-  paths.
+  keep working. The table is data, `registry/redirects.json`, run by the shell's generic
+  matcher ([the shell](shell.md#redirects)); its tests cover every row below. Motion does not
+  keep the old paths.
+- **Old links on `/` are Motion's to read.** Links to `/` with a query string or a hash (the
+  links `resolveLegacyQueryRedirect` handles today, and links from embeds) go to `/motion/` as
+  they are; Motion reads them under its new base path (B3).
+  [Old links on `/`](#old-links-on-) has the rule.
 - **Owners are decided for the pilot.** Every page in the first table is Motion's: Explore,
   Assets, Models (model hub and model overview), Design, the Agent placeholder, Templates,
   Skills, Scenarios and Brand kit included. The MCP setup page is Motion's during the pilot; its
   final owner is decided together with C6. Settings and the 404 page are the shell's; the
   settings page's MCP section (`/settings/mcp`) only links to `/motion/mcp-setup` during the
   pilot. `/game` and `/studios/game` are Game's.
-- **`/` is the shell's.** While Motion is the only enabled product, the shell redirects `/` to
-  `/motion/explore`, as `/` leads to `/explore` today. B2 implements it.
+- **`/` is the shell's.** It leads to the registry's `home`, which is `/motion/explore` during
+  the pilot, as `/` leads to `/explore` today; without `home`, or when `home` leads into a
+  product that is not enabled, to the first enabled product that can load, else the first
+  enabled product.
 - **Platform pages are added, not moved.** A page shared across products later becomes a new
   shell route; Motion's paths in this table do not change.
 - Parameters keep their names; `*` keeps the rest of the path.
@@ -177,12 +184,68 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
 
 URLs that are not Motion's:
 
-| Current URL                                 | New URL                                                                             | Owner |
-| ------------------------------------------- | ----------------------------------------------------------------------------------- | ----- |
-| `/settings` (80), `/settings/:section` (81) | unchanged                                                                           | shell |
-| `/404` (87), `*` (88)                       | unchanged                                                                           | shell |
-| `/` (47, redirects to `/explore` today)     | `/`, redirecting to `/motion/explore` while Motion is the only enabled product (B2) | shell |
-| `/game` (66), `/studios/game` (61)          | `/game`                                                                             | Game  |
+| Current URL                                 | New URL                                                                       | Owner |
+| ------------------------------------------- | ----------------------------------------------------------------------------- | ----- |
+| `/settings` (80), `/settings/:section` (81) | unchanged                                                                     | shell |
+| `/404` (87), `*` (88)                       | unchanged                                                                     | shell |
+| `/` (47, redirects to `/explore` today)     | `/`, redirecting to the registry's `home`, `/motion/explore` during the pilot | shell |
+| `/game` (66), `/studios/game` (61)          | `/game`                                                                       | Game  |
 
-Order matters in the redirect table: `/studios/game` goes to `/game` and must be matched before
-Motion's `/studios/:studioId`. After the move the two products no longer share `/studios`.
+`/studios/game` goes to `/game`, ahead of Motion's `/studios/:studioId`: the shell's matcher
+prefers a static segment to a parameter, whatever the order of the rules. After the move the
+two products no longer share `/studios`.
+
+### Old links on `/`
+
+Today Motion's index route reads old links on `/` itself (`LegacyQueryRedirect`,
+`studio/src/router/LegacyQueryRedirect.tsx`): `/?page=<page>` bookmarks, links that open a
+project, and the links of DSH embeds. The shell does not read them; it forwards them.
+
+- **The rule.** A URL whose path is `/` and that has a query string or a hash goes to
+  `/motion/` with both as they are (`{ "from": "/", "when": "query-or-hash" }` in
+  `registry/redirects.json`). The matcher's tests cover these (`redirects.test.ts`), the
+  browser tests two of the kinds (`redirects.spec.ts`):
+  - `/?page=skills` → `/motion/?page=skills`
+  - `/?project=p_1#project/p_1` → `/motion/?project=p_1#project/p_1`
+  - `/#project/p_1` → `/motion/#project/p_1`
+  - `/?session=s_1` → `/motion/?session=s_1`
+  - `/?embed=1&hostChrome=1#project/p_1` → `/motion/?embed=1&hostChrome=1#project/p_1`
+- **Ahead of `home`.** The shell tries the rule first. Only `/` with neither a query string
+  nor a hash (`/?` counts as neither) goes to `home`. While Motion is not enabled the rule does
+  not apply, and every `/` goes to `home` without its query string and hash.
+- **B3 keeps the reading.** Under the basename Motion's router sees `/motion/?page=skills` as
+  `/?page=skills`, exactly what `LegacyQueryRedirect` reads today, so it keeps working there
+  and must stay: without it, old bookmarks, links in sent emails and DSH embeds would land on
+  Motion's home. Its cases in `studio/src/router/appRouter.test.tsx` are to pass under the
+  `/motion` basename. Only `/mcp-setup?host=…`, which the resolver never read, is the shell's:
+  the path rules move it to `/motion/mcp-setup?host=…`.
+
+## 3. B3 theme migration
+
+The contract's theme rules ([contract §4](contract.md#theme-and-tokens)) change how Motion
+scopes its styles: today Motion puts `data-motion-ui`, `data-motion-studio` and `data-theme`
+on `<html>` and switches the theme itself. On the platform the shell owns `<html>`, the theme
+and its switch. The counts below are from openmotion `69f15883f`, outside `node_modules`.
+
+- **`:root[data-motion-ui]` moves to the mount root.** 280 places in 24 files: 275 in 22
+  stylesheets (most in `packages/design-system/studio/` and `studio/src/motion/theme.css`),
+  and 5 in two tests. Each becomes a selector on Motion's mount root with the same
+  specificity, (0,3,0) for `:root[data-motion-ui] .x`: for example
+  `.om-root[data-motion-ui] .x`, with `om-root` and `data-motion-ui` on that root.
+- **`paper` becomes `light`.** `[data-theme="paper"]` appears 42 times in 19 files, 40 of them
+  in 17 stylesheets, the other two in the token generator (`packages/design-system/generate.js`)
+  and a test; `[data-theme='paper']` 6 more times in 2 stylesheets
+  (`studio/src/motion/game/`). All become `[data-theme="light"]`, read from the mount root,
+  where Motion copies the shell's `data-theme`. Rules that take dark to be the absence of
+  `paper` (`:not([data-theme="paper"])`, Studio's adapter layer) read `[data-theme="dark"]`
+  instead: the shell always writes one of the two.
+- **The theme switch goes.** `studio/src/utils/studioTheme.ts` (preference, defaults,
+  `meta[name=theme-color]`, writes to `<html>`) and `studio/src/components/ThemeToggle.tsx`
+  either call `chrome@1` `openSettings({ section: "appearance" })` or are removed. The shell
+  keeps the preference from then on; carrying over the choice Motion saved
+  (`hf-studio-ui-preferences`) belongs to the user-preference migration, outside B2a.
+- **Portals move into the mount root.** Motion puts popups on `document.body`: `FeedbackLayer`
+  appends its container there, `ClipContextMenu` portals there, and Base UI's `*.Portal` does
+  by default. 56 source files under `studio/` and `packages/` use `createPortal` (28) or a
+  `*.Portal` (28). Each gets a container inside the mount root, for example a portal root
+  that `mount()` creates in `el` and passes down by context.

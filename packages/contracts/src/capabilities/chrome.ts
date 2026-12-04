@@ -13,7 +13,10 @@ export type NavigateRequest = {
 };
 
 export type SettingsRequest = {
-  /** Settings section id, e.g. `account`, `subscription`, `models`, `providers`, `mcp`. */
+  /**
+   * Settings section id, e.g. `account`, `subscription`, `models`, `providers`, `mcp`,
+   * `appearance` (the theme switch).
+   */
   section?: string;
   /** Provider id when opening one provider's settings. */
   provider?: string;

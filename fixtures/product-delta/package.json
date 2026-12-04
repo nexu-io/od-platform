@@ -1,0 +1,12 @@
+{
+  "name": "@open-design/fixture-product-delta",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test-only product whose mount() fails, to check that the shell and other products carry on. Never published.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./App": "./src/app.js",
+    "./open-design.json": "./open-design.json"
+  }
+}

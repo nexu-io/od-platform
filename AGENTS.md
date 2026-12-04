@@ -6,15 +6,18 @@ Product code (Motion, Game, …) lives in each product's own repository, never h
 
 ## Layout
 
-| Path                     | What it owns                                                                       |
-| ------------------------ | ---------------------------------------------------------------------------------- |
-| `apps/shell`             | The shell SPA (Vite + React). Loads enabled products from the gateway registry.    |
-| `apps/gateway`           | Hono gateway: `/healthz`, `/__od/registry`, `/api/<product>/*` → product service.  |
-| `packages/contracts`     | Manifest, capability ids, registry types. The only thing products and shell share. |
-| `packages/shell-sdk`     | What product apps import to use shell capabilities.                                |
-| `packages/dev-runtime`   | Lets a product repo run inside a published shell locally (B6).                     |
-| `registry/products.json` | Products known to this environment. A product without `serviceUrl` is disabled.    |
-| `deploy/`                | Images and deployment config (B8).                                                 |
+| Path                      | What it owns                                                                       |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| `apps/shell`              | The shell SPA (Vite + React). Loads enabled products from the gateway registry.    |
+| `apps/gateway`            | Hono gateway: `/healthz`, `/__od/registry`, `/api/<product>/*` → product service.  |
+| `packages/contracts`      | Manifest, capability ids, registry types. The only thing products and shell share. |
+| `packages/shell-sdk`      | What product apps import to use shell capabilities.                                |
+| `packages/dev-runtime`    | Lets a product repo run inside a published shell locally (B6).                     |
+| `registry/products.json`  | Products known to this environment. A product without `serviceUrl` is disabled.    |
+| `registry/redirects.json` | Old URLs and where they go now; the shell runs the table (`docs/shell.md`).        |
+| `fixtures/`               | Test-only products for the browser tests. Private, never published.                |
+| `e2e/`                    | Browser tests of the shell (Playwright).                                           |
+| `deploy/`                 | Images and deployment config (B8).                                                 |
 
 ## Rules
 
@@ -40,6 +43,8 @@ Use pnpm (version pinned in `package.json`; run through corepack).
 
 - `pnpm install` — install
 - `pnpm dev` — shell dev server (start the gateway with `pnpm --filter @open-design/gateway dev`)
+- `pnpm e2e` — browser tests (after `pnpm build`; see `docs/shell.md`, browser tests); CI runs
+  them in the `browser-tests` job
 - `pnpm check` — everything CI runs: the od-harness gates (lint, file size budget, baseline
   ratchet against `origin/main`), then lint scope, format, build, API snapshot, typecheck, test,
   packed contract tests, license, knip

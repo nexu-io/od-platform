@@ -51,7 +51,11 @@ describe("the Motion example manifest (examples/motion.open-design.json)", () =>
     const manifest = motionManifest as ProductManifest;
     expect(manifest.od.app?.mount).toEqual({ expose: "./App", version: "1" });
     expect(productBinding(manifest).nav).toEqual([
-      { href: "/motion", label: "Motion Studio" },
+      {
+        href: "/motion",
+        label: "Motion Studio",
+        label_i18n: { "zh-CN": "Motion 工作室", ja: "モーションスタジオ" },
+      },
       { href: "/motion/skills", label: "Skills" },
       { href: "/motion/brand-kit", label: "Brand Kit" },
     ]);
@@ -67,7 +71,11 @@ describe("product binding", () => {
       trackingProduct: "motion",
       storageSchemaVersion: 1,
       nav: [
-        { href: "/motion", label: "Motion Studio" },
+        {
+          href: "/motion",
+          label: "Motion Studio",
+          label_i18n: { "zh-CN": "Motion 工作室", ja: "モーションスタジオ" },
+        },
         { href: "/motion/skills", label: "Skills" },
         { href: "/motion/brand-kit", label: "Brand Kit" },
       ],
@@ -87,6 +95,27 @@ describe("product binding", () => {
       storageSchemaVersion: 4,
       nav: [],
     });
+  });
+
+  it("carries label_i18n into the resolved navigation, as a copy", () => {
+    const labels = { "zh-CN": "技能" };
+    const manifest = {
+      ...game,
+      od: {
+        ...game.od,
+        app: {
+          mount: { expose: "./App", version: "1" },
+          nav: [{ path: "/skills", label: "Skills", label_i18n: labels }],
+        },
+      },
+    };
+    const [link] = productBinding(manifest).nav;
+    expect(link).toEqual({
+      href: "/game/skills",
+      label: "Skills",
+      label_i18n: { "zh-CN": "技能" },
+    });
+    expect(link?.label_i18n).not.toBe(labels);
   });
 
   it("formats base paths, API prefixes and paths inside a product", () => {

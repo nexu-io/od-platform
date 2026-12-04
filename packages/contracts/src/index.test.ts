@@ -24,6 +24,50 @@ describe("registry", () => {
   it("never exposes service URLs to the browser", () => {
     expect(toPublicRegistry(registry)).toEqual({ products: [{ name: "motion" }] });
   });
+
+  it("publishes the features of enabled products only", () => {
+    const configured: ProductRegistry = {
+      products: [
+        { name: "motion", serviceUrl: "http://motion:3000", features: { diskless: true } },
+        { name: "game", features: { arcade: true } },
+      ],
+    };
+    expect(toPublicRegistry(configured)).toEqual({
+      products: [{ name: "motion", features: { diskless: true } }],
+    });
+  });
+
+  it("copies an allowlist, so nothing else in the file reaches the browser", () => {
+    // A file edited by hand: secrets in the wrong place, values of the wrong type. The shell's
+    // settings (`home`, `links`) are not the contract's: the gateway publishes them itself.
+    const careless = {
+      products: [
+        {
+          name: "motion",
+          serviceUrl: "http://motion:3000",
+          token: "secret",
+          features: { diskless: true, serviceUrl: "http://motion:3000", beta: "yes", n: 1 },
+        },
+      ],
+      serviceUrl: "http://gateway.internal",
+      home: "/motion/explore",
+      links: { mcpSetup: "/motion/mcp-setup" },
+    } as unknown as ProductRegistry;
+    const published = toPublicRegistry(careless);
+    expect(published).toEqual({ products: [{ name: "motion", features: { diskless: true } }] });
+    expect(JSON.stringify(published)).not.toContain("http://");
+    expect(JSON.stringify(published)).not.toContain("secret");
+  });
+
+  it("leaves out empty or malformed feature maps", () => {
+    const sparse = {
+      products: [
+        { name: "a", serviceUrl: "http://a", features: {} },
+        { name: "b", serviceUrl: "http://b", features: ["x"] },
+      ],
+    } as unknown as ProductRegistry;
+    expect(toPublicRegistry(sparse)).toEqual({ products: [{ name: "a" }, { name: "b" }] });
+  });
 });
 
 describe("capability catalog v1", () => {

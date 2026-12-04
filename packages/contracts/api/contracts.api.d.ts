@@ -270,12 +270,20 @@ export interface ProductMountEntry {
    */
   version: string;
 }
-/** A navigation entry the shell shows for the product, in manifest order. */
+/**
+ * A navigation entry the shell shows for the product, in manifest order. The shell shows it
+ * without loading the product: `label_i18n[locale]`, else `label`.
+ */
 export interface ProductNavItem {
   /** Path inside the product, relative to `basePath`: `/` or `/brand-kit` (`NAV_PATH_PATTERN`). */
   path: string;
-  /** Message key of the label in the product's message namespace, which is its `name`. */
+  /**
+   * The label's source text (1–128 characters), shown when `label_i18n` has no entry for the
+   * locale. It is also the message key in the product's namespace, its `name`.
+   */
   label: string;
+  /** The label per locale, `{ "zh-CN": "…" }`, as `title_i18n`; falls back to `label`. */
+  label_i18n?: Record<string, string>;
 }
 /** The product's user interface: one mount point, under `/<name>`. */
 export interface ProductApp {
@@ -449,8 +457,10 @@ export declare function isInAppPath(value: unknown): value is string;
 export interface ProductNavLink {
   /** Absolute in-app path, e.g. `/motion/brand-kit`. */
   href: string;
-  /** Message key of the label in the product's namespace. */
+  /** The label's source text; shown when `label_i18n` has no entry for the locale. */
   label: string;
+  /** The label per locale, from the manifest's `label_i18n`. */
+  label_i18n?: Record<string, string>;
 }
 export interface ProductBinding {
   /**
@@ -476,22 +486,57 @@ export declare function productApiPrefix(name: string): string;
 /** A path inside a product (`/`, `/brand-kit`) as an absolute in-app path under `basePath`. */
 export declare function resolveProductPath(basePath: string, path: string): string;
 export declare function productBinding(manifest: ProductManifest): ProductBinding;
-/** The product registry: which products an environment knows and where their services run. */
+/**
+ * The product registry: one file per environment (`registry/products.json`) saying which
+ * products are enabled there, where their services run and the feature switches each product
+ * gets. The gateway serves the public part at `/__od/registry`; service URLs never leave it.
+ *
+ * The file and the payload may hold other fields, the shell's own settings. They belong to the
+ * gateway and the shell and are not part of this contract.
+ */
 /** One product as the platform knows it. A product without `serviceUrl` is disabled. */
 export interface RegistryEntry {
   /** The product's manifest `name`; the gateway forwards `/api/<name>/*` to `serviceUrl`. */
   name: string;
   serviceUrl?: string;
+  /**
+   * Feature switches for this product in this environment, passed to it as
+   * `MountContext.env.features`. Values are JSON booleans; the product that reads a key names
+   * it, and an absent key means "off".
+   */
+  features?: Record<string, boolean>;
 }
 export interface ProductRegistry {
   products: RegistryEntry[];
 }
-/** What the gateway exposes to the browser: enabled products only, no service URLs. */
+/**
+ * What the gateway exposes to the browser about products: the enabled ones and their feature
+ * switches. Never service URLs.
+ */
 export interface PublicRegistry {
+  /**
+   * The enabled products. `features` are the entry's switches (`RegistryEntry.features`), JSON
+   * booleans only; absent when the product has none.
+   */
   products: {
     name: string;
+    features?: Record<string, boolean>;
   }[];
 }
+/**
+ * Names no product may have (§1.4), each with the reason: a product lives at `/<name>`, so its
+ * name must not be the first segment of a URL the gateway or the shell answers itself, or a
+ * namespace the platform keeps. That includes the prefixes the gateway passes through as is
+ * while products move to the platform. The gateway refuses a registry file that lists a product
+ * under one of them; the shell drops such an entry from `/__od/registry`. `__od` cannot pass as
+ * a product name anyway; it is listed to keep the list complete.
+ */
+export declare const RESERVED_PRODUCT_NAMES: ReadonlyMap<string, string>;
 /** Products are enabled exactly when a service URL is configured for them. */
 export declare function enabledProducts(registry: ProductRegistry): RegistryEntry[];
+/**
+ * The public registry, built field by field from an allowlist: nothing else in the file
+ * reaches the browser, a misplaced secret included. Feature values that are not booleans are
+ * dropped.
+ */
 export declare function toPublicRegistry(registry: ProductRegistry): PublicRegistry;

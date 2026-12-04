@@ -2,8 +2,8 @@
 // License check. The repository is licensed under Apache-2.0, with the text in LICENSE at the
 // root.
 //
-// 1. Every package.json in the workspace (the root, apps/*, packages/*) says
-//    `"license": "Apache-2.0"`.
+// 1. Every package.json in the workspace (the root, apps/*, packages/*, the private test
+//    packages in fixtures/* and e2e) says `"license": "Apache-2.0"`.
 // 2. Every package under packages/ is published to npm, so its tarball must carry the license
 //    text. The packages keep no copy of their own: when a package has no LICENSE, `pnpm pack`
 //    adds the workspace root's. Publishing goes through pnpm anyway, since only pnpm rewrites
@@ -27,13 +27,17 @@ else if (!/^\s*Apache License\s+Version 2\.0, January 2004\s/.test(license.toStr
   failures.push("LICENSE at the repository root is not the Apache License 2.0");
 }
 
-const workspaceDirs = ["apps", "packages"].flatMap((parent) =>
-  readdirSync(join(root, parent), { withFileTypes: true })
-    .filter(
-      (entry) => entry.isDirectory() && existsSync(join(root, parent, entry.name, "package.json")),
-    )
-    .map((entry) => `${parent}/${entry.name}`),
-);
+const workspaceDirs = [
+  ...["apps", "packages", "fixtures"].flatMap((parent) =>
+    readdirSync(join(root, parent), { withFileTypes: true })
+      .filter(
+        (entry) =>
+          entry.isDirectory() && existsSync(join(root, parent, entry.name, "package.json")),
+      )
+      .map((entry) => `${parent}/${entry.name}`),
+  ),
+  "e2e",
+];
 for (const dir of [".", ...workspaceDirs]) {
   const manifest = JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8"));
   if (manifest.license !== LICENSE_ID) {

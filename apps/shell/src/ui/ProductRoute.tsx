@@ -1,0 +1,115 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createProductBridge } from "../bridge/product-bridge.ts";
+import { displayName, type ShellProduct } from "../products/catalog.ts";
+import { loadProductModule, type ProductLoad } from "../products/load.ts";
+import { startMount } from "../products/mount-session.ts";
+import type { ProductModule } from "@open-design/contracts";
+import { useShell } from "./context.ts";
+
+/** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
+export function ProductRoute({ product }: { product: ShellProduct }) {
+  const { navigation } = useShell();
+  const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
+  const load = useProductLoad(product);
+  useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
+  if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
+  if (!load) return <ProductNotice product={product} title="Loading…" />;
+  if (load.status === "failed") {
+    return (
+      <ProductNotice
+        product={product}
+        title="This product cannot be opened here."
+        detail={load.detail}
+        reason={load.reason}
+      />
+    );
+  }
+  return <ProductHost product={product} module={load.module} />;
+}
+
+function useProductLoad(product: ShellProduct): ProductLoad | null {
+  const [load, setLoad] = useState<{ product: string; result: ProductLoad } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadProductModule(product).then((result) => {
+      if (live) setLoad({ product: product.name, result });
+    });
+    return () => {
+      live = false;
+    };
+  }, [product]);
+  return load?.product === product.name ? load.result : null;
+}
+
+function ProductHost({ product, module }: { product: ShellProduct; module: ProductModule }) {
+  const shell = useShell();
+  const container = useRef<HTMLDivElement>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const name = product.name;
+    const bridge = createProductBridge(name, shell.providersFor(name));
+    let finish = () => {};
+    const disposed = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const unregister = shell.sessions.register(name, { emit: bridge.emit, disposed });
+    const session = startMount(element, {
+      product: name,
+      module,
+      bridge,
+      context: {
+        bridge: bridge.bridge,
+        basePath: product.basePath,
+        locale: shell.locale,
+        env: { mode: "web", features: { ...product.features } },
+      },
+      onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
+    });
+    return () => {
+      void session.dispose().finally(() => {
+        shell.guards.set(name, null);
+        shell.resetTitle(name);
+        unregister();
+        finish();
+      });
+    };
+  }, [shell, product, module]);
+  return (
+    <>
+      <div ref={container} className="od-product-host" hidden={failure !== null} />
+      {failure !== null && (
+        <ProductNotice
+          product={product}
+          title="This product failed to start."
+          detail={failure}
+          reason="mount"
+        />
+      )}
+    </>
+  );
+}
+
+function ProductNotice(props: {
+  product: ShellProduct;
+  title: string;
+  detail?: string;
+  reason?: string;
+}) {
+  const { locale } = useShell();
+  return (
+    <section
+      role="status"
+      className="od-notice od:mx-auto od:max-w-xl od:py-16 od:text-center"
+      data-testid="product-notice"
+      data-od-notice={props.reason ?? "loading"}
+    >
+      <h1 className="od:text-xl od:font-semibold">{displayName(props.product, locale)}</h1>
+      <p className="od:mt-2">{props.title}</p>
+      {props.detail && (
+        <p className="od:mt-2 od:text-sm od:text-(--od-color-muted)">{props.detail}</p>
+      )}
+    </section>
+  );
+}

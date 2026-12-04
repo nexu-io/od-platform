@@ -4,7 +4,8 @@
  * Only the envelope is frozen: `specVersion`, `name`, `version`, `od.kind`,
  * `od.capabilities` and `od.optionalCapabilities`. Everything else is an optional field:
  * the display name (`title`, `title_i18n`), the mount entry (`od.app.mount`, with its own
- * version), navigation (`od.app.nav`), the analytics override (`od.tracking`) and the storage
+ * version), navigation (`od.app.nav`, labels per locale in `label_i18n`), the analytics
+ * override (`od.tracking`) and the storage
  * schema version (`od.storage`). `name` is the product's only id: the API path, storage prefix,
  * event namespace, message namespace, registry name, `HostInfo.product` and the mount path
  * `/<name>` all use it (see `productBinding`).
@@ -58,12 +59,20 @@ export interface ProductMountEntry {
   version: string;
 }
 
-/** A navigation entry the shell shows for the product, in manifest order. */
+/**
+ * A navigation entry the shell shows for the product, in manifest order. The shell shows it
+ * without loading the product: `label_i18n[locale]`, else `label`.
+ */
 export interface ProductNavItem {
   /** Path inside the product, relative to `basePath`: `/` or `/brand-kit` (`NAV_PATH_PATTERN`). */
   path: string;
-  /** Message key of the label in the product's message namespace, which is its `name`. */
+  /**
+   * The label's source text (1–128 characters), shown when `label_i18n` has no entry for the
+   * locale. It is also the message key in the product's namespace, its `name`.
+   */
   label: string;
+  /** The label per locale, `{ "zh-CN": "…" }`, as `title_i18n`; falls back to `label`. */
+  label_i18n?: Record<string, string>;
 }
 
 /** The product's user interface: one mount point, under `/<name>`. */
@@ -134,7 +143,7 @@ const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
   od: ["kind", "capabilities", "optionalCapabilities", "app", "tracking", "storage"],
   "od.app": ["mount", "nav"],
   "od.app.mount": ["expose", "version"],
-  "od.app.nav[]": ["path", "label"],
+  "od.app.nav[]": ["path", "label", "label_i18n"],
   "od.tracking": ["product"],
   "od.storage": ["schemaVersion"],
 };
@@ -295,6 +304,7 @@ function validateNavItem(item: unknown, path: string): ManifestProblem[] {
             label,
           ),
         ]),
+    ...("label_i18n" in item ? validateLocalizedText(item.label_i18n, `${path}.label_i18n`) : []),
   ];
 }
 

@@ -138,10 +138,14 @@
           "pattern": "^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*)?$"
         },
         "label": {
-          "description": "Message key of the label in the product's message namespace, which is its `name`.",
+          "description": "The label's source text, shown when `label_i18n` has no entry for the locale; also the message key in the product's message namespace, which is its `name`.",
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "label_i18n": {
+          "description": "The label per locale, so the shell shows it without loading the product; falls back to `label`.",
+          "$ref": "#/$defs/LocalizedText"
         }
       }
     },

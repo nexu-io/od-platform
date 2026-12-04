@@ -1,0 +1,20 @@
+{
+  "$schema": "../../packages/contracts/schema/product-manifest.v1.json",
+  "specVersion": "1",
+  "name": "alpha",
+  "title": "Alpha",
+  "title_i18n": { "zh-CN": "阿尔法" },
+  "version": "0.0.0",
+  "od": {
+    "kind": "product",
+    "capabilities": ["chrome@1", "i18n@1"],
+    "app": {
+      "mount": { "expose": "./App", "version": "1" },
+      "nav": [
+        { "path": "/", "label": "Alpha home", "label_i18n": { "zh-CN": "阿尔法首页" } },
+        { "path": "/explore", "label": "Explore", "label_i18n": { "zh-CN": "探索" } },
+        { "path": "/editor", "label": "Editor" }
+      ]
+    }
+  }
+}

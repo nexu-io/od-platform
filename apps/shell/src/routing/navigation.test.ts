@@ -1,0 +1,165 @@
+import { describe, expect, it, vi } from "vitest";
+import type { HistoryCoordinator, PopAttempt, PopHandler } from "./history.ts";
+import { createLeaveGuards } from "./leave.ts";
+import { createNavigation } from "./navigation.ts";
+import { createSessions, type SessionEntry } from "../products/sessions.ts";
+
+const ORIGIN = "https://shell.test";
+
+function setup(href: string, mounted: string | null, index: number | null = 1) {
+  let current = href;
+  let popHandler: PopHandler | null = null;
+  const historyListeners = new Set<() => void>();
+  const history: HistoryCoordinator = {
+    subscribe(listener) {
+      historyListeners.add(listener);
+      return () => historyListeners.delete(listener);
+    },
+    href: () => current,
+    index: () => index,
+    syncRouters: vi.fn<() => void>(),
+    setPopHandler(handler) {
+      popHandler = handler;
+    },
+    dispose() {},
+  };
+  const sessions = createSessions();
+  const emitted: string[] = [];
+  const disposed = Promise.withResolvers<void>();
+  const release = mounted
+    ? sessions.register(mounted, {
+        emit(_capability, event) {
+          emitted.push(event);
+          return 1;
+        },
+        disposed: disposed.promise,
+      } satisfies SessionEntry)
+    : null;
+  const unmount = () => {
+    release?.();
+    disposed.resolve();
+  };
+  const ask = vi.fn<(message: string) => boolean>(() => true);
+  const guards = createLeaveGuards(ask, 0);
+  const router = {
+    navigate: vi.fn<(to: string, options?: { replace?: boolean }) => Promise<void>>(async (to) => {
+      current = to;
+      for (const listener of historyListeners) listener();
+    }),
+  };
+  const goBack = vi.fn<() => void>();
+  const navigation = createNavigation({
+    router,
+    history,
+    sessions,
+    guards,
+    products: ["alpha", "beta"],
+    goBack,
+  });
+  const traverse = (to: string, delta = -1) => {
+    const attempt: PopAttempt = { from: new URL(current, ORIGIN), to: new URL(to, ORIGIN), delta };
+    const resume = vi.fn<() => void>();
+    return { decision: popHandler?.(attempt, resume), resume };
+  };
+  return { navigation, router, history, guards, ask, emitted, unmount, traverse, goBack };
+}
+
+async function settled() {
+  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+}
+
+describe("createNavigation", () => {
+  it("pushes into the mounted product and makes its router follow", async () => {
+    const { navigation, router, history } = setup("/alpha", "alpha");
+    navigation.navigate("/alpha/explore", { replace: true });
+    await settled();
+    expect(router.navigate).toHaveBeenCalledWith("/alpha/explore");
+    expect(history.syncRouters).toHaveBeenCalledOnce();
+  });
+
+  it("tells the mounted product before it leaves, and honours a kept guard", async () => {
+    const { navigation, router, guards, ask, emitted } = setup("/alpha/editor", "alpha");
+    guards.set("alpha", { message: "Unsaved" });
+    ask.mockReturnValue(false);
+    navigation.navigate("/beta");
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith("Unsaved"));
+    expect(emitted).toEqual(["leaveRequested"]);
+    expect(router.navigate).not.toHaveBeenCalled();
+
+    ask.mockReturnValue(true);
+    navigation.navigate("/beta", { replace: true });
+    await vi.waitFor(() =>
+      expect(router.navigate).toHaveBeenCalledWith("/beta", { replace: true }),
+    );
+  });
+
+  it("navigates directly from a shell page", async () => {
+    const { navigation, router, emitted } = setup("/", null);
+    navigation.navigate("/beta");
+    await settled();
+    expect(router.navigate).toHaveBeenCalledWith("/beta", { replace: false });
+    expect(emitted).toEqual([]);
+  });
+
+  it("passes traversals that stay inside the mounted product or start outside it", () => {
+    expect(setup("/alpha/editor", "alpha").traverse("/alpha").decision).toBe("pass");
+    expect(setup("/", null).traverse("/alpha").decision).toBe("pass");
+  });
+
+  it("holds a traversal out of the mounted product until it has unmounted", async () => {
+    const { navigation, traverse, emitted, unmount } = setup("/alpha/editor", "alpha");
+    const { decision, resume } = traverse("/beta");
+    expect(decision).toBe("hold");
+    await settled();
+    expect(emitted).toEqual(["leaveRequested"]);
+    expect(navigation.leaving()).toBe("alpha");
+    expect(resume).not.toHaveBeenCalled();
+    expect(traverse("/").decision).toBe("hold");
+
+    unmount();
+    await settled();
+    expect(resume).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the product's route empty until the route itself is gone", async () => {
+    const { navigation, traverse, unmount, router } = setup("/alpha/editor", "alpha");
+    const listener = vi.fn<() => void>();
+    navigation.subscribe(listener);
+    traverse("/beta");
+    await settled();
+    unmount();
+    await settled();
+    // The replayed traversal changes the URL before the shell's router renders the new route.
+    await router.navigate("/beta");
+    expect(navigation.leaving()).toBe("alpha");
+    navigation.left("beta");
+    expect(navigation.leaving()).toBe("alpha");
+    navigation.left("alpha");
+    expect(navigation.leaving()).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops the traversal when the user stays", async () => {
+    const { navigation, traverse, guards, ask } = setup("/alpha/editor", "alpha");
+    guards.set("alpha", { message: "Unsaved" });
+    ask.mockReturnValue(false);
+    const { decision, resume } = traverse("/beta");
+    expect(decision).toBe("hold");
+    await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+    await settled();
+    expect(resume).not.toHaveBeenCalled();
+    expect(navigation.leaving()).toBeNull();
+  });
+
+  it("goes back in history when there is an entry, else to the fallback", async () => {
+    const inside = setup("/", null);
+    inside.navigation.back("/beta");
+    expect(inside.goBack).toHaveBeenCalledOnce();
+
+    const first = setup("/", null, 0);
+    first.navigation.back("/beta");
+    await settled();
+    expect(first.goBack).not.toHaveBeenCalled();
+    expect(first.router.navigate).toHaveBeenCalledWith("/beta", { replace: false });
+  });
+});

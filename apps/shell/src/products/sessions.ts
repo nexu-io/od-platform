@@ -1,0 +1,38 @@
+/** Which products are mounted right now: one, or briefly two of the same while React StrictMode remounts. */
+import type { CapabilityId } from "@open-design/contracts";
+
+export interface SessionEntry {
+  emit(capability: CapabilityId, event: string, payload: unknown): number;
+  /** Settles when the product has unmounted and its bridge is closed. */
+  disposed: Promise<void>;
+}
+
+export interface Sessions {
+  register(product: string, entry: SessionEntry): () => void;
+  /** The product with a live mount, if any. */
+  mounted(): string | null;
+  emit(product: string, capability: CapabilityId, event: string, payload: unknown): void;
+  whenUnmounted(product: string): Promise<void>;
+}
+
+export function createSessions(): Sessions {
+  const live = new Map<string, Set<SessionEntry>>();
+  return {
+    register(product, entry) {
+      const set = live.get(product) ?? new Set();
+      set.add(entry);
+      live.set(product, set);
+      return () => {
+        set.delete(entry);
+        if (set.size === 0 && live.get(product) === set) live.delete(product);
+      };
+    },
+    mounted: () => [...live.keys()].at(-1) ?? null,
+    emit(product, capability, event, payload) {
+      for (const entry of live.get(product) ?? []) entry.emit(capability, event, payload);
+    },
+    async whenUnmounted(product) {
+      await Promise.all([...(live.get(product) ?? [])].map((entry) => entry.disposed));
+    },
+  };
+}

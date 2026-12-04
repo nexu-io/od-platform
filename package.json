@@ -8,6 +8,7 @@
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
     "test": "vitest run",
+    "e2e": "pnpm --filter @open-design/e2e e2e",
     "lint": "oxlint --deny-warnings",
     "lint:scope": "node scripts/check-lint-scope.mjs",
     "format": "oxfmt",

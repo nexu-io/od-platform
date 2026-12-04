@@ -5,5 +5,14 @@
  * docs/harness.md).
  */
 
-/** `OD_GATEWAY_URL`: the gateway the dev server proxies to. Defaults to a local gateway. */
+/**
+ * `OD_GATEWAY_URL`: the gateway the dev server and `vite preview` proxy to. Defaults to a local
+ * gateway.
+ */
 export const gatewayUrl = process.env.OD_GATEWAY_URL ?? "http://localhost:8787";
+
+/**
+ * `OD_COMPOSE`: the composition file naming the product packages built into the shell (B4, see
+ * `vite/compose.ts`). Unset, the shell builds and starts with no product.
+ */
+export const compositionFile = process.env.OD_COMPOSE;

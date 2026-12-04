@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createGateway } from "./app.ts";
+import type { GatewayRegistry } from "./registry.ts";
 
 const registry = {
   products: [{ name: "motion", serviceUrl: "http://motion.internal:3000" }, { name: "game" }],
@@ -15,6 +16,51 @@ describe("gateway", () => {
   it("publishes only enabled products, without service URLs", async () => {
     const res = await createGateway({ registry }).request("/__od/registry");
     expect(await res.json()).toEqual({ products: [{ name: "motion" }] });
+  });
+
+  it("publishes each enabled product's features, and home and links", async () => {
+    const configured = {
+      products: [
+        {
+          name: "motion",
+          serviceUrl: "http://motion.internal:3000",
+          features: { diskless: true, localAgents: false },
+        },
+        { name: "game", features: { arcade: true } },
+      ],
+      home: "/motion/explore",
+      links: { mcpSetup: "/motion/mcp-setup" },
+    };
+    const res = await createGateway({ registry: configured }).request("/__od/registry");
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      products: [{ name: "motion", features: { diskless: true, localAgents: false } }],
+      home: "/motion/explore",
+      links: { mcpSetup: "/motion/mcp-setup" },
+    });
+    expect(text).not.toContain("motion.internal");
+  });
+
+  it("cannot be talked into publishing a service URL", async () => {
+    // Every place a request could reach: query, path variants, headers, methods.
+    const secret = "http://motion.internal:3000";
+    const leaky = {
+      products: [{ name: "motion", serviceUrl: secret, features: { serviceUrl: secret } }],
+      serviceUrl: secret,
+      links: { service: secret },
+    } as unknown as GatewayRegistry;
+    const gateway = createGateway({ registry: leaky });
+    for (const [path, init] of [
+      ["/__od/registry", {}],
+      ["/__od/registry?full=1&include=serviceUrl", {}],
+      ["/__od/registry/", {}],
+      ["/__od/registry", { headers: { accept: "application/json", "x-od-debug": "1" } }],
+      ["/__od/registry", { method: "POST", body: "{}" }],
+      ["/__od//registry", {}],
+    ] as const) {
+      const res = await gateway.request(path, init);
+      expect(`${path}: ${await res.text()}`).not.toContain("motion.internal");
+    }
   });
 
   it("returns 404 for a product without a service URL", async () => {

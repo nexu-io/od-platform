@@ -1,0 +1,101 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+/** The shell's diagnostics log (`window.odShellDiagnostics`, diagnostics builds only). */
+export type ShellEvent = {
+  type:
+    | "mount-start"
+    | "mounted"
+    | "mount-failed"
+    | "unmounted"
+    | "unmounted-late"
+    | "traversal-without-index";
+  /** Absent on `traversal-without-index`. */
+  product?: string;
+  leftoverNodes?: number;
+  leakedSubscriptions?: number;
+};
+
+export async function shellEvents(page: Page): Promise<ShellEvent[]> {
+  return page.evaluate(
+    () =>
+      (window as unknown as { odShellDiagnostics: { events: ShellEvent[] } }).odShellDiagnostics
+        .events,
+  );
+}
+
+/** Mount sessions not yet taken down, per product: starts minus unmounts (a failed one too). */
+export async function liveMounts(page: Page): Promise<Record<string, number>> {
+  const live: Record<string, number> = {};
+  for (const event of await shellEvents(page)) {
+    if (!event.product) continue;
+    const delta = event.type === "mount-start" ? 1 : event.type === "unmounted" ? -1 : 0;
+    live[event.product] = (live[event.product] ?? 0) + delta;
+  }
+  return live;
+}
+
+/** Every unmount so far removed all its nodes and subscriptions. */
+export async function expectCleanUnmounts(page: Page): Promise<void> {
+  const dirty = (await shellEvents(page)).filter(
+    (event) =>
+      event.type === "unmounted" && (event.leftoverNodes !== 0 || event.leakedSubscriptions !== 0),
+  );
+  expect(dirty).toEqual([]);
+}
+
+export function shellNav(page: Page): Locator {
+  return page.getByRole("navigation", { name: "Products" });
+}
+
+export function productRoot(page: Page, name?: string): Locator {
+  return page.locator(name ? `[data-od-product="${name}"]` : "[data-od-product]");
+}
+
+/** Collects console messages, to check what a product logged. */
+export function consoleLog(page: Page): string[] {
+  const lines: string[] = [];
+  page.on("console", (message) => lines.push(message.text()));
+  return lines;
+}
+
+/**
+ * A test product's report that its router saw a URL outside its base path, or rendered an
+ * error or its catch-all page: the shell let a foreign URL through.
+ */
+export function sawForeignUrl(line: string): boolean {
+  return /^\[(?:alpha|beta)\] (?:router saw|router error|no page)/.test(line);
+}
+
+/** Fails the test on any dialog the test did not expect. */
+export function forbidDialogs(page: Page): void {
+  page.on("dialog", (dialog) => {
+    throw new Error(`unexpected ${dialog.type()} dialog: ${dialog.message()}`);
+  });
+}
+
+/** `popstate` listeners on `window`, through the DevTools protocol (Chromium). */
+export async function popstateListeners(page: Page): Promise<number> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { result } = await session.send("Runtime.evaluate", { expression: "window" });
+    const { listeners } = await session.send("DOMDebugger.getEventListeners", {
+      objectId: result.objectId ?? "",
+    });
+    return listeners.filter((listener) => listener.type === "popstate").length;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** Marks the page, so a test can tell that no reload happened. */
+export async function markPage(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    (window as unknown as { odTestNoReload: boolean }).odTestNoReload = true;
+  });
+}
+
+export async function expectNotReloaded(page: Page): Promise<void> {
+  expect(
+    await page.evaluate(() => (window as unknown as { odTestNoReload?: boolean }).odTestNoReload),
+  ).toBe(true);
+}

@@ -1,21 +1,49 @@
-import { describe, expect, it } from "vitest";
-import { EMPTY_REGISTRY, loadRegistry } from "./registry.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RESERVED_PRODUCT_NAMES } from "@open-design/contracts";
+import {
+  EMPTY_REGISTRY,
+  REGISTRY_TIMEOUT_MS,
+  loadRegistry,
+  parsePublicRegistry,
+} from "./registry.ts";
 
-const respond = (body: unknown, status = 200): typeof fetch =>
-  (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+type Fetch = Parameters<typeof loadRegistry>[0];
+
+const respond =
+  (body: unknown, status = 200): Fetch =>
+  async () =>
+    new Response(JSON.stringify(body), { status });
+
+/** A gateway that answers after `ms`; `hang` never answers and ignores the abort signal. */
+const slow =
+  (ms: number | "hang", body: unknown): Fetch =>
+  async () => {
+    if (ms === "hang") return new Promise<Response>(() => {});
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    return new Response(JSON.stringify(body));
+  };
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("loadRegistry", () => {
-  it("returns the gateway's enabled products", async () => {
-    const registry = await loadRegistry(respond({ products: [{ name: "motion" }] }));
-    expect(registry).toEqual({ products: [{ name: "motion" }] });
+  it("returns the gateway's enabled products and shell settings", async () => {
+    const body = {
+      products: [{ name: "motion", features: { diskless: true } }, { name: "game" }],
+      home: "/motion/explore",
+      links: { mcpSetup: "/motion/mcp-setup" },
+    };
+    expect(await loadRegistry(respond(body))).toEqual(body);
   });
 
   it("falls back to an empty registry when the gateway fails", async () => {
     expect(await loadRegistry(respond({}, 502))).toEqual(EMPTY_REGISTRY);
     expect(
-      await loadRegistry((async () => {
+      await loadRegistry(async () => {
         throw new Error("offline");
-      }) as typeof fetch),
+      }),
     ).toEqual(EMPTY_REGISTRY);
   });
 
@@ -23,5 +51,150 @@ describe("loadRegistry", () => {
     expect(await loadRegistry(respond({ products: [{ title: "motion" }] }))).toEqual(
       EMPTY_REGISTRY,
     );
+    expect(await loadRegistry(respond("motion"))).toEqual(EMPTY_REGISTRY);
+  });
+
+  it("waits for a gateway that answers within the timeout", async () => {
+    vi.useFakeTimers();
+    const pending = loadRegistry(slow(REGISTRY_TIMEOUT_MS - 100, { products: [{ name: "a" }] }));
+    await vi.advanceTimersByTimeAsync(REGISTRY_TIMEOUT_MS - 100);
+    expect(await pending).toEqual({ products: [{ name: "a" }] });
+  });
+
+  it("starts without products when the gateway is slower than the timeout", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let settled = false;
+    const pending = loadRegistry(slow(REGISTRY_TIMEOUT_MS + 1_000, { products: [{ name: "a" }] }));
+    void pending.then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(REGISTRY_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pending).toEqual(EMPTY_REGISTRY);
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it("times out a gateway that never answers, even if fetch ignores the abort", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pending = loadRegistry(slow("hang", {}), 250);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(await pending).toEqual(EMPTY_REGISTRY);
+  });
+
+  it("aborts the request when it times out", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let signal: AbortSignal | undefined;
+    const pending = loadRegistry(async (_input, init) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }, 100);
+    await vi.advanceTimersByTimeAsync(100);
+    await pending;
+    expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("parsePublicRegistry", () => {
+  it("drops entries whose name is not a safe product name, and repeats", () => {
+    expect(
+      parsePublicRegistry({
+        products: [
+          { name: "motion" },
+          { name: "../admin" },
+          { name: "Motion" },
+          { name: "a/b" },
+          { name: "motion" },
+          { name: "game" },
+        ],
+      }),
+    ).toEqual({ products: [{ name: "motion" }, { name: "game" }] });
+  });
+
+  it("drops entries under a reserved name, as the gateway refuses them", () => {
+    // The shell's own paths (/assets, /settings) and the gateway's (/api, /healthz) must never
+    // become product routes, even from a payload the gateway would not have served.
+    const reserved = [...RESERVED_PRODUCT_NAMES.keys()];
+    expect(reserved).toEqual([
+      "__od",
+      "api",
+      "healthz",
+      "assets",
+      "settings",
+      "shell",
+      "common",
+      "auth",
+      "mcp",
+      "motion-api",
+    ]);
+    expect(
+      parsePublicRegistry({
+        products: [{ name: "motion" }, ...reserved.map((name) => ({ name })), { name: "apis" }],
+        home: "/motion/explore",
+      }),
+    ).toEqual({ products: [{ name: "motion" }, { name: "apis" }], home: "/motion/explore" });
+  });
+
+  it("drops motion-api, a prefix the gateway passes through during the migration", () => {
+    expect(
+      parsePublicRegistry({
+        products: [{ name: "motion-api", features: { a: true } }, { name: "motion" }],
+      }),
+    ).toEqual({ products: [{ name: "motion" }] });
+  });
+
+  it("keeps boolean features, an in-app home and valid links only", () => {
+    expect(
+      parsePublicRegistry({
+        products: [
+          { name: "motion", features: { a: true, b: "yes", c: false, d: null } },
+          { name: "game", features: ["x"] },
+        ],
+        home: "//evil.example",
+        links: { mcpSetup: "/motion/mcp-setup", bad: "javascript:alert(1)", ext: "https://x.y/z" },
+      }),
+    ).toEqual({
+      products: [{ name: "motion", features: { a: true, c: false } }, { name: "game" }],
+      links: { mcpSetup: "/motion/mcp-setup", ext: "https://x.y/z" },
+    });
+  });
+
+  it("keeps the links the gateway accepts: in-app paths and https URLs", () => {
+    const links = {
+      path: "/motion/mcp-setup",
+      https: "https://open-design.ai/pricing",
+      protocolRelative: "//evil.example",
+      backslash: "/\\evil.example",
+      http: "http://x",
+      noHost: "https:///x",
+      script: "javascript:x",
+      number: 1,
+    };
+    expect(parsePublicRegistry({ products: [], links })).toEqual({
+      products: [],
+      links: { path: "/motion/mcp-setup", https: "https://open-design.ai/pricing" },
+    });
+  });
+
+  it("drops features that are not a map of booleans, and keeps a repeated name's first entry", () => {
+    expect(
+      parsePublicRegistry({
+        products: [
+          { name: "motion", features: { a: true } },
+          { name: "motion", features: { b: true } },
+          { name: "game", features: "arcade" },
+          { name: "constructor", features: {} },
+          { name: "hidden", features: { __proto__: { a: true }, "": 1 } },
+        ],
+      }),
+    ).toEqual({
+      products: [
+        { name: "motion", features: { a: true } },
+        { name: "game" },
+        { name: "constructor" },
+        { name: "hidden" },
+      ],
+    });
   });
 });

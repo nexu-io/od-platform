@@ -1,0 +1,18 @@
+{
+  "$schema": "../../packages/contracts/schema/product-manifest.v1.json",
+  "specVersion": "1",
+  "name": "beta",
+  "title": "Beta",
+  "version": "0.0.0",
+  "od": {
+    "kind": "product",
+    "capabilities": ["chrome@1"],
+    "app": {
+      "mount": { "expose": "./App", "version": "1" },
+      "nav": [
+        { "path": "/", "label": "Beta home" },
+        { "path": "/settings", "label": "Beta settings" }
+      ]
+    }
+  }
+}

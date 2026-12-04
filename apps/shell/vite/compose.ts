@@ -1,0 +1,78 @@
+/**
+ * Build-time composition (B4's loading mode): product packages listed in a composition file
+ * become part of the shell's build. The shell's code imports only `virtual:od-products`, which
+ * this plugin generates; with no composition file it is an empty list, so the shell builds and
+ * starts with no product at all.
+ *
+ * The composition file is JSON, `{ "products": ["<package>", …] }`, named by `OD_COMPOSE`.
+ * Each package is resolved from the file's directory and must export its manifest as
+ * `<package>/open-design.json` and its mount module under the subpath `od.app.mount.expose`
+ * names (`./App` → `<package>/App`): the same name a module federation remote exposes (B7).
+ */
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { MANIFEST_FILE_NAME, validateManifest, type ProductManifest } from "@open-design/contracts";
+import type { Plugin } from "vite";
+
+const VIRTUAL_ID = "virtual:od-products";
+const RESOLVED_ID = `\0${VIRTUAL_ID}`;
+
+interface ComposedProduct {
+  packageName: string;
+  manifest: ProductManifest;
+  /** `<package>/<expose without ./>`, the module the shell imports to mount the product. */
+  specifier: string;
+}
+
+export function composeProducts(compositionFile: string | undefined): Plugin {
+  const file = compositionFile ? resolve(compositionFile) : undefined;
+  const products = file ? readComposition(file) : [];
+  const specifiers = new Set(products.map((product) => product.specifier));
+  return {
+    name: "od:compose-products",
+    resolveId(source, importer) {
+      if (source === VIRTUAL_ID) return RESOLVED_ID;
+      // The product modules resolve from the composition file, not from the shell package.
+      if (file && importer === RESOLVED_ID && specifiers.has(source)) {
+        return this.resolve(source, file, { skipSelf: true });
+      }
+      return null;
+    },
+    load(id) {
+      if (id !== RESOLVED_ID) return null;
+      const entries = products.map(
+        ({ packageName, manifest, specifier }) =>
+          `  { packageName: ${JSON.stringify(packageName)}, manifest: ${JSON.stringify(manifest)}, ` +
+          `load: () => import(${JSON.stringify(specifier)}) },`,
+      );
+      return `export const packageProducts = [\n${entries.join("\n")}\n];\n`;
+    },
+  };
+}
+
+function readComposition(file: string): ComposedProduct[] {
+  const composition: unknown = JSON.parse(readFileSync(file, "utf8"));
+  const packages = (composition as { products?: unknown }).products;
+  if (!Array.isArray(packages) || !packages.every((name) => typeof name === "string")) {
+    throw new Error(`${file}: expected { "products": ["<package>", …] }`);
+  }
+  const require = createRequire(file);
+  const seen = new Map<string, string>();
+  return packages.map((packageName: string) => {
+    const manifestPath = require.resolve(`${packageName}/${MANIFEST_FILE_NAME}`);
+    const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const problems = validateManifest(manifest);
+    if (problems.length > 0) {
+      const lines = problems.map((p) => `  ${p.path || "(root)"}: ${p.message}`).join("\n");
+      throw new Error(`${packageName}: invalid ${MANIFEST_FILE_NAME}\n${lines}`);
+    }
+    const valid = manifest as ProductManifest;
+    const expose = valid.od.app?.mount.expose;
+    if (!expose) throw new Error(`${packageName}: the manifest has no od.app.mount`);
+    const other = seen.get(valid.name);
+    if (other) throw new Error(`${packageName} and ${other} are both named ${valid.name}`);
+    seen.set(valid.name, packageName);
+    return { packageName, manifest: valid, specifier: `${packageName}/${expose.slice(2)}` };
+  });
+}

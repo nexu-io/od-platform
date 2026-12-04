@@ -1,0 +1,233 @@
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useBlocker,
+  useLocation,
+  useParams,
+  useRouteError,
+  type RouteObject,
+} from "react-router";
+import { useAlpha, useTitle } from "./context.ts";
+
+export const routes: RouteObject[] = [
+  {
+    path: "/",
+    element: <Layout />,
+    errorElement: <RouteError />,
+    children: [
+      { index: true, element: <Home /> },
+      { path: "explore", element: <Explore /> },
+      { path: "explore/:item", element: <Item /> },
+      { path: "editor", element: <Editor /> },
+      { path: "*", element: <Missing /> },
+    ],
+  },
+];
+
+const link = "rounded px-2 py-1 text-sm hover:bg-black/5 aria-[current=page]:font-semibold";
+
+function Layout() {
+  const { ctx } = useAlpha();
+  // Portals go into a container inside the mount element, never into document.body
+  // (contract §4, rule 5): there they keep alpha's scope and theme markers.
+  const [portals, setPortals] = useState<HTMLDivElement | null>(null);
+  return (
+    <div className="flex flex-col gap-4 p-4" data-testid="alpha-layout">
+      <nav aria-label="Alpha" className="flex gap-2 border-b border-black/10 pb-2">
+        <NavLink end to="/" className={link}>
+          Home
+        </NavLink>
+        <NavLink to="/explore" className={link}>
+          Explore
+        </NavLink>
+        <NavLink to="/editor" className={link}>
+          Editor
+        </NavLink>
+      </nav>
+      {ctx.env.features.fixtureBanner && (
+        <p data-testid="alpha-banner" className="rounded bg-amber-100 px-3 py-2 text-sm">
+          fixtureBanner is on
+        </p>
+      )}
+      <Outlet />
+      <div ref={setPortals} data-testid="alpha-portals" />
+      {portals &&
+        createPortal(
+          <div
+            data-testid="alpha-portal"
+            className="fixed right-4 bottom-4 rounded bg-black/80 px-3 py-1 text-xs text-white"
+          >
+            alpha portal
+          </div>,
+          portals,
+        )}
+    </div>
+  );
+}
+
+function Home() {
+  const { sdk, ctx } = useAlpha();
+  useTitle("Alpha · Home");
+  const [locale, setLocale] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void sdk.i18n.getLocale().then((result) => {
+      if (live && result.ok) setLocale(result.data.locale);
+    });
+    return () => {
+      live = false;
+    };
+  }, [sdk]);
+  return (
+    <section className="flex flex-col gap-3">
+      <h1 data-testid="alpha-title" className="text-2xl font-bold">
+        Alpha home
+      </h1>
+      <p data-testid="alpha-plain">A paragraph with no classes.</p>
+      <p data-testid="alpha-context">
+        basePath {ctx.basePath} · mode {ctx.env.mode} · locale {ctx.locale} · i18n@1 {locale ?? "…"}
+      </p>
+      <span data-testid="alpha-accent" className="text-(--od-color-accent)">
+        accent from the shell
+      </span>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          data-testid="alpha-open-beta"
+          className="rounded bg-blue-600 px-3 py-1 text-white"
+          onClick={() => void sdk.chrome.navigate({ to: "/beta/settings" })}
+        >
+          Open Beta settings
+        </button>
+      </div>
+    </section>
+  );
+}
+
+const ITEMS = ["comet", "nebula", "quasar"];
+
+function Explore() {
+  useTitle("Alpha · Explore");
+  return (
+    <section>
+      <h1 className="text-xl font-semibold">Alpha explore</h1>
+      <ul className="mt-2 flex gap-3">
+        {ITEMS.map((item) => (
+          <li key={item}>
+            <Link to={`/explore/${item}`} className="text-blue-700 underline">
+              {item}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Item() {
+  const { item = "" } = useParams();
+  useTitle(`Alpha · ${item}`);
+  return <h1 className="text-xl font-semibold">Alpha item {item}</h1>;
+}
+
+/**
+ * Unsaved work. While the draft differs from the saved text, alpha sets a `chrome@1` leave
+ * guard (for leaving the product) and blocks navigation inside itself with its own router's
+ * blocker, as Motion's editor does.
+ */
+function Editor() {
+  const { sdk } = useAlpha();
+  useTitle("Alpha · Editor");
+  const [saved, setSaved] = useState("");
+  const [draft, setDraft] = useState("");
+  const [flushOnLeave, setFlushOnLeave] = useState(true);
+  const [guarded, setGuarded] = useState(false);
+  const dirty = draft !== saved;
+
+  useEffect(() => {
+    let live = true;
+    const guard = dirty ? { message: "Alpha has unsaved changes." } : null;
+    void sdk.chrome.setLeaveGuard({ guard }).then((result) => {
+      if (live && result.ok) setGuarded(guard !== null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [sdk, dirty]);
+  useEffect(() => {
+    // The shell is about to leave alpha: save, then clear the guard (or keep it, to test asking).
+    return sdk.chrome.on("leaveRequested", ({ reason }) => {
+      console.log(`[alpha] leaveRequested ${reason}`);
+      if (!flushOnLeave) return;
+      setSaved(draft);
+      void sdk.chrome.setLeaveGuard({ guard: null });
+    });
+  }, [sdk, draft, flushOnLeave]);
+
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty && currentLocation.pathname !== nextLocation.pathname,
+  );
+  return (
+    <section className="flex flex-col gap-3">
+      <h1 className="text-xl font-semibold">Alpha editor</h1>
+      <input
+        aria-label="Draft"
+        className="rounded border border-black/20 px-2 py-1"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={flushOnLeave}
+          onChange={(event) => setFlushOnLeave(event.target.checked)}
+        />
+        Save when the shell asks to leave
+      </label>
+      <p data-testid="alpha-dirty">
+        {dirty ? "unsaved" : "saved"} · {guarded ? "guarded" : "unguarded"}
+      </p>
+      {blocker.state === "blocked" && (
+        <div
+          role="dialog"
+          aria-label="Discard changes?"
+          className="rounded border border-red-300 p-3"
+        >
+          <p>Discard changes?</p>
+          <button type="button" className="mr-2 underline" onClick={() => blocker.reset()}>
+            Stay
+          </button>
+          <button type="button" className="underline" onClick={() => blocker.proceed()}>
+            Discard
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Missing() {
+  useTitle("Alpha · Not found");
+  const { pathname } = useLocation();
+  useEffect(() => {
+    // The browser tests check that alpha's router never sees a URL outside /alpha.
+    console.log(`[alpha] no page for ${pathname}`);
+  }, [pathname]);
+  return <h1 className="text-xl font-semibold">Alpha has no page here</h1>;
+}
+
+/** What alpha's router renders for a URL outside its basename, which the shell must prevent. */
+function RouteError() {
+  const error = useRouteError();
+  const { pathname } = useLocation();
+  useEffect(() => {
+    console.log(
+      `[alpha] router error at ${pathname}: ${String((error as { status?: unknown })?.status ?? error)}`,
+    );
+  }, [error, pathname]);
+  return <h1 className="text-xl font-semibold">Alpha cannot show this URL</h1>;
+}

@@ -10,8 +10,10 @@ The OpenDesign platform: shell, contracts, shell SDK, gateway and deployment con
 openX product apps. Product apps (Motion, Game, …) live in their own repositories.
 
 Status: early pilot. The contract and the shell SDK (`packages/contracts`, `packages/shell-sdk`)
-are pre-release, at `0.1.0-alpha.0`; the shell, the gateway, the dev runtime and the deployment
-config are still the B0 skeleton. See `AGENTS.md` for layout and commands.
+are pre-release, at `0.1.0-alpha.0`. The shell mounts products from the registry, with
+placeholder capabilities and a minimal frame (B2a, [`docs/shell.md`](docs/shell.md)); the dev
+runtime and the deployment config are still the B0 skeleton. See `AGENTS.md` for layout and
+commands.
 
 ```sh
 corepack enable
@@ -27,16 +29,14 @@ rules and exemptions are in [`docs/harness.md`](docs/harness.md).
 
 ## Installing the packages
 
-Product repositories install the contract and the shell SDK from the public npm registry, where
-they are distributed under the `@open-design` scope with the `alpha` dist-tag while the contract
-is pre-release:
+Not published yet. After the packages are renamed they will be published to the public npm
+registry as `@opendesignai/*` (`@opendesignai/contracts`, `@opendesignai/shell-sdk`), with the
+`alpha` dist-tag while the contract is pre-release. The `@open-design/*` names in this
+repository are workspace names only and are not published from here: there is nothing to
+install from npm yet.
 
-```sh
-pnpm add @open-design/contracts@alpha @open-design/shell-sdk@alpha
-```
-
-`@open-design/dev-runtime` (B6) will be distributed the same way. Publishing will run in CI with
-npm trusted publishing (OIDC), without a stored token; that workflow is not configured yet. See
+The dev runtime (B6) will be published the same way. Publishing will run in CI with npm trusted
+publishing (OIDC), without a stored token; that workflow is not configured yet. See
 [`docs/contract.md`](docs/contract.md) for the contract itself.
 
 ## License

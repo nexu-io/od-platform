@@ -13,8 +13,10 @@ import type { ProductManifest } from "./manifest.ts";
 export interface ProductNavLink {
   /** Absolute in-app path, e.g. `/motion/brand-kit`. */
   href: string;
-  /** Message key of the label in the product's namespace. */
+  /** The label's source text; shown when `label_i18n` has no entry for the locale. */
   label: string;
+  /** The label per locale, from the manifest's `label_i18n`. */
+  label_i18n?: Record<string, string>;
 }
 
 export interface ProductBinding {
@@ -59,9 +61,10 @@ export function productBinding(manifest: ProductManifest): ProductBinding {
     apiPrefix: productApiPrefix(product),
     trackingProduct: manifest.od.tracking?.product ?? product,
     storageSchemaVersion: manifest.od.storage?.schemaVersion ?? DEFAULT_STORAGE_SCHEMA_VERSION,
-    nav: (manifest.od.app?.nav ?? []).map(({ path, label }) => ({
+    nav: (manifest.od.app?.nav ?? []).map(({ path, label, label_i18n }) => ({
       href: resolveProductPath(basePath, path),
       label,
+      ...(label_i18n ? { label_i18n: { ...label_i18n } } : {}),
     })),
   };
 }

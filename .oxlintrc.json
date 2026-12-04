@@ -24,7 +24,15 @@
       "error",
       {
         "shell": ["apps/shell/"],
-        "product": ["fixtures/", "packages/contracts/smoke/external-product/"]
+        "product": ["fixtures/", "packages/contracts/smoke/external-product/"],
+        "aliases": {
+          "@open-design/fixture-product-alpha": "fixtures/product-alpha/",
+          "@open-design/fixture-product-beta": "fixtures/product-beta/",
+          "@open-design/fixture-product-delta": "fixtures/product-delta/",
+          "@open-design/fixture-product-gamma": "fixtures/product-gamma/",
+          "@open-design/fixture-product-hidden": "fixtures/product-hidden/",
+          "@open-design/fixture-product-stray": "fixtures/product-stray/"
+        }
       }
     ]
   },
@@ -44,6 +52,10 @@
       "rules": { "od/no-process-env": "off" }
     },
     {
+      "files": ["e2e/env.ts"],
+      "rules": { "od/no-process-env": "off" }
+    },
+    {
       "files": [
         "packages/contracts/src/testing/fake-locales.ts",
         "packages/contracts/smoke/external-product/src/messages.js"
@@ -53,6 +65,14 @@
     {
       "files": ["packages/shell-sdk/src/react/i18n.test.tsx"],
       "rules": { "od/no-raw-storage": "off" }
+    },
+    {
+      "files": ["apps/shell/src/bridge/chrome.ts"],
+      "rules": { "od/no-error-message-match": "off" }
+    },
+    {
+      "files": ["apps/shell/src/bridge/placeholders.ts"],
+      "rules": { "od/no-locale-branch": "off" }
     }
   ],
   "ignorePatterns": ["**/dist/**", "**/node_modules/**"]

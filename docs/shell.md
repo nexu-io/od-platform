@@ -1,0 +1,386 @@
+# The shell
+
+`apps/shell` hosts the openX products: it reads the environment's registry, gives every enabled
+product one route under `/<name>`, mounts the product's own app there through the contract
+([contract](contract.md)) and takes it down again. This page describes the B2a state: the
+mounting skeleton, with placeholder capabilities (B2b brings the real providers) and a
+minimal frame (B2c brings navigation, settings and the 404 page).
+
+| Path (`apps/shell/`)  | What it does                                                                             |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| `src/main.tsx`        | Startup: history coordinator, registry, shell, router.                                   |
+| `src/registry.ts`     | `loadRegistry()`: `/__od/registry` with a timeout, checked field by field.               |
+| `src/shell.ts`        | Assembles the shell from the registry: products, providers, redirects, `home`.           |
+| `src/products/`       | Product sources and loaders, the catalog, module loading, mount sessions.                |
+| `src/bridge/`         | One bridge per mounted product; `chrome@1` and the B2a placeholder providers.            |
+| `src/routing/`        | The history coordinator, shell navigation, leave guards, redirects.                      |
+| `src/ui/`             | The routes, the frame, the product route and its notices.                                |
+| `src/styles/`         | The shell's CSS, all in the `od` layer.                                                  |
+| `src/chunk-reload.ts` | The one place that reloads the page (`vite:preloadError`).                               |
+| `vite/`               | Build-time composition (`virtual:od-products`), `data-od-host`, Tailwind fallback strip. |
+
+## Registry
+
+One JSON file per environment, `registry/products.json` in this repository; the gateway reads
+it at startup (`OD_REGISTRY_PATH`) and refuses to start when it is invalid
+(`apps/gateway/src/registry.ts`).
+
+```json
+{
+  "products": [
+    { "name": "motion", "serviceUrl": "http://motion:3000", "features": { "diskless": true } }
+  ],
+  "home": "/motion/explore",
+  "links": { "mcpSetup": "/motion/mcp-setup" }
+}
+```
+
+| Field                   | Rule                                                                                                                                                                                |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).         |
+| `products[].serviceUrl` | `http:` or `https:`. A product is enabled exactly when it has one; it never leaves the gateway.                                                                                     |
+| `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.      |
+| `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.  |
+| `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. The shell names the keys it reads: `mcpSetup`, the settings page's MCP link (B2c uses it). |
+
+`home` and `links` are published, so the gateway also refuses either one when it is a URL that
+leads to a product's `serviceUrl`: the same host name, ignoring a trailing dot, and the same
+port. The scheme is not compared, so `https://game.internal:3000/levels` leads to the service
+`http://game.internal:3000`, and `https://motion.internal` to `http://motion.internal` (both on
+their default port). A service address written inside a URL's query is not looked for.
+
+`GET /__od/registry` publishes an allowlist built field by field (the gateway's
+`publishRegistry()`: the contract's `toPublicRegistry()` for the products, then `home` and
+`links`), so a secret put in the wrong place does not reach the browser:
+
+```json
+{
+  "products": [{ "name": "motion", "features": { "diskless": true } }],
+  "home": "/motion/explore",
+  "links": { "mcpSetup": "/motion/mcp-setup" }
+}
+```
+
+Each product's switches travel in its own entry (`PublicRegistry.products[].features`); a
+product without switches has no `features`.
+
+`home` and `links` are the shell's own settings, not part of the contract (decided 12-04):
+`@open-design/contracts` types the products only (`ProductRegistry`, `PublicRegistry`). The
+gateway (`GatewayRegistry`, `apps/gateway/src/registry.ts`) and the shell (`ShellRegistry`,
+`apps/shell/src/registry.ts`) each declare the two fields and check links with the same rule, so
+changing them touches these two apps and no published type.
+
+The shell waits for the registry before it renders its routes, at most `REGISTRY_TIMEOUT_MS`
+(5 s). A slow, failing or malformed answer gives the empty registry: the shell starts with no
+products, and its own pages work. Each field is checked again in the browser
+(`parsePublicRegistry()`), with the gateway's rules where the public form has them: an entry
+under a reserved name (`RESERVED_PRODUCT_NAMES` from `@open-design/contracts`, the list the
+gateway uses) is dropped.
+
+- **The shell's own switches: none yet.** The B2a shell reads no switch of its own. When one is
+  needed (B2c's settings page showing a section or not), it arrives as a new optional field
+  of the registry, not as a product's `features`.
+- **`features` hold booleans only.** Addresses and other settings that are not on/off go in
+  `links`, never in `features`. Motion's preview domain is such an address: B3 lists Motion's
+  runtime `<meta>` values and sorts them into the two; how Motion then reads an address is
+  B3's to settle.
+
+## Products
+
+### Where a product's code and manifest come from
+
+The shell needs a product's manifest before it loads the product's code: the navigation, the
+display name and negotiation use it. A **source** pairs the two:
+
+```ts
+interface ProductSource {
+  kind: "package" | "remote";
+  manifest: unknown; // the product's open-design.json, checked by negotiation
+  load(expose: string): Promise<unknown>; // the module od.app.mount.expose names
+}
+interface ProductLoader {
+  sourceFor(entry: RegistryProduct): ProductSource | undefined;
+}
+```
+
+- **`package` (B4, implemented).** The product is an npm package in the shell's build. The
+  composition file (`OD_COMPOSE`, `{ "products": ["<package>", …] }`) lists the packages; the
+  Vite plugin `vite/compose.ts` reads each package's `open-design.json` at build time, validates
+  it and generates `virtual:od-products`, which inlines the manifests and imports each mount
+  module lazily as `<package>/<expose>` (`./App` → `<package>/App`). The shell's code imports
+  only that virtual module, never a product path; without a composition file the list is
+  empty and the shell builds and starts with no product.
+- **`remote` (B7, not implemented).** The registry pipeline negotiates before it moves a
+  version pointer, so it has the manifest at hand; it publishes the manifest with the remote's
+  entry, and the remote loader loads `od.app.mount.expose` from the remote, the same name. The
+  shell then has the manifest before any product code loads, as with packages.
+
+The shell asks its loaders in order and takes the first source; B7 puts the remote loader in
+front of the package loader.
+
+### Registry and sources together
+
+`buildCatalog()` merges the registry with the sources:
+
+- Only products the registry enables are shown. A package built into the shell but not
+  enabled here stays hidden: no route, no navigation (B5 relies on this).
+- An enabled product with no source, an invalid manifest, a manifest for another name or a
+  negotiation that refuses still gets its route. The route shows a notice
+  (`data-od-notice`: `unavailable`, `refused`, `import`, `invalid-module`, or `mount` when
+  `mount()` fails),
+  and no other product is affected.
+- A valid manifest without `od.app` has no user interface: no route.
+- The shell offers every capability of B2a in negotiation (`shellOffer()`); `chrome@1` as
+  `available`, the placeholders as `degraded`. A product that requires another capability
+  (`models@1`) is refused.
+
+A product's module loads once per page. A failed import is not cached, so a later visit tries
+again (a deploy in progress).
+
+### Mounting
+
+Each mount gets its own element (`data-od-product="<name>"`), its own bridge and its own set of
+providers (`src/products/mount-session.ts`, `src/bridge/product-bridge.ts`):
+
+- `mount()` may be sync or async. When the route goes away first (fast switching, StrictMode's
+  second mount in development), the element is removed at once and the handle is unmounted as
+  soon as it arrives, however late; the element is never reused.
+- The leave waits for that handle at most `SETTLE_TIMEOUT_MS` (10 s), so a product that is slow
+  to start does not hold up leaving it: after that the shell closes the bridge, logs an error
+  and completes the leave. A handle that arrives later is still unmounted, once, and recorded
+  as `unmounted-late` in the diagnostics. Until then the late product runs on the current URL,
+  already outside its base path, and creates its router there (the B2a review saw
+  `[beta] router saw /alpha`; contract §1.2).
+- A `mount()` that throws or rejects has no `unmount()`: the shell removes what it rendered,
+  releases its subscriptions and shows the `mount` notice. Anything else the product created
+  (its router, listeners) is the product's to release before it fails (contract §1.2).
+- After `unmount()`, the shell counts nodes left in the element and subscriptions left on the
+  bridge, warns about them and releases them. The bridge then refuses every call with
+  `UNSUPPORTED`. An `unmount()` that does not settle within 10 s is given up on and logged.
+
+The B2a providers (`src/bridge/placeholders.ts`) answer with fixed values or `UNSUPPORTED`:
+
+| Capability   | B2a answer                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session@1`  | `getAccount` → `unavailable`; `savePendingIntent` → `UNSUPPORTED`; the rest empty answers.                                                             |
+| `billing@1`  | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                                                     |
+| `tracking@1` | `track` → `{ accepted: false }`.                                                                                                                       |
+| `i18n@1`     | The browser's language (`navigator.language`); `setLocale` to another one → `INVALID_PARAMS`.                                                          |
+| `storage@1`  | `get` → `null`; `set` → `UNSUPPORTED`.                                                                                                                 |
+| `projects@1` | No active project.                                                                                                                                     |
+| `events@1`   | Delivered to the publishing product's own subscribers; namespace rules enforced.                                                                       |
+| `chrome@1`   | Real: `navigate`, `back`, `setTitle`, `setLeaveGuard`, `leaveRequested`. `openSettings` → `UNSUPPORTED` (B2c); `requestSignIn` → `{ started: false }`. |
+
+## Two routers, one history
+
+The shell's router (react-router 8, data router) owns `/<name>/*`; the mounted product brings
+its own router with basename `/<name>`. Both listen to the same `window.history`, and each
+learns about a URL change only from its own calls and from `popstate`. Left alone, that
+breaks in four ways, each seen in the browser tests with the corresponding part of the shell
+switched off:
+
+| Without                                                     | What happened                                                                                                                                                                        |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Holding traversals that leave a product                     | Back from Alpha's editor with unsaved work went straight to Beta: Alpha unmounted without `leaveRequested`, its guard was never asked and the draft was lost.                        |
+| `syncRouters()` after the shell's navigation into a product | The shell's links into Alpha's sub-pages changed the URL, but Alpha kept showing its home page: its router did not hear the shell's push.                                            |
+| Reading the URL from the coordinator                        | The shell's navigation kept highlighting Alpha's home after Alpha pushed `/alpha/explore`: the shell's router did not hear the product's push.                                       |
+| Push instead of replace into the mounted product            | With a `useBlocker` active in Alpha, the shell's replace plus `popstate` reached the blocker as a traversal of 0; react-router undid it with `history.go(-0)` and the page reloaded. |
+
+Two more problems showed up on the way:
+
+- **The product's: a router left listening.** A react-router data router keeps its `popstate`
+  listener until `router.dispose()`. Alpha without it left one listener per visit, counted
+  through the DevTools protocol (`switch.spec.ts`). The contract now says so (§1.2).
+- **The shell's: a product mounted once more on its way out.** After a held traversal was
+  replayed, the shell ended the product's leave as soon as the URL changed. React rendered that
+  before the shell's router had moved to the new route, so the product's route mounted the
+  product again for a moment, and its new router started at the other product's URL. The tests
+  only noticed once the test products reported every URL outside their base path that their
+  router saw (`[alpha] router saw …`). The leave now ends when the product's route itself is
+  gone (`navigation.left()`), and the browser tests fail on any such report.
+
+What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
+
+- **A history coordinator**, installed before either router: it wraps `pushState` and
+  `replaceState` and listens to `popstate` in the capture phase, so it sees every change first.
+  The shell's frame reads the URL from it, not from its own router.
+- **Traversals out of the mounted product are held.** The coordinator asks the shell about
+  every back or forward before any router sees it. If it leaves the mounted product, the shell
+  stops the event, reverts it with `history.go(-delta)` (also hidden from the routers), runs
+  the leave flow, waits until the product has unmounted and then replays the traversal. The
+  product's router never sees a URL outside its base path. Traversals inside the product, or
+  that start outside any product, pass untouched; the product's own `useBlocker` keeps
+  working.
+- **How far a traversal goes** (`delta`) is the difference of the `history.state.idx` values
+  that react-router writes into each entry, which is why products must use react-router's
+  browser data router (contract §1.2). A traversal to or from an entry without `idx` (another
+  router, a plain `pushState`, a `#fragment` link) cannot be placed. It passes as before,
+  unchecked: no leave flow, and the product's router may see a URL outside its base path. The
+  coordinator reports it (`reportUnchecked()` in `diagnostics.ts`): a `console.warn` in
+  development builds, a `traversal-without-index` event (`from`, `to`) in diagnostics builds,
+  nothing yet in production builds. B2b reports it through `tracking@1` once the shell
+  provides that capability.
+- **Navigation from the shell into the mounted product is a push followed by a marked
+  `popstate`** (`syncRouters()`), which the product's router handles as a traversal. A replace
+  is turned into a push (see the table).
+- **Leaving a product** (the shell's links, `chrome@1` `navigate`) emits `leaveRequested`, waits
+  for the guard, then lets the shell's router push; the product's router does not hear that
+  push and the product unmounts with its route.
+- **A product's route matches its name as written.** `/ALPHA/editor` and `/%61lpha/editor` are
+  not alpha's: they show not found, and are not rewritten to `/alpha/editor` (B2 decision). The
+  shell decides which product a URL belongs to by the first segment of the raw path, and the
+  product's router strips its basename from the raw path too. react-router, by default, matches
+  routes without case, and it always decodes each segment before matching. A URL in another
+  case mounted the product, but the shell saw no product there and skipped the leave flow, so
+  leaving lost unsaved work; with percent-encoded letters the product's router also saw a URL
+  outside its base path. Product routes are case-sensitive, and the route renders the product
+  only when the raw segment is its name (`ExactProductRoute` in `ui/routes.tsx`), before
+  anything of the product loads (`routing.spec.ts`).
+
+Known limits:
+
+- While a leave is waiting for the guard, further back/forward presses are dropped (the URL
+  stays), and the shell's navigation ignores clicks.
+- The question after the guard's timeout is `window.confirm` with the guard's message; B2c
+  replaces it with the shell's dialog.
+- `chrome@1` `navigate` with `replace: true` into the product's own pages adds a history entry.
+- If a replayed traversal does not leave the product after all (the session history changed in
+  between), the product's route stays empty until the next navigation to another route.
+- A back or forward to or from an entry without `history.state.idx` passes unchecked (above).
+- **A navigation and a traversal started in the same task** can still reach a product's
+  router with a URL outside its base path: code that clicks a shell link and calls
+  `history.back()` in one go (or a product calling `chrome@1` `navigate`, then `back`, in one
+  handler) made the test products report foreign URLs, and in the production build the route
+  stayed empty, with the URL on the other product, in most runs. People cannot click that
+  fast. The B2a review reproduced it in 6 runs out of 6 (`review-race2.spec.ts`: from `/alpha`, ten
+  rounds, each in one task, of: click the shell's `/beta/settings` link, `history.back()`,
+  click its `/alpha` link, `history.forward()`). In the production build the shell's replayed
+  or reverted traversal can also go past its first history entry (`history.go(-2)` at `idx`
+  0), so the page leaves the shell's document: to the page before it, or a reload of an older
+  entry. A real tab would land on whatever came before the shell, skipping the leave flow, so
+  unsaved work is lost (inferred, not run). The B2a review saw the page leave in 10 of 90 runs,
+  and in 3 of 60 before the second round of fixes. A fix, holding every traversal while a leave
+  or a navigation is in progress, is left to B2c; its tests should also check that the page
+  stays in one document.
+
+## Leave guards
+
+`chrome@1` `setLeaveGuard` stores one guard per product. Before the shell leaves a product it
+emits `leaveRequested` (`reason: "navigate"`); a product that saves and clears its guard is
+left without a question. A guard still set after `LEAVE_GUARD_TIMEOUT_MS` (10 s) makes the shell
+ask the user with the guard's message; staying keeps the product as it was, URL included. On
+`beforeunload` the shell emits `leaveRequested` with `reason: "close"` and asks the browser to
+confirm while a guard is set.
+
+## Redirects
+
+`registry/redirects.json` is the redirect table for old URLs, one section per product, built
+from the URL table in [Motion's migration](motion-migration.md#2-urls). The shell compiles it
+at startup (`src/routing/redirects.ts`):
+
+- Patterns are segments: static, `:param` or a final `*`. A target uses only the parameters
+  of its pattern and must lie under its section's product.
+- The most specific rule wins segment by segment (static, then `:param`, then `*`), so the
+  order in the file does not matter: `/studios/game` → `/game` wins over
+  `/studios/:studioId`.
+- The query string and the hash are kept; `*` keeps the rest of the path.
+- `{ "from": "/", "when": "query-or-hash" }` sends old links on `/` that carry a query string
+  or a hash to `/motion/` as they are; Motion reads them (B3). `/` without either goes to
+  `home`.
+- A rule applies only while its product is enabled. A rule whose new path is not an in-app
+  path (a parameter carried a backslash or an empty segment over) is dropped. The query and
+  the hash cannot change where the path leads and are not checked, so an old link with a
+  backslash there still redirects.
+
+The tests run every row of the migration table and check that the table in the document and
+the file agree (`src/routing/redirects.test.ts`).
+
+## Styles
+
+The layer rules for products are in the contract (§4, cascade layers). The shell's side:
+
+- `index.html` declares `@layer od;` first in `<head>`, before any stylesheet. The shell's
+  CSS (`src/styles/shell.css`) is entirely inside `od`: `od.theme`, `od.base` (Tailwind's
+  preflight, the only one), `od.components`, `od.utilities`.
+- The shell's Tailwind build uses `prefix(od)`: utilities are `od:flex`, theme variables are
+  `--od-*` (`--color-accent` in `@theme` becomes `--od-color-accent`).
+- The browser tests check the layer order from `document.styleSheets`, that every shell rule
+  is inside `od`, that a product's rules win over `od.base` whatever their specificity, and
+  that mounting a product changes none of the frame's computed styles (`styles.spec.ts`).
+
+Tailwind 4 adds `@layer properties { @supports (…) { *, ::before, ::after, ::backdrop { … } } }`
+for browsers without `@property`. In a product that `*` rule is a global style; the shell
+strips the block from its own CSS too (`vite/tailwind-polyfill.ts`), and the test products do
+the same in their build. Products will need the same step; a small Vite plugin from the
+platform would spare each product its copy (open).
+
+### `data-od-host` (spike)
+
+The contract tests attribute every stylesheet without `data-od-host` to a product, so the
+shell's own stylesheets carry it. Vite adds no attributes of its own; `vite/host-styles.ts`
+does it:
+
+- **Development.** Vite injects each CSS module as `<style data-vite-dev-id="<file>">` from a JS
+  module. For CSS under `apps/shell/src`, the plugin appends one statement to that module that
+  sets `data-od-host` on its `<style>`. A hot update runs the module again, and with it that
+  statement (hot updates are not covered by the tests).
+- **Production.** The shell's CSS ships in the entry, as `<link rel="stylesheet">` in
+  `index.html`; the plugin classifies each CSS file by the modules it came from and adds the
+  attribute to the shell's. Two cases cannot be attributed and fail the build: shell CSS in a
+  lazily loaded chunk (Vite injects that `<link>` at runtime, without a hook for attributes),
+  and a CSS file that mixes the shell's and a product's styles.
+
+Both modes pass in the browser tests: only the shell's sheets carry the attribute, and the
+products' sheets contain no global selector. Limits: lazily loaded shell CSS (a settings page
+in its own chunk, B2c) needs another way. The alternative is a runtime step: the build writes
+the list of the shell's CSS files, and a `MutationObserver` in the shell marks matching
+`<link>` elements as they are inserted. B4 has to check that composition keeps the shell's and
+each product's CSS in separate files; the build fails otherwise.
+
+## Reloads
+
+Only the shell reloads the page (contract §4). On `vite:preloadError` (a lazily loaded chunk
+missing after a deploy) it reloads once; within 15 s of that reload it lets the error through,
+and the product's route shows its notice. Without `sessionStorage` it never reloads, so it
+cannot loop.
+
+## First load
+
+The shell alone (no products composed, `pnpm --filter @open-design/shell build`), measured the
+way S3 measured Motion's shell (`measure.py`: the entry script, its modulepreloads and the
+entry CSS; gzip level 9; 1 KiB = 1,024 bytes). Measured on the B2a branch after the third
+round of review fixes, on top of the od-harness adoption; the second row is the browser tests'
+production build (`e2e/composition.json`, `VITE_OD_DIAGNOSTICS=1`):
+
+| Build                                  | JS raw    | JS gzip   | CSS raw | CSS gzip | Total raw | Total gzip |
+| -------------------------------------- | --------- | --------- | ------- | -------- | --------- | ---------- |
+| Shell alone (B2a)                      | 311.3 KiB | 98.5 KiB  | 6.1 KiB | 2.0 KiB  | 317.4 KiB | 100.4 KiB  |
+| Shell with the six test products (e2e) | 317.4 KiB | 101.7 KiB | 6.1 KiB | 2.0 KiB  | 323.5 KiB | 103.7 KiB  |
+
+React, react-dom and react-router are most of it; with products composed they move into one
+shared chunk that the shell and every product use (a single copy). The products' own code
+loads with their route. B4's budget for the shell with Motion is 2.25 MiB, 650 KiB gzip.
+
+## Browser tests
+
+`e2e/` runs the shell in Chromium against six test products in `fixtures/` (never
+published): `alpha` (React, its own router, Tailwind 4 without preflight, `chrome@1` and
+`i18n@1` through the shell SDK, a leave guard, a `useBlocker` and a portal inside its mount
+element; the reference that follows the contract), `beta` (plain ES modules, React through
+`createElement`, no build step; its own router), `gamma` (requires `models@1`, refused),
+`delta` (`mount()` fails), `hidden` (built in, but without a service URL in the registry, so
+never shown) and `stray`, a counter-example that breaks the contract on purpose: it puts a node
+into `document.body`, outside its mount element, which only its `unmount()` removes, so the
+tests can check that the shell calls it. Three shells are served, each behind its own gateway:
+the dev server, a production build, and a production build with no products and the
+repository's empty registry.
+
+```sh
+pnpm build                                            # builds the test products too
+pnpm --filter @open-design/e2e exec playwright install chromium
+pnpm e2e                                              # or OD_E2E_CHROME=/path/to/chrome pnpm e2e
+```
+
+CI runs them in the `browser-tests` job. Diagnostics for the tests (`window.odShellDiagnostics`:
+mount and unmount events with leftover counts, late unmounts, traversals the coordinator could
+not place) exist only in builds with `VITE_OD_DIAGNOSTICS=1`.

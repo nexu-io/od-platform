@@ -1,0 +1,67 @@
+import { createBrowserRouter, Navigate, useLocation } from "react-router";
+import type { ShellProduct } from "../products/catalog.ts";
+import type { Shell } from "../shell.ts";
+import { useShell } from "./context.ts";
+import { Frame } from "./Frame.tsx";
+import { ProductRoute } from "./ProductRoute.tsx";
+
+/**
+ * `/` → `home`; `/<name>/*` for each enabled product; old URLs; then not found.
+ *
+ * A URL belongs to a product only when its first path segment, as written, is the product's
+ * name: that is how the shell tells which product a URL belongs to (`navigation.ts`), and how the
+ * product's router strips its basename. Product routes are case-sensitive, so `/ALPHA/editor`
+ * does not match; `ExactProductRoute` catches percent-encoded names. Such URLs are not found;
+ * they are not rewritten (B2 decision).
+ */
+export function createShellRouter(shell: Shell) {
+  return createBrowserRouter([
+    {
+      element: <Frame />,
+      children: [
+        { index: true, element: <HomeRoute /> },
+        ...shell.products.map((product) => ({
+          path: `${product.basePath}/*`,
+          caseSensitive: true,
+          element: <ExactProductRoute key={product.name} product={product} />,
+        })),
+        { path: "*", element: <FallbackRoute /> },
+      ],
+    },
+  ]);
+}
+
+function HomeRoute() {
+  const shell = useShell();
+  const target = shell.redirect(useLocation()) ?? shell.home;
+  if (target) return <Navigate to={target} replace />;
+  return <p data-testid="empty-registry">No products are enabled in this environment.</p>;
+}
+
+/**
+ * react-router decodes each segment before it matches routes, so `/%61lpha/editor` matches
+ * alpha's route; the shell and alpha's router read the raw path and see no alpha there, so the
+ * product would see a URL outside its base path and leaving it would skip the leave flow. Only
+ * the exact name renders the product's route, and nothing of the product loads otherwise.
+ */
+function ExactProductRoute({ product }: { product: ShellProduct }) {
+  const segment = useLocation().pathname.split("/")[1];
+  if (segment !== product.name) return <NotFound />;
+  return <ProductRoute product={product} />;
+}
+
+function FallbackRoute() {
+  const shell = useShell();
+  const target = shell.redirect(useLocation());
+  if (target) return <Navigate to={target} replace />;
+  return <NotFound />;
+}
+
+function NotFound() {
+  // B2c brings the shell's 404 page.
+  return (
+    <p role="status" data-testid="not-found">
+      Page not found.
+    </p>
+  );
+}
