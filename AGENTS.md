@@ -20,10 +20,16 @@ Product code (Motion, Game, …) lives in each product's own repository, never h
 
 - The shell never imports product source. Products arrive through the registry and the contract.
 - Products never import shell source. They use `@open-design/shell-sdk` and `@open-design/contracts`.
-- No file over 800 lines (tests and CSS: 1,500). Split instead of growing a file.
+- No file over 800 lines (tests and CSS: 1,500; `od-harness size`). Split instead of growing a file.
 - Every `package.json` declares `"license": "Apache-2.0"`. Packages keep no LICENSE of their own;
   `pnpm pack` adds the root `LICENSE` to each tarball (`pnpm license:check`).
 - Do not disable lint rules inline to get a change through; fix the code or raise it in review.
+  The lint rules, the size budget and the baseline ratchet come from od-harness
+  (`@opendesignai/harness`); `.oxlintrc.json` extends its `base`, `platform-boundary` and
+  `react-compiler` presets. There are no baselines (`oxlint-suppressions.json`,
+  `.harness/size-baseline.json`) and none may be added. The repository's own rules and every
+  exemption, with its reason, are in `docs/harness.md`; an exemption is an `overrides` entry
+  plus a row there, approved by the platform owner.
 
 ## Commands
 
@@ -31,10 +37,12 @@ Use pnpm (version pinned in `package.json`; run through corepack).
 
 - `pnpm install` — install
 - `pnpm dev` — shell dev server (start the gateway with `pnpm --filter @open-design/gateway dev`)
-- `pnpm check` — everything CI runs: format, lint, size, build, API snapshot, typecheck, test,
-  packed contract tests, license, knip
+- `pnpm check` — everything CI runs: the od-harness gates (lint, file size budget, baseline
+  ratchet against `origin/main`), then format, build, API snapshot, typecheck, test, packed
+  contract tests, license, knip
 - `pnpm format` — fix formatting
 - `pnpm api:update` — rewrite the API snapshots (`packages/*/api/`) after an intended, additive
   API change; it refuses changes that break the API on `origin/main` (see `docs/contract.md`)
 
-Run `pnpm check` before you finish a change. CI runs the same steps in the `harness-gates` job.
+Run `pnpm check` before you finish a change. CI runs the same steps through od-harness's reusable
+workflow (`gates.yml@v1`); the required check is `harness-gates / harness-gates`.
