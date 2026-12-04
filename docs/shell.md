@@ -43,8 +43,11 @@ it at startup (`OD_REGISTRY_PATH`) and refuses to start when it is invalid
 | `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.  |
 | `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. The shell names the keys it reads: `mcpSetup`, the settings page's MCP link (B2c uses it). |
 
-`home` and `links` are published, so the gateway also refuses either one when it is a URL with
-the origin of a product's `serviceUrl`.
+`home` and `links` are published, so the gateway also refuses either one when it is a URL that
+leads to a product's `serviceUrl`: the same host name, ignoring a trailing dot, and the same
+port. The scheme is not compared, so `https://game.internal:3000/levels` leads to the service
+`http://game.internal:3000`, and `https://motion.internal` to `http://motion.internal` (both on
+their default port). A service address written inside a URL's query is not looked for.
 
 `GET /__od/registry` publishes an allowlist built field by field (`toPublicRegistry()`), so a
 secret put in the wrong place does not reach the browser:

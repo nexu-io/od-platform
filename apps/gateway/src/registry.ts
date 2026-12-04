@@ -34,7 +34,7 @@ export function validateRegistry(value: unknown): string[] {
   }
   const problems: string[] = [];
   const names = new Set<string>();
-  /** Service origins, with the entry that has each: never to be published. */
+  /** Where the services are (`serviceHosts`), with the entry of each: never to be published. */
   const services = new Map<string, string>();
   value.products.forEach((entry: unknown, index) => {
     const at = `products[${index}]`;
@@ -56,8 +56,9 @@ export function validateRegistry(value: unknown): string[] {
     if ("serviceUrl" in entry && !isServiceUrl(entry.serviceUrl)) {
       problems.push(`${at}.serviceUrl must be an http: or https: URL`);
     } else if (typeof entry.serviceUrl === "string") {
-      const origin = new URL(entry.serviceUrl).origin;
-      if (!services.has(origin)) services.set(origin, `${at} (${String(entry.name)})`);
+      for (const host of serviceHosts(new URL(entry.serviceUrl))) {
+        if (!services.has(host)) services.set(host, `${at} (${String(entry.name)})`);
+      }
     }
     if ("features" in entry)
       problems.push(
@@ -90,10 +91,31 @@ export function validateRegistry(value: unknown): string[] {
   return problems;
 }
 
-/** The entry whose service has the same origin as `value`, when `value` is an absolute URL. */
+/** The entry whose service `value` leads to, when `value` is an absolute URL. */
 function serviceAt(value: unknown, services: ReadonlyMap<string, string>): string | undefined {
   if (typeof value !== "string" || !URL.canParse(value)) return undefined;
-  return services.get(new URL(value).origin);
+  for (const host of serviceHosts(new URL(value))) {
+    const service = services.get(host);
+    if (service) return service;
+  }
+  return undefined;
+}
+
+const DEFAULT_PORTS: Readonly<Record<string, string>> = { "http:": "80", "https:": "443" };
+
+/**
+ * Where a URL leads, as keys to compare with a product service's: its host name without a
+ * trailing dot, and its port. The scheme is left out, so `https://game.internal:3000` leads to
+ * the service `http://game.internal:3000`. A URL without a port (its scheme's default) is also
+ * keyed as `default`, so `https://motion.internal` leads to the service
+ * `http://motion.internal`; and it is keyed by that default port, so it leads to the service
+ * `http://motion.internal:443` too.
+ */
+function serviceHosts(url: URL): string[] {
+  const name = url.hostname.replace(/\.+$/, "");
+  if (url.port !== "") return [`${name}:${url.port}`];
+  const port = DEFAULT_PORTS[url.protocol];
+  return port ? [`${name}:default`, `${name}:${port}`] : [`${name}:default`];
 }
 
 /** Parses and validates a registry file; throws with every problem when it is invalid. */

@@ -2,6 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { RESERVED_PRODUCT_NAMES, parseRegistry, validateRegistry } from "./registry.ts";
 
+/** Whether the gateway refuses `link` next to a product served at `serviceUrl`. */
+const refused = (serviceUrl: string, link: string) =>
+  validateRegistry({ products: [{ name: "motion", serviceUrl }], links: { docs: link } }).length >
+  0;
+
 describe("validateRegistry", () => {
   it.each(["../../../registry/products.json", "../../../e2e/registry.json"])(
     "accepts the registry file %s",
@@ -79,7 +84,7 @@ describe("validateRegistry", () => {
     expect(validateRegistry({ products: [{ name: "apis" }, { name: "shell-tools" }] })).toEqual([]);
   });
 
-  it("refuses a home or link that would publish a product service's origin", () => {
+  it("refuses a home or link that leads to a product's service", () => {
     expect(
       validateRegistry({
         products: [
@@ -91,6 +96,7 @@ describe("validateRegistry", () => {
         links: {
           docs: "https://motion.internal:443/docs",
           levels: "https://game.internal:3000/levels",
+          other: "https://game.internal:3001/levels",
           pricing: "https://open-design.ai/pricing",
           setup: "/motion/mcp-setup",
         },
@@ -99,7 +105,27 @@ describe("validateRegistry", () => {
       "home must be an in-app path such as /<product>/<page>",
       "home must not lead to the service of products[0] (motion): the registry's home is public",
       "links.docs must not lead to the service of products[0] (motion): links are public",
+      "links.levels must not lead to the service of products[1] (game): links are public",
     ]);
+  });
+
+  it("compares host name and port with a service's, not the scheme, and ignores a trailing dot", () => {
+    // Another scheme: the same host and port.
+    expect(refused("http://game.internal:3000", "https://game.internal:3000/levels")).toBe(true);
+    expect(refused("http://motion.internal", "https://motion.internal/docs")).toBe(true);
+    expect(refused("http://motion.internal:443", "https://motion.internal/docs")).toBe(true);
+    // A trailing dot on either side.
+    expect(refused("https://motion.internal", "https://motion.internal./docs")).toBe(true);
+    expect(refused("https://motion.internal.", "https://motion.internal/docs")).toBe(true);
+    expect(refused("https://motion.internal", "https://MOTION.internal.:443/docs")).toBe(true);
+    // userinfo and IPv6 as before.
+    expect(refused("https://motion.internal", "https://user:pw@motion.internal/docs")).toBe(true);
+    expect(refused("http://[::1]:3000", "https://[0:0:0:0:0:0:0:1]:3000/docs")).toBe(true);
+    // Another host or another port is another server.
+    expect(refused("https://motion.internal", "https://motion.internal:8443/docs")).toBe(false);
+    expect(refused("http://game.internal:3000", "https://game.internal/levels")).toBe(false);
+    expect(refused("https://motion.internal", "https://docs.motion.internal/")).toBe(false);
+    expect(refused("http://[::1]:3000", "https://[::2]:3000/docs")).toBe(false);
   });
 
   it("throws on an invalid file instead of serving part of it", () => {
