@@ -24,6 +24,9 @@ Product code (Motion, Game, …) lives in each product's own repository, never h
 - Every `package.json` declares `"license": "Apache-2.0"`. Packages keep no LICENSE of their own;
   `pnpm pack` adds the root `LICENSE` to each tarball (`pnpm license:check`).
 - Do not disable lint rules inline to get a change through; fix the code or raise it in review.
+  Lint rejects every disable comment, and `pnpm lint:scope` rejects lint configuration outside
+  the root `.oxlintrc.json` (nested configs, `.eslintignore`, tracked files that `.gitignore`
+  matches).
   The lint rules, the size budget and the baseline ratchet come from od-harness
   (`@opendesignai/harness`); `.oxlintrc.json` extends its `base`, `platform-boundary` and
   `react-compiler` presets. There are no baselines (`oxlint-suppressions.json`,
@@ -38,8 +41,8 @@ Use pnpm (version pinned in `package.json`; run through corepack).
 - `pnpm install` — install
 - `pnpm dev` — shell dev server (start the gateway with `pnpm --filter @open-design/gateway dev`)
 - `pnpm check` — everything CI runs: the od-harness gates (lint, file size budget, baseline
-  ratchet against `origin/main`), then format, build, API snapshot, typecheck, test, packed
-  contract tests, license, knip
+  ratchet against `origin/main`), then lint scope, format, build, API snapshot, typecheck, test,
+  packed contract tests, license, knip
 - `pnpm format` — fix formatting
 - `pnpm api:update` — rewrite the API snapshots (`packages/*/api/`) after an intended, additive
   API change; it refuses changes that break the API on `origin/main` (see `docs/contract.md`)

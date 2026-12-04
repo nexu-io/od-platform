@@ -11,7 +11,7 @@ documented in od-harness (`docs/rules/`, also in `node_modules/@opendesignai/har
 - **CI**: `.github/workflows/ci.yml` calls `nexu-io/od-harness/.github/workflows/gates.yml@v1`.
   It runs the gates (`oxlint --deny-warnings`, `od-harness size`,
   `od-harness ratchet --base "$HARNESS_BASE_REF"`), then the repository's commands in order:
-  format, build, API snapshots and base comparison, typecheck, test, packed contract tests,
+  lint scope, format, build, API snapshots and base comparison, typecheck, test, packed contract tests,
   license, knip. The required check is `harness-gates / harness-gates`.
 - **Locally**: `pnpm check` runs the same steps in the same order. The ratchet compares with
   `origin/main`, the API base comparison with the merge base with `origin/main`.
@@ -25,9 +25,18 @@ skipped.
 od-platform adopted od-harness with no existing debt, so it has no `oxlint-suppressions.json` and
 no `.harness/size-baseline.json`. Every violation fails the gate and is fixed in the change that
 brings it, also when an od-harness upgrade or a change to `.oxlintrc.json` reports something new.
-`od-harness ratchet` rejects any change that creates either file. Inline disable comments are not
-a way out either: the base preset rejects them for `od/*` and `rules-of-hooks`, and reports every
-unused one as an error.
+After adoption, `od-harness ratchet` rejects any change that creates either file (it lets only the
+adoption change bring one, so the adoption pull request is checked by hand). Inline disable
+comments are not a way out either: the repository rejects every one of them, for any rule
+(`eslint-comments/no-restricted-disable` with `*`; the base preset alone covers only `od/*` and
+`rules-of-hooks`), and the base preset reports every unused one as an error.
+
+Nor is configuration outside `.oxlintrc.json`. Oxlint also loads nested config files, which
+replace the root config for their subtree, reads `.eslintignore`, and skips every file that
+`.gitignore` matches, tracked or not. `pnpm lint:scope` (`scripts/check-lint-scope.mjs`, a CI
+command) fails on any tracked `.oxlintrc*`, `oxlint.config.*` or `.eslintignore` other than the
+root `.oxlintrc.json`, and on any tracked file that an ignore rule matches, so the root config
+alone decides what is linted.
 
 ## Lint configuration
 
@@ -35,17 +44,18 @@ unused one as an error.
 and `react-compiler` (od-platform uses the React Compiler rules from the start). On top of them
 the repository keeps these settings:
 
-| Setting                                           | Why                                                                                                                                                                                                                                               |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plugins`: `import`, `vitest`                     | The presets load `eslint`, `typescript`, `unicorn`, `oxc` and `react`. `import` is needed for the two `import/*` rules below and its correctness rules; `vitest` checks the test files (focused or disabled tests, `expect` misuse).              |
-| `categories.suspicious`: error                    | The presets turn on `correctness` only. The repository has passed `suspicious` since its first commit and keeps it.                                                                                                                               |
-| `react/react-in-jsx-scope`: off                   | Part of `suspicious`. The shell uses the automatic JSX runtime (`"jsx": "react-jsx"`), so React need not be in scope.                                                                                                                             |
-| `typescript/no-explicit-any`: error               | The contract and the SDK are the API products build against; `any` in them turns type checking off for every product. In no preset.                                                                                                               |
-| `no-console`, allowing `log`, `warn`, `error`     | Scripts and the gateway report through these three; other console methods (`debug`, `info`, `trace`, …) are leftover debugging. In no preset.                                                                                                     |
-| `import/no-cycle`: error                          | Keeps the module graph acyclic, so modules and packages can be split and moved. In no preset.                                                                                                                                                     |
-| `import/no-unassigned-import`, allowing `*.css`   | An import for its side effects only is allowed for stylesheets alone. In no preset.                                                                                                                                                               |
-| `od/no-product-literal`: `products`               | Lists `opengame`, `openmotion`, `game` and `motion`. The default has only the full names, because in product code `game` and `motion` are ordinary words; on the platform the short ids are product identities (manifest `name`, `/api/<name>/`). |
-| `od/no-shell-imports-product`: `shell`, `product` | See [Shell and product boundary](#shell-and-product-boundary).                                                                                                                                                                                    |
+| Setting                                           | Why                                                                                                                                                                                                                                                       |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plugins`: `import`, `vitest`                     | The presets load `eslint`, `typescript`, `unicorn`, `oxc` and `react`. `import` is needed for the two `import/*` rules below and its correctness rules; `vitest` checks the test files (focused or disabled tests, `expect` misuse).                      |
+| `categories.suspicious`: error                    | The presets turn on `correctness` only. The repository has passed `suspicious` since its first commit and keeps it.                                                                                                                                       |
+| `react/react-in-jsx-scope`: off                   | Part of `suspicious`. The shell uses the automatic JSX runtime (`"jsx": "react-jsx"`), so React need not be in scope.                                                                                                                                     |
+| `typescript/no-explicit-any`: error               | The contract and the SDK are the API products build against; `any` in them turns type checking off for every product. In no preset.                                                                                                                       |
+| `no-console`, allowing `log`, `warn`, `error`     | Scripts and the gateway report through these three; other console methods (`debug`, `info`, `trace`, …) are leftover debugging. In no preset.                                                                                                             |
+| `import/no-cycle`: error                          | Keeps the module graph acyclic, so modules and packages can be split and moved. In no preset.                                                                                                                                                             |
+| `import/no-unassigned-import`, allowing `*.css`   | An import for its side effects only is allowed for stylesheets alone. In no preset.                                                                                                                                                                       |
+| `eslint-comments/no-restricted-disable`: `*`      | No inline disable comment for any rule ([No baselines](#no-baselines)). The base preset restricts only `od/*` and `rules-of-hooks`; a repository without baselines has no reason to allow the rest, and allowing it later would mean clearing them first. |
+| `od/no-product-literal`: `products`               | Lists `opengame`, `openmotion`, `game` and `motion`. The default has only the full names, because in product code `game` and `motion` are ordinary words; on the platform the short ids are product identities (manifest `name`, `/api/<name>/`).         |
+| `od/no-shell-imports-product`: `shell`, `product` | See [Shell and product boundary](#shell-and-product-boundary).                                                                                                                                                                                            |
 
 Settings the presets cover were removed from `.oxlintrc.json`: `react/rules-of-hooks`,
 `react/exhaustive-deps`, `categories.correctness` and the `typescript`, `react` and `unicorn`
@@ -96,5 +106,6 @@ change and approved by the platform owner (CODEOWNERS). There are no inline exem
 
 `od-harness size`: 800 lines for source, 1,500 for tests and CSS. There is no
 `.harness/config.json`: nothing is excluded. The lockfile and JSON files are not counted. The API
-snapshots (`packages/*/api/*.api.d.ts`) are, on purpose: `scripts/check-api.mjs` splits an
-entry's snapshot into parts so that each stays within the budget and can be read in review.
+snapshots (`packages/*/api/*.api.d.ts`) are, on purpose, so that each stays small enough to read
+in review: an entry's snapshot is split into the parts listed in `ENTRIES[].parts` of
+`scripts/check-api.mjs`. The split is configured by hand; when a part nears the budget, add one.

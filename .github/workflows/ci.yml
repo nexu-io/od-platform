@@ -22,6 +22,9 @@ jobs:
     uses: nexu-io/od-harness/.github/workflows/gates.yml@v1
     with:
       commands: |
+        # Oxlint above checks every tracked file under the root .oxlintrc.json alone: no nested
+        # configs, no .eslintignore, no tracked file that .gitignore matches.
+        pnpm lint:scope
         pnpm format:check
         pnpm build
         # API snapshots, and no breaking change against the base: the PR base, or the previous

@@ -15,6 +15,7 @@
     "no-console": ["error", { "allow": ["log", "warn", "error"] }],
     "import/no-cycle": "error",
     "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
+    "eslint-comments/no-restricted-disable": ["error", "*"],
     "od/no-product-literal": [
       "error",
       { "products": ["opengame", "openmotion", "game", "motion"] }
