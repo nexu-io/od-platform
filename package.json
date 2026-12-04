@@ -8,7 +8,7 @@
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
     "test": "vitest run",
-    "lint": "oxlint --deny-warnings --report-unused-disable-directives",
+    "lint": "oxlint --deny-warnings",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "knip": "knip",
@@ -20,6 +20,7 @@
     "license:check": "node scripts/check-license.mjs"
   },
   "devDependencies": {
+    "@opendesignai/harness": "file:/Users/heggria/code/.repro/mfe-pilot-20261203/out/release/opendesignai-harness-0.1.0-alpha.0.tgz",
     "@types/node": "catalog:",
     "knip": "catalog:",
     "oxfmt": "catalog:",

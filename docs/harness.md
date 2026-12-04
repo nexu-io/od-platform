@@ -1,0 +1,99 @@
+# Harness gates
+
+The lint rules, the file size budget and the baseline ratchet come from
+[od-harness](https://github.com/nexu-io/od-harness) (`@opendesignai/harness`), the gates shared
+by the OpenDesign repositories. This page records what od-platform adds on top: its own rules,
+the shell/product boundary and every exemption, each with its reason. The rules themselves are
+documented in od-harness (`docs/rules/`, also in `node_modules/@opendesignai/harness/docs/`).
+
+## What runs
+
+- **CI**: `.github/workflows/ci.yml` calls `nexu-io/od-harness/.github/workflows/gates.yml@v1`.
+  It runs the gates (`oxlint --deny-warnings`, `od-harness size`,
+  `od-harness ratchet --base "$HARNESS_BASE_REF"`), then the repository's commands in order:
+  format, build, API snapshots and base comparison, typecheck, test, packed contract tests,
+  license, knip. The required check is `harness-gates / harness-gates`.
+- **Locally**: `pnpm check` runs the same steps in the same order. The ratchet compares with
+  `origin/main`, the API base comparison with the merge base with `origin/main`.
+
+`HARNESS_BASE_REF` is the pull request's base commit, or the previous `main` commit on a push.
+When there is none (a first push), gates.yml sets it to `HEAD` and the API base comparison is
+skipped.
+
+## No baselines
+
+od-platform adopted od-harness with no existing debt, so it has no `oxlint-suppressions.json` and
+no `.harness/size-baseline.json`. Every violation fails the gate and is fixed in the change that
+brings it, also when an od-harness upgrade or a change to `.oxlintrc.json` reports something new.
+`od-harness ratchet` rejects any change that creates either file. Inline disable comments are not
+a way out either: the base preset rejects them for `od/*` and `rules-of-hooks`, and reports every
+unused one as an error.
+
+## Lint configuration
+
+`.oxlintrc.json` extends three od-harness presets, in this order: `base`, `platform-boundary`
+and `react-compiler` (od-platform uses the React Compiler rules from the start). On top of them
+the repository keeps these settings:
+
+| Setting                                           | Why                                                                                                                                                                                                                                               |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plugins`: `import`, `vitest`                     | The presets load `eslint`, `typescript`, `unicorn`, `oxc` and `react`. `import` is needed for the two `import/*` rules below and its correctness rules; `vitest` checks the test files (focused or disabled tests, `expect` misuse).              |
+| `categories.suspicious`: error                    | The presets turn on `correctness` only. The repository has passed `suspicious` since its first commit and keeps it.                                                                                                                               |
+| `react/react-in-jsx-scope`: off                   | Part of `suspicious`. The shell uses the automatic JSX runtime (`"jsx": "react-jsx"`), so React need not be in scope.                                                                                                                             |
+| `typescript/no-explicit-any`: error               | The contract and the SDK are the API products build against; `any` in them turns type checking off for every product. In no preset.                                                                                                               |
+| `no-console`, allowing `log`, `warn`, `error`     | Scripts and the gateway report through these three; other console methods (`debug`, `info`, `trace`, …) are leftover debugging. In no preset.                                                                                                     |
+| `import/no-cycle`: error                          | Keeps the module graph acyclic, so modules and packages can be split and moved. In no preset.                                                                                                                                                     |
+| `import/no-unassigned-import`, allowing `*.css`   | An import for its side effects only is allowed for stylesheets alone. In no preset.                                                                                                                                                               |
+| `od/no-product-literal`: `products`               | Lists `opengame`, `openmotion`, `game` and `motion`. The default has only the full names, because in product code `game` and `motion` are ordinary words; on the platform the short ids are product identities (manifest `name`, `/api/<name>/`). |
+| `od/no-shell-imports-product`: `shell`, `product` | See [Shell and product boundary](#shell-and-product-boundary).                                                                                                                                                                                    |
+
+Settings the presets cover were removed from `.oxlintrc.json`: `react/rules-of-hooks`,
+`react/exhaustive-deps`, `categories.correctness` and the `typescript`, `react` and `unicorn`
+plugins (all in `base`), and the `--report-unused-disable-directives` flag (`base` sets
+`reportUnusedDisableDirectives` to error).
+
+## Shell and product boundary
+
+`od/no-shell-imports-product` reports a static `import` or `export … from` in a shell file whose
+target is in a product directory. `import type` and dynamic `import()`, which is how the registry
+loads a product, are not reported.
+
+- `shell`: `apps/shell/`.
+- `product`: `products/` and `packages/contracts/smoke/external-product/`.
+
+Product code lives in each product's own repository, so od-platform has no real product. Two
+kinds of product code can be here, both only for tests:
+
+- `packages/contracts/smoke/external-product/`, the product the packed contract tests mount.
+- Fake products for the shell's browser tests, which do not exist yet (B2a adds the first). Put
+  each one under `products/<name>/`: that directory is reserved for them and already listed, so
+  the rule covers a new fake product without a configuration change. A product placed anywhere
+  else must be added to `product` in the same change.
+
+The rule resolves relative paths and the `aliases` option, not package names. When the shell
+can reach an in-repo product by its package name (a workspace package), add
+`"<package name>": "products/<name>/"` to `aliases` in the same change. After either change,
+check that a static import of the product from `apps/shell/` is reported.
+
+## Exemptions
+
+Each exemption is an `overrides` entry in `.oxlintrc.json` with a row here, added in the same
+change and approved by the platform owner (CODEOWNERS). There are no inline exemptions.
+
+| Files                                                                                        | Rule turned off          | Why                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/contracts/src/product-binding.ts`                                                  | `od/no-api-path-literal` | Defines `productApiPrefix()`, the one place the `/api/<name>` layout is written (contract §1.4). It is the helper the rule asks other code to call.                                                                                                                |
+| `packages/contracts/src/manifest.test.ts`, `packages/contracts/src/example-manifest.test.ts` | `od/no-api-path-literal` | Contract tests. Their expected values pin the documented layout (`apiPrefix: "/api/motion"`), and their manifest fixtures carry the legacy `od.service.prefix` field. Building these strings with the helper would test the helper against itself.                 |
+| `apps/gateway/src/**`                                                                        | `od/no-api-path-literal` | The gateway is the server that defines the routes (`/api/:product/*`), and its tests request them.                                                                                                                                                                 |
+| `apps/shell/vite.config.ts`                                                                  | `od/no-api-path-literal` | The dev server's proxy table mirrors the gateway's routes (`/__od`, `/api`), so the shell in development talks to a gateway.                                                                                                                                       |
+| `apps/gateway/src/env.ts`, `apps/shell/env.ts`, `scripts/lib/env.mjs`                        | `od/no-process-env`      | The env registries: the gateway's, the shell's Vite config (Node side; browser code reads no environment) and the repository scripts'. Each declares its variables with default and meaning; the rest of the code imports the values from them.                    |
+| `packages/contracts/src/testing/fake-locales.ts`                                             | `od/no-cjk-literal`      | The fake host's default locale list. `LocaleOption.label` is the language's name in that language (`i18n@1`), so the Chinese entry is `简体中文`: data, not copy. The file holds this list only, so the exemption covers none of the fake host's code or messages. |
+| `packages/contracts/smoke/external-product/src/messages.js`                                  | `od/no-cjk-literal`      | The smoke product's i18n catalog. Each repository exempts its own catalogs (rule page); the product reads its copy from here by key instead of branching on the locale.                                                                                            |
+| `packages/shell-sdk/src/react/i18n.test.tsx`                                                 | `od/no-raw-storage`      | The test proves that the SDK's i18n provider never writes storage (contract §4). It reads the global `localStorage` to check that nothing was written there; going through a wrapper would hide what it checks.                                                    |
+
+## File size budget
+
+`od-harness size`: 800 lines for source, 1,500 for tests and CSS. There is no
+`.harness/config.json`: nothing is excluded. The lockfile and JSON files are not counted. The API
+snapshots (`packages/*/api/*.api.d.ts`) are, on purpose: `scripts/check-api.mjs` splits an
+entry's snapshot into parts so that each stays within the budget and can be read in review.

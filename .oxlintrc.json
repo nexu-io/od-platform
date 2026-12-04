@@ -1,28 +1,58 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "react", "import", "unicorn", "vitest"],
+  "extends": [
+    "./node_modules/@opendesignai/harness/presets/base.json",
+    "./node_modules/@opendesignai/harness/presets/platform-boundary.json",
+    "./node_modules/@opendesignai/harness/presets/react-compiler.json"
+  ],
+  "plugins": ["import", "vitest"],
   "categories": {
-    "correctness": "error",
     "suspicious": "error"
   },
   "rules": {
-    "react/rules-of-hooks": "error",
-    "react/exhaustive-deps": "error",
-    "typescript/no-explicit-any": "error",
-    "no-console": [
-      "error",
-      {
-        "allow": ["log", "warn", "error"]
-      }
-    ],
-    "import/no-cycle": "error",
     "react/react-in-jsx-scope": "off",
-    "import/no-unassigned-import": [
+    "typescript/no-explicit-any": "error",
+    "no-console": ["error", { "allow": ["log", "warn", "error"] }],
+    "import/no-cycle": "error",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
+    "od/no-product-literal": [
+      "error",
+      { "products": ["opengame", "openmotion", "game", "motion"] }
+    ],
+    "od/no-shell-imports-product": [
       "error",
       {
-        "allow": ["**/*.css"]
+        "shell": ["apps/shell/"],
+        "product": ["products/", "packages/contracts/smoke/external-product/"]
       }
     ]
   },
+  "overrides": [
+    {
+      "files": [
+        "packages/contracts/src/product-binding.ts",
+        "packages/contracts/src/manifest.test.ts",
+        "packages/contracts/src/example-manifest.test.ts",
+        "apps/gateway/src/**",
+        "apps/shell/vite.config.ts"
+      ],
+      "rules": { "od/no-api-path-literal": "off" }
+    },
+    {
+      "files": ["apps/gateway/src/env.ts", "apps/shell/env.ts", "scripts/lib/env.mjs"],
+      "rules": { "od/no-process-env": "off" }
+    },
+    {
+      "files": [
+        "packages/contracts/src/testing/fake-locales.ts",
+        "packages/contracts/smoke/external-product/src/messages.js"
+      ],
+      "rules": { "od/no-cjk-literal": "off" }
+    },
+    {
+      "files": ["packages/shell-sdk/src/react/i18n.test.tsx"],
+      "rules": { "od/no-raw-storage": "off" }
+    }
+  ],
   "ignorePatterns": ["**/dist/**", "**/node_modules/**"]
 }
