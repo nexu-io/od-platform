@@ -541,6 +541,9 @@ function ModelPicker() {
   component renders again when it has. Outside a `ShellProvider` it is `null` too. The adapters
   (`createI18n`, `useRouteDocumentTitle`, `createTracker`) need no list and work from the first
   render either way; the tracker sends, and a shell without `tracking@1` answers `UNSUPPORTED`.
+  If the shell never answers `capabilities()`, `await connectShell(ctx.bridge)` never returns,
+  so a `mount()` that awaits it before rendering never renders. Without `sdk` the product renders
+  and the adapters work as usual; only `useShellSdk()` stays `null`.
 - **Which bridge a mount's calls reach.** `useShellSdk()`, `I18nProvider` and
   `useRouteDocumentTitle` reach only the bridge of the `ShellProvider` they render under.
   `ShellProvider` throws when `sdk` is connected to another bridge than `context.bridge`; when
