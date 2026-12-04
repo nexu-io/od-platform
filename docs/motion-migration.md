@@ -47,12 +47,14 @@ export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;
 and connects them in its mount entry:
 
 ```ts
+import { connectShell } from "@open-design/shell-sdk";
 import { ShellProvider } from "@open-design/shell-sdk/react";
 
-export function mount(el: HTMLElement, ctx: MountContext): MountHandle {
+export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
+  const sdk = await connectShell(ctx.bridge);
   const disconnect = tracker.connect(ctx);
   const root = createRoot(el);
-  root.render(createElement(ShellProvider, { context: ctx }, createElement(App)));
+  root.render(createElement(ShellProvider, { context: ctx, sdk }, createElement(App)));
   return {
     unmount() {
       root.unmount();
@@ -61,6 +63,12 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle {
   };
 }
 ```
+
+`connectShell` gives the mount its SDK with the shell's capability list, and `ShellProvider`
+hands it to the components below, which read it with `useShellSdk()` (`sdk.models`,
+`sdk.available(…)`), right from the first render. Without `sdk` the provider asks the shell
+itself and `useShellSdk()` is `null` until it answers
+([contract §2](contract.md#from-react)). The adapters work either way.
 
 | Symbol (shell module)                        | Sites | Replacement                                         | Same signature                                                                                              | Product-side line                                                                          |
 | -------------------------------------------- | ----- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -104,7 +112,8 @@ What changes behind the same signatures:
   `invalid`, `CONFLICT` → `duplicate`, `BUSY` or `QUOTA_EXCEEDED` → `full`, anything else or no
   connected shell → `config_unavailable`; for `flush`, success → `accepted`, `BUSY` or `TIMEOUT`
   → `retry`, `UNSUPPORTED` or no shell → `disabled`, other errors → `drop` (`empty` is never
-  returned). Before `tracker.connect(ctx)` and after its disconnect, nothing is sent.
+  returned). Before `tracker.connect(ctx)` and after its disconnect, nothing is sent; nor while
+  mounts on different bridges are connected at once ([below](#several-mounts-at-once)).
 
 ### Passing `trackMotion` and `send` as values
 
@@ -132,6 +141,29 @@ module above (the event map it passes to `createTracker`), three places type `pr
 (`webmcp/tracking.ts:12`). `webmcp/tracking.ts` does not import `StudioEvent` today; it needs
 that type import only if it declares `MotionEvents` itself instead of importing it.
 `MotionStudioHost.tsx` and `MotionAppShell.tsx` then type-check as they are.
+
+### Several mounts at once
+
+The binding module creates the tracker once, so a call to `trackMotion`, `send` or
+`flushMotionTracking` does not say which mount it comes from. The tracker keeps one connection
+per `tracker.connect(ctx)` and decides by the bridges connected when the call is made:
+
+- **One bridge.** One mount, or several on the same bridge (an effect that connects twice under
+  React StrictMode): calls go to that bridge. Disconnecting a mount never disconnects another,
+  whatever the order: after an overlapping remount, the mount that is left keeps sending.
+- **Several bridges.** Mounts on different bridges at once: a remount whose new mount starts
+  before the old one has unmounted (the shell creates a bridge per mount), or several instances
+  of the product on one page. Sending to either bridge could be the wrong mount's, so the
+  tracker sends nothing: `track` resolves to `config_unavailable`, `flush` to `disabled`, and
+  `send` drops the event. It reports this once per overlap with `console.error`, and sends
+  again as soon as the mounts of one bridge are left.
+
+Neither case needs a change at the call sites. Events from the overlap of a remount are lost;
+the overlap lasts until the old mount's `unmount()` has run. A product that runs several
+mounts at once for longer creates the tracker in `mount()`, one per mount, and hands it to its
+code, for example through a React context. That changes the call sites: they take the tracker
+of their mount (`useTracker().track(…)` with the product's own `useTracker` hook) instead of
+importing `trackMotion`.
 
 ## 2. URLs
 
