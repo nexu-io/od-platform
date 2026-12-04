@@ -59,21 +59,22 @@ target is in a product directory. `import type` and dynamic `import()`, which is
 loads a product, are not reported.
 
 - `shell`: `apps/shell/`.
-- `product`: `products/` and `packages/contracts/smoke/external-product/`.
+- `product`: `fixtures/` and `packages/contracts/smoke/external-product/`.
 
 Product code lives in each product's own repository, so od-platform has no real product. Two
 kinds of product code can be here, both only for tests:
 
 - `packages/contracts/smoke/external-product/`, the product the packed contract tests mount.
-- Fake products for the shell's browser tests, which do not exist yet (B2a adds the first). Put
-  each one under `products/<name>/`: that directory is reserved for them and already listed, so
-  the rule covers a new fake product without a configuration change. A product placed anywhere
-  else must be added to `product` in the same change.
+- Fake products for the shell's browser tests, under `fixtures/<name>/` (B2a adds the first).
+  They are private workspace packages, and the shell loads them by package name with a dynamic
+  `import()` through `virtual:od-products`, which the rule does not report, by design.
 
-The rule resolves relative paths and the `aliases` option, not package names. When the shell
-can reach an in-repo product by its package name (a workspace package), add
-`"<package name>": "products/<name>/"` to `aliases` in the same change. After either change,
-check that a static import of the product from `apps/shell/` is reported.
+The rule resolves relative paths and the `aliases` option, not package names, so `fixtures/`
+alone covers relative imports only. The change that adds a fake product package also adds
+`"<package name>": "fixtures/<name>/"` to `aliases`, for example
+`"@open-design/fixture-product-alpha": "fixtures/product-alpha/"`. To check it, put a temporary
+file in `apps/shell/src/` that statically imports the fake product once by relative path and once
+by package name: `pnpm lint` must report both imports. Then delete the file.
 
 ## Exemptions
 

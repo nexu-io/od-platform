@@ -23,7 +23,7 @@
       "error",
       {
         "shell": ["apps/shell/"],
-        "product": ["products/", "packages/contracts/smoke/external-product/"]
+        "product": ["fixtures/", "packages/contracts/smoke/external-product/"]
       }
     ]
   },
