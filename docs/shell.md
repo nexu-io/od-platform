@@ -37,7 +37,7 @@ it at startup (`OD_REGISTRY_PATH`) and refuses to start when it is invalid
 
 | Field                   | Rule                                                                                                                                                                                |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not a reserved name (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`; contract §1.4).                               |
+| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).         |
 | `products[].serviceUrl` | `http:` or `https:`. A product is enabled exactly when it has one; it never leaves the gateway.                                                                                     |
 | `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.      |
 | `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.  |

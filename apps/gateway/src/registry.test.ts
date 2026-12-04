@@ -73,6 +73,9 @@ describe("validateRegistry", () => {
       "settings",
       "shell",
       "common",
+      "auth",
+      "mcp",
+      "motion-api",
     ]);
     const products = [...RESERVED_PRODUCT_NAMES.keys()].map((name) => ({ name }));
     expect(validateRegistry({ products })).toEqual([
@@ -83,12 +86,32 @@ describe("validateRegistry", () => {
       "products[4].name settings is reserved: the shell's settings pages, /settings/*",
       "products[5].name shell is reserved: the shell's event and message namespace",
       "products[6].name common is reserved: the platform's common message namespace",
+      "products[7].name auth is reserved: the gateway's pass-through of /auth/* during the migration",
+      "products[8].name mcp is reserved: the gateway's pass-through of /mcp/* during the migration",
+      "products[9].name motion-api is reserved: the gateway's pass-through of /motion-api/* during the migration",
     ]);
     // Enabled or not: a disabled entry is one service URL away from being served.
     expect(
       validateRegistry({ products: [{ name: "api", serviceUrl: "http://api.internal" }] }),
     ).toHaveLength(1);
     expect(validateRegistry({ products: [{ name: "apis" }, { name: "shell-tools" }] })).toEqual([]);
+  });
+
+  it("refuses motion-api, a prefix it passes through during the migration, as a product name", () => {
+    // A valid product name (^[a-z][a-z0-9-]*$): only the reserved list stops it.
+    expect(
+      validateRegistry({
+        products: [{ name: "motion-api", serviceUrl: "http://motion-api.internal" }],
+      }),
+    ).toEqual([
+      "products[0].name motion-api is reserved: the gateway's pass-through of /motion-api/* during the migration",
+    ]);
+    expect(() =>
+      parseRegistry('{"products":[{"name":"motion-api","serviceUrl":"http://m.internal"}]}'),
+    ).toThrow(/products\[0\]\.name motion-api is reserved/);
+    expect(validateRegistry({ products: [{ name: "motion" }, { name: "motion-apis" }] })).toEqual(
+      [],
+    );
   });
 
   it("refuses a home or link that leads to a product's service", () => {

@@ -39,9 +39,10 @@ export interface PublicRegistry {
 /**
  * Names no product may have (§1.4), each with the reason: a product lives at `/<name>`, so its
  * name must not be the first segment of a URL the gateway or the shell answers itself, or a
- * namespace the platform keeps. The gateway refuses a registry file that lists a product under
- * one of them; the shell drops such an entry from `/__od/registry`. `__od` cannot pass as a
- * product name anyway; it is listed to keep the list complete.
+ * namespace the platform keeps. That includes the prefixes the gateway passes through as is
+ * while products move to the platform. The gateway refuses a registry file that lists a product
+ * under one of them; the shell drops such an entry from `/__od/registry`. `__od` cannot pass as
+ * a product name anyway; it is listed to keep the list complete.
  */
 export const RESERVED_PRODUCT_NAMES: ReadonlyMap<string, string> = new Map([
   ["__od", "the gateway's /__od/registry"],
@@ -51,6 +52,9 @@ export const RESERVED_PRODUCT_NAMES: ReadonlyMap<string, string> = new Map([
   ["settings", "the shell's settings pages, /settings/*"],
   ["shell", "the shell's event and message namespace"],
   ["common", "the platform's common message namespace"],
+  ["auth", "the gateway's pass-through of /auth/* during the migration"],
+  ["mcp", "the gateway's pass-through of /mcp/* during the migration"],
+  ["motion-api", "the gateway's pass-through of /motion-api/* during the migration"],
 ]);
 
 /** Products are enabled exactly when a service URL is configured for them. */

@@ -326,8 +326,9 @@ the same language (`zh-CN` for `zh-TW`, `zh` for `zh-CN`, and back); only then t
 - **Reserved names.** A product lives at `/<name>`, so its name cannot be the first segment of
   a URL the platform answers itself, nor a namespace the platform keeps: `api`, `healthz` and
   `__od` (the gateway), `assets` (the shell's built files), `settings` (the shell's settings
-  pages), `shell` and `common` (the platform's event and message namespaces). The list is
-  `RESERVED_PRODUCT_NAMES` in this package. The gateway refuses a registry that lists a product
+  pages), `shell` and `common` (the platform's event and message namespaces), and `auth`, `mcp`
+  and `motion-api`, which the gateway passes through as is during the migration (B5). The list
+  is `RESERVED_PRODUCT_NAMES` in this package. The gateway refuses a registry that lists a product
   under one of them, and the shell drops such an entry from `/__od/registry`. Old URLs the shell
   redirects (`/editor`, …) are not reserved: a product route wins over a redirect rule.
 - `od.tracking.product` is the only override. It exists to continue an analytics series that
