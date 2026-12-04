@@ -37,11 +37,14 @@ it at startup (`OD_REGISTRY_PATH`) and refuses to start when it is invalid
 
 | Field                   | Rule                                                                                                                                                                                |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique.                                                                                                                                       |
+| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not a reserved name (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`; contract §1.4).                               |
 | `products[].serviceUrl` | `http:` or `https:`. A product is enabled exactly when it has one; it never leaves the gateway.                                                                                     |
 | `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.      |
 | `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.  |
 | `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. The shell names the keys it reads: `mcpSetup`, the settings page's MCP link (B2c uses it). |
+
+`home` and `links` are published, so the gateway also refuses either one when it is a URL with
+the origin of a product's `serviceUrl`.
 
 `GET /__od/registry` publishes an allowlist built field by field (`toPublicRegistry()`), so a
 secret put in the wrong place does not reach the browser:

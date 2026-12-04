@@ -310,6 +310,13 @@ below and is the one place these rules live.
 
 - There is no separate service prefix: the API path is always `/api/<name>/`, which is also how
   `apps/gateway` routes (`/api/:product/*`, looked up by registry name).
+- **Reserved names.** A product lives at `/<name>`, so its name cannot be the first segment of
+  a URL the platform answers itself, nor a namespace the platform keeps: `api`, `healthz` and
+  `__od` (the gateway), `assets` (the shell's built files), `settings` (the shell's settings
+  pages), `shell` and `common` (the platform's event and message namespaces). The gateway
+  refuses a registry that lists a product under one of them (`RESERVED_PRODUCT_NAMES` in
+  `apps/gateway/src/registry.ts`). Old URLs the shell redirects (`/editor`, …) are not
+  reserved: a product route wins over a redirect rule.
 - `od.tracking.product` is the only override. It exists to continue an analytics series that
   was recorded under another id; leave it out otherwise. Whether Motion needs it depends on the
   id its existing events carry, which B3 checks.

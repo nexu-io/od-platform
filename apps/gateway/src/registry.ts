@@ -9,6 +9,22 @@ const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
 
 /**
+ * Names no product may have (contract §1.4): a product lives at `/<name>`, so its name must not
+ * be the first segment of a URL the gateway or the shell answers itself, or a namespace the
+ * platform keeps. `__od` cannot pass as a product name anyway; it is listed to keep the list
+ * complete.
+ */
+export const RESERVED_PRODUCT_NAMES: ReadonlyMap<string, string> = new Map([
+  ["__od", "the gateway's /__od/registry"],
+  ["api", "the gateway's /api/<product>/* routes"],
+  ["healthz", "the gateway's /healthz"],
+  ["assets", "the shell's built files, /assets/*"],
+  ["settings", "the shell's settings pages, /settings/*"],
+  ["shell", "the shell's event and message namespace"],
+  ["common", "the platform's common message namespace"],
+]);
+
+/**
  * Checks a registry file (`registry/products.json`) before the gateway serves it. The gateway
  * refuses to start on a bad file instead of publishing part of it; every problem is listed.
  */
@@ -18,14 +34,20 @@ export function validateRegistry(value: unknown): string[] {
   }
   const problems: string[] = [];
   const names = new Set<string>();
+  /** Service origins, with the entry that has each: never to be published. */
+  const services = new Map<string, string>();
   value.products.forEach((entry: unknown, index) => {
     const at = `products[${index}]`;
     if (!isObject(entry)) {
       problems.push(`${at} must be an object`);
       return;
     }
+    const reserved =
+      typeof entry.name === "string" ? RESERVED_PRODUCT_NAMES.get(entry.name) : undefined;
     if (typeof entry.name !== "string" || !isProductName(entry.name)) {
       problems.push(`${at}.name must be a product name (a manifest \`name\`)`);
+    } else if (reserved) {
+      problems.push(`${at}.name ${entry.name} is reserved: ${reserved}`);
     } else if (names.has(entry.name)) {
       problems.push(`${at}.name ${entry.name} is listed more than once`);
     } else {
@@ -33,6 +55,9 @@ export function validateRegistry(value: unknown): string[] {
     }
     if ("serviceUrl" in entry && !isServiceUrl(entry.serviceUrl)) {
       problems.push(`${at}.serviceUrl must be an http: or https: URL`);
+    } else if (typeof entry.serviceUrl === "string") {
+      const origin = new URL(entry.serviceUrl).origin;
+      if (!services.has(origin)) services.set(origin, `${at} (${String(entry.name)})`);
     }
     if ("features" in entry)
       problems.push(
@@ -41,6 +66,10 @@ export function validateRegistry(value: unknown): string[] {
   });
   if ("home" in value && !isInAppPath(value.home)) {
     problems.push("home must be an in-app path such as /motion/explore");
+  }
+  const service = serviceAt(value.home, services);
+  if (service) {
+    problems.push(`home must not lead to the service of ${service}: the registry's home is public`);
   }
   if ("links" in value) {
     problems.push(
@@ -52,8 +81,19 @@ export function validateRegistry(value: unknown): string[] {
         "an in-app path or an https: URL",
       ),
     );
+    for (const [name, link] of isObject(value.links) ? Object.entries(value.links) : []) {
+      const target = serviceAt(link, services);
+      if (target)
+        problems.push(`links.${name} must not lead to the service of ${target}: links are public`);
+    }
   }
   return problems;
+}
+
+/** The entry whose service has the same origin as `value`, when `value` is an absolute URL. */
+function serviceAt(value: unknown, services: ReadonlyMap<string, string>): string | undefined {
+  if (typeof value !== "string" || !URL.canParse(value)) return undefined;
+  return services.get(new URL(value).origin);
 }
 
 /** Parses and validates a registry file; throws with every problem when it is invalid. */

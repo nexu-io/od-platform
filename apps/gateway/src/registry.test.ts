@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseRegistry, validateRegistry } from "./registry.ts";
+import { RESERVED_PRODUCT_NAMES, parseRegistry, validateRegistry } from "./registry.ts";
 
 describe("validateRegistry", () => {
   it.each(["../../../registry/products.json", "../../../e2e/registry.json"])(
@@ -49,6 +49,56 @@ describe("validateRegistry", () => {
     ]);
     expect(validateRegistry([])).toEqual([
       "the registry must be an object with a `products` array",
+    ]);
+  });
+
+  it("reserves the names of the gateway's and the shell's own top-level paths", () => {
+    expect([...RESERVED_PRODUCT_NAMES.keys()]).toEqual([
+      "__od",
+      "api",
+      "healthz",
+      "assets",
+      "settings",
+      "shell",
+      "common",
+    ]);
+    const products = [...RESERVED_PRODUCT_NAMES.keys()].map((name) => ({ name }));
+    expect(validateRegistry({ products })).toEqual([
+      "products[0].name must be a product name (a manifest `name`)",
+      "products[1].name api is reserved: the gateway's /api/<product>/* routes",
+      "products[2].name healthz is reserved: the gateway's /healthz",
+      "products[3].name assets is reserved: the shell's built files, /assets/*",
+      "products[4].name settings is reserved: the shell's settings pages, /settings/*",
+      "products[5].name shell is reserved: the shell's event and message namespace",
+      "products[6].name common is reserved: the platform's common message namespace",
+    ]);
+    // Enabled or not: a disabled entry is one service URL away from being served.
+    expect(
+      validateRegistry({ products: [{ name: "api", serviceUrl: "http://api.internal" }] }),
+    ).toHaveLength(1);
+    expect(validateRegistry({ products: [{ name: "apis" }, { name: "shell-tools" }] })).toEqual([]);
+  });
+
+  it("refuses a home or link that would publish a product service's origin", () => {
+    expect(
+      validateRegistry({
+        products: [
+          { name: "motion", serviceUrl: "https://motion.internal" },
+          { name: "game", serviceUrl: "http://game.internal:3000/base" },
+          { name: "draft" },
+        ],
+        home: "https://motion.internal/explore",
+        links: {
+          docs: "https://motion.internal:443/docs",
+          levels: "https://game.internal:3000/levels",
+          pricing: "https://open-design.ai/pricing",
+          setup: "/motion/mcp-setup",
+        },
+      }),
+    ).toEqual([
+      "home must be an in-app path such as /motion/explore",
+      "home must not lead to the service of products[0] (motion): the registry's home is public",
+      "links.docs must not lead to the service of products[0] (motion): links are public",
     ]);
   });
 
