@@ -124,6 +124,18 @@ test("back and forward move through both products and both routers", async ({ pa
   expect(log.filter(sawForeignUrl)).toEqual([]);
 });
 
+test("a product's route matches its name exactly: /ALPHA/editor is not alpha's", async ({
+  page,
+}) => {
+  // In another letter case the shell could not tell which product the URL belongs to, so it
+  // skipped the leave flow; the URL is not rewritten either (B2 decision): it is not found.
+  await page.goto("/ALPHA/editor");
+  await expect(page.getByTestId("not-found")).toBeVisible();
+  await expect(page).toHaveURL(/\/ALPHA\/editor$/);
+  await expect(productRoot(page)).toHaveCount(0);
+  expect(await shellEvents(page)).toEqual([]);
+});
+
 test("a product moves to another product through chrome@1 navigate", async ({ page }) => {
   const log = consoleLog(page);
   await page.goto("/alpha");

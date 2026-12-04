@@ -182,7 +182,8 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
 #### One mount point per product
 
 - The shell creates one route per product, `/<name>/*`, and mounts the module named by
-  `od.app.mount.expose` there with `ctx.basePath` set to `/<name>` (`productBasePath()`).
+  `od.app.mount.expose` there with `ctx.basePath` set to `/<name>` (`productBasePath()`). The
+  route matches the name exactly: `/Motion/…` is not Motion's and shows not found.
 - The product's own router handles every path below it, with `ctx.basePath` as its basename:
   `/motion/editor/p_1` reaches Motion's router as `/editor/p_1`.
 - Navigation to another product or to a shell page goes through `chrome@1` `navigate`, with an

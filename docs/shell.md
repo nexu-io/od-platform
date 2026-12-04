@@ -192,6 +192,11 @@ What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
 - **Leaving a product** (the shell's links, `chrome@1` `navigate`) emits `leaveRequested`, waits
   for the guard, then lets the shell's router push; the product's router does not hear that
   push and the product unmounts with its route.
+- **Product routes are case-sensitive.** `/ALPHA/editor` is not alpha's: it shows not found,
+  and is not rewritten to `/alpha/editor` (B2 decision). The shell decides which product a URL
+  belongs to by the exact name, while react-router matches routes without case by default; a
+  URL in another case mounted the product, but the shell saw no product there and skipped the
+  leave flow, so leaving lost unsaved work (`routing.spec.ts`).
 
 Known limits:
 
