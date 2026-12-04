@@ -663,6 +663,8 @@ Decided in this version:
 - The two differences from the desktop host contract stay (§1.3).
 - The API guard lets the open unions gain members and ignores the order of union members
   (§6).
+- The API guard follows the elements of arrays of object literals: an element gains optional
+  members like any object type (§6).
 - Motion keeps all of its pages during the pilot
   ([Motion's migration](motion-migration.md#2-urls)), and the settings page's MCP section only
   links to Motion's MCP setup page (§2, `chrome@1`).

@@ -253,6 +253,8 @@ const ARRAYS = `export type Registry = {
   catalog: { entries: { sku: string }[] };
   tags: string[];
   refs: ProductRef[];
+  mixed: Array<{ m: string }>[];
+  maybe: { tag: string }[] | null;
 };
 export type ProductRef = { ref: string };
 export declare function register(entries: { name: string }[]): void;
@@ -307,6 +309,7 @@ const ELEMENT_CASES = {
       title: "an array in an object literal",
       edits: [["{ sku: string }", "{ sku: string; label?: string }"]],
     },
+    { title: "Array<{ … }>[]", edits: [["{ m: string }", "{ m: string; label?: string }"]] },
   ],
   "an element gains a required member: breaking": [
     {
@@ -339,6 +342,11 @@ const ELEMENT_CASES = {
       edits: [["{ x: number }[][]", "{ x: number; y: number }[][]"]],
       breaking: [about("Registry.grid")],
     },
+    {
+      title: "Array<{ … }>[]",
+      edits: [["{ m: string }", "{ m: string; label: string }"]],
+      breaking: [about("Registry.mixed")],
+    },
   ],
   "an element loses a member: breaking": [
     {
@@ -367,6 +375,16 @@ const ELEMENT_CASES = {
       title: "{ … }[], optional becoming required",
       edits: [["title?: string }[]", "title: string }[]"]],
       breaking: [about("Registry.products")],
+    },
+    {
+      title: "{ … }[], required becoming optional",
+      edits: [["{ name: string; title?:", "{ name?: string; title?:"]],
+      breaking: [about("Registry.products")],
+    },
+    {
+      title: "Array<{ … }>, a member becoming readonly",
+      edits: [["{ href: string }", "{ readonly href: string }"]],
+      breaking: [about("Registry.links")],
     },
     {
       title: "Array<{ … }>",
@@ -410,6 +428,33 @@ const UNCHANGED_CASES = {
       title: "an array becoming nullable",
       edits: [["{ x: number }[][]", "{ x: number }[][] | null"]],
       breaking: [about("Registry.grid")],
+    },
+    {
+      title: "readonly { … }[] becoming mutable",
+      edits: [["pinned: readonly {", "pinned: {"]],
+      breaking: [about("Registry.pinned")],
+    },
+    {
+      title: "ReadonlyArray<{ … }> becoming Array<{ … }>",
+      edits: [["frozen: ReadonlyArray<", "frozen: Array<"]],
+      breaking: [about("Registry.frozen")],
+    },
+    {
+      title: "an array becoming its element",
+      edits: [["entries: { sku: string }[]", "entries: { sku: string }"]],
+      breaking: [about("Registry.catalog")],
+    },
+    {
+      title: "an element becoming a named type",
+      edits: [["links: Array<{ href: string }>", "links: Array<ProductRef>"]],
+      breaking: [about("Registry.links")],
+    },
+  ],
+  "an array in a union gains an optional element member: compared as written": [
+    {
+      title: "{ … }[] | null",
+      edits: [["{ tag: string }[] | null", "{ tag: string; label?: string }[] | null"]],
+      breaking: [about("Registry.maybe")],
     },
   ],
   "the element is a named or primitive type: as before": [

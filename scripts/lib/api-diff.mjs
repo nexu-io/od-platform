@@ -333,10 +333,9 @@ function objectLiteral(type) {
  */
 function arrayType(type) {
   const generic = /^(Array|ReadonlyArray)</.exec(type);
-  if (generic) {
-    const open = generic[1].length;
-    if (matching(type, open) !== type.length - 1) return null;
-    return { form: `${generic[1]}<T>`, element: type.slice(open + 1, -1) };
+  // `Array<T>` is that generic only when its `>` ends the type; `Array<T>[]` is an array of it.
+  if (generic && matching(type, generic[1].length) === type.length - 1) {
+    return { form: `${generic[1]}<T>`, element: type.slice(generic[1].length + 1, -1) };
   }
   const readonly = /^readonly(?![\w$]) ?/.exec(type);
   const rest = readonly ? type.slice(readonly[0].length) : type;
