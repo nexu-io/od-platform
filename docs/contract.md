@@ -11,10 +11,11 @@ This is the contract between the od-platform shell and openX product apps (Motio
 | `@open-design/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). React is a peer dependency. |
 
 Status: `0.1.0-alpha.0`. The contract stays pre-release while Motion is the only product on
-it; it gets a stable version after Game joins as the second one. The packages are distributed
-through the public npm registry under the `@open-design` scope with the `alpha` dist-tag:
-install them with `pnpm add @open-design/contracts@alpha @open-design/shell-sdk@alpha`. CI will
-publish them with npm trusted publishing (OIDC); that is not configured yet. License: Apache-2.0.
+it; it gets a stable version after Game joins as the second one. The packages are not
+published yet: after the rename they will be published to the public npm registry as
+`@opendesignai/*` with the `alpha` dist-tag; until then `@open-design/*` on this page are
+workspace names, not published from here. CI will publish them with npm trusted publishing
+(OIDC); that is not configured yet. License: Apache-2.0.
 
 The rules follow the desktop host contract (`UniversalHostBridge` in openmotion
 `shared/desktop-contract.ts`): only the envelope is frozen, features live in capabilities that
@@ -611,11 +612,11 @@ them.
 
 ## 5. Contract tests
 
-Products run the platform's contract tests in their own CI, from the published package
-`@open-design/contracts/testing`: `checkProduct({ manifest, load })` mounts the product in a
-fake shell, exercises it, unmounts it and returns a `ContractReport`; `assertContract()`
-throws with one line per failed check. Setup, options and the limits of each check are in
-[contract tests](contract-tests.md).
+Products run the platform's contract tests in their own CI, from the contract package's
+`testing` entry (not published yet, see above): `checkProduct({ manifest, load })` mounts the
+product in a fake shell, exercises it, unmounts it and returns a `ContractReport`;
+`assertContract()` throws with one line per failed check. Setup, options and the limits of
+each check are in [contract tests](contract-tests.md).
 
 | Check                            | Fails when                                                                                                                      |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -642,8 +643,8 @@ throws with one line per failed check. Setup, options and the limits of each che
   pace and a shell offers both while anyone needs the old one.
 - **`specVersion`:** bumps only when the envelope itself must change incompatibly. A shell
   accepts every `specVersion` up to its own.
-- **Packages:** pre-release (`0.x-alpha`) during the pilot, published under the `alpha`
-  dist-tag.
+- **Packages:** pre-release (`0.x-alpha`) during the pilot. Not published yet; after the rename
+  they are published as `@opendesignai/*` under the `alpha` dist-tag.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
   entry point (`@open-design/contracts`, `@open-design/contracts/testing`,
   `@open-design/shell-sdk`, `@open-design/shell-sdk/react`), formatted, one file per entry and

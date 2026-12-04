@@ -1,12 +1,12 @@
 # Contract tests
 
 How a product runs the platform's contract tests ([contract §5](contract.md#5-contract-tests)
-lists the checks). They need only the published package and a DOM (happy-dom, jsdom or a
-browser):
-
-```sh
-pnpm add -D @open-design/contracts@alpha vitest happy-dom
-```
+lists the checks). They need only the contract package and a DOM (happy-dom, jsdom or a
+browser). The package is not published yet: after the rename it will be published as
+`@opendesignai/contracts`, installed with
+`pnpm add -D @opendesignai/contracts@alpha vitest happy-dom`. Until then the example uses the
+workspace name, `@open-design/contracts`, and outside od-platform the package can only be used
+as a tarball packed in this repository, as `pnpm contract:pack` does (below).
 
 `test/contract.test.js`:
 
