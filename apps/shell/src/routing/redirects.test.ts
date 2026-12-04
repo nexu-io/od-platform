@@ -17,6 +17,33 @@ const at = (compiled: typeof rules, pathname: string) =>
 const bad = (rule: RedirectRule) =>
   compileRedirects({ sections: [{ product: "motion", rules: [rule] }] });
 
+/**
+ * Whether some path matches both patterns: static segments compare without case (as the
+ * matcher does), a `:param` matches any one segment and a final `*` the rest, none included.
+ */
+function overlaps(a: string, b: string): boolean {
+  const left = a.split("/").filter(Boolean);
+  const right = b.split("/").filter(Boolean);
+  for (let index = 0; ; index += 1) {
+    const x = left[index];
+    const y = right[index];
+    if (x === "*" || y === "*") return true;
+    if (x === undefined || y === undefined) return x === y;
+    if (!x.startsWith(":") && !y.startsWith(":") && x.toLowerCase() !== y.toLowerCase()) {
+      return false;
+    }
+  }
+}
+
+/** Rules whose target another rule (or the rule itself) would redirect again. */
+function loopsAndChains(compiled: typeof rules): string[] {
+  return compiled.flatMap(({ rule }) =>
+    compiled
+      .filter((other) => overlaps(rule.to, other.rule.from))
+      .map((other) => `${rule.from} → ${rule.to} → (${other.rule.from}) ${other.rule.to}`),
+  );
+}
+
 /** The backticked paths in a table cell. */
 const paths = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
 
@@ -125,6 +152,43 @@ describe("the redirect table (registry/redirects.json)", () => {
     "/nowhere",
   ])("leaves %s alone", (url) => {
     expect(redirect(url)).toBeNull();
+  });
+
+  // A redirect always lands on a URL no rule matches: no rule leads to itself (an "unchanged"
+  // row of the migration table copied into the file) or into another rule's old URL.
+  it.each(rules.map(({ rule }) => [rule.from, rule.to] as const))(
+    "%s → %s: the target is redirected no further",
+    (from, to) => {
+      expect(
+        rules.filter(({ rule }) => overlaps(to, rule.from)).map(({ rule }) => rule.from),
+      ).toEqual([]);
+      const example = from.replaceAll(/:[A-Za-z_]\w*/g, "x1").replace(/\*$/, "a/b");
+      const first = redirect(`${example}?q=1#h`);
+      expect(first?.rule).toBe(from);
+      expect(redirect(first?.to ?? "")).toBeNull();
+    },
+  );
+
+  it("finds loops and chains in a table that has them", () => {
+    const looping = compileRedirects({
+      sections: [
+        {
+          product: "motion",
+          rules: [
+            { from: "/editor", to: "/motion/editor" },
+            { from: "/motion/editor", to: "/motion/editor" },
+            { from: "/old/:id", to: "/motion/models/:id" },
+            { from: "/motion/models/*", to: "/motion/model-hub" },
+          ],
+        },
+      ],
+    });
+    expect(loopsAndChains(looping)).toEqual([
+      "/editor → /motion/editor → (/motion/editor) /motion/editor",
+      "/motion/editor → /motion/editor → (/motion/editor) /motion/editor",
+      "/old/:id → /motion/models/:id → (/motion/models/*) /motion/model-hub",
+    ]);
+    expect(loopsAndChains(rules)).toEqual([]);
   });
 
   it("does not stretch a rule over extra segments", () => {
