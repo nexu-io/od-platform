@@ -335,14 +335,14 @@ cannot loop.
 
 The shell alone (no products composed, `pnpm --filter @open-design/shell build`), measured the
 way S3 measured Motion's shell (`measure.py`: the entry script, its modulepreloads and the
-entry CSS; gzip level 9; 1 KiB = 1,024 bytes). Measured on the B2a branch after the review
-fixes; the second row is the browser tests' production build (`e2e/composition.json`,
-`VITE_OD_DIAGNOSTICS=1`):
+entry CSS; gzip level 9; 1 KiB = 1,024 bytes). Measured on the B2a branch after the second
+round of review fixes, on top of the od-harness adoption; the second row is the browser tests'
+production build (`e2e/composition.json`, `VITE_OD_DIAGNOSTICS=1`):
 
-| Build                                   | JS raw    | JS gzip   | CSS raw | CSS gzip | Total raw | Total gzip |
-| --------------------------------------- | --------- | --------- | ------- | -------- | --------- | ---------- |
-| Shell alone (B2a)                       | 310.5 KiB | 98.2 KiB  | 6.1 KiB | 2.0 KiB  | 316.6 KiB | 100.2 KiB  |
-| Shell with the five test products (e2e) | 316.2 KiB | 101.3 KiB | 6.1 KiB | 2.0 KiB  | 322.3 KiB | 103.3 KiB  |
+| Build                                  | JS raw    | JS gzip   | CSS raw | CSS gzip | Total raw | Total gzip |
+| -------------------------------------- | --------- | --------- | ------- | -------- | --------- | ---------- |
+| Shell alone (B2a)                      | 311.1 KiB | 98.4 KiB  | 6.1 KiB | 2.0 KiB  | 317.2 KiB | 100.3 KiB  |
+| Shell with the six test products (e2e) | 317.3 KiB | 101.7 KiB | 6.1 KiB | 2.0 KiB  | 323.4 KiB | 103.6 KiB  |
 
 React, react-dom and react-router are most of it; with products composed they move into one
 shared chunk that the shell and every product use (a single copy). The products' own code
