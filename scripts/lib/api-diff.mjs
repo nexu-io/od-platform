@@ -12,6 +12,18 @@
 //   `WIDENABLE_UNIONS`;
 // - a new required member is breaking: old products or hosts do not provide it.
 // Names that only exist in the current API are additions.
+//
+// "At any depth" follows the properties of object types: a property whose type is an object
+// literal, or an array of one (`{ … }[]`, `readonly { … }[]`, `Array<{ … }>`,
+// `ReadonlyArray<{ … }>`, arrays of arrays), is compared member by member, the element of an
+// array like any other object literal (reported as `Name.list[].member`). The array must keep
+// its form: `{ … }[]` becoming `readonly { … }[]` or `Array<{ … }>` is a change. A property is
+// compared the same way whether products or the shell provide it (a capability's `params` or
+// its `result`): either side may be older than the other, which is why only optional members
+// may be added. Any other type is compared as written, so a new optional member inside it is a
+// change: a union such as `{ … } | null`, a function type, and the parameters and return type
+// of a function or method (inputs included). A named type (`Entry[]`) changes through its own
+// declaration, which these rules cover.
 
 /**
  * Output unions that may gain members within a major: values the shell hands to products, for
@@ -273,13 +285,11 @@ function compareMembers(path, before, after) {
       continue;
     }
     if (counterpart.code === member.code) continue;
-    const innerBefore = member.objectType;
-    const innerAfter = counterpart.objectType;
-    if (innerBefore !== null && innerAfter !== null && member.prefix === counterpart.prefix) {
-      problems.push(...compareMembers(`${path}.${key}`, innerBefore, innerAfter));
-    } else {
-      problems.push(`${path}.${key}: changed (${member.code} → ${counterpart.code})`);
-    }
+    const inner =
+      member.type !== null && counterpart.type !== null && member.prefix === counterpart.prefix
+        ? compareTypes(`${path}.${key}`, member.type, counterpart.type)
+        : null;
+    problems.push(...(inner ?? [`${path}.${key}: changed (${member.code} → ${counterpart.code})`]));
   }
   for (const [key, member] of membersAfter) {
     if (!membersBefore.has(key) && !member.optional) {
@@ -287,6 +297,56 @@ function compareMembers(path, before, after) {
     }
   }
   return problems;
+}
+
+/**
+ * Problems in the type of a property (`after`) against its published type (`before`), when
+ * both are object literals, or arrays of the same form whose elements compare this way (at
+ * any depth); null for any other pair, which the caller reports as a changed member.
+ */
+function compareTypes(path, before, after) {
+  if (before === after) return [];
+  const objectBefore = objectLiteral(before);
+  const objectAfter = objectLiteral(after);
+  if (objectBefore !== null && objectAfter !== null) {
+    return compareMembers(path, objectBefore, objectAfter);
+  }
+  const arrayBefore = arrayType(before);
+  const arrayAfter = arrayType(after);
+  if (arrayBefore === null || arrayAfter === null || arrayBefore.form !== arrayAfter.form) {
+    return null;
+  }
+  return compareTypes(`${path}[]`, arrayBefore.element, arrayAfter.element);
+}
+
+/** The body of a canonical type that is an object literal, `{ … }`; null otherwise. */
+function objectLiteral(type) {
+  return type.startsWith("{") && matching(type, 0) === type.length - 1 ? type.slice(1, -1) : null;
+}
+
+/**
+ * A canonical array type, `T[]`, `readonly T[]`, `Array<T>` or `ReadonlyArray<T>`: how it is
+ * written (`form`) and its element type `T`, without the parentheses `(readonly T[])[]` needs;
+ * null otherwise. For a type such as `A | B[]` (`[]` binds tighter than `|`, `&`, `keyof` and
+ * `=>`) the element comes out as `A | B`; that is no object literal or array, so it compares
+ * as written and the member is reported as changed, as before.
+ */
+function arrayType(type) {
+  const generic = /^(Array|ReadonlyArray)</.exec(type);
+  if (generic) {
+    const open = generic[1].length;
+    if (matching(type, open) !== type.length - 1) return null;
+    return { form: `${generic[1]}<T>`, element: type.slice(open + 1, -1) };
+  }
+  const readonly = /^readonly(?![\w$]) ?/.exec(type);
+  const rest = readonly ? type.slice(readonly[0].length) : type;
+  if (!rest.endsWith("[]") || rest === "[]") return null;
+  const element = rest.slice(0, -2);
+  const grouped = element.startsWith("(") && matching(element, 0) === element.length - 1;
+  return {
+    form: `${readonly ? "readonly " : ""}${grouped ? "(T)" : "T"}[]`,
+    element: grouped ? element.slice(1, -1) : element,
+  };
 }
 
 function compareFunctions(name, before, after) {
@@ -329,8 +389,8 @@ function functionShape(code) {
 }
 
 /**
- * Members of an object type body, keyed by property or method name. `objectType` is the
- * body of the member's type when that type is a plain object literal, for recursion.
+ * Members of an object type body, keyed by property or method name. `type` is the type of a
+ * property (`name: type`), for comparing it by its members; null for methods and the rest.
  */
 function members(body) {
   const result = new Map();
@@ -342,16 +402,11 @@ function members(body) {
     let key = match ? match[2] : code;
     let suffix = 2;
     while (result.has(key)) key = `${match ? match[2] : code}#${suffix++}`;
-    const type = match && match[4] === ":" ? code.slice(match[0].length) : null;
-    const objectType =
-      type !== null && type.startsWith("{") && matching(type, 0) === type.length - 1
-        ? type.slice(1, -1)
-        : null;
     result.set(key, {
       code,
       optional: Boolean(match?.[3]),
       prefix: match ? `${match[1]}${match[3] ?? ""}` : code,
-      objectType,
+      type: match && match[4] === ":" ? code.slice(match[0].length) : null,
     });
   }
   return result;
