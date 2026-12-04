@@ -87,9 +87,12 @@ export function createShellSdk(
   capabilities: readonly HostCapabilityDescriptor[],
 ): ShellSdk {
   const offered = new Set<string>();
-  for (const descriptor of capabilities) {
-    const id = toCapabilityId(descriptor.name, descriptor.version);
-    if (id && descriptor.status !== "unavailable") offered.add(id);
+  for (const descriptor of capabilities as readonly unknown[]) {
+    // A shell that breaks the contract may list entries that are not descriptors: skip them.
+    if (typeof descriptor !== "object" || descriptor === null) continue;
+    const { name, version, status } = descriptor as HostCapabilityDescriptor;
+    const id = toCapabilityId(name, version);
+    if (id && status !== "unavailable") offered.add(id);
   }
   return Object.freeze({
     bridge,

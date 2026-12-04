@@ -185,6 +185,7 @@ describe("useShellSdk without `sdk`: the provider connects itself", () => {
       },
     ],
     ["answers something other than a list", () => Promise.resolve({ capabilities: [] })],
+    ["answers a list whose entries are not descriptors", () => Promise.resolve([null])],
   ] as const)(
     "when capabilities() %s, the SDK offers nothing and its core groups still call the shell",
     async (_, capabilities) => {
