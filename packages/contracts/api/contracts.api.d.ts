@@ -430,6 +430,10 @@ export interface ProductModule {
  * are refused: a browser resolves them away, so `/a/../b` would not be the prefix it looks like.
  */
 export declare function isBasePath(value: string): boolean;
+export declare function negotiateLocale<Locale extends string>(
+  requested: unknown,
+  supported: readonly Locale[],
+): Locale | undefined;
 export interface HostOffer {
   /** Highest manifest `specVersion` the host accepts. Lower versions are always accepted. */
   specVersion: string;

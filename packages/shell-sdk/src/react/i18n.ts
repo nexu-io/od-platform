@@ -8,6 +8,7 @@
  * once, and the adapters translate with it. Nothing here writes `<html lang>`, the title,
  * `<meta>` tags or storage (docs/contract.md §4).
  */
+import { negotiateLocale } from "@opendesignai/contracts";
 import {
   createContext,
   createElement,
@@ -102,16 +103,7 @@ export function createI18n<
   if (first === undefined) throw new Error("createI18n: the catalog lists no languages");
   const fallback: Locale = first;
 
-  /** The product locale for a BCP 47 tag: the same tag, else the first with its language. */
-  const resolve = (tag: unknown): Locale | undefined => {
-    if (typeof tag !== "string") return undefined;
-    const lower = tag.toLowerCase();
-    const language = lower.split("-")[0];
-    return (
-      locales.find((locale) => locale.toLowerCase() === lower) ??
-      locales.find((locale) => locale.toLowerCase().split("-")[0] === language)
-    );
-  };
+  const resolve = (tag: unknown) => negotiateLocale(tag, locales);
   const loads = new Map<Locale, Promise<void>>();
   const load = (locale: Locale): Promise<void> | undefined => {
     const ensure = catalog.ensureLocaleLoaded;
