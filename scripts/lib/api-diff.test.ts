@@ -850,7 +850,7 @@ export type Next = { a: 1 };`);
 });
 
 describe("the committed API snapshots", () => {
-  const dirs = ["packages/contracts/api", "packages/shell-sdk/api"];
+  const dirs = ["packages/contracts/api", "packages/shell-sdk/api"] as const;
   const files = dirs.flatMap((dir) =>
     readdirSync(dir)
       .filter((name) => name.endsWith(".api.d.ts"))
