@@ -616,12 +616,10 @@ them.
   `data-motion-ui`, `data-motion-studio`) go on its mount root: `el`, or the product's own root
   element inside it. A product that styles by theme copies `data-theme` to that root and keeps
   it in step. The shell writes no product's attribute on `<html>`.
-- Token variables are named `--od-*` (`--od-color-accent`). During the migration the shell also
-  defines Motion's current names as aliases (`--motion-x: var(--od-x)`), removed once B3 has
-  moved Motion to `--od-*`.
-- The tokens and the attributes arrive with the shell's providers (B2b); the B2a shell defines
-  only the names, the layer and these rules. How Motion moves:
-  [Motion's migration](motion-migration.md#3-b3-theme-migration).
+- Token variables are named `--od-*` (`--od-color-accent`). During the migration, existing
+  Motion names resolve through the [alias table](../apps/shell/src/styles/motion-token-aliases.css).
+  B3 checks alias coverage. Motion migrates the callers in batches after B4, then the shell
+  removes the aliases. See [Motion's migration](motion-migration.md#3-b3-theme-migration).
 
 ## 5. Contract tests
 

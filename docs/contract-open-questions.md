@@ -40,7 +40,7 @@ Decided in this version:
   start with `od-` (§4).
 - **Theme.** The shell owns the theme and the tokens. It writes `data-od-ui` and `data-theme`
   (`light` or `dark`, never absent; `paper` is retired) on `<html>`, and defines the tokens,
-  `--od-*` with `--motion-*` aliases until B3 is done, under `:where([data-od-ui])`. It keeps
+  `--od-*` with transitional `--motion-*` aliases, under `:where([data-od-ui])`. It keeps
   the preference and owns `theme-color` and `color-scheme`; `web` defaults to `dark`,
   `embedded` follows the system. Products read `data-theme`, never write it, keep their own
   markers on their mount root and open the switch with `openSettings({ section:

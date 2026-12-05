@@ -33,6 +33,7 @@ on 8787.
     { "name": "motion", "serviceUrl": "http://motion:3000", "features": { "diskless": true } }
   ],
   "home": "/motion/explore",
+  "defaultLocale": "zh-CN",
   "links": { "mcpSetup": "/motion/mcp-setup" },
   "services": { "product": "/motion-api", "auth": "/auth" },
   "telemetry": { "sentry": { "environment": "test", "tracesSampleRate": 0.1 } }
@@ -71,9 +72,10 @@ The gateway builds the response field by field and keeps each product's upstream
 Each product's switches travel in its own entry (`PublicRegistry.products[].features`); a
 product without switches has no `features`.
 
-`home`, `links`, `services` and `telemetry` belong to the shell settings.
+`home`, `links`, `defaultLocale`, `services` and `telemetry` belong to the shell settings.
 `@opendesignai/contracts` types the product entries. The gateway and shell share the validator
-for `services` and `telemetry` in `registry/shell-settings.ts`. The shell drops invalid fields
+for `defaultLocale`, `services` and `telemetry` in `registry/shell-settings.ts`. The gateway
+rejects a configured `defaultLocale` without a shell catalog. The shell drops invalid fields
 while keeping valid ones.
 
 The shell waits for the registry before it renders its routes, at most `REGISTRY_TIMEOUT_MS`
@@ -164,7 +166,8 @@ providers (`src/products/mount-session.ts`, `src/bridge/product-bridge.ts`):
   bridge, warns about them and releases them. The bridge then refuses every call with
   `UNSUPPORTED`. An `unmount()` that does not settle within 10 s is given up on and logged.
 
-The shell offers `storage@1`, `projects@1`, `events@1`, `chrome@1` and `tracking@1` as `available`.
+The shell offers `storage@1`, `projects@1`, `events@1`, `i18n@1`, `chrome@1` and
+`tracking@1` as `available`.
 The other providers in `src/bridge/placeholders.ts` report `degraded`.
 
 | Capability   | Shell behavior                                                                                                                                         |
@@ -172,7 +175,7 @@ The other providers in `src/bridge/placeholders.ts` report `degraded`.
 | `session@1`  | `getAccount` → `unavailable`; `savePendingIntent` → `UNSUPPORTED`; the rest empty answers.                                                             |
 | `billing@1`  | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                                                     |
 | `tracking@1` | Queues schema-validated events. `flush` sends queued events. Consent, Do Not Track and the deployment policy can disable collection.                   |
-| `i18n@1`     | The browser's language (`navigator.language`); `setLocale` to another one → `INVALID_PARAMS`.                                                          |
+| `i18n@1`     | Owns the active language and announces changes to live products.                                                                                       |
 | `storage@1`  | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                                              |
 | `projects@1` | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.                                     |
 | `events@1`   | Delivers publications to live product bridges and shell subscribers. A product can publish under its own namespace.                                    |
@@ -205,6 +208,28 @@ The shell flushes on `pagehide` and when the document becomes hidden. Operationa
 use `POST <services.product>/diagnostics/events`. Sentry initializes once per page when the
 registry supplies `telemetry.sentry.dsn`. Its environment, release and trace sampling rate come
 from the same settings.
+
+### Shell language
+
+The shell starts with the saved `od.shell.v1.locale` preference, migrated on demand from
+`motion.studio.locale`. In its absence, the first browser preference that matches a shell
+catalog wins. The contracts negotiator checks exact tags, then matching languages with
+a matching script first. For example, `zh-HK` resolves to `zh-CN` in the pilot. The shell
+then falls back to the registry's `defaultLocale` or to `en` if the setting is absent.
+
+Each catalog in `apps/shell/src/i18n/locales` contains the same `shell` message keys and
+loads in its own chunk. The shell owns `<html lang>` and supplies the current locale when
+mounting a product. A successful change updates the shell and publishes `localeChanged`
+to the live product bridges.
+
+| Method or event | Category   | Behavior                                                             |
+| --------------- | ---------- | -------------------------------------------------------------------- |
+| `getLocale`     | UI control | Reads the current document locale.                                   |
+| `setLocale`     | UI control | Saves a supported catalog code. Other codes return `INVALID_PARAMS`. |
+| `listLocales`   | UI control | Lists supported catalog codes and native labels.                     |
+| `localeChanged` | UI control | Announces an actual change to the document locale.                   |
+
+All four use the in-page bridge and browser state.
 
 ## Frame
 
@@ -329,10 +354,10 @@ the file agree (`src/routing/redirects.test.ts`).
 The layer rules for products are in the contract (§4, cascade layers). The shell's side:
 
 - `index.html` declares `@layer od;` first in `<head>`, before any stylesheet. The shell's
-  CSS (`src/styles/shell.css`) is entirely inside `od`: `od.theme`, `od.base` (Tailwind's
-  preflight, the only one), `od.components`, `od.utilities`.
-- The shell's Tailwind build uses `prefix(od)`: utilities are `od:flex`, theme variables are
-  `--od-*` (`--color-accent` in `@theme` becomes `--od-color-accent`).
+  CSS (`src/styles/shell.css`) is entirely inside `od`, with `od.theme`, `od.tokens`,
+  `od.base` (Tailwind preflight), `od.components`, and `od.utilities`.
+- The shell's Tailwind utilities use `prefix(od)`, for example `od:flex`. The shell's
+  scoped design tokens are defined in `od.tokens`.
 - The browser tests check the layer order from `document.styleSheets`, that every shell rule
   is inside `od`, that a product's rules win over `od.base` whatever their specificity, and
   that mounting a product changes none of the frame's computed styles (`styles.spec.ts`).
@@ -342,6 +367,19 @@ for browsers without `@property`. In a product that `*` rule is a global style; 
 strips the block from its own CSS too (`vite/tailwind-polyfill.ts`), and the test products do
 the same in their build. Products will need the same step; a small Vite plugin from the
 platform would spare each product its copy (open).
+
+### Theme and token aliases
+
+The shell applies `data-od-ui` and the computed `data-theme` to `<html>`, then keeps
+`color-scheme` and `theme-color` in sync. The web shell defaults to dark. The embedded
+theme uses its own saved preference and defaults to the system color scheme. A saved
+`system` preference also follows system changes in web. The theme settings come from
+`od.shell.v1.theme`, migrated from the legacy Studio UI preferences.
+
+[`motion-token-aliases.css`](../apps/shell/src/styles/motion-token-aliases.css) is the
+B3 coverage and codemod mapping. Each declaration inside `:where([data-od-ui])` is
+one mapping in the form `--motion-x: var(--od-x);`. The property is the legacy name
+and the argument of `var()` is the replacement. The shell imports this table as CSS.
 
 ### `data-od-host` (spike)
 
@@ -382,6 +420,11 @@ production build (`e2e/composition.json`, `VITE_OD_DIAGNOSTICS=1`):
 | -------------------------------------- | --------- | --------- | ------- | -------- | --------- | ---------- |
 | Shell alone (B2a)                      | 311.3 KiB | 98.5 KiB  | 6.1 KiB | 2.0 KiB  | 317.4 KiB | 100.4 KiB  |
 | Shell with the six test products (e2e) | 317.4 KiB | 101.7 KiB | 6.1 KiB | 2.0 KiB  | 323.5 KiB | 103.7 KiB  |
+
+B2b-4's shell-only build measures 365.0 KiB raw and 112.3 KiB gzip with the same
+entry files. With the initial catalog included, the pilot default (`zh-CN`) measures
+387.7 KiB raw and 121.8 KiB gzip. The largest initial catalog (`ru`) brings it to
+399.5 KiB raw and 123.2 KiB gzip.
 
 React, react-dom and react-router are most of it; with products composed they move into one
 shared chunk that the shell and every product use (a single copy). The products' own code
