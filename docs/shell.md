@@ -204,7 +204,7 @@ One-time reads from legacy storage continue for values without a current copy or
 
 The session provider returns `unavailable` when it cannot read a usable summary. Browser tabs
 notify each other of login, logout and workspace changes using BroadcastChannel. Each tab
-reloads its account from the service. The channel carries only a change type and revision.
+reloads its account from the service. The channel carries a change type, revision, and timestamp.
 For line B, non-browser callers use OAuth 2.1 with PKCE or a PAT. The product service validates
 the bearer token and the gateway forwards the request.
 

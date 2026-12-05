@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
-import { sessionSync } from "./sync.ts";
+import { sessionSync, type SessionChange } from "./sync.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -14,7 +14,7 @@ it("accepts a login broadcast before the tab can read its persisted revision", (
     },
   );
   const previous = { type: "logout", revision: "previous", at: 10 };
-  const onChange = vi.fn();
+  const onChange = vi.fn<(type: SessionChange) => void>();
   const sync = sessionSync(
     {
       get: (key) => (key === "auth.sync" ? JSON.stringify(previous) : null),
