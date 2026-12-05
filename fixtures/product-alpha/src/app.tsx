@@ -5,6 +5,7 @@
 import "./app.css";
 import type { MountContext, MountHandle } from "@opendesignai/contracts";
 import { connectShell } from "@opendesignai/shell-sdk";
+import { ShellProvider } from "@opendesignai/shell-sdk/react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { AlphaContext } from "./context.ts";
@@ -19,14 +20,28 @@ function mountDelay(): number {
 export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
   const delay = mountDelay();
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-  const sdk = await connectShell(ctx.bridge);
+  const bridge: MountContext["bridge"] = {
+    ...ctx.bridge,
+    invoke: async <T,>(...args: Parameters<MountContext["bridge"]["invoke"]>) => {
+      const result = await ctx.bridge.invoke<T>(...args);
+      const [capability, method] = args;
+      if (capability === "chrome@1" && method === "confirmLeave" && result.ok) {
+        console.log("[alpha] confirmed leave");
+      }
+      return result;
+    },
+  };
+  const context = { ...ctx, bridge };
+  const sdk = await connectShell(bridge);
   const router = createBrowserRouter(routes, { basename: ctx.basePath });
   const stopWatching = reportForeignUrls(router, ctx.basePath);
   const root = createRoot(el);
   root.render(
-    <AlphaContext value={{ sdk, ctx }}>
-      <RouterProvider router={router} />
-    </AlphaContext>,
+    <ShellProvider context={context} sdk={sdk}>
+      <AlphaContext value={{ sdk, ctx }}>
+        <RouterProvider router={router} />
+      </AlphaContext>
+    </ShellProvider>,
   );
   console.log("[alpha] mounted");
   return {

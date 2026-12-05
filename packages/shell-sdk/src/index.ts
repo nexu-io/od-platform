@@ -16,8 +16,6 @@
 import {
   capabilityDefinition,
   CHROME_V1,
-  hostErr,
-  isHostInvokeResult,
   toCapabilityId,
   type CapabilityId,
   type CapabilityRegistry,
@@ -28,6 +26,7 @@ import {
   type KnownCapabilityId,
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
+import { invoke } from "./invoke.ts";
 
 export type {
   CapabilityId,
@@ -175,23 +174,6 @@ function client<Id extends KnownCapabilityId>(
   group.on = (event: string, callback: (payload: unknown) => void) =>
     subscribe(bridge, id, event, callback);
   return Object.freeze(group) as CapabilityClient<Id>;
-}
-
-async function invoke(
-  bridge: UniversalHostBridge,
-  id: CapabilityId,
-  method: string,
-  params: Record<string, unknown> | undefined,
-): Promise<HostInvokeResult> {
-  try {
-    const result: unknown = await bridge.invoke(id, method, params);
-    return isHostInvokeResult(result)
-      ? result
-      : hostErr("INTERNAL_ERROR", `the shell returned a malformed result for ${id} ${method}`);
-  } catch (error) {
-    // The bridge must never throw; if one does, the product still gets a result.
-    return hostErr("INTERNAL_ERROR", error instanceof Error ? error.message : String(error));
-  }
 }
 
 function subscribe(

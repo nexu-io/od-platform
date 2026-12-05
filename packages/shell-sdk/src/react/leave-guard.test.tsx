@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { hostErr, type HostInvokeResult } from "@opendesignai/contracts";
 import { createFakeHost, requestFakeLeave, type FakeHost } from "@opendesignai/contracts/testing";
+import { useEffect } from "react";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { ShellProvider, useLeaveGuard } from "./index.ts";
 import { render, settle } from "./render.fixture.ts";
@@ -66,7 +67,9 @@ describe("useLeaveGuard", () => {
         },
       });
       expectTypeOf(confirm).toEqualTypeOf<(requestId: string) => Promise<HostInvokeResult<null>>>();
-      confirmLeave = confirm;
+      useEffect(() => {
+        confirmLeave = confirm;
+      }, [confirm]);
       return null;
     }
     const view = await render(

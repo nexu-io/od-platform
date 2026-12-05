@@ -7,6 +7,7 @@ import type { MountContext } from "@opendesignai/contracts";
 import { createContext, useContext, type Context } from "react";
 import type { ShellSdk } from "../index.ts";
 import type { CoreClients } from "./core-clients.ts";
+import type { LeaveGuards } from "./leave-guards.ts";
 
 export interface ShellBinding {
   context: MountContext;
@@ -19,6 +20,7 @@ export interface ShellBinding {
   core: CoreClients;
   /** Route titles, most recent last; the shell shows the last one (`chrome@1` `setTitle`). */
   titles: TitleStack;
+  guards: LeaveGuards;
 }
 
 export interface TitleStack {

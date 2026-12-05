@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useLeaveGuard } from "@opendesignai/shell-sdk/react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Link,
@@ -139,33 +140,25 @@ function Item() {
  * blocker, as Motion's editor does.
  */
 function Editor() {
-  const { sdk } = useAlpha();
   useTitle("Alpha · Editor");
   const [saved, setSaved] = useState("");
   const [draft, setDraft] = useState("");
   const [flushOnLeave, setFlushOnLeave] = useState(true);
-  const [guarded, setGuarded] = useState(false);
   const dirty = draft !== saved;
-
-  useEffect(() => {
-    let live = true;
-    const guard = dirty ? { message: "Alpha has unsaved changes." } : null;
-    void sdk.chrome.setLeaveGuard({ guard }).then((result) => {
-      if (live && result.ok) setGuarded(guard !== null);
-    });
-    return () => {
-      live = false;
-    };
-  }, [sdk, dirty]);
-  useEffect(() => {
-    // The shell is about to leave alpha: save, then clear the guard (or keep it, to test asking).
-    return sdk.chrome.on("leaveRequested", ({ reason }) => {
+  const lastRequest = useRef<string | undefined>(undefined);
+  const confirmLeave = useLeaveGuard(dirty ? "Alpha has unsaved changes." : null, {
+    async onLeave({ reason, requestId }) {
       console.log(`[alpha] leaveRequested ${reason}`);
-      if (!flushOnLeave) return;
+      const previous = lastRequest.current;
+      lastRequest.current = requestId;
+      if (!flushOnLeave) throw new Error("Alpha kept its unsaved draft");
+      if (previous !== undefined) {
+        const result = await confirmLeave(previous);
+        console.log(`[alpha] expired leave request ${result.ok ? "OK" : result.error.code}`);
+      }
       setSaved(draft);
-      void sdk.chrome.setLeaveGuard({ guard: null });
-    });
-  }, [sdk, draft, flushOnLeave]);
+    },
+  });
 
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
@@ -188,9 +181,7 @@ function Editor() {
         />
         Save when the shell asks to leave
       </label>
-      <p data-testid="alpha-dirty">
-        {dirty ? "unsaved" : "saved"} · {guarded ? "guarded" : "unguarded"}
-      </p>
+      <p data-testid="alpha-dirty">{dirty ? "unsaved · guarded" : "saved · unguarded"}</p>
       {blocker.state === "blocked" && (
         <div
           role="dialog"

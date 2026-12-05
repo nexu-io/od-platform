@@ -8,6 +8,7 @@ import { createElement, useEffect, useMemo, useState, type JSX, type ReactNode }
 import { connectShell, type ShellSdk } from "../index.ts";
 import { ShellContext, titleStack, useShellBinding, type ShellBinding } from "./binding.ts";
 import { coreClients } from "./core-clients.ts";
+import { createLeaveGuards } from "./leave-guards.ts";
 
 export interface ShellProviderProps {
   /** The context the shell passed to `mount(el, ctx)`. */
@@ -58,9 +59,10 @@ export function ShellProvider(props: ShellProviderProps): JSX.Element {
   // The adapters' clients and the title stack stay the same while the capability list arrives.
   const core = useMemo(() => sdk ?? coreClients(bridge), [sdk, bridge]);
   const titles = useMemo(() => titleStack(core.chrome), [core]);
+  const guards = useMemo(() => createLeaveGuards(core.chrome, bridge), [core, bridge]);
   const binding = useMemo(
-    (): ShellBinding => ({ context, sdk: current, core, titles }),
-    [context, current, core, titles],
+    (): ShellBinding => ({ context, sdk: current, core, titles, guards }),
+    [context, current, core, titles, guards],
   );
   return createElement(ShellContext, { value: binding }, children);
 }
