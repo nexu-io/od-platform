@@ -1,3 +1,5 @@
+import { readJson } from "./json-read.ts";
+
 /**
  * Everything that crosses the host bridge must survive `JSON.stringify` unchanged, so the
  * same product works when composed at build time, loaded through module federation, or
@@ -9,39 +11,16 @@ export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue
 export type JsonObject = { [key: string]: JsonValue };
 
 /**
- * True when `value` is JSON data: plain objects, arrays, strings, finite numbers, booleans
- * and null. Object properties set to `undefined` are allowed (JSON drops them); functions,
- * symbols, bigints, class instances, `undefined` array items and cycles are not.
+ * True when `value` is JSON data that `JSON.stringify` keeps as it is: plain objects, arrays
+ * without holes, strings, finite numbers, booleans and null. Object properties set to
+ * `undefined` are allowed (JSON drops them); functions, symbols, bigints, class instances,
+ * `undefined` array items, holes in arrays, accessor properties (getters are never called) and
+ * cycles are not. At most 64 levels of arrays and objects inside each other, and at most 8 MiB
+ * of JSON text (`JSON.stringify(value).length` ≤ 8,388,608); the host bridge enforces the same
+ * (docs/contract.md §1.3).
  */
 export function isJsonSerializable(value: unknown): boolean {
-  return checkJson(value, new Set<object>());
-}
-
-function checkJson(value: unknown, ancestors: Set<object>): boolean {
-  if (value === null) return true;
-  switch (typeof value) {
-    case "string":
-    case "boolean":
-      return true;
-    case "number":
-      return Number.isFinite(value);
-    case "object":
-      break;
-    default:
-      return false;
-  }
-  const object = value as object;
-  if (ancestors.has(object)) return false;
-  ancestors.add(object);
-  try {
-    if (Array.isArray(object)) {
-      return object.every((item) => item !== undefined && checkJson(item, ancestors));
-    }
-    if (!isPlainObject(object)) return false;
-    return Object.values(object).every((item) => item === undefined || checkJson(item, ancestors));
-  } finally {
-    ancestors.delete(object);
-  }
+  return readJson(value).ok;
 }
 
 /** A plain object: created by a literal, `Object.create(null)` or `JSON.parse`. */

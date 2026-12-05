@@ -127,6 +127,13 @@ describe("small helpers", () => {
     expect(isBasePath("motion")).toBe(false);
   });
 
+  it("refuses base paths with dot segments, which a browser would resolve away", () => {
+    const dotted = ["/.", "/..", "/a/../b", "/a/./b", "/a/..", "/../a"];
+    expect(dotted.filter((path) => isBasePath(path))).toEqual([]);
+    const dots = ["/a.b", "/..a", "/a..", "/.well-known", "/a/.b/c", "/..."];
+    expect(dots.filter((path) => !isBasePath(path))).toEqual([]);
+  });
+
   it("accepts in-app paths only", () => {
     const inside = [
       "/",

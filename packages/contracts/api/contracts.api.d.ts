@@ -145,9 +145,13 @@ export type JsonObject = {
   [key: string]: JsonValue;
 };
 /**
- * True when `value` is JSON data: plain objects, arrays, strings, finite numbers, booleans
- * and null. Object properties set to `undefined` are allowed (JSON drops them); functions,
- * symbols, bigints, class instances, `undefined` array items and cycles are not.
+ * True when `value` is JSON data that `JSON.stringify` keeps as it is: plain objects, arrays
+ * without holes, strings, finite numbers, booleans and null. Object properties set to
+ * `undefined` are allowed (JSON drops them); functions, symbols, bigints, class instances,
+ * `undefined` array items, holes in arrays, accessor properties (getters are never called) and
+ * cycles are not. At most 64 levels of arrays and objects inside each other, and at most 8 MiB
+ * of JSON text (`JSON.stringify(value).length` ≤ 8,388,608); the host bridge enforces the same
+ * (docs/contract.md §1.3).
  */
 export declare function isJsonSerializable(value: unknown): boolean;
 /** A plain object: created by a literal, `Object.create(null)` or `JSON.parse`. */
@@ -175,7 +179,12 @@ export interface HostCapabilityProvider {
   /** Accepts subscriptions to events not listed in `events` (dynamic topics, as in `events@1`). */
   acceptEvent?: (event: string) => boolean;
 }
-/** One call a product made, as reported to `onCall`. */
+/**
+ * One call a product made, as reported to `onCall`. `params` and `result` are copies made for
+ * the observer: neither is an object the product or a handler still holds. `params` is
+ * `undefined` when the product passed none, or passed params that are not JSON data (the call
+ * then failed with `INVALID_PARAMS`).
+ */
 export type BridgeCall =
   | {
       kind: "info";
@@ -402,7 +411,10 @@ export type ProductMount = (
 export interface ProductModule {
   mount: ProductMount;
 }
-/** True for `/` and for `/a/b` style prefixes without a trailing slash. */
+/**
+ * True for `/` and for `/a/b` style prefixes without a trailing slash. Dot segments (`.`, `..`)
+ * are refused: a browser resolves them away, so `/a/../b` would not be the prefix it looks like.
+ */
 export declare function isBasePath(value: string): boolean;
 export interface HostOffer {
   /** Highest manifest `specVersion` the host accepts. Lower versions are always accepted. */
@@ -527,9 +539,10 @@ export interface PublicRegistry {
  * Names no product may have (§1.4), each with the reason: a product lives at `/<name>`, so its
  * name must not be the first segment of a URL the gateway or the shell answers itself, or a
  * namespace the platform keeps. That includes the prefixes the gateway passes through as is
- * while products move to the platform. The gateway refuses a registry file that lists a product
- * under one of them; the shell drops such an entry from `/__od/registry`. `__od` cannot pass as
- * a product name anyway; it is listed to keep the list complete.
+ * while products move to the platform. `validateManifest` and the manifest JSON Schema refuse a
+ * manifest named after one of them; the gateway refuses a registry file that lists a product
+ * under one; the shell drops such an entry from `/__od/registry`. `__od` cannot pass as a
+ * product name anyway; it is listed to keep the list complete.
  */
 export declare const RESERVED_PRODUCT_NAMES: ReadonlyMap<string, string>;
 /** Products are enabled exactly when a service URL is configured for them. */

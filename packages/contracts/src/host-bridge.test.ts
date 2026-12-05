@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostErr, hostOk, isHostInvokeResult, type HostInvokeResult } from "./bridge.ts";
-import { createHostBridge, provideCapability, type HostCapabilityProvider } from "./host-bridge.ts";
+import {
+  createHostBridge,
+  provideCapability,
+  type BridgeCall,
+  type HostCapabilityProvider,
+} from "./host-bridge.ts";
 
 const info = { hostKind: "test", shellVersion: "0", specVersion: "1", product: "motion" };
 
@@ -265,5 +270,172 @@ describe("createHostBridge: descriptors and setup", () => {
     await expect(bridge.invoke("echo@1", "echo")).resolves.toMatchObject({ ok: true });
     bridge.subscribe("echo@1", "ping", () => {});
     expect(calls).toEqual(["info", "capabilities", "invoke", "subscribe"]);
+  });
+});
+
+/** True when `value` holds a function anywhere, at any depth. */
+function holdsFunction(value: unknown): boolean {
+  if (typeof value === "function") return true;
+  if (typeof value !== "object" || value === null) return false;
+  return Object.values(value).some(holdsFunction);
+}
+
+/** A function a handler might put in an error's details. */
+const retry = () => "called";
+
+describe("createHostBridge: error results cross as a copy", () => {
+  it("refuses an error result that holds a function, so the product never gets it", async () => {
+    const host = setup([
+      { id: "fail@1", methods: { fail: () => hostErr("CONFLICT", "taken", { retry }) } },
+    ]);
+    const result = await host.bridge.invoke("fail@1", "fail");
+    expect(result).toMatchObject({ ok: false, error: { code: "INTERNAL_ERROR" } });
+    expect(holdsFunction(result)).toBe(false);
+  });
+
+  it("hands the product a copy of the error, never the handler's objects", async () => {
+    const details = { items: [1] };
+    const failure = hostErr("CONFLICT", "taken", details);
+    const host = setup([{ id: "fail@1", methods: { fail: () => failure } }]);
+    const result = await host.bridge.invoke("fail@1", "fail");
+    expect(result).toEqual({
+      ok: false,
+      error: { code: "CONFLICT", message: "taken", details: { items: [1] } },
+    });
+    if (result.ok) throw new Error("expected a failure");
+    expect(result).not.toBe(failure);
+    expect(result.error).not.toBe(failure.error);
+    expect(result.error.details).not.toBe(details);
+    (result.error.details as { items: number[] }).items.push(2);
+    expect(details).toEqual({ items: [1] });
+  });
+
+  it("drops fields of an error result outside the contract", async () => {
+    const host = setup([
+      {
+        id: "fail@1",
+        methods: {
+          fail: () =>
+            ({
+              ok: false,
+              error: { code: "BUSY", message: "later" },
+              handler: () => {},
+            }) as unknown as HostInvokeResult,
+        },
+      },
+    ]);
+    await expect(host.bridge.invoke("fail@1", "fail")).resolves.toEqual({
+      ok: false,
+      error: { code: "BUSY", message: "later" },
+    });
+  });
+});
+
+describe("createHostBridge: onCall gets copies", () => {
+  it("records a copy of the params and of the result, not the objects in use", async () => {
+    const calls: BridgeCall[] = [];
+    const { bridge } = createHostBridge({ info, providers: [echo], onCall: (c) => calls.push(c) });
+    const params = { items: [1] };
+    const result = await bridge.invoke<{ items: number[] }>("echo@1", "echo", params);
+    const [call] = calls;
+    if (call?.kind !== "invoke") throw new Error("expected an invoke call");
+    expect(call.params).toEqual({ items: [1] });
+    expect(call.params).not.toBe(params);
+    params.items.push(2);
+    expect(call.params).toEqual({ items: [1] });
+    (call.params as { items: number[] }).items.push(9);
+    expect(params.items).toEqual([1, 2]);
+    expect(call.result).toEqual({ ok: true, data: { items: [1] } });
+    expect(call.result).not.toBe(result);
+    if (result.ok) result.data.items.push(3);
+    expect(call.result).toEqual({ ok: true, data: { items: [1] } });
+  });
+
+  it("records no params, rather than the product's object, when they are not JSON", async () => {
+    const calls: BridgeCall[] = [];
+    const { bridge } = createHostBridge({ info, providers: [echo], onCall: (c) => calls.push(c) });
+    const params = { callback: () => {} };
+    await expect(bridge.invoke("echo@1", "echo", params)).resolves.toMatchObject({
+      ok: false,
+      error: { code: "INVALID_PARAMS" },
+    });
+    expect(calls).toEqual([expect.objectContaining({ kind: "invoke", params: undefined })]);
+  });
+});
+
+/** `levels` objects nested in each other: `{ a: { a: … { a: null } } }`. */
+function nested(levels: number): Record<string, unknown> {
+  let value: Record<string, unknown> = { a: null };
+  for (let level = 1; level < levels; level += 1) value = { a: value };
+  return value;
+}
+
+describe("createHostBridge: only JSON data, read once and within limits", () => {
+  const { bridge } = setup([echo]);
+  const code = async (params: Record<string, unknown>) => {
+    const result = await bridge.invoke("echo@1", "echo", params);
+    return result.ok ? "ok" : result.error.code;
+  };
+
+  it("refuses a sparse array in params", async () => {
+    const list = [1, 2];
+    list.length = 3;
+    expect(await code({ list })).toBe("INVALID_PARAMS");
+  });
+
+  it("refuses a getter in params without calling it", async () => {
+    let reads = 0;
+    const params = {
+      get when() {
+        reads += 1;
+        // Answers JSON to a check, something else afterwards.
+        return reads === 1 ? 1 : () => {};
+      },
+    };
+    expect(await code(params)).toBe("INVALID_PARAMS");
+    expect(reads).toBe(0);
+  });
+
+  it("refuses params nested deeper than 64 levels, or larger than 8 MiB of JSON text", async () => {
+    expect(await code(nested(64))).toBe("ok");
+    expect(await code(nested(65))).toBe("INVALID_PARAMS");
+    expect(await code(nested(100_000))).toBe("INVALID_PARAMS");
+    const limit = 8 * 1024 * 1024;
+    expect(await code({ s: "x".repeat(limit - 8) })).toBe("ok");
+    expect(await code({ s: "x".repeat(limit - 7) })).toBe("INVALID_PARAMS");
+  });
+
+  it("keeps the size limit when an array proxy in params answers a length that is not one", async () => {
+    let calls = 0;
+    const take = () => {
+      calls += 1;
+      return hostOk(null);
+    };
+    const host = setup([{ id: "sink@1", methods: { take } }]);
+    const list = new Proxy([], {
+      get: (target, key, receiver) =>
+        key === "length" ? Number.NaN : Reflect.get(target, key, receiver),
+    });
+    const params = { list, s: "x".repeat(9 * 1024 * 1024) };
+    await expect(host.bridge.invoke("sink@1", "take", params)).resolves.toMatchObject({
+      ok: false,
+      error: { code: "INVALID_PARAMS" },
+    });
+    expect(calls).toBe(0);
+  });
+
+  it("refuses results and event payloads past the limits", async () => {
+    const host = setup([
+      { id: "big@1", methods: { deep: () => hostOk(nested(65)) }, events: ["ping"] },
+    ]);
+    await expect(host.bridge.invoke("big@1", "deep")).resolves.toMatchObject({
+      ok: false,
+      error: { code: "INTERNAL_ERROR" },
+    });
+    host.bridge.subscribe("big@1", "ping", () => {});
+    expect(() => host.emit("big@1", "ping", nested(65))).toThrow(TypeError);
+    const sparse = [1];
+    sparse.length = 2;
+    expect(() => host.emit("big@1", "ping", { sparse })).toThrow(TypeError);
   });
 });

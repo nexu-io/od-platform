@@ -19,7 +19,22 @@
       "description": "The product id, short and the only one (`motion`, `game`): the API path (`/api/<name>/`), the storage prefix (`od.<name>.`), the event namespace (`<name>:`), the message namespace, the registry name and `HostInfo.product`. See docs/contract.md, product identity.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$",
-      "maxLength": 64
+      "maxLength": 64,
+      "not": {
+        "description": "Reserved names (`RESERVED_PRODUCT_NAMES`): the first segments of URLs the gateway or the shell answers itself, and the platform's namespaces. See docs/contract.md, product identity.",
+        "enum": [
+          "__od",
+          "api",
+          "healthz",
+          "assets",
+          "settings",
+          "shell",
+          "common",
+          "auth",
+          "mcp",
+          "motion-api"
+        ]
+      }
     },
     "title": {
       "description": "Display name, e.g. `OpenMotion`. Only shown to people; never an id.",

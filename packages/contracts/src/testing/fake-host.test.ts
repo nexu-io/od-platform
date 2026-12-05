@@ -223,6 +223,37 @@ describe("fake host: projects@1", () => {
   });
 });
 
+describe("fake host: projects@1 href", () => {
+  it.each([
+    "javascript:alert(1)",
+    "//evil.example/p_1",
+    "https://evil.example",
+    "/\\evil.example",
+    "editor/p_1",
+    "",
+  ])("refuses href %j with INVALID_PARAMS and keeps the active project", async (href) => {
+    const host = createFakeHost({ product: "motion" });
+    const seen: unknown[] = [];
+    host.bridge.subscribe("projects@1", "activeChanged", (p) => seen.push(p));
+    await expect(
+      host.bridge.invoke("projects@1", "setActive", { project: { id: "p_1", href } }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+    expect(host.state.activeProject).toBeNull();
+    expect(seen).toEqual([]);
+  });
+
+  it("accepts an in-app href and a project without one", async () => {
+    const host = createFakeHost({ product: "motion" });
+    for (const project of [{ id: "p_1", href: "/motion/editor/p_1?tab=a" }, { id: "p_2" }]) {
+      await expect(host.bridge.invoke("projects@1", "setActive", { project })).resolves.toEqual({
+        ok: true,
+        data: null,
+      });
+      expect(host.state.activeProject).toEqual(project);
+    }
+  });
+});
+
 describe("fake host: chrome@1", () => {
   it("goes back, opens settings and starts sign-in, recording each call", async () => {
     const host = createFakeHost({ product: "motion" });

@@ -70,7 +70,7 @@ its current URLs move is in [Motion's migration](motion-migration.md#2-urls).
 | Field                      | Rule                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `specVersion`              | Positive integer string. A shell refuses manifests above the highest version it supports.                                                                                                                                                                                                                                                                                                                                  |
-| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters. The product id, short and the only one: `motion`, `game` (§1.4).                                                                                                                                                                                                                                                                                                               |
+| `name`                     | `^[a-z][a-z0-9-]*$`, at most 64 characters, not a reserved name (§1.4). The product id, short and the only one: `motion`, `game` (§1.4).                                                                                                                                                                                                                                                                                   |
 | `title`                    | Optional. Non-empty string: the display name, `OpenMotion`. Shown to people only, never used as an id.                                                                                                                                                                                                                                                                                                                     |
 | `title_i18n`               | Optional. The display name per locale, `{ "zh-CN": "…" }`: an object of strings with at least one entry. Falls back to `title`.                                                                                                                                                                                                                                                                                            |
 | `version`                  | Non-empty string: the product package version.                                                                                                                                                                                                                                                                                                                                                                             |
@@ -268,10 +268,13 @@ type HostInvokeResult<T> =
   `{ name, version, status, methods, events }` (`session` + `1.0.0` = `session@1`).
 - `invoke` never throws and never rejects. An unknown capability or method returns
   `UNSUPPORTED`; a capability offered with status `unavailable` also returns `UNSUPPORTED`.
-- Only capability ids, method names and JSON data cross the bridge: params and results must
-  survive `JSON.stringify` (no functions, dates, class instances, `NaN`, cycles). Params that
-  are not JSON return `INVALID_PARAMS`. This keeps one product working under build-time
-  composition, module federation and an iframe.
+- Only capability ids, method names and JSON data cross the bridge: params, results and event
+  payloads must survive `JSON.stringify` unchanged (no functions, dates, class instances, `NaN`,
+  cycles, holes in arrays, getters or setters), with at most 64 levels of arrays and objects
+  inside each other and at most 8 MiB of JSON text (`isJsonSerializable()`). Params that are not
+  JSON data return `INVALID_PARAMS`; a handler's data or error that is not JSON data returns
+  `INTERNAL_ERROR`. This keeps one product working under build-time composition, module
+  federation and an iframe.
 - `subscribe` never throws. Subscribing to an unknown event returns an inert unsubscribe.
   A callback that throws does not affect the shell or other subscribers.
 
@@ -285,8 +288,9 @@ desktop passes a bare name. `QUOTA_EXCEEDED` also makes a result from here unass
 desktop type.
 
 Shells build bridges with `createHostBridge({ info, providers })`, which enforces these rules in
-one place and passes copies of params, results and event payloads, so neither side keeps a
-live reference to the other's objects. `provideCapability("session@1", handlers)` type-checks
+one place and passes copies of params, results (data and errors) and event payloads, read once
+(a getter is never called), so neither side keeps a live reference to the other's objects;
+`onCall` observers get copies of their own. `provideCapability("session@1", handlers)` type-checks
 a provider against the spec. The shell creates one bridge per mounted product.
 
 Error codes are the desktop contract's codes plus the additions below. Hosts only add codes;
@@ -333,8 +337,9 @@ the same language (`zh-CN` for `zh-TW`, `zh` for `zh-CN`, and back); only then t
   `__od` (the gateway), `assets` (the shell's built files), `settings` (the shell's settings
   pages), `shell` and `common` (the platform's event and message namespaces), and `auth`, `mcp`
   and `motion-api`, which the gateway passes through as is during the migration (B5). The list
-  is `RESERVED_PRODUCT_NAMES` in this package. The gateway refuses a registry that lists a product
-  under one of them, and the shell drops such an entry from `/__od/registry`. Old URLs the shell
+  is `RESERVED_PRODUCT_NAMES` in this package. `validateManifest` and the JSON Schema refuse a
+  manifest named after one of them, the gateway refuses a registry that lists a product under
+  one, and the shell drops such an entry from `/__od/registry`. Old URLs the shell
   redirects (`/editor`, …) are not reserved: a product route wins over a redirect rule.
 - `od.tracking.product` is the only override. It exists to continue an analytics series that
   was recorded under another id; leave it out otherwise. Whether Motion needs it depends on the
@@ -431,7 +436,8 @@ Products sharing an origin never touch localStorage, sessionStorage or cookies d
 | event `activeChanged` | `{ project }`                                  |
 
 Lets the frame show the open project without importing product code. Project data stays in
-the product's service.
+the product's service. `href` is optional; when present it must be an in-app path
+(`isInAppPath()`, as `chrome@1` `navigate.to`), else `setActive` returns `INVALID_PARAMS`.
 
 ### `chrome@1` — frame and navigation
 

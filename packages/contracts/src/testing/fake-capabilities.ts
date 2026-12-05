@@ -184,6 +184,9 @@ export function fakeProviders(
         if (project !== null && typeof project?.id !== "string") {
           return hostErr("INVALID_PARAMS", "project must be null or have an id");
         }
+        if (project !== null && project.href !== undefined && !isInAppPath(project.href)) {
+          return hostErr("INVALID_PARAMS", "project.href must be an in-app path");
+        }
         state.activeProject = project;
         host.emit("projects@1", "activeChanged", { project });
         return hostOk(null);

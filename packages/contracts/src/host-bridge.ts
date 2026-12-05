@@ -21,7 +21,8 @@ import {
 } from "./capabilities/catalog.ts";
 import type { CapabilitySpec } from "./capabilities/types.ts";
 import { parseCapabilityId, versionMajor, type CapabilityId } from "./capability-id.ts";
-import { cloneJson, isJsonSerializable, isPlainObject } from "./json.ts";
+import { readJson } from "./json-read.ts";
+import { cloneJson, isPlainObject } from "./json.ts";
 
 export interface HostHandlerContext {
   /** The product this bridge is bound to. */
@@ -47,7 +48,12 @@ export interface HostCapabilityProvider {
   acceptEvent?: (event: string) => boolean;
 }
 
-/** One call a product made, as reported to `onCall`. */
+/**
+ * One call a product made, as reported to `onCall`. `params` and `result` are copies made for
+ * the observer: neither is an object the product or a handler still holds. `params` is
+ * `undefined` when the product passed none, or passed params that are not JSON data (the call
+ * then failed with `INVALID_PARAMS`).
+ */
 export type BridgeCall =
   | { kind: "info" }
   | { kind: "capabilities" }
@@ -127,12 +133,15 @@ export function createHostBridge(options: HostBridgeOptions): HostBridge {
   };
 
   const emit = (capability: CapabilityId, event: string, payload: unknown): number => {
-    if (!isJsonSerializable(payload ?? null)) {
-      throw new TypeError(`event payload for ${capability} ${event} is not JSON data`);
+    const read = readJson(payload ?? null, "payload");
+    if (!read.ok) {
+      throw new TypeError(
+        `event payload for ${capability} ${event} is not JSON data: ${read.problem}`,
+      );
     }
     const callbacks = [...(subscribers.get(topicKey(capability, event)) ?? [])];
     // Each subscriber gets its own copy, as it would across a real boundary.
-    for (const callback of callbacks) deliver(callback, cloneJson(payload));
+    for (const callback of callbacks) deliver(callback, cloneJson(read.value));
     return callbacks.length;
   };
   const context: HostHandlerContext = { product: options.info.product, emit };
@@ -143,8 +152,12 @@ export function createHostBridge(options: HostBridgeOptions): HostBridge {
   };
 
   const invoke = async (capability: string, method: string, params?: Record<string, unknown>) => {
-    const result = await runInvoke(usable(capability), capability, method, params, context);
-    record({ kind: "invoke", capability, method, params, result });
+    // Read once: the handler and the observer each get a copy of what was read.
+    const read = params === undefined ? undefined : readJson(params, "params");
+    const observed = read?.ok ? cloneJson(read.value) : undefined;
+    const result = await runInvoke(usable(capability), capability, method, read, context);
+    const copy = cloneJson(result) as HostInvokeResult;
+    record({ kind: "invoke", capability, method, params: observed, result: copy });
     return result;
   };
 
@@ -186,7 +199,7 @@ async function runInvoke(
   provider: HostCapabilityProvider | undefined,
   capability: string,
   method: string,
-  params: unknown,
+  params: ReturnType<typeof readJson> | undefined,
   context: HostHandlerContext,
 ): Promise<HostInvokeResult> {
   try {
@@ -198,22 +211,44 @@ async function runInvoke(
     if (!handler) {
       return hostErr("UNSUPPORTED", `${capability} has no method ${String(method)}`);
     }
-    if (params !== undefined && (!isPlainObject(params) || !isJsonSerializable(params))) {
+    if (params !== undefined && !params.ok) {
+      return hostErr("INVALID_PARAMS", `params must be a JSON object: ${params.problem}`);
+    }
+    if (params !== undefined && !isPlainObject(params.value)) {
       return hostErr("INVALID_PARAMS", "params must be a JSON object");
     }
     // Handlers get a copy: neither side can keep a live reference to the other's objects.
     const result: unknown = await handler(
-      cloneJson(params ?? {}) as Record<string, unknown>,
+      (params?.value ?? {}) as Record<string, unknown>,
       context,
     );
     if (!isHostInvokeResult(result)) {
       return hostErr("INTERNAL_ERROR", `${capability} ${method} returned a malformed result`);
     }
-    if (!result.ok) return result;
-    if (!isJsonSerializable(result.data ?? null)) {
-      return hostErr("INTERNAL_ERROR", `${capability} ${method} returned data that is not JSON`);
+    // The product gets a copy of the data or of the error, never the handler's objects.
+    if (!result.ok) {
+      const error = readJson(result.error, "error");
+      if (!error.ok) {
+        return hostErr(
+          "INTERNAL_ERROR",
+          `${capability} ${method} returned an error that is not JSON: ${error.problem}`,
+        );
+      }
+      // Checked again on the copy: that is what the product gets.
+      const failure = { ok: false, error: error.value };
+      if (!isHostInvokeResult(failure)) {
+        return hostErr("INTERNAL_ERROR", `${capability} ${method} returned a malformed result`);
+      }
+      return failure;
     }
-    return { ok: true, data: cloneJson(result.data) };
+    const data = readJson(result.data ?? null, "data");
+    if (!data.ok) {
+      return hostErr(
+        "INTERNAL_ERROR",
+        `${capability} ${method} returned data that is not JSON: ${data.problem}`,
+      );
+    }
+    return { ok: true, data: data.value };
   } catch (error) {
     return hostErr("INTERNAL_ERROR", error instanceof Error ? error.message : String(error));
   }

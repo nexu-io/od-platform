@@ -369,7 +369,11 @@ export declare const MODELS_V1: CapabilityDefinition;
 export type ProjectRef = {
   id: string;
   title?: string;
-  /** In-app path that reopens the project, e.g. `/motion/editor/p_123`. */
+  /**
+   * In-app path that reopens the project, e.g. `/motion/editor/p_123`. It must pass
+   * `isInAppPath()`: `setActive` refuses any other value (`javascript:…`, `//host`, `https:`
+   * URLs) with `INVALID_PARAMS`.
+   */
   href?: string;
 };
 export type ProjectsV1 = {
@@ -380,7 +384,10 @@ export type ProjectsV1 = {
         project: ProjectRef | null;
       };
     };
-    /** Tells the shell which project is open; `null` when the product closes it. */
+    /**
+     * Tells the shell which project is open; `null` when the product closes it. Fails with
+     * `INVALID_PARAMS` when `project.href` is not an in-app path.
+     */
     setActive: {
       params: {
         project: ProjectRef | null;
