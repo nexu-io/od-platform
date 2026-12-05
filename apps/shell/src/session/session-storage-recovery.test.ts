@@ -201,3 +201,64 @@ it.each([false, true])(
     expect(session.intents.read()?.intent ?? null).toEqual(logout ? null : example);
   },
 );
+
+it("holds an ambiguous legacy marker until a later logout proves it stale", async () => {
+  const service = stubService();
+  const local = memoryStore();
+  const storage = persistence(local);
+  storage.set("auth.logout-sync", "1000");
+  storage.set(
+    "auth.intent-generation",
+    JSON.stringify({ revision: "second", before: "1000", after: "1000" }),
+  );
+  const raw = JSON.stringify({
+    ...example,
+    accountId: "user-a",
+    logoutAt: 1000,
+    savedAt: Date.now(),
+  });
+  storage.set("auth.pending-intent", raw, "session");
+  const reader = setup({ storage, track: noTrack }).session;
+  await reader.getAccount();
+  expect(reader.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBe(raw);
+  await setup({ storage: persistence(local), track: noTrack }).session.signOut();
+  service.setAccount(account);
+  await reader.getAccount(true);
+  expect(reader.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBeNull();
+});
+
+it("keeps an ownerless legacy record on hold across account confirmations", async () => {
+  stubService();
+  const storage = persistence();
+  const raw = JSON.stringify({ ...example, savedAt: Date.now() });
+  storage.set("auth.had-session", "1", "session");
+  storage.set("auth.pending-intent", raw, "session");
+  for (let reload = 0; reload < 2; reload++) {
+    const session = setup({ storage, track: noTrack }).session;
+    await session.getAccount();
+    expect(session.intents.read()).toBeNull();
+    expect(storage.get("auth.pending-intent", "session")).toBe(raw);
+  }
+});
+
+it("holds an older guest copy when both binding and cleanup are denied", async () => {
+  stubService();
+  const tab = memoryStore();
+  const storage = persistence(memoryStore(), tab);
+  const raw = JSON.stringify({ ...example, accountId: null, savedAt: Date.now() });
+  storage.set("auth.pending-intent", raw, "session");
+  const deny = () => {
+    throw new DOMException("Read only", "SecurityError");
+  };
+  const writes = vi.spyOn(tab, "setItem").mockImplementation(deny);
+  const deletes = vi.spyOn(tab, "removeItem").mockImplementation(deny);
+  await setup({ storage, track: noTrack }).session.getAccount();
+  writes.mockRestore();
+  deletes.mockRestore();
+  const session = setup({ storage, track: noTrack }).session;
+  await session.getAccount();
+  expect(session.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBe(raw);
+});
