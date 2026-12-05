@@ -62,7 +62,7 @@ export function ShellProvider(props: ShellProviderProps): JSX.Element {
     (): ShellBinding => ({ context, sdk: current, core, titles }),
     [context, current, core, titles],
   );
-  return createElement(ShellContext.Provider, { value: binding }, children);
+  return createElement(ShellContext, { value: binding }, children);
 }
 
 /**
