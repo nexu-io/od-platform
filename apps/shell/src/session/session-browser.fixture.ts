@@ -96,13 +96,13 @@ export function autoLoadIframes(onLoad?: (src: string) => void) {
   const originalAppendChild = document.body.appendChild.bind(document.body);
   const iframes: string[] = [];
   vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
-    const result = originalAppendChild(node);
     if (node instanceof HTMLIFrameElement) {
+      node.srcdoc = "<title>Silent sign-in</title>";
       iframes.push(node.src);
       onLoad?.(node.src);
       queueMicrotask(() => node.dispatchEvent(new Event("load")));
     }
-    return result;
+    return originalAppendChild(node);
   }) as typeof document.body.appendChild);
   return iframes;
 }

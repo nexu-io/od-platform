@@ -127,9 +127,11 @@ it.fails("A3 [M1]: 401 arriving during initial silent login should reuse the in-
   const pendingIframes: HTMLIFrameElement[] = [];
   const originalAppendChild = document.body.appendChild.bind(document.body);
   vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
-    const result = originalAppendChild(node);
-    if (node instanceof HTMLIFrameElement) pendingIframes.push(node);
-    return result;
+    if (node instanceof HTMLIFrameElement) {
+      pendingIframes.push(node);
+      return node;
+    }
+    return originalAppendChild(node);
   }) as typeof document.body.appendChild);
   vi.stubGlobal(
     "fetch",
@@ -151,11 +153,9 @@ it.fails("A3 [M1]: 401 arriving during initial silent login should reuse the in-
   });
 
   const bootLoad = session.getAccount();
-  await new Promise((r) => setTimeout(r, 10));
-  expect(pendingIframes).toHaveLength(1);
+  await vi.waitFor(() => expect(pendingIframes).toHaveLength(1));
 
   const r401 = session.reportAuthFailure({ status: 401 });
-  await new Promise((r) => setTimeout(r, 10));
   for (const f of pendingIframes) f.dispatchEvent(new Event("load"));
   await Promise.all([bootLoad, r401]);
 

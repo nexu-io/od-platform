@@ -7,7 +7,7 @@ import { createTracking } from "../tracking/tracking.ts";
 import { sessionProvider } from "./provider.ts";
 import { createSession } from "./session.ts";
 
-export const product = "/product-service";
+const product = "/product-service";
 export const auth = "/browser-auth";
 const home = "/alpha/explore";
 export const intent: PendingIntent = {

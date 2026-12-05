@@ -7,7 +7,13 @@
     },
     "apps/gateway": {},
     "apps/shell": {
-      "project": ["**/*.{ts,tsx,css}!", "!vite.config.ts!", "!vite/**!", "!env.ts!"]
+      "project": [
+        "**/*.{ts,tsx,css}!",
+        "!vite.config.ts!",
+        "!vite/**!",
+        "!env.ts!",
+        "!src/session/*.fixture.ts!"
+      ]
     },
     "packages/*": {
       "project": ["src/**/*.{ts,tsx}!", "!src/**/*.fixture.ts!"]
