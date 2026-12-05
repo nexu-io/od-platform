@@ -1,0 +1,21 @@
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS build
+WORKDIR /workspace
+RUN npm install --global pnpm@12.26.0
+COPY . .
+RUN pnpm install --frozen-lockfile
+RUN pnpm --filter '@opendesignai/gateway...' --filter '@opendesignai/shell...' -r run build
+RUN pnpm --filter @opendesignai/gateway deploy --prod --legacy /runtime
+
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
+WORKDIR /app
+COPY --from=build /workspace/apps/gateway/dist/ ./dist/
+COPY --from=build /runtime/node_modules/ ./node_modules/
+COPY --from=build /workspace/apps/shell/dist/ ./shell/
+COPY --from=build /workspace/registry/products.json ./registry/products.json
+ENV NODE_ENV=production \
+    PORT=8787 \
+    OD_SHELL_DIR=/app/shell \
+    OD_REGISTRY_PATH=/app/registry/products.json
+USER node
+EXPOSE 8787
+CMD ["node", "dist/main.mjs"]

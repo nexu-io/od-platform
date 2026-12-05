@@ -1,0 +1,51 @@
+# Gateway
+
+The gateway loads the product registry at startup, publishes its public fields at
+`/__od/registry` and forwards product requests. Set `OD_SHELL_DIR` to also serve the built shell
+from the same origin. Local development uses Vite's proxy with `OD_SHELL_DIR` unset.
+
+| Environment variable     | Default                                                                            | Purpose                                                                                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                   | `8787`                                                                             | HTTP listener port, an integer from 1 to 65535.                                                                                                                      |
+| `OD_REGISTRY_PATH`       | Repository `registry/products.json`, or `/app/registry/products.json` in the image | Registry file. The image includes an empty product registry for smoke tests.                                                                                         |
+| `OD_SHELL_DIR`           | Unset, or `/app/shell` in the image                                                | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                                              |
+| `OD_SHUTDOWN_TIMEOUT_MS` | `25000`                                                                            | Maximum drain duration in milliseconds. The default leaves five seconds within a 30-second container termination grace period. Set it below the actual grace period. |
+
+## Routing and cache behavior
+
+| Request                                                                                                    | Result                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Health, readiness and public registry                                                                      | Gateway JSON, including for HTML navigation requests.                                                                                           |
+| Product API or migration route, including MCP, OAuth and OAuth well-known metadata                         | Product response, or the existing JSON error for a disabled product.                                                                            |
+| Existing shell file on GET or HEAD                                                                         | Static file. Vite's hashed assets under `/assets/` use `public, max-age=31536000, immutable`. HTML uses `no-store`. Other files use `no-cache`. |
+| Unmatched page URL on GET or HEAD with an explicit, acceptable `text/html`                                 | `index.html` with `Cache-Control: no-store` and `Vary: Accept`.                                                                                 |
+| Missing assets under `/assets/`, unhandled `/__od/` or `/.well-known/` paths, and other unmatched requests | 404.                                                                                                                                            |
+
+`/healthz` is the liveness probe. `/readyz` returns 200 after the gateway validates the
+registry and begins listening. On SIGTERM the gateway marks itself unready before closing
+the listener. A readiness request that still reaches it returns 503. In-flight HTTP responses
+and SSE can finish during the drain. At the deadline the gateway closes remaining connections
+and exits.
+
+## Run the container locally
+
+Run from the repository root.
+
+```sh
+docker build --tag od-platform-gateway:local .
+docker run --rm --name od-platform-gateway --stop-timeout 30 -p 127.0.0.1:8787:8787 od-platform-gateway:local
+```
+
+From another terminal, check the probes, an HTML deep link and the public registry.
+
+```sh
+curl -fsS http://127.0.0.1:8787/healthz
+curl -fsS http://127.0.0.1:8787/readyz
+curl -fsSI -H 'Accept: text/html' http://127.0.0.1:8787/motion/explore
+curl -fsS http://127.0.0.1:8787/__od/registry
+docker stop od-platform-gateway
+```
+
+For an environment registry, mount a readable JSON file into the container and set
+`OD_REGISTRY_PATH` to its container path. The image runs as the `node` user and listens on
+port 8787 by default. Configure the probes and termination grace period in the deployment.
