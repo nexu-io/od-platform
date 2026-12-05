@@ -1,0 +1,152 @@
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      contracts-sha256: ${{ steps.pack.outputs.contracts-sha256 }}
+      shell-sdk-sha256: ${{ steps.pack.outputs.shell-sdk-sha256 }}
+      node-version: ${{ steps.node.outputs.node-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Check the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release tags must point to a reviewed commit on main."
+            exit 1
+          fi
+          for package in contracts shell-sdk; do
+            version=$(jq -er .version "packages/$package/package.json")
+            if [[ "$TAG" != "v$version" ]]; then
+              echo "::error::The release tag must match the version of $package (v$version)."
+              exit 1
+            fi
+          done
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+
+      - name: Pack both packages
+        id: pack
+        run: |
+          dir="$RUNNER_TEMP/pack"
+          mkdir -p "$dir"
+          for package in contracts shell-sdk; do
+            name="@opendesignai/$package"
+            tarball="$dir/$package.tgz"
+            pnpm --filter "$name" pack --out "$tarball"
+            manifest=$(tar -xzOf "$tarball" package/package.json)
+            version=$(jq -er .version <<< "$manifest")
+            if ! dist_tag=$(jq -er '.publishConfig.tag | strings | select(test("[^[:space:]]"))' <<< "$manifest"); then
+              echo "::error::The packed $name must declare a non-blank publishConfig.tag."
+              exit 1
+            fi
+            if [[ "${version%%+*}" == *-* && "$dist_tag" == latest ]]; then
+              echo "::error::$name is a prerelease and needs a dist-tag other than latest."
+              exit 1
+            fi
+            if [[ "$package" == shell-sdk ]]; then
+              if [[ "$dist_tag" != "$contracts_dist_tag" ]]; then
+                echo "::error::The packed SDK and contracts must use the same publishConfig.tag."
+                exit 1
+              fi
+              if ! dependency=$(jq -er '.dependencies["@opendesignai/contracts"] | strings | select(length > 0)' <<< "$manifest"); then
+                echo "::error::The packed SDK must declare an @opendesignai/contracts dependency."
+                exit 1
+              fi
+              if [[ "$dependency" != "$version" ]]; then
+                echo "::error::The packed SDK must depend on the contracts at the same version."
+                exit 1
+              fi
+            else
+              contracts_dist_tag="$dist_tag"
+            fi
+            echo "Packed $name@$version (dist-tag: $dist_tag)"
+            sha256=$(sha256sum "$tarball" | cut -d ' ' -f 1)
+            echo "${package}-sha256=$sha256" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      id-token: write # npm exchanges the GitHub OIDC token for a publish token.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ needs.verify.outputs.node-version }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+
+      - name: Verify both tarballs
+        env:
+          CONTRACTS_SHA256: ${{ needs.verify.outputs.contracts-sha256 }}
+          SDK_SHA256: ${{ needs.verify.outputs.shell-sdk-sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          printf '%s  contracts.tgz\n%s  shell-sdk.tgz\n' "$CONTRACTS_SHA256" "$SDK_SHA256" |
+            sha256sum --check --strict -
+
+      - name: Publish contracts, then shell SDK
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          npm --version
+          for package in contracts shell-sdk; do
+            tarball="./$package.tgz"
+            manifest=$(tar -xzOf "$tarball" package/package.json)
+            name=$(jq -er .name <<< "$manifest")
+            dist_tag=$(jq -er .publishConfig.tag <<< "$manifest")
+            if ! npm publish "$tarball" --tag="$dist_tag" --access public --provenance --ignore-scripts; then
+              integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+              if ! remote_integrity=$(npm view "$name@$dist_tag" dist.integrity --prefer-online) ||
+                [[ "$remote_integrity" != "$integrity" ]]; then
+                echo "::error::Publishing $name@$dist_tag failed and the registry did not confirm the packed tarball's integrity."
+                exit 1
+              fi
+              echo "$name@$dist_tag already points to this tarball."
+            fi
+          done

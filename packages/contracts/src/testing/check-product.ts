@@ -19,6 +19,7 @@ import { watchGlobalEffects, type GlobalEffects } from "./global-effects.ts";
 import { watchRuntimeEffects } from "./runtime-effects.ts";
 
 export type CheckId =
+  | "unknown"
   | "environment"
   | "manifest.valid"
   | "manifest.negotiation"

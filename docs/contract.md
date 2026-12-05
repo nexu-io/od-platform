@@ -3,18 +3,17 @@
 This is the contract between the od-platform shell and openX product apps (Motion, Game,
 …). It lives in two packages:
 
-| Package                           | What it holds                                                                                                                                             |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@opendesignai/contracts`         | Manifest types and validation, the host bridge, capability definitions, negotiation, the manifest JSON Schema. Zero runtime dependencies.                 |
-| `@opendesignai/contracts/testing` | Contract tests a product runs in its own CI: a fake shell and `checkProduct()`.                                                                           |
-| `@opendesignai/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@opendesignai/contracts`.                                                         |
-| `@opendesignai/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). React is a peer dependency. |
+| Package                           | What it holds                                                                                                                                                         |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@opendesignai/contracts`         | Manifest types and validation, the host bridge, capability definitions, negotiation, the manifest JSON Schema. Zero runtime dependencies.                             |
+| `@opendesignai/contracts/testing` | Contract tests a product runs in its own CI: a fake shell and `checkProduct()`.                                                                                       |
+| `@opendesignai/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@opendesignai/contracts`.                                                                     |
+| `@opendesignai/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). Requires React and React DOM `^19.2.0`. |
 
-Status: `0.1.0-alpha.0`. The contract stays pre-release while Motion is the only product on
-it; it gets a stable version after Game joins as the second one. The packages are not
-published yet: they will be published to the public npm registry with the `alpha` dist-tag.
-CI will publish them with npm trusted publishing (OIDC); that is not configured yet. License:
-Apache-2.0.
+Version `0.1.0-alpha.0` (Apache-2.0). The contract stays in pre-release until Game joins Motion.
+The packages are not published yet. They will use the public npm registry and the `alpha`
+dist-tag. CI will use npm trusted publishing (OIDC) after the
+[manual first release](release.md).
 
 The rules follow the desktop host contract (`UniversalHostBridge` in openmotion
 `shared/desktop-contract.ts`): only the envelope is frozen, features live in capabilities that
@@ -497,8 +496,9 @@ the bridge, but must not go through `window` either.
 | `listModels`           | `{ kind?, refresh? }` → `{ status, gateway?, models: [{ id, provider, modelId, label, kind, enabled }], defaults }` |
 | event `catalogChanged` | `null`                                                                                                              |
 
-`status` is `ready`, `empty`, `auth-required` or `unavailable`. Shells may leave this
-capability out; list it under `optionalCapabilities`.
+`status` is `ready`, `empty`, `auth-required` or `unavailable`. List `models@1` under
+`optionalCapabilities`. Use `gateway: "mock"` and mock implementations of `billing@1` and
+`session@1` only for local development and tests.
 
 ### Using capabilities from product code
 
@@ -636,8 +636,11 @@ for setup, options, checks and detection limits.
 - **Capabilities:** methods and events are added within a major, never changed or removed. A
   redesign ships as a new major (`session@2`) next to the old one; products move at their own
   pace and a shell offers both while anyone needs the old one.
-- **`specVersion`:** bumps only when the envelope itself must change incompatibly. A shell
-  accepts every `specVersion` up to its own.
+- **`specVersion`:** bumps only for incompatible envelope changes.
+  A shell accepts every `specVersion` up to its own. `compareSpecVersions()` returns
+  `Math.sign(Number(a) - Number(b))` for positive decimal integer strings and `NaN` for
+  malformed strings. Rounding can equate adjacent integers, and two infinities return `NaN`.
+  Exact integer comparison would change negotiation at those boundaries (see [follow-ups](#follow-ups)).
 - **Packages:** pre-release (`0.x-alpha`) during the pilot. Not published yet; they will be
   published as `@opendesignai/*` under the `alpha` dist-tag.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
@@ -674,10 +677,24 @@ for setup, options, checks and detection limits.
   | `HostErrorCode` | `INTERNAL_ERROR`              | §1.3            |
   | `RuntimeMode`   | `web`                         | §1.2            |
   | `SessionState`  | `unavailable`                 | §2, `session@1` |
+  | `CheckId`       | `unknown`                     | §6 below        |
 
-  The list is `WIDENABLE_UNIONS` in `scripts/lib/api-diff.mjs`. A union joins it only together
-  with such a rule here; `models@1` `status` and `NegotiationOutcome` have none, so they are
-  closed.
+  Use a default branch for unfamiliar `CheckId` values. Use `unknown` as the display category,
+  preserve the reported id and diagnostics, and use `status`, `severity` and `ContractReport.ok`
+  to report failures. `checkProduct()` never reports `unknown` itself.
+
+  `WIDENABLE_UNIONS` in `scripts/lib/api-diff.mjs` lists the open unions. `models@1` `status`
+  and `NegotiationOutcome` are closed. `leaveRequested.reason` stays closed to `navigate`,
+  `unmount` and `close`. Add an optional field for finer distinctions. Keep `gateReason` closed
+  by sending `other` for new reasons and putting the detail in a new optional field.
+
+### Follow-ups
+
+- Export a Standard Schema v1 (`~standard`) adapter over `validateManifest()`.
+- Consider optional metadata for models (`contextWindow`, `modalities`), billing and
+  storage as needs emerge. Export new types or helpers for these additions as needed.
+- Add optional `LocaleOption.dir` when consumers need text direction from the locale list.
+- Review the compatibility impact of changing `specVersion` comparison to exact integers.
 
 ## 7. Not in v1
 
@@ -720,74 +737,4 @@ Where each of Motion's current URLs goes under `/motion`, and who owns each page
 
 ## 10. Open questions
 
-Decided in this version:
-
-- The product id is the manifest `name` (§1.4). The product's message and tool namespaces are
-  that name; the manifest has no separate fields for them.
-- Each product has one mount point, under `/<name>` (§1.2). A product with its own React root
-  and router mounted there works in a browser, with the shell coordinating the two routers
-  (§1.2, verified in B2a).
-- Runtime modes say where the app is presented; backend differences are `features` (§1.2).
-- Storage keys are `od.<name>.v<schemaVersion>.<key>` (§2, `storage@1`).
-- The platform provides `@opendesignai/shell-sdk/react` (§8).
-- The two differences from the desktop host contract stay (§1.3).
-- The API guard lets the open unions gain members and ignores the order of union members
-  (§6).
-- The API guard follows the elements of arrays of object literals: an element gains optional
-  members like any object type (§6).
-- Interface methods and properties of function type gain optional trailing parameters like
-  functions (§6).
-- Motion keeps all of its pages during the pilot
-  ([Motion's migration](motion-migration.md#2-urls)), and the settings page's MCP section only
-  links to Motion's MCP setup page (§2, `chrome@1`).
-- **`common` messages.** There is no `common` mechanism during the pilot; products keep the
-  common strings they need (§8). Decided again when Game joins.
-- **Navigation labels** are written per locale in the manifest, `od.app.nav[].label_i18n`, with
-  `label` as the source text (§1.1). The shell shows them without loading the product.
-- **`features`** are set per product and environment in the registry entry, published by
-  `/__od/registry` and passed as `env.features`; values are booleans, keys are named by the
-  product that reads them (§1.2). The shell's own settings (`home`, `links`) live in the same
-  registry file but outside this package, so changing them is no change to the contract.
-- **The React entry and trackers.** `useShellSdk()` gives React components the SDK built from the
-  shell's capability list; `ShellProviderProps.sdk` passes one in. A tracker created once sends
-  through the mount connected when a call runs; a product that runs several mounts at once
-  creates one tracker per mount ([Using capabilities](using-capabilities.md#from-react)).
-- **`/`** leads to the registry's `home` (`/motion/explore` during the pilot); without one, or
-  when it leads into a product that is not enabled, to the first enabled product that can
-  load, else the first enabled product. The settings page's MCP link comes from the
-  registry's `links` ([the shell](shell.md#registry)).
-- **Redirects** of old URLs are a data file in this repository, `registry/redirects.json`,
-  run by the shell's generic matcher. Old links on `/` with a query string or a hash go to
-  `/motion/` as they are, and Motion reads them
-  ([Motion's migration](motion-migration.md#2-urls)).
-- **Styles.** The shell alone carries a preflight and the design system's base styles, in the
-  first layer, `od`; products carry no preflight and need no class prefix; the shell's classes
-  start with `od-` (§4).
-- **Theme.** The shell owns the theme and the tokens. It writes `data-od-ui` and `data-theme`
-  (`light` or `dark`, never absent; `paper` is retired) on `<html>`, and defines the tokens,
-  `--od-*` with `--motion-*` aliases until B3 is done, under `:where([data-od-ui])`. It keeps
-  the preference and owns `theme-color` and `color-scheme`; `web` defaults to `dark`,
-  `embedded` follows the system. Products read `data-theme`, never write it, keep their own
-  markers on their mount root and open the switch with `openSettings({ section:
-  "appearance" })`; no `theme@1` (§4).
-- **Portals** stay inside the product's mount element, never in `document.body` (§4).
-- **The `od` layer** is the shell's alone: products never declare it or write into it (§4).
-- **Reloads.** Only the shell reloads the page (§4).
-
-Still open, with the step that has to settle each one and the current leaning:
-
-1. **Motion's analytics series** (§1.4). Settle in B3. Whether Motion needs
-   `od.tracking.product` to continue its series depends on how its current events record the
-   product on the server; B3 checks that first. Motion's tracker sends no product field today,
-   so the server probably derives it from the endpoint (not verified).
-2. **Tracker receipts** ([Motion's migration](motion-migration.md#1-moving-off-the-shell-modules)).
-   Settle in B3. The tracker maps the shell's answers to Motion's old receipts; the alternative
-   is an optional field in the `tracking@1` results that carries the receipt. Leaning: keep the
-   mapping, and close this once B3 confirms that no Motion code depends on the receipt values;
-   a search found only code that waits for the promise.
-
-Not verified yet: a product that brings its own router and React root through `mount()` has run
-in a browser only with build-time composition (B2a: the product is a package in the shell's
-build). Under module federation (S3 verified remote components under the host's router) it has
-not run. This needs a run, not a decision: B4 adds a minimal case, a remote module that exports
-`mount`, or B7 runs it.
+See [contract open questions](contract-open-questions.md) for pilot decisions and remaining questions.

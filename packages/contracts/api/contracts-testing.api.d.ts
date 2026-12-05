@@ -115,6 +115,7 @@ export declare function requestFakeLeave(
 ): Promise<boolean>;
 export declare function createFakeHost(options: FakeHostOptions): FakeHost;
 type CheckId =
+  | "unknown"
   | "environment"
   | "manifest.valid"
   | "manifest.negotiation"
