@@ -72,6 +72,20 @@ describe("validateRegistry", () => {
     expect(() => parseRegistry(JSON.stringify({ products: [], ...settings }))).toThrow(problem);
   });
 
+  it.each([null, 42, "", "zh-HK", "EN", "unsupported"])(
+    "rejects a default locale without a shell catalog: %j",
+    (defaultLocale) => {
+      expect(validateRegistry({ products: [], defaultLocale })).toEqual([
+        "defaultLocale must be a supported shell locale",
+      ]);
+    },
+  );
+
+  it("publishes the default locale with the shell settings", () => {
+    const file = parseRegistry(JSON.stringify({ products: [], defaultLocale: "pt-BR" }));
+    expect(publishRegistry(file)).toEqual({ products: [], defaultLocale: "pt-BR" });
+  });
+
   it("loads valid runtime settings from a registry file", () => {
     const settings = {
       products: [],

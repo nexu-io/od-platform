@@ -74,7 +74,7 @@ describe("shellOffer", () => {
         .filter(({ status }) => status === "available")
         .map(({ name }) => name)
         .toSorted(),
-    ).toEqual(["chrome", "events", "projects", "storage", "tracking"]);
+    ).toEqual(["chrome", "events", "i18n", "projects", "storage", "tracking"]);
   });
 });
 
@@ -93,6 +93,80 @@ describe("tracking@1", () => {
         data: { accepted: false },
       },
     );
+  });
+});
+
+describe("i18n@1", () => {
+  it("offers supported locales and broadcasts only after changing the saved choice", async () => {
+    const storage = new Map([["motion.studio.locale", "ja"]]);
+    const setLocale = vi.fn<(locale: string) => void>();
+    const shell = createShell({
+      registry: { products: [{ name: "alpha" }, { name: "beta" }] },
+      loaders: [],
+      history,
+      locale: "en",
+      ask: () => true,
+      setDocumentTitle() {},
+      defaultTitle: "OpenDesign",
+      storage: {
+        open: () => ({
+          getItem: (key) => storage.get(key) ?? null,
+          setItem: (key, value) => {
+            storage.set(key, value);
+          },
+          removeItem: (key) => {
+            storage.delete(key);
+          },
+        }),
+      },
+    });
+    const alpha = createProductBridge("alpha", shell.providersFor("alpha"));
+    const beta = createProductBridge("beta", shell.providersFor("beta"));
+    for (const [name, product] of [
+      ["alpha", alpha],
+      ["beta", beta],
+    ] as const) {
+      shell.sessions.register(name, { emit: product.emit, disposed: Promise.resolve() });
+      product.bridge.subscribe("i18n@1", "localeChanged", (payload) => {
+        expect(storage.get("od.shell.v1.locale")).toBe("zh-CN");
+        expect(payload).toEqual({ locale: "zh-CN" });
+        setLocale(name);
+      });
+    }
+    await expect(alpha.bridge.invoke("i18n@1", "getLocale")).resolves.toEqual({
+      ok: true,
+      data: { locale: "ja" },
+    });
+    expect(storage.get("od.shell.v1.locale")).toBe("ja");
+    expect(storage.get("motion.studio.locale")).toBe("ja");
+    const list = await alpha.bridge.invoke("i18n@1", "listLocales");
+    expect(list).toMatchObject({
+      ok: true,
+      data: {
+        locales: expect.arrayContaining([
+          { code: "zh-CN", label: "简体中文" },
+          { code: "pt-BR", label: "Português (BR)" },
+        ]),
+      },
+    });
+    if (list.ok) expect(list.data.locales).toHaveLength(11);
+    await expect(
+      alpha.bridge.invoke("i18n@1", "setLocale", { locale: "zh-HK" }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: "INVALID_PARAMS" },
+    });
+    for (let repeat = 0; repeat < 2; repeat++) {
+      await expect(
+        alpha.bridge.invoke("i18n@1", "setLocale", { locale: "zh-CN" }),
+      ).resolves.toEqual({
+        ok: true,
+        data: { locale: "zh-CN" },
+      });
+    }
+    expect(shell.locale).toBe("zh-CN");
+    expect(setLocale.mock.calls).toEqual([["alpha"], ["beta"]]);
+    expect(storage.get("motion.studio.locale")).toBe("zh-CN");
   });
 });
 

@@ -16,14 +16,14 @@ test("a deep link mounts the product at its sub-path, with its features and cont
 
   await page.getByRole("link", { name: "Home", exact: true }).click();
   await expect(page.getByTestId("alpha-context")).toHaveText(
-    /basePath \/alpha · mode web · locale en-US · i18n@1 en-US/,
+    /basePath \/alpha · mode web · locale en · i18n@1 en/,
   );
 });
 
 test("the navigation shows label_i18n and title_i18n for the shell's locale", async ({
   browser,
 }) => {
-  const context = await browser.newContext({ locale: "zh-CN" });
+  const context = await browser.newContext({ locale: "zh-HK" });
   const page = await context.newPage();
   await page.goto("/alpha");
   const nav = shellNav(page);
