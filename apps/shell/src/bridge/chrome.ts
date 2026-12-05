@@ -10,7 +10,10 @@ import {
   provideCapability,
   type HostCapabilityProvider,
   type LeaveGuard,
+  type SignInRequest,
 } from "@opendesignai/contracts";
+
+import { isPendingIntent } from "../session/intents.ts";
 
 /** What `chrome@1` needs from the shell, for the product it is bound to. */
 export interface ChromeHost {
@@ -19,6 +22,7 @@ export interface ChromeHost {
   setTitle(title: string | null): void;
   setLeaveGuard(guard: LeaveGuard | null, id?: string): void;
   confirmLeave?(requestId: string): boolean;
+  requestSignIn?(request: SignInRequest): boolean;
 }
 
 const invalidPath = (field: string) =>
@@ -37,10 +41,19 @@ export function chromeProvider(host: ChromeHost): HostCapabilityProvider {
       return hostOk(null);
     },
     openSettings: () => hostErr("UNSUPPORTED", "settings arrive with B2c"),
-    requestSignIn: ({ returnTo }) =>
-      returnTo !== undefined && !isInAppPath(returnTo)
-        ? invalidPath("returnTo")
-        : hostOk({ started: false }),
+    requestSignIn: (request) => {
+      const { returnTo, intent, mode, hookId, entryId } = request;
+      if (returnTo !== undefined && !isInAppPath(returnTo)) return invalidPath("returnTo");
+      if (
+        (intent !== undefined && !isPendingIntent(intent)) ||
+        (mode !== undefined && mode !== "account" && mode !== "guest") ||
+        (hookId !== undefined && typeof hookId !== "string") ||
+        (entryId !== undefined && typeof entryId !== "string")
+      ) {
+        return hostErr("INVALID_PARAMS", "Invalid sign-in request");
+      }
+      return hostOk({ started: host.requestSignIn?.(request) ?? false });
+    },
     setTitle: ({ title }) => {
       if (title !== null && typeof title !== "string") {
         return hostErr("INVALID_PARAMS", "title must be a string or null");

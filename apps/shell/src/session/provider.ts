@@ -1,0 +1,49 @@
+import { hostErr, hostOk, isInAppPath, provideCapability } from "@opendesignai/contracts";
+import { sessionApi } from "./api.ts";
+import { isPendingIntent } from "./intents.ts";
+import type { createSession } from "./session.ts";
+
+export function sessionProvider(session?: ReturnType<typeof createSession>, product?: string) {
+  const configured = session?.configured ?? sessionApi(product, undefined).configured;
+  return provideCapability(
+    "session@1",
+    {
+      async getAccount({ refresh }) {
+        if (refresh !== undefined && typeof refresh !== "boolean")
+          return hostErr("INVALID_PARAMS", "refresh must be a boolean");
+        return hostOk(session ? await session.getAccount(refresh) : { state: "unavailable" });
+      },
+      async reportAuthFailure(failure) {
+        const { status, code, message, returnTo } = failure;
+        if (
+          !Number.isInteger(status) ||
+          status < 100 ||
+          status > 599 ||
+          (code !== undefined && typeof code !== "string") ||
+          (message !== undefined && typeof message !== "string") ||
+          (returnTo !== undefined && !isInAppPath(returnTo))
+        ) {
+          return hostErr(
+            "INVALID_PARAMS",
+            "Expected an HTTP status and an optional in-app return path",
+          );
+        }
+        return hostOk(session ? await session.reportAuthFailure(failure) : { handled: false });
+      },
+      savePendingIntent({ intent }) {
+        if (!isPendingIntent(intent))
+          return hostErr("INVALID_PARAMS", "Expected a pending intent with an in-app return path");
+        session?.intents.save(intent);
+        return hostOk(null);
+      },
+      readPendingIntent() {
+        return hostOk({ intent: session?.intents.read()?.intent ?? null });
+      },
+      clearPendingIntent() {
+        session?.intents.clear();
+        return hostOk(null);
+      },
+    },
+    configured ? {} : { status: "degraded", reason: "The account service is not configured" },
+  );
+}

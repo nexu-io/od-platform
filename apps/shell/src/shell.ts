@@ -22,6 +22,8 @@ import type { ShellNavigation } from "./routing/navigation.ts";
 import { compileRedirects, matchRedirect, type RedirectTable } from "./routing/redirects.ts";
 import { createPersistence, type PersistenceOptions } from "./storage/persistence.ts";
 import type { ShellRegistry } from "./registry.ts";
+import { sessionProvider } from "./session/provider.ts";
+import { createSession } from "./session/session.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
@@ -42,6 +44,7 @@ export interface Shell {
   events: ReturnType<typeof createEvents>;
   storage: ReturnType<typeof createPersistence>["shell"];
   tracking: ReturnType<typeof createTracking>;
+  session: ReturnType<typeof createSession>;
   trackShell(
     event: TrackEvent,
     href?: string,
@@ -70,7 +73,11 @@ export interface ShellOptions {
 
 export function createShell(options: ShellOptions): Shell {
   const { registry } = options;
-  const products = buildCatalog(registry.products, options.loaders, shellOffer());
+  const products = buildCatalog(
+    registry.products,
+    options.loaders,
+    shellOffer(registry.services?.product),
+  );
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
   const rules = compileRedirects(redirectTable as RedirectTable);
@@ -103,6 +110,23 @@ export function createShell(options: ShellOptions): Shell {
     },
   });
   options.setDocumentLocale?.(i18n.getSnapshot().locale);
+  const session = createSession({
+    product: registry.services?.product,
+    auth: registry.services?.auth,
+    pricing: registry.links?.pricing,
+    get locale() {
+      return i18n.getSnapshot().locale;
+    },
+    storage: persistence.shell,
+    tracking,
+    href: () => options.history.href(),
+    trackingProduct: () => {
+      const product = routeProduct(options.history.href()) ?? routeProduct(home);
+      return product ? trackingProduct(product.name) : "shell";
+    },
+    track: (event) => shell.trackShell(event),
+    accountChanged: (account) => sessions.broadcast("session@1", "accountChanged", account),
+  });
   let titleOwner: string | null = null;
   const shell: Shell = {
     get locale() {
@@ -121,6 +145,7 @@ export function createShell(options: ShellOptions): Shell {
     events: createEvents(sessions),
     storage: persistence.shell,
     tracking,
+    session,
     trackShell(event, href = options.history.href()) {
       const product = routeProduct(href) ?? routeProduct(home);
       return product
@@ -144,10 +169,12 @@ export function createShell(options: ShellOptions): Shell {
         setLeaveGuard(guard, id) {
           if (guardActive()) guards.set(product, guard, id);
         },
+        requestSignIn: session.requestSignIn,
         confirmLeave: (requestId) => guardActive() && guards.confirm(product, requestId),
       };
       return [
         ...placeholderProviders(),
+        sessionProvider(session),
         trackingProvider(tracking, trackingProduct(product)),
         i18n.provider,
         shell.events.provider,
@@ -172,10 +199,11 @@ export function createShell(options: ShellOptions): Shell {
  *
  * @internal Exported for its tests; knip --production ignores it.
  */
-export function shellOffer(): HostOffer {
+export function shellOffer(productService?: string): HostOffer {
   const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
   return offerOf([
     ...placeholderProviders(),
+    sessionProvider(undefined, productService),
     trackingProvider(
       { track: async () => hostOk({ accepted: false }), flush: async () => {} },
       "shell",

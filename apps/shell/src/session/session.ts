@@ -1,0 +1,404 @@
+import {
+  isInAppPath,
+  type AuthFailure,
+  type AuthFailureOutcome,
+  type SessionAccount,
+  type SignInRequest,
+  type TrackEvent,
+} from "@opendesignai/contracts";
+import type { createPersistence } from "../storage/persistence.ts";
+import type { createTracking } from "../tracking/tracking.ts";
+import { accountState, sessionApi, type AccountSummary } from "./api.ts";
+import { oneTapAttribution } from "./attribution.ts";
+import { disableGoogleAutoSelect } from "./google.ts";
+import { pendingIntents } from "./intents.ts";
+import { oneTap } from "./one-tap.ts";
+import { campaignPricingHref, openPricing } from "./pricing.ts";
+import { silentSignIn } from "./silent.ts";
+import { sessionSync, type SessionChange } from "./sync.ts";
+
+const hadSessionKey = "auth.had-session";
+const optOutKey = "auth.silent-opt-out";
+const suppressOnceKey = "auth.one-tap-suppress-once";
+const loginPendingKey = "auth.login-pending";
+type Storage = ReturnType<typeof createPersistence>["shell"];
+
+type SessionOptions = {
+  product: string | undefined;
+  auth: string | undefined;
+  pricing: string | undefined;
+  locale: string;
+  storage: Storage;
+  tracking: ReturnType<typeof createTracking>;
+  trackingProduct(): string;
+  track(event: TrackEvent): Promise<unknown>;
+  href(): string;
+  accountChanged(account: SessionAccount): void;
+};
+
+type SessionView = AccountSummary & {
+  loading: boolean;
+  busy: boolean;
+  message: string;
+  hasDraft: boolean;
+};
+
+function optional<T>(operation: () => T): T | undefined {
+  try {
+    return operation();
+  } catch {
+    return undefined;
+  }
+}
+
+export function createSession(options: SessionOptions) {
+  const { storage, tracking } = options;
+  const api = sessionApi(options.product, options.auth);
+  const intents = pendingIntents(storage);
+  const attribution = oneTapAttribution(storage);
+  const listeners = new Set<() => void>();
+  let view: SessionView = {
+    ...accountState("unavailable"),
+    loading: true,
+    busy: false,
+    message: "",
+    hasDraft: false,
+  };
+  let attemptedInitial = false;
+  let suppressOneTap = false;
+  let hadSession = false;
+  let optedOutInPage = false;
+  let recovery: Promise<AuthFailureOutcome> | undefined;
+  let read:
+    | { controller: AbortController; promise: Promise<SessionAccount>; forced: boolean }
+    | undefined;
+  let recoveryReturnTo: string | undefined;
+
+  function update(patch: Partial<SessionView>) {
+    view = { ...view, ...patch };
+    for (const listener of listeners) listener();
+  }
+
+  function publish(summary: AccountSummary, change?: SessionChange, fromPeer = false) {
+    const previous = view.account;
+    const { account } = summary;
+    if (account.state === "signed-in") {
+      hadSession = true;
+      optedOutInPage = false;
+      optional(() => storage.set(hadSessionKey, "1", "session"));
+      if (storageFlag(optOutKey)) optional(() => storage.remove(optOutKey));
+      optional(intents.restore);
+      recoveryReturnTo = undefined;
+      tracking.setIdentity(
+        summary.appUserId ?? account.user?.id ?? null,
+        fromPeer ? "peer" : "local",
+      );
+    } else if (account.state === "signed-out" || account.state === "reauth-required") {
+      if (change === "logout") {
+        hadSession = false;
+        optional(() => storage.remove(hadSessionKey, "session"));
+      }
+      tracking.setIdentity(
+        null,
+        fromPeer || account.state === "reauth-required"
+          ? "peer"
+          : change === "logout"
+            ? "logout"
+            : "local",
+      );
+    }
+    update({
+      ...summary,
+      loading: false,
+      ...(account.state === "signed-in" && { message: "", hasDraft: false }),
+    });
+    if (JSON.stringify(previous) !== JSON.stringify(account) || change)
+      options.accountChanged(account);
+  }
+
+  function storageFlag(key: string, area: "local" | "session" = "local") {
+    return optional(() => storage.get(key, area)) === "1";
+  }
+
+  function optedOut() {
+    return optedOutInPage || storageFlag(optOutKey);
+  }
+
+  function cancelRead() {
+    const previous = read;
+    read = undefined;
+    previous?.controller.abort();
+  }
+
+  async function trySilent(signal: AbortSignal) {
+    if (
+      !api.silentComplete ||
+      optedOut() ||
+      typeof document === "undefined" ||
+      window.parent !== window ||
+      view.dev
+    )
+      return false;
+    const url = api.loginUrl(
+      new URLSearchParams({
+        returnTo: api.silentComplete,
+        prompt: "none",
+        hook_id: "silent_sync",
+      }),
+    );
+    if (!url) return false;
+    await silentSignIn(url, signal);
+    return !signal.aborted;
+  }
+
+  const google = oneTap({
+    api,
+    attribution,
+    track: (event) => options.track(event),
+    async signedIn() {
+      const account = await load(true, "login");
+      return account.state === "signed-in" && !view.busy;
+    },
+    pricing(appUserId) {
+      if (view.account.state !== "signed-in" || optedOut() || view.busy) return;
+      const expectedAppUserId = appUserId ?? view.appUserId;
+      const url = campaignPricingHref({
+        pricing: options.pricing,
+        authHandoff: !view.dev && view.upgradeHandoff ? api.upgrade : undefined,
+        locale: options.locale,
+        trackingProduct: options.trackingProduct(),
+        source: "openmotion_onetap",
+        ...(expectedAppUserId && { expectedAppUserId }),
+      });
+      if (url) openPricing(url);
+    },
+    failed: () => update({ message: "One Tap sign-in failed. Please try again." }),
+  });
+
+  function load(force = false, change?: SessionChange, fromPeer = false): Promise<SessionAccount> {
+    if (!change && read) {
+      if (!force || read.forced) return read.promise;
+      return read.promise.then(() => load(true));
+    }
+    if (!change && !force && !view.loading && view.account.state !== "unavailable")
+      return Promise.resolve(view.account);
+    cancelRead();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const initial = !attemptedInitial && change === undefined && !fromPeer;
+    attemptedInitial = true;
+    const promise = (async () => {
+      let next = await api.summary(force, signal);
+      if (signal.aborted) return view.account;
+      let localChange = change;
+      if (initial && next.account.state === "signed-out" && (await trySilent(signal))) {
+        next = await api.summary(true, signal);
+        if (next.account.state === "signed-in") localChange = "login";
+      }
+      if (signal.aborted) return view.account;
+      if (next.account.state === "signed-in") {
+        if (localChange !== "login" || fromPeer) google.cancel();
+        if (initial && storageFlag(loginPendingKey, "session")) localChange = "login";
+        optional(() => storage.remove(loginPendingKey, "session"));
+      } else if (
+        next.account.state === "signed-out" &&
+        !localChange &&
+        (view.account.state === "reauth-required" || (initial && hadSession))
+      ) {
+        next = accountState("reauth-required", next.account.guestMode);
+        update({ hasDraft: optional(intents.hasDraft) ?? false });
+      }
+      const confirmedChange =
+        next.account.state === "signed-in" || next.account.state === "signed-out"
+          ? localChange
+          : undefined;
+      publish(next, confirmedChange, fromPeer);
+      if (!fromPeer && confirmedChange === "login" && next.account.state === "signed-in")
+        sync.publish(confirmedChange);
+      if (initial && next.account.state === "signed-out" && !view.busy)
+        google.start(suppressOneTap || optedOut());
+      return view.account;
+    })().finally(() => {
+      if (read?.controller === controller) read = undefined;
+    });
+    read = { controller, promise, forced: force };
+    return promise;
+  }
+
+  const sync = sessionSync(storage, (type) => {
+    google.cancel();
+    if (type === "logout") {
+      disableGoogleAutoSelect();
+      optedOutInPage = true;
+      tracking.setIdentity(null, "peer");
+    }
+    void load(true, type, true);
+  });
+
+  function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
+    if (failure.status === 503 && failure.code?.toLowerCase() === "auth_unavailable") {
+      update({ message: "Sign-in is temporarily unavailable." });
+      return Promise.resolve({ handled: true, kind: "auth_unavailable" });
+    }
+    if (failure.status !== 401 || !api.configured) return Promise.resolve({ handled: false });
+    if (recovery) return recovery;
+    if (failure.returnTo !== undefined) recoveryReturnTo = failure.returnTo;
+    const sessionExpired =
+      hadSession ||
+      view.account.state === "signed-in" ||
+      failure.code?.toLowerCase() === "session_expired";
+    const outcome = { handled: true, kind: "auth_required", sessionExpired } as const;
+    if (view.account.state === "reauth-required" || view.busy) return Promise.resolve(outcome);
+    cancelRead();
+    google.cancel();
+    attemptedInitial = true;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const promise = (async () => {
+      await trySilent(signal);
+      if (signal.aborted) return view.account;
+      const next = await api.summary(true, signal);
+      if (signal.aborted) return view.account;
+      if (next.account.state === "signed-in") {
+        publish(next, "login");
+        sync.publish("login");
+      } else {
+        const hasDraft = optional(intents.hasDraft) ?? false;
+        update({ hasDraft });
+        publish(accountState("reauth-required", next.account.guestMode ?? view.account.guestMode));
+      }
+      return view.account;
+    })().finally(() => {
+      if (read?.controller === controller) read = undefined;
+      recovery = undefined;
+    });
+    read = { controller, promise, forced: true };
+    recovery = promise.then(() => outcome);
+    return recovery;
+  }
+
+  function start() {
+    const url = new URL(location.href);
+    const cancelled = url.searchParams.get("auth_cancelled") === "1";
+    hadSession = storageFlag(hadSessionKey, "session");
+    suppressOneTap =
+      storageFlag(suppressOnceKey, "session") || url.searchParams.get("od_onetap_suppress") === "1";
+    if (suppressOneTap) optional(() => storage.remove(suppressOnceKey, "session"));
+    if (cancelled) {
+      optional(() => storage.remove(loginPendingKey, "session"));
+      optional(intents.cancel);
+      suppressOneTap = true;
+    }
+    if (cancelled || url.searchParams.get("od_onetap_suppress") === "1") {
+      url.searchParams.delete("od_onetap_suppress");
+      url.searchParams.delete("auth_cancelled");
+      window.history.replaceState(window.history.state, "", url);
+    }
+    attribution.capture();
+    sync.start();
+    void load();
+  }
+
+  function requestSignIn(request: SignInRequest = {}) {
+    if (!api.canSignIn || view.busy) return false;
+    const destination =
+      request.returnTo ?? request.intent?.returnTo ?? recoveryReturnTo ?? options.href();
+    const params = new URLSearchParams({
+      returnTo: isInAppPath(destination) ? destination : "/",
+      hook_id: request.hookId || "header_signin",
+    });
+    if (request.entryId) params.set("entry_id", request.entryId);
+    if (tracking.allowed()) params.set("device_id", tracking.getDeviceId());
+    const url = api.loginUrl(params);
+    if (!url) return false;
+    if (request.intent) intents.save(request.intent);
+    optional(() => storage.set(loginPendingKey, "1", "session"));
+    cancelRead();
+    google.cancel();
+    void options.track({
+      event: "ui_click",
+      properties: {
+        page_name: "settings",
+        area: "account",
+        element: "sign_in",
+        hook_id: "header_signin",
+      },
+    });
+    location.assign(url);
+    return true;
+  }
+
+  async function signOut() {
+    if (!api.canSignIn || view.busy) return;
+    update({ busy: true, message: "" });
+    cancelRead();
+    google.cancel();
+    try {
+      void options.track({
+        event: "ui_click",
+        properties: { page_name: "settings", area: "account", element: "sign_out" },
+      });
+      const response = await api.logout();
+      if (!response?.ok) {
+        update({ message: "Could not sign out. Please try again." });
+        return;
+      }
+      cancelRead();
+      optedOutInPage = true;
+      recoveryReturnTo = undefined;
+      optional(() => storage.set(optOutKey, "1"));
+      optional(() => storage.set(suppressOnceKey, "1", "session"));
+      optional(() => storage.remove(loginPendingKey, "session"));
+      disableGoogleAutoSelect();
+      publish(accountState("signed-out", view.account.guestMode), "logout");
+      sync.publish("logout");
+    } finally {
+      update({ busy: false });
+    }
+  }
+
+  async function switchWorkspace(id: string) {
+    if (
+      view.busy ||
+      view.account.state !== "signed-in" ||
+      id === view.account.workspace?.id ||
+      !view.workspaces.some((workspace) => workspace.id === id)
+    )
+      return;
+    update({ busy: true, message: "" });
+    cancelRead();
+    try {
+      const response = await api.switchWorkspace(id);
+      if (response?.status === 401) {
+        update({ busy: false });
+        await reportAuthFailure({ status: 401 });
+        return;
+      }
+      if (!response?.ok) {
+        update({ message: "Could not switch workspaces. Please try again." });
+        return;
+      }
+      sync.publish("workspace");
+      await load(true, "workspace");
+    } finally {
+      update({ busy: false });
+    }
+  }
+
+  return {
+    configured: api.configured,
+    canSignIn: api.canSignIn,
+    intents,
+    start,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    snapshot: () => view,
+    getAccount: (refresh?: boolean) => load(refresh),
+    reportAuthFailure,
+    requestSignIn,
+    signOut,
+    switchWorkspace,
+  };
+}

@@ -72,7 +72,6 @@ describe("offerOf", () => {
     const offer = offerOf([...placeholderProviders(), chromeProvider(host())]);
     const statuses = Object.fromEntries(offer.capabilities.map((c) => [c.name, c.status]));
     expect(statuses).toEqual({
-      session: "degraded",
       billing: "degraded",
       chrome: "available",
     });
@@ -83,13 +82,9 @@ describe("offerOf", () => {
 describe("placeholder providers", () => {
   it("answer with fixed values or UNSUPPORTED, never by throwing", async () => {
     const { bridge } = bridgeWith(host());
-    await expect(bridge.invoke("session@1", "getAccount")).resolves.toEqual({
+    await expect(bridge.invoke("billing@1", "getSummary")).resolves.toEqual({
       ok: true,
-      data: { state: "unavailable" },
-    });
-    await expect(bridge.invoke("session@1", "savePendingIntent", {})).resolves.toMatchObject({
-      ok: false,
-      error: { code: "UNSUPPORTED" },
+      data: { available: false },
     });
   });
 });
