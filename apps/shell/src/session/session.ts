@@ -54,7 +54,11 @@ function optional<T>(operation: () => T): T | undefined {
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const api = sessionApi(options.product, options.auth);
-  const intents = pendingIntents(storage);
+  let intentAccountId: string | undefined;
+  const intents = pendingIntents(storage, () => ({
+    accountId: intentAccountId,
+    logoutAt: sync.logoutAt(),
+  }));
   const attribution = oneTapAttribution(storage);
   const listeners = new Set<() => void>();
   let view: SessionView = {
@@ -80,17 +84,19 @@ export function createSession(options: SessionOptions) {
   }
 
   function clearSignOutState() {
+    optional(intents.discard);
+    intentAccountId = undefined;
     hadSession = false;
     recoveryReturnTo = undefined;
     optional(() => storage.remove(hadSessionKey, "session"));
     optional(() => storage.remove(loginPendingKey, "session"));
-    optional(intents.clear);
   }
 
   function publish(summary: AccountSummary, change?: SessionChange, fromPeer = false) {
     const previous = view.account;
     const { account, workspaces, appUserId, upgradeHandoff, dev } = summary;
     if (account.state === "signed-in") {
+      intentAccountId = account.user?.id;
       hadSession = true;
       optedOutInPage = false;
       optional(() => storage.set(hadSessionKey, "1", "session"));
@@ -99,7 +105,6 @@ export function createSession(options: SessionOptions) {
       recoveryReturnTo = undefined;
       tracking.setIdentity(appUserId ?? account.user?.id ?? null, fromPeer ? "peer" : "local");
     } else if (account.state === "signed-out" || account.state === "reauth-required") {
-      if (change === "logout" && !fromPeer) clearSignOutState();
       tracking.setIdentity(
         null,
         fromPeer || account.state === "reauth-required"
@@ -109,6 +114,7 @@ export function createSession(options: SessionOptions) {
             : "local",
       );
     }
+    if (account.state !== "signed-in") optional(intents.read);
     update({
       account,
       workspaces,
@@ -232,16 +238,20 @@ export function createSession(options: SessionOptions) {
     return promise;
   }
 
-  const sync = sessionSync(storage, (type) => {
-    google.cancel();
-    if (type === "logout") {
-      clearSignOutState();
-      disableGoogleAutoSelect();
-      optedOutInPage = true;
-      tracking.setIdentity(null, "peer");
-    }
-    void load(true, type, true);
-  });
+  const sync = sessionSync(
+    storage,
+    (type) => {
+      google.cancel();
+      if (type === "logout") {
+        clearSignOutState();
+        disableGoogleAutoSelect();
+        optedOutInPage = true;
+        tracking.setIdentity(null, "peer");
+      }
+      void load(true, type, true);
+    },
+    () => optional(intents.read),
+  );
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
     if (failure.status === 503 && failure.code?.toLowerCase() === "auth_unavailable") {
@@ -379,6 +389,7 @@ export function createSession(options: SessionOptions) {
         return;
       }
       cancelRead();
+      clearSignOutState();
       optedOutInPage = true;
       optional(() => storage.set(optOutKey, "1"));
       optional(() => storage.set(suppressOnceKey, "1", "session"));

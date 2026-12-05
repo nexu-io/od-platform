@@ -72,6 +72,14 @@ export function createPersistence({
         write(key, value, area, signal),
       remove: (key: string, area: StorageArea = "local", signal?: AbortSignal) =>
         write(key, null, area, signal),
+      discard(key: string, area: StorageArea) {
+        const { store, current, legacy } = target(key, area);
+        store.removeItem(current);
+        if (legacy) {
+          const raw = store.getItem(legacy.key);
+          if (raw !== null) apply(store, { key: legacy.key, value: legacy.merge(null, raw) });
+        }
+      },
     };
   };
   return {

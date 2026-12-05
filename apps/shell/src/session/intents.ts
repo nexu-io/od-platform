@@ -7,6 +7,7 @@ import {
 import type { createPersistence } from "../storage/persistence.ts";
 
 type Storage = ReturnType<typeof createPersistence>["shell"];
+type IntentSession = { accountId: string | undefined; logoutAt: number };
 const pendingKey = "auth.pending-intent";
 const homeDraftKey = "auth.home-draft";
 const studioDraftsKey = "auth.studio-drafts";
@@ -30,20 +31,31 @@ export function isPendingIntent(value: unknown): value is PendingIntent & Record
   );
 }
 
-export function pendingIntents(storage: Storage) {
+export function pendingIntents(
+  storage: Storage,
+  currentSession: () => IntentSession = () => ({ accountId: undefined, logoutAt: 0 }),
+) {
   function clear() {
     storage.remove(pendingKey, "session");
   }
 
-  function save(intent: PendingIntent, savedAt = Date.now()) {
+  function discard() {
+    storage.discard(pendingKey, "session");
+  }
+
+  function write(intent: PendingIntent, savedAt: number, { accountId, logoutAt }: IntentSession) {
     const draft = intent.data ?? {};
     const legacyFields = Object.fromEntries(
       draftFields.filter((key) => key in draft).map((key) => [key, draft[key]]),
     );
-    storage.set(pendingKey, JSON.stringify({ ...legacyFields, ...intent, savedAt }), "session");
+    storage.set(
+      pendingKey,
+      JSON.stringify({ ...legacyFields, ...intent, savedAt, accountId, logoutAt }),
+      "session",
+    );
   }
 
-  function read() {
+  function read(allowUnknownAccount = false) {
     const raw = storage.get(pendingKey, "session");
     if (!raw) return null;
     let value: unknown;
@@ -63,6 +75,20 @@ export function pendingIntents(storage: Storage) {
       return null;
     }
     const savedAt = value.savedAt;
+    const { accountId, logoutAt } = currentSession();
+    const owner = typeof value.accountId === "string" ? value.accountId : undefined;
+    const signedOutSinceSave =
+      typeof value.logoutAt === "number"
+        ? value.logoutAt < logoutAt
+        : logoutAt > 0 && savedAt <= logoutAt;
+    if (
+      signedOutSinceSave ||
+      (owner !== undefined && accountId !== undefined && owner !== accountId)
+    ) {
+      discard();
+      return null;
+    }
+    if (owner !== undefined && accountId === undefined && !allowUnknownAccount) return null;
     const legacyDraft: JsonObject = {};
     for (const field of draftFields) {
       const entry = value[field];
@@ -78,7 +104,7 @@ export function pendingIntents(storage: Storage) {
         ? { data }
         : Object.keys(legacyDraft).length > 0 && { data: legacyDraft }),
     };
-    return { intent, savedAt };
+    return { intent, savedAt, accountId: owner, logoutAt };
   }
 
   function hasDraft() {
@@ -112,15 +138,23 @@ export function pendingIntents(storage: Storage) {
   }
 
   function cancel() {
-    const pending = read();
+    const pending = read(true);
     if (!pending) return;
     const { intent, savedAt } = pending;
     if (intent.data?.instruction || intent.data?.homeDraftSnapshot) {
-      save({ ...intent, data: { ...intent.data, autoResume: false } }, savedAt);
+      write({ ...intent, data: { ...intent.data, autoResume: false } }, savedAt, pending);
     } else {
       clear();
     }
   }
 
-  return { save, read, clear, cancel, restore, hasDraft };
+  return {
+    save: (intent: PendingIntent) => write(intent, Date.now(), currentSession()),
+    read: () => read(),
+    clear,
+    discard,
+    cancel,
+    restore,
+    hasDraft,
+  };
 }
