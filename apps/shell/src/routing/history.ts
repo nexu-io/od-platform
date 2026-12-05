@@ -22,6 +22,8 @@
 import { reportUnchecked } from "../diagnostics.ts";
 
 const SYNTHETIC = new WeakSet<Event>();
+const MAX_HISTORY_CORRECTIONS = 3;
+const HISTORY_TRAVERSAL_TIMEOUT_MS = 1_000;
 
 /** @internal Exported for its tests; knip --production ignores it. */
 export interface PopAttempt {
@@ -72,11 +74,14 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
     target: Entry;
     done: ReturnType<typeof Promise.withResolvers<boolean>>;
     publish: boolean;
+    corrections: number;
   };
   let entry = currentEntry();
   let handler: PopHandler | null = null;
   let blocked: (() => boolean) | undefined;
   let traversal: Traversal | null = null;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let correction: ReturnType<typeof setTimeout> | undefined;
 
   const changed = () => {
     entry = currentEntry();
@@ -86,19 +91,55 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
   const go = history.go;
   const back = history.back;
   const forward = history.forward;
+  const finishTraversal = (ok: boolean, publish: boolean) => {
+    const move = traversal;
+    traversal = null;
+    clearTimeout(deadline);
+    clearTimeout(correction);
+    correction = undefined;
+    move?.done.resolve(ok);
+    if (publish) changed();
+  };
+  const goInHistory = (delta: number) => {
+    try {
+      go.call(history, delta);
+    } catch {
+      finishTraversal(false, true);
+    }
+  };
+  const correctTraversal = (move: Traversal) => {
+    if (correction !== undefined) return;
+    // Let already queued traversals land before calculating another relative move.
+    correction = setTimeout(() => {
+      correction = undefined;
+      const from = readIndex();
+      const to = move.target.index;
+      const remaining = from === null || to === null ? 0 : to - from;
+      if (
+        !remaining ||
+        !Number.isSafeInteger(remaining) ||
+        move.corrections >= MAX_HISTORY_CORRECTIONS
+      ) {
+        finishTraversal(false, true);
+        return;
+      }
+      move.corrections += 1;
+      goInHistory(remaining);
+    }, 0);
+  };
   const startTraversal = (move: Traversal, delta: number) => {
     traversal = move;
     const { key } = move.target;
     if (navigation && key !== undefined) {
       // A relative go() can start at a different entry when several browser traversals overlap.
       const { committed, finished } = navigation.traverseTo(key);
-      void (finished ?? committed)?.catch(() => {
-        if (traversal !== move) return;
-        traversal = null;
-        move.done.resolve(false);
+      void Promise.all([committed, finished]).catch(() => {
+        if (traversal === move) finishTraversal(false, true);
       });
     } else {
-      go.call(history, delta);
+      // A relative move out of range can be ignored without a popstate.
+      deadline = setTimeout(() => finishTraversal(false, true), HISTORY_TRAVERSAL_TIMEOUT_MS);
+      goInHistory(delta);
     }
   };
   history.go = (delta) => {
@@ -122,16 +163,14 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
     if (SYNTHETIC.has(event)) return changed();
     const next = currentEntry();
     if (traversal) {
-      const { target, publish, done } = traversal;
-      const arrived = target.key
-        ? next.key === target.key
-        : next.index === target.index && next.href === target.href;
+      const { target, publish } = traversal;
+      const arrived =
+        target.key !== undefined
+          ? next.key === target.key
+          : next.index === target.index && next.href === target.href;
       if (!arrived || !publish) event.stopImmediatePropagation();
-      if (arrived) {
-        traversal = null;
-        if (publish) changed();
-        done.resolve(true);
-      }
+      if (arrived) finishTraversal(true, publish);
+      else if (target.key === undefined) correctTraversal(traversal);
       return;
     }
     const from = entry;
@@ -149,7 +188,7 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
         delta,
       };
       const restored = Promise.withResolvers<boolean>();
-      const rollback = { target: from, publish: false, done: restored };
+      const rollback = { target: from, publish: false, done: restored, corrections: 0 };
       traversal = rollback;
       let resumed: Promise<boolean> | undefined;
       const resume = () =>
@@ -163,7 +202,7 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
             return false;
           }
           const done = Promise.withResolvers<boolean>();
-          startTraversal({ target: next, publish: true, done }, delta);
+          startTraversal({ target: next, publish: true, done, corrections: 0 }, delta);
           return done.promise;
         }));
       if (handler(attempt, resume) === "hold") {
@@ -171,7 +210,7 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
         startTraversal(rollback, -delta);
         return;
       }
-      traversal = null;
+      finishTraversal(false, false);
     }
     changed();
   };
@@ -201,8 +240,7 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
       history.go = go;
       history.back = back;
       history.forward = forward;
-      traversal?.done.resolve(false);
-      traversal = null;
+      finishTraversal(false, false);
       listeners.clear();
     },
   };
