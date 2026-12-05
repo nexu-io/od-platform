@@ -1,0 +1,10 @@
+{
+  // The shell's tests: they run in Node (Vitest, with happy-dom where a test asks for it) and
+  // import the browser code, so they get both.
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"]
+  },
+  "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/virtual-modules.d.ts"],
+  "exclude": []
+}

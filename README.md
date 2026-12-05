@@ -16,10 +16,13 @@ runtime and the deployment config are still the B0 skeleton. See `AGENTS.md` for
 commands.
 
 ```sh
-corepack enable
+npm install --global pnpm@12.26.0  # the version `packageManager` in package.json names
 pnpm install
 pnpm check
 ```
+
+Node 25 and later do not ship corepack, so pnpm is installed with npm, at the version
+`packageManager` in `package.json` pins; when that pin changes, install the new version.
 
 `pnpm check` runs what CI runs. The lint rules, the file size budget and the baseline ratchet
 come from [od-harness](https://github.com/nexu-io/od-harness) (`@opendesignai/harness`), the
