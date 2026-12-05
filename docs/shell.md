@@ -175,7 +175,7 @@ The providers in `src/bridge/placeholders.ts` report `degraded`.
 | `session@1`  | Shares the account and active workspace, recovers from 401s, and preserves intents across sign-in.                                   |
 | `billing@1`  | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                                   |
 | `tracking@1` | Queues schema-validated events. `flush` sends queued events. Consent, Do Not Track and the deployment policy can disable collection. |
-| `i18n@1`     | Owns the active language and announces changes to live products.                                        |
+| `i18n@1`     | Owns the active language and announces changes to live products.                                                                     |
 | `storage@1`  | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                            |
 | `projects@1` | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.                   |
 | `events@1`   | Delivers publications to live product bridges and shell subscribers. A product can publish under its own namespace.                  |

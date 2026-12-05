@@ -1,8 +1,4 @@
-import {
-  hostOk,
-  provideCapability,
-  type HostCapabilityProvider,
-} from "@opendesignai/contracts";
+import { hostOk, provideCapability, type HostCapabilityProvider } from "@opendesignai/contracts";
 
 const PLACEHOLDER = {
   status: "degraded",
