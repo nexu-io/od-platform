@@ -7,11 +7,16 @@ const CONFIG_FILE = /(^|\/)(\.oxlintrc(\.[^/]*)?|oxlint\.config\.[^/]+|\.eslinti
 const ROOT_CONFIG = ".oxlintrc.json";
 
 /**
- * @param {{ tracked: string[], ignoredTracked: string[] }} files repository-relative paths:
- *   every tracked file, and the tracked files that an ignore rule matches
- * @returns {string[]} one message per violation, empty when there is none
+ * Reports violations for repository-relative tracked paths and tracked paths that an ignore
+ * rule matches, one message per violation.
  */
-export function lintScopeViolations({ tracked, ignoredTracked }) {
+export function lintScopeViolations({
+  tracked,
+  ignoredTracked,
+}: {
+  tracked: string[];
+  ignoredTracked: string[];
+}) {
   const configs = tracked.filter((file) => file !== ROOT_CONFIG && CONFIG_FILE.test(file));
   return [
     ...configs.map(

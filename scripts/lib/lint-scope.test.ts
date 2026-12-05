@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { lintScopeViolations } from "./lint-scope.mjs";
+import { lintScopeViolations } from "./lint-scope.ts";
 
-const check = (tracked, ignoredTracked = []) => lintScopeViolations({ tracked, ignoredTracked });
+const check = (tracked: string[], ignoredTracked: string[] = []) =>
+  lintScopeViolations({ tracked, ignoredTracked });
 
 describe("lintScopeViolations", () => {
   it("accepts the root .oxlintrc.json alone", () => {

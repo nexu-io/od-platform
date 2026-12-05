@@ -7,31 +7,49 @@
 //    `packages/*/api/`, so every API change shows up in review. `pnpm api:update` rewrites them.
 // 2. Base. Compared with the snapshots on the base commit, nothing may be removed or changed;
 //    only additions pass, new members of the output unions in `WIDENABLE_UNIONS` included
-//    (rules in scripts/lib/api-diff.mjs). `--update` refuses to write a snapshot that breaks the
+//    (rules in scripts/lib/api-diff.ts). `--update` refuses to write a snapshot that breaks the
 //    base, so updating the snapshot cannot wave a breaking change through.
 //
-// Usage: node scripts/check-api.mjs [--update] [--base <commit> | --merge-base <ref>]
+// Usage: node scripts/check-api.ts [--update] [--base <commit> | --merge-base <ref>]
 //   --base <commit>     compare with the snapshots at <commit>. CI passes `$HARNESS_BASE_REF`
 //                       from od-harness's gates.yml: the PR base, the merge-queue base or the
 //                       previous commit of a push, and `HEAD` when there is none (a first push),
 //                       which skips the check. An unknown commit fails (fetch the full history).
 //   --merge-base <ref>  compare with the snapshots at `git merge-base HEAD <ref>`; local runs
 //                       use origin/main. Skipped with a warning when there is no merge base.
-// A missing or empty value, an unknown option or both bases at once exits 2 (lib/api-args.mjs).
+// A missing or empty value, an unknown option or both bases at once exits 2 (lib/api-args.ts).
 // A base without snapshots (from before they existed) skips the base check.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
-import { format } from "oxfmt";
-import { USAGE, parseApiArgs } from "./lib/api-args.mjs";
-import { apiOf, compareApis, splitStatements } from "./lib/api-diff.mjs";
+import { format, type FormatConfig } from "oxfmt";
+import { USAGE, parseApiArgs } from "./lib/api-args.ts";
+import { apiOf, compareApis, splitStatements, type Api } from "./lib/api-diff.ts";
+
+type Entry = {
+  entry: string;
+  declarations: string;
+  sources: string;
+  parts: { snapshot: string; title?: string; match?: (file: string) => boolean }[];
+};
+type Snapshot = { snapshot: string; text: string };
+type Base = { skip: string } | { error: string } | { sha: string; label: string };
 
 /**
  * One snapshot per entry point. An entry whose formatted declarations would pass the file
  * size budget (800 lines) is split into parts by the source module each declaration comes
  * from; the first part also takes anything it cannot place.
  */
-const ENTRIES = [
+const ENTRIES: Entry[] = [
   {
     entry: "@opendesignai/contracts",
     declarations: "packages/contracts/dist/index.d.ts",
@@ -72,7 +90,7 @@ const ENTRIES = [
  * spell the old names; the base is read under the new ones, so every declaration is still
  * compared. Remove an entry once no base predates its rename.
  */
-const RENAMED_PACKAGES = [
+const RENAMED_PACKAGES: [string, string][] = [
   ["@open-design/contracts", "@opendesignai/contracts"],
   ["@open-design/shell-sdk", "@opendesignai/shell-sdk"],
 ];
@@ -83,12 +101,12 @@ let args;
 try {
   args = parseApiArgs(process.argv.slice(2));
 } catch (error) {
-  console.error(`check-api: ${error.message}\n${USAGE}`);
+  console.error(`check-api: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
   process.exit(2);
 }
 let failed = false;
 
-const built = new Map();
+const built = new Map<string, { parts: Snapshot[]; api: Api }>();
 for (const entry of ENTRIES) {
   if (!existsSync(entry.declarations)) {
     console.error(`${entry.entry}: ${entry.declarations} not built. Run \`pnpm build\` first.`);
@@ -145,7 +163,7 @@ if (breaking.length > 0) failed = true;
 process.exit(failed ? 1 : 0);
 
 /** Prints, per entry, what the build adds to or breaks in the committed snapshots. */
-function summarize(indent) {
+function summarize(indent: string) {
   for (const [entry, { api }] of built) {
     const comparison = compareApis(committed.get(entry) ?? new Map(), api);
     const { breaking: changed, added, widened } = comparison;
@@ -158,7 +176,7 @@ function summarize(indent) {
 }
 
 /** Compares the build with the snapshots at the base commit; returns the breaking changes. */
-function checkBase(base) {
+function checkBase(base: Base) {
   if ("skip" in base) {
     console.warn(`API base check skipped: ${base.skip}.`);
     return [];
@@ -195,7 +213,7 @@ function checkBase(base) {
   return problems;
 }
 
-function resolveBase({ base, mergeBase }) {
+function resolveBase({ base, mergeBase }: ReturnType<typeof parseApiArgs>): Base {
   if (base !== undefined) {
     if (/^0+$/.test(base)) return { skip: "the base is the null commit" };
     const [sha] = git(["rev-parse", "--verify", "--quiet", `${base}^{commit}`]);
@@ -213,7 +231,7 @@ function resolveBase({ base, mergeBase }) {
 }
 
 /** Snapshot file paths in the API directories, using `list(dir)` to read a directory. */
-function listSnapshots(list) {
+function listSnapshots(list: (dir: string) => string[]) {
   return API_DIRS.flatMap((dir) =>
     list(dir)
       .filter((name) => SNAPSHOT_FILE.test(name))
@@ -222,13 +240,13 @@ function listSnapshots(list) {
 }
 
 /** A base snapshot with renamed packages spelled by their current names. */
-function underCurrentNames(text) {
+function underCurrentNames(text: string) {
   return RENAMED_PACKAGES.reduce((out, [from, to]) => out.replaceAll(from, to), text);
 }
 
 /** Entry → API, from snapshot files (current layout, or the single-file layout before it). */
-function readApis(files, read) {
-  const texts = new Map();
+function readApis(files: string[], read: (file: string) => string) {
+  const texts = new Map<string, string>();
   for (const file of files) {
     for (const { entry, text } of snapshotSections(read(file))) {
       texts.set(entry, `${texts.get(entry) ?? ""}\n${text}`);
@@ -237,7 +255,7 @@ function readApis(files, read) {
   return new Map([...texts].map(([entry, text]) => [entry, apiOf(text)]));
 }
 
-function snapshotSections(text) {
+function snapshotSections(text: string) {
   const header = /^\/\/ API snapshot of (@[\w.-]+\/[\w.-]+(?:\/[\w.-]+)?)/m.exec(text);
   if (!header?.[1]) return [];
   // Before the split, one file held every entry under `// ---- dist/<entry>.d.ts ----`.
@@ -255,14 +273,14 @@ function snapshotSections(text) {
 }
 
 /** The entry's built declarations, split into its snapshot parts and formatted like the repo. */
-async function renderEntry(entry) {
+async function renderEntry(entry: Entry): Promise<Snapshot[]> {
   const text = readFileSync(entry.declarations, "utf8").replace(/\/\/# sourceMappingURL=.*$/m, "");
   const index = declarationIndex(entry.sources);
-  const buckets = entry.parts.map(() => []);
+  const buckets = entry.parts.map((): string[] => []);
   for (const statement of splitStatements(text)) {
     const file = statement.name ? index.get(statement.name) : undefined;
     const part = file ? entry.parts.findIndex((candidate) => candidate.match?.(file)) : -1;
-    buckets[Math.max(part, 0)].push(statement.text);
+    buckets[Math.max(part, 0)]!.push(statement.text);
   }
   const options = formatOptions();
   return Promise.all(
@@ -274,7 +292,7 @@ async function renderEntry(entry) {
         "// CI compares the build with the snapshots on the base commit and fails on removed or",
         "// changed declarations (docs/contract.md, Versioning).",
       ].join("\n");
-      const source = `${header}\n\n${buckets[i].join("\n")}\n`;
+      const source = `${header}\n\n${buckets[i]!.join("\n")}\n`;
       const { code, errors } = await format(part.snapshot, source, options);
       if (errors.length > 0) {
         throw new Error(`${part.snapshot}: ${errors.map((error) => error.message).join("; ")}`);
@@ -285,40 +303,54 @@ async function renderEntry(entry) {
 }
 
 /** Declared name → source file, for placing declarations into snapshot parts. */
-function declarationIndex(dir) {
+function declarationIndex(dir: string) {
   const declaration =
     /^(export\s+)?(?:declare\s+)?(?:async\s+)?(?:function\*?|const|let|var|type|interface|class|enum)\s+([A-Za-z_$][\w$]*)/gm;
-  const exported = new Map();
-  const local = new Map();
+  const exported = new Map<string, string>();
+  const local = new Map<string, string>();
   for (const file of sourceFiles(dir)) {
     for (const match of readFileSync(file, "utf8").matchAll(declaration)) {
       const target = match[1] ? exported : local;
-      if (!target.has(match[2])) target.set(match[2], file);
+      const name = match[2]!;
+      if (!target.has(name)) target.set(name, file);
     }
   }
   return new Map([...local, ...exported]);
 }
 
-function sourceFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((dirent) => {
-    const path = join(dir, dirent.name);
-    if (dirent.isDirectory()) return sourceFiles(path);
-    return /\.tsx?$/.test(dirent.name) && !/\.test\.tsx?$/.test(dirent.name) ? [path] : [];
-  });
+function sourceFiles(dir: string): string[] {
+  if (!statSync(dir).isDirectory()) throw new Error(`${dir} is not a directory`);
+  const directories = new Set([dir]);
+  const files = new Set<string>();
+  for (const cwd of directories) {
+    for (const entry of globSync(["**/*.{ts,tsx}", "**/.*"], { cwd, withFileTypes: true })) {
+      const path = join(entry.parentPath, entry.name);
+      if (entry.isDirectory()) {
+        // Globstars skip dot directories, so scan each one from its own root.
+        if (entry.name.startsWith(".")) directories.add(path);
+      } else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+        files.add(path);
+      }
+    }
+  }
+  return [...files].toSorted();
 }
 
 /** The repository's oxfmt settings, so `pnpm format:check` accepts the snapshots as written. */
-function formatOptions() {
+function formatOptions(): FormatConfig {
   const {
     $schema: _schema,
     ignorePatterns: _ignore,
     ...options
-  } = JSON.parse(readFileSync(".oxfmtrc.json", "utf8"));
+  } = JSON.parse(readFileSync(".oxfmtrc.json", "utf8")) as FormatConfig & {
+    $schema?: string;
+    ignorePatterns?: string[];
+  };
   return options;
 }
 
 /** Output lines of a git command; empty when it fails. */
-function git(gitArgs) {
+function git(gitArgs: string[]) {
   try {
     return execFileSync("git", gitArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
       .split("\n")

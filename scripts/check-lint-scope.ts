@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Lint scope check: Oxlint checks every tracked file under the root `.oxlintrc.json` alone. Fails
 // on nested Oxlint config files, `.eslintignore`, and tracked files that an ignore rule matches
-// (see scripts/lib/lint-scope.mjs and docs/harness.md).
+// (see scripts/lib/lint-scope.ts and docs/harness.md).
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { lintScopeViolations } from "./lib/lint-scope.mjs";
+import { lintScopeViolations } from "./lib/lint-scope.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const lsFiles = (...args) =>
+const lsFiles = (...args: string[]) =>
   execFileSync("git", ["ls-files", "-z", ...args], { cwd: root, encoding: "utf8" })
     .split("\0")
     .filter(Boolean);

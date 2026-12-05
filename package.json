@@ -6,21 +6,21 @@
   "scripts": {
     "dev": "pnpm --filter @opendesignai/shell dev",
     "build": "pnpm -r --workspace-concurrency=1 run build",
-    "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
+    "typecheck": "tsc -p scripts && pnpm -r --workspace-concurrency=1 run typecheck",
     "test": "vitest run",
     "e2e": "pnpm --filter @opendesignai/e2e e2e",
     "lint": "oxlint --deny-warnings",
-    "lint:scope": "node scripts/check-lint-scope.mjs",
+    "lint:scope": "node scripts/check-lint-scope.ts",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "knip": "knip --include-subpath-exports --treat-config-hints-as-errors && knip --production --include-subpath-exports --treat-config-hints-as-errors",
     "size": "od-harness size",
     "ratchet": "od-harness ratchet --base origin/main",
     "check": "pnpm lint && pnpm size && pnpm ratchet && pnpm lint:scope && pnpm format:check && pnpm build && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm license:check && pnpm knip",
-    "api:check": "node scripts/check-api.mjs --merge-base origin/main",
-    "api:update": "pnpm --filter @opendesignai/contracts --filter @opendesignai/shell-sdk build && node scripts/check-api.mjs --update --merge-base origin/main",
-    "contract:pack": "node scripts/check-contract-pack.mjs",
-    "license:check": "node scripts/check-license.mjs"
+    "api:check": "node scripts/check-api.ts --merge-base origin/main",
+    "api:update": "pnpm --filter @opendesignai/contracts --filter @opendesignai/shell-sdk build && node scripts/check-api.ts --update --merge-base origin/main",
+    "contract:pack": "node scripts/check-contract-pack.ts",
+    "license:check": "node scripts/check-license.ts"
   },
   "devDependencies": {
     "@opendesignai/harness": "0.1.0-alpha.0",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseApiArgs } from "./api-args.mjs";
+import { parseApiArgs } from "./api-args.ts";
 
 describe("parseApiArgs", () => {
   it("reads the options, separate or with =", () => {

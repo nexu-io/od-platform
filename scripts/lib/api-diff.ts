@@ -1,6 +1,6 @@
-// Pure functions behind scripts/check-api.mjs. They read declaration files (`.d.ts`, as
+// Pure functions behind scripts/check-api.ts. They read declaration files (`.d.ts`, as
 // tsdown builds them or as an API snapshot stores them) and decide whether one API breaks
-// consumers of another. No I/O here, so the rules are unit-tested (api-diff.test.mjs).
+// consumers of another. No I/O here, so the rules are unit-tested (api-diff.test.ts).
 //
 // An API is the set of names an entry point exports. Each name maps to the declarations
 // behind it, compared without comments and whitespace, with the members of every union sorted
@@ -31,7 +31,9 @@
 // end is an addition; a new required parameter, a new rest parameter of any other type (a tuple
 // such as `...args: [at: number]` can require arguments), a changed or removed parameter,
 // changed type parameters and a changed return type break. The member keeps its form (method
-// or property, optional or not, readonly or not).
+// or property, optional or not, readonly or not). Of an overloaded method or function, only the
+// last overload may gain parameters: a new optional one on an earlier overload can take calls
+// that a later overload answered.
 // Function types elsewhere are compared as written: in a union, as an array element, as a
 // parameter or a return type; so are construct signatures, accessors, and the methods and
 // properties of function type declared in a class body.
@@ -42,28 +44,33 @@
  * still breaks.
  * Every other union is closed: widening it is a breaking change, because a product or host
  * written against the old members has no rule for the new one.
- *
- * @type {ReadonlyMap<string, string>}
  */
-export const WIDENABLE_UNIONS = new Map([
+export const WIDENABLE_UNIONS: ReadonlyMap<string, string> = new Map([
   ["HostErrorCode", '"INTERNAL_ERROR"'],
   ["RuntimeMode", '"web"'],
   ["SessionState", '"unavailable"'],
   ["CheckId", '"unknown"'],
 ]);
 
-/**
- * @typedef {{ exported: string, local: string, from?: string }} ExportItem
- * @typedef {{
- *   kind: "import" | "export-list" | "export-all" | "declaration" | "other",
- *   text: string,
- *   code: string,
- *   name?: string,
- *   exported?: boolean,
- *   items?: ExportItem[],
- *   from?: string,
- * }} Statement
- */
+type ExportItem = { exported: string; local: string; from?: string };
+type Statement = {
+  kind: "import" | "export-list" | "export-all" | "declaration" | "other";
+  text: string;
+  code: string;
+  name?: string;
+  exported?: boolean;
+  items?: ExportItem[];
+  from?: string;
+};
+type Signature = { head: string; params: string[]; returns: string };
+type Member = {
+  code: string;
+  optional: boolean;
+  prefix: string;
+  type: string | null;
+  method: string | null;
+};
+export type Api = Map<string, string[]>;
 
 const STATEMENT_HEAD =
   /^(export\s+)?(declare\s+)?(?:abstract\s+)?(?:async\s+)?(const\s+enum|function\*?|const|let|var|type|interface|class|enum|namespace|module)\s+([A-Za-z_$][\w$]*)/;
@@ -71,14 +78,13 @@ const BLOCK_HEAD =
   /^(export\s+)?(declare\s+)?(?:abstract\s+)?(?:const\s+)?(interface|class|enum|namespace|module|global)\b/;
 
 /** Splits declaration text into top-level statements, each with its leading comments. */
-export function splitStatements(text) {
-  /** @type {Statement[]} */
-  const statements = [];
+export function splitStatements(text: string) {
+  const statements: Statement[] = [];
   let index = 0;
   let start = -1; // start of the current statement, including its leading comments
   let codeStart = -1; // first character of code in the current statement
   let depth = 0;
-  const close = (end) => {
+  const close = (end: number) => {
     const raw = text.slice(start, end);
     statements.push(classify(raw.trim(), raw.slice(codeStart - start)));
     start = -1;
@@ -86,7 +92,7 @@ export function splitStatements(text) {
     depth = 0;
   };
   while (index < text.length) {
-    const char = text[index];
+    const char = text.charAt(index);
     if (/\s/.test(char)) {
       index += 1;
       continue;
@@ -114,15 +120,15 @@ export function splitStatements(text) {
   return statements;
 }
 
-function classify(text, codeText) {
+function classify(text: string, codeText: string): Statement {
   const code = canonical(codeText);
   if (/^import\b/.test(code)) return { kind: "import", text, code };
   const all = /^export\*(?:as [\w$]+ )?from("[^"]*"|'[^']*')$/.exec(code);
-  if (all) return { kind: "export-all", text, code, from: unquote(all[1]) };
+  if (all) return { kind: "export-all", text, code, from: unquote(all[1]!) };
   const list = /^export(?: type)?\{(.*)\}(?:from("[^"]*"|'[^']*'))?$/.exec(code);
   if (list) {
     const from = list[2] ? unquote(list[2]) : undefined;
-    const items = list[1]
+    const items = list[1]!
       .split(",")
       .filter(Boolean)
       .map((item) => {
@@ -142,7 +148,7 @@ function classify(text, codeText) {
           .replace(/^export\s+/, "")
           .replace(/^declare\s+/, ""),
       ),
-      name: baseName(head[4]),
+      name: baseName(head[4]!),
       exported: Boolean(head[1]),
     };
   }
@@ -154,15 +160,12 @@ function classify(text, codeText) {
  * (non-exported) declarations are included as `(local) Name`, because exported types can
  * refer to them.
  *
- * @param {string} text the entry's declarations, possibly concatenated from several files
- * @returns {Map<string, string[]>}
+ * @param text the entry's declarations, possibly concatenated from several files
  */
-export function apiOf(text) {
+export function apiOf(text: string): Api {
   const statements = splitStatements(text);
-  /** @type {Map<string, string[]>} */
-  const locals = new Map();
-  /** @type {Map<string, { from: string, name: string }>} */
-  const imports = new Map();
+  const locals: Api = new Map();
+  const imports = new Map<string, { from: string; name: string }>();
   for (const statement of statements) {
     if (statement.kind === "declaration" && statement.name) {
       locals.set(statement.name, [...(locals.get(statement.name) ?? []), statement.code]);
@@ -171,9 +174,8 @@ export function apiOf(text) {
       for (const binding of importBindings(statement.code)) imports.set(binding.local, binding);
     }
   }
-  /** @type {Map<string, string[]>} */
-  const api = new Map();
-  const exportedLocals = new Set();
+  const api: Api = new Map();
+  const exportedLocals = new Set<string>();
   for (const statement of statements) {
     if (statement.kind === "declaration" && statement.name && statement.exported) {
       api.set(statement.name, locals.get(statement.name) ?? []);
@@ -204,11 +206,11 @@ export function apiOf(text) {
   return api;
 }
 
-function importBindings(code) {
+function importBindings(code: string) {
   const match = /^import(?: type)?\{(.*)\}from("[^"]*"|'[^']*')$/.exec(code);
   if (!match) return [];
-  const from = unquote(match[2]);
-  return match[1]
+  const from = unquote(match[2]!);
+  return match[1]!
     .split(",")
     .filter(Boolean)
     .map((item) => {
@@ -220,14 +222,10 @@ function importBindings(code) {
 /**
  * Changes from `base` to `current` that break consumers, the names `current` adds, and the
  * unions in `WIDENABLE_UNIONS` that gained members.
- *
- * @param {Map<string, string[]>} base
- * @param {Map<string, string[]>} current
- * @returns {{ breaking: string[], added: string[], widened: string[] }}
  */
-export function compareApis(base, current) {
-  const breaking = [];
-  const widened = [];
+export function compareApis(base: Api, current: Api) {
+  const breaking: string[] = [];
+  const widened: string[] = [];
   for (const [name, baseCodes] of base) {
     const currentCodes = current.get(name);
     if (!currentCodes) {
@@ -240,8 +238,10 @@ export function compareApis(base, current) {
       const counterpart = unmatchedCurrent[index];
       const union = counterpart === undefined ? null : compareOpenUnion(name, code, counterpart);
       if (counterpart === undefined) breaking.push(`${name}: a declaration was removed`);
-      else if (union === null) breaking.push(...compareDeclarations(name, code, counterpart));
-      else if (union.removed.length > 0) {
+      else if (union === null) {
+        const last = baseCodes.at(-1) === code && currentCodes.at(-1) === counterpart;
+        breaking.push(...compareDeclarations(name, code, counterpart, last));
+      } else if (union.removed.length > 0) {
         breaking.push(`${name}: members removed (${union.removed.join(" | ")})`);
       } else {
         const fallback = WIDENABLE_UNIONS.get(name);
@@ -259,7 +259,7 @@ export function compareApis(base, current) {
  * Members a union in `WIDENABLE_UNIONS` lost and gained, when both declarations are
  * `type Name = A | B …`; null for any other name or declaration.
  */
-function compareOpenUnion(name, before, after) {
+function compareOpenUnion(name: string, before: string, after: string) {
   if (!WIDENABLE_UNIONS.has(name)) return null;
   const prefix = `type ${name}=`;
   if (!before.startsWith(prefix) || !after.startsWith(prefix)) return null;
@@ -271,8 +271,12 @@ function compareOpenUnion(name, before, after) {
   };
 }
 
-/** Problems that make `after` incompatible with `before` (both canonical declarations). */
-function compareDeclarations(name, before, after) {
+/**
+ * Problems that make `after` incompatible with `before` (both canonical declarations).
+ * `additions`: whether a function may gain trailing parameters (not for an overload before the
+ * last, see `isLastOverload`).
+ */
+function compareDeclarations(name: string, before: string, after: string, additions = true) {
   if (before === after) return [];
   const objectBefore = objectShape(before);
   const objectAfter = objectShape(after);
@@ -283,7 +287,7 @@ function compareDeclarations(name, before, after) {
   }
   const fnBefore = functionShape(before);
   const fnAfter = functionShape(after);
-  if (fnBefore && fnAfter) return compareFunctions(name, fnBefore, fnAfter);
+  if (fnBefore && fnAfter) return compareFunctions(name, fnBefore, fnAfter, additions);
   return [`${name}: declaration changed`];
 }
 
@@ -291,8 +295,8 @@ function compareDeclarations(name, before, after) {
  * Problems between two object type bodies. `signatures`: whether methods and properties of
  * function type compare like functions (not for the members of a class).
  */
-function compareMembers(path, before, after, signatures = true) {
-  const problems = [];
+function compareMembers(path: string, before: string, after: string, signatures = true): string[] {
+  const problems: string[] = [];
   const membersBefore = members(before);
   const membersAfter = members(after);
   for (const [key, member] of membersBefore) {
@@ -303,13 +307,14 @@ function compareMembers(path, before, after, signatures = true) {
     }
     if (counterpart.code === member.code) continue;
     const at = `${path}.${key}`;
+    const last = isLastOverload(membersBefore, key) && isLastOverload(membersAfter, key);
     const inner =
       member.prefix !== counterpart.prefix
         ? null
         : member.type !== null && counterpart.type !== null
           ? (compareTypes(at, member.type, counterpart.type) ??
             (signatures ? compareSignatures(at, member.type, counterpart.type, "=>") : null))
-          : member.method !== null && counterpart.method !== null && signatures
+          : member.method !== null && counterpart.method !== null && signatures && last
             ? compareSignatures(at, member.method, counterpart.method, ":")
             : null;
     problems.push(...(inner ?? [`${at}: changed (${member.code} → ${counterpart.code})`]));
@@ -327,7 +332,7 @@ function compareMembers(path, before, after, signatures = true) {
  * both are object literals, or arrays of the same form whose elements compare this way (at
  * any depth); null for any other pair, which the caller reports as a changed member.
  */
-function compareTypes(path, before, after) {
+function compareTypes(path: string, before: string, after: string): string[] | null {
   if (before === after) return [];
   const objectBefore = objectLiteral(before);
   const objectAfter = objectLiteral(after);
@@ -343,7 +348,7 @@ function compareTypes(path, before, after) {
 }
 
 /** The body of a canonical type that is an object literal, `{ … }`; null otherwise. */
-function objectLiteral(type) {
+function objectLiteral(type: string) {
   return type.startsWith("{") && matching(type, 0) === type.length - 1 ? type.slice(1, -1) : null;
 }
 
@@ -354,11 +359,11 @@ function objectLiteral(type) {
  * `=>`) the element comes out as `A | B`; that is no object literal or array, so it compares
  * as written and the member is reported as changed, as before.
  */
-function arrayType(type) {
-  const generic = /^(Array|ReadonlyArray)</.exec(type);
+function arrayType(type: string) {
+  const generic = /^(Array|ReadonlyArray)</.exec(type)?.[1];
   // `Array<T>` is that generic only when its `>` ends the type; `Array<T>[]` is an array of it.
-  if (generic && matching(type, generic[1].length) === type.length - 1) {
-    return { form: `${generic[1]}<T>`, element: type.slice(generic[1].length + 1, -1) };
+  if (generic && matching(type, generic.length) === type.length - 1) {
+    return { form: `${generic}<T>`, element: type.slice(generic.length + 1, -1) };
   }
   const readonly = /^readonly(?![\w$]) ?/.exec(type);
   const rest = readonly ? type.slice(readonly[0].length) : type;
@@ -371,7 +376,7 @@ function arrayType(type) {
   };
 }
 
-function compareFunctions(name, before, after) {
+function compareFunctions(name: string, before: Signature, after: Signature, additions = true) {
   if (before.head !== after.head || before.returns !== after.returns) {
     return [`${name}: signature changed`];
   }
@@ -380,7 +385,9 @@ function compareFunctions(name, before, after) {
     if (after.params[index] !== param) problems.push(`${name}: parameter ${index + 1} changed`);
   });
   for (const param of after.params.slice(before.params.length)) {
-    if (!isOptionalParameter(param)) {
+    if (!additions) {
+      problems.push(`${name}: parameter added to an overload before the last (${param})`);
+    } else if (!isOptionalParameter(param)) {
       problems.push(`${name}: required parameter added (${param})`);
     }
   }
@@ -393,7 +400,7 @@ function compareFunctions(name, before, after) {
  * parameter of any other type can require arguments, so adding it breaks: a tuple
  * (`...args: [at: number]`), or a union that only ends in an array (`[at: number] | number[]`).
  */
-function isOptionalParameter(param) {
+function isOptionalParameter(param: string) {
   if (/^[\w$]+\?:/.test(param)) return true;
   const type = /^\.\.\.[\w$]+:(.+)$/.exec(param)?.[1];
   const array = type === undefined ? null : arrayType(type);
@@ -406,18 +413,30 @@ function isOptionalParameter(param) {
 }
 
 /**
+ * Whether the member `key` (`name`, `name#2`, …, in the order written) is the last overload of
+ * its name in `map`. A parameter added to an earlier overload, even an optional one, can take
+ * calls that a later overload answered: `m(a: string, b?: number): A` ahead of
+ * `m(a: string, b: number): B` turns `m("x", 1)` from `B` into `A`. So only the last overload
+ * may gain trailing parameters.
+ */
+function isLastOverload(map: ReadonlyMap<string, Member>, key: string) {
+  const match = /^(.*)#(\d+)$/.exec(key);
+  return !map.has(`${match ? match[1] : key}#${match ? Number(match[2]) + 1 : 2}`);
+}
+
+/**
  * Problems between two call signatures, `<…>(…): R` of a method (`returns` is `:`) or
  * `<…>(…) => R` of a function type (`=>`), compared like functions; null when either is not
  * one, which the caller reports as a changed member.
  */
-function compareSignatures(path, before, after, returns) {
+function compareSignatures(path: string, before: string, after: string, returns: ":" | "=>") {
   const shapeBefore = signatureShape(before, returns);
   const shapeAfter = signatureShape(after, returns);
   return shapeBefore && shapeAfter ? compareFunctions(path, shapeBefore, shapeAfter) : null;
 }
 
 /** `<T>(a: A, b?: B): R` (or `=> R`): type parameters, parameters and return type; or null. */
-function signatureShape(code, returns) {
+function signatureShape(code: string, returns: ":" | "=>"): Signature | null {
   let open = 0;
   if (code.startsWith("<")) {
     open = matching(code, 0) + 1;
@@ -434,7 +453,7 @@ function signatureShape(code, returns) {
 }
 
 /** `interface X<…> extends Y { … }` or `type X<…> = { … }`: the part before `{` and the body. */
-function objectShape(code) {
+function objectShape(code: string) {
   const open = indexAtDepth(code, "{");
   if (open === -1) return null;
   const head = code.slice(0, open);
@@ -444,7 +463,7 @@ function objectShape(code) {
   return { head, body: code.slice(open + 1, end) };
 }
 
-function functionShape(code) {
+function functionShape(code: string): Signature | null {
   if (!/^function\b/.test(code)) return null;
   const open = indexAtDepth(code, "(");
   const end = open === -1 ? -1 : matching(code, open);
@@ -462,16 +481,17 @@ function functionShape(code) {
  * `method` is the call signature of a method (`<T>(…): R`); null for properties, accessors
  * (`get`, `set`), construct signatures (`new (…)`) and the rest.
  */
-function members(body) {
-  const result = new Map();
+function members(body: string) {
+  const result = new Map<string, Member>();
   for (const code of splitAtDepth(body, ";", ",")) {
     const match =
       /^((?:readonly )?(?:get |set )?)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[\w$]+)(\?)?([:(<])/.exec(
         code,
       );
-    let key = match ? match[2] : code;
+    const name = match?.[2] ?? code;
+    let key = name;
     let suffix = 2;
-    while (result.has(key)) key = `${match ? match[2] : code}#${suffix++}`;
+    while (result.has(key)) key = `${name}#${suffix++}`;
     const method = match !== null && match[4] !== ":" && match[1] === "" && match[2] !== "new";
     result.set(key, {
       code,
@@ -489,9 +509,9 @@ function members(body) {
  * union bars dropped, bundler renames (`Foo$1`) undone and union members sorted. Formatting
  * and the order of union members then cannot change it.
  */
-function canonical(code) {
+function canonical(code: string) {
   const tokens = tokenize(stripComments(code));
-  const kept = [];
+  const kept: string[] = [];
   tokens.forEach((token, index) => {
     const next = tokens[index + 1];
     const previous = kept.at(-1);
@@ -516,7 +536,12 @@ function canonical(code) {
   return out;
 }
 
-const CLOSING = { "{": "}", "(": ")", "[": "]", "<": ">" };
+const CLOSING: Readonly<Partial<Record<string, string>>> = {
+  "{": "}",
+  "(": ")",
+  "[": "]",
+  "<": ">",
+};
 /**
  * Tokens that end the type expression before them. A union never spans one: `|` binds tighter
  * than `extends`, `?`, `:`, `=>`, `in`, `as` and `is`, and looser than `&`, `keyof` or `[]`.
@@ -528,12 +553,12 @@ const UNION_BOUNDARY = new Set([",", ";", ":", "=", "?", "=>", "extends", "in", 
  * `"b" | { k: "y" | "x" } | "a"` becomes `"a" | "b" | { k: "x" | "y" }`. A bracketed group is
  * part of the member it appears in, and is sorted inside on its own.
  */
-function sortUnions(tokens) {
+function sortUnions(tokens: string[]) {
   let index = 0;
   /** Reads up to (not including) `close`; returns the tokens with each union sorted. */
-  const sequence = (close) => {
-    const out = [];
-    let operands = [[]];
+  const sequence = (close: string | undefined): string[] => {
+    const out: string[] = [];
+    let operands: string[][] = [[]];
     const flush = () => {
       if (operands.length > 1) {
         operands.sort((a, b) => {
@@ -549,7 +574,7 @@ function sortUnions(tokens) {
       operands = [[]];
     };
     while (index < tokens.length && tokens[index] !== close) {
-      const token = tokens[index];
+      const token = tokens[index]!;
       index += 1;
       if (token === "|") {
         operands.push([]);
@@ -557,12 +582,12 @@ function sortUnions(tokens) {
         flush();
         out.push(token);
       } else {
-        const operand = operands.at(-1);
+        const operand = operands.at(-1)!;
         operand.push(token);
         const closing = CLOSING[token];
         if (closing !== undefined) {
           operand.push(...sequence(closing));
-          if (index < tokens.length) operand.push(tokens[index++]);
+          if (index < tokens.length) operand.push(tokens[index++]!);
         }
       }
     }
@@ -572,11 +597,11 @@ function sortUnions(tokens) {
   return sequence(undefined);
 }
 
-function tokenize(code) {
+function tokenize(code: string) {
   const tokens = [];
   let index = 0;
   while (index < code.length) {
-    const char = code[index];
+    const char = code.charAt(index);
     if (/\s/.test(char)) {
       index += 1;
     } else if (char === '"' || char === "'" || char === "`") {
@@ -584,7 +609,7 @@ function tokenize(code) {
       tokens.push(code.slice(index, end));
       index = end;
     } else if (/[\w$]/.test(char)) {
-      const match = /^[\w$]+/.exec(code.slice(index));
+      const match = /^[\w$]+/.exec(code.slice(index))!;
       tokens.push(match[0]);
       index += match[0].length;
     } else if (code.startsWith("=>", index) || code.startsWith("...", index)) {
@@ -599,7 +624,7 @@ function tokenize(code) {
   return tokens;
 }
 
-function stripComments(code) {
+function stripComments(code: string) {
   let out = "";
   let index = 0;
   while (index < code.length) {
@@ -619,7 +644,7 @@ function stripComments(code) {
   return out;
 }
 
-function skipComment(text, index) {
+function skipComment(text: string, index: number) {
   if (text[index + 1] === "/") {
     const end = text.indexOf("\n", index);
     return end === -1 ? text.length : end + 1;
@@ -629,7 +654,7 @@ function skipComment(text, index) {
 }
 
 /** Index just past the string or template literal that starts at `index`. */
-function skipString(text, index) {
+function skipString(text: string, index: number) {
   const quote = text[index];
   let cursor = index + 1;
   while (cursor < text.length) {
@@ -644,7 +669,7 @@ function skipString(text, index) {
 }
 
 /** Index of the bracket that closes the one at `open` (any of `{([<`); -1 when unbalanced. */
-function matching(text, open) {
+function matching(text: string, open: number) {
   let depth = 0;
   let index = open;
   while (index < text.length) {
@@ -663,7 +688,7 @@ function matching(text, open) {
   return -1;
 }
 
-function indexAtDepth(text, wanted) {
+function indexAtDepth(text: string, wanted: string) {
   let depth = 0;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
@@ -678,12 +703,12 @@ function indexAtDepth(text, wanted) {
   return -1;
 }
 
-function splitAtDepth(text, ...separators) {
+function splitAtDepth(text: string, ...separators: string[]) {
   const parts = [];
   let depth = 0;
   let start = 0;
   for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
+    const char = text.charAt(index);
     if (char === '"' || char === "'" || char === "`") {
       index = skipString(text, index) - 1;
       continue;
@@ -700,18 +725,18 @@ function splitAtDepth(text, ...separators) {
 }
 
 // In declarations `<` and `>` only bracket type arguments; `=>` is the arrow.
-function isOpening(text, index) {
-  return "{([<".includes(text[index]);
+function isOpening(text: string, index: number) {
+  return "{([<".includes(text[index]!);
 }
 
-function isClosing(text, index) {
-  return "})]".includes(text[index]) || (text[index] === ">" && text[index - 1] !== "=");
+function isClosing(text: string, index: number) {
+  return "})]".includes(text[index]!) || (text[index] === ">" && text[index - 1] !== "=");
 }
 
-function baseName(name) {
+function baseName(name: string) {
   return name.replace(/\$\d+$/, "");
 }
 
-function unquote(literal) {
+function unquote(literal: string) {
   return literal.slice(1, -1);
 }

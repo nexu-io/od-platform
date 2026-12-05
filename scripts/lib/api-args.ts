@@ -1,17 +1,16 @@
-// Command line of scripts/check-api.mjs. Parsing is strict: an option without its value, an
+// Command line of scripts/check-api.ts. Parsing is strict: an option without its value, an
 // empty value, an unknown option or both bases at once is a usage error. None of them may turn
 // into a run that quietly skips the base comparison.
 import { parseArgs } from "node:util";
 
 export const USAGE =
-  "usage: node scripts/check-api.mjs [--update] [--base <commit> | --merge-base <ref>]";
+  "usage: node scripts/check-api.ts [--update] [--base <commit> | --merge-base <ref>]";
 
 /**
- * @param {string[]} argv the arguments after the script path
- * @returns {{ update: boolean, base: string | undefined, mergeBase: string | undefined }}
- * @throws {Error} on a usage error, with a message that names the option
+ * @param argv the arguments after the script path
+ * @throws on a usage error, with a message that names the option
  */
-export function parseApiArgs(argv) {
+export function parseApiArgs(argv: string[]) {
   const { values } = parseArgs({
     args: argv,
     strict: true,

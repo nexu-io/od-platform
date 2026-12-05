@@ -48,7 +48,7 @@
       "rules": { "od/no-api-path-literal": "off" }
     },
     {
-      "files": ["apps/gateway/src/env.ts", "apps/shell/env.ts", "scripts/lib/env.mjs"],
+      "files": ["apps/gateway/src/env.ts", "apps/shell/env.ts", "scripts/lib/env.ts"],
       "rules": { "od/no-process-env": "off" }
     },
     {
