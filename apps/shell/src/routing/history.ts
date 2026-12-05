@@ -188,10 +188,10 @@ export function installHistoryCoordinator(
         `back or forward from ${from.href} to ${next.href} passed unchecked, without the leave flow: an entry without history.state.idx, which react-router's browser router writes (contract §1.2)`,
       );
       reportTraversal?.({
-        from: href,
-        to,
-        fromHasIndex: index !== null,
-        toHasIndex: next !== null,
+        from: from.href,
+        to: next.href,
+        fromHasIndex: from.index !== null,
+        toHasIndex: next.index !== null,
       });
     }
     if (handler && delta) {
