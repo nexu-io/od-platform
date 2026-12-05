@@ -16,6 +16,10 @@ function deny() {
   throw new DOMException("Read only", "SecurityError");
 }
 
+function denyCapacity() {
+  throw new DOMException("Full", "QuotaExceededError");
+}
+
 it.each([
   { failed: "", skew: 0 },
   { failed: "auth.sync", skew: 0 },
@@ -375,5 +379,76 @@ it("remembers a verified account for new edits even when an older record is on h
   expect(fresh.session.intents.read()?.intent).toEqual(updated);
   await fresh.session.signOut();
   expect(fresh.session.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBeNull();
+});
+
+it("retains a previously confirmed owner when refreshing its evidence at tab capacity", async () => {
+  const service = stubService();
+  const tab = memoryStore();
+  const storage = persistence(memoryStore(), tab);
+  const open = () => setup({ storage, track: noTrack });
+  storage.set("auth.logout-sync", "123");
+  storage.set(
+    "auth.intent-generation",
+    JSON.stringify({ revision: "r", before: "123", after: "124" }),
+  );
+  const page = open();
+  expect((await page.session.getAccount()).user?.id).toBe("user-a");
+  expect(JSON.parse(storage.get("auth.intent-owner", "session")!)).toMatchObject({
+    accountId: "user-a",
+    generation: "r",
+  });
+  const old = JSON.stringify({
+    ...example,
+    savedAt: Date.now(),
+    accountId: "user-a",
+    logoutAt: 123,
+  });
+  storage.set("auth.pending-intent", old, "session");
+  const full = vi.spyOn(tab, "setItem").mockImplementation(denyCapacity);
+  expect((await page.session.getAccount(true)).user?.id).toBe("user-a");
+  expect(page.session.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBe(old);
+  full.mockRestore();
+  service.setAccount(null);
+  storage.set("auth.silent-opt-out", "1");
+  const fresh = open();
+  fresh.session.start();
+  expect((await fresh.session.getAccount()).state).toBe("reauth-required");
+  const edit = { ...example, action: "new-edit" };
+  expect(
+    await fresh.bridge.invoke("session@1", "savePendingIntent", { intent: edit }),
+  ).toMatchObject({ ok: true });
+  service.setAccount({ authenticated: true, user: { id: "user-a" } });
+  await fresh.session.getAccount(true);
+  expect(fresh.session.intents.read()?.intent).toEqual(edit);
+});
+
+it("revokes held legacy work on account change after a temporarily full tab", async () => {
+  const service = stubService();
+  const tab = memoryStore();
+  const storage = persistence(memoryStore(), tab);
+  storage.set("auth.logout-sync", "123");
+  storage.set(
+    "auth.intent-generation",
+    JSON.stringify({ revision: "r", before: "123", after: "124" }),
+  );
+  storage.set("auth.had-session", "1", "session");
+  storage.set(
+    "auth.intent-owner",
+    JSON.stringify({ accountId: "user-a", logoutAt: 123 }),
+    "session",
+  );
+  const old = JSON.stringify({ ...example, savedAt: Date.now() });
+  storage.set("auth.pending-intent", old, "session");
+  const full = vi.spyOn(tab, "setItem").mockImplementation(denyCapacity);
+  const page = setup({ storage, track: noTrack }).session;
+  expect((await page.getAccount()).user?.id).toBe("user-a");
+  expect(page.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBe(old);
+  full.mockRestore();
+  service.setAccount({ authenticated: true, user: { id: "user-b" } });
+  expect((await page.getAccount(true)).user?.id).toBe("user-b");
+  expect(page.intents.read()).toBeNull();
   expect(storage.get("auth.pending-intent", "session")).toBeNull();
 });
