@@ -2,7 +2,8 @@ import { storageKey, type LegacyStorageKey, type StorageArea } from "@opendesign
 import { LEGACY_THEME_KEY } from "./legacy-preferences.ts";
 import { compileLegacyKeys } from "./legacy-rules.ts";
 
-export type StorageBackend = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type StorageBackend = Pick<Storage, "getItem" | "setItem" | "removeItem"> &
+  Partial<Pick<Storage, "length" | "key">>;
 type BrowserStorage = Pick<Window, "localStorage" | "sessionStorage">;
 
 function browserStorage(area: StorageArea, browser: BrowserStorage = window): StorageBackend {
@@ -54,13 +55,13 @@ export function createPersistence({
       commit(store, changes);
     };
     return {
-      get(key: string, area: StorageArea = "local") {
+      get(key: string, area: StorageArea = "local", migrate = true) {
         const { store, current, marker, legacy } = target(key, area);
         const value = store.getItem(current);
         if (value !== null || !legacy || store.getItem(marker) !== null) return value;
         const raw = store.getItem(legacy.key);
         const old = raw === null ? null : legacy.read(raw);
-        if (old !== null) {
+        if (old !== null && migrate) {
           commit(store, [
             { key: marker, value: "1" },
             { key: current, value: old },
@@ -85,6 +86,14 @@ export function createPersistence({
   return {
     shell: {
       ...scoped("shell"),
+      removeExpired(prefix: string, now: number) {
+        const store = open("local");
+        const keys = storageKey("shell", prefix);
+        for (let index = (store.length ?? 0) - 1; index >= 0; index--) {
+          const key = store.key?.(index);
+          if (key?.startsWith(keys) && Number(store.getItem(key)) <= now) store.removeItem(key);
+        }
+      },
       removeLegacyTracertConsent(spmA: string | number, environment: string) {
         try {
           open("local").removeItem(`tracert:v1:${spmA}:${environment}:default:consent`);

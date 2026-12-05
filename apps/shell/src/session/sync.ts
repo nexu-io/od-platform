@@ -17,19 +17,24 @@ const generationKey = "auth.intent-generation";
 const channelName = "om_onetap_sync";
 
 export function intentGeneration(storage: Storage) {
-  const raw = storage.get(generationKey);
-  const legacy = storage.get(legacyLogoutKey) ?? "0";
-  if (!raw) return `/${legacy}`;
-  const value: unknown = JSON.parse(raw);
-  if (
-    !isPlainObject(value) ||
-    typeof value.revision !== "string" ||
-    typeof value.before !== "string" ||
-    typeof value.after !== "string"
-  )
-    throw new Error("Invalid logout generation");
-  const { revision, before, after } = value;
-  return legacy === before || legacy === after ? revision : `${revision}/${legacy}`;
+  try {
+    const raw = storage.get(generationKey);
+    const stamp = storage.get(legacyLogoutKey) ?? "0";
+    if (!raw) return { id: `/${stamp}`, revision: undefined, stamp, legacyStamp: stamp };
+    const value: unknown = JSON.parse(raw);
+    if (!isPlainObject(value)) return undefined;
+    const { revision, before, after } = value;
+    if (typeof revision !== "string" || typeof before !== "string" || typeof after !== "string")
+      return undefined;
+    return {
+      revision,
+      id: stamp === before || stamp === after ? revision : `${revision}/${stamp}`,
+      stamp,
+      legacyStamp: value.beforeKnown === false || stamp === before ? null : stamp,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function notice(value: unknown): Notice | undefined {
@@ -54,7 +59,7 @@ export function sessionSync(
   onReconcile?: () => void,
 ) {
   let current: Notice | undefined;
-  let legacyLogout: string | null = null;
+  let legacyLogout: string | null | undefined;
   let broadcast: ((message: unknown) => void) | undefined;
 
   function accept(message: Notice | undefined) {
@@ -67,7 +72,7 @@ export function sessionSync(
     )
       return;
     current = message;
-    if (message.type === "logout") legacyLogout = String(message.at);
+    if (message.type === "logout") legacyLogout = message.logoutStamp ?? String(message.at);
     if (message.type === "logout" && message.generation) onChange(message.type, message.generation);
     else onChange(message.type);
   }
@@ -94,7 +99,7 @@ export function sessionSync(
     try {
       return storage.get(legacyLogoutKey);
     } catch {
-      return null;
+      return undefined;
     }
   }
 
@@ -104,7 +109,16 @@ export function sessionSync(
     const stamp = readLegacyLogout();
     if (stamp && stamp !== legacyLogout) {
       legacyLogout = stamp;
-      if (latest?.logoutStamp !== stamp) accept(notice({ type: "logout", at: Number(stamp) }));
+      if (latest?.logoutStamp !== stamp) {
+        const generation = intentGeneration(storage);
+        accept(
+          notice({
+            type: "logout",
+            at: Number(stamp),
+            generation: latest?.generation || generation?.revision ? generation?.id : undefined,
+          }),
+        );
+      }
     }
     onReconcile?.();
   }
@@ -119,8 +133,8 @@ export function sessionSync(
         const incoming = notice(data);
         if (!incoming) return;
         const saved = read();
-        if (incoming.generation && saved?.generation)
-          accept(incoming.previous === saved.revision ? incoming : saved);
+        if (incoming.generation)
+          accept(!saved?.generation || incoming.previous === saved.revision ? incoming : saved);
         else accept(saved && saved.at > incoming.at ? saved : incoming);
         onReconcile?.();
       });
@@ -138,28 +152,29 @@ export function sessionSync(
       const message: Notice = { type, revision: crypto.randomUUID(), at: Date.now() };
       const previous = read();
       if (previous) message.previous = previous.revision;
-      let durable = true;
+      let generation: string | undefined;
       if (type === "logout") {
-        const before = readLegacyLogout() ?? "0";
-        legacyLogout = String(message.at);
+        const prior = readLegacyLogout();
+        const before = prior ?? "0";
+        legacyLogout = String(Math.max(message.at, (Number(before) || 0) + 1));
         const rotated = persist(
           generationKey,
           JSON.stringify({
             revision: message.revision,
             before,
+            ...(prior === undefined && { beforeKnown: false }),
             after: legacyLogout,
           }),
         );
         const stamped = persist(legacyLogoutKey, legacyLogout);
-        durable = rotated || (stamped && before !== legacyLogout);
+        if (rotated) generation = message.revision;
+        else if (stamped && before !== legacyLogout) generation = intentGeneration(storage)?.id;
+      } else {
+        generation = intentGeneration(storage)?.id;
       }
-      try {
-        if (durable) message.generation = intentGeneration(storage);
-        message.logoutStamp = readLegacyLogout() ?? "0";
-        storage.set(syncKey, JSON.stringify(message));
-      } catch {
-        delete message.generation;
-      }
+      if (generation) message.generation = generation;
+      message.logoutStamp = readLegacyLogout() ?? "0";
+      persist(syncKey, JSON.stringify(message));
       current = message;
       broadcast?.(message);
     },

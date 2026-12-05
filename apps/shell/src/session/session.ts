@@ -89,7 +89,7 @@ export function createSession(options: SessionOptions) {
   }
 
   async function readSummary(force: boolean, signal: AbortSignal): Promise<SessionSummary> {
-    const generation = optional(() => intentGeneration(storage));
+    const generation = intentGeneration(storage)?.id;
     return { ...(await api.summary(force, signal)), generation };
   }
 

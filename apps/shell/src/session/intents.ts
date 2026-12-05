@@ -9,6 +9,7 @@ import type { createPersistence } from "../storage/persistence.ts";
 import { intentGeneration } from "./sync.ts";
 
 type Storage = ReturnType<typeof createPersistence>["shell"];
+type Generation = ReturnType<typeof intentGeneration>;
 type Owner = { accountId: string; generation: string | null } | { accountId: null };
 const guest: Owner = { accountId: null };
 export const hadSessionKey = "auth.had-session";
@@ -16,6 +17,7 @@ const ownerKey = "auth.intent-owner";
 const pendingKey = "auth.pending-intent";
 const homeDraftKey = "auth.home-draft";
 const studioDraftsKey = "auth.studio-drafts";
+const bindingPrefix = "auth.intent-binding.";
 const lifetime = 30 * 60_000;
 const draftFields = [
   "templateId",
@@ -36,7 +38,7 @@ export function isPendingIntent(value: unknown): value is PendingIntent & Record
   );
 }
 
-function decodeOwner(value: Record<string, unknown>): Owner | undefined {
+function decodeOwner(value: Record<string, unknown>, current: Generation): Owner | undefined {
   if (value.accountId === null) return guest;
   if (typeof value.accountId !== "string") return undefined;
   if (typeof value.generation === "string" || value.generation === null)
@@ -44,19 +46,24 @@ function decodeOwner(value: Record<string, unknown>): Owner | undefined {
   if (
     value.generation === undefined &&
     (value.logoutAt === undefined || typeof value.logoutAt === "number")
-  )
-    return { accountId: value.accountId, generation: `/${value.logoutAt ?? 0}` };
+  ) {
+    const stamp = String(value.logoutAt ?? 0);
+    let generation: string | null = `/${stamp}`;
+    if (current?.legacyStamp === stamp) generation = current.id;
+    else if (current?.stamp === stamp) generation = null;
+    return { accountId: value.accountId, generation };
+  }
   return undefined;
 }
 
 export function pendingIntents(storage: Storage) {
   let confirmed: Owner | undefined;
 
-  function remembered(): Owner | undefined {
+  function remembered(current: Generation): Owner | undefined {
     const raw = storage.get(ownerKey, "session");
     if (!raw) return undefined;
     const value: unknown = JSON.parse(raw);
-    return isPlainObject(value) ? decodeOwner(value) : undefined;
+    return isPlainObject(value) ? decodeOwner(value, current) : undefined;
   }
 
   function remember(owner: Owner) {
@@ -74,22 +81,16 @@ export function pendingIntents(storage: Storage) {
       confirmed = { accountId: account.user.id, generation: generation ?? null };
     const owner = confirmed;
     if (!owner) return;
-    let pending = null;
-    try {
-      if (
-        owner.accountId !== null &&
-        owner.generation !== null &&
-        owner.generation !== intentGeneration(storage)
-      ) {
-        confirmed = undefined;
-        return;
-      }
-      pending = read();
-    } catch {
-      discard();
+    const current = intentGeneration(storage);
+    if (owner.accountId !== null && (!current || owner.generation !== current.id)) {
+      confirmed = { accountId: owner.accountId, generation: null };
+      return;
     }
-    remember(owner);
-    if (owner.accountId !== null) restore(pending);
+    const pending = read(current);
+    if (pending !== undefined) {
+      remember(owner);
+      if (owner.accountId !== null) restore(pending);
+    }
   }
 
   function clear() {
@@ -100,20 +101,26 @@ export function pendingIntents(storage: Storage) {
     storage.discard(pendingKey, "session");
   }
 
-  function write(intent: PendingIntent, savedAt: number, owner: Owner) {
+  function write(intent: PendingIntent, savedAt: number, owner: Owner, guestId?: string) {
     const draft = intent.data ?? {};
     const legacyFields = Object.fromEntries(
       draftFields.filter((key) => key in draft).map((key) => [key, draft[key]]),
     );
     storage.set(
       pendingKey,
-      JSON.stringify({ ...legacyFields, ...intent, savedAt, ...owner }),
+      JSON.stringify({
+        ...legacyFields,
+        ...intent,
+        savedAt,
+        ...owner,
+        ...(owner.accountId === null && { guestId: guestId ?? crypto.randomUUID() }),
+      }),
       "session",
     );
   }
 
-  function record() {
-    const raw = storage.get(pendingKey, "session");
+  function record(current = intentGeneration(storage), migrate = confirmed === undefined) {
+    const raw = storage.get(pendingKey, "session", migrate);
     if (!raw) return null;
     let value: unknown;
     try {
@@ -132,23 +139,30 @@ export function pendingIntents(storage: Storage) {
       return null;
     }
     const savedAt = value.savedAt;
-    let owner = decodeOwner(value);
+    let owner = decodeOwner(value, current);
     if (value.accountId === undefined) {
-      owner = remembered();
-      if (
-        !owner &&
-        storage.get(hadSessionKey, "session") !== "1" &&
-        intentGeneration(storage) === "/0"
-      )
+      owner = remembered(current);
+      if (!owner && storage.get(hadSessionKey, "session") !== "1" && current?.id === "/0")
         owner = guest;
     }
-    if (
-      !owner ||
-      (owner.accountId !== null &&
-        (owner.generation !== intentGeneration(storage) ||
-          (confirmed && confirmed.accountId !== owner.accountId)))
-    ) {
+    if (!owner) return undefined;
+    if (owner.accountId !== null) {
+      if (confirmed && confirmed.accountId !== owner.accountId) {
+        discard();
+        return null;
+      }
+      if (!current || owner.generation === null) return undefined;
+      if (owner.generation !== current.id) {
+        discard();
+        return null;
+      }
+    }
+    const guestId = typeof value.guestId === "string" ? value.guestId : undefined;
+    const bindingKey = bindingPrefix + (guestId ?? `legacy.${savedAt}`);
+    if (owner.accountId === null && storage.get(bindingKey)) {
+      if (!guestId) return undefined;
       discard();
+      storage.remove(bindingKey);
       return null;
     }
     const legacyDraft: JsonObject = {};
@@ -166,22 +180,34 @@ export function pendingIntents(storage: Storage) {
         ? { data }
         : Object.keys(legacyDraft).length > 0 && { data: legacyDraft }),
     };
-    return { intent, savedAt, owner };
+    return { intent, savedAt, owner, guestId, bindingKey };
   }
 
-  function read() {
-    const pending = record();
-    if (!pending) return null;
+  function read(current = intentGeneration(storage)) {
+    if (confirmed?.accountId != null && (!current || confirmed.generation === null))
+      return undefined;
+    const pending = record(current);
+    if (!pending) return pending;
     if (confirmed?.accountId != null) {
+      if (confirmed.generation !== current?.id) return null;
       if (pending.owner.accountId === null) {
+        const { guestId, bindingKey, savedAt } = pending;
+        const expires = String(savedAt + lifetime);
+        storage.removeExpired(bindingPrefix, Date.now());
+        if (guestId) storage.set(bindingKey, expires);
         try {
-          if (confirmed.generation === null) throw new Error("Unknown logout generation");
-          if (confirmed.generation !== intentGeneration(storage)) return null;
-          write(pending.intent, pending.savedAt, confirmed);
+          write(pending.intent, savedAt, confirmed);
         } catch (error) {
-          discard();
+          try {
+            discard();
+          } catch (cleanupError) {
+            if (!guestId) storage.set(bindingKey, expires);
+            throw cleanupError;
+          }
+          if (guestId) storage.remove(bindingKey);
           throw error;
         }
+        if (guestId) storage.remove(bindingKey);
         pending.owner = confirmed;
       }
       return pending.owner.generation === confirmed.generation ? pending : null;
@@ -190,26 +216,31 @@ export function pendingIntents(storage: Storage) {
   }
 
   function ownerForSave(): Owner {
-    const owner = confirmed ?? remembered() ?? record()?.owner;
+    const current = intentGeneration(storage);
+    const owner = confirmed ?? remembered(current) ?? record(current)?.owner;
     if (owner) {
-      if (owner.accountId === null || owner.generation === intentGeneration(storage)) return owner;
+      if (owner.accountId === null || owner.generation === current?.id) return owner;
     } else if (storage.get(hadSessionKey, "session") !== "1") return guest;
     throw new Error("The previous account must be confirmed before saving an intent");
   }
 
   function signOut(generation?: string) {
+    const current = intentGeneration(storage);
     if (generation) {
-      const owner = confirmed ?? remembered();
-      if (owner?.accountId != null && owner.generation === generation) return;
-    }
-    let keepGuest = false;
-    try {
-      keepGuest = record()?.owner.accountId === null;
-    } finally {
+      if (!current) {
+        confirmed = undefined;
+        return;
+      }
+      if (generation !== current.id) return;
+      const owner = confirmed ?? remembered(current);
+      if (owner?.accountId != null && owner.generation === current.id) return;
+    } else {
       confirmed = guest;
-      if (!keepGuest) discard();
-      remember(guest);
     }
+    const pending = record(current, false);
+    if (pending && pending.owner.accountId !== null) discard();
+    confirmed = guest;
+    if (pending !== undefined) remember(guest);
   }
 
   function hasDraft() {
@@ -247,7 +278,12 @@ export function pendingIntents(storage: Storage) {
     if (!pending) return;
     const { intent, savedAt } = pending;
     if (intent.data?.instruction || intent.data?.homeDraftSnapshot) {
-      write({ ...intent, data: { ...intent.data, autoResume: false } }, savedAt, pending.owner);
+      write(
+        { ...intent, data: { ...intent.data, autoResume: false } },
+        savedAt,
+        pending.owner,
+        pending.guestId,
+      );
     } else {
       clear();
     }
@@ -257,7 +293,7 @@ export function pendingIntents(storage: Storage) {
     setAccount,
     signOut,
     save: (intent: PendingIntent) => write(intent, Date.now(), ownerForSave()),
-    read,
+    read: () => read() ?? null,
     clear,
     reconcile: () => {
       record();
