@@ -95,6 +95,7 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
     const move = traversal;
     traversal = null;
     clearTimeout(deadline);
+    deadline = undefined;
     clearTimeout(correction);
     correction = undefined;
     move?.done.resolve(ok);
