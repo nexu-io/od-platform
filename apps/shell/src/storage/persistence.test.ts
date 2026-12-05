@@ -201,6 +201,17 @@ describe("persistence", () => {
     expect(session.getItem("old-draft:p_123")).toBe("old");
   });
 
+  it("uses a pre-existing scoped value before attempting any legacy migration", () => {
+    const { local, open } = stores();
+    local.setItem("od.alpha.v2.draft", "current");
+    local.setItem("old-draft", "previous");
+    const persistence = createPersistence({ open, legacyKeys: new Map([["alpha", mapped]]) });
+
+    expect(persistence.forProduct("alpha", 2).get("draft")).toBe("current");
+    expect(local.getItem("old-draft")).toBe("previous");
+    expect(local.getItem("od.shell.v1.legacy-migrated.od.alpha.v2.draft")).toBeNull();
+  });
+
   it("disables colliding claims in the same area, including prefix intersections", () => {
     const { local, session, open } = stores();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
