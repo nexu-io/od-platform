@@ -5,7 +5,7 @@ import { json } from "node:stream/consumers";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGateway } from "./app.ts";
-import type { GatewayRegistry } from "./registry.ts";
+import { parseRegistry, type GatewayRegistry } from "./registry.ts";
 
 const registry = {
   products: [{ name: "motion", serviceUrl: "http://motion.internal:3000" }, { name: "game" }],
@@ -124,6 +124,7 @@ describe("gateway: forwarding headers", () => {
     const gateway = createGateway({
       registry: {
         products: [{ name: "motion", serviceUrl: "http://motion.internal:3000/base/" }],
+        sharedSessionCookies: { motion: "om_session" },
       },
       fetch: async (request) => {
         expect(request.headers.get("cookie")).toBe("session=fixture; preference=dark");
@@ -178,6 +179,70 @@ describe("gateway: forwarding headers", () => {
       "other=fixture; Path=/api/other",
       "narrow=fixture; Path=/api/other/settings",
     ]);
+  });
+
+  it("allows any configured product to share its session cookie at the root path", async () => {
+    const gateway = createGateway({
+      registry: parseRegistry(
+        JSON.stringify({
+          products: [{ name: "other", serviceUrl: "http://other.internal" }],
+          sharedSessionCookies: { other: "other_session" },
+        }),
+      ),
+      fetch: async () =>
+        new Response(null, { headers: { "set-cookie": "other_session=fixture; Path=/" } }),
+    });
+    const res = await gateway.request("/api/other/projects");
+    expect(res.headers.getSetCookie()).toEqual(["other_session=fixture; Path=/"]);
+    expect(await (await gateway.request("/__od/registry")).json()).toEqual({
+      products: [{ name: "other" }],
+    });
+  });
+
+  it("confines the session cookie when the registry has no sharing configuration", async () => {
+    const gateway = createGateway({
+      registry,
+      fetch: async () =>
+        new Response(null, { headers: { "set-cookie": "om_session=fixture; Path=/" } }),
+    });
+    const res = await gateway.request("/auth/callback");
+    expect(res.headers.getSetCookie()).toEqual(["om_session=fixture; Path=/auth"]);
+  });
+
+  it("does not allow a Set-Cookie pair without an equals sign to retain a root path", async () => {
+    const configured = { ...registry, sharedSessionCookies: { motion: "om_session" } };
+    const gateway = createGateway({
+      registry: configured,
+      fetch: async () => new Response(null, { headers: { "set-cookie": "om_session; Path=/" } }),
+    });
+    const res = await gateway.request("/auth/callback");
+    expect(res.headers.getSetCookie()).toEqual(["om_session; Path=/auth"]);
+  });
+
+  it.each([
+    ["/api/other/projects", "om_session=fixture; theme=dark", "theme=dark"],
+    ["/api/other/projects", "om_session=fixture", null],
+    ["/api/motion/projects", "om_session=fixture; theme=dark", "om_session=fixture; theme=dark"],
+    ["/motion-api/x", "om_session=fixture; theme=dark", "om_session=fixture; theme=dark"],
+    [
+      "/api/other/projects",
+      "theme=dark; om_session=one; om_session=two; locale=en",
+      "theme=dark; locale=en",
+    ],
+    ["/api/motion/projects", "other_session=fixture; om_session=fixture", "om_session=fixture"],
+    ["/api/other/projects", "other_session=fixture; om_session=fixture", "other_session=fixture"],
+  ])("forwards only the permitted shared cookies at %s (%s)", async (path, cookie, expected) => {
+    const configured = {
+      products: [...registry.products, { name: "other", serviceUrl: "http://other.internal" }],
+      sharedSessionCookies: { motion: "om_session", other: "other_session" },
+    };
+    const gateway = createGateway({
+      registry: configured,
+      fetch: async (request) => Response.json(request.headers.get("cookie")),
+    });
+    const res = await gateway.request(path, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toBe(expected);
   });
 
   it("escapes cookie attribute delimiters in a legacy API path", async () => {

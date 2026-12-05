@@ -1,5 +1,6 @@
 {
   "products": [],
+  "sharedSessionCookies": { "motion": "om_session" },
   "home": "/motion/explore",
   "links": {
     "pricing": "https://open-design.ai/pricing/",

@@ -1,6 +1,7 @@
 import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
+import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 
 export interface GatewayOptions {
@@ -9,10 +10,8 @@ export interface GatewayOptions {
   upstreamTimeoutMs?: number;
 }
 
-const MOTION = "motion";
-const MOTION_SESSION_COOKIE = "om_session";
 const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
-const MOTION_MIGRATION_ROUTES = [
+const MIGRATION_ROUTES = [
   "/api/*",
   "/motion-api/*",
   "/auth/*",
@@ -30,6 +29,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const services = new Map(
     options.registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]),
   );
+  const sharedSessionCookies = new Map(Object.entries(options.registry.sharedSessionCookies ?? {}));
+  const sharedCookieNames = new Set(sharedSessionCookies.values());
   const fetchUpstream = options.fetch ?? fetch;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
@@ -39,6 +40,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   async function forward(c: Context<GatewayEnv>, product: string): Promise<Response> {
     const serviceUrl = services.get(product);
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404);
+    const allowedSharedCookie = sharedSessionCookies.get(product);
 
     const incoming = new URL(c.req.url);
     const target = new URL(serviceUrl);
@@ -58,6 +60,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         signal,
         customFetch(request) {
           setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
+          filterSharedCookies(request.headers, sharedCookieNames, allowedSharedCookie);
           return fetchUpstream(request);
         },
       });
@@ -69,16 +72,16 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       clearTimeout(timer);
     }
 
-    scopeCookies(response.headers, incoming.pathname, prefix, product);
+    scopeCookies(response.headers, incoming.pathname, prefix, allowedSharedCookie);
     rewriteLocation(response.headers, target, prefix, incoming);
     return response;
   }
 
   app.all("/api/:product/*", (c) => {
     const product = c.req.param("product");
-    return forward(c, services.has(product) ? product : MOTION);
+    return forward(c, services.has(product) ? product : migration.product);
   });
-  for (const path of MOTION_MIGRATION_ROUTES) app.all(path, (c) => forward(c, MOTION));
+  for (const path of MIGRATION_ROUTES) app.all(path, (c) => forward(c, migration.product));
 
   return app;
 }
@@ -100,11 +103,28 @@ function stripServicePath(path: string, prefix: string): string | undefined {
   if (path.startsWith(`${prefix}/`)) return path.slice(prefix.length);
 }
 
+function filterSharedCookies(
+  headers: Headers,
+  sharedCookieNames: ReadonlySet<string>,
+  allowedSharedCookie: string | undefined,
+): void {
+  const cookie = headers.get("cookie");
+  if (!cookie || sharedCookieNames.size === 0) return;
+  const pairs = cookie.split(";");
+  const remaining = pairs.filter((pair) => {
+    const name = pair.split("=", 1)[0]?.trim() ?? "";
+    return name === allowedSharedCookie || !sharedCookieNames.has(name);
+  });
+  if (remaining.length === pairs.length) return;
+  if (remaining.some((pair) => pair.trim())) headers.set("cookie", remaining.join(";"));
+  else headers.delete("cookie");
+}
+
 function scopeCookies(
   headers: Headers,
   requestPath: string,
   prefix: string,
-  product: string,
+  allowedSharedCookie: string | undefined,
 ): void {
   const cookies = headers.getSetCookie();
   if (cookies.length === 0) return;
@@ -117,9 +137,8 @@ function scopeCookies(
   headers.delete("set-cookie");
   for (const cookie of cookies) {
     const [pair = "", ...attributes] = cookie.split(";");
-    // Motion's login session is shared by /auth, /motion-api and /api.
     const sharedSession =
-      product === MOTION && pair.split("=", 1)[0]?.trim() === MOTION_SESSION_COOKIE;
+      pair.includes("=") && pair.split("=", 1)[0]?.trim() === allowedSharedCookie;
     const scoped = [pair];
     let hasPath = false;
     for (const attribute of attributes) {

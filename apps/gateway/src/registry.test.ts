@@ -36,6 +36,28 @@ describe("validateRegistry", () => {
     ).toEqual([]);
   });
 
+  it.each([[null], [["session"]], ["session"]])(
+    "requires a shared session cookie map, got %j",
+    (value) => {
+      expect(validateRegistry({ products: [], sharedSessionCookies: value })).toEqual([
+        "sharedSessionCookies must be an object",
+      ]);
+    },
+  );
+
+  it("requires product IDs and cookie names in the shared session cookie map", () => {
+    expect(
+      validateRegistry({
+        products: [],
+        sharedSessionCookies: { "Bad key": "valid", alpha: "name=value", beta: false },
+      }),
+    ).toEqual([
+      'sharedSessionCookies key "Bad key" must be a product name',
+      "sharedSessionCookies.alpha must be a cookie name",
+      "sharedSessionCookies.beta must be a cookie name",
+    ]);
+  });
+
   it("lists every problem", () => {
     expect(
       validateRegistry({

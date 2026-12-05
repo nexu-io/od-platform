@@ -20,14 +20,16 @@ interface ShellSettings {
   links?: Record<string, string>;
 }
 
-/** The registry file: the contract's products and the shell's settings. */
-export type GatewayRegistry = ProductRegistry & ShellSettings;
+/** The registry file: the contract's products and app-specific settings. */
+export type GatewayRegistry = ProductRegistry &
+  ShellSettings & { sharedSessionCookies?: Readonly<Record<string, string>> };
 
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
 type PublishedRegistry = PublicRegistry & ShellSettings;
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
+const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 /**
  * True for a value `links` may hold: an in-app path or an `https:` URL.
@@ -130,6 +132,20 @@ export function validateRegistry(value: unknown): string[] {
       const target = serviceAt(link, services);
       if (target)
         problems.push(`links.${name} must not lead to the service of ${target}: links are public`);
+    }
+  }
+  if ("sharedSessionCookies" in value) {
+    if (!isObject(value.sharedSessionCookies)) {
+      problems.push("sharedSessionCookies must be an object");
+    } else {
+      for (const [product, cookie] of Object.entries(value.sharedSessionCookies)) {
+        if (!isProductName(product) || RESERVED_PRODUCT_NAMES.has(product))
+          problems.push(
+            `sharedSessionCookies key ${JSON.stringify(product)} must be a product name`,
+          );
+        if (typeof cookie !== "string" || !COOKIE_NAME.test(cookie))
+          problems.push(`sharedSessionCookies.${product} must be a cookie name`);
+      }
     }
   }
   return problems;
