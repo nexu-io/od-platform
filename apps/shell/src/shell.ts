@@ -1,5 +1,11 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
-import type { HostCapabilityProvider, HostOffer } from "@opendesignai/contracts";
+import {
+  hostOk,
+  productBinding,
+  type HostCapabilityProvider,
+  type HostOffer,
+  type TrackEvent,
+} from "@opendesignai/contracts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
 import { placeholderProviders } from "./bridge/placeholders.ts";
@@ -15,6 +21,7 @@ import type { ShellNavigation } from "./routing/navigation.ts";
 import { compileRedirects, matchRedirect, type RedirectTable } from "./routing/redirects.ts";
 import { createPersistence, type PersistenceOptions } from "./storage/persistence.ts";
 import type { ShellRegistry } from "./registry.ts";
+import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
 export interface Shell {
@@ -32,6 +39,11 @@ export interface Shell {
   projects: ReturnType<typeof createProjects>;
   events: ReturnType<typeof createEvents>;
   storage: ReturnType<typeof createPersistence>["shell"];
+  tracking: ReturnType<typeof createTracking>;
+  trackShell(
+    event: TrackEvent,
+    href?: string,
+  ): ReturnType<ReturnType<typeof createTracking>["track"]>;
   /** Set by `connectNavigation` once the router exists. */
   navigation: ShellNavigation;
   /** The new URL for an old one, while the product that owns it is enabled. */
@@ -70,11 +82,19 @@ export function createShell(options: ShellOptions): Shell {
       [...storageSettings].map(([name, storage]) => [name, storage.legacyKeys ?? []]),
     ),
   });
+  const tracking = createTracking(registry.services?.product, persistence.shell);
+  const home = resolveHome(registry.home, products);
+  const productsByName = new Map(products.map((product) => [product.name, product]));
+  const trackingProduct = (product: string) => {
+    const manifest = productsByName.get(product)?.manifest;
+    return manifest ? productBinding(manifest).trackingProduct : product;
+  };
+  const routeProduct = (href: string | null) => productsByName.get(href?.split(/[/?#]/)[1] ?? "");
   let titleOwner: string | null = null;
   const shell: Shell = {
     locale,
     products,
-    home: resolveHome(registry.home, products),
+    home,
     links: { ...registry.links },
     services: { ...registry.services },
     telemetry: { ...registry.telemetry },
@@ -84,6 +104,13 @@ export function createShell(options: ShellOptions): Shell {
     projects: createProjects(),
     events: createEvents(sessions),
     storage: persistence.shell,
+    tracking,
+    trackShell(event, href = options.history.href()) {
+      const product = routeProduct(href) ?? routeProduct(home);
+      return product
+        ? tracking.track(trackingProduct(product.name), event)
+        : Promise.resolve(hostOk({ accepted: false }));
+    },
     navigation: unconnected,
     redirect(location) {
       const found = matchRedirect(rules, location);
@@ -105,6 +132,7 @@ export function createShell(options: ShellOptions): Shell {
       };
       return [
         ...placeholderProviders(locale),
+        trackingProvider(tracking, trackingProduct(product)),
         shell.events.provider,
         storageProvider(
           persistence.forProduct(product, storageSettings.get(product)?.schemaVersion),
@@ -131,6 +159,10 @@ export function shellOffer(locale: string): HostOffer {
   const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
   return offerOf([
     ...placeholderProviders(locale),
+    trackingProvider(
+      { track: async () => hostOk({ accepted: false }), flush: async () => {} },
+      "shell",
+    ),
     createEvents(createSessions()).provider,
     storageProvider(createPersistence().shell),
     chromeProvider(inert),

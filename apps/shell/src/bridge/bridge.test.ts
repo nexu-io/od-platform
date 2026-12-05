@@ -74,7 +74,6 @@ describe("offerOf", () => {
     expect(statuses).toEqual({
       session: "degraded",
       billing: "degraded",
-      tracking: "degraded",
       i18n: "degraded",
       chrome: "available",
     });

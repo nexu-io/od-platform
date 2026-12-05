@@ -56,8 +56,5 @@
     "version_history_result",
     "webmcp_tool_finished"
   ],
-  "blockedSurfaceAreas": [
-    "template_card",
-    "template_series_card"
-  ]
+  "blockedSurfaceAreas": ["template_card", "template_series_card"]
 }
