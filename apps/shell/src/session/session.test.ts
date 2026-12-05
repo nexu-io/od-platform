@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createHostBridge, type PendingIntent } from "@opendesignai/contracts";
+import { createHostBridge, storageKey, type PendingIntent } from "@opendesignai/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { chromeProvider } from "../bridge/chrome.ts";
 import { SHELL_LEGACY_KEYS } from "../storage/legacy-preferences.ts";
@@ -226,6 +226,77 @@ it("D2 clears tab-local login state on peer sign-out and adopts the rotated devi
   expect.soft(b.session.intents.read()).toBeNull();
   expect(b.session.requestSignIn()).toBe(true);
   expect(assign).toHaveBeenCalledWith(expect.stringContaining("returnTo=%2Fbeta%2Fhome"));
+});
+
+it("N8 discards the previous session's intent when visibility sync finds a newer login", async () => {
+  vi.stubGlobal("BroadcastChannel", undefined);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const listen = vi.spyOn(document, "addEventListener");
+  stubService();
+  const tab = memoryStore();
+  const storage = persistence(memoryStore(), tab);
+  const { session } = setup({ storage, track: async () => {} });
+  session.start();
+  await session.getAccount();
+  session.intents.save(intent);
+
+  storage.set("auth.logout-sync", "101");
+  storage.set("auth.sync", JSON.stringify({ type: "login", at: 102, revision: "peer-login" }));
+  const onVisibility = listen.mock.calls.find(([type]) => type === "visibilitychange")?.[1];
+  if (typeof onVisibility !== "function") throw new Error("Missing visibility listener");
+  visibility.mockReturnValue("visible");
+  onVisibility(new Event("visibilitychange"));
+
+  expect(await session.getAccount()).toMatchObject({ state: "signed-in", user: { id: "user-a" } });
+  expect.soft(tab.getItem(storageKey("shell", "auth.pending-intent"))).toBeNull();
+  expect.soft(tab.getItem("openmotion.auth.pending-draft.v1")).toBeNull();
+  expect.soft(storage.get("auth.home-draft")).toBeNull();
+  expect(session.intents.read()).toBeNull();
+});
+
+it("N9 confirmed sign-out removes both intent copies from a full tab store", async () => {
+  stubService();
+  const entries = new Map<string, string>();
+  let capacity = Infinity;
+  const size = () =>
+    [...entries].reduce((total, [key, value]) => total + key.length + value.length, 0);
+  const tab: StorageBackend = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem(key, value) {
+      const previous = entries.get(key);
+      const growth =
+        previous === undefined ? key.length + value.length : value.length - previous.length;
+      if (size() + growth > capacity)
+        throw new DOMException("Tab storage is full", "QuotaExceededError");
+      entries.set(key, value);
+    },
+    removeItem: (key) => entries.delete(key),
+  };
+  const { session } = setup({ storage: persistence(memoryStore(), tab), track: async () => {} });
+  await session.getAccount();
+  session.intents.save(intent);
+  capacity = size();
+
+  await session.signOut();
+
+  expect(session.snapshot().account.state).toBe("signed-out");
+  expect.soft(tab.getItem(storageKey("shell", "auth.pending-intent"))).toBeNull();
+  expect.soft(tab.getItem("openmotion.auth.pending-draft.v1")).toBeNull();
+  expect(session.intents.read()).toBeNull();
+});
+
+it("discards an intent owned by a different account before restoring its draft", async () => {
+  const service = stubService();
+  const storage = persistence();
+  const { session } = setup({ storage });
+  await session.getAccount();
+  session.intents.save(intent);
+
+  service.setAccount({ authenticated: true, user: { id: "user-b" } });
+  expect(await session.getAccount(true)).toMatchObject({ user: { id: "user-b" } });
+
+  expect.soft(storage.get("auth.home-draft")).toBeNull();
+  expect(session.intents.read()).toBeNull();
 });
 
 it("C4 sends the sign-out event with the old device ID before rotating it", async () => {
