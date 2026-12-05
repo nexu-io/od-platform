@@ -480,82 +480,8 @@ capability out; list it under `optionalCapabilities`.
 
 ### Using capabilities from product code
 
-```ts
-import { connectShell } from "@open-design/shell-sdk";
-
-export async function mount(el: HTMLElement, ctx: MountContext) {
-  const sdk = await connectShell(ctx.bridge);
-  const account = await sdk.session.getAccount();
-  if (account.ok && account.data.state === "signed-in") {
-    /* … */
-  }
-  const off = sdk.i18n.on("localeChanged", ({ locale }) => render(locale));
-  if (sdk.models) {
-    /* optional capability: undefined when the shell lacks it */
-  }
-  return {
-    unmount: () => {
-      off(); /* … */
-    },
-  };
-}
-```
-
-Every SDK method resolves to a `HostInvokeResult` and never throws, even if a bridge breaks
-the rules. `sdk.available("billing@1")` says whether the shell offers a capability; groups for
-the eight core capabilities always exist and resolve to `UNSUPPORTED` when not offered. Each
-group has an `on(event, callback)`, so no capability may define a method named `on`.
-
-`available()` and `models` follow the list the shell returned from `capabilities()`; no SDK
-guesses it. `connectShell` resolves once the shell has answered. If the shell cannot list its
-capabilities (`capabilities()` throws, rejects or returns no list), the SDK offers none:
-`available()` is false and `models` is `undefined`, while the core groups still call the
-bridge.
-
-#### From React
-
-With `@open-design/shell-sdk/react`, the mount passes the SDK it connected to `ShellProvider`,
-and components read it with `useShellSdk()`:
-
-```ts
-import { connectShell } from "@open-design/shell-sdk";
-import { ShellProvider, useShellSdk } from "@open-design/shell-sdk/react";
-
-export async function mount(el: HTMLElement, ctx: MountContext) {
-  const sdk = await connectShell(ctx.bridge);
-  const root = createRoot(el);
-  root.render(createElement(ShellProvider, { context: ctx, sdk }, createElement(App)));
-  return { unmount: () => root.unmount() };
-}
-
-function ModelPicker() {
-  const sdk = useShellSdk();
-  if (!sdk?.models) return null; // the shell lacks models@1
-  /* … */
-}
-```
-
-- **Before the list arrives.** With `sdk` there is no such moment: `useShellSdk()` returns it
-  from the first render. A `ShellProvider` without `sdk` asks the shell for its capabilities
-  itself when it mounts; until the shell answers, `useShellSdk()` returns `null`, and the
-  component renders again when it has. Outside a `ShellProvider` it is `null` too. The adapters
-  (`createI18n`, `useRouteDocumentTitle`, `createTracker`) need no list and work from the first
-  render either way; the tracker sends, and a shell without `tracking@1` answers `UNSUPPORTED`.
-  If the shell never answers `capabilities()`, `await connectShell(ctx.bridge)` never returns,
-  so a `mount()` that awaits it before rendering never renders. Without `sdk` the product renders
-  and the adapters work as usual; only `useShellSdk()` stays `null`.
-- **Which bridge a mount's calls reach.** `useShellSdk()`, `I18nProvider` and
-  `useRouteDocumentTitle` reach only the bridge of the `ShellProvider` they render under.
-  `ShellProvider` throws when `sdk` is connected to another bridge than `context.bridge`; when
-  `context.bridge` changes, `useShellSdk()` is `null` until the new bridge's list arrives. A
-  tracker the product creates once serves the mounts connected to it as long as they share one
-  bridge. With mounts on different bridges at once it sends nothing and reports it with
-  `console.error` until one bridge is left; disconnecting one mount never affects another. A
-  tracker created once routes each call by the mounts connected when the call runs, so a call
-  that runs after its mount unmounted (a late `then`, a dynamic `import()`) goes to the mount
-  connected then, or nowhere. A product that runs several mounts at once, or whose events must
-  never reach another mount's bridge, creates one tracker per mount
-  ([Motion's migration](motion-migration.md#several-mounts-at-once)).
+How product code reaches these capabilities, with `connectShell`, the React entry and the
+adapters, is in [Using capabilities from product code](using-capabilities.md).
 
 ## 3. Negotiation
 
@@ -798,6 +724,10 @@ Decided in this version:
   `/__od/registry` and passed as `env.features`; values are booleans, keys are named by the
   product that reads them (§1.2). The shell's own settings (`home`, `links`) live in the same
   registry file but outside this package, so changing them is no change to the contract.
+- **The React entry and trackers.** `useShellSdk()` gives React components the SDK built from the
+  shell's capability list; `ShellProviderProps.sdk` passes one in. A tracker created once sends
+  through the mount connected when a call runs; a product that runs several mounts at once
+  creates one tracker per mount ([Using capabilities](using-capabilities.md#from-react)).
 - **`/`** leads to the registry's `home` (`/motion/explore` during the pilot); without one, or
   when it leads into a product that is not enabled, to the first enabled product that can
   load, else the first enabled product. The settings page's MCP link comes from the

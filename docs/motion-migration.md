@@ -68,7 +68,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
 hands it to the components below, which read it with `useShellSdk()` (`sdk.models`,
 `sdk.available(…)`), right from the first render. Without `sdk` the provider asks the shell
 itself and `useShellSdk()` is `null` until it answers
-([contract §2](contract.md#from-react)). The adapters work either way.
+([Using capabilities](using-capabilities.md#from-react)). The adapters work either way.
 
 | Symbol (shell module)                        | Sites | Replacement                                         | Same signature                                                                                              | Product-side line                                                                          |
 | -------------------------------------------- | ----- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
