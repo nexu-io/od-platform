@@ -6,11 +6,19 @@ import {
   provideCapability,
   type BillingSummary,
   type CheckoutRequest,
+  type SessionAccount,
   type TrackEvent,
   type UpgradeRequest,
 } from "@opendesignai/contracts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
-import { billingUrl, campaignPricingHref, openPricing } from "../session/pricing.ts";
+import {
+  billingUrl,
+  campaignPricingHref,
+  isConsoleHandoffPath,
+  openPricing,
+  pricingMode,
+  reservePricingWindow,
+} from "../session/pricing.ts";
 import type { createSession } from "../session/session.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
@@ -65,6 +73,27 @@ function validRequest(request: CheckoutRequest) {
   );
 }
 
+function checkoutScope(account: SessionAccount) {
+  if (account.state !== "signed-in" || !account.user?.id || !account.workspace?.id) return;
+  return { accountId: account.user.id, workspaceId: account.workspace.id };
+}
+
+function selection(request: CheckoutRequest, product: Product) {
+  const placementByHook =
+    request.hookId === "bf_hero"
+      ? `${product.name}:explore.hero`
+      : request.hookId === "bf_hub"
+        ? `${product.name}:modelHub.promo`
+        : placements.get(request.hookId ?? "");
+  const placement = request.attribution?.placement ?? placementByHook;
+  const campaignId = request.attribution?.campaignId;
+  return { ...(campaignId && { campaignId }), ...(placement && { placement }) };
+}
+
+function upgradeEvent(event: string, element: string, fields: Record<string, unknown>) {
+  return billingEvent(event, { page_name: "studio", area: "entitlement_modal", element }, fields);
+}
+
 export function createBilling(options: Options) {
   const { session, links, campaigns, locale } = options;
   const resolutionCap = serviceEndpoint(options.service, "account/resolution-cap");
@@ -80,34 +109,21 @@ export function createBilling(options: Options) {
     storage: options.storage,
     async summary() {
       const before = session.snapshot().billing;
-      const refreshed = await summary(true);
-      if (JSON.stringify(before) === JSON.stringify(refreshed)) options.summaryChanged(refreshed);
-      return refreshed;
+      await session.getAccount(true);
+      const { account, billing } = session.snapshot();
+      if (JSON.stringify(before) === JSON.stringify(billing)) options.summaryChanged(billing);
+      return { billing, scope: checkoutScope(account) };
     },
     catalogChanged: options.catalogChanged,
     track: options.track,
   });
-
-  function attribution(request: CheckoutRequest, product: Product, at: Date) {
-    const placementByHook =
-      request.hookId === "bf_hero"
-        ? `${product.name}:explore.hero`
-        : request.hookId === "bf_hub"
-          ? `${product.name}:modelHub.promo`
-          : placements.get(request.hookId ?? "");
-    const placement = request.attribution?.placement ?? placementByHook;
-    const campaignId = request.attribution?.campaignId;
-    return campaigns.resolve(at, product.name, {
-      ...(campaignId && { campaignId }),
-      ...(placement && { placement }),
-    });
-  }
 
   function launch(
     request: CheckoutRequest,
     product: Product,
     entryId: string,
     fromUpgrade = false,
+    active = () => true,
   ) {
     const { origin } = location;
     const pricing = billingUrl(links.pricing, origin);
@@ -127,59 +143,96 @@ export function createBilling(options: Options) {
       );
     }
     if (!url) return hostOk({ opened: false });
-    const view = session.snapshot();
-    const requireAuth =
-      view.account.state === "signed-in" || view.account.state === "reauth-required";
-    const handoffOrigin =
-      url.pathname.startsWith("/cloud/dashboard") || url.pathname.startsWith("/dashboard")
+    const target = url;
+    const at = new Date();
+    const path = location.pathname;
+    const mode = pricingMode();
+    const campaignSelection = selection(request, product);
+
+    function navigate(open: (href: string) => void) {
+      const view = session.snapshot();
+      const { state } = view.account;
+      const requireAuth = state === "signed-in" || state === "reauth-required";
+      const handoffOrigin = isConsoleHandoffPath(target.pathname)
         ? consoleUrl?.origin
         : pricing?.origin;
-    const at = new Date();
-    const campaign = attribution(request, product, at);
-    const href = campaignPricingHref({
-      pricing: url,
-      authHandoff: url.origin === handoffOrigin ? session.billingHandoff() : undefined,
-      locale,
-      source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
-      trackingProduct: product.trackingProduct,
-      requireAuth,
-      ...(requireAuth && view.appUserId && { expectedAppUserId: view.appUserId }),
-      entryId,
-      at,
-      attribution: campaign,
-      explicit,
-    });
-    if (!href) return hostOk({ opened: false });
-    const fields = entitlementFields(
-      request.hookId,
-      entryId,
-      request.attribution,
-      campaign?.campaignId,
-      campaign?.placement,
-    );
-    if (!fromUpgrade)
+      const campaign = campaigns.resolve(at, product.name, campaignSelection, {
+        path,
+        mode,
+        state,
+      });
+      const href = campaignPricingHref({
+        pricing: target,
+        authHandoff: target.origin === handoffOrigin ? session.billingHandoff() : undefined,
+        locale,
+        source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
+        trackingProduct: product.trackingProduct,
+        requireAuth,
+        ...(requireAuth && view.appUserId && { expectedAppUserId: view.appUserId }),
+        entryId,
+        at,
+        attribution: campaign,
+        explicit,
+      });
+      if (!href) return hostOk({ opened: false });
+      const fields = entitlementFields(
+        request.hookId,
+        entryId,
+        request.attribution,
+        campaign?.campaignId,
+        campaign?.placement,
+      );
       options.track(
         product.trackingProduct,
-        billingEvent(
-          "ui_click",
-          { page_name: "studio", area: "header", element: "open_pricing" },
-          fields,
-        ),
+        fromUpgrade
+          ? upgradeEvent("ui_click", "view_plans", fields)
+          : billingEvent(
+              "ui_click",
+              { page_name: "studio", area: "header", element: "open_pricing" },
+              fields,
+            ),
       );
-    checkout.remember({ at: at.getTime(), product: product.trackingProduct, fields });
-    try {
-      openPricing(href);
-    } catch (error) {
-      checkout.discard();
-      throw error;
+      checkout.remember({
+        at: at.getTime(),
+        product: product.trackingProduct,
+        fields,
+        scope: checkoutScope(view.account),
+      });
+      try {
+        open(href);
+      } catch (error) {
+        checkout.discard();
+        throw error;
+      }
+      return hostOk({ opened: true });
     }
-    return hostOk({ opened: true });
+
+    const pending = campaigns.refresh();
+    if (!pending || !(campaignSelection.campaignId || campaignSelection.placement))
+      return navigate(openPricing);
+    const popup = mode === "embedded" ? reservePricingWindow() : undefined;
+    if (mode === "embedded" && !popup) return hostOk({ opened: false });
+    return pending.then(() => {
+      if (!active() || popup?.closed()) {
+        popup?.close();
+        return hostOk({ opened: false });
+      }
+      try {
+        return navigate(popup?.open ?? openPricing);
+      } catch (error) {
+        popup?.close();
+        throw error;
+      }
+    });
   }
 
-  function openCheckout(request: CheckoutRequest, product = options.homeProduct()) {
+  function openCheckout(
+    request: CheckoutRequest,
+    product = options.homeProduct(),
+    active = () => true,
+  ) {
     if (!validRequest(request)) return hostErr("INVALID_PARAMS", "Invalid checkout attribution");
-    void campaigns.refresh();
-    return launch(request, product, entryIdFor(request.entryId));
+    return launch(request, product, entryIdFor(request.entryId), false, active);
   }
 
   function setUpgrade(next: Upgrade | null) {
@@ -189,16 +242,16 @@ export function createBilling(options: Options) {
 
   function trackUpgrade(event: string, element: string, current: Upgrade) {
     const { request, product, entryId } = current;
-    const campaign = attribution(request, product, new Date());
+    const campaign = campaigns.resolve(new Date(), product.name, selection(request, product), {
+      path: location.pathname,
+      mode: pricingMode(),
+      state: session.snapshot().account.state,
+    });
     options.track(
       product.trackingProduct,
-      billingEvent(
+      upgradeEvent(
         event,
-        {
-          page_name: "studio",
-          area: "entitlement_modal",
-          element,
-        },
+        element,
         entitlementFields(
           request.hookId,
           entryId,
@@ -254,8 +307,7 @@ export function createBilling(options: Options) {
           ...(request.returnTo && { returnTo: request.returnTo }),
         });
       } else {
-        trackUpgrade("ui_click", "view_plans", upgrade);
-        launch(request, product, entryId, true);
+        void launch(request, product, entryId, true);
       }
       setUpgrade(null);
     },
@@ -282,7 +334,7 @@ export function createBilling(options: Options) {
           openUpgrade: (request) =>
             active() ? openUpgrade(request, product) : hostOk({ opened: false }),
           openCheckout: (request) =>
-            active() ? openCheckout(request, product) : hostOk({ opened: false }),
+            active() ? openCheckout(request, product, active) : hostOk({ opened: false }),
         },
         billingStatus(session.configured),
       );

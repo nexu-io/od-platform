@@ -28,6 +28,7 @@ import type { ShellRegistry } from "./registry.ts";
 import { serviceEndpoint } from "./service.ts";
 import { sessionProvider } from "./session/provider.ts";
 import { createSession } from "./session/session.ts";
+import { pricingMode } from "./session/pricing.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
@@ -125,7 +126,7 @@ export function createShell(options: ShellOptions): Shell {
   const currentProduct = () => routeProduct(options.history.href()) ?? routeProduct(home);
   const summaryChanged = (summary: BillingSummary) =>
     sessions.broadcast("billing@1", "summaryChanged", summary);
-  const session = createSession({
+  const session: ReturnType<typeof createSession> = createSession({
     product: registry.services?.product,
     auth: registry.services?.auth,
     pricing: registry.links?.pricing,
@@ -139,7 +140,12 @@ export function createShell(options: ShellOptions): Shell {
       const product = currentProduct();
       return product ? trackingProduct(product.name) : "shell";
     },
-    pricingAttribution: (at) => campaigns.resolve(at, currentProduct()?.name),
+    pricingAttribution: (at) =>
+      campaigns.resolve(at, currentProduct()?.name, undefined, {
+        path: location.pathname,
+        mode: pricingMode(),
+        state: session.snapshot().account.state,
+      }),
     track: (event, signal) => shell.trackShell(event, undefined, signal),
     accountChanged(account) {
       const scope = JSON.stringify([account.state, account.user?.id, account.workspace?.id]);

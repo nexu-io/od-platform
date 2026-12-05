@@ -5,15 +5,28 @@ import { billingEvent } from "./telemetry.ts";
 const key = "billing.pending-checkout";
 const lifetime = 30 * 60_000;
 
+type Scope = { accountId: string; workspaceId: string };
+
 type Pending = {
   at: number;
   product: string;
   fields: Record<string, unknown>;
+  scope: Scope | undefined;
 };
+
+function readScope(value: unknown): Scope | undefined {
+  if (
+    isPlainObject(value) &&
+    typeof value.accountId === "string" &&
+    typeof value.workspaceId === "string"
+  ) {
+    return { accountId: value.accountId, workspaceId: value.workspaceId };
+  }
+}
 
 export function checkoutReturn(options: {
   storage: ReturnType<typeof createPersistence>["shell"];
-  summary(): Promise<BillingSummary>;
+  summary(): Promise<{ billing: BillingSummary; scope: Scope | undefined }>;
   catalogChanged(): void;
   track(product: string, event: TrackEvent): void;
 }) {
@@ -35,7 +48,12 @@ export function checkoutReturn(options: {
         typeof value.product === "string" &&
         isPlainObject(value.fields)
       ) {
-        return { at: value.at, product: value.product, fields: value.fields };
+        return {
+          at: value.at,
+          product: value.product,
+          fields: value.fields,
+          scope: readScope(value.scope),
+        };
       }
     } catch {
       return previous;
@@ -45,10 +63,17 @@ export function checkoutReturn(options: {
   async function refresh() {
     const checkout = take();
     if (!checkout || Date.now() - checkout.at >= lifetime) return;
-    const summary = await options.summary();
+    const { billing, scope } = await options.summary();
     options.catalogChanged();
-    const plan = summary.plan;
-    const success = summary.available && plan && plan !== "cloud" && plan !== "unknown";
+    if (
+      !scope ||
+      !checkout.scope ||
+      scope.accountId !== checkout.scope.accountId ||
+      scope.workspaceId !== checkout.scope.workspaceId
+    )
+      return;
+    const plan = billing.plan;
+    const success = billing.available && plan && plan !== "cloud" && plan !== "unknown";
     options.track(
       checkout.product,
       billingEvent(

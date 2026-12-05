@@ -1,12 +1,23 @@
-import { isPlainObject, type UpgradeAttribution } from "@opendesignai/contracts";
+import {
+  isPlainObject,
+  type SessionAccount,
+  type UpgradeAttribution,
+} from "@opendesignai/contracts";
 import { readResponse, requestService } from "../service.ts";
-import type { PricingAttribution } from "../session/pricing.ts";
+import type { PricingAttribution, pricingMode } from "../session/pricing.ts";
+
+type AudienceContext = {
+  path: string;
+  mode: ReturnType<typeof pricingMode>;
+  state: SessionAccount["state"];
+};
 
 type Placement = {
   medium?: string;
   startsAt?: number;
   endsAt?: number;
   priority: number;
+  excludeModes: string[];
 };
 
 type Campaign = {
@@ -14,6 +25,9 @@ type Campaign = {
   startsAt: number;
   endsAt: number;
   products: string[];
+  paths: string[];
+  modes: string[];
+  signedIn?: string | undefined;
   entrySource?: string;
   utmCampaign?: string;
   placements: Map<string, Placement>;
@@ -23,6 +37,14 @@ const code = /^[A-Za-z0-9_.:-]{1,128}$/u;
 const time = (value: unknown) => (typeof value === "string" ? Date.parse(value) : NaN);
 const identifier = (value: unknown) =>
   typeof value === "string" && code.test(value) ? value : undefined;
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+function signInState(value: unknown) {
+  if (value === true) return "signed-in";
+  if (value === false) return "signed-out";
+  if (typeof value === "string" && value !== "any") return value;
+}
 
 function parsePlacement(raw: unknown): Placement | undefined {
   if (!isPlainObject(raw)) return;
@@ -34,6 +56,7 @@ function parsePlacement(raw: unknown): Placement | undefined {
     ...(Number.isFinite(startsAt) && { startsAt }),
     ...(Number.isFinite(endsAt) && { endsAt }),
     priority: typeof raw.priority === "number" ? raw.priority : 0,
+    excludeModes: strings(raw.excludeModes),
   };
 }
 
@@ -50,21 +73,34 @@ function parseCampaign(raw: unknown): Campaign | undefined {
       if (placement) placements.set(name, placement);
     }
   }
-  const products =
-    isPlainObject(raw.audience) && Array.isArray(raw.audience.products)
-      ? raw.audience.products.filter((product): product is string => typeof product === "string")
-      : [];
+  const audience = isPlainObject(raw.audience) ? raw.audience : {};
   const entrySource = identifier(raw.attribution.entrySource);
   const utmCampaign = identifier(raw.attribution.utmCampaign);
   return {
     id,
     startsAt,
     endsAt,
-    products,
+    products: strings(audience.products),
+    paths: strings(audience.paths).map((path) => path.replace(/\/+$/u, "")),
+    modes: strings(audience.modes),
+    signedIn: signInState(audience.signedIn),
     placements,
     ...(entrySource && { entrySource }),
     ...(utmCampaign && { utmCampaign }),
   };
+}
+
+function matchesAudience(campaign: Campaign, product?: string, context?: AudienceContext) {
+  return (
+    (!campaign.products.length || (product !== undefined && campaign.products.includes(product))) &&
+    (!campaign.paths.length ||
+      (context !== undefined &&
+        campaign.paths.some(
+          (path) => context.path === path || context.path.startsWith(`${path}/`),
+        ))) &&
+    (!campaign.modes.length || (context !== undefined && campaign.modes.includes(context.mode))) &&
+    (campaign.signedIn === undefined || context?.state === campaign.signedIn)
+  );
 }
 
 export function createCampaignAttribution() {
@@ -96,13 +132,14 @@ export function createCampaignAttribution() {
     at: Date,
     product: string | undefined,
     attribution?: Pick<UpgradeAttribution, "campaignId" | "placement">,
+    context?: AudienceContext,
   ): (PricingAttribution & { campaignId: string; placement?: string }) | undefined {
     const now = at.getTime() + skew;
     const { campaignId, placement } = attribution ?? {};
     const candidates = campaigns.flatMap((campaign) => {
       if (
         (campaignId && campaign.id !== campaignId) ||
-        (campaign.products.length && (!product || !campaign.products.includes(product))) ||
+        !matchesAudience(campaign, product, context) ||
         now < campaign.startsAt ||
         now >= campaign.endsAt
       )
@@ -110,7 +147,10 @@ export function createCampaignAttribution() {
       const slot = placement ? campaign.placements.get(placement) : undefined;
       if (
         placement &&
-        (!slot || now < (slot.startsAt ?? -Infinity) || now >= (slot.endsAt ?? Infinity))
+        (!slot ||
+          now < (slot.startsAt ?? -Infinity) ||
+          now >= (slot.endsAt ?? Infinity) ||
+          (slot.excludeModes.length && (!context || slot.excludeModes.includes(context.mode))))
       )
         return [];
       return [{ campaign, slot }];
