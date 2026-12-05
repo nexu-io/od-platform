@@ -1,0 +1,25 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { tempDirectory } from "./lib/temp-directory.ts";
+
+it("fails before rendering snapshots when the source path is missing or is a file", () => {
+  using workspace = tempDirectory("check-api-");
+  const contracts = join(workspace.path, "packages/contracts");
+  mkdirSync(join(contracts, "dist"), { recursive: true });
+  writeFileSync(join(contracts, "dist/index.d.ts"), "export declare const example: string;\n");
+  const script = fileURLToPath(new URL("./check-api.ts", import.meta.url));
+  const checkApi = () =>
+    spawnSync(process.execPath, [script], { cwd: workspace.path, encoding: "utf8" });
+
+  const missing = checkApi();
+  expect(missing.status).toBe(1);
+  expect(missing.stderr).toMatch(/ENOENT.*packages\/contracts\/src/);
+
+  writeFileSync(join(contracts, "src"), "");
+  const file = checkApi();
+  expect(file.status).toBe(1);
+  expect(file.stderr).toContain("packages/contracts/src is not a directory");
+});

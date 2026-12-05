@@ -27,6 +27,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -318,6 +319,7 @@ function declarationIndex(dir: string) {
 }
 
 function sourceFiles(dir: string): string[] {
+  if (!statSync(dir).isDirectory()) throw new Error(`${dir} is not a directory`);
   const directories = new Set([dir]);
   const files = new Set<string>();
   for (const cwd of directories) {
