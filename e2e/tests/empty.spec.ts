@@ -20,6 +20,32 @@ test("the shell starts with an empty registry", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("the gateway serves a deep link, its assets and reserved paths", async ({ page, request }) => {
+  const ready = await request.get("/readyz");
+  expect(ready.status()).toBe(200);
+  expect(await ready.json()).toEqual({ ok: true });
+
+  const navigation = await page.goto("/motion/explore?from=deep-link");
+  expect(navigation?.status()).toBe(200);
+  expect(navigation?.headers()["cache-control"]).toBe("no-store");
+  await expect(page.getByTestId("not-found")).toBeVisible();
+
+  const script = await page.locator('script[type="module"][src]').getAttribute("src");
+  expect(script).toMatch(/^\/assets\//);
+  const asset = await request.get(script!);
+  expect(asset.status()).toBe(200);
+  expect(asset.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+
+  const headers = { accept: "text/html" };
+  const registry = await request.get("/__od/registry", { headers });
+  expect(await registry.json()).toMatchObject({ products: [] });
+  const mcp = await request.get("/mcp", { headers });
+  expect(mcp.status()).toBe(404);
+  expect(await mcp.json()).toEqual({ error: "product_disabled", product: "motion" });
+  expect((await request.get("/assets/missing.js", { headers })).status()).toBe(404);
+  expect((await request.get("/motion/explore")).status()).toBe(404);
+});
+
 test("a production build says nothing about a back or forward it cannot place", async ({
   page,
 }) => {

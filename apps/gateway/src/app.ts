@@ -3,9 +3,12 @@ import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
 import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
+import { serveShell } from "./shell.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
+  shellDir?: string;
+  isDraining?: () => boolean;
   fetch?: (request: Request) => Promise<Response>;
   upstreamTimeoutMs?: number;
 }
@@ -35,6 +38,19 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   app.get("/healthz", (c) => c.json({ ok: true }));
+  app.get("/readyz", (c) => {
+    c.header("Cache-Control", "no-store");
+    if (options.isDraining?.()) {
+      c.header("Connection", "close");
+      return c.json({ ok: false }, 503);
+    }
+    return c.json({ ok: true });
+  });
+  app.use(async (c, next) => {
+    if (!options.isDraining?.()) return next();
+    c.header("Connection", "close");
+    return c.json({ error: "gateway_draining" }, 503);
+  });
   app.get("/__od/registry", (c) => c.json(publishRegistry(options.registry)));
 
   async function forward(c: Context<GatewayEnv>, product: string): Promise<Response> {
@@ -82,6 +98,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return forward(c, services.has(product) ? product : migration.product);
   });
   for (const path of MIGRATION_ROUTES) app.all(path, (c) => forward(c, migration.product));
+  if (options.shellDir) app.get("*", serveShell<GatewayEnv>(options.shellDir));
 
   return app;
 }
