@@ -12,6 +12,7 @@ import {
   type RouteObject,
 } from "react-router";
 import { useAlpha, useTitle } from "./context.ts";
+import { SessionProbe } from "./SessionProbe.tsx";
 
 export const routes: RouteObject[] = [
   {
@@ -67,6 +68,7 @@ function Layout() {
         </p>
       )}
       {ctx.env.features.trackingProbe && <TrackingProbe />}
+      {ctx.env.features.sessionProbe && <SessionProbe />}
       <Outlet />
       <div ref={setPortals} data-testid="alpha-portals" />
       {portals &&
