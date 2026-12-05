@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { WIDENABLE_UNIONS, apiOf, compareApis, splitStatements } from "./api-diff.mjs";
+import { WIDENABLE_UNIONS, apiOf, compareApis, splitStatements } from "./api-diff.ts";
 
 // The base mirrors what tsdown builds for `capabilities/chrome.ts` and `mount.ts`. Each
 // experiment below edits it the way the review's API guard experiments (A–D) edited the
@@ -35,7 +35,7 @@ export declare function isBasePath(value: string): boolean;
 export declare function storageKey(product: string, key: string): string;
 `;
 
-function edit(text, ...replacements) {
+function edit(text: string, ...replacements: [string, string][]) {
   let out = text;
   for (const [from, to] of replacements) {
     expect(out).toContain(from);
@@ -44,7 +44,7 @@ function edit(text, ...replacements) {
   return out;
 }
 
-const check = (after, before = BASE) => compareApis(apiOf(before), apiOf(after));
+const check = (after: string, before = BASE) => compareApis(apiOf(before), apiOf(after));
 
 describe("compareApis: the review's API guard experiments", () => {
   it("A. an export that disappears is breaking", () => {
@@ -182,7 +182,7 @@ export type ModelCatalog = {
 export declare function listModels(kind?: "image" | "video"): Promise<ModelCatalog | null>;
 `;
 
-const checkUnions = (after) => check(after, UNIONS);
+const checkUnions = (after: string) => check(after, UNIONS);
 
 describe("compareApis: unions", () => {
   it("passes a new HostErrorCode member: products treat unknown codes as INTERNAL_ERROR", () => {
@@ -292,21 +292,18 @@ export interface Host {
 /**
  * One edit of `ARRAYS` per row, and what the guard must report: `breaking` names the member
  * (`about`); a row without it must pass as an addition.
- *
- * @typedef {{ title: string, edits: [string, string][], breaking?: unknown[] }} ArrayCase
  */
+type ArrayCase = { title: string; edits: [string, string][]; breaking?: unknown[] };
 
 /** Matches a report about the member at `path` (`Name.member`) or about something inside it. */
-function about(path) {
+function about(path: string): unknown {
   return expect.stringMatching(new RegExp(`^${path.replace(/[.[\]]/g, "\\$&")}[:.[]`));
 }
 
 /**
  * Rows that change only the element type of an array property: the new rules apply.
- *
- * @type {Record<string, ArrayCase[]>}
  */
-const ELEMENT_CASES = {
+const ELEMENT_CASES: Record<string, ArrayCase[]> = {
   "an element gains an optional member: an addition": [
     {
       title: "{ … }[]",
@@ -430,10 +427,8 @@ const ELEMENT_CASES = {
 
 /**
  * Rows the new rules leave alone: the guard reports them as it did before.
- *
- * @type {Record<string, ArrayCase[]>}
  */
-const UNCHANGED_CASES = {
+const UNCHANGED_CASES: Record<string, ArrayCase[]> = {
   "the array itself changes: breaking": [
     {
       title: "{ … }[] becoming readonly, with an optional member added",
@@ -571,10 +566,8 @@ export declare function storageKey(product: string, key: string): string;
 /**
  * One edit of \`SIGNATURES\` per row, as in the array tables: \`breaking\` names the member; a row
  * without it must pass as an addition.
- *
- * @type {Record<string, ArrayCase[]>}
  */
-const SIGNATURE_CASES = {
+const SIGNATURE_CASES: Record<string, ArrayCase[]> = {
   "a new optional trailing parameter: an addition, as for a function": [
     {
       title: "a plain function (unchanged rule)",
@@ -906,7 +899,7 @@ describe("compareApis: overloads", () => {
 export declare function read(key: string): string;
 export declare function read(key: string, fallback: number): number;
 `;
-  const checkOverloads = (after) => check(after, OVERLOADS);
+  const checkOverloads = (after: string) => check(after, OVERLOADS);
 
   it("refuses a parameter added to an overload before the last, which can take a later overload's calls", () => {
     const method = edit(OVERLOADS, [

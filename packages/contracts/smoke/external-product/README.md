@@ -1,6 +1,6 @@
 # External product fixture
 
-A minimal product used by `scripts/check-contract-pack.mjs`. The script copies this
+A minimal product used by `scripts/check-contract-pack.ts`. The script copies this
 directory to a temporary folder outside the workspace, installs `@opendesignai/contracts` and
 `@opendesignai/shell-sdk` from the packed tarballs (plus react, react-dom, vitest, happy-dom,
 TypeScript and `@types/react` from the registry), and runs `test/*.test.js`. It proves the

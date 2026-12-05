@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pnpm } from "./lib/pnpm.mjs";
+import { pnpm } from "./lib/pnpm.ts";
 
 const LICENSE_ID = "Apache-2.0";
 const root = resolve(import.meta.dirname, "..");
@@ -39,7 +39,9 @@ const workspaceDirs = [
   "e2e",
 ];
 for (const dir of [".", ...workspaceDirs]) {
-  const manifest = JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8"));
+  const manifest: { license?: unknown } = JSON.parse(
+    readFileSync(join(root, dir, "package.json"), "utf8"),
+  );
   if (manifest.license !== LICENSE_ID) {
     failures.push(
       `${dir}/package.json: "license" is ${JSON.stringify(manifest.license)}, expected "${LICENSE_ID}"`,

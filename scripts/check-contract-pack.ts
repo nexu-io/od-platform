@@ -29,14 +29,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { keepSmoke } from "./lib/env.mjs";
-import { pnpm } from "./lib/pnpm.mjs";
+import { keepSmoke } from "./lib/env.ts";
+import { pnpm } from "./lib/pnpm.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const contracts = join(root, "packages/contracts");
 const fixture = join(contracts, "smoke/external-product");
+type PackageToPack = { name: string; dir: string; files: [string, ...string[]] };
+
 /** Packages to pack, with the files their tarball must contain. */
-const PACKAGES = [
+const PACKAGES: PackageToPack[] = [
   {
     name: "@opendesignai/contracts",
     dir: contracts,
@@ -63,7 +65,7 @@ try {
   const tarballs = join(work, "tarballs");
   mkdirSync(tarballs);
   /** Package name → `file:` spec of its tarball, relative to the product directory. */
-  const specs = {};
+  const specs: Record<string, string> = {};
   for (const pkg of PACKAGES) specs[pkg.name] = `file:../tarballs/${pack(pkg, tarballs)}`;
 
   step(`create an external product in ${work}`);
@@ -136,7 +138,7 @@ try {
 }
 
 /** Packs one package into `destination`, checks the tarball's files, returns its file name. */
-function pack({ name, dir, files }, destination) {
+function pack({ name, dir, files }: PackageToPack, destination: string) {
   if (!existsSync(join(dir, files[0]))) fail(`${name} is not built; run \`pnpm build\``);
   step(`pack ${name}`);
   const before = new Set(readdirSync(destination));
@@ -161,7 +163,7 @@ function pack({ name, dir, files }, destination) {
 
 /** Exact versions from the `catalog:` block of pnpm-workspace.yaml. */
 function readCatalog() {
-  const catalog = {};
+  const catalog: Record<string, string> = {};
   let inside = false;
   for (const line of readFileSync(join(root, "pnpm-workspace.yaml"), "utf8").split("\n")) {
     if (/^catalog:\s*$/.test(line)) inside = true;
@@ -175,10 +177,10 @@ function readCatalog() {
   return catalog;
 }
 
-function step(message) {
+function step(message: string) {
   console.log(`\n▶ ${message}`);
 }
 
-function fail(message) {
+function fail(message: string): never {
   throw new Error(message.split(sep).join("/"));
 }

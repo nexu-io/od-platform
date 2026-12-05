@@ -2,8 +2,8 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs"],
-      "project": ["scripts/**/*.mjs", "!scripts/**!"]
+      "entry": ["scripts/*.ts"],
+      "project": ["scripts/**/*.ts", "!scripts/**!"]
     },
     "apps/gateway": {},
     "apps/shell": {

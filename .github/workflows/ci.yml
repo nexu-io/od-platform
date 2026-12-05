@@ -33,7 +33,7 @@ jobs:
         pnpm build
         # API snapshots, and no breaking change against the base: the PR base, or the previous
         # main commit on a push (HARNESS_BASE_REF, set by gates.yml).
-        node scripts/check-api.mjs --base "$HARNESS_BASE_REF"
+        node scripts/check-api.ts --base "$HARNESS_BASE_REF"
         pnpm typecheck
         pnpm test
         pnpm contract:pack

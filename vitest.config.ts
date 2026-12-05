@@ -5,7 +5,7 @@ export default defineConfig({
     include: [
       "{apps,packages}/*/{src,vite}/**/*.test.{ts,tsx}",
       "fixtures/*/test/**/*.test.{ts,tsx}",
-      "scripts/**/*.test.mjs",
+      "scripts/**/*.test.ts",
     ],
     environment: "node",
   },

@@ -646,7 +646,7 @@ for setup, options, checks and detection limits.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
   entry point (`@opendesignai/contracts`, `@opendesignai/contracts/testing`,
   `@opendesignai/shell-sdk`, `@opendesignai/shell-sdk/react`), formatted, one file per entry and
-  split by source module where an entry would pass the 800-line budget. `scripts/check-api.mjs` runs in `pnpm check` and CI:
+  split by source module where an entry would pass the 800-line budget. `scripts/check-api.ts` runs in `pnpm check` and CI:
   1. The build must match the committed snapshots, so every API change shows up in review.
      After an intended addition run `pnpm api:update` and commit the snapshots.
   2. The build is compared with the snapshots on the base commit: in CI the pull request's base
@@ -683,7 +683,7 @@ for setup, options, checks and detection limits.
   preserve the reported id and diagnostics, and use `status`, `severity` and `ContractReport.ok`
   to report failures. `checkProduct()` never reports `unknown` itself.
 
-  `WIDENABLE_UNIONS` in `scripts/lib/api-diff.mjs` lists the open unions. `models@1` `status`
+  `WIDENABLE_UNIONS` in `scripts/lib/api-diff.ts` lists the open unions. `models@1` `status`
   and `NegotiationOutcome` are closed. `leaveRequested.reason` stays closed to `navigate`,
   `unmount` and `close`. Add an optional field for finer distinctions. Keep `gateReason` closed
   by sending `other` for new reasons and putting the detail in a new optional field.

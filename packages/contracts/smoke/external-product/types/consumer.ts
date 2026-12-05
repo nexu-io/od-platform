@@ -1,4 +1,4 @@
-// Compile-only. scripts/check-contract-pack.mjs runs `tsc --noEmit` (TypeScript 7, strict, no
+// Compile-only. scripts/check-contract-pack.ts runs `tsc --noEmit` (TypeScript 7, strict, no
 // skipLibCheck) on this file against the packed tarballs, once with bundler resolution and once
 // with Node's: the published declarations of every entry must resolve and type-check in a
 // product. Nothing here runs.
