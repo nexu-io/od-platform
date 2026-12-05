@@ -26,14 +26,11 @@ export function watchRuntimeEffects(doc: Document, basePath: string): RuntimeWat
   };
   const restore: Restore[] = [];
   const findLeftovers: Restore[] = [];
-  const storages: Restore[] = [];
   const globals = globalThis.document === doc ? globalThis : undefined;
+  let storages: Restore[];
 
   try {
-    for (const name of ["localStorage", "sessionStorage"] as const) {
-      const storage = watchStorage(view, globals, name, effects.storage, restore, findLeftovers);
-      if (storage) storages.push(storage);
-    }
+    storages = watchStorage(view, effects.storage, restore, findLeftovers);
     watchListeners(view, "window", globals, effects.listeners, restore, findLeftovers);
     watchListeners(doc, "document", undefined, effects.listeners, restore, findLeftovers);
     watchTimers(view, globals, effects.timers, restore, findLeftovers);
@@ -85,67 +82,70 @@ function replaceValue(object: object, name: string, value: unknown): Restore {
 }
 
 function watchStorage(
-  view: Window,
-  globals: typeof globalThis | undefined,
-  name: "localStorage" | "sessionStorage",
+  view: Window & typeof globalThis,
   details: string[],
   restore: Restore[],
   findLeftovers: Restore[],
-): Restore | undefined {
-  let storage: Storage;
-  try {
-    storage = view[name];
-  } catch {
-    return undefined;
-  }
-  if (!storage) return undefined;
-
-  const before = storageEntries(storage);
-  const record = (operation: string): void => {
-    const detail = `${name}.${operation}`;
-    if (!details.includes(detail)) details.push(detail);
-  };
-  const methods = new Map<PropertyKey, unknown>();
-  const proxy = new Proxy(storage, {
-    get(target, key) {
-      if (methods.has(key)) return methods.get(key);
-      const value: unknown = Reflect.get(target, key, target);
-      if (typeof value !== "function") return value;
-      const method = (...args: unknown[]): unknown => {
-        const result: unknown = Reflect.apply(value, target, args);
-        if (key === "setItem" || key === "removeItem" || key === "clear") record(`${key}()`);
-        return result;
-      };
-      methods.set(key, method);
-      return method;
-    },
-    set(target, key, value) {
-      const changed = Reflect.set(target, key, value, target);
-      if (changed) record("named property write");
-      return changed;
-    },
-    deleteProperty(target, key) {
-      const changed = Reflect.deleteProperty(target, key);
-      if (changed) record("named property delete");
-      return changed;
-    },
-  });
-  restore.push(replaceValue(view, name, proxy));
-  if (globals && !Object.is(globals, view)) restore.push(replaceValue(globals, name, proxy));
-
-  let observedChange = false;
-  findLeftovers.push(() => {
-    const after = storageEntries(storage);
-    if (!sameStorage(before, after)) {
-      for (const key of after.keys()) if (!before.has(key)) storage.removeItem(key);
-      for (const [key, value] of before) if (after.get(key) !== value) storage.setItem(key, value);
+): Restore[] {
+  const targets = new Map<Storage, (operation: string) => void>();
+  const capture: Restore[] = [];
+  for (const name of ["localStorage", "sessionStorage"] as const) {
+    let storage: Storage;
+    try {
+      storage = view[name];
+    } catch {
+      continue;
     }
-    if (observedChange && !details.some((detail) => detail.startsWith(`${name}.`)))
-      record("contents changed");
-  });
-  return () => {
-    observedChange ||= !sameStorage(before, storageEntries(storage));
-  };
+    if (!storage) continue;
+
+    const before = storageEntries(storage);
+    const removeItem = storage.removeItem.bind(storage);
+    const setItem = storage.setItem.bind(storage);
+    const record = (operation: string): void => {
+      const detail = `${name}.${operation}`;
+      if (!details.includes(detail)) details.push(detail);
+    };
+    targets.set(storage, record);
+
+    let observedChange = false;
+    capture.push(() => {
+      observedChange ||= !sameStorage(before, storageEntries(storage));
+    });
+    findLeftovers.push(() => {
+      const after = storageEntries(storage);
+      if (!sameStorage(before, after)) {
+        for (const key of after.keys()) if (!before.has(key)) removeItem(key);
+        for (const [key, value] of before) if (after.get(key) !== value) setItem(key, value);
+      }
+      if (observedChange && !details.some((detail) => detail.startsWith(`${name}.`)))
+        record("contents changed");
+    });
+  }
+  if (targets.size === 0) return capture;
+
+  const prototype = view.Storage.prototype;
+  for (const method of ["setItem", "removeItem", "clear"] as const) {
+    const original = prototype[method];
+    const wrap = (call: typeof original) =>
+      function (this: Storage, ...args: string[]) {
+        Reflect.apply(call, this, args);
+        targets.get(this)?.(`${method}()`);
+      };
+
+    for (const storage of targets.keys()) {
+      const bound = storage[method];
+      if (bound === original) continue;
+      // happy-dom binds methods on each instance and hides their own descriptors.
+      const descriptor = Object.getOwnPropertyDescriptor(storage, method) ?? {
+        ...Object.getOwnPropertyDescriptor(prototype, method),
+        value: bound,
+      };
+      Object.defineProperty(storage, method, { ...descriptor, value: wrap(bound) });
+      restore.push(() => Object.defineProperty(storage, method, descriptor));
+    }
+    restore.push(replaceValue(prototype, method, wrap(original)));
+  }
+  return capture;
 }
 
 function storageEntries(storage: Storage): Map<string, string> {

@@ -11,7 +11,7 @@
  */
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
-import { chromePath, ci } from "./env.ts";
+import { chromePath, ci, tckOrigin } from "./env.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shellDir = `${root}apps/shell`;
@@ -61,6 +61,12 @@ export default defineConfig({
   webServer: [
     gateway(port.gateway, "e2e/registry.json"),
     gateway(port.emptyGateway, "registry/products.json"),
+    {
+      command: `${vite} --host 127.0.0.1 --port ${new URL(tckOrigin).port} --strictPort`,
+      cwd: `${root}e2e/tck`,
+      url: tckOrigin,
+      reuseExistingServer: false,
+    },
     {
       command: `${vite} --host 127.0.0.1 --port ${port.dev} --strictPort ${lock}`,
       cwd: shellDir,

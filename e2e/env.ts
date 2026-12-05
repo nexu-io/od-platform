@@ -15,3 +15,5 @@ export const ci = Boolean(process.env.CI);
  * Chromium (`pnpm exec playwright install chromium`).
  */
 export const chromePath = process.env.OD_E2E_CHROME;
+
+export const tckOrigin = "http://127.0.0.1:15183";
