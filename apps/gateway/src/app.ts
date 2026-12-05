@@ -1,55 +1,175 @@
-import { enabledProducts } from "@opendesignai/contracts";
-import { Hono } from "hono";
+import type { HttpBindings } from "@hono/node-server";
+import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
+import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
-  /** Injected for tests; defaults to the global fetch. */
   fetch?: (request: Request) => Promise<Response>;
+  upstreamTimeoutMs?: number;
 }
 
-/**
- * The single entry point in front of every product service.
- *
- * `/api/<product>/*` goes to that product's service, path and query unchanged, below the
- * service URL's own path if it has one. A redirect from the service reaches the browser as is.
- * A product without a configured service URL is disabled: its API returns 404
- * and the shell does not show it, because `/__od/registry` omits it.
- */
-export function createGateway(options: GatewayOptions): Hono {
+const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
+const MIGRATION_ROUTES = [
+  "/api/*",
+  "/motion-api/*",
+  "/auth/*",
+  "/mcp/*",
+  "/oauth/*",
+  "/.well-known/:metadata{oauth-[^/]+}/*",
+  "/install.md",
+  "/connect/*",
+  "/mcp-ui/*",
+];
+
+type GatewayEnv = { Bindings: HttpBindings };
+
+export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const services = new Map(
-    enabledProducts(options.registry).map((product) => [product.name, product.serviceUrl]),
+    options.registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]),
   );
-  const app = new Hono();
-
+  const sharedSessionCookies = new Map(Object.entries(options.registry.sharedSessionCookies ?? {}));
+  const sharedCookieNames = new Set(sharedSessionCookies.values());
+  const fetchUpstream = options.fetch ?? fetch;
+  const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
+  const app = new Hono<GatewayEnv>();
   app.get("/healthz", (c) => c.json({ ok: true }));
-
   app.get("/__od/registry", (c) => c.json(publishRegistry(options.registry)));
 
-  app.all("/api/:product/*", async (c) => {
-    const product = c.req.param("product");
+  async function forward(c: Context<GatewayEnv>, product: string): Promise<Response> {
     const serviceUrl = services.get(product);
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404);
-    return proxy(serviceTarget(serviceUrl, new URL(c.req.url)), {
-      raw: c.req.raw,
-      // A redirect is the browser's to follow: the gateway passes the 3xx on as it came.
-      redirect: "manual",
-      ...(options.fetch ? { customFetch: options.fetch } : {}),
-    });
+    const allowedSharedCookie = sharedSessionCookies.get(product);
+
+    const incoming = new URL(c.req.url);
+    const target = new URL(serviceUrl);
+    const prefix = target.pathname.replace(/\/+$/, "");
+    target.pathname = `${prefix}${incoming.pathname}`;
+    target.search = incoming.search;
+
+    const deadline = new AbortController();
+    const signal = AbortSignal.any([c.req.raw.signal, deadline.signal]);
+    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    let response: Response;
+    try {
+      signal.throwIfAborted();
+      response = await proxy(target, {
+        raw: c.req.raw,
+        redirect: "manual",
+        signal,
+        customFetch(request) {
+          setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
+          filterSharedCookies(request.headers, sharedCookieNames, allowedSharedCookie);
+          return fetchUpstream(request);
+        },
+      });
+    } catch {
+      if (deadline.signal.aborted) return c.json({ error: "upstream_timeout", product }, 504);
+      return c.json({ error: "upstream_unavailable", product }, 502);
+    } finally {
+      // Once headers arrive, the client signal alone governs the response stream.
+      clearTimeout(timer);
+    }
+
+    scopeCookies(response.headers, incoming.pathname, prefix, allowedSharedCookie);
+    rewriteLocation(response.headers, target, prefix, incoming);
+    return response;
+  }
+
+  app.all("/api/:product/*", (c) => {
+    const product = c.req.param("product");
+    return forward(c, services.has(product) ? product : migration.product);
   });
+  for (const path of MIGRATION_ROUTES) app.all(path, (c) => forward(c, migration.product));
 
   return app;
 }
 
-/**
- * Where a request goes: the service URL with the request's path appended to the service's own
- * path (`http://svc/base` + `/api/motion/x` → `http://svc/base/api/motion/x`), and the request's
- * query. The registry refuses a service URL with a query or fragment (`validateRegistry`).
- */
-function serviceTarget(serviceUrl: string, incoming: URL): URL {
-  const target = new URL(serviceUrl);
-  target.pathname = `${target.pathname.replace(/\/+$/, "")}${incoming.pathname}`;
-  target.search = incoming.search;
-  return target;
+function setForwardedHeaders(headers: Headers, incoming: URL, remoteAddress: string | undefined) {
+  const forwardedNames = [...headers.keys()].filter((name) => name.startsWith("x-forwarded-"));
+  for (const name of forwardedNames) headers.delete(name);
+  headers.delete("forwarded");
+  headers.delete("host");
+  if (remoteAddress) headers.set("x-forwarded-for", remoteAddress);
+  headers.set("x-forwarded-host", incoming.host);
+  headers.set("x-forwarded-proto", incoming.protocol.slice(0, -1));
+  headers.set("x-forwarded-port", incoming.port || (incoming.protocol === "https:" ? "443" : "80"));
+}
+
+function stripServicePath(path: string, prefix: string): string | undefined {
+  if (!prefix) return undefined;
+  if (path === prefix) return "/";
+  if (path.startsWith(`${prefix}/`)) return path.slice(prefix.length);
+}
+
+function filterSharedCookies(
+  headers: Headers,
+  sharedCookieNames: ReadonlySet<string>,
+  allowedSharedCookie: string | undefined,
+): void {
+  const cookie = headers.get("cookie");
+  if (!cookie || sharedCookieNames.size === 0) return;
+  const pairs = cookie.split(";");
+  const remaining = pairs.filter((pair) => {
+    const name = pair.split("=", 1)[0]?.trim() ?? "";
+    return name === allowedSharedCookie || !sharedCookieNames.has(name);
+  });
+  if (remaining.length === pairs.length) return;
+  if (remaining.some((pair) => pair.trim())) headers.set("cookie", remaining.join(";"));
+  else headers.delete("cookie");
+}
+
+function scopeCookies(
+  headers: Headers,
+  requestPath: string,
+  prefix: string,
+  allowedSharedCookie: string | undefined,
+): void {
+  const cookies = headers.getSetCookie();
+  if (cookies.length === 0) return;
+  const [, route, apiName] = requestPath.split("/");
+  const scope = (route === "api" && apiName ? `/api/${apiName}` : `/${route}`).replaceAll(
+    ";",
+    "%3B",
+  );
+  const defaultPath = requestPath.slice(0, requestPath.lastIndexOf("/")) || "/";
+  headers.delete("set-cookie");
+  for (const cookie of cookies) {
+    const [pair = "", ...attributes] = cookie.split(";");
+    const sharedSession =
+      pair.includes("=") && pair.split("=", 1)[0]?.trim() === allowedSharedCookie;
+    const scoped = [pair];
+    let hasPath = false;
+    for (const attribute of attributes) {
+      const equals = attribute.indexOf("=");
+      const name = (equals === -1 ? attribute : attribute.slice(0, equals)).trim().toLowerCase();
+      if (name === "domain") continue;
+      if (name !== "path") {
+        scoped.push(attribute);
+        continue;
+      }
+      hasPath = true;
+      const value = attribute.slice(equals + 1).trim();
+      const path = stripServicePath(value, prefix) ?? value;
+      const inScope =
+        (sharedSession && path === "/") || stripServicePath(path, scope) !== undefined;
+      scoped.push(` Path=${inScope ? path : scope}`);
+    }
+    if (!hasPath && stripServicePath(defaultPath, scope) === undefined)
+      scoped.push(` Path=${scope}`);
+    headers.append("set-cookie", scoped.join(";"));
+  }
+}
+
+function rewriteLocation(headers: Headers, target: URL, prefix: string, incoming: URL): void {
+  const location = headers.get("location");
+  if (!prefix || !location) return;
+  const redirect = URL.parse(location, target);
+  if (!redirect || redirect.origin !== target.origin) return;
+  const path = stripServicePath(redirect.pathname, prefix);
+  if (!path) return;
+  const origin = path.startsWith("//") ? incoming.origin : "";
+  const suffix = /[?#].*$/.exec(redirect.href)?.[0] ?? "";
+  headers.set("location", `${origin}${path}${suffix}`);
 }

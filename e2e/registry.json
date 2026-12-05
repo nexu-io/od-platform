@@ -9,6 +9,7 @@
     { "name": "game", "serviceUrl": "http://127.0.0.1:9" },
     { "name": "hidden" }
   ],
+  "sharedSessionCookies": { "motion": "om_session" },
   "home": "/alpha/explore",
   "links": { "mcpSetup": "/motion/mcp-setup" }
 }

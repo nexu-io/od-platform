@@ -36,6 +36,28 @@ describe("validateRegistry", () => {
     ).toEqual([]);
   });
 
+  it.each([[null], [["session"]], ["session"]])(
+    "requires a shared session cookie map, got %j",
+    (value) => {
+      expect(validateRegistry({ products: [], sharedSessionCookies: value })).toEqual([
+        "sharedSessionCookies must be an object",
+      ]);
+    },
+  );
+
+  it("requires product IDs and cookie names in the shared session cookie map", () => {
+    expect(
+      validateRegistry({
+        products: [],
+        sharedSessionCookies: { "Bad key": "valid", alpha: "name=value", beta: false },
+      }),
+    ).toEqual([
+      'sharedSessionCookies key "Bad key" must be a product name',
+      "sharedSessionCookies.alpha must be a cookie name",
+      "sharedSessionCookies.beta must be a cookie name",
+    ]);
+  });
+
   it("lists every problem", () => {
     expect(
       validateRegistry({
@@ -175,6 +197,21 @@ describe("validateRegistry", () => {
       ]);
     }
   });
+
+  it.each(["fixture@", ":fixture@", "fixture:fixture@"])(
+    "refuses userinfo in a service URL",
+    (userinfo) => {
+      const value = {
+        products: [{ name: "motion", serviceUrl: `https://${userinfo}motion.internal/base` }],
+      };
+      expect(validateRegistry(value)).toEqual([
+        "products[0].serviceUrl must have no username or password",
+      ]);
+      expect(() => parseRegistry(JSON.stringify(value))).toThrow(
+        /must have no username or password/,
+      );
+    },
+  );
 
   it("throws on an invalid file instead of serving part of it", () => {
     expect(() => parseRegistry('{"products":[{"name":"x","features":{"a":1}}]}')).toThrow(

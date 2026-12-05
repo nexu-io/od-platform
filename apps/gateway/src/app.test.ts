@@ -1,9 +1,11 @@
 import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import { createServer, get, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { json } from "node:stream/consumers";
+import { serve } from "@hono/node-server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGateway } from "./app.ts";
-import type { GatewayRegistry } from "./registry.ts";
+import { parseRegistry, type GatewayRegistry } from "./registry.ts";
 
 const registry = {
   products: [{ name: "motion", serviceUrl: "http://motion.internal:3000" }, { name: "game" }],
@@ -117,7 +119,383 @@ describe("gateway", () => {
   });
 });
 
+describe("gateway: forwarding headers", () => {
+  it("passes credentials and makes upstream cookies host-only with public paths", async () => {
+    const gateway = createGateway({
+      registry: {
+        products: [{ name: "motion", serviceUrl: "http://motion.internal:3000/base/" }],
+        sharedSessionCookies: { motion: "om_session" },
+      },
+      fetch: async (request) => {
+        expect(request.headers.get("cookie")).toBe("session=fixture; preference=dark");
+        expect(request.headers.get("authorization")).toBe("Bearer fixture");
+        return new Response(null, {
+          headers: [
+            [
+              "Set-Cookie",
+              "om_session=fixture; dOmAiN=motion.internal; Path=/base; HttpOnly; Secure",
+            ],
+            ["Set-Cookie", "state=fixture; Path=/base/auth; SameSite=Lax"],
+            ["Set-Cookie", "cleared=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/auth/desktop"],
+            ["Set-Cookie", "outside=fixture; Path=/baseball"],
+            ["Set-Cookie", "scoped=fixture; HttpOnly"],
+          ],
+        });
+      },
+    });
+
+    const res = await gateway.request("https://od.local/auth/callback", {
+      headers: { cookie: "session=fixture; preference=dark", authorization: "Bearer fixture" },
+    });
+
+    expect(res.headers.getSetCookie()).toEqual([
+      "om_session=fixture; Path=/; HttpOnly; Secure",
+      "state=fixture; Path=/auth; SameSite=Lax",
+      "cleared=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/auth/desktop",
+      "outside=fixture; Path=/auth",
+      "scoped=fixture; HttpOnly",
+    ]);
+  });
+
+  it("confines product cookies to their API path for explicit, missing and invalid paths", async () => {
+    const gateway = createGateway({
+      registry: { products: [{ name: "other", serviceUrl: "http://other.internal/base" }] },
+      fetch: async () =>
+        new Response(null, {
+          headers: [
+            ["Set-Cookie", "om_session=fixture; Domain=od.local; Path=/"],
+            ["Set-Cookie", "missing=fixture; HttpOnly"],
+            ["Set-Cookie", "invalid=fixture; Path=relative"],
+            ["Set-Cookie", "other=fixture; Path=/api/other-product"],
+            ["Set-Cookie", "narrow=fixture; Path=/base/api/other/settings"],
+          ],
+        }),
+    });
+    const res = await gateway.request("https://od.local/api/other");
+    expect(res.headers.getSetCookie()).toEqual([
+      "om_session=fixture; Path=/api/other",
+      "missing=fixture; HttpOnly; Path=/api/other",
+      "invalid=fixture; Path=/api/other",
+      "other=fixture; Path=/api/other",
+      "narrow=fixture; Path=/api/other/settings",
+    ]);
+  });
+
+  it("allows any configured product to share its session cookie at the root path", async () => {
+    const gateway = createGateway({
+      registry: parseRegistry(
+        JSON.stringify({
+          products: [{ name: "other", serviceUrl: "http://other.internal" }],
+          sharedSessionCookies: { other: "other_session" },
+        }),
+      ),
+      fetch: async () =>
+        new Response(null, { headers: { "set-cookie": "other_session=fixture; Path=/" } }),
+    });
+    const res = await gateway.request("/api/other/projects");
+    expect(res.headers.getSetCookie()).toEqual(["other_session=fixture; Path=/"]);
+    expect(await (await gateway.request("/__od/registry")).json()).toEqual({
+      products: [{ name: "other" }],
+    });
+  });
+
+  it("confines the session cookie when the registry has no sharing configuration", async () => {
+    const gateway = createGateway({
+      registry,
+      fetch: async () =>
+        new Response(null, { headers: { "set-cookie": "om_session=fixture; Path=/" } }),
+    });
+    const res = await gateway.request("/auth/callback");
+    expect(res.headers.getSetCookie()).toEqual(["om_session=fixture; Path=/auth"]);
+  });
+
+  it("does not allow a Set-Cookie pair without an equals sign to retain a root path", async () => {
+    const configured = { ...registry, sharedSessionCookies: { motion: "om_session" } };
+    const gateway = createGateway({
+      registry: configured,
+      fetch: async () => new Response(null, { headers: { "set-cookie": "om_session; Path=/" } }),
+    });
+    const res = await gateway.request("/auth/callback");
+    expect(res.headers.getSetCookie()).toEqual(["om_session; Path=/auth"]);
+  });
+
+  it.each([
+    ["/api/other/projects", "om_session=fixture; theme=dark", "theme=dark"],
+    ["/api/other/projects", "om_session=fixture", null],
+    ["/api/motion/projects", "om_session=fixture; theme=dark", "om_session=fixture; theme=dark"],
+    ["/motion-api/x", "om_session=fixture; theme=dark", "om_session=fixture; theme=dark"],
+    [
+      "/api/other/projects",
+      "theme=dark; om_session=one; om_session=two; locale=en",
+      "theme=dark; locale=en",
+    ],
+    ["/api/motion/projects", "other_session=fixture; om_session=fixture", "om_session=fixture"],
+    ["/api/other/projects", "other_session=fixture; om_session=fixture", "other_session=fixture"],
+  ])("forwards only the permitted shared cookies at %s (%s)", async (path, cookie, expected) => {
+    const configured = {
+      products: [...registry.products, { name: "other", serviceUrl: "http://other.internal" }],
+      sharedSessionCookies: { motion: "om_session", other: "other_session" },
+    };
+    const gateway = createGateway({
+      registry: configured,
+      fetch: async (request) => Response.json(request.headers.get("cookie")),
+    });
+    const res = await gateway.request(path, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toBe(expected);
+  });
+
+  it("escapes cookie attribute delimiters in a legacy API path", async () => {
+    const gateway = createGateway({
+      registry,
+      fetch: async () => new Response(null, { headers: { "set-cookie": "theme=dark; Path=/" } }),
+    });
+    const res = await gateway.request("https://od.local/api/legacy;Domain=od.local");
+    expect(res.headers.getSetCookie()).toEqual(["theme=dark; Path=/api/legacy%3BDomain=od.local"]);
+  });
+
+  it("sets forwarding headers from the gateway request and discards client-supplied values", async () => {
+    const fetch = vi.fn<(request: Request) => Promise<Response>>(async () => new Response("ok"));
+    const gateway = createGateway({ registry, fetch });
+    const res = await gateway.request("https://od.local:8443/api/motion/projects", {
+      headers: {
+        host: "od.local:8443",
+        forwarded: "for=192.0.2.1;proto=http;host=other.example",
+        "x-forwarded-for": "192.0.2.1",
+        "x-forwarded-host": "other.example",
+        "x-forwarded-port": "9999",
+        "x-forwarded-proto": "http",
+        "x-forwarded-prefix": "/other",
+      },
+    });
+
+    expect(res.status).toBe(200);
+    const [request] = fetch.mock.calls[0]!;
+    expect(request.headers.get("host")).toBeNull();
+    expect(request.headers.get("forwarded")).toBeNull();
+    expect(request.headers.get("x-forwarded-for")).toBeNull();
+    expect(request.headers.get("x-forwarded-host")).toBe("od.local:8443");
+    expect(request.headers.get("x-forwarded-port")).toBe("8443");
+    expect(request.headers.get("x-forwarded-proto")).toBe("https");
+    expect(request.headers.get("x-forwarded-prefix")).toBeNull();
+  });
+
+  it("overwrites the forwarded client address with the loopback socket peer", async () => {
+    const gateway = createGateway({
+      registry,
+      fetch: async (request) => Response.json(request.headers.get("x-forwarded-for")),
+    });
+    const server = serve({ fetch: gateway.fetch, hostname: "127.0.0.1", port: 0 });
+    try {
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const request = get(`http://127.0.0.1:${port}/api/motion/projects`, {
+        headers: { "x-forwarded-for": "192.0.2.1" },
+      });
+      const [res] = (await once(request, "response")) as [IncomingMessage];
+      expect(res.statusCode).toBe(200);
+      expect(await json(res)).toBe("127.0.0.1");
+    } finally {
+      await closeServer(server);
+    }
+  });
+});
+
+describe("gateway: upstream failures and cancellation", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("does not call the upstream for a request already aborted", async () => {
+    const fetch = vi.fn<(request: Request) => Promise<Response>>(
+      async () => new Response("unexpected upstream response"),
+    );
+    const gateway = createGateway({ registry, fetch });
+    const res = await gateway.request("/api/motion/projects", { signal: AbortSignal.abort() });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(res.status).toBe(502);
+  });
+
+  it("returns a structured 502 for an upstream network error", async () => {
+    const gateway = createGateway({
+      registry,
+      fetch: async () => {
+        throw new TypeError("connection to motion.internal failed");
+      },
+    });
+    const res = await gateway.request("/api/motion/projects");
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "upstream_unavailable", product: "motion" });
+  });
+
+  it("aborts an upstream that stalls before headers and returns a structured 504", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const gateway = createGateway({
+      registry,
+      upstreamTimeoutMs: 100,
+      fetch: async (request) => {
+        signal = request.signal;
+        return new Promise((resolve, reject) => {
+          const fallback = setTimeout(() => resolve(new Response("late")), 500);
+          request.signal.addEventListener("abort", () => {
+            clearTimeout(fallback);
+            reject(request.signal.reason);
+          });
+        });
+      },
+    });
+
+    const pending = gateway.request("/api/motion/projects");
+    await vi.advanceTimersByTimeAsync(500);
+    const res = await pending;
+    expect(res.status).toBe(504);
+    expect(signal?.aborted).toBe(true);
+    expect(await res.json()).toEqual({ error: "upstream_timeout", product: "motion" });
+  });
+
+  it.each([
+    ["/mcp", "text/event-stream"],
+    ["/api/motion/events", "application/octet-stream"],
+  ])(
+    "streams %s as %s past the header deadline and still propagates client abort",
+    async (path, contentType) => {
+      vi.useFakeTimers();
+      const client = new AbortController();
+      let upstreamSignal: AbortSignal | undefined;
+      const gateway = createGateway({
+        registry,
+        upstreamTimeoutMs: 100,
+        fetch: async (request) => {
+          upstreamSignal = request.signal;
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              const encoder = new TextEncoder();
+              controller.enqueue(encoder.encode("data: first\n\n"));
+              const later = setTimeout(
+                () => controller.enqueue(encoder.encode("data: next\n\n")),
+                200,
+              );
+              request.signal.addEventListener("abort", () => {
+                clearTimeout(later);
+                controller.error(request.signal.reason);
+              });
+            },
+          });
+          return new Response(body, { headers: { "content-type": contentType } });
+        },
+      });
+
+      const res = await gateway.request(path, { signal: client.signal });
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      expect(decoder.decode((await reader.read()).value)).toBe("data: first\n\n");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(decoder.decode((await reader.read()).value)).toBe("data: next\n\n");
+      expect(upstreamSignal?.aborted).toBe(false);
+      client.abort();
+      expect(upstreamSignal?.aborted).toBe(true);
+      await expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
+    },
+  );
+});
+
+describe("gateway: Motion migration paths", () => {
+  it.each([
+    ["/motion-api/projects/p%2F1?limit=5", "POST"],
+    ["/api", "GET"],
+    ["/api/", "GET"],
+    ["/api/integration", "GET"],
+    ["/api/onboarding/prepare?lang=en", "GET"],
+    ["/auth/callback", "GET"],
+    ["/mcp", "POST"],
+    ["/mcp/session", "DELETE"],
+    ["/oauth/token", "POST"],
+    ["/.well-known/oauth-protected-resource/mcp", "GET"],
+    ["/.well-known/oauth-authorization-server", "GET"],
+    ["/install.md", "GET"],
+    ["/connect/config?host=mcp", "GET"],
+    ["/mcp-ui/template-recommendations/index.html", "GET"],
+  ])("forwards %s to Motion unchanged", async (path, method) => {
+    const challenge =
+      'Bearer resource_metadata="https://od.local/.well-known/oauth-protected-resource/mcp"';
+    const fetch = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
+      expect(request.url).toBe(`http://motion.internal:3000${path}`);
+      expect(request.method).toBe(method);
+      expect(request.headers.get("x-openmotion-workspace-id")).toBe("fixture-workspace");
+      expect(await request.text()).toBe(method === "POST" ? "fixture-body" : "");
+      return new Response(null, { status: 401, headers: { "www-authenticate": challenge } });
+    });
+    const gateway = createGateway({ registry, fetch });
+    const res = await gateway.request(path, {
+      method,
+      body: method === "POST" ? "fixture-body" : null,
+      headers: { "x-openmotion-workspace-id": "fixture-workspace" },
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(challenge);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("preserves registered product precedence and limits the migration prefixes", async () => {
+    const fetch = vi.fn<(request: Request) => Promise<Response>>(
+      async (request) => new Response(request.url),
+    );
+    const gateway = createGateway({
+      registry: {
+        products: [...registry.products, { name: "other", serviceUrl: "http://other.internal" }],
+      },
+      fetch,
+    });
+    const routed = await gateway.request("/api/other/projects");
+    expect(await routed.text()).toBe("http://other.internal/api/other/projects");
+    const disabled = await gateway.request("/api/game/levels");
+    expect(await disabled.json()).toEqual({ error: "product_disabled", product: "game" });
+    for (const path of [
+      "/oauth2/token",
+      "/.well-known/other",
+      "/install.md/extra",
+      "/mcp-other/sse",
+    ]) {
+      expect((await gateway.request(path)).status).toBe(404);
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("disables migration paths when Motion has no service URL", async () => {
+    const fetch = vi.fn<(request: Request) => Promise<Response>>(
+      async () => new Response("wrong upstream"),
+    );
+    const gateway = createGateway({
+      registry: { products: [{ name: "other", serviceUrl: "http://other.internal" }] },
+      fetch,
+    });
+    const res = await gateway.request("/mcp");
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "product_disabled", product: "motion" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe("gateway: redirects from a product service", () => {
+  it.each([
+    ["/base/api/motion/new?next=%2F#part", "/api/motion/new?next=%2F#part"],
+    ["http://motion.internal:3000/base/api/motion/new", "/api/motion/new"],
+    ["//motion.internal:3000/base/api/motion/new", "/api/motion/new"],
+    ["../new?ok=1#part", "/api/motion/new?ok=1#part"],
+    ["/base?ok=1", "/?ok=1"],
+    ["/base/api/motion/new?#", "/api/motion/new?#"],
+    ["/base//external.example/", "https://od.local//external.example/"],
+    ["/baseball/api/motion/new", "/baseball/api/motion/new"],
+    ["https://identity.example/base/sign-in", "https://identity.example/base/sign-in"],
+  ])("maps Location %s through a service URL prefix", async (location, expected) => {
+    const gateway = createGateway({
+      registry: { products: [{ name: "motion", serviceUrl: "http://motion.internal:3000/base/" }] },
+      fetch: async () => new Response(null, { status: 302, headers: { location } }),
+    });
+    const res = await gateway.request("https://od.local/api/motion/old/current");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(expected);
+  });
+
   const servers: Server[] = [];
   afterEach(async () => {
     await Promise.all(servers.splice(0).map((server) => closeServer(server)));
@@ -148,12 +526,12 @@ describe("gateway: redirects from a product service", () => {
 
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/api/motion/new");
-    expect(res.headers.get("set-cookie")).toBe("seen=1; Path=/");
+    expect(res.headers.get("set-cookie")).toBe("seen=1; Path=/api/motion");
     expect(await res.text()).toBe("");
   });
 });
 
-function closeServer(server: Server): Promise<void> {
+function closeServer(server: ReturnType<typeof serve>): Promise<void> {
   return new Promise((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });

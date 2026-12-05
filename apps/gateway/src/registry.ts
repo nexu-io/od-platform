@@ -20,14 +20,16 @@ interface ShellSettings {
   links?: Record<string, string>;
 }
 
-/** The registry file: the contract's products and the shell's settings. */
-export type GatewayRegistry = ProductRegistry & ShellSettings;
+/** The registry file: the contract's products and app-specific settings. */
+export type GatewayRegistry = ProductRegistry &
+  ShellSettings & { sharedSessionCookies?: Readonly<Record<string, string>> };
 
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
 type PublishedRegistry = PublicRegistry & ShellSettings;
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
+const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 /**
  * True for a value `links` may hold: an in-app path or an `https:` URL.
@@ -88,15 +90,20 @@ export function validateRegistry(value: unknown): string[] {
     } else {
       names.add(entry.name);
     }
-    if ("serviceUrl" in entry && !isServiceUrl(entry.serviceUrl)) {
-      problems.push(`${at}.serviceUrl must be an http: or https: URL`);
-    } else if (typeof entry.serviceUrl === "string" && /[?#]/.test(entry.serviceUrl)) {
-      problems.push(
-        `${at}.serviceUrl must have no query or fragment: the gateway forwards the request's own`,
-      );
-    } else if (typeof entry.serviceUrl === "string") {
-      for (const host of serviceHosts(new URL(entry.serviceUrl))) {
-        if (!services.has(host)) services.set(host, `${at} (${String(entry.name)})`);
+    if ("serviceUrl" in entry) {
+      const service = parseServiceUrl(entry.serviceUrl);
+      if (!service) {
+        problems.push(`${at}.serviceUrl must be an http: or https: URL`);
+      } else if (service.username || service.password) {
+        problems.push(`${at}.serviceUrl must have no username or password`);
+      } else if (/[?#]/.test(service.href)) {
+        problems.push(
+          `${at}.serviceUrl must have no query or fragment: the gateway forwards the request's own`,
+        );
+      } else {
+        for (const host of serviceHosts(service)) {
+          if (!services.has(host)) services.set(host, `${at} (${String(entry.name)})`);
+        }
       }
     }
     if ("features" in entry)
@@ -125,6 +132,20 @@ export function validateRegistry(value: unknown): string[] {
       const target = serviceAt(link, services);
       if (target)
         problems.push(`links.${name} must not lead to the service of ${target}: links are public`);
+    }
+  }
+  if ("sharedSessionCookies" in value) {
+    if (!isObject(value.sharedSessionCookies)) {
+      problems.push("sharedSessionCookies must be an object");
+    } else {
+      for (const [product, cookie] of Object.entries(value.sharedSessionCookies)) {
+        if (!isProductName(product) || RESERVED_PRODUCT_NAMES.has(product))
+          problems.push(
+            `sharedSessionCookies key ${JSON.stringify(product)} must be a product name`,
+          );
+        if (typeof cookie !== "string" || !COOKIE_NAME.test(cookie))
+          problems.push(`sharedSessionCookies.${product} must be a cookie name`);
+      }
     }
   }
   return problems;
@@ -189,8 +210,7 @@ function isBoolean(value: unknown): boolean {
   return typeof value === "boolean";
 }
 
-function isServiceUrl(value: unknown): boolean {
-  if (typeof value !== "string" || !URL.canParse(value)) return false;
-  const { protocol } = new URL(value);
-  return protocol === "http:" || protocol === "https:";
+function parseServiceUrl(value: unknown): URL | undefined {
+  const service = typeof value === "string" ? URL.parse(value) : null;
+  if (service?.protocol === "http:" || service?.protocol === "https:") return service;
 }
