@@ -1,4 +1,5 @@
 import type { Tracert } from "@powerformer/tracert";
+import type { createPersistence } from "../storage/persistence.ts";
 import type { TracertConfig } from "./config.ts";
 import type { StudioEvent } from "./posthog.ts";
 
@@ -6,9 +7,11 @@ export async function initializeTracert(
   config: TracertConfig,
   identity: () => { deviceId: string; userId: string | null },
   allowed: () => boolean,
+  storage: Pick<ReturnType<typeof createPersistence>["shell"], "removeLegacyTracertConsent">,
 ) {
   const { Tracert } = await import("@powerformer/tracert");
   if (!allowed()) return null;
+  storage.removeLegacyTracertConsent(config.spmA, config.environment);
   const client = new Tracert().init({
     ...config,
     plugins: [],
@@ -25,7 +28,7 @@ export async function initializeTracert(
       };
     },
   });
-  client.setConsent("granted");
+  if (client.getDiagnostics().consent !== "granted") client.setConsent("granted");
   return client;
 }
 

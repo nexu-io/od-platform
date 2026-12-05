@@ -123,6 +123,7 @@ export function createTracking(
             config.tracert,
             () => ({ deviceId: getDeviceId(), userId }),
             () => allowed() && !request.signal.aborted,
+            storage,
           );
           if (request.signal.aborted) client?.destroy();
           else tracert = client;
