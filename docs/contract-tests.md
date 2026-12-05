@@ -79,14 +79,14 @@ Notes:
 The additional diagnostics are in `report.runtimeChecks`. Errors there also fail
 `assertContract()`.
 
-| Check                        | Fails when                                                           |
-| ---------------------------- | -------------------------------------------------------------------- |
-| `globals.storage`            | the product writes to `localStorage` or `sessionStorage` directly    |
-| `globals.history`            | `history.pushState()` changes to a URL outside `ctx.basePath`        |
-| `globals.custom-elements`    | the product calls `customElements.define()` and registers an element |
-| `unmount.releases-listeners` | tracked `window` or `document` listeners remain after unmount        |
-| `unmount.releases-timers`    | tracked timeouts or intervals remain after unmount                   |
-| `mount.remount`              | the second mount and unmount cycle fails a check                     |
+| Check                        | Fails when                                                                 |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| `globals.storage`            | the product writes to `localStorage` or `sessionStorage` directly          |
+| `globals.history`            | `history.pushState()` or `replaceState()` navigates outside `ctx.basePath` |
+| `globals.custom-elements`    | the product calls `customElements.define()` and registers an element       |
+| `unmount.releases-listeners` | tracked `window` or `document` listeners remain after unmount              |
+| `unmount.releases-timers`    | tracked timeouts or intervals remain after unmount                         |
+| `mount.remount`              | the second mount and unmount cycle fails a check                           |
 
 ### Detection limits
 

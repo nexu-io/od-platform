@@ -152,6 +152,46 @@ it("accepts a fired timeout and a cleared interval", async () => {
   expect(report.ok).toBe(true);
 });
 
+it("accepts a state-only pushState on the default test page", async () => {
+  expect(location.pathname).toBe("/");
+  const before = history.state;
+  const report = await run(() => {
+    history.pushState({ modal: true }, "");
+    return undefined;
+  });
+  expect(report.ok).toBe(true);
+  expect(history.state).toEqual(before);
+});
+
+it("accepts a query-only pushState on the default test page", async () => {
+  expect(location.pathname).toBe("/");
+  const before = location.href;
+  const report = await run(() => {
+    history.pushState(null, "", "?tab=1");
+    return undefined;
+  });
+  expect(report.ok).toBe(true);
+  expect(location.href).toBe(before);
+});
+
+it("reports replaceState outside the product even when back on a valid path at unmount", async () => {
+  const before = location.href;
+  const report = await run(() => {
+    history.replaceState(null, "", "/motion");
+    history.replaceState(null, "", "/other");
+    history.replaceState(null, "", "/motion");
+    return undefined;
+  });
+  expect(report.runtimeChecks).toContainEqual(
+    expect.objectContaining({
+      id: "globals.history",
+      status: "fail",
+      details: ["history.replaceState() outside /motion: /other"],
+    }),
+  );
+  expect(location.href).toBe(before);
+});
+
 it("reports pushState outside the product even when back on a valid path at unmount", async () => {
   const before = window.location.href;
   try {

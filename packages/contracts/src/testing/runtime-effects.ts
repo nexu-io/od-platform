@@ -358,17 +358,20 @@ function watchHistory(view: Window, basePath: string, details: string[], restore
       replaceState.call(history, beforeState, "", beforeUrl);
     }
   });
-  restore.push(
-    replaceValue(
-      history,
-      "pushState",
-      function (this: History, ...args: Parameters<typeof pushState>) {
-        pushState.apply(this, args);
-        const inside = location.pathname === root || location.pathname.startsWith(`${root}/`);
-        if (!inside || location.origin !== origin) {
-          details.push(`history.pushState() outside ${basePath}: ${location.pathname}`);
+  for (const [name, navigate] of [
+    ["pushState", pushState],
+    ["replaceState", replaceState],
+  ] as const) {
+    restore.push(
+      replaceValue(history, name, function (this: History, ...args: Parameters<typeof navigate>) {
+        const previousPath = location.pathname;
+        navigate.apply(this, args);
+        const { pathname } = location;
+        const inside = pathname === root || pathname.startsWith(`${root}/`);
+        if (location.origin !== origin || (pathname !== previousPath && !inside)) {
+          details.push(`history.${name}() outside ${basePath}: ${pathname}`);
         }
-      },
-    ),
-  );
+      }),
+    );
+  }
 }

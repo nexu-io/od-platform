@@ -554,7 +554,7 @@ Products share one document with the shell and with each other. A product must n
    and every node there is a global side effect.
 
 Use `storage@1` for storage writes. Release global window and document listeners, timeouts,
-and intervals at unmount. Keep `history.pushState()` within `ctx.basePath` and use
+and intervals at unmount. Keep `history.pushState()` and `replaceState()` within `ctx.basePath` and use
 `chrome@1` `navigate` to cross product boundaries. The document-wide custom element
 registry belongs to the host.
 

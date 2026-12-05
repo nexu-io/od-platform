@@ -93,7 +93,7 @@ const runtimeRules = [
   ["storage", "globals.storage", "direct storage writes; use storage@1"],
   ["listeners", "unmount.releases-listeners", "window or document listeners remain after unmount"],
   ["timers", "unmount.releases-timers", "timeouts or intervals remain after unmount"],
-  ["history", "globals.history", "history.pushState() left the product base path"],
+  ["history", "globals.history", "history state update left the product base path"],
   ["customElements", "globals.custom-elements", "registered document-wide custom elements"],
 ] as const;
 
