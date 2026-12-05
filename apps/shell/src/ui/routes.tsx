@@ -4,6 +4,7 @@ import type { Shell } from "../shell.ts";
 import { useShell } from "./context.ts";
 import { Frame } from "./Frame.tsx";
 import { ProductRoute } from "./ProductRoute.tsx";
+import { NotFound, RouteError } from "./RouteNotice.tsx";
 
 /**
  * `/` → `home`; `/<name>/*` for each enabled product; old URLs; then not found.
@@ -15,17 +16,20 @@ import { ProductRoute } from "./ProductRoute.tsx";
  * they are not rewritten (B2 decision).
  */
 export function createShellRouter(shell: Shell) {
+  const errorElement = <RouteError />;
   return createBrowserRouter([
     {
       element: <Frame />,
+      errorElement,
       children: [
-        { index: true, element: <HomeRoute /> },
+        { index: true, element: <HomeRoute />, errorElement },
         ...shell.products.map((product) => ({
           path: `${product.basePath}/*`,
           caseSensitive: true,
           element: <ExactProductRoute key={product.name} product={product} />,
+          errorElement,
         })),
-        { path: "*", element: <FallbackRoute /> },
+        { path: "*", element: <FallbackRoute />, errorElement },
       ],
     },
   ]);
@@ -55,13 +59,4 @@ function FallbackRoute() {
   const target = shell.redirect(useLocation());
   if (target) return <Navigate to={target} replace />;
   return <NotFound />;
-}
-
-function NotFound() {
-  // B2c brings the shell's 404 page.
-  return (
-    <p role="status" data-testid="not-found">
-      Page not found.
-    </p>
-  );
 }

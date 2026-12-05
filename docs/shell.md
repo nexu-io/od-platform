@@ -37,13 +37,13 @@ on 8787.
 }
 ```
 
-| Field                   | Rule                                                                                                                                                                                |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).         |
-| `products[].serviceUrl` | `http:` or `https:`, without query or fragment. A path is kept as a prefix (contract §1.4). A product is enabled exactly when it has one; it never leaves the gateway.              |
-| `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.      |
-| `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.  |
-| `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. The shell names the keys it reads: `mcpSetup`, the settings page's MCP link (B2c uses it). |
+| Field                   | Rule                                                                                                                                                                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).               |
+| `products[].serviceUrl` | `http:` or `https:`, without query or fragment. A path is kept as a prefix (contract §1.4). A product is enabled exactly when it has one; it never leaves the gateway.                    |
+| `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.            |
+| `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.        |
+| `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. `pricing` is the header's Pricing link. `mcpSetup` is reserved for the settings page's MCP link. |
 
 `home` and `links` are published, so the gateway also refuses either one when it is a URL that
 leads to a product's `serviceUrl`: the same host name, ignoring a trailing dot, and the same
@@ -173,6 +173,18 @@ The B2a providers (`src/bridge/placeholders.ts`) answer with fixed values or `UN
 | `events@1`   | Delivered to the publishing product's own subscribers; namespace rules enforced.                                                                       |
 | `chrome@1`   | Real: `navigate`, `back`, `setTitle`, `setLeaveGuard`, `leaveRequested`. `openSettings` → `UNSUPPORTED` (B2c); `requestSignIn` → `{ started: false }`. |
 
+## Frame
+
+The product switcher lists the enabled products and their localized titles. Primary links
+come from each enabled product's `od.app.nav` and use its localized labels. The breadcrumb
+uses the current product and matching navigation entry, and adds the project when the
+`projects@1` provider supplies an active project. The Account control is disabled while
+`session@1` is degraded. The header shows Pricing when the registry has a `links.pricing`
+destination. In-app links follow the shell's leave flow and HTTPS links open in a new tab.
+
+Unknown shell URLs show the 404 page with a link back to the configured home. Route errors
+show a recovery link, with the frame still available when the error was in a child route.
+
 ## Two routers, one history
 
 The shell's router (react-router 8, data router) owns `/<name>/*`; the mounted product brings
@@ -206,13 +218,14 @@ What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
 - **A history coordinator**, installed before either router: it wraps `pushState` and
   `replaceState` and listens to `popstate` in the capture phase, so it sees every change first.
   The shell's frame reads the URL from it, not from its own router.
-- **Traversals out of the mounted product are held.** The coordinator asks the shell about
-  every back or forward before any router sees it. If it leaves the mounted product, the shell
-  stops the event, reverts it with `history.go(-delta)` (also hidden from the routers), runs
-  the leave flow, waits until the product has unmounted and then replays the traversal. The
-  product's router never sees a URL outside its base path. Traversals inside the product, or
-  that start outside any product, pass untouched; the product's own `useBlocker` keeps
-  working.
+- **The coordinator holds traversals during shell navigation and the leave flow.** It
+  drops further scripted traversals during that interval and restores browser traversals
+  to the previous entry. For a traversal out of a product, the shell restores the source
+  URL, runs the leave flow, waits for the mount to dispose, then replays the traversal.
+  The rollback stays hidden from both routers. Where available, the Navigation API
+  targets the saved entry by key so an overlapping traversal cannot change the starting
+  point of a relative `go()`. The History API fallback uses the entry delta. Outside the
+  shell's navigation, the product's own `useBlocker` handles traversals within its routes.
 - **How far a traversal goes** (`delta`) is the difference of the `history.state.idx` values
   that react-router writes into each entry, which is why products must use react-router's
   browser data router (contract §1.2). A traversal to or from an entry without `idx` (another
@@ -239,31 +252,10 @@ What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
   only when the raw segment is its name (`ExactProductRoute` in `ui/routes.tsx`), before
   anything of the product loads (`routing.spec.ts`).
 
-Known limits:
-
-- While a leave is waiting for the guard, further back/forward presses are dropped (the URL
-  stays), and the shell's navigation ignores clicks.
-- The question after the guard's timeout is `window.confirm` with the guard's message; B2c
-  replaces it with the shell's dialog.
-- `chrome@1` `navigate` with `replace: true` into the product's own pages adds a history entry.
-- If a replayed traversal does not leave the product after all (the session history changed in
-  between), the product's route stays empty until the next navigation to another route.
-- A back or forward to or from an entry without `history.state.idx` passes unchecked (above).
-- **A navigation and a traversal started in the same task** can still reach a product's
-  router with a URL outside its base path: code that clicks a shell link and calls
-  `history.back()` in one go (or a product calling `chrome@1` `navigate`, then `back`, in one
-  handler) made the test products report foreign URLs, and in the production build the route
-  stayed empty, with the URL on the other product, in most runs. People cannot click that
-  fast. The B2a review reproduced it in 6 runs out of 6 (`review-race2.spec.ts`: from `/alpha`, ten
-  rounds, each in one task, of: click the shell's `/beta/settings` link, `history.back()`,
-  click its `/alpha` link, `history.forward()`). In the production build the shell's replayed
-  or reverted traversal can also go past its first history entry (`history.go(-2)` at `idx`
-  0), so the page leaves the shell's document: to the page before it, or a reload of an older
-  entry. A real tab would land on whatever came before the shell, skipping the leave flow, so
-  unsaved work is lost (inferred, not run). The B2a review saw the page leave in 10 of 90 runs,
-  and in 3 of 60 before the second round of fixes. A fix, holding every traversal while a leave
-  or a navigation is in progress, is left to B2c; its tests should also check that the page
-  stays in one document.
+`chrome@1` `navigate` with `replace: true` into the product's own pages still adds an
+entry so the product's router can block that traversal. The test in `review-race2.spec.ts`
+reproduces overlapping shell clicks and traversals and checks the document, mounted
+product and the URLs observed by the product routers.
 
 ## Leave guards
 
@@ -271,7 +263,7 @@ Known limits:
 Before changing products the shell emits `leaveRequested` with `reason: "navigate"` and a
 `requestId`. The shell proceeds when the product confirms that request or clears every slot.
 After `LEAVE_GUARD_TIMEOUT_MS` (10 s), the shell shows the first remaining guard's message
-and asks the user. Staying keeps the product and URL in place. On `beforeunload` the shell
+in an in-page dialog. Staying keeps the product and URL in place. On `beforeunload` the shell
 emits `leaveRequested` with `reason: "close"` and prompts through the browser if any guard
 remains after event delivery and the product did not confirm synchronously.
 
@@ -333,12 +325,9 @@ does it:
   lazily loaded chunk (Vite injects that `<link>` at runtime, without a hook for attributes),
   and a CSS file that mixes the shell's and a product's styles.
 
-Both modes pass in the browser tests: only the shell's sheets carry the attribute, and the
-products' sheets contain no global selector. Limits: lazily loaded shell CSS (a settings page
-in its own chunk, B2c) needs another way. The alternative is a runtime step: the build writes
-the list of the shell's CSS files, and a `MutationObserver` in the shell marks matching
-`<link>` elements as they are inserted. B4 has to check that composition keeps the shell's and
-each product's CSS in separate files; the build fails otherwise.
+The frame, route notices and leave dialog use the entry stylesheet. The browser tests
+check that only the shell's sheets carry the host marker in dev and preview. Product styles
+remain in their own lazily loaded files.
 
 ## Reloads
 

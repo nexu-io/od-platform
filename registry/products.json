@@ -2,6 +2,7 @@
   "products": [],
   "home": "/motion/explore",
   "links": {
+    "pricing": "https://open-design.ai/pricing/",
     "mcpSetup": "/motion/mcp-setup"
   }
 }

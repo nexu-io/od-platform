@@ -1,50 +1,77 @@
-/**
- * B2a's stand-in for the shell frame: a header with each product's `od.app.nav` entries. B2c
- * replaces it with the minimal frame (navigation, settings, 404).
- */
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell } from "./context.ts";
+import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function Frame() {
-  const { products, locale } = useShell();
+  const { products, locale, links, navigation } = useShell();
   const pathname = useBrowserPathname();
+  const current = products.find((product) => includesPath(product.basePath, pathname));
+  const pricing = links.pricing;
   return (
     <div className="od-frame">
-      <header className="od-frame__header od:flex od:flex-wrap od:items-center od:gap-6 od:border-b od:border-black/10 od:px-5 od:py-3">
-        <ShellLink to="/" className="od:font-semibold">
+      <header className="od-frame__header">
+        <ShellLink to="/" className="od-brand">
           OpenDesign
         </ShellLink>
-        <nav aria-label="Products" className="od:flex od:flex-wrap od:gap-5">
+        {products.length > 0 && (
+          <select
+            aria-label="Switch product"
+            className="od-product-switch"
+            value={current?.basePath ?? ""}
+            onChange={(event) => navigation.navigate(event.currentTarget.value)}
+          >
+            <option value="" disabled>
+              Switch product
+            </option>
+            {products.map((product) => (
+              <option key={product.name} value={product.basePath}>
+                {displayName(product, locale)}
+              </option>
+            ))}
+          </select>
+        )}
+        <nav aria-label="Products" className="od-product-nav">
           {products
             .filter((product) => product.manifest)
             .map((product) => {
-              const links = navLinks(product, locale);
-              const current = currentLink(
-                links.map((link) => link.href),
-                pathname,
-              );
+              const items = navLinks(product, locale);
+              const active = currentLink(items, pathname);
               return (
-                <section key={product.name} className="od-nav od:flex od:items-baseline od:gap-3">
-                  <span className="od:text-sm od:text-(--od-color-muted)">
-                    {displayName(product, locale)}
-                  </span>
-                  {links.map((link) => (
+                <section key={product.name} className="od-nav">
+                  <span>{displayName(product, locale)}</span>
+                  {items.map((item) => (
                     <ShellLink
-                      key={link.href}
-                      to={link.href}
-                      className="od-nav__link od:text-sm"
-                      current={link.href === current}
+                      key={item.href}
+                      to={item.href}
+                      className="od-nav__link"
+                      current={item === active}
                     >
-                      {link.label}
+                      {item.label}
                     </ShellLink>
                   ))}
                 </section>
               );
             })}
         </nav>
+        <div className="od-frame__actions">
+          {pricing &&
+            (pricing.startsWith("/") ? (
+              <ShellLink to={pricing}>Pricing</ShellLink>
+            ) : (
+              <a href={pricing} target="_blank" rel="noopener noreferrer">
+                Pricing
+              </a>
+            ))}
+          <button type="button" disabled data-od-status="degraded" title="Account is unavailable">
+            Account
+          </button>
+        </div>
       </header>
+      {current && (
+        <Breadcrumb product={current} section={currentLink(navLinks(current, locale), pathname)} />
+      )}
       <main className="od-frame__main od:p-5">
         <Outlet />
       </main>
@@ -52,9 +79,12 @@ export function Frame() {
   );
 }
 
-/** The entry with the longest href that contains the path. */
-function currentLink(hrefs: string[], pathname: string): string | undefined {
-  return hrefs
-    .filter((href) => pathname === href || pathname.startsWith(`${href}/`))
-    .toSorted((a, b) => b.length - a.length)[0];
+function includesPath(base: string, pathname: string): boolean {
+  return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+function currentLink<T extends { href: string }>(items: T[], pathname: string): T | undefined {
+  return items
+    .filter(({ href }) => includesPath(href, pathname))
+    .toSorted((a, b) => b.href.length - a.href.length)[0];
 }

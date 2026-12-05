@@ -19,7 +19,7 @@ export interface LeaveGuards {
 type PendingLeave = { product: string; finish(allowed: boolean): void };
 
 export function createLeaveGuards(
-  ask: (message: string) => boolean,
+  ask: (message: string) => boolean | Promise<boolean>,
   timeoutMs: number = LEAVE_GUARD_TIMEOUT_MS,
 ): LeaveGuards {
   const guards = new Map<string, Map<string | undefined, LeaveGuard>>();

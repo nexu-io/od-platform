@@ -9,6 +9,7 @@ import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { createShell } from "./shell.ts";
 import { ShellContext } from "./ui/context.ts";
+import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
 import "./styles/shell.css";
 
@@ -26,12 +27,13 @@ const registry = await loadRegistry();
 const locale = navigator.language || "en";
 document.documentElement.lang = locale;
 
+const leavePrompt = createLeavePrompt();
 const shell = createShell({
   registry,
   loaders: [packageLoader(packageProducts)],
   history,
   locale,
-  ask: (message) => window.confirm(message),
+  ask: leavePrompt.ask,
   setDocumentTitle: (title) => {
     document.title = title;
   },
@@ -59,6 +61,7 @@ root.render(
   <StrictMode>
     <ShellContext value={shell}>
       <RouterProvider router={router} />
+      <LeaveDialog prompt={leavePrompt} />
     </ShellContext>
   </StrictMode>,
 );
