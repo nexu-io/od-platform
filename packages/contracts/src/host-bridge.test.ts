@@ -111,6 +111,117 @@ describe("createHostBridge: invoke never throws", () => {
   });
 });
 
+function pendingCalls() {
+  const signals: (AbortSignal | undefined)[] = [];
+  const response = Promise.withResolvers<HostInvokeResult>();
+  const host = setup([
+    {
+      ...echo,
+      methods: {
+        wait: (_params, context) => {
+          signals.push(context.signal);
+          return response.promise;
+        },
+      },
+    },
+  ]);
+  return { host, signals, response };
+}
+
+describe("createHostBridge: cancellation", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("skips a handler when its caller has already aborted", async () => {
+    const { host, signals } = pendingCalls();
+    const signal = AbortSignal.abort("caller stopped");
+    await expect(
+      host.bridge.invoke("echo@1", "wait", undefined, { signal }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: "ABORTED" },
+    });
+    expect(signals).toHaveLength(0);
+  });
+
+  it("aborts only the matching invocation and tolerates a late handler rejection", async () => {
+    const { host, signals, response } = pendingCalls();
+    const caller = new AbortController();
+    const first = host.bridge.invoke("echo@1", "wait", undefined, { signal: caller.signal });
+    const second = host.bridge.invoke("echo@1", "wait");
+    expect(signals).toHaveLength(2);
+    expect(signals[0]).not.toBe(signals[1]);
+    caller.abort();
+    await expect(first).resolves.toMatchObject({ ok: false, error: { code: "ABORTED" } });
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    response.reject(new Error("late provider rejection"));
+    await expect(second).resolves.toMatchObject({ ok: false, error: { code: "INTERNAL_ERROR" } });
+  });
+
+  it("times out a stalled handler and aborts its signal", async () => {
+    vi.useFakeTimers();
+    const { host, signals } = pendingCalls();
+    const pending = host.bridge.invoke("echo@1", "wait", undefined, { timeoutMs: 50 });
+    await vi.advanceTimersByTimeAsync(49);
+    expect(signals[0]?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "TIMEOUT" } });
+    expect(signals[0]?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("preserves deadlines longer than one platform timer can represent", async () => {
+    vi.useFakeTimers();
+    const { host, signals } = pendingCalls();
+    const timeoutMs = 2_147_483_650;
+    const pending = host.bridge.invoke("echo@1", "wait", undefined, { timeoutMs });
+    await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+    expect(signals[0]?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "TIMEOUT" } });
+  });
+
+  it("removes cancellation and timer hooks when the handler finishes", async () => {
+    vi.useFakeTimers();
+    const { host, signals, response } = pendingCalls();
+    const caller = new AbortController();
+    const pending = host.bridge.invoke("echo@1", "wait", undefined, {
+      signal: caller.signal,
+      timeoutMs: 100,
+    });
+    response.resolve(hostOk(null));
+    await expect(pending).resolves.toEqual(hostOk(null));
+    caller.abort();
+    host.dispose?.();
+    expect(signals[0]?.aborted).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("disposes all calls and subscriptions and refuses new ones", async () => {
+    const { host, signals } = pendingCalls();
+    const first = host.bridge.invoke("echo@1", "wait");
+    const second = host.bridge.invoke("echo@1", "wait");
+    const heard = vi.fn<(payload: unknown) => void>();
+    const off = host.bridge.subscribe("echo@1", "ping", heard);
+    host.dispose?.();
+    host.dispose?.();
+    off();
+    await expect(Promise.all([first, second])).resolves.toMatchObject([
+      { ok: false, error: { code: "ABORTED" } },
+      { ok: false, error: { code: "ABORTED" } },
+    ]);
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
+    await expect(host.bridge.invoke("echo@1", "wait")).resolves.toMatchObject({
+      ok: false,
+      error: { code: "UNSUPPORTED" },
+    });
+    host.bridge.subscribe("echo@1", "ping", heard);
+    expect(host.activeSubscriptions()).toBe(0);
+    expect(host.emit("echo@1", "ping", null)).toBe(0);
+    expect(heard).not.toHaveBeenCalled();
+  });
+});
+
 describe("createHostBridge: subscriptions", () => {
   it("delivers events and stops after unsubscribe", () => {
     const host = setup([echo]);

@@ -33,6 +33,8 @@ export type UpgradeAttribution = {
     | "session_expired"
     | "other";
   userPlan?: string;
+  campaignId?: string;
+  placement?: string;
 };
 
 export type UpgradeRequest = {
@@ -54,6 +56,7 @@ export type CheckoutRequest = {
   url?: string;
   hookId?: string;
   entryId?: string;
+  attribution?: UpgradeAttribution;
 };
 
 export type BillingV1 = {

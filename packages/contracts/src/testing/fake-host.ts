@@ -4,6 +4,7 @@
  */
 import type { HostCapabilityStatus } from "../bridge.ts";
 import { CAPABILITIES_V1 } from "../capabilities/catalog.ts";
+import type { ChromeV1 } from "../capabilities/chrome.ts";
 import { DEFAULT_STORAGE_SCHEMA_VERSION } from "../capabilities/storage.ts";
 import type { CapabilityId } from "../capability-id.ts";
 import {
@@ -12,17 +13,19 @@ import {
   type CapabilityHandler,
   type HostCapabilityProvider,
 } from "../host-bridge.ts";
-import { SPEC_VERSION } from "../manifest.ts";
+import { SPEC_VERSION, type LegacyStorageKey } from "../manifest.ts";
 import type { MountContext, RuntimeEnv } from "../mount.ts";
 import type { HostOffer } from "../negotiate.ts";
 import { productBasePath } from "../product-binding.ts";
 import { defaultFakeHostState, fakeProviders, type FakeHostState } from "./fake-capabilities.ts";
+import { createFakeLeave } from "./fake-leave.ts";
 
 export interface FakeHostOptions {
   /** Product the bridge is bound to (storage prefix, event namespace). */
   product: string;
   /** Schema version in storage keys, as the manifest's `od.storage.schemaVersion`; defaults to 1. */
   storageSchemaVersion?: number;
+  legacyKeys?: readonly LegacyStorageKey[];
   /** Product id the shell adds to analytics events, as `od.tracking.product`; defaults to `product`. */
   trackingProduct?: string;
   /** Capabilities to offer; defaults to every v1 capability. */
@@ -58,13 +61,35 @@ export interface FakeHost {
   usedCapabilities(): string[];
 }
 
+const leaveControllers = new WeakMap<FakeHost, ReturnType<typeof createFakeLeave>>();
+
+export async function requestFakeLeave(
+  host: FakeHost,
+  reason: ChromeV1["events"]["leaveRequested"]["reason"] = "navigate",
+  timeoutMs?: number,
+): Promise<boolean> {
+  const leave = leaveControllers.get(host);
+  if (!leave) throw new TypeError("host must come from createFakeHost()");
+  return leave.request(
+    (payload) => host.emit("chrome@1", "leaveRequested", payload),
+    reason,
+    timeoutMs,
+  );
+}
+
 export function createFakeHost(options: FakeHostOptions): FakeHost {
   const state: FakeHostState = { ...defaultFakeHostState(), ...options.state };
+  const leave = createFakeLeave(state);
   const offered = new Set<string>(options.capabilities ?? CAPABILITIES_V1.map((d) => d.id));
-  const providers = fakeProviders(state, {
-    storageSchemaVersion: options.storageSchemaVersion ?? DEFAULT_STORAGE_SCHEMA_VERSION,
-    trackingProduct: options.trackingProduct ?? options.product,
-  })
+  const providers = fakeProviders(
+    state,
+    {
+      storageSchemaVersion: options.storageSchemaVersion ?? DEFAULT_STORAGE_SCHEMA_VERSION,
+      trackingProduct: options.trackingProduct ?? options.product,
+      ...(options.legacyKeys && { legacyKeys: options.legacyKeys }),
+    },
+    leave,
+  )
     .filter((provider) => offered.has(provider.id))
     .map((provider) => customise(provider, options));
   for (const [id, handlers] of Object.entries(options.handlers ?? {})) {
@@ -81,7 +106,7 @@ export function createFakeHost(options: FakeHostOptions): FakeHost {
   });
   const env: RuntimeEnv = { mode: "web", features: {}, ...options.env };
 
-  return {
+  const fake: FakeHost = {
     product: options.product,
     bridge: host.bridge,
     calls,
@@ -115,6 +140,8 @@ export function createFakeHost(options: FakeHostOptions): FakeHost {
       return used;
     },
   };
+  leaveControllers.set(fake, leave);
+  return fake;
 }
 
 function customise(

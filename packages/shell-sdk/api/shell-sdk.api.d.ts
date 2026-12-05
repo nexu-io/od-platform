@@ -26,6 +26,7 @@ import {
   HostCapabilityDescriptor,
   HostInvokeResult,
   HostInvokeResult as HostInvokeResult$1,
+  InvokeOptions,
   KnownCapabilityId,
   MountContext,
   MountHandle,
@@ -78,6 +79,7 @@ export declare function createShellSdk(
   bridge: UniversalHostBridge,
   capabilities: readonly HostCapabilityDescriptor[],
 ): ShellSdk;
+export declare function withInvokeOptions(sdk: ShellSdk, options: InvokeOptions): ShellSdk;
 /**
  * Asks the shell for its capabilities, then builds the SDK. Never rejects: if the shell cannot
  * list them (`capabilities()` throws, rejects or returns something other than a list), the SDK

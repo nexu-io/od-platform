@@ -113,6 +113,11 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 999999999
+            },
+            "legacyKeys": {
+              "description": "Allowlist for one-time migration of non-platform storage keys.",
+              "type": "array",
+              "items": { "$ref": "#/$defs/LegacyStorageKey" }
             }
           }
         }
@@ -120,6 +125,25 @@
     }
   },
   "$defs": {
+    "LegacyStorageKey": {
+      "type": "object",
+      "required": ["key", "legacy"],
+      "additionalProperties": true,
+      "properties": {
+        "key": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\\*?$" },
+        "legacy": { "type": "string" },
+        "area": { "enum": ["local", "session"] }
+      },
+      "if": {
+        "properties": { "key": { "type": "string", "pattern": "\\*$" } }
+      },
+      "then": {
+        "properties": { "legacy": { "type": "string", "pattern": "^(?!od\\.)[^*]+\\*$" } }
+      },
+      "else": {
+        "properties": { "legacy": { "type": "string", "pattern": "^(?!od\\.)[^*]+$" } }
+      }
+    },
     "CapabilityId": {
       "type": "string",
       "pattern": "^([a-z][a-zA-Z0-9-]*(?:\\.[a-z][a-zA-Z0-9-]*)*)@([1-9][0-9]{0,8})$"

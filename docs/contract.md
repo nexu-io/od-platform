@@ -80,6 +80,7 @@ its current URLs move is in [Motion's migration](motion-migration.md#2-urls).
 | `od.app.nav`               | Optional. Navigation entries the shell shows for the product, in order, each `{ path, label, label_i18n? }`. `path` is relative to the product's `basePath`: `/` or static segments (`/brand-kit`). `label` is the source text (1–128 characters) and also the message key in the product's message namespace, its `name`. `label_i18n` is the label per locale, with the rules of `title_i18n`; it falls back to `label`. |
 | `od.tracking.product`      | Optional. Overrides the product id the shell adds to analytics events, to continue an existing series; defaults to `name`.                                                                                                                                                                                                                                                                                                 |
 | `od.storage.schemaVersion` | Optional. Integer from 1: the schema version in every storage key (§2, `storage@1`); defaults to 1.                                                                                                                                                                                                                                                                                                                        |
+| `od.storage.legacyKeys`    | Optional. Same-origin keys the shell may migrate into the product's storage (§2, `storage@1`).                                                                                                                                                                                                                                                                                                                             |
 
 Optional fields are checked only when present. Every other field is allowed and ignored by a
 shell that does not know it. Super Agent modes and other entry points arrive later as new
@@ -251,9 +252,11 @@ type UniversalHostBridge = {
     capability: string,
     method: string,
     params?: Record<string, unknown>,
+    options?: InvokeOptions,
   ): Promise<HostInvokeResult<T>>;
   subscribe(capability: string, event: string, callback: (payload: unknown) => void): () => void;
 };
+type InvokeOptions = { signal?: AbortSignal; timeoutMs?: number };
 type HostInvokeResult<T> =
   | { ok: true; data: T }
   | {
@@ -267,9 +270,10 @@ type HostInvokeResult<T> =
   `{ name, version, status, methods, events }` (`session` + `1.0.0` = `session@1`).
 - `invoke` never throws and never rejects. An unknown capability or method returns
   `UNSUPPORTED`; a capability offered with status `unavailable` also returns `UNSUPPORTED`.
-- Only capability ids, method names and JSON data cross the bridge: params, results and event
-  payloads must survive `JSON.stringify` unchanged (no functions, dates, class instances, `NaN`,
-  cycles, holes in arrays, getters or setters), with at most 64 levels of arrays and objects
+- An aborted signal returns `ABORTED` and an elapsed deadline returns `TIMEOUT`.
+  Options are local to the call and outside the JSON params. See [calling with options](using-capabilities.md#cancellation-and-timeouts).
+- Params, results and event payloads must survive `JSON.stringify` unchanged (no functions,
+  dates, class instances, `NaN`, cycles, holes in arrays, getters or setters), with at most 64 levels of arrays and objects
   inside each other and at most 8 MiB of JSON text (`isJsonSerializable()`). Params that are not
   JSON data return `INVALID_PARAMS`; a handler's data or error that is not JSON data returns
   `INTERNAL_ERROR`. This keeps one product working under build-time composition, module
@@ -277,29 +281,26 @@ type HostInvokeResult<T> =
 - `subscribe` never throws. Subscribing to an unknown event returns an inert unsubscribe.
   A callback that throws does not affect the shell or other subscribers.
 
-Compatibility with the desktop host contract: its `HostInvokeResult`, `HostErrorCode` and
-`HostCapabilityDescriptor` are assignable to the types here, and a desktop bridge fits apart
-from `info()`; a type test (`packages/contracts/src/desktop-compat.test.ts`, run by
-`pnpm typecheck`) keeps it so. Two differences are deliberate and stay:
-`info()` returns `HostInfo` (with the bound `product` and `specVersion`) instead of the desktop
-`HostRuntimeInfo`, and the `capability` argument is a capability id (`session@1`) where the
-desktop passes a bare name. `QUOTA_EXCEEDED` also makes a result from here unassignable to the
-desktop type.
-
 Shells build bridges with `createHostBridge({ info, providers })`, which enforces these rules in
 one place and passes copies of params, results (data and errors) and event payloads, read once
 (a getter is never called), so neither side keeps a live reference to the other's objects;
 `onCall` observers get copies of their own. `provideCapability("session@1", handlers)` type-checks
-a provider against the spec. The shell creates one bridge per mounted product.
+a provider against the spec. The shell creates one bridge per mounted product. See [desktop compatibility](using-capabilities.md#desktop-compatibility).
+
+Each call gets a fresh handler context. `HostHandlerContext.signal` aborts on caller
+cancellation, timeout or bridge disposal. Forward it to `fetch` and set a network deadline.
+`HostBridge.dispose?.()` ends in-flight calls with `ABORTED` and releases subscriptions.
+Later invocations return `UNSUPPORTED` and subscriptions are inert.
 
 Error codes are the desktop contract's codes plus the additions below. Hosts only add codes;
 products treat a code they do not know like `INTERNAL_ERROR`, so the API guard lets
 `HostErrorCode` gain members (§6).
 
-| Code                                                                                                                                                                                                 | Source                                          |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `UNSUPPORTED`, `INVALID_PARAMS`, `UNAUTHORIZED`, `ORIGIN_DENIED`, `POLICY_DENIED`, `USER_DENIED`, `CONFLICT`, `BUSY`, `NOT_FOUND`, `VERIFICATION_FAILED`, `TIMEOUT`, `EXEC_FAILED`, `INTERNAL_ERROR` | desktop host contract                           |
-| `QUOTA_EXCEEDED`                                                                                                                                                                                     | od-platform: storage writes the browser refuses |
+| Code                                                                                                                                                                                                 | Source                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `UNSUPPORTED`, `INVALID_PARAMS`, `UNAUTHORIZED`, `ORIGIN_DENIED`, `POLICY_DENIED`, `USER_DENIED`, `CONFLICT`, `BUSY`, `NOT_FOUND`, `VERIFICATION_FAILED`, `TIMEOUT`, `EXEC_FAILED`, `INTERNAL_ERROR` | desktop host contract                                             |
+| `QUOTA_EXCEEDED`                                                                                                                                                                                     | od-platform: storage writes the browser refuses                   |
+| `ABORTED`                                                                                                                                                                                            | od-platform: the caller cancelled or the host disposed the bridge |
 
 ### 1.4 Product identity
 
@@ -365,17 +366,19 @@ Products never see tokens or cookies. `state` is `signed-in`, `signed-out`,
 
 ### `billing@1` — plan, balance and upgrade flows
 
-| Method / event         | Params → data                                                                                                                                                          |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `getSummary`           | `{ refresh? }` → `{ available, plan?, balance?, quota?, mediaEntitlement? }`                                                                                           |
-| `getResolutionCap`     | `{ modelId? }` → `{ cap: "1K" \| "2K" \| "4K" \| null }`                                                                                                               |
-| `openUpgrade`          | `{ mode: "guest" \| "upgrade", hookId, triggerLabel?, returnTo?, entryId?, attribution? }` → `{ opened }` (`false` when the shell cannot show the modal)               |
-| `openCheckout`         | `{ url?, hookId?, entryId? }` → `{ opened }`: opens pricing or billing outside the app and refreshes on return. The shell may refuse untrusted URLs (`POLICY_DENIED`). |
-| event `summaryChanged` | the new summary                                                                                                                                                        |
+| Method / event         | Params → data                                                                                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `getSummary`           | `{ refresh? }` → `{ available, plan?, balance?, quota?, mediaEntitlement? }`                                                                                                         |
+| `getResolutionCap`     | `{ modelId? }` → `{ cap: "1K" \| "2K" \| "4K" \| null }`                                                                                                                             |
+| `openUpgrade`          | `{ mode: "guest" \| "upgrade", hookId, triggerLabel?, returnTo?, entryId?, attribution? }` → `{ opened }` (`false` when the shell cannot show the modal)                             |
+| `openCheckout`         | `{ url?, hookId?, entryId?, attribution? }` → `{ opened }`: opens pricing or billing outside the app and refreshes on return. The shell may refuse untrusted URLs (`POLICY_DENIED`). |
+| event `summaryChanged` | the new summary                                                                                                                                                                      |
 
 `openCheckout.url` leaves the app, so the shell must check it against an allowlist of billing
 origins and answer `POLICY_DENIED` otherwise. The fake shell (§5) accepts in-app paths and
 `https:` URLs only.
+
+Use `attribution.campaignId` and `attribution.placement` to identify the campaign and UI placement.
 
 ### `tracking@1` — analytics
 
@@ -417,14 +420,20 @@ in §8, message namespaces.
 
 - `<product>` is the product id, the manifest `name` (§1.4).
 - `<schemaVersion>` is the manifest's `od.storage.schemaVersion`, 1 when absent. Bump it when
-  the stored data changes incompatibly; the new version starts with no data. Migrating data
-  from an older version is not defined in v1.
+  stored data changes incompatibly. Each version has its own namespace.
 - `storageKey(product, key, schemaVersion)` is the only place the format is defined:
   `storageKey("motion", "drafts", 2)` → `od.motion.v2.drafts`.
 - The format, `od.` prefix included, is decided. Like the product id it cannot change once users
   have saved data; changing it would take a one-time migration of existing keys.
 
 Products sharing an origin never touch localStorage, sessionStorage or cookies directly.
+
+The optional `od.storage.legacyKeys` lists same-origin keys as `{ key, legacy, area? }`.
+Both keys use the same area (default `local`). For prefixes, end both strings with `*` so the
+same suffix replaces both stars. The target prefix follows the storage key pattern
+above. Legacy keys under `od.` are reserved, and each legacy key in an area belongs to one product.
+On a missing `get`, a provider that supports migration uses the first matching entry to
+copy the old value and retain its source. `remove` prevents a later copy of that value.
 
 ### `projects@1` — the open project
 
@@ -440,15 +449,16 @@ the product's service. `href` is optional; when present it must be an in-app pat
 
 ### `chrome@1` — frame and navigation
 
-| Method / event         | Params → data                                                                                                          |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `navigate`             | `{ to, replace? }` → `null`. `to` is an absolute in-app path: another product or a shell page.                         |
-| `back`                 | `{ fallback? }` → `null`                                                                                               |
-| `openSettings`         | `{ section?, provider?, source? }` → `null` (`account`, `subscription`, `models`, `providers`, `mcp`, `appearance`, …) |
-| `requestSignIn`        | `{ mode?: "account" \| "guest", returnTo?, intent?, hookId?, entryId? }` → `{ started }`                               |
-| `setTitle`             | `{ title \| null }` → `null`. The only way to change `document.title`.                                                 |
-| `setLeaveGuard`        | `{ guard: { message } \| null }` → `null`                                                                              |
-| event `leaveRequested` | `{ reason: "navigate" \| "unmount" \| "close" }`                                                                       |
+| Method / event            | Params → data                                                                                                          |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `navigate`                | `{ to, replace? }` → `null`. `to` is an absolute in-app path: another product or a shell page.                         |
+| `back`                    | `{ fallback? }` → `null`                                                                                               |
+| `openSettings`            | `{ section?, provider?, source? }` → `null` (`account`, `subscription`, `models`, `providers`, `mcp`, `appearance`, …) |
+| `requestSignIn`           | `{ mode?: "account" \| "guest", returnTo?, intent?, hookId?, entryId? }` → `{ started }`                               |
+| `setTitle`                | `{ title \| null }` → `null`. The only way to change `document.title`.                                                 |
+| `setLeaveGuard`           | `{ guard: { message } \| null, id? }` → `null`                                                                         |
+| `confirmLeave` (optional) | `{ requestId }` → `null`                                                                                               |
+| event `leaveRequested`    | `{ reason: "navigate" \| "unmount" \| "close", requestId? }`                                                           |
 
 Settings sections belong to the shell. During the pilot the `mcp` section only holds a link to
 Motion's MCP setup page, `/motion/mcp-setup`; who owns MCP setup in the end is decided with C6.
@@ -460,9 +470,12 @@ and `openUpgrade`) must pass `isInAppPath()`: a single leading `/`, no backslash
 control character, and no empty or dot segments, so it cannot resolve to `//other.host`. Shells
 answer anything else with `INVALID_PARAMS`.
 
-Leave guard: set a guard while there is unsaved work. Before leaving the product the shell
-emits `leaveRequested`; the product flushes its saves and clears the guard. If the guard is
-still set after `LEAVE_GUARD_TIMEOUT_MS` (10 s), the shell asks the user, showing `message`.
+Guards belong to the calling product and a non-empty `id` (omit it for the default slot).
+Passing `guard: null` clears that slot. After all saves finish, confirm the `requestId` from
+`leaveRequested` to leave immediately. Ignore `CONFLICT` for stale or foreign ids. If the
+event lacks an id or confirmation returns `UNSUPPORTED`, clear all slots to proceed.
+After `LEAVE_GUARD_TIMEOUT_MS` (10 s), the shell prompts if there are unconfirmed guards.
+Confirmation during browser `beforeunload` is synchronous.
 
 ### `events@1` — publish and subscribe
 
@@ -524,7 +537,9 @@ Products share one document with the shell and with each other. A product must n
    the product root (`[data-od-product="motion"] …`, `@scope ([data-od-product="motion"])`,
    or class names from a Tailwind `prefix(…)` build without preflight). Design tokens come
    from the shell as CSS variables.
-2. **`document.title`.** Use `chrome@1` `setTitle`.
+2. **`document.title` and document metadata.** Use `chrome@1` `setTitle`. Products must not
+   render `<title>` or `<meta>` tags. React 19 hoists them into the document head, outside the
+   product root.
 3. **`<html lang>` (and `dir`).** The shell owns the language; read `ctx.locale` and
    `i18n@1`. Do not let an i18n provider write `lang`, the title or `<meta>` tags.
 4. **The page itself.** Products must not reload the page: no `location.reload()`, no
@@ -537,10 +552,10 @@ Products share one document with the shell and with each other. A product must n
    outside `el` they lose the product's scope and theme markers (theme and tokens, below),
    and every node there is a global side effect.
 
-The contract tests detect the first three (section 5; on `<html>` they watch `lang`, `dir`,
-`style` and `class` only), and of the fifth the nodes still in `<body>` after `unmount()`; the
-fourth is a rule only. Stylesheets the shell owns carry `data-od-host`; every other stylesheet
-in the document is attributed to the product.
+The contract tests check styles, `document.title`, changes to `<html>` and nodes still in
+`<body>` after `unmount()` (§5). On `<html>` they watch only `lang`, `dir`, `style` and
+`class`. Stylesheets the shell owns carry `data-od-host`. The tests attribute every other
+stylesheet in the document to the product.
 
 ### Cascade layers
 

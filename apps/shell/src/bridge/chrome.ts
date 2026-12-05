@@ -6,6 +6,7 @@ import {
   hostErr,
   hostOk,
   isInAppPath,
+  isPlainObject,
   provideCapability,
   type HostCapabilityProvider,
   type LeaveGuard,
@@ -16,7 +17,8 @@ export interface ChromeHost {
   navigate(to: string, options: { replace: boolean }): void;
   back(fallback: string): void;
   setTitle(title: string | null): void;
-  setLeaveGuard(guard: LeaveGuard | null): void;
+  setLeaveGuard(guard: LeaveGuard | null, id?: string): void;
+  confirmLeave?(requestId: string): boolean;
 }
 
 const invalidPath = (field: string) =>
@@ -46,11 +48,27 @@ export function chromeProvider(host: ChromeHost): HostCapabilityProvider {
       host.setTitle(title);
       return hostOk(null);
     },
-    setLeaveGuard: ({ guard }) => {
+    setLeaveGuard: ({ guard, id }) => {
       const valid = guard === null || (typeof guard?.message === "string" && guard.message !== "");
       if (!valid) return hostErr("INVALID_PARAMS", "guard must be null or { message }");
-      host.setLeaveGuard(guard === null ? null : { message: guard.message });
+      if (id !== undefined && (typeof id !== "string" || id === "")) {
+        return hostErr("INVALID_PARAMS", "id must be a non-empty string");
+      }
+      const value = guard === null ? null : { message: guard.message };
+      if (id === undefined) host.setLeaveGuard(value);
+      else host.setLeaveGuard(value, id);
       return hostOk(null);
     },
+    ...(host.confirmLeave && {
+      confirmLeave: (params: unknown) => {
+        const requestId = isPlainObject(params) ? params.requestId : undefined;
+        if (typeof requestId !== "string" || requestId === "") {
+          return hostErr("INVALID_PARAMS", "requestId must be a non-empty string");
+        }
+        return host.confirmLeave?.(requestId)
+          ? hostOk(null)
+          : hostErr("CONFLICT", "the leave request is no longer pending");
+      },
+    }),
   });
 }

@@ -32,7 +32,8 @@ export type HostErrorCode =
   | "TIMEOUT"
   | "EXEC_FAILED"
   | "INTERNAL_ERROR"
-  | "QUOTA_EXCEEDED";
+  | "QUOTA_EXCEEDED"
+  | "ABORTED";
 /**
  * Every code a host may return today. Hosts only add codes; products must treat a code they
  * do not know like `INTERNAL_ERROR`.
@@ -52,6 +53,10 @@ export type HostInvokeFailure = {
   error: HostError;
 };
 export type HostInvokeResult<T = unknown> = HostInvokeSuccess<T> | HostInvokeFailure;
+export type InvokeOptions = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+};
 export type HostCapabilityStatus = "available" | "degraded" | "unavailable";
 /**
  * One capability as the host offers it. `name` and the major of `version` form the
@@ -91,6 +96,7 @@ export type UniversalHostBridge = {
     capability: string,
     method: string,
     params?: Record<string, unknown>,
+    options?: InvokeOptions,
   ) => Promise<HostInvokeResult<T>>;
   subscribe: (
     capability: string,
@@ -163,6 +169,7 @@ export interface HostHandlerContext {
   product: string;
   /** Delivers an event to the product's subscribers; returns how many callbacks ran. */
   emit(capability: CapabilityId, event: string, payload: unknown): number;
+  signal?: AbortSignal;
 }
 export type CapabilityHandler = (
   params: Record<string, unknown>,
@@ -216,6 +223,7 @@ export interface HostBridge {
   emit(capability: CapabilityId, event: string, payload: unknown): number;
   /** Subscriptions that have not been released; contract tests expect 0 after unmount. */
   activeSubscriptions(): number;
+  dispose?(): void;
 }
 /** Typed handlers for one capability spec; each returns the method's `HostInvokeResult`. */
 export type CapabilityHandlers<S extends CapabilitySpec> = {
@@ -300,6 +308,11 @@ export interface ProductApp {
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
 }
+export interface LegacyStorageKey {
+  key: string;
+  legacy: string;
+  area?: StorageArea;
+}
 export interface ProductManifestOd {
   kind: "product";
   /** Capabilities the product cannot run without. */
@@ -320,6 +333,7 @@ export interface ProductManifestOd {
    */
   storage?: {
     schemaVersion?: number;
+    legacyKeys?: LegacyStorageKey[];
   };
 }
 export interface ProductManifest {

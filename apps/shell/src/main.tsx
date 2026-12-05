@@ -49,8 +49,10 @@ shell.navigation = createNavigation({
 window.addEventListener("beforeunload", (event) => {
   const product = shell.sessions.mounted();
   if (!product) return;
-  shell.sessions.emit(product, "chrome@1", "leaveRequested", { reason: "close" });
-  if (shell.guards.get(product)) event.preventDefault();
+  const allowed = shell.guards.confirmClose(product, (requestId) =>
+    shell.sessions.emit(product, "chrome@1", "leaveRequested", { reason: "close", requestId }),
+  );
+  if (!allowed) event.preventDefault();
 });
 
 root.render(

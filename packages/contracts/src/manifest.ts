@@ -13,6 +13,11 @@
  * later as new optional fields, each with its own version.
  */
 import { CAPABILITY_ID_PATTERN, parseCapabilityId, type CapabilityId } from "./capability-id.ts";
+import {
+  STORAGE_KEY_PATTERN,
+  STORAGE_KEY_PREFIX,
+  type StorageArea,
+} from "./capabilities/storage.ts";
 import { isPlainObject } from "./json.ts";
 import { RESERVED_PRODUCT_NAMES } from "./registry.ts";
 
@@ -83,6 +88,12 @@ export interface ProductApp {
   nav?: ProductNavItem[];
 }
 
+export interface LegacyStorageKey {
+  key: string;
+  legacy: string;
+  area?: StorageArea;
+}
+
 export interface ProductManifestOd {
   kind: "product";
   /** Capabilities the product cannot run without. */
@@ -99,7 +110,7 @@ export interface ProductManifestOd {
    * Schema version of the product's stored data, part of every storage key
    * (`od.motion.v2.drafts`); defaults to 1. Bump it when stored data changes incompatibly.
    */
-  storage?: { schemaVersion?: number };
+  storage?: { schemaVersion?: number; legacyKeys?: LegacyStorageKey[] };
 }
 
 export interface ProductManifest {
@@ -137,6 +148,9 @@ const EXPOSE = stringRule(EXPOSE_PATTERN);
 const ENTRY_VERSION = stringRule(ENTRY_VERSION_PATTERN);
 const NAV_PATH = stringRule(NAV_PATH_PATTERN);
 const NAMESPACE = stringRule(NAMESPACE_PATTERN, NAMESPACE_MAX_LENGTH);
+const LEGACY_TARGET = stringRule(`${STORAGE_KEY_PATTERN.slice(0, -1)}\\*?$`);
+const LEGACY_EXACT = stringRule(`^(?!${STORAGE_KEY_PREFIX.replace(".", "\\.")})[^*]+$`);
+const LEGACY_PATTERN = stringRule(`${LEGACY_EXACT.pattern.slice(0, -1)}\\*$`);
 
 /** Fields the contract defines, per object; everything else is reported as unknown. */
 const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
@@ -146,7 +160,8 @@ const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "od.app.mount": ["expose", "version"],
   "od.app.nav[]": ["path", "label", "label_i18n"],
   "od.tracking": ["product"],
-  "od.storage": ["schemaVersion"],
+  "od.storage": ["schemaVersion", "legacyKeys"],
+  "od.storage.legacyKeys[]": ["key", "legacy", "area"],
 };
 
 export function isProductName(name: string): boolean {
@@ -273,23 +288,50 @@ function validateApp(app: unknown): ManifestProblem[] {
 }
 
 function validateStorage(storage: unknown): ManifestProblem[] {
-  if (!isPlainObject(storage)) return [problem("od.storage", "must be an object", storage)];
+  const path = "od.storage";
+  if (!isPlainObject(storage)) return [problem(path, "must be an object", storage)];
+  const problems: ManifestProblem[] = [];
   const version = storage.schemaVersion;
-  if (!("schemaVersion" in storage)) return [];
-  const ok =
-    typeof version === "number" &&
-    Number.isInteger(version) &&
-    version >= 1 &&
-    version <= STORAGE_SCHEMA_VERSION_MAX;
-  return ok
-    ? []
-    : [
-        problem(
-          "od.storage.schemaVersion",
-          `must be an integer from 1 to ${STORAGE_SCHEMA_VERSION_MAX}`,
-          version,
-        ),
-      ];
+  if (
+    "schemaVersion" in storage &&
+    (typeof version !== "number" ||
+      !Number.isInteger(version) ||
+      version < 1 ||
+      version > STORAGE_SCHEMA_VERSION_MAX)
+  ) {
+    problems.push(
+      problem(
+        `${path}.schemaVersion`,
+        `must be an integer from 1 to ${STORAGE_SCHEMA_VERSION_MAX}`,
+        version,
+      ),
+    );
+  }
+  if ("legacyKeys" in storage) {
+    const legacyKeys = storage.legacyKeys;
+    const listPath = `${path}.legacyKeys`;
+    if (Array.isArray(legacyKeys)) {
+      legacyKeys.forEach((item: unknown, index) => {
+        problems.push(...validateLegacyKey(item, `${listPath}[${index}]`));
+      });
+    } else {
+      problems.push(problem(listPath, "must be an array of legacy storage keys", legacyKeys));
+    }
+  }
+  return problems;
+}
+
+function validateLegacyKey(item: unknown, path: string): ManifestProblem[] {
+  if (!isPlainObject(item)) return [problem(path, "must be an object", item)];
+  const { key, legacy, area } = item;
+  const pattern = typeof key === "string" && key.endsWith("*");
+  return [
+    ...validateString(key, `${path}.key`, LEGACY_TARGET),
+    ...validateString(legacy, `${path}.legacy`, pattern ? LEGACY_PATTERN : LEGACY_EXACT),
+    ...("area" in item && area !== "local" && area !== "session"
+      ? [problem(`${path}.area`, 'must be "local" or "session"', area)]
+      : []),
+  ];
 }
 
 function validateNavItem(item: unknown, path: string): ManifestProblem[] {
@@ -371,6 +413,11 @@ export function unknownManifestFields(value: unknown): string[] {
   visit(od, "od", "od");
   for (const field of ["app", "tracking", "storage"]) {
     visit(od[field], `od.${field}`, `od.${field}`);
+  }
+  if (isPlainObject(od.storage) && Array.isArray(od.storage.legacyKeys)) {
+    od.storage.legacyKeys.forEach((item: unknown, index) => {
+      visit(item, `od.storage.legacyKeys[${index}]`, "od.storage.legacyKeys[]");
+    });
   }
   if (isPlainObject(od.app)) {
     visit(od.app.mount, "od.app.mount", "od.app.mount");

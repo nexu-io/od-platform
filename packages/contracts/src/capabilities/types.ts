@@ -16,5 +16,6 @@ export type CapabilitySpec = {
 export interface CapabilityDefinition {
   id: CapabilityId;
   methods: readonly string[];
+  optionalMethods?: readonly string[];
   events: readonly string[];
 }

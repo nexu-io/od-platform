@@ -1,16 +1,14 @@
 /**
  * One bridge per mounted product (contract §1.3), built with `createHostBridge` so the bridge
- * rules hold in one place. The wrapper tracks the product's subscriptions so the shell can
- * release whatever the product left behind when it unmounts, and refuses calls afterwards.
+ * rules hold in one place. The shell records how many subscriptions a product leaves behind
+ * when it unmounts.
  */
 import {
   createHostBridge,
-  hostErr,
   SPEC_VERSION,
   type CapabilityId,
   type HostCapabilityDescriptor,
   type HostCapabilityProvider,
-  type HostInvokeResult,
   type HostOffer,
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
@@ -36,34 +34,13 @@ export function createProductBridge(
     info: { hostKind: SHELL_KIND, shellVersion: SHELL_VERSION, specVersion: SPEC_VERSION, product },
     providers,
   });
-  const open = new Set<() => void>();
-  let closed = false;
-  const invoke = (capability: string, method: string, params?: Record<string, unknown>) =>
-    closed
-      ? Promise.resolve<HostInvokeResult>(hostErr("UNSUPPORTED", `${product} is no longer mounted`))
-      : host.bridge.invoke(capability, method, params);
-  const bridge: UniversalHostBridge = {
-    info: host.bridge.info,
-    capabilities: host.bridge.capabilities,
-    invoke: invoke as UniversalHostBridge["invoke"],
-    subscribe(capability, event, callback) {
-      if (closed) return () => {};
-      const unsubscribe = host.bridge.subscribe(capability, event, callback);
-      const release = () => {
-        if (open.delete(release)) unsubscribe();
-      };
-      open.add(release);
-      return release;
-    },
-  };
   return {
-    bridge,
-    emit: (capability, event, payload) => (closed ? 0 : host.emit(capability, event, payload)),
+    bridge: host.bridge,
+    emit: host.emit,
     activeSubscriptions: host.activeSubscriptions,
     close() {
-      closed = true;
       const left = host.activeSubscriptions();
-      for (const release of open) release();
+      host.dispose?.();
       return left;
     },
   };

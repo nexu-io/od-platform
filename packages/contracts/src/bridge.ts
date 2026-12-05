@@ -23,7 +23,8 @@ export type HostErrorCode =
   | "EXEC_FAILED"
   | "INTERNAL_ERROR"
   // Added by od-platform:
-  | "QUOTA_EXCEEDED";
+  | "QUOTA_EXCEEDED"
+  | "ABORTED";
 
 /**
  * Every code a host may return today. Hosts only add codes; products must treat a code they
@@ -44,6 +45,7 @@ export const HOST_ERROR_CODES: readonly HostErrorCode[] = [
   "EXEC_FAILED",
   "INTERNAL_ERROR",
   "QUOTA_EXCEEDED",
+  "ABORTED",
 ];
 
 export type HostError = {
@@ -63,6 +65,11 @@ export type HostInvokeFailure = {
 };
 
 export type HostInvokeResult<T = unknown> = HostInvokeSuccess<T> | HostInvokeFailure;
+
+export type InvokeOptions = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+};
 
 export type HostCapabilityStatus = "available" | "degraded" | "unavailable";
 
@@ -106,6 +113,7 @@ export type UniversalHostBridge = {
     capability: string,
     method: string,
     params?: Record<string, unknown>,
+    options?: InvokeOptions,
   ) => Promise<HostInvokeResult<T>>;
   subscribe: (
     capability: string,

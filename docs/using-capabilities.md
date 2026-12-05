@@ -36,6 +36,34 @@ capabilities (`capabilities()` throws, rejects or returns no list), the SDK offe
 `available()` is false and `models` is `undefined`, while the core groups still call the
 bridge.
 
+The SDK exposes an optional method such as `sdk.chrome.confirmLeave` when the host lists it
+in its descriptor. When the method is absent, use the capability's documented fallback.
+
+## Cancellation and timeouts
+
+Use `withInvokeOptions` to apply options to each call through an SDK view.
+
+```ts
+import { withInvokeOptions } from "@opendesignai/shell-sdk";
+
+const timedSdk = withInvokeOptions(sdk, { signal, timeoutMs: 5_000 });
+const account = await timedSdk.session.getAccount();
+```
+
+The same options work as the fourth argument of `sdk.bridge.invoke`. Options passed directly
+to the view's bridge override the defaults. The deadline is per call and optional. Use a
+finite, non-negative `timeoutMs`. Zero times out before the handler starts. An
+already aborted signal also skips the handler. Older bridges may ignore the options.
+
+## Desktop compatibility
+
+The desktop `HostInvokeResult`, `HostErrorCode` and `HostCapabilityDescriptor` are assignable
+to the platform types. A desktop bridge is structurally compatible apart from `info()`.
+The platform's `HostInfo` includes the bound product and spec version. The platform passes
+capability ids such as `session@1`, while desktop passes bare names. Platform results can
+carry additional error codes and require translation for desktop callers. The type tests
+in `packages/contracts/src/desktop-compat.test.ts` run with `pnpm typecheck`.
+
 ## From React
 
 With `@opendesignai/shell-sdk/react`, the mount passes the SDK it connected to `ShellProvider`,

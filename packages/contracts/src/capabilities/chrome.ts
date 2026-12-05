@@ -36,8 +36,8 @@ export type SignInRequest = {
 
 /**
  * Set while the product has unsaved work. Before the shell leaves the product it emits
- * `leaveRequested`; the product flushes its saves and clears the guard. If the guard is
- * still set after `LEAVE_GUARD_TIMEOUT_MS`, the shell asks the user, showing `message`.
+ * `leaveRequested`; the product flushes its saves, then confirms or clears its guard. If
+ * guards remain after `LEAVE_GUARD_TIMEOUT_MS` without confirmation, the shell asks the user.
  */
 export type LeaveGuard = {
   message: string;
@@ -54,15 +54,17 @@ export type ChromeV1 = {
     requestSignIn: { params: SignInRequest; result: { started: boolean } };
     /** Sets the document title; `null` restores the shell's default. */
     setTitle: { params: { title: string | null }; result: null };
-    setLeaveGuard: { params: { guard: LeaveGuard | null }; result: null };
+    setLeaveGuard: { params: { guard: LeaveGuard | null; id?: string }; result: null };
+    confirmLeave?: { params: { requestId: string }; result: null };
   };
   events: {
-    leaveRequested: { reason: "navigate" | "unmount" | "close" };
+    leaveRequested: { reason: "navigate" | "unmount" | "close"; requestId?: string };
   };
 };
 
 export const CHROME_V1: CapabilityDefinition = {
   id: "chrome@1",
   methods: ["navigate", "back", "openSettings", "requestSignIn", "setTitle", "setLeaveGuard"],
+  optionalMethods: ["confirmLeave"],
   events: ["leaveRequested"],
 };

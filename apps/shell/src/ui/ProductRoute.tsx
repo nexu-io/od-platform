@@ -49,7 +49,11 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     const element = container.current;
     if (!element) return;
     const name = product.name;
-    const bridge = createProductBridge(name, shell.providersFor(name));
+    let guardActive = true;
+    const bridge = createProductBridge(
+      name,
+      shell.providersFor(name, () => guardActive),
+    );
     let finish = () => {};
     const disposed = new Promise<void>((resolve) => {
       finish = resolve;
@@ -68,8 +72,9 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
     });
     return () => {
+      guardActive = false;
+      shell.guards.clear(name);
       void session.dispose().finally(() => {
-        shell.guards.set(name, null);
         shell.resetTitle(name);
         unregister();
         finish();

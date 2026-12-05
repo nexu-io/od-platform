@@ -1,10 +1,98 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hostOk } from "../bridge.ts";
 import { STORAGE_KEY_PREFIX, storageKey } from "../capabilities/storage.ts";
 import type { ProductManifest } from "../manifest.ts";
 import { negotiate } from "../negotiate.ts";
 import { productBinding } from "../product-binding.ts";
-import { createFakeHost } from "./fake-host.ts";
+import type { ChromeV1 } from "../capabilities/chrome.ts";
+import { createFakeHost, requestFakeLeave } from "./index.ts";
+
+describe("fake host: compatibility additions", () => {
+  it("migrates allowed legacy values once, preserving existing values and the original keys", async () => {
+    const storage = {
+      local: new Map([
+        ["old draft", "initial"],
+        ["old-existing", "stale"],
+        [storageKey("alpha", "existing", 2), "current"],
+        ["unlisted", "private"],
+        [storageKey("another", "prefs"), "other product"],
+      ]),
+      session: new Map([["old:recovery:123", "recovery"]]),
+    };
+    const options = {
+      product: "alpha",
+      storageSchemaVersion: 2,
+      state: { storage },
+      legacyKeys: [
+        { key: "draft", legacy: "old draft" },
+        { key: "existing", legacy: "old-existing" },
+        { key: "recovery:*", legacy: "old:recovery:*", area: "session" },
+        { key: "other*", legacy: "od*" },
+      ] satisfies NonNullable<Parameters<typeof createFakeHost>[0]["legacyKeys"]>,
+    };
+    const { bridge } = createFakeHost(options);
+    const get = (key: string, area?: string) => bridge.invoke("storage@1", "get", { key, area });
+    await expect(get("draft")).resolves.toEqual(hostOk({ value: "initial" }));
+    expect(storage.local.get(storageKey("alpha", "draft", 2))).toBe("initial");
+    expect(storage.local.get("old draft")).toBe("initial");
+    await expect(get("existing")).resolves.toEqual(hostOk({ value: "current" }));
+    await expect(get("unlisted")).resolves.toEqual(hostOk({ value: null }));
+    await expect(get("other.another.v1.prefs")).resolves.toEqual(hostOk({ value: null }));
+    await expect(get("recovery:123")).resolves.toEqual(hostOk({ value: null }));
+    await expect(get("recovery:123", "session")).resolves.toEqual(hostOk({ value: "recovery" }));
+    expect(storage.session.get(storageKey("alpha", "recovery:123", 2))).toBe("recovery");
+    expect(storage.session.get("old:recovery:123")).toBe("recovery");
+
+    await bridge.invoke("storage@1", "remove", { key: "draft" });
+    await bridge.invoke("storage@1", "remove", { key: "existing" });
+    const remounted = createFakeHost(options);
+    for (const key of ["draft", "existing"]) {
+      await expect(remounted.bridge.invoke("storage@1", "get", { key })).resolves.toEqual(
+        hostOk({ value: null }),
+      );
+    }
+  });
+
+  it("waits for a pending leave request and isolates the named and default slots", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = createFakeHost({ product: "alpha" });
+      const { bridge } = host;
+      const guard = { message: "Saving" };
+      await bridge.invoke("chrome@1", "setLeaveGuard", { guard });
+      await bridge.invoke("chrome@1", "setLeaveGuard", { guard, id: "nested" });
+      const requests: ChromeV1["events"]["leaveRequested"][] = [];
+      bridge.subscribe("chrome@1", "leaveRequested", (payload) =>
+        requests.push(payload as ChromeV1["events"]["leaveRequested"]),
+      );
+      const leave = requestFakeLeave(host, "navigate");
+      await bridge.invoke("chrome@1", "setLeaveGuard", { guard: null });
+      expect(host.state.leaveGuard).toBeNull();
+      expect(host.state.leaveGuards?.get("nested")).toEqual(guard);
+      expect(vi.getTimerCount()).toBe(1);
+      const request = requests[0];
+      expect(request).toEqual({ reason: "navigate", requestId: expect.any(String) });
+      const confirm = () =>
+        bridge.invoke("chrome@1", "confirmLeave", { requestId: request?.requestId });
+      await expect(confirm()).resolves.toEqual(hostOk(null));
+      await expect(leave).resolves.toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(confirm()).resolves.toMatchObject({ ok: false, error: { code: "CONFLICT" } });
+
+      const next = requestFakeLeave(host, "unmount", 10);
+      await vi.advanceTimersByTimeAsync(10);
+      await expect(next).resolves.toBe(false);
+      expect(requests[1]?.requestId).not.toBe(request?.requestId);
+      await expect(
+        bridge.invoke("chrome@1", "confirmLeave", {
+          requestId: requests[1]?.requestId,
+        }),
+      ).resolves.toMatchObject({ ok: false, error: { code: "CONFLICT" } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("fake host: storage@1", () => {
   it("writes every key as od.<product>.v<schemaVersion>.<key>", async () => {

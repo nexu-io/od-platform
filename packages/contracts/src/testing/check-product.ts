@@ -110,6 +110,7 @@ export async function checkProduct(options: CheckProductOptions): Promise<Contra
           trackingProduct: binding.trackingProduct,
         }
       : {}),
+    ...(manifest?.od.storage?.legacyKeys && { legacyKeys: manifest.od.storage.legacyKeys }),
   });
   const negotiation = manifest ? negotiate(manifest, host.offer()) : null;
   if (negotiation) {

@@ -20,6 +20,7 @@ export type CapabilitySpec = {
 export interface CapabilityDefinition {
   id: CapabilityId;
   methods: readonly string[];
+  optionalMethods?: readonly string[];
   events: readonly string[];
 }
 export type BillingSummary = {
@@ -52,6 +53,8 @@ export type UpgradeAttribution = {
     | "session_expired"
     | "other";
   userPlan?: string;
+  campaignId?: string;
+  placement?: string;
 };
 export type UpgradeRequest = {
   /** `guest` asks a signed-out user to sign in; `upgrade` offers a better plan. */
@@ -71,6 +74,7 @@ export type CheckoutRequest = {
   url?: string;
   hookId?: string;
   entryId?: string;
+  attribution?: UpgradeAttribution;
 };
 export type BillingV1 = {
   methods: {
@@ -215,8 +219,8 @@ export type SignInRequest = {
 };
 /**
  * Set while the product has unsaved work. Before the shell leaves the product it emits
- * `leaveRequested`; the product flushes its saves and clears the guard. If the guard is
- * still set after `LEAVE_GUARD_TIMEOUT_MS`, the shell asks the user, showing `message`.
+ * `leaveRequested`; the product flushes its saves, then confirms or clears its guard. If
+ * guards remain after `LEAVE_GUARD_TIMEOUT_MS` without confirmation, the shell asks the user.
  */
 export type LeaveGuard = {
   message: string;
@@ -255,6 +259,13 @@ export type ChromeV1 = {
     setLeaveGuard: {
       params: {
         guard: LeaveGuard | null;
+        id?: string;
+      };
+      result: null;
+    };
+    confirmLeave?: {
+      params: {
+        requestId: string;
       };
       result: null;
     };
@@ -262,6 +273,7 @@ export type ChromeV1 = {
   events: {
     leaveRequested: {
       reason: "navigate" | "unmount" | "close";
+      requestId?: string;
     };
   };
 };

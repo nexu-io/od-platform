@@ -1,62 +1,96 @@
-/**
- * Leave guards (`chrome@1` `setLeaveGuard`), one per product. Before the shell leaves a
- * product it emits `leaveRequested`; the product flushes its work and clears its guard. If the
- * guard is still set after `LEAVE_GUARD_TIMEOUT_MS`, the shell asks the user, showing the
- * guard's message (contract §2, `chrome@1`).
- */
 import { LEAVE_GUARD_TIMEOUT_MS, type LeaveGuard } from "@opendesignai/contracts";
 
 /** @internal Exported for its tests; knip --production ignores it. */
 export type LeaveReason = "navigate" | "unmount" | "close";
 
 export interface LeaveGuards {
-  set(product: string, guard: LeaveGuard | null): void;
+  set(product: string, guard: LeaveGuard | null, id?: string): void;
+  clear(product: string): void;
   get(product: string): LeaveGuard | null;
-  /**
-   * Resolves true when the product may be left: it had no guard, cleared it in time, or the
-   * user chose to leave anyway.
-   */
-  confirmLeave(product: string, reason: LeaveReason, notify: () => void): Promise<boolean>;
+  confirm(product: string, requestId: string): boolean;
+  confirmLeave(
+    product: string,
+    reason: LeaveReason,
+    notify: (requestId: string, reason: LeaveReason) => void,
+  ): Promise<boolean>;
+  confirmClose(product: string, notify: (requestId: string) => void): boolean;
 }
+
+type PendingLeave = { product: string; finish(allowed: boolean): void };
 
 export function createLeaveGuards(
   ask: (message: string) => boolean,
   timeoutMs: number = LEAVE_GUARD_TIMEOUT_MS,
 ): LeaveGuards {
-  const guards = new Map<string, LeaveGuard>();
-  const waiting = new Map<string, Set<() => void>>();
-  const cleared = (product: string) =>
-    new Promise<boolean>((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        waiting.get(product)?.delete(done);
-        resolve(true);
-      };
-      const timer = setTimeout(() => {
-        waiting.get(product)?.delete(done);
-        resolve(false);
-      }, timeoutMs);
-      const set = waiting.get(product) ?? new Set();
-      set.add(done);
-      waiting.set(product, set);
-    });
+  const guards = new Map<string, Map<string | undefined, LeaveGuard>>();
+  const waiting = new Map<string, PendingLeave>();
+  let sequence = 0;
+  const get = (product: string) => guards.get(product)?.values().next().value ?? null;
+  const clear = (product: string) => {
+    guards.delete(product);
+    for (const request of waiting.values()) {
+      if (request.product === product) request.finish(true);
+    }
+  };
   return {
-    set(product, guard) {
+    set(product, guard, id) {
       if (guard) {
-        guards.set(product, guard);
+        const slots = guards.get(product) ?? new Map();
+        slots.set(id, guard);
+        guards.set(product, slots);
         return;
       }
-      guards.delete(product);
-      for (const done of waiting.get(product) ?? []) done();
+      const slots = guards.get(product);
+      slots?.delete(id);
+      if (slots?.size === 0) clear(product);
     },
-    get: (product) => guards.get(product) ?? null,
-    async confirmLeave(product, _reason, notify) {
-      // Every product hears that it is being left, guard or not, so it can flush.
-      const wait = guards.has(product) ? cleared(product) : null;
-      notify();
-      if (!wait || (await wait)) return true;
-      const guard = guards.get(product);
-      return guard ? ask(guard.message) : true;
+    clear,
+    get,
+    confirm(product, requestId) {
+      const request = waiting.get(requestId);
+      if (request?.product !== product) return false;
+      request.finish(true);
+      return true;
+    },
+    async confirmLeave(product, reason, notify) {
+      const requestId = String(++sequence);
+      if (!get(product)) {
+        notify(requestId, reason);
+        return true;
+      }
+      const wait = Promise.withResolvers<boolean>();
+      const finish = (allowed: boolean) => {
+        waiting.delete(requestId);
+        clearTimeout(timer);
+        wait.resolve(allowed);
+      };
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      waiting.set(requestId, { product, finish });
+      try {
+        notify(requestId, reason);
+        if (await wait.promise) return true;
+        const guard = get(product);
+        return guard ? ask(guard.message) : true;
+      } finally {
+        finish(false);
+      }
+    },
+    confirmClose(product, notify) {
+      const requestId = String(++sequence);
+      let allowed = false;
+      waiting.set(requestId, {
+        product,
+        finish(confirmed) {
+          waiting.delete(requestId);
+          allowed = confirmed;
+        },
+      });
+      try {
+        notify(requestId);
+        return allowed || !get(product);
+      } finally {
+        waiting.delete(requestId);
+      }
     },
   };
 }

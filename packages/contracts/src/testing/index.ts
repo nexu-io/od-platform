@@ -18,5 +18,10 @@ export {
 } from "./check-product.ts";
 export { findGlobalSelectors, isGlobalSelector } from "./css-scan.ts";
 export { defaultFakeHostState, type FakeHostState } from "./fake-capabilities.ts";
-export { createFakeHost, type FakeHost, type FakeHostOptions } from "./fake-host.ts";
+export {
+  createFakeHost,
+  requestFakeLeave,
+  type FakeHost,
+  type FakeHostOptions,
+} from "./fake-host.ts";
 export { HOST_OWNED_ATTRIBUTE, type GlobalEffects } from "./global-effects.ts";

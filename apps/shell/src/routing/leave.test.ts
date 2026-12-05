@@ -63,4 +63,54 @@ describe("createLeaveGuards", () => {
     const left = guards.confirmLeave("beta", REASON, () => {});
     await expect(left).resolves.toBe(true);
   });
+
+  it("keeps waiting until every slot has been cleared", async () => {
+    const ask = vi.fn<(message: string) => boolean>(() => false);
+    const guards = createLeaveGuards(ask, 100);
+    guards.set("alpha", { message: "Default" });
+    guards.set("alpha", { message: "Editor" }, "editor");
+    guards.set("alpha", { message: "Dialog" }, "dialog");
+    const left = guards.confirmLeave("alpha", REASON, () => {});
+    guards.set("alpha", null);
+    guards.set("alpha", null, "dialog");
+    expect(guards.get("alpha")).toEqual({ message: "Editor" });
+    expect(vi.getTimerCount()).toBe(1);
+    guards.set("alpha", null, "editor");
+    await expect(left).resolves.toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("rejects an expired request id while a new request is pending", async () => {
+    const guards = createLeaveGuards(() => false, 100);
+    guards.set("alpha", { message: "Editor" }, "editor");
+    let expired = "";
+    const first = guards.confirmLeave("alpha", REASON, (id) => {
+      expired = id;
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(first).resolves.toBe(false);
+    const next = guards.confirmLeave("alpha", REASON, (id) => {
+      expect(id).not.toBe(expired);
+      expect(guards.confirm("alpha", expired)).toBe(false);
+      expect(guards.confirm("alpha", id)).toBe(true);
+    });
+    await expect(next).resolves.toBe(true);
+  });
+
+  it("expires browser close requests when the synchronous handler returns", () => {
+    const guards = createLeaveGuards(() => false, 100);
+    guards.set("alpha", { message: "Editor" }, "editor");
+    let expired = "";
+    expect(
+      guards.confirmClose("alpha", (id) => {
+        expired = id;
+      }),
+    ).toBe(false);
+    expect(guards.confirm("alpha", expired)).toBe(false);
+    expect(
+      guards.confirmClose("alpha", (id) => {
+        expect(guards.confirm("alpha", id)).toBe(true);
+      }),
+    ).toBe(true);
+  });
 });
