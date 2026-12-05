@@ -473,6 +473,8 @@ Guards belong to the calling product and a non-empty `id` (omit it for the defau
 Passing `guard: null` clears that slot. After all saves finish, confirm the `requestId` from
 `leaveRequested` to leave immediately. Ignore `CONFLICT` for stale or foreign ids. If the
 event lacks an id or confirmation returns `UNSUPPORTED`, clear all slots to proceed.
+Outside React, use `confirmLeave(sdk, requestId)` from `@opendesignai/shell-sdk` for typed
+confirmation of leave requests.
 After `LEAVE_GUARD_TIMEOUT_MS` (10 s), the shell prompts if there are unconfirmed guards.
 Confirmation during browser `beforeunload` is synchronous.
 

@@ -1,5 +1,6 @@
 import {
   hostErr,
+  hostOk,
   isHostInvokeResult,
   type CapabilityId,
   type HostInvokeResult,
@@ -20,4 +21,15 @@ export async function invoke(
   } catch (error) {
     return hostErr("INTERNAL_ERROR", error instanceof Error ? error.message : String(error));
   }
+}
+
+export async function invokeLeaveConfirmation(
+  bridge: UniversalHostBridge,
+  requestId: string,
+): Promise<HostInvokeResult<null>> {
+  const result = await invoke(bridge, "chrome@1", "confirmLeave", { requestId });
+  if (!result.ok) return result;
+  return result.data === null
+    ? hostOk(null)
+    : hostErr("INTERNAL_ERROR", "chrome@1 confirmLeave returned non-null data");
 }

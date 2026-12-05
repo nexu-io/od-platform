@@ -72,10 +72,9 @@ export function ShellProvider(props: ShellProviderProps): JSX.Element {
     () => createLeaveGuards(core.chrome, bridge, aggregateId),
     [core, bridge, aggregateId],
   );
-  const supportsConfirmation = current?.chrome.confirmLeave !== undefined;
   useEffect(() => {
-    if (supportsConfirmation) guards.enableSlots();
-  }, [supportsConfirmation, guards]);
+    guards.setSdk(current);
+  }, [current, guards]);
   const binding = useMemo(
     (): ShellBinding => ({ context, sdk: current, core, titles, guards }),
     [context, current, core, titles, guards],

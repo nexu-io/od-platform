@@ -4,13 +4,61 @@ import {
   hostErr,
   hostOk,
   type CapabilityDefinition,
+  type HostCapabilityDescriptor,
   type HostInvokeResult,
   type TrackEvent,
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
 import { createFakeHost } from "@opendesignai/contracts/testing";
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { connectShell, createShellSdk, withInvokeOptions } from "./index.ts";
+import {
+  confirmLeave,
+  connectShell,
+  createShellSdk,
+  withInvokeOptions,
+  type ShellSdk,
+} from "./index.ts";
+
+describe("confirmLeave", () => {
+  const advertisedChrome: HostCapabilityDescriptor = {
+    name: "chrome",
+    version: "1.0.0",
+    status: "available",
+    methods: ["confirmLeave"],
+  };
+
+  it("takes a request ID and returns a typed confirmation result", async () => {
+    expectTypeOf(confirmLeave).toEqualTypeOf<
+      (sdk: ShellSdk, requestId: string) => Promise<HostInvokeResult<null>>
+    >();
+
+    const { bridge, invokes } = recordingBridge(hostOk(null));
+    const sdk = createShellSdk(bridge, [advertisedChrome]);
+    await expect(confirmLeave(sdk, "pending")).resolves.toEqual(hostOk(null));
+    expect(invokes).toEqual([
+      { capability: "chrome@1", method: "confirmLeave", params: { requestId: "pending" } },
+    ]);
+  });
+
+  it("returns UNSUPPORTED without calling a host that omits the method", async () => {
+    const { bridge, invokes } = recordingBridge(hostOk(null));
+    const sdk = createShellSdk(bridge, [{ name: "chrome", version: "1.0.0", status: "available" }]);
+    await expect(confirmLeave(sdk, "pending")).resolves.toMatchObject({
+      ok: false,
+      error: { code: "UNSUPPORTED" },
+    });
+    expect(invokes).toEqual([]);
+  });
+
+  it("rejects a successful reply with non-null data", async () => {
+    const { bridge } = recordingBridge(hostOk("unexpected"));
+    const sdk = createShellSdk(bridge, [advertisedChrome]);
+    await expect(confirmLeave(sdk, "pending")).resolves.toMatchObject({
+      ok: false,
+      error: { code: "INTERNAL_ERROR" },
+    });
+  });
+});
 
 describe("withInvokeOptions", () => {
   it("applies options to typed and raw calls without affecting the original SDK", async () => {

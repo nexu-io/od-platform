@@ -80,6 +80,10 @@ export declare function createShellSdk(
   capabilities: readonly HostCapabilityDescriptor[],
 ): ShellSdk;
 export declare function withInvokeOptions(sdk: ShellSdk, options: InvokeOptions): ShellSdk;
+export declare function confirmLeave(
+  sdk: ShellSdk,
+  requestId: string,
+): Promise<HostInvokeResult$1<null>>;
 /**
  * Asks the shell for its capabilities, then builds the SDK. Never rejects: if the shell cannot
  * list them (`capabilities()` throws, rejects or returns something other than a list), the SDK
