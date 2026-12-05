@@ -2,9 +2,15 @@
 // The SDK and its React entry as a product installs them: packed tarballs, with the product's
 // own React as the peer. Server rendering keeps this to Node; hooks fail if the entry gets a
 // React copy of its own.
-import { createFakeHost } from "@opendesignai/contracts/testing";
-import { connectShell } from "@opendesignai/shell-sdk";
-import { ShellProvider, createI18n, createTracker } from "@opendesignai/shell-sdk/react";
+import { negotiateLocale } from "@opendesignai/contracts";
+import { createFakeHost, requestFakeLeave } from "@opendesignai/contracts/testing";
+import { confirmLeave, connectShell, withInvokeOptions } from "@opendesignai/shell-sdk";
+import {
+  ShellProvider,
+  createI18n,
+  createTracker,
+  useLeaveGuard,
+} from "@opendesignai/shell-sdk/react";
 import { createElement as h } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -20,6 +26,7 @@ const { I18nProvider, useI18n } = createI18n({
 
 function Greeting() {
   const { locale, t } = useI18n();
+  useLeaveGuard("Unsaved changes", { onLeave() {} });
   return h("p", null, `${locale}: ${t("Hello")}`);
 }
 
@@ -35,7 +42,8 @@ describe("acme against the published shell SDK", () => {
   });
 
   it("renders the React adapters with the product's React, inside a shell and without one", () => {
-    const host = createFakeHost({ product: "acme", state: { locale: "zh-CN" } });
+    const locale = negotiateLocale("zh-Hans", ["en", "zh-CN"]) ?? "en";
+    const host = createFakeHost({ product: "acme", state: { locale } });
     const inShell = h(
       ShellProvider,
       { context: host.context() },
@@ -44,6 +52,43 @@ describe("acme against the published shell SDK", () => {
     expect(renderToString(inShell)).toBe("<p>zh-CN: 你好</p>");
     const standalone = h(I18nProvider, { initialLocale: "en" }, h(Greeting));
     expect(renderToString(standalone)).toBe("<p>en: Hello</p>");
+  });
+
+  it("confirms a fake leave request through the core entry", async () => {
+    const host = createFakeHost({ product: "acme" });
+    const sdk = await connectShell(host.bridge);
+    const guard = { guard: { message: "Unsaved changes" } };
+    await expect(
+      withInvokeOptions(sdk, { timeoutMs: 0 }).chrome.setLeaveGuard(guard),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: "TIMEOUT" },
+    });
+    await expect(sdk.chrome.setLeaveGuard(guard)).resolves.toEqual({ ok: true, data: null });
+    let confirmation;
+    const off = sdk.chrome.on("leaveRequested", ({ requestId }) => {
+      confirmation = confirmLeave(sdk, requestId);
+    });
+    try {
+      await expect(requestFakeLeave(host, "navigate", 100)).resolves.toBe(true);
+      await expect(confirmation).resolves.toEqual({ ok: true, data: null });
+    } finally {
+      off();
+    }
+  });
+
+  it("reads a legacy storage key through the packed contract and SDK", async () => {
+    const host = createFakeHost({
+      product: "acme",
+      legacyKeys: [{ key: "drafts", legacy: "acme-drafts" }],
+    });
+    host.state.storage.local.set("acme-drafts", "[]");
+    const sdk = await connectShell(host.bridge);
+    await expect(sdk.storage.get({ key: "drafts" })).resolves.toEqual({
+      ok: true,
+      data: { value: "[]" },
+    });
+    expect(host.state.storage.local.get("od.acme.v1.drafts")).toBe("[]");
   });
 
   it("tracks through the bridge once connected", async () => {

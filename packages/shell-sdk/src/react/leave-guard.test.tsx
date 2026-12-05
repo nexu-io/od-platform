@@ -1,5 +1,11 @@
 // @vitest-environment happy-dom
-import { hostErr, hostOk, type HostInvokeResult, type LeaveGuard } from "@opendesignai/contracts";
+import {
+  hostErr,
+  hostOk,
+  type HostCapabilityDescriptor,
+  type HostInvokeResult,
+  type LeaveGuard,
+} from "@opendesignai/contracts";
 import { createFakeHost, requestFakeLeave, type FakeHost } from "@opendesignai/contracts/testing";
 import { useEffect } from "react";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
@@ -86,6 +92,28 @@ describe("useLeaveGuard", () => {
       error: { code: "CONFLICT" },
     });
     expect(host.state.leaveGuards?.size).toBe(1);
+    await view.unmount();
+  });
+
+  it("confirms a close synchronously while the capability list is pending", async () => {
+    const confirm = vi.fn<() => HostInvokeResult<null>>(() => hostOk(null));
+    const host = createFakeHost({
+      product: "acme",
+      handlers: { "chrome@1": { confirmLeave: confirm } },
+    });
+    const capabilities = Promise.withResolvers<HostCapabilityDescriptor[]>();
+    const context = {
+      ...host.context(),
+      bridge: { ...host.bridge, capabilities: () => capabilities.promise },
+    };
+    const view = await render(
+      <ShellProvider context={context}>
+        <Guard onLeave={noSave} />
+      </ShellProvider>,
+    );
+    host.emit("chrome@1", "leaveRequested", { reason: "close", requestId: "pending" });
+    expect(confirm).toHaveBeenCalledOnce();
+    await settle(async () => capabilities.resolve(await host.bridge.capabilities()));
     await view.unmount();
   });
 

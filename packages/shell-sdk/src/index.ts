@@ -16,6 +16,7 @@
 import {
   capabilityDefinition,
   CHROME_V1,
+  hostErr,
   toCapabilityId,
   type CapabilityId,
   type CapabilityRegistry,
@@ -26,7 +27,7 @@ import {
   type KnownCapabilityId,
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
-import { invoke } from "./invoke.ts";
+import { invoke, invokeLeaveConfirmation } from "./invoke.ts";
 
 export type {
   CapabilityId,
@@ -122,6 +123,16 @@ export function withInvokeOptions(sdk: ShellSdk, options: InvokeOptions): ShellS
     Object.hasOwn(sdk.chrome, method),
   );
   return sdkForBridge(bridge, (id) => sdk.available(id), sdk.models !== undefined, chromeMethods);
+}
+
+export async function confirmLeave(
+  sdk: ShellSdk,
+  requestId: string,
+): Promise<HostInvokeResult<null>> {
+  if (sdk.chrome.confirmLeave === undefined) {
+    return hostErr("UNSUPPORTED", "the shell did not advertise chrome@1 confirmLeave");
+  }
+  return invokeLeaveConfirmation(sdk.bridge, requestId);
 }
 
 function sdkForBridge(

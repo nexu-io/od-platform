@@ -1,19 +1,18 @@
 import {
-  hostErr,
-  hostOk,
   LEAVE_GUARD_TIMEOUT_MS,
   type ChromeV1,
   type HostInvokeResult,
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
-import { invoke } from "../invoke.ts";
+import { confirmLeave, type ShellSdk } from "../index.ts";
+import { invokeLeaveConfirmation } from "../invoke.ts";
 import type { CoreClients } from "./core-clients.ts";
 
 type LeaveRequest = ChromeV1["events"]["leaveRequested"];
 type OnLeave = (request: LeaveRequest) => void | Promise<void>;
 
 export interface LeaveGuards {
-  enableSlots(): void;
+  setSdk(sdk: ShellSdk | null): void;
   register(id: string, message: string, onLeave: OnLeave): () => void;
   confirm(requestId: string): Promise<HostInvokeResult<null>>;
 }
@@ -28,6 +27,7 @@ export function createLeaveGuards(
   const aggregate = new Map<string, string>();
   let aggregateMessage: string | null = null;
   let slots = false;
+  let connectedSdk: ShellSdk | null = null;
   let unsubscribe: (() => void) | undefined;
   let requests = 0;
 
@@ -50,13 +50,11 @@ export function createLeaveGuards(
 
   const clear = (id: string): void => set(id, null);
 
-  const confirm: LeaveGuards["confirm"] = async (requestId) => {
-    const result = await invoke(bridge, "chrome@1", "confirmLeave", { requestId });
-    if (!result.ok) return result;
-    return result.data === null
-      ? hostOk(null)
-      : hostErr("INTERNAL_ERROR", "chrome@1 confirmLeave returned non-null data");
-  };
+  // Browser close can require synchronous confirmation before the capability list arrives.
+  const confirm: LeaveGuards["confirm"] = (requestId) =>
+    connectedSdk
+      ? confirmLeave(connectedSdk, requestId)
+      : invokeLeaveConfirmation(bridge, requestId);
 
   async function leave(request: LeaveRequest): Promise<void> {
     const current = [...guards];
@@ -103,8 +101,9 @@ export function createLeaveGuards(
   }
 
   return {
-    enableSlots() {
-      if (slots) return;
+    setSdk(sdk) {
+      connectedSdk = sdk;
+      if (slots || sdk?.chrome.confirmLeave === undefined) return;
       slots = true;
       // Until the C0 method is advertised, use one slot so older shells can keep all guards.
       for (const [id, message] of aggregate) write(id, message);
