@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import {
+  Agent,
   createServer as createHttpServer,
   get,
   type IncomingMessage,
@@ -11,6 +12,7 @@ import { connect, createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
@@ -85,6 +87,94 @@ it.each(["0", "100.5", "2147483648"])(
     expect(run.stderr).toContain("OD_SHUTDOWN_TIMEOUT_MS must be an integer");
   },
 );
+
+interface DrainGateway {
+  port: number;
+  child: ChildProcess;
+  exited: Promise<unknown[]>;
+  requestStarted: Promise<ServerResponse>;
+}
+
+async function withDrainGateway(run: (gateway: DrainGateway) => Promise<void>) {
+  const requestStarted = Promise.withResolvers<ServerResponse>();
+  const upstream = createHttpServer((_request, response) => {
+    requestStarted.resolve(response);
+  }).listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  const port = await freePort();
+  const tmp = await mkdtemp(join(tmpdir(), "od-keep-alive-"));
+  const path = join(tmp, "products.json");
+  const serviceUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+  await writeFile(path, JSON.stringify({ products: [{ name: "motion", serviceUrl }] }));
+
+  const child = spawn(process.execPath, [main], {
+    env: { PORT: String(port), OD_REGISTRY_PATH: path, OD_SHUTDOWN_TIMEOUT_MS: "5000" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit");
+  try {
+    await once(child.stdout, "data", { signal: AbortSignal.timeout(3_000) });
+    await run({ port, child, exited, requestStarted: requestStarted.promise });
+  } finally {
+    child.kill("SIGKILL");
+    await exited;
+    upstream.close();
+    upstream.closeAllConnections();
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+it("closes a keep-alive connection as soon as its in-flight response completes on SIGTERM", async () => {
+  await withDrainGateway(async ({ port, child, exited, requestStarted }) => {
+    const agent = new Agent({ keepAlive: true });
+    try {
+      const request = get(`http://127.0.0.1:${port}/api/motion/projects`, { agent });
+      const received = once(request, "response") as Promise<[IncomingMessage]>;
+      const pending = await requestStarted;
+
+      const started = performance.now();
+      child.kill("SIGTERM");
+      await delay(100);
+      child.kill("SIGTERM");
+      pending.end("completed with keep-alive");
+
+      const [response] = await received;
+      expect(response.statusCode).toBe(200);
+      expect(await text(response)).toBe("completed with keep-alive");
+      await expect(exited).resolves.toEqual([0, null]);
+      expect(performance.now() - started).toBeLessThan(1_500);
+    } finally {
+      agent.destroy();
+    }
+  });
+}, 10_000);
+
+it("finishes all pipelined responses on a draining connection before closing it", async () => {
+  await withDrainGateway(async ({ port, child, exited, requestStarted }) => {
+    const socket = connect(port, "127.0.0.1");
+    try {
+      const replies = text(socket);
+      socket.write("GET /api/motion/projects HTTP/1.1\r\nHost: localhost\r\n\r\n");
+      const pending = await requestStarted;
+
+      child.kill("SIGTERM");
+      await delay(100);
+      socket.write(
+        "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n" +
+          "GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+      );
+      await delay(100);
+      pending.end("first response");
+
+      expect(await replies).toMatch(
+        /HTTP\/1\.1 200 OK[\s\S]*first response[\s\S]*HTTP\/1\.1 200 OK[\s\S]*\{"ok":true\}HTTP\/1\.1 503[\s\S]*\{"ok":false\}/,
+      );
+      await expect(exited).resolves.toEqual([0, null]);
+    } finally {
+      socket.destroy();
+    }
+  });
+}, 10_000);
 
 it("stops accepting connections on SIGTERM, drains HTTP and closes a stuck SSE at the deadline", async () => {
   const requestStarted = Promise.withResolvers<ServerResponse>();

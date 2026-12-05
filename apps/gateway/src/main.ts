@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import type { Socket } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { createGateway } from "./app.ts";
 import { readPort, readShutdownTimeout, registryPath, shellDir } from "./env.ts";
@@ -25,7 +26,22 @@ const app = createGateway({
   ...(shellDir ? { shellDir } : {}),
   isDraining: () => draining,
 });
-const server = createServer(getRequestListener(app.fetch));
+const handleRequest = getRequestListener(app.fetch);
+const requestsBySocket = new WeakMap<Socket, { pending: number }>();
+const server = createServer((request, response) => {
+  const { socket } = request;
+  let requests = requestsBySocket.get(socket);
+  if (!requests) {
+    requests = { pending: 0 };
+    requestsBySocket.set(socket, requests);
+  }
+  requests.pending += 1;
+  response.once("finish", () => {
+    requests.pending -= 1;
+    if (draining && requests.pending === 0) socket.destroySoon();
+  });
+  return handleRequest(request, response);
+});
 
 process.on("SIGTERM", () => {
   if (draining) return;
