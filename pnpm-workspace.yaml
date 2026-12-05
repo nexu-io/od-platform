@@ -20,7 +20,7 @@ catalog:
   # package checks tsdown runs after building contracts and shell-sdk (publint, attw)
   publint: 0.3.25
   "@arethetypeswrong/core": 0.18.5
-  # contract tests (devDependencies only; the contracts package has no runtime dependencies)
+  # DOM and validation tools for tests
   ajv: 8.20.0
   happy-dom: 21.0.4
   "@types/node": 26.6.11

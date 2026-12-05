@@ -1,8 +1,4 @@
-/**
- * Watches the document for the three global side effects a product must not cause:
- * changing the host's global styles, `document.title`, or `<html lang>`.
- */
-import { findGlobalSelectors } from "./css-scan.ts";
+import { scanCss } from "./css-scan.ts";
 
 /** Stylesheets with this attribute belong to the host and are not inspected. */
 export const HOST_OWNED_ATTRIBUTE = "data-od-host";
@@ -32,6 +28,13 @@ interface Snapshot {
   bodyStyle: string | null;
   bodyClass: string | null;
   computed: Record<string, string>;
+  registrationDefaults: Map<string, string>;
+}
+
+interface StyleSheetScan {
+  selectors: string[];
+  unreadable: string[];
+  allowedProperties: Set<string>;
 }
 
 export interface GlobalEffects {
@@ -49,7 +52,7 @@ export interface GlobalEffectsWatcher {
   finish(): GlobalEffects;
 }
 
-export function watchGlobalEffects(doc: Document): GlobalEffectsWatcher {
+export function watchGlobalEffects(doc: Document, product: string): GlobalEffectsWatcher {
   const before = snapshot(doc);
   const snapshots: { label: string; value: Snapshot }[] = [];
   const records: MutationRecord[] = [];
@@ -66,24 +69,33 @@ export function watchGlobalEffects(doc: Document): GlobalEffectsWatcher {
   if (doc.head) {
     observer?.observe(doc.head, { childList: true, subtree: true, characterData: true });
   }
-  let mountedStyles: { selectors: string[]; unreadable: string[] } = {
+  let mountedStyles: StyleSheetScan = {
     selectors: [],
     unreadable: [],
+    allowedProperties: new Set(),
   };
 
   return {
     captureMounted() {
-      snapshots.push({ label: "while mounted", value: snapshot(doc) });
-      mountedStyles = scanStyleSheets(doc);
+      mountedStyles = scanStyleSheets(doc, product);
+      snapshots.push({
+        label: "while mounted",
+        value: snapshot(doc, mountedStyles.allowedProperties),
+      });
     },
     finish() {
-      snapshots.push({ label: "after unmount", value: snapshot(doc) });
       records.push(...(observer?.takeRecords() ?? []));
       observer?.disconnect();
-      const effects = evaluate(before, snapshots, records, mountedStyles.selectors);
-      effects.unreadableStyles = mountedStyles.unreadable;
-      restore(doc, before);
-      return effects;
+      try {
+        const after = scanStyleSheets(doc, product);
+        snapshots.push({ label: "after unmount", value: snapshot(doc, after.allowedProperties) });
+        const selectors = [...new Set([...mountedStyles.selectors, ...after.selectors])];
+        const effects = evaluate(before, snapshots, records, selectors);
+        effects.unreadableStyles = [...new Set([...mountedStyles.unreadable, ...after.unreadable])];
+        return effects;
+      } finally {
+        restore(doc, before);
+      }
     },
   };
 }
@@ -116,12 +128,15 @@ function evaluate(
         );
       }
     }
-    for (const [property, initial] of Object.entries(before.computed)) {
-      const current = value.computed[property];
+    for (const property of new Set([
+      ...Object.keys(before.computed),
+      ...Object.keys(value.computed),
+    ])) {
+      const initial = before.computed[property] ?? "";
+      const current = value.computed[property] ?? "";
+      if (initial === "" && current === value.registrationDefaults.get(property)) continue;
       if (current !== initial) {
-        effects.styles.push(
-          `computed ${property} ${label}: ${quote(initial)} → ${quote(current ?? null)}`,
-        );
+        effects.styles.push(`computed ${property} ${label}: ${quote(initial)} → ${quote(current)}`);
       }
     }
   }
@@ -140,7 +155,7 @@ function evaluate(
   return effects;
 }
 
-function snapshot(doc: Document): Snapshot {
+function snapshot(doc: Document, allowedProperties?: Set<string>): Snapshot {
   const root = doc.documentElement;
   const body = doc.body;
   const computed: Record<string, string> = {};
@@ -154,6 +169,13 @@ function snapshot(doc: Document): Snapshot {
     for (const property of PROBED_PROPERTIES) {
       computed[`${label} ${property}`] = style.getPropertyValue(property);
     }
+    if (label === "html") {
+      for (let index = 0; index < style.length; index += 1) {
+        const property = style.item(index);
+        if (property.startsWith("--"))
+          computed[`html ${property}`] = style.getPropertyValue(property);
+      }
+    }
   }
   return {
     title: doc.title,
@@ -164,28 +186,63 @@ function snapshot(doc: Document): Snapshot {
     bodyStyle: body?.getAttribute("style") ?? null,
     bodyClass: body?.getAttribute("class") ?? null,
     computed,
+    registrationDefaults: sampleRegistrationDefaults(doc, allowedProperties),
   };
 }
 
-function scanStyleSheets(doc: Document): { selectors: string[]; unreadable: string[] } {
+function sampleRegistrationDefaults(doc: Document, properties?: Set<string>): Map<string, string> {
+  const defaults = new Map<string, string>();
+  const view = doc.defaultView;
+  if (!view || !doc.body || !properties?.size) return defaults;
+
+  // Registered initial values appear on <html> even without a declaration there.
+  const probe = doc.createElement("div");
+  probe.style.setProperty("display", "none", "important");
+  for (const name of properties) probe.style.setProperty(name, "initial", "important");
+  doc.body.append(probe);
+  try {
+    const style = view.getComputedStyle(probe);
+    for (const name of properties) defaults.set(`html ${name}`, style.getPropertyValue(name));
+  } finally {
+    probe.remove();
+  }
+  return defaults;
+}
+
+function scanStyleSheets(doc: Document, product: string): StyleSheetScan {
   const selectors: string[] = [];
   const unreadable: string[] = [];
+  const allowedProperties = new Set<string>();
+  function scan(text: string, source: string): void {
+    try {
+      const scanned = scanCss(text, product);
+      selectors.push(...scanned.findings);
+      unreadable.push(...scanned.warnings.map((warning) => `${source}: ${warning}`));
+      for (const name of scanned.allowedProperties) allowedProperties.add(name);
+    } catch {
+      unreadable.push(`${source}: Lightning CSS could not parse this stylesheet`);
+    }
+  }
   for (const element of doc.querySelectorAll("style, link[rel~='stylesheet']")) {
     if (element.hasAttribute(HOST_OWNED_ATTRIBUTE)) continue;
     if (element.tagName === "STYLE") {
-      selectors.push(...findGlobalSelectors(element.textContent ?? ""));
+      const source = element.textContent ?? "";
+      if (source) scan(source, "<style>");
+      const rules = readRules((element as HTMLStyleElement).sheet);
+      if (rules && rules !== source) scan(rules, "<style> CSSOM");
       continue;
     }
     const text = readRules((element as HTMLLinkElement).sheet);
-    if (text === null) unreadable.push(element.getAttribute("href") ?? "<link>");
-    else selectors.push(...findGlobalSelectors(text));
+    const source = element.getAttribute("href") ?? "<link>";
+    if (text === null) unreadable.push(source);
+    else scan(text, source);
   }
   for (const sheet of doc.adoptedStyleSheets ?? []) {
     const text = readRules(sheet);
     if (text === null) unreadable.push("adopted stylesheet");
-    else selectors.push(...findGlobalSelectors(text));
+    else scan(text, "adopted stylesheet");
   }
-  return { selectors, unreadable };
+  return { selectors, unreadable, allowedProperties };
 }
 
 function readRules(sheet: CSSStyleSheet | null | undefined): string | null {
