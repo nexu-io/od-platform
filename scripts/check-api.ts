@@ -6,9 +6,8 @@
 // 1. Snapshot. The declarations tsdown built must match the committed snapshots in
 //    `packages/*/api/`, so every API change shows up in review. `pnpm api:update` rewrites them.
 // 2. Base. Compared with the snapshots on the base commit, nothing may be removed or changed;
-//    only additions pass, new members of the output unions in `WIDENABLE_UNIONS` included
-//    (rules in scripts/lib/api-diff.ts). `--update` refuses to write a snapshot that breaks the
-//    base, so updating the snapshot cannot wave a breaking change through.
+//    only additions pass under the rules in scripts/lib/api-diff.ts. `--update` refuses to
+//    write a snapshot that breaks the base.
 //
 // Usage: node scripts/check-api.ts [--update] [--base <commit> | --merge-base <ref>]
 //   --base <commit>     compare with the snapshots at <commit>. CI passes `$HARNESS_BASE_REF`
@@ -165,7 +164,7 @@ process.exit(failed ? 1 : 0);
 /** Prints, per entry, what the build adds to or breaks in the committed snapshots. */
 function summarize(indent: string) {
   for (const [entry, { api }] of built) {
-    const comparison = compareApis(committed.get(entry) ?? new Map(), api);
+    const comparison = compareApis(committed.get(entry) ?? new Map(), api, entry);
     const { breaking: changed, added, widened } = comparison;
     if (added.length === 0 && changed.length === 0 && widened.length === 0) continue;
     console.log(`${indent}${entry}, compared with the committed snapshot:`);
@@ -196,7 +195,11 @@ function checkBase(base: Base) {
   const problems = [];
   const widenings = [];
   for (const [entry, api] of apis) {
-    const { breaking: changes, widened } = compareApis(api, built.get(entry)?.api ?? new Map());
+    const { breaking: changes, widened } = compareApis(
+      api,
+      built.get(entry)?.api ?? new Map(),
+      entry,
+    );
     problems.push(...changes.map((change) => `${entry}: ${change}`));
     widenings.push(...widened.map((union) => `${entry}: ${union}`));
   }

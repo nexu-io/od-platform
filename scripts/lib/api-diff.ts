@@ -10,7 +10,7 @@
 //   a new optional member (`name?:`) in an object type or interface, at any depth, a new
 //   optional trailing parameter of a function, of an interface method or of a property whose
 //   type is a function type, and a new member of a union listed in `WIDENABLE_UNIONS`;
-// - a new required member is breaking: old products or hosts do not provide it.
+// - a new required member is breaking unless it is a new key of an extensible registry.
 // Names that only exist in the current API are additions.
 //
 // "At any depth" follows the properties of object types: a property whose type is an object
@@ -39,17 +39,26 @@
 // properties of function type declared in a class body.
 
 /**
- * Output unions that may gain members within a major. Name → the fallback documented in
- * docs/contract.md. A new member breaks no product that follows the rule; a removed member
- * still breaks.
+ * Output unions that may gain members within a major: values the shell hands to products, for
+ * which docs/contract.md tells products how to treat a value they do not know. The fallback is
+ * keyed by entry point and name. A removed member still breaks.
  * Every other union is closed: widening it is a breaking change, because a product or host
  * written against the old members has no rule for the new one.
  */
-export const WIDENABLE_UNIONS: ReadonlyMap<string, string> = new Map([
-  ["HostErrorCode", '"INTERNAL_ERROR"'],
-  ["RuntimeMode", '"web"'],
-  ["SessionState", '"unavailable"'],
-  ["CheckId", '"unknown"'],
+export const WIDENABLE_UNIONS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+  [
+    "@opendesignai/contracts",
+    new Map([
+      ["HostErrorCode", '"INTERNAL_ERROR"'],
+      ["RuntimeMode", '"web"'],
+      ["SessionState", '"unavailable"'],
+    ]),
+  ],
+  ["@opendesignai/contracts/testing", new Map([["CheckId", '"unknown"']])],
+]);
+
+const EXTENSIBLE_REGISTRIES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["@opendesignai/contracts", new Set(["CapabilityRegistry"])],
 ]);
 
 type ExportItem = { exported: string; local: string; from?: string };
@@ -223,9 +232,11 @@ function importBindings(code: string) {
  * Changes from `base` to `current` that break consumers, the names `current` adds, and the
  * unions in `WIDENABLE_UNIONS` that gained members.
  */
-export function compareApis(base: Api, current: Api) {
+export function compareApis(base: Api, current: Api, entry: string) {
   const breaking: string[] = [];
   const widened: string[] = [];
+  const openUnions = WIDENABLE_UNIONS.get(entry);
+  const extensibleRegistries = EXTENSIBLE_REGISTRIES.get(entry);
   for (const [name, baseCodes] of base) {
     const currentCodes = current.get(name);
     if (!currentCodes) {
@@ -236,15 +247,19 @@ export function compareApis(base: Api, current: Api) {
     const unmatchedBase = baseCodes.filter((code) => !currentCodes.includes(code));
     unmatchedBase.forEach((code, index) => {
       const counterpart = unmatchedCurrent[index];
-      const union = counterpart === undefined ? null : compareOpenUnion(name, code, counterpart);
+      const fallback = openUnions?.get(name);
+      const union =
+        counterpart === undefined || fallback === undefined
+          ? null
+          : compareUnion(name, code, counterpart);
       if (counterpart === undefined) breaking.push(`${name}: a declaration was removed`);
       else if (union === null) {
         const last = baseCodes.at(-1) === code && currentCodes.at(-1) === counterpart;
-        breaking.push(...compareDeclarations(name, code, counterpart, last));
+        const allowRequiredKeys = extensibleRegistries?.has(name) ?? false;
+        breaking.push(...compareDeclarations(name, code, counterpart, last, allowRequiredKeys));
       } else if (union.removed.length > 0) {
         breaking.push(`${name}: members removed (${union.removed.join(" | ")})`);
       } else {
-        const fallback = WIDENABLE_UNIONS.get(name);
         widened.push(
           `${name}: members added (${union.added.join(" | ")}); products treat unknown members as ${fallback}`,
         );
@@ -256,11 +271,9 @@ export function compareApis(base: Api, current: Api) {
 }
 
 /**
- * Members a union in `WIDENABLE_UNIONS` lost and gained, when both declarations are
- * `type Name = A | B …`; null for any other name or declaration.
+ * Members a union lost and gained, when both declarations are `type Name = A | B …`.
  */
-function compareOpenUnion(name: string, before: string, after: string) {
-  if (!WIDENABLE_UNIONS.has(name)) return null;
+function compareUnion(name: string, before: string, after: string) {
   const prefix = `type ${name}=`;
   if (!before.startsWith(prefix) || !after.startsWith(prefix)) return null;
   const membersBefore = splitAtDepth(before.slice(prefix.length), "|");
@@ -276,14 +289,20 @@ function compareOpenUnion(name: string, before: string, after: string) {
  * `additions`: whether a function may gain trailing parameters (not for an overload before the
  * last, see `isLastOverload`).
  */
-function compareDeclarations(name: string, before: string, after: string, additions = true) {
+function compareDeclarations(
+  name: string,
+  before: string,
+  after: string,
+  additions: boolean,
+  allowRequiredKeys: boolean,
+) {
   if (before === after) return [];
   const objectBefore = objectShape(before);
   const objectAfter = objectShape(after);
   if (objectBefore && objectAfter) {
     if (objectBefore.head !== objectAfter.head) return [`${name}: declaration changed`];
     const signatures = !/^class\b/.test(objectBefore.head);
-    return compareMembers(name, objectBefore.body, objectAfter.body, signatures);
+    return compareMembers(name, objectBefore.body, objectAfter.body, signatures, allowRequiredKeys);
   }
   const fnBefore = functionShape(before);
   const fnAfter = functionShape(after);
@@ -295,7 +314,13 @@ function compareDeclarations(name: string, before: string, after: string, additi
  * Problems between two object type bodies. `signatures`: whether methods and properties of
  * function type compare like functions (not for the members of a class).
  */
-function compareMembers(path: string, before: string, after: string, signatures = true): string[] {
+function compareMembers(
+  path: string,
+  before: string,
+  after: string,
+  signatures = true,
+  allowRequiredKeys = false,
+): string[] {
   const problems: string[] = [];
   const membersBefore = members(before);
   const membersAfter = members(after);
@@ -320,7 +345,11 @@ function compareMembers(path: string, before: string, after: string, signatures 
     problems.push(...(inner ?? [`${at}: changed (${member.code} → ${counterpart.code})`]));
   }
   for (const [key, member] of membersAfter) {
-    if (!membersBefore.has(key) && !member.optional) {
+    if (
+      !membersBefore.has(key) &&
+      !member.optional &&
+      !(allowRequiredKeys && member.type !== null)
+    ) {
       problems.push(`${path}.${key}: added as required (${member.code}); make it optional`);
     }
   }

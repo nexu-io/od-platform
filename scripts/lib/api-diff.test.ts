@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { WIDENABLE_UNIONS, apiOf, compareApis, splitStatements, type Api } from "./api-diff.ts";
+import { WIDENABLE_UNIONS, apiOf, compareApis, splitStatements } from "./api-diff.ts";
 
 // The base mirrors what tsdown builds for `capabilities/chrome.ts` and `mount.ts`. Each
 // experiment below edits it the way the review's API guard experiments (A–D) edited the
@@ -44,10 +44,8 @@ function edit(text: string, ...replacements: [string, string][]) {
   return out;
 }
 
-const compareEntry: (base: Api, current: Api, entry: string) => ReturnType<typeof compareApis> =
-  compareApis;
 const check = (after: string, before = BASE, entry = "@opendesignai/contracts") =>
-  compareEntry(apiOf(before), apiOf(after), entry);
+  compareApis(apiOf(before), apiOf(after), entry);
 
 describe("compareApis: the review's API guard experiments", () => {
   it("A. an export that disappears is breaking", () => {
@@ -253,10 +251,12 @@ describe("compareApis: unions", () => {
     );
     expect(checkUnions(after).breaking).toEqual([]);
     expect(checkUnions(after).widened).toHaveLength(2);
-    expect([...WIDENABLE_UNIONS.keys()]).toEqual([
+    expect([...WIDENABLE_UNIONS.get("@opendesignai/contracts")!.keys()]).toEqual([
       "HostErrorCode",
       "RuntimeMode",
       "SessionState",
+    ]);
+    expect([...WIDENABLE_UNIONS.get("@opendesignai/contracts/testing")!.keys()]).toEqual([
       "CheckId",
     ]);
   });
@@ -916,11 +916,13 @@ describe("the committed API snapshots", () => {
   );
 
   it.each(files)("%s parses into declarations only", (file) => {
-    const statements = splitStatements(readFileSync(file, "utf8"));
+    const text = readFileSync(file, "utf8");
+    const statements = splitStatements(text);
     expect(statements.length).toBeGreaterThan(0);
     expect(statements.filter((statement) => statement.kind === "other")).toEqual([]);
-    const api = apiOf(readFileSync(file, "utf8"));
-    expect(compareApis(api, api)).toEqual({ breaking: [], added: [], widened: [] });
+    const api = apiOf(text);
+    const entry = /^\/\/ API snapshot of (\S+)/.exec(text)?.[1] ?? "";
+    expect(compareApis(api, api, entry)).toEqual({ breaking: [], added: [], widened: [] });
   });
 
   it("passes a new CheckId member in the testing entry", () => {
@@ -929,7 +931,7 @@ describe("the committed API snapshots", () => {
       '| "capabilities.declared";',
       '| "capabilities.declared" | "globals.meta";',
     ]);
-    expect(check(after, before)).toEqual({
+    expect(check(after, before, "@opendesignai/contracts/testing")).toEqual({
       breaking: [],
       added: [],
       widened: [
@@ -938,10 +940,27 @@ describe("the committed API snapshots", () => {
     });
   });
 
-  it.each([...WIDENABLE_UNIONS])(
-    "open union %s is a union type in the snapshots and keeps its fallback %s",
-    (name, fallback) => {
-      const api = apiOf(files.map((file) => readFileSync(file, "utf8")).join("\n"));
+  it("rejects a new CheckId member in the root entry", () => {
+    const before = readFileSync(join(dirs[0], "contracts-testing.api.d.ts"), "utf8");
+    const after = edit(before, [
+      '| "capabilities.declared";',
+      '| "capabilities.declared" | "globals.meta";',
+    ]);
+    expect(check(after, before).breaking).not.toEqual([]);
+  });
+
+  const openUnions = [...WIDENABLE_UNIONS].flatMap(([entry, unions]) =>
+    [...unions].map(([name, fallback]) => ({ entry, name, fallback })),
+  );
+  it.each(openUnions)(
+    "$entry exports $name as a union with fallback $fallback",
+    ({ entry, name, fallback }) => {
+      const api = apiOf(
+        files
+          .map((file) => readFileSync(file, "utf8"))
+          .filter((text) => text.startsWith(`// API snapshot of ${entry} (`))
+          .join("\n"),
+      );
       const [code] = api.get(name) ?? [];
       expect(code).toMatch(new RegExp(`^type ${name}=`));
       expect(code?.slice(`type ${name}=`.length).split("|")).toContain(fallback);
