@@ -21,6 +21,7 @@ type TrackingEvent = { event: string; properties: Record<string, unknown> };
 
 type Upstream = {
   signedIn: boolean;
+  accountId: string;
   plan: string;
   workspace: number;
   summaryCalls: string[];
@@ -39,6 +40,7 @@ const test = base.extend<{ upstream: Upstream }>({
   upstream: async ({ context }, run) => {
     const upstream: Upstream = {
       signedIn: true,
+      accountId: "fixture-user",
       plan: "plus",
       workspace: 0,
       summaryCalls: [],
@@ -121,7 +123,7 @@ const test = base.extend<{ upstream: Upstream }>({
             authenticated: true,
             authMode: "oidc",
             upgradeHandoffEnabled: true,
-            user: { id: "fixture-user", appUserId: "billing-user", displayName: "Alice" },
+            user: { id: upstream.accountId, appUserId: "billing-user", displayName: "Alice" },
             activeWorkspace: workspaces[upstream.workspace],
             workspaces,
             billing: {
@@ -437,4 +439,127 @@ test("sends sign-in through the session provider with the upgrade return path", 
   await expect(page).toHaveURL(/\/alpha\/explore\?after=sign-in$/u);
   expect(upstream.login[0]?.get("hook_id")).toBe("private_link_gate");
   expect(upstream.login[0]?.get("entry_id")).toMatch(/^[0-9a-f-]{36}$/u);
+});
+
+for (const signedIn of [false, true]) {
+  test(`keeps the failed handoff page for ${signedIn ? "a signed-in user" : "a guest"}`, async ({
+    page,
+    upstream,
+  }) => {
+    upstream.signedIn = signedIn;
+    const attempts: URL[] = [];
+    await page.route("**/auth/upgrade-handoff?*", (route) => {
+      attempts.push(new URL(route.request().url()));
+      return route.fulfill({
+        status: 503,
+        contentType: "text/html",
+        body: "<title>Fixture handoff unavailable</title>",
+      });
+    });
+    await visit(page, signedIn);
+    await button(page, "Open campaign checkout").click();
+    await expect(page).toHaveTitle("Fixture handoff unavailable");
+    expect(attempts).toHaveLength(1);
+    const params = attempts[0]!.searchParams;
+    expect(params.get("targetPath")).toBe("/zh/pricing");
+    expect(params.get("expectedAppUserId")).toBe(signedIn ? "billing-user" : null);
+    expect(params.get("requireAuth")).toBe(signedIn ? "1" : null);
+  });
+}
+
+test("uses the handoff when the account probe is unavailable", async ({ page, upstream }) => {
+  upstream.signedIn = false;
+  await page.route("**/account/summary*", (route) => route.fulfill({ status: 503, json: {} }));
+  await page.goto("/alpha/explore");
+  await button(page, "Open campaign checkout").click();
+  await expect(page).toHaveTitle("Pricing");
+  expect(upstream.handoffs).toHaveLength(1);
+  expect(new URLSearchParams(upstream.handoffs[0]).get("targetPath")).toBe("/zh/pricing");
+});
+
+test("opens public pricing when the service disables handoff", async ({ page, upstream }) => {
+  await page.route("**/account/summary*", (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        authMode: "oidc",
+        upgradeHandoffEnabled: false,
+        user: { id: "fixture-user", appUserId: "billing-user" },
+      },
+    }),
+  );
+  await page.route("https://pricing.example.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Direct pricing</title>" }),
+  );
+  await visit(page);
+  await button(page, "Open campaign checkout").click();
+  await expect(page).toHaveTitle("Direct pricing");
+  expect(new URL(page.url()).pathname).toBe("/zh/pricing/");
+  expect(upstream.handoffs).toHaveLength(0);
+});
+
+for (const change of [
+  { name: "workspace", workspace: 1 },
+  { name: "account", accountId: "second-user" },
+]) {
+  test(`refreshes billing without comparing plans after the ${change.name} changes`, async ({
+    page,
+    upstream,
+  }) => {
+    await visit(page);
+    await button(page, "Open upgrade dialog").click();
+    await button(page, "View plans").click();
+    await expect(page).toHaveTitle("Pricing");
+    const entryId = new URL(page.url()).searchParams.get("od_entry_id");
+    Object.assign(upstream, change, { plan: "max" });
+    await page.goBack();
+    await expect.poll(() => upstream.summaryCalls).toContain("?refresh=true");
+    await button(page, "Read summary").click();
+    await expect(label(page, "Billing summary")).toContainText('"plan":"max"');
+    await expect
+      .poll(() => upstream.telemetry.filter(({ event }) => event === "session_start").length)
+      .toBeGreaterThan(1);
+    const comparisons = upstream.telemetry.filter(
+      ({ event, properties }) =>
+        event === "entitlement_refresh_result" &&
+        properties.entry_id === entryId &&
+        properties.plan_after !== undefined,
+    );
+    expect(comparisons).toEqual([]);
+  });
+}
+
+test("opens an attributed checkout in a detached tab while the embedded shell loads the campaign", async ({
+  context,
+  page,
+  upstream,
+}) => {
+  const requested = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/__od/campaigns", async (route) => {
+    requested.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  await page.route("**/fixture-embed", (route) =>
+    route.fulfill({ contentType: "text/html", body: '<iframe src="/alpha/explore"></iframe>' }),
+  );
+  await page.clock.setFixedTime(new Date(at));
+  await page.goto("/fixture-embed");
+  const frame = page.frameLocator("iframe");
+  await expect(frame.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await requested.promise;
+  const [popup] = await Promise.all([
+    context.waitForEvent("page"),
+    frame.getByRole("button", { name: "Open campaign checkout" }).click(),
+  ]);
+  const openedBeforeResponse = popup.url();
+  release.resolve();
+  await expect(popup).toHaveTitle("Pricing");
+  const params = new URL(popup.url()).searchParams;
+  expect(params.get("utm_campaign")).toBe("black_friday_2026");
+  expect(openedBeforeResponse).toBe("about:blank");
+  expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+  expect(upstream.handoffs).toHaveLength(1);
+  await expect(page).toHaveURL(/\/fixture-embed$/u);
 });
