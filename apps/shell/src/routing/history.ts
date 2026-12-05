@@ -10,9 +10,8 @@
  * - `syncRouters()` sends a marked `popstate`, so a product's router picks up a URL the shell
  *   pushed into it (a navigation link to one of the product's pages).
  * - The pop handler decides each traversal (back, forward) before any router sees it. A held
- *   traversal is stopped and reverted with `history.go(-delta)`, both invisible to the routers;
- *   `resume()` replays it later. The shell uses this so that a product's router never sees a
- *   traversal out of its base path: the shell takes the product down first.
+ *   traversal is stopped and reverted, both invisible to the routers. `resume()` replays it
+ *   after the product is down, using the Navigation API's entry key when available.
  * - How far a traversal goes comes from `history.state.idx`, which react-router's browser
  *   routers write; that is why products must use one (contract §1.2). A traversal to or from an
  *   entry without `idx` (another router, a plain `pushState`, a `#fragment` link) cannot be
@@ -23,6 +22,8 @@
 import { reportUnchecked } from "../diagnostics.ts";
 
 const SYNTHETIC = new WeakSet<Event>();
+const MAX_HISTORY_CORRECTIONS = 3;
+const HISTORY_TRAVERSAL_TIMEOUT_MS = 1_000;
 
 /** @internal Exported for its tests; knip --production ignores it. */
 export interface PopAttempt {
@@ -37,7 +38,7 @@ export interface PopAttempt {
  *
  * @internal Exported for its tests; knip --production ignores it.
  */
-export type PopHandler = (attempt: PopAttempt, resume: () => void) => "pass" | "hold";
+export type PopHandler = (attempt: PopAttempt, resume: () => Promise<boolean>) => "pass" | "hold";
 
 export interface HistoryCoordinator {
   /** Called after every change of the URL, whoever made it. */
@@ -48,7 +49,8 @@ export interface HistoryCoordinator {
   index(): number | null;
   /** Makes every router read the URL again, as after a traversal. */
   syncRouters(): void;
-  setPopHandler(handler: PopHandler | null): void;
+  setPopHandler(handler: PopHandler | null, blocked?: () => boolean): void;
+  whenRestored(): Promise<boolean>;
   /** Restores `history` and stops listening (tests). */
   dispose(): void;
 }
@@ -61,25 +63,91 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
     const idx = (history.state as { idx?: unknown } | null)?.idx;
     return typeof idx === "number" ? idx : null;
   };
-  let href = currentHref();
-  let index = readIndex();
-  let handler: PopHandler | null = null;
-  /** Reverts still to arrive, and a traversal to replay once they have. */
-  let reverting = 0;
-  let replay: (() => void) | null = null;
-  let letThrough = 0;
-
-  /** Completes a held traversal; this one reaches the routers. */
-  const replayTraversal = (delta: number) => {
-    letThrough += 1;
-    history.go(delta);
+  const navigation = win.navigation;
+  const currentEntry = () => ({
+    href: currentHref(),
+    index: readIndex(),
+    key: navigation?.currentEntry?.key,
+  });
+  type Entry = ReturnType<typeof currentEntry>;
+  type Traversal = {
+    target: Entry;
+    done: ReturnType<typeof Promise.withResolvers<boolean>>;
+    publish: boolean;
+    corrections: number;
   };
+  let entry = currentEntry();
+  let handler: PopHandler | null = null;
+  let blocked: (() => boolean) | undefined;
+  let traversal: Traversal | null = null;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let correction: ReturnType<typeof setTimeout> | undefined;
 
   const changed = () => {
-    href = currentHref();
-    index = readIndex();
+    entry = currentEntry();
     for (const listener of listeners) listener();
   };
+
+  const go = history.go;
+  const back = history.back;
+  const forward = history.forward;
+  const finishTraversal = (ok: boolean, publish: boolean) => {
+    const move = traversal;
+    traversal = null;
+    clearTimeout(deadline);
+    deadline = undefined;
+    clearTimeout(correction);
+    correction = undefined;
+    move?.done.resolve(ok);
+    if (publish) changed();
+  };
+  const goInHistory = (delta: number) => {
+    try {
+      go.call(history, delta);
+    } catch {
+      finishTraversal(false, true);
+    }
+  };
+  const correctTraversal = (move: Traversal) => {
+    if (correction !== undefined) return;
+    // Let already queued traversals land before calculating another relative move.
+    correction = setTimeout(() => {
+      correction = undefined;
+      const from = readIndex();
+      const to = move.target.index;
+      const remaining = from === null || to === null ? 0 : to - from;
+      if (
+        !remaining ||
+        !Number.isSafeInteger(remaining) ||
+        move.corrections >= MAX_HISTORY_CORRECTIONS
+      ) {
+        finishTraversal(false, true);
+        return;
+      }
+      move.corrections += 1;
+      goInHistory(remaining);
+    }, 0);
+  };
+  const startTraversal = (move: Traversal, delta: number) => {
+    traversal = move;
+    const { key } = move.target;
+    if (navigation && key !== undefined) {
+      // A relative go() can start at a different entry when several browser traversals overlap.
+      const { committed, finished } = navigation.traverseTo(key);
+      void Promise.all([committed, finished]).catch(() => {
+        if (traversal === move) finishTraversal(false, true);
+      });
+    } else {
+      // A relative move out of range can be ignored without a popstate.
+      deadline = setTimeout(() => finishTraversal(false, true), HISTORY_TRAVERSAL_TIMEOUT_MS);
+      goInHistory(delta);
+    }
+  };
+  history.go = (delta) => {
+    if (!blocked?.() && !traversal) go.call(history, delta);
+  };
+  history.back = () => history.go(-1);
+  history.forward = () => history.go(1);
 
   const pushState = history.pushState;
   const replaceState = history.replaceState;
@@ -94,50 +162,56 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
 
   const onPop = (event: Event) => {
     if (SYNTHETIC.has(event)) return changed();
-    if (reverting > 0) {
-      // Our own revert: no router may see it.
-      event.stopImmediatePropagation();
-      reverting -= 1;
-      changed();
-      if (reverting === 0 && replay) {
-        const run = replay;
-        replay = null;
-        run();
-      }
+    const next = currentEntry();
+    if (traversal) {
+      const { target, publish } = traversal;
+      const arrived =
+        target.key !== undefined
+          ? next.key === target.key
+          : next.index === target.index && next.href === target.href;
+      if (!arrived || !publish) event.stopImmediatePropagation();
+      if (arrived) finishTraversal(true, publish);
+      else if (target.key === undefined) correctTraversal(traversal);
       return;
     }
-    if (letThrough > 0) {
-      letThrough -= 1;
-      return changed();
-    }
-    const next = readIndex();
-    if (next === null || index === null) {
-      const to = currentHref();
+    const from = entry;
+    const delta = next.index === null || from.index === null ? null : next.index - from.index;
+    if (delta === null) {
       reportUnchecked(
-        { type: "traversal-without-index", from: href, to },
-        `back or forward from ${href} to ${to} passed unchecked, without the leave flow: an entry without history.state.idx, which react-router's browser router writes (contract §1.2)`,
+        { type: "traversal-without-index", from: from.href, to: next.href },
+        `back or forward from ${from.href} to ${next.href} passed unchecked, without the leave flow: an entry without history.state.idx, which react-router's browser router writes (contract §1.2)`,
       );
     }
-    const delta = next === null || index === null ? 0 : next - index;
-    if (handler && delta !== 0) {
+    if (handler && delta) {
       const attempt = {
-        from: new URL(href, win.location.href),
+        from: new URL(from.href, win.location.href),
         to: new URL(win.location.href),
         delta,
       };
-      let resumed = false;
-      const resume = () => {
-        if (resumed) return;
-        resumed = true;
-        if (reverting > 0) replay = () => replayTraversal(delta);
-        else replayTraversal(delta);
-      };
+      const restored = Promise.withResolvers<boolean>();
+      const rollback = { target: from, publish: false, done: restored, corrections: 0 };
+      traversal = rollback;
+      let resumed: Promise<boolean> | undefined;
+      const resume = () =>
+        (resumed ??= restored.promise.then((ok) => {
+          if (
+            !ok ||
+            entry.index !== from.index ||
+            entry.href !== from.href ||
+            entry.key !== from.key
+          ) {
+            return false;
+          }
+          const done = Promise.withResolvers<boolean>();
+          startTraversal({ target: next, publish: true, done, corrections: 0 }, delta);
+          return done.promise;
+        }));
       if (handler(attempt, resume) === "hold") {
         event.stopImmediatePropagation();
-        reverting += 1;
-        history.go(-delta);
+        startTraversal(rollback, -delta);
         return;
       }
+      finishTraversal(false, false);
     }
     changed();
   };
@@ -148,20 +222,26 @@ export function installHistoryCoordinator(win: Window = window): HistoryCoordina
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    href: () => href,
-    index: () => index,
+    href: () => entry.href,
+    index: () => entry.index,
     syncRouters() {
       const event = new PopStateEvent("popstate", { state: history.state as unknown });
       SYNTHETIC.add(event);
       win.dispatchEvent(event);
     },
-    setPopHandler(next) {
+    setPopHandler(next, isBlocked) {
       handler = next;
+      blocked = isBlocked;
     },
+    whenRestored: () => traversal?.done.promise ?? Promise.resolve(true),
     dispose() {
       win.removeEventListener("popstate", onPop, { capture: true });
       history.pushState = pushState;
       history.replaceState = replaceState;
+      history.go = go;
+      history.back = back;
+      history.forward = forward;
+      finishTraversal(false, false);
       listeners.clear();
     },
   };

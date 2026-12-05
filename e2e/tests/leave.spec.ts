@@ -1,5 +1,5 @@
 import { LEAVE_GUARD_TIMEOUT_MS } from "@opendesignai/contracts";
-import { expect, test, type Dialog, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   consoleLog,
   expectCleanUnmounts,
@@ -37,18 +37,20 @@ test("a product that saves when asked to leave is left without a question", asyn
 });
 
 test("the SDK confirms a new leave and rejects the editor's expired request", async ({ page }) => {
+  forbidDialogs(page);
   const log = consoleLog(page);
   await dirtyEditor(page, { flushOnLeave: false });
   const link = shellNav(page).getByRole("link", { name: "Beta settings" });
+  const dialog = page.getByRole("dialog", { name: "Leave this page?" });
 
-  const dialog = page.waitForEvent("dialog");
   await link.click();
   await expect.poll(() => log).toContain("[alpha] leaveRequested navigate");
   await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
-  await (await dialog).dismiss();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Stay" }).click();
+  await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(/\/alpha\/editor$/);
 
-  forbidDialogs(page);
   await page.getByLabel("Save when the shell asks to leave").check();
   await link.click();
   await expect.poll(() => log).toContain("[alpha] expired leave request CONFLICT");
@@ -63,30 +65,25 @@ test("a guard still set after the timeout asks the user: cancel stays, confirm l
   page,
 }) => {
   await dirtyEditor(page, { flushOnLeave: false });
+  forbidDialogs(page);
   const link = shellNav(page).getByRole("link", { name: "Beta settings" });
-  // Every dialog, kept open until the test answers it.
-  const dialogs: Dialog[] = [];
-  page.on("dialog", (dialog) => dialogs.push(dialog));
+  const dialog = page.getByRole("dialog", { name: "Leave this page?" });
 
   await link.click();
-  // Nothing is asked before the timeout. (An open dialog would also block the page, so the
-  // count comes first: checking the page would only time out.)
   await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS - 1_000);
-  expect(dialogs).toHaveLength(0);
+  await expect(dialog).toBeHidden();
   await expect(page.getByRole("heading", { name: "Alpha editor" })).toBeVisible();
   await page.clock.fastForward(1_000);
-  await expect.poll(() => dialogs.length).toBe(1);
-  const [asked] = dialogs;
-  expect(asked?.type()).toBe("confirm");
-  expect(asked?.message()).toBe("Alpha has unsaved changes.");
-  await asked?.dismiss();
+  await expect(dialog).toContainText("Alpha has unsaved changes.");
+  await expect(dialog.getByRole("button", { name: "Stay" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(/\/alpha\/editor$/);
   await expect(page.getByLabel("Draft")).toHaveValue("unsaved words");
 
   await link.click();
   await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
-  await expect.poll(() => dialogs.length).toBe(2);
-  await dialogs[1]?.accept();
+  await dialog.getByRole("button", { name: "Leave", exact: true }).click();
   await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
   await expectNotReloaded(page);
   await expectCleanUnmounts(page);
@@ -98,11 +95,18 @@ test("back out of a guarded product asks too; cancel keeps the product as it was
   const log = consoleLog(page);
   await dirtyEditor(page, { flushOnLeave: false });
 
-  let dialog = page.waitForEvent("dialog");
+  forbidDialogs(page);
+  const dialog = page.getByRole("dialog", { name: "Leave this page?" });
   await page.goBack({ waitUntil: "commit" });
+  await expect
+    .poll(() => log.filter((line) => line === "[alpha] leaveRequested navigate").length)
+    .toBe(1);
   await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
-  await (await dialog).dismiss();
-  // The traversal was undone before either router saw it: same URL, same mounted editor.
+  await expect(dialog).toBeVisible();
+  await page.goBack({ waitUntil: "commit" });
+  await expect(page).toHaveURL(/\/alpha\/editor$/);
+  await dialog.getByRole("button", { name: "Stay" }).click();
+  await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(/\/alpha\/editor$/);
   await expect(page.getByLabel("Draft")).toHaveValue("unsaved words");
   await expect(shellNav(page).getByRole("link", { name: "Editor" })).toHaveAttribute(
@@ -110,10 +114,12 @@ test("back out of a guarded product asks too; cancel keeps the product as it was
     "page",
   );
 
-  dialog = page.waitForEvent("dialog");
   await page.goBack({ waitUntil: "commit" });
+  await expect
+    .poll(() => log.filter((line) => line === "[alpha] leaveRequested navigate").length)
+    .toBe(2);
   await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
-  await (await dialog).accept();
+  await dialog.getByRole("button", { name: "Leave", exact: true }).click();
   await expect(page.getByTestId("beta-title")).toHaveText("Beta home");
   await expect(page).toHaveURL(/\/beta$/);
   await expect(productRoot(page, "alpha")).toHaveCount(0);

@@ -75,6 +75,14 @@ function Layout({ sdk }) {
         },
         "Open Alpha explore",
       ),
+      h(
+        "button",
+        {
+          type: "button",
+          onClick: () => void sdk.chrome.navigate({ to: "/alpha?mountDelay=5000" }),
+        },
+        "Open Alpha with a delayed mount",
+      ),
     ),
     h(Outlet, { context: sdk }),
   );

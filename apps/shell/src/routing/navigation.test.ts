@@ -18,6 +18,7 @@ function setup(href: string, mounted: string | null, index: number | null = 1) {
     href: () => current,
     index: () => index,
     syncRouters: vi.fn<() => void>(),
+    whenRestored: async () => true,
     setPopHandler(handler) {
       popHandler = handler;
     },
@@ -58,7 +59,7 @@ function setup(href: string, mounted: string | null, index: number | null = 1) {
   });
   const traverse = (to: string, delta = -1) => {
     const attempt: PopAttempt = { from: new URL(current, ORIGIN), to: new URL(to, ORIGIN), delta };
-    const resume = vi.fn<() => void>();
+    const resume = vi.fn<() => Promise<boolean>>(async () => true);
     return { decision: popHandler?.(attempt, resume), resume };
   };
   return { navigation, router, history, guards, ask, emitted, unmount, traverse, goBack };
@@ -101,9 +102,46 @@ describe("createNavigation", () => {
     expect(emitted).toEqual([]);
   });
 
+  it("logs a router rejection and accepts the next navigation", async () => {
+    const { navigation, router } = setup("/", null);
+    const error = new Error("Router failed");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      router.navigate.mockRejectedValueOnce(error);
+      navigation.navigate("/alpha");
+      await settled();
+      expect(log).toHaveBeenCalledWith("[od-shell] Shell navigation failed", error);
+
+      navigation.navigate("/beta");
+      await settled();
+      expect(router.navigate).toHaveBeenLastCalledWith("/beta", { replace: false });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("passes traversals that stay inside the mounted product or start outside it", () => {
     expect(setup("/alpha/editor", "alpha").traverse("/alpha").decision).toBe("pass");
     expect(setup("/", null).traverse("/alpha").decision).toBe("pass");
+  });
+
+  it("holds both directions during a cross-product navigation, even after the URL changes", async () => {
+    const { navigation, router, traverse } = setup("/alpha/editor", "alpha");
+    const navigate = router.navigate.getMockImplementation()!;
+    const finish = Promise.withResolvers<void>();
+    router.navigate.mockImplementationOnce(async (to) => {
+      await navigate(to);
+      await finish.promise;
+    });
+
+    navigation.navigate("/beta");
+    expect(traverse("/alpha", -1).decision).toBe("hold");
+    await settled();
+    expect(router.navigate).toHaveBeenCalledOnce();
+    expect(traverse("/alpha/editor", -1).decision).toBe("hold");
+    expect(traverse("/beta/settings", 1).decision).toBe("hold");
+    finish.resolve();
+    await settled();
   });
 
   it("holds a traversal out of the mounted product until it has unmounted", async () => {

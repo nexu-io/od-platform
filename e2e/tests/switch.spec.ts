@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 import {
   consoleLog,
   expectCleanUnmounts,
+  expectNotReloaded,
   liveMounts,
+  markPage,
   popstateListeners,
   productRoot,
   sawForeignUrl,
@@ -92,6 +94,33 @@ test("quick switches back and forth end with one mounted product", async ({ page
   await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
   await expect(productRoot(page)).toHaveCount(1);
   await expect.poll(() => liveMounts(page)).toMatchObject({ alpha: 1, beta: 0 });
+  await expectCleanUnmounts(page);
+  expect(log.filter(sawForeignUrl)).toEqual([]);
+});
+
+test("back waits for a pending mount to dispose before leaving its URL", async ({ page }) => {
+  const log = consoleLog(page);
+  await page.clock.install();
+  await page.goto("/beta");
+  await expect(page.getByTestId("beta-title")).toBeVisible();
+  await markPage(page);
+  await page.getByRole("button", { name: "Open Alpha with a delayed mount" }).click();
+  await expect(productRoot(page, "alpha")).toHaveCount(1);
+  expect(
+    (await shellEvents(page)).some(
+      (event) => event.product === "alpha" && event.type === "mounted",
+    ),
+  ).toBe(false);
+
+  await page.goBack({ waitUntil: "commit" });
+  await expect(productRoot(page, "alpha")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/alpha\?mountDelay=5000$/);
+  await page.clock.fastForward(5_000);
+
+  await expect(page.getByTestId("beta-title")).toBeVisible();
+  await expect(page).toHaveURL(/\/beta$/);
+  await expect.poll(() => liveMounts(page)).toMatchObject({ alpha: 0, beta: 1 });
+  await expectNotReloaded(page);
   await expectCleanUnmounts(page);
   expect(log.filter(sawForeignUrl)).toEqual([]);
 });

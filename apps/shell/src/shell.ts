@@ -1,5 +1,5 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
-import type { HostCapabilityProvider, HostOffer } from "@opendesignai/contracts";
+import type { HostCapabilityProvider, HostOffer, ProjectRef } from "@opendesignai/contracts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { placeholderProviders } from "./bridge/placeholders.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
@@ -23,6 +23,10 @@ export interface Shell {
   history: HistoryCoordinator;
   sessions: Sessions;
   guards: LeaveGuards;
+  projects?: {
+    getActive(): ProjectRef | null;
+    subscribe(listener: () => void): () => void;
+  };
   /** Set by `connectNavigation` once the router exists. */
   navigation: ShellNavigation;
   /** The new URL for an old one, while the product that owns it is enabled. */
@@ -38,7 +42,7 @@ export interface ShellOptions {
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
   locale: string;
-  ask(message: string): boolean;
+  ask(message: string): boolean | Promise<boolean>;
   setDocumentTitle(title: string): void;
   defaultTitle: string;
 }

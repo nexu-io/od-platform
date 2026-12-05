@@ -16,6 +16,10 @@ const ORIGIN = "https://shell.test";
 class FakeWindow extends EventTarget {
   entries: { url: URL; state: unknown }[] = [{ url: new URL(`${ORIGIN}/`), state: { idx: 0 } }];
   position = 0;
+  navigation?: {
+    currentEntry: { key: string };
+    traverseTo(key: string): { committed: Promise<void>; finished: Promise<void> };
+  };
   readonly location = {
     get pathname() {
       return view.current().url.pathname;
@@ -72,12 +76,14 @@ function router(win: FakeWindow) {
   };
 }
 
-function setup(paths: string[] = []) {
+function setup(paths: string[] = [], navigation?: FakeWindow["navigation"]) {
   view = new FakeWindow();
+  if (navigation) view.navigation = navigation;
+  const browserGo = view.history.go;
   coordinator = installHistoryCoordinator(view as unknown as Window);
   const products = router(view);
   for (const path of paths) products.push(path);
-  return { history: coordinator, router: products };
+  return { history: coordinator, router: products, browserGo };
 }
 
 async function settled() {
@@ -135,7 +141,7 @@ describe("installHistoryCoordinator", () => {
 
   it("hides a held traversal and its revert from the routers, and replays it on resume", async () => {
     const { history, router: alpha } = setup(["/alpha", "/beta"]);
-    const held: (() => void)[] = [];
+    const held: (() => Promise<boolean>)[] = [];
     history.setPopHandler((_attempt, resume) => {
       held.push(resume);
       return "hold";
@@ -148,8 +154,8 @@ describe("installHistoryCoordinator", () => {
 
     history.setPopHandler(null);
     expect(held).toHaveLength(1);
-    held[0]?.();
-    held[0]?.();
+    void held[0]?.();
+    void held[0]?.();
     await settled();
     expect(alpha.heard).toEqual(["/alpha"]);
     expect(history.href()).toBe("/alpha");
@@ -158,13 +164,113 @@ describe("installHistoryCoordinator", () => {
   it("waits for the revert before it replays a traversal resumed at once", async () => {
     const { history, router: alpha } = setup(["/alpha", "/beta"]);
     history.setPopHandler((_attempt, resume) => {
-      resume();
+      void resume();
       return "hold";
     });
     view.history.go(-1);
     await settled();
     expect(alpha.heard).toEqual(["/alpha"]);
     expect(view.location.pathname).toBe("/alpha");
+  });
+
+  it("restores a held entry when a second browser Back shifts the pending rollback", async () => {
+    vi.useFakeTimers();
+    try {
+      const { history, router: alpha, browserGo } = setup(["/alpha", "/beta"]);
+      const handler = vi.fn<PopHandler>(() => "hold");
+      history.setPopHandler(handler, () => true);
+      browserGo(-1);
+      browserGo(-1);
+
+      await vi.advanceTimersByTimeAsync(0);
+      const restored = history.whenRestored();
+      expect(view.location.pathname).toBe("/");
+      await vi.runAllTimersAsync();
+
+      await expect(Promise.race([restored, Promise.resolve("pending")])).resolves.toBe(true);
+      expect(view.location.pathname).toBe("/beta");
+      expect(history.href()).toBe("/beta");
+      expect(handler).toHaveBeenCalledOnce();
+      expect(alpha.heard).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a held traversal when the relative rollback never emits popstate", async () => {
+    vi.useFakeTimers();
+    try {
+      const { history, browserGo } = setup();
+      view.history.pushState({ idx: 2 }, "", "/beta");
+      history.setPopHandler(() => "hold");
+      browserGo(-1);
+
+      await vi.advanceTimersByTimeAsync(0);
+      const restored = history.whenRestored();
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await expect(Promise.race([restored, Promise.resolve("pending")])).resolves.toBe(false);
+      expect(history.href()).toBe("/");
+      await expect(history.whenRestored()).resolves.toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops correcting when history indexes repeatedly lead to the wrong entry", async () => {
+    vi.useFakeTimers();
+    try {
+      const { history, browserGo } = setup(["/alpha", "/beta", "/gamma"]);
+      view.entries[1]!.state = { idx: 2 };
+      view.entries[2]!.state = { idx: 4 };
+      history.setPopHandler(() => "hold");
+      browserGo(-1);
+
+      await vi.advanceTimersByTimeAsync(0);
+      const restored = history.whenRestored();
+      await vi.advanceTimersByTimeAsync(100);
+
+      await expect(Promise.race([restored, Promise.resolve("pending")])).resolves.toBe(false);
+      expect(history.href()).toBe(view.location.pathname);
+      expect(history.index()).toBe((view.history.state as { idx: number }).idx);
+      await expect(history.whenRestored()).resolves.toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("publishes the latest entry when the Navigation API aborts a rollback", async () => {
+    const committed = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    const traverseTo = vi.fn<NonNullable<FakeWindow["navigation"]>["traverseTo"]>(() => ({
+      committed: committed.promise,
+      finished: finished.promise,
+    }));
+    const { history, browserGo } = setup(["/alpha", "/beta"], {
+      get currentEntry() {
+        return { key: `key-${view.position}` };
+      },
+      traverseTo,
+    });
+    const listener = vi.fn<() => void>();
+    history.subscribe(listener);
+    history.setPopHandler(() => "hold");
+    browserGo(-1);
+    browserGo(-1);
+    await settled();
+
+    expect(traverseTo).toHaveBeenCalledWith("key-2");
+    expect(history.href()).toBe("/beta");
+    expect(view.location.pathname).toBe("/");
+    const restored = history.whenRestored();
+    const abort = new DOMException("Traversal superseded", "AbortError");
+    committed.reject(abort);
+    finished.reject(abort);
+
+    await expect(restored).resolves.toBe(false);
+    expect(history.href()).toBe("/");
+    expect(history.index()).toBe(0);
+    expect(listener).toHaveBeenCalledOnce();
   });
 
   it("passes traversals between entries without an index, and reports each one", async () => {
@@ -190,7 +296,7 @@ describe("installHistoryCoordinator", () => {
   it("reports nothing for traversals it can place, its own reverts and replays", async () => {
     const { history } = setup(["/alpha", "/beta"]);
     history.setPopHandler((_attempt, resume) => {
-      resume();
+      void resume();
       return "hold";
     });
     view.history.go(-1);
