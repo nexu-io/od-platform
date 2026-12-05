@@ -37,11 +37,17 @@ export function useShellBinding(): ShellBinding | null {
 export function titleStack(chrome: CoreClients["chrome"]): TitleStack {
   const entries: { title: string }[] = [];
   let shown: string | null = null;
+  let scheduled = false;
   const sync = (): void => {
-    const top = entries.at(-1)?.title ?? null;
-    if (top === shown) return;
-    shown = top;
-    void chrome.setTitle({ title: top });
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      const top = entries.at(-1)?.title ?? null;
+      if (top === shown) return;
+      shown = top;
+      void chrome.setTitle({ title: top });
+    });
   };
   return {
     push(title) {
