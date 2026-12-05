@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { WIDENABLE_UNIONS, apiOf, compareApis, splitStatements } from "./api-diff.ts";
+import { WIDENABLE_UNIONS, apiOf, compareApis, splitStatements, type Api } from "./api-diff.ts";
 
 // The base mirrors what tsdown builds for `capabilities/chrome.ts` and `mount.ts`. Each
 // experiment below edits it the way the review's API guard experiments (A–D) edited the
@@ -44,7 +44,10 @@ function edit(text: string, ...replacements: [string, string][]) {
   return out;
 }
 
-const check = (after: string, before = BASE) => compareApis(apiOf(before), apiOf(after));
+const compareEntry: (base: Api, current: Api, entry: string) => ReturnType<typeof compareApis> =
+  compareApis;
+const check = (after: string, before = BASE, entry = "@opendesignai/contracts") =>
+  compareEntry(apiOf(before), apiOf(after), entry);
 
 describe("compareApis: the review's API guard experiments", () => {
   it("A. an export that disappears is breaking", () => {
@@ -166,6 +169,49 @@ describe("compareApis: additions pass", () => {
   });
 });
 
+describe("compareApis: capability registry keys", () => {
+  const before = `export type CapabilityRegistry = {
+  "chrome@1": { enabled: boolean };
+  "session@1": SessionV1;
+};`;
+  const after = edit(before, [
+    '  "session@1": SessionV1;',
+    '  "session@1": SessionV1;\n  "chrome@2": ChromeV2;',
+  ]);
+  const required = '"chrome@2": added as required ("chrome@2":ChromeV2); make it optional';
+
+  it("accepts a new required key in the contracts capability registry", () => {
+    expect(check(after, before).breaking).toEqual([]);
+  });
+
+  it("rejects a new required key in another type in the contracts entry point", () => {
+    expect(
+      check(
+        after.replace("CapabilityRegistry", "OtherRegistry"),
+        before.replace("CapabilityRegistry", "OtherRegistry"),
+      ).breaking,
+    ).toEqual([`OtherRegistry.${required}`]);
+  });
+
+  it("rejects a new required key in a same-named type in another entry point", () => {
+    expect(check(after, before, "@opendesignai/contracts/testing").breaking).toEqual([
+      `CapabilityRegistry.${required}`,
+    ]);
+  });
+
+  it("still rejects breaking edits to existing capability registry keys", () => {
+    const changed = edit(
+      after,
+      ["enabled: boolean", "enabled: boolean; mode: string"],
+      ['  "session@1": SessionV1;\n', ""],
+    );
+    expect(check(changed, before).breaking).toEqual([
+      'CapabilityRegistry."chrome@1".mode: added as required (mode:string); make it optional',
+      'CapabilityRegistry."session@1": removed',
+    ]);
+  });
+});
+
 // Unions as tsdown builds them from `bridge.ts`, `mount.ts`, `negotiate.ts` and the capabilities.
 const UNIONS = `export type HostErrorCode =
   | "UNSUPPORTED"
@@ -213,6 +259,18 @@ describe("compareApis: unions", () => {
       "SessionState",
       "CheckId",
     ]);
+  });
+
+  it("rejects widening a same-named union in another entry point", () => {
+    const after = edit(UNIONS, [
+      '"web" | "desktop" | "embedded"',
+      '"web" | "desktop" | "embedded" | "kiosk"',
+    ]);
+    expect(check(after, UNIONS, "@opendesignai/contracts/testing")).toEqual({
+      breaking: ["RuntimeMode: declaration changed"],
+      added: [],
+      widened: [],
+    });
   });
 
   it("passes a union whose members only changed order, at any depth", () => {
