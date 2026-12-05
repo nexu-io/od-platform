@@ -1,5 +1,5 @@
 {
-  "name": "@open-design/fixture-product-gamma",
+  "name": "@opendesignai/fixture-product-gamma",
   "version": "0.0.0",
   "private": true,
   "description": "Test-only product the shell must refuse: it requires a capability the shell does not offer. Never published.",

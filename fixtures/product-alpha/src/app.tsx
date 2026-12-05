@@ -3,8 +3,8 @@
  * `ctx.basePath`), Tailwind CSS 4 without preflight, and `chrome@1` through the shell SDK.
  */
 import "./app.css";
-import type { MountContext, MountHandle } from "@open-design/contracts";
-import { connectShell } from "@open-design/shell-sdk";
+import type { MountContext, MountHandle } from "@opendesignai/contracts";
+import { connectShell } from "@opendesignai/shell-sdk";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { AlphaContext } from "./context.ts";

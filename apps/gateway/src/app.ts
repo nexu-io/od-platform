@@ -1,4 +1,4 @@
-import { enabledProducts } from "@open-design/contracts";
+import { enabledProducts } from "@opendesignai/contracts";
 import { Hono } from "hono";
 import { proxy } from "hono/proxy";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";

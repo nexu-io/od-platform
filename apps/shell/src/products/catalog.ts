@@ -16,7 +16,7 @@ import {
   type NegotiationResult,
   type ProductManifest,
   type ProductNavLink,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 import type { ProductLoader, ProductSource, RegistryProduct } from "./sources.ts";
 
 export interface ShellProduct {

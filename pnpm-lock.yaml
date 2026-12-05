@@ -284,7 +284,7 @@ importers:
       '@hono/node-server':
         specifier: 'catalog:'
         version: 2.1.11(hono@4.13.23)
-      '@open-design/contracts':
+      '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       hono:
@@ -303,7 +303,7 @@ importers:
 
   apps/shell:
     dependencies:
-      '@open-design/contracts':
+      '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       react:
@@ -346,25 +346,25 @@ importers:
 
   e2e:
     devDependencies:
-      '@open-design/contracts':
+      '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
-      '@open-design/fixture-product-alpha':
+      '@opendesignai/fixture-product-alpha':
         specifier: workspace:*
         version: link:../fixtures/product-alpha
-      '@open-design/fixture-product-beta':
+      '@opendesignai/fixture-product-beta':
         specifier: workspace:*
         version: link:../fixtures/product-beta
-      '@open-design/fixture-product-delta':
+      '@opendesignai/fixture-product-delta':
         specifier: workspace:*
         version: link:../fixtures/product-delta
-      '@open-design/fixture-product-gamma':
+      '@opendesignai/fixture-product-gamma':
         specifier: workspace:*
         version: link:../fixtures/product-gamma
-      '@open-design/fixture-product-hidden':
+      '@opendesignai/fixture-product-hidden':
         specifier: workspace:*
         version: link:../fixtures/product-hidden
-      '@open-design/fixture-product-stray':
+      '@opendesignai/fixture-product-stray':
         specifier: workspace:*
         version: link:../fixtures/product-stray
       '@playwright/test':
@@ -379,10 +379,10 @@ importers:
 
   fixtures/product-alpha:
     dependencies:
-      '@open-design/contracts':
+      '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@open-design/shell-sdk':
+      '@opendesignai/shell-sdk':
         specifier: workspace:*
         version: link:../../packages/shell-sdk
       react:
@@ -422,10 +422,10 @@ importers:
 
   fixtures/product-beta:
     dependencies:
-      '@open-design/contracts':
+      '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@open-design/shell-sdk':
+      '@opendesignai/shell-sdk':
         specifier: workspace:*
         version: link:../../packages/shell-sdk
       react:
@@ -469,7 +469,7 @@ importers:
 
   packages/dev-runtime:
     dependencies:
-      '@open-design/contracts':
+      '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../contracts
     devDependencies:
@@ -485,7 +485,7 @@ importers:
 
   packages/shell-sdk:
     dependencies:
-      '@open-design/contracts':
+      '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../contracts
     devDependencies:

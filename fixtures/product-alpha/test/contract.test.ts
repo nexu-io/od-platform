@@ -3,7 +3,7 @@
  * Alpha runs the contract check a real product runs in its CI (docs/contract.md §5), also with
  * a slow `mount()`: the shell's browser tests rely on alpha leaving nothing behind.
  */
-import { assertContract, checkProduct } from "@open-design/contracts/testing";
+import { assertContract, checkProduct } from "@opendesignai/contracts/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import manifest from "../open-design.json" with { type: "json" };
 

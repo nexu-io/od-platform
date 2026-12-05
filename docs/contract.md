@@ -3,19 +3,18 @@
 This is the contract between the od-platform shell and openX product apps (Motion, Game,
 …). It lives in two packages:
 
-| Package                          | What it holds                                                                                                                                             |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@open-design/contracts`         | Manifest types and validation, the host bridge, capability definitions, negotiation, the manifest JSON Schema. Zero runtime dependencies.                 |
-| `@open-design/contracts/testing` | Contract tests a product runs in its own CI: a fake shell and `checkProduct()`.                                                                           |
-| `@open-design/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@open-design/contracts`.                                                          |
-| `@open-design/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). React is a peer dependency. |
+| Package                           | What it holds                                                                                                                                             |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@opendesignai/contracts`         | Manifest types and validation, the host bridge, capability definitions, negotiation, the manifest JSON Schema. Zero runtime dependencies.                 |
+| `@opendesignai/contracts/testing` | Contract tests a product runs in its own CI: a fake shell and `checkProduct()`.                                                                           |
+| `@opendesignai/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@opendesignai/contracts`.                                                         |
+| `@opendesignai/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). React is a peer dependency. |
 
 Status: `0.1.0-alpha.0`. The contract stays pre-release while Motion is the only product on
 it; it gets a stable version after Game joins as the second one. The packages are not
-published yet: after the rename they will be published to the public npm registry as
-`@opendesignai/*` with the `alpha` dist-tag; until then `@open-design/*` on this page are
-workspace names, not published from here. CI will publish them with npm trusted publishing
-(OIDC); that is not configured yet. License: Apache-2.0.
+published yet: they will be published to the public npm registry with the `alpha` dist-tag.
+CI will publish them with npm trusted publishing (OIDC); that is not configured yet. License:
+Apache-2.0.
 
 The rules follow the desktop host contract (`UniversalHostBridge` in openmotion
 `shared/desktop-contract.ts`): only the envelope is frozen, features live in capabilities that
@@ -104,7 +103,7 @@ Agent tools, whose namespace will be the product's `name` (§1.4).
 - Validate in code with `validateManifest(value)` (returns problems with paths) or
   `isProductManifest(value)`.
 - Editors and other tools can use the JSON Schema shipped as
-  `@open-design/contracts/schema/product-manifest.v1.json`. A test keeps the schema and
+  `@opendesignai/contracts/schema/product-manifest.v1.json`. A test keeps the schema and
   `validateManifest` in agreement.
 
 A capability id is `name@major`. Names are lower camel case segments separated by dots
@@ -115,7 +114,7 @@ A capability id is `name@major`. Names are lower camel case segments separated b
 A product's entry module exports `mount`:
 
 ```ts
-import type { MountContext, MountHandle } from "@open-design/contracts";
+import type { MountContext, MountHandle } from "@opendesignai/contracts";
 
 export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise<MountHandle>;
 ```
@@ -178,7 +177,7 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
   addresses go in the registry's `links`, next to `home`, the shell's own settings in the same
   file ([the shell](shell.md#registry)). Those two are not part of the contract: `PublicRegistry`
   has `products[].features` only, and their types live in the gateway and the shell.
-- **Local development** (`@open-design/dev-runtime`, B6) mounts with `mode: "web"` and describes
+- **Local development** (`@opendesignai/dev-runtime`, B6) mounts with `mode: "web"` and describes
   the local backend through `features` as well. There is no mode for local development or
   self-hosting.
 - **Unknown modes are `web`.** A newer shell may add a mode; a product treats any mode it does
@@ -401,7 +400,7 @@ Products own event names and property rules.
 
 Products translate their own message namespace, named by their `name`, with their own catalog,
 seeded from `ctx.locale`; React products connect it with `createI18n` from
-`@open-design/shell-sdk/react`. The namespace model and the platform's `common` namespace are
+`@opendesignai/shell-sdk/react`. The namespace model and the platform's `common` namespace are
 in §8, message namespaces.
 
 ### `storage@1` — per-product storage
@@ -630,11 +629,11 @@ each check are in [contract tests](contract-tests.md).
   pace and a shell offers both while anyone needs the old one.
 - **`specVersion`:** bumps only when the envelope itself must change incompatibly. A shell
   accepts every `specVersion` up to its own.
-- **Packages:** pre-release (`0.x-alpha`) during the pilot. Not published yet; after the rename
-  they are published as `@opendesignai/*` under the `alpha` dist-tag.
+- **Packages:** pre-release (`0.x-alpha`) during the pilot. Not published yet; they will be
+  published as `@opendesignai/*` under the `alpha` dist-tag.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
-  entry point (`@open-design/contracts`, `@open-design/contracts/testing`,
-  `@open-design/shell-sdk`, `@open-design/shell-sdk/react`), formatted, one file per entry and
+  entry point (`@opendesignai/contracts`, `@opendesignai/contracts/testing`,
+  `@opendesignai/shell-sdk`, `@opendesignai/shell-sdk/react`), formatted, one file per entry and
   split by source module where an entry would pass the 800-line budget. `scripts/check-api.mjs` runs in `pnpm check` and CI:
   1. The build must match the committed snapshots, so every API change shows up in review.
      After an intended addition run `pnpm api:update` and commit the snapshots.
@@ -686,7 +685,7 @@ each check are in [contract tests](contract-tests.md).
 
 ## 8. Migrating from the shell modules
 
-How Motion's imports of the shell's modules move to `@open-design/shell-sdk/react`, symbol by
+How Motion's imports of the shell's modules move to `@opendesignai/shell-sdk/react`, symbol by
 symbol, is in [Motion's migration](motion-migration.md#1-moving-off-the-shell-modules). The
 namespace rules below are part of the contract.
 
@@ -721,7 +720,7 @@ Decided in this version:
   (§1.2, verified in B2a).
 - Runtime modes say where the app is presented; backend differences are `features` (§1.2).
 - Storage keys are `od.<name>.v<schemaVersion>.<key>` (§2, `storage@1`).
-- The platform provides `@open-design/shell-sdk/react` (§8).
+- The platform provides `@opendesignai/shell-sdk/react` (§8).
 - The two differences from the desktop host contract stay (§1.3).
 - The API guard lets the open unions gain members and ignores the order of union members
   (§6).

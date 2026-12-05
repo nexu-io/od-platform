@@ -60,7 +60,7 @@ jobs:
       - name: Build
         run: pnpm build
       - name: Install Chromium
-        run: pnpm --filter @open-design/e2e exec playwright install --with-deps chromium
+        run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
       - name: Browser tests
         run: pnpm e2e
       - name: Keep traces of failed tests

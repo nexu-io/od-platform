@@ -14,7 +14,7 @@ namespaces are its `name`. A manifest that still has them is valid; negotiation 
 
 The S2 survey of what Motion imports from the shell classed eight symbols as mechanical
 replacements, 166 import sites in Motion's code. The platform replaces them with
-`@open-design/shell-sdk/react`, a subpath of the SDK package (decided):
+`@opendesignai/shell-sdk/react`, a subpath of the SDK package (decided):
 
 - React is a peer dependency (`react` `^19`, optional for products that do not import this
   entry); the build keeps React out of the package and fails if it would bundle it.
@@ -32,13 +32,13 @@ The product writes one module that makes those bindings, and points its imports 
 
 ```ts
 // The product's shell module (Motion: written in B3).
-import { createI18n, createTracker } from "@open-design/shell-sdk/react";
+import { createI18n, createTracker } from "@opendesignai/shell-sdk/react";
 import * as messages from "./i18n/messages"; // the product's own catalog, unchanged
 import type { EventFields } from "../../tracking/core";
 import type { StudioEvent, studioEvents } from "../../tracking/events";
 
 export const { I18nProvider, useI18n, languages, sourceMessage } = createI18n(messages);
-export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";
+export { useRouteDocumentTitle } from "@opendesignai/shell-sdk/react";
 export type MotionEvents = { [E in StudioEvent]: EventFields<(typeof studioEvents)[E]> };
 export const tracker = createTracker<MotionEvents>();
 export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;
@@ -47,8 +47,8 @@ export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;
 and connects them in its mount entry:
 
 ```ts
-import { connectShell } from "@open-design/shell-sdk";
-import { ShellProvider } from "@open-design/shell-sdk/react";
+import { connectShell } from "@opendesignai/shell-sdk";
+import { ShellProvider } from "@opendesignai/shell-sdk/react";
 
 export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
   const sdk = await connectShell(ctx.bridge);
@@ -76,7 +76,7 @@ itself and `useShellSdk()` is `null` until it answers
 | `I18nProvider` (`i18n/I18n.tsx`)             | 1     | `createI18n(catalog).I18nProvider`                  | Yes                                                                                                         | (same line)                                                                                |
 | `languages` (`i18n/I18n.tsx`)                | 1     | `createI18n(catalog).languages`: the catalog's list | Yes                                                                                                         | (same line)                                                                                |
 | `sourceMessage` (`i18n/messages.ts`)         | 2     | `createI18n(catalog).sourceMessage`: the catalog's  | Yes                                                                                                         | (same line)                                                                                |
-| `useRouteDocumentTitle` (`i18n/I18n.tsx`)    | 1     | `useRouteDocumentTitle`, over `chrome@1` `setTitle` | Yes                                                                                                         | `export { useRouteDocumentTitle } from "@open-design/shell-sdk/react";`                    |
+| `useRouteDocumentTitle` (`i18n/I18n.tsx`)    | 1     | `useRouteDocumentTitle`, over `chrome@1` `setTitle` | Yes                                                                                                         | `export { useRouteDocumentTitle } from "@opendesignai/shell-sdk/react";`                   |
 | `trackMotion` (`motion/tracking.ts`)         | 11    | `createTracker<Events>().track`, over `tracking@1`  | At every call site: the same parameters per event and the same receipts; not when passed as a value (below) | `export const { track: trackMotion, send, flush: flushMotionTracking } = tracker;`         |
 | `send` (`motion/reporting.ts`)               | 8     | `tracker.send`                                      | At every call site, as `trackMotion`; not when passed as a value (below)                                    | (same line)                                                                                |
 | `flushMotionTracking` (`motion/tracking.ts`) | 1     | `tracker.flush`, over `tracking@1` `flush`          | Yes, receipts included                                                                                      | (same line)                                                                                |

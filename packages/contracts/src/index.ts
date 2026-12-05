@@ -1,8 +1,8 @@
 /**
- * `@open-design/contracts`: the contract between the od-platform shell and openX product
+ * `@opendesignai/contracts`: the contract between the od-platform shell and openX product
  * apps. The only package products and the shell share. See `docs/contract.md`.
  *
- * Contract tests live in the `@open-design/contracts/testing` entry.
+ * Contract tests live in the `@opendesignai/contracts/testing` entry.
  */
 export * from "./bridge.ts";
 export * from "./capability-id.ts";

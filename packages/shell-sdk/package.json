@@ -1,5 +1,5 @@
 {
-  "name": "@open-design/shell-sdk",
+  "name": "@opendesignai/shell-sdk",
   "version": "0.1.0-alpha.0",
   "description": "Typed SDK product apps use to call OpenDesign shell capabilities over the host bridge.",
   "license": "Apache-2.0",
@@ -33,7 +33,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@open-design/contracts": "workspace:*"
+    "@opendesignai/contracts": "workspace:*"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "catalog:",

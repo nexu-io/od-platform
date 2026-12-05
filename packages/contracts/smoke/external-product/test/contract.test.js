@@ -1,6 +1,6 @@
-import { assertContract, checkProduct, createFakeHost } from "@open-design/contracts/testing";
-import { negotiate, storageKey } from "@open-design/contracts";
-import schema from "@open-design/contracts/schema/product-manifest.v1.json" with { type: "json" };
+import { assertContract, checkProduct, createFakeHost } from "@opendesignai/contracts/testing";
+import { negotiate, storageKey } from "@opendesignai/contracts";
+import schema from "@opendesignai/contracts/schema/product-manifest.v1.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import manifest from "../open-design.json" with { type: "json" };
 

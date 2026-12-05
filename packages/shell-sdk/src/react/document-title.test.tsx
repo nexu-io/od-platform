@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createFakeHost, type FakeHost } from "@open-design/contracts/testing";
+import { createFakeHost, type FakeHost } from "@opendesignai/contracts/testing";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ShellProvider, useRouteDocumentTitle } from "./index.ts";

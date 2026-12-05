@@ -32,11 +32,9 @@ rules and exemptions are in [`docs/harness.md`](docs/harness.md).
 
 ## Installing the packages
 
-Not published yet. After the packages are renamed they will be published to the public npm
-registry as `@opendesignai/*` (`@opendesignai/contracts`, `@opendesignai/shell-sdk`), with the
-`alpha` dist-tag while the contract is pre-release. The `@open-design/*` names in this
-repository are workspace names only and are not published from here: there is nothing to
-install from npm yet.
+Not published yet: there is nothing to install from npm. `@opendesignai/contracts` and
+`@opendesignai/shell-sdk` will be published to the public npm registry, with the `alpha`
+dist-tag while the contract is pre-release.
 
 The dev runtime (B6) will be published the same way. Publishing will run in CI with npm trusted
 publishing (OIDC), without a stored token; that workflow is not configured yet. See

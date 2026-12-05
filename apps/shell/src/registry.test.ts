@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RESERVED_PRODUCT_NAMES } from "@open-design/contracts";
+import { RESERVED_PRODUCT_NAMES } from "@opendesignai/contracts";
 import { REGISTRY_TIMEOUT_MS, loadRegistry, parsePublicRegistry } from "./registry.ts";
 
 /** What `loadRegistry` returns when it cannot use the answer. */

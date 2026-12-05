@@ -1,5 +1,5 @@
 /** Which products are mounted right now: one, or briefly two of the same while React StrictMode remounts. */
-import type { CapabilityId } from "@open-design/contracts";
+import type { CapabilityId } from "@opendesignai/contracts";
 
 /** @internal Exported for its tests; knip --production ignores it. */
 export interface SessionEntry {

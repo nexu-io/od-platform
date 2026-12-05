@@ -1,5 +1,5 @@
 /**
- * `@open-design/contracts/testing`: contract tests a product runs in its own repository.
+ * `@opendesignai/contracts/testing`: contract tests a product runs in its own repository.
  *
  * - `createFakeHost()` — an in-memory shell that implements every v1 capability and records
  *   every call.

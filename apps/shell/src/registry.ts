@@ -3,12 +3,12 @@ import {
   isProductName,
   RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 
 /**
  * What the shell reads from `/__od/registry`: the contract's public registry and the shell's
  * own settings. The settings are the gateway's and the shell's, not part of the contract
- * (`@open-design/contracts` has no type for them); the gateway checks and publishes the same
+ * (`@opendesignai/contracts` has no type for them); the gateway checks and publishes the same
  * fields (`apps/gateway/src/registry.ts`, docs/shell.md, registry).
  */
 export interface ShellRegistry extends PublicRegistry {

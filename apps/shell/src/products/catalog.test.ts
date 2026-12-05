@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ProductModule } from "@open-design/contracts";
+import type { ProductModule } from "@opendesignai/contracts";
 import { shellOffer } from "../shell.ts";
 import { buildCatalog, displayName, isLoadable, localize, navLinks } from "./catalog.ts";
 import { loadProductModule, type ProductLoad } from "./load.ts";

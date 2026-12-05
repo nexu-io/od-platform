@@ -1,5 +1,5 @@
-import type { MountContext } from "@open-design/contracts";
-import type { ShellSdk } from "@open-design/shell-sdk";
+import type { MountContext } from "@opendesignai/contracts";
+import type { ShellSdk } from "@opendesignai/shell-sdk";
 import { createContext, useContext, useEffect } from "react";
 
 export const AlphaContext = createContext<{ sdk: ShellSdk; ctx: MountContext } | null>(null);

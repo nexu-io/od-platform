@@ -2,7 +2,7 @@
 // Proves the published packages work in a repository without od-platform source: the
 // contract tests, the shell SDK and its React entry.
 //
-// 1. Packs @open-design/contracts and @open-design/shell-sdk with `pnpm pack` (run
+// 1. Packs @opendesignai/contracts and @opendesignai/shell-sdk with `pnpm pack` (run
 //    `pnpm build` first).
 // 2. Copies packages/contracts/smoke/external-product to a fresh directory outside the
 //    workspace and installs the tarballs there, plus react, react-dom, vitest and happy-dom
@@ -38,7 +38,7 @@ const fixture = join(contracts, "smoke/external-product");
 /** Packages to pack, with the files their tarball must contain. */
 const PACKAGES = [
   {
-    name: "@open-design/contracts",
+    name: "@opendesignai/contracts",
     dir: contracts,
     files: [
       "dist/index.js",
@@ -49,7 +49,7 @@ const PACKAGES = [
     ],
   },
   {
-    name: "@open-design/shell-sdk",
+    name: "@opendesignai/shell-sdk",
     dir: join(root, "packages/shell-sdk"),
     files: ["dist/index.js", "dist/index.d.ts", "dist/react.js", "dist/react.d.ts"],
   },
@@ -90,21 +90,21 @@ try {
       2,
     )}\n`,
   );
-  // The SDK's tarball depends on @open-design/contracts at its version, which the registry may
+  // The SDK's tarball depends on @opendesignai/contracts at its version, which the registry may
   // not have yet: resolve it to the packed tarball as well.
   writeFileSync(
     join(product, "pnpm-workspace.yaml"),
-    `overrides:\n  "@open-design/contracts": "${specs["@open-design/contracts"]}"\n`,
+    `overrides:\n  "@opendesignai/contracts": "${specs["@opendesignai/contracts"]}"\n`,
   );
 
   step("install the tarballs, React, the test tools and TypeScript");
   pnpm(["install", "--prefer-offline", "--no-frozen-lockfile"], product);
-  const sdk = realpathSync(join(product, "node_modules/@open-design/shell-sdk"));
+  const sdk = realpathSync(join(product, "node_modules/@opendesignai/shell-sdk"));
   const installed = {
-    "@open-design/contracts": realpathSync(join(product, "node_modules/@open-design/contracts")),
-    "@open-design/shell-sdk": sdk,
+    "@opendesignai/contracts": realpathSync(join(product, "node_modules/@opendesignai/contracts")),
+    "@opendesignai/shell-sdk": sdk,
     // pnpm links a package's dependencies next to it: the copy the SDK imports.
-    "@open-design/contracts, as the SDK resolves it": realpathSync(join(sdk, "../contracts")),
+    "@opendesignai/contracts, as the SDK resolves it": realpathSync(join(sdk, "../contracts")),
   };
   for (const [name, path] of Object.entries(installed)) {
     if (!relative(root, path).startsWith(".."))

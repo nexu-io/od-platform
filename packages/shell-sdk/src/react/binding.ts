@@ -3,7 +3,7 @@
  * stack. Internal to this entry; products reach it only through `ShellProvider`,
  * `useShellSdk()` and the adapters.
  */
-import type { MountContext } from "@open-design/contracts";
+import type { MountContext } from "@opendesignai/contracts";
 import { createContext, useContext, type Context } from "react";
 import type { ShellSdk } from "../index.ts";
 import type { CoreClients } from "./core-clients.ts";

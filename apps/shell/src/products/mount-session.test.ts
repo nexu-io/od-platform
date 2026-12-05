@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MountContext, MountHandle, ProductModule } from "@open-design/contracts";
+import type { MountContext, MountHandle, ProductModule } from "@opendesignai/contracts";
 import { chromeProvider } from "../bridge/chrome.ts";
 import { createProductBridge, type ProductBridge } from "../bridge/product-bridge.ts";
 import { record, type ShellEvent } from "../diagnostics.ts";

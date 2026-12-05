@@ -7,7 +7,7 @@ const STYLE = `[data-od-product="acme"] h1 { margin: 0; font-size: 20px }
 // Where the shell presents the app. A mode this product does not know is treated as `web`.
 const MODES = ["web", "desktop", "embedded"];
 
-/** @type {import("@open-design/contracts").ProductMount} */
+/** @type {import("@opendesignai/contracts").ProductMount} */
 export async function mount(el, ctx) {
   const { bridge } = ctx;
   const style = document.createElement("style");

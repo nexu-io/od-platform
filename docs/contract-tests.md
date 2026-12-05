@@ -2,17 +2,16 @@
 
 How a product runs the platform's contract tests ([contract §5](contract.md#5-contract-tests)
 lists the checks). They need only the contract package and a DOM (happy-dom, jsdom or a
-browser). The package is not published yet: after the rename it will be published as
-`@opendesignai/contracts`, installed with
-`pnpm add -D @opendesignai/contracts@alpha vitest happy-dom`. Until then the example uses the
-workspace name, `@open-design/contracts`, and outside od-platform the package can only be used
-as a tarball packed in this repository, as `pnpm contract:pack` does (below).
+browser). The package, `@opendesignai/contracts`, is not published yet. Once it is, install it
+with `pnpm add -D @opendesignai/contracts@alpha vitest happy-dom`. Until then, outside
+od-platform it can only be used as a tarball packed in this repository, as `pnpm contract:pack`
+does (below).
 
 `test/contract.test.js`:
 
 ```js
 // @vitest-environment happy-dom
-import { assertContract, checkProduct } from "@open-design/contracts/testing";
+import { assertContract, checkProduct } from "@opendesignai/contracts/testing";
 import { it } from "vitest";
 import manifest from "../open-design.json" with { type: "json" };
 
@@ -66,12 +65,12 @@ cascade.
   styles cover them.
 
 `pnpm contract:pack` (part of `pnpm check`) proves this works outside od-platform: it packs
-`@open-design/contracts` and `@open-design/shell-sdk`, installs the tarballs with React into a
+`@opendesignai/contracts` and `@opendesignai/shell-sdk`, installs the tarballs with React into a
 copy of `packages/contracts/smoke/external-product` in a temporary directory outside the
 workspace, and runs that project's tests: the contract tests, the SDK over the fake shell, and
 the React entry rendered with the project's own React. It also checks that each tarball carries
 the `.d.ts` of every entry and type-checks a TypeScript consumer of all four entries with the
 catalog's TypeScript (strict, no `skipLibCheck`), under bundler and `nodenext` resolution. Set
 `OD_KEEP_SMOKE=1` to keep the directory. The build checks the packages first: tsdown runs
-publint and attw (`esm-only`) on `@open-design/contracts` and `@open-design/shell-sdk`, and a
+publint and attw (`esm-only`) on `@opendesignai/contracts` and `@opendesignai/shell-sdk`, and a
 problem fails it.

@@ -5,8 +5,8 @@ import {
   type HostCapabilityDescriptor,
   type MountContext,
   type UniversalHostBridge,
-} from "@open-design/contracts";
-import { createFakeHost, type FakeHost } from "@open-design/contracts/testing";
+} from "@opendesignai/contracts";
+import { createFakeHost, type FakeHost } from "@opendesignai/contracts/testing";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectShell, type ShellSdk } from "../index.ts";

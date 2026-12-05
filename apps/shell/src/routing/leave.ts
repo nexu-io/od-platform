@@ -4,7 +4,7 @@
  * guard is still set after `LEAVE_GUARD_TIMEOUT_MS`, the shell asks the user, showing the
  * guard's message (contract §2, `chrome@1`).
  */
-import { LEAVE_GUARD_TIMEOUT_MS, type LeaveGuard } from "@open-design/contracts";
+import { LEAVE_GUARD_TIMEOUT_MS, type LeaveGuard } from "@opendesignai/contracts";
 
 /** @internal Exported for its tests; knip --production ignores it. */
 export type LeaveReason = "navigate" | "unmount" | "close";

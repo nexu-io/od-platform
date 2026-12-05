@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { RESERVED_PRODUCT_NAMES } from "@open-design/contracts";
+import { RESERVED_PRODUCT_NAMES } from "@opendesignai/contracts";
 import {
   isRegistryLink,
   parseRegistry,

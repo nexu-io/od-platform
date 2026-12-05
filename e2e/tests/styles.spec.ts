@@ -1,4 +1,4 @@
-import { findGlobalSelectors } from "@open-design/contracts/testing";
+import { findGlobalSelectors } from "@opendesignai/contracts/testing";
 import { expect, test, type Page } from "@playwright/test";
 
 /** Top-level cascade layer names, in the order the document establishes them. */

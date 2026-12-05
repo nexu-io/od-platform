@@ -5,7 +5,7 @@
  * (for example openmotion) start its app inside a published shell with one
  * command, without cloning od-platform.
  */
-import { isProductName } from "@open-design/contracts";
+import { isProductName } from "@opendesignai/contracts";
 
 export interface DevRuntimeOptions {
   /** Product name from the product's `open-design.json`. */

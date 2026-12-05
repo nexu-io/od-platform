@@ -21,7 +21,7 @@ export default defineConfig({
     // and the output may import only these packages.
     neverBundle: [/^react(?:\/|$)/],
     onlyBundle: [],
-    onlyImport: ["react", "@open-design/contracts", "@open-design/shell-sdk"],
+    onlyImport: ["react", "@opendesignai/contracts", "@opendesignai/shell-sdk"],
   },
   plugins: [
     {
@@ -31,7 +31,7 @@ export default defineConfig({
       resolveId(source, importer) {
         if (!importer || source !== "../index.ts") return null;
         if (!dirname(importer).startsWith(reactDir)) return null;
-        return { id: "@open-design/shell-sdk", external: true };
+        return { id: "@opendesignai/shell-sdk", external: true };
       },
     },
   ],

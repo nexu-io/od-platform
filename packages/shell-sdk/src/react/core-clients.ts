@@ -2,7 +2,7 @@
  * The capability groups the adapters call. Internal to this entry: products get the whole SDK,
  * with the shell's capability list, from `useShellSdk()` or `connectShell()`.
  */
-import type { UniversalHostBridge } from "@open-design/contracts";
+import type { UniversalHostBridge } from "@opendesignai/contracts";
 import { createShellSdk, type ShellSdk } from "../index.ts";
 
 /** `i18n@1`, `chrome@1` and `tracking@1`: core capabilities, whose groups always exist. */

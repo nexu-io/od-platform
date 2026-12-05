@@ -1,5 +1,5 @@
 {
-  "name": "@open-design/dev-runtime",
+  "name": "@opendesignai/dev-runtime",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -18,7 +18,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@open-design/contracts": "workspace:*"
+    "@opendesignai/contracts": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

@@ -2,9 +2,9 @@
 // The SDK and its React entry as a product installs them: packed tarballs, with the product's
 // own React as the peer. Server rendering keeps this to Node; hooks fail if the entry gets a
 // React copy of its own.
-import { createFakeHost } from "@open-design/contracts/testing";
-import { connectShell } from "@open-design/shell-sdk";
-import { ShellProvider, createI18n, createTracker } from "@open-design/shell-sdk/react";
+import { createFakeHost } from "@opendesignai/contracts/testing";
+import { connectShell } from "@opendesignai/shell-sdk";
+import { ShellProvider, createI18n, createTracker } from "@opendesignai/shell-sdk/react";
 import { createElement as h } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";

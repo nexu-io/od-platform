@@ -33,7 +33,7 @@ import { apiOf, compareApis, splitStatements } from "./lib/api-diff.mjs";
  */
 const ENTRIES = [
   {
-    entry: "@open-design/contracts",
+    entry: "@opendesignai/contracts",
     declarations: "packages/contracts/dist/index.d.ts",
     sources: "packages/contracts/src",
     parts: [
@@ -49,23 +49,32 @@ const ENTRIES = [
     ],
   },
   {
-    entry: "@open-design/contracts/testing",
+    entry: "@opendesignai/contracts/testing",
     declarations: "packages/contracts/dist/testing.d.ts",
     sources: "packages/contracts/src/testing",
     parts: [{ snapshot: "packages/contracts/api/contracts-testing.api.d.ts" }],
   },
   {
-    entry: "@open-design/shell-sdk",
+    entry: "@opendesignai/shell-sdk",
     declarations: "packages/shell-sdk/dist/index.d.ts",
     sources: "packages/shell-sdk/src",
     parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk.api.d.ts" }],
   },
   {
-    entry: "@open-design/shell-sdk/react",
+    entry: "@opendesignai/shell-sdk/react",
     declarations: "packages/shell-sdk/dist/react.d.ts",
     sources: "packages/shell-sdk/src/react",
     parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk-react.api.d.ts" }],
   },
+];
+/**
+ * Packages renamed before their first publication. Snapshots on a base from before the rename
+ * spell the old names; the base is read under the new ones, so every declaration is still
+ * compared. Remove an entry once no base predates its rename.
+ */
+const RENAMED_PACKAGES = [
+  ["@open-design/contracts", "@opendesignai/contracts"],
+  ["@open-design/shell-sdk", "@opendesignai/shell-sdk"],
 ];
 const API_DIRS = [...new Set(ENTRIES.flatMap((e) => e.parts.map((p) => dirname(p.snapshot))))];
 const SNAPSHOT_FILE = /\.api\.d\.ts$/;
@@ -159,7 +168,9 @@ function checkBase(base) {
     return [base.error];
   }
   const files = listSnapshots((dir) => git(["ls-tree", "--name-only", `${base.sha}:${dir}`]));
-  const apis = readApis(files, (file) => git(["show", `${base.sha}:${file}`]).join("\n"));
+  const apis = readApis(files, (file) =>
+    underCurrentNames(git(["show", `${base.sha}:${file}`]).join("\n")),
+  );
   if (apis.size === 0) {
     console.warn(`API base check skipped: no API snapshots at ${base.label}.`);
     return [];
@@ -208,6 +219,11 @@ function listSnapshots(list) {
       .filter((name) => SNAPSHOT_FILE.test(name))
       .map((name) => join(dir, name)),
   ).toSorted();
+}
+
+/** A base snapshot with renamed packages spelled by their current names. */
+function underCurrentNames(text) {
+  return RENAMED_PACKAGES.reduce((out, [from, to]) => out.replaceAll(from, to), text);
 }
 
 /** Entry → API, from snapshot files (current layout, or the single-file layout before it). */

@@ -9,7 +9,7 @@ import {
   provideCapability,
   type HostCapabilityProvider,
   type LeaveGuard,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 
 /** What `chrome@1` needs from the shell, for the product it is bound to. */
 export interface ChromeHost {
