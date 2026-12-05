@@ -4,6 +4,7 @@ import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
 import { placeholderProviders } from "./bridge/placeholders.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
+import { storageProvider } from "./bridge/storage.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
 import { buildCatalog, isLoadable, type ShellProduct } from "./products/catalog.ts";
 import { createSessions, type Sessions } from "./products/sessions.ts";
@@ -12,6 +13,7 @@ import type { HistoryCoordinator } from "./routing/history.ts";
 import { createLeaveGuards, type LeaveGuards } from "./routing/leave.ts";
 import type { ShellNavigation } from "./routing/navigation.ts";
 import { compileRedirects, matchRedirect, type RedirectTable } from "./routing/redirects.ts";
+import { createPersistence, type PersistenceOptions } from "./storage/persistence.ts";
 import type { ShellRegistry } from "./registry.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
@@ -27,6 +29,7 @@ export interface Shell {
   guards: LeaveGuards;
   projects: ReturnType<typeof createProjects>;
   events: ReturnType<typeof createEvents>;
+  storage: ReturnType<typeof createPersistence>["shell"];
   /** Set by `connectNavigation` once the router exists. */
   navigation: ShellNavigation;
   /** The new URL for an old one, while the product that owns it is enabled. */
@@ -45,6 +48,7 @@ export interface ShellOptions {
   ask(message: string): boolean | Promise<boolean>;
   setDocumentTitle(title: string): void;
   defaultTitle: string;
+  storage?: Omit<PersistenceOptions, "legacyKeys">;
 }
 
 export function createShell(options: ShellOptions): Shell {
@@ -53,6 +57,17 @@ export function createShell(options: ShellOptions): Shell {
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
   const rules = compileRedirects(redirectTable as RedirectTable);
+  const storageSettings = new Map(
+    products.flatMap(({ name, manifest }) =>
+      manifest?.od.storage ? [[name, manifest.od.storage]] : [],
+    ),
+  );
+  const persistence = createPersistence({
+    ...options.storage,
+    legacyKeys: new Map(
+      [...storageSettings].map(([name, storage]) => [name, storage.legacyKeys ?? []]),
+    ),
+  });
   let titleOwner: string | null = null;
   const shell: Shell = {
     locale,
@@ -64,6 +79,7 @@ export function createShell(options: ShellOptions): Shell {
     guards,
     projects: createProjects(),
     events: createEvents(sessions),
+    storage: persistence.shell,
     navigation: unconnected,
     redirect(location) {
       const found = matchRedirect(rules, location);
@@ -86,6 +102,9 @@ export function createShell(options: ShellOptions): Shell {
       return [
         ...placeholderProviders(locale),
         shell.events.provider,
+        storageProvider(
+          persistence.forProduct(product, storageSettings.get(product)?.schemaVersion),
+        ),
         chromeProvider(host),
         projectsProvider(shell.projects, guardActive),
       ];
@@ -109,6 +128,7 @@ export function shellOffer(locale: string): HostOffer {
   return offerOf([
     ...placeholderProviders(locale),
     createEvents(createSessions()).provider,
+    storageProvider(createPersistence().shell),
     chromeProvider(inert),
     projectsProvider(createProjects(), () => false),
   ]);

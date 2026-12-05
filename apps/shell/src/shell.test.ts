@@ -56,7 +56,7 @@ describe("resolveHome", () => {
 });
 
 describe("shellOffer", () => {
-  it("offers every capability B2a provides, at spec version 1", () => {
+  it("offers the implemented and degraded capabilities at spec version 1", () => {
     const offer = shellOffer("en");
     expect(offer.specVersion).toBe("1");
     expect(offer.capabilities.map((c) => c.name).toSorted()).toEqual([
@@ -69,6 +69,12 @@ describe("shellOffer", () => {
       "storage",
       "tracking",
     ]);
+    expect(
+      offer.capabilities
+        .filter(({ status }) => status === "available")
+        .map(({ name }) => name)
+        .toSorted(),
+    ).toEqual(["chrome", "events", "projects", "storage"]);
   });
 });
 

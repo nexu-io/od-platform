@@ -76,7 +76,6 @@ describe("offerOf", () => {
       billing: "degraded",
       tracking: "degraded",
       i18n: "degraded",
-      storage: "degraded",
       chrome: "available",
     });
     expect(offer.capabilities.every((c) => c.version.startsWith("1."))).toBe(true);
@@ -90,7 +89,7 @@ describe("placeholder providers", () => {
       ok: true,
       data: { state: "unavailable" },
     });
-    await expect(bridge.invoke("storage@1", "set", { key: "k", value: 1 })).resolves.toMatchObject({
+    await expect(bridge.invoke("session@1", "savePendingIntent", {})).resolves.toMatchObject({
       ok: false,
       error: { code: "UNSUPPORTED" },
     });

@@ -2,7 +2,7 @@
  * B2a's capability providers: just enough for products to negotiate and mount. Each returns a
  * fixed value or `UNSUPPORTED`, and is offered as `degraded` so products and tests can tell.
  * B2b replaces them with the providers taken from openmotion (session, billing, tracking,
- * i18n, storage, theme). `chrome@1` is real where routing needs it (`chrome.ts`).
+ * i18n, theme). `chrome@1` is real where routing needs it (`chrome.ts`).
  */
 import {
   hostErr,
@@ -54,15 +54,6 @@ export function placeholderProviders(locale: string): HostCapabilityProvider[] {
             ? hostOk({ locale })
             : hostErr("INVALID_PARAMS", `the B2a shell only offers ${locale}`),
         listLocales: () => hostOk({ locales: [{ code: locale, label: locale }] }),
-      },
-      PLACEHOLDER,
-    ),
-    provideCapability(
-      "storage@1",
-      {
-        get: () => hostOk({ value: null }),
-        set: () => hostErr("UNSUPPORTED", LATER),
-        remove: () => hostOk(null),
       },
       PLACEHOLDER,
     ),

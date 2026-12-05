@@ -1,0 +1,74 @@
+import type { LegacyStorageKey } from "@opendesignai/contracts";
+
+export const LEGACY_THEME_KEY = "hf-studio-ui-preferences";
+
+export const SHELL_LEGACY_KEYS: readonly LegacyStorageKey[] = [
+  { key: "device-id", legacy: "openmotion:tracking:device_id" },
+  { key: "locale", legacy: "motion.studio.locale" },
+  { key: "theme", legacy: LEGACY_THEME_KEY },
+];
+
+export interface LegacyValue {
+  key: string;
+  read(raw: string): string | null;
+  merge(value: string | null, raw: string | null): string | null;
+}
+
+export function legacyValue(owner: string, key: string, area: string): LegacyValue {
+  if (key !== LEGACY_THEME_KEY || area !== "local") {
+    return { key, read: (raw) => raw, merge: (value) => value };
+  }
+  const shell = owner === "shell";
+  return {
+    key,
+    read(raw) {
+      const parsed = readPreferences(raw);
+      if (!parsed) return shell ? null : raw;
+      if (!shell && Object.keys(select(parsed, true)).length === 0) return raw;
+      return serialize(select(parsed, shell));
+    },
+    merge(value, raw) {
+      const old = readPreferences(raw) ?? {};
+      const next = readPreferences(value);
+      if (value !== null && !next) {
+        if (shell || Object.keys(select(old, true)).length > 0) {
+          throw new Error("legacy preferences must be a JSON object");
+        }
+        return value;
+      }
+      if (
+        !shell &&
+        next &&
+        Object.keys(select(old, true)).length === 0 &&
+        Object.keys(select(next, true)).length === 0
+      )
+        return value;
+      // The old SPA stores theme and product preferences in the same JSON object.
+      return serialize({ ...select(old, !shell), ...select(next ?? {}, shell) });
+    },
+  };
+}
+
+function readPreferences(raw: string | null): Record<string, unknown> | null {
+  if (raw === null) return null;
+  try {
+    const data: unknown = JSON.parse(raw);
+    return typeof data === "object" && data !== null && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function select(preferences: Record<string, unknown>, shell: boolean) {
+  return Object.fromEntries(
+    Object.entries(preferences).filter(
+      ([key]) => (key === "theme" || key === "embeddedTheme") === shell,
+    ),
+  );
+}
+
+function serialize(data: Record<string, unknown>): string | null {
+  return Object.keys(data).length === 0 ? null : JSON.stringify(data);
+}

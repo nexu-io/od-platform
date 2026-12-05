@@ -1,3 +1,5 @@
+import { storageKey } from "@opendesignai/contracts";
+
 /**
  * Only the shell reloads the page (B2 decision 9; contract §4). When a lazily loaded chunk
  * fails, after a deploy replaced it, Vite fires `vite:preloadError` on `window`; the shell
@@ -7,7 +9,7 @@
  *
  * @internal Exported for its tests; knip --production ignores it.
  */
-export const CHUNK_RELOAD_KEY = "od.shell.v1.chunk-reload";
+export const CHUNK_RELOAD_KEY = storageKey("shell", "chunk-reload");
 /** @internal Exported for its tests; knip --production ignores it. */
 export const CHUNK_RELOAD_COOLDOWN_MS = 15_000;
 

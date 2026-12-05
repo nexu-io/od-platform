@@ -38,6 +38,7 @@ const shell = createShell({
     document.title = title;
   },
   defaultTitle: document.title,
+  storage: { dualWrite: import.meta.env.VITE_OD_STORAGE_DUAL_WRITE !== "0" },
 });
 const router = createShellRouter(shell);
 shell.navigation = createNavigation({

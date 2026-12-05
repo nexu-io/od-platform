@@ -1,0 +1,306 @@
+import { describe, expect, it, vi } from "vitest";
+import type { LegacyStorageKey } from "@opendesignai/contracts";
+import { checkHost } from "@opendesignai/contracts/testing";
+import { createProductBridge } from "../bridge/product-bridge.ts";
+import { storageProvider } from "../bridge/storage.ts";
+import { createShell } from "../shell.ts";
+import type { HistoryCoordinator } from "../routing/history.ts";
+import { createPersistence, type StorageBackend } from "./persistence.ts";
+
+function memory() {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => {
+      data.set(key, value);
+    },
+    removeItem: (key) => {
+      data.delete(key);
+    },
+  } satisfies StorageBackend;
+}
+
+function stores() {
+  const local = memory();
+  const session = memory();
+  return {
+    local,
+    session,
+    open: (area: "local" | "session") => (area === "local" ? local : session),
+  };
+}
+
+const mapped: LegacyStorageKey[] = [
+  { key: "draft", legacy: "old-draft" },
+  { key: "draft:*", legacy: "old-draft:*", area: "session" },
+];
+
+function shellFor(dualWrite: boolean) {
+  const storage = stores();
+  const shell = createShell({
+    registry: { products: [{ name: "alpha" }, { name: "beta" }] },
+    loaders: [
+      {
+        sourceFor: ({ name }) => ({
+          kind: "package",
+          manifest: {
+            name,
+            specVersion: "1",
+            version: "0.0.0",
+            title: name,
+            od: {
+              kind: "product",
+              capabilities: ["storage@1"],
+              app: { mount: { expose: "./App", version: "1" } },
+              storage: { schemaVersion: 2, legacyKeys: name === "alpha" ? mapped : [] },
+            },
+          },
+          load: async () => ({}),
+        }),
+      },
+    ],
+    history: {} as HistoryCoordinator,
+    locale: "en",
+    ask: () => true,
+    setDocumentTitle() {},
+    defaultTitle: "OpenDesign",
+    storage: { open: storage.open, dualWrite },
+  });
+  const alpha = createProductBridge("alpha", shell.providersFor("alpha"));
+  const beta = createProductBridge("beta", shell.providersFor("beta"));
+  shell.sessions.register("alpha", { emit: alpha.emit, disposed: Promise.resolve() });
+  return { ...storage, alpha, beta };
+}
+
+describe("storage@1", () => {
+  it("runs the shared host checks against the real shell with manifest storage bindings", async () => {
+    const { alpha, local } = shellFor(false);
+    const result = await checkHost(alpha.bridge, {
+      storage: {
+        key: "draft",
+        legacyKey: "old-draft",
+        schemaVersion: 2,
+        read: local.getItem,
+        seed: local.setItem,
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.checks.every(({ status }) => status === "pass")).toBe(true);
+  });
+
+  it.each([true, false])(
+    "only dual-writes an allowlisted key when enabled (%s)",
+    async (dualWrite) => {
+      const { alpha, beta, local, session } = shellFor(dualWrite);
+      local.setItem("old-draft", "old local");
+      local.setItem("old-draft:p_123", "wrong area");
+      session.setItem("old-draft:p_123", "old session");
+      local.setItem("other", "old unlisted");
+
+      const set = (key: string, area?: "session") =>
+        alpha.bridge.invoke("storage@1", "set", { key, value: "new", ...(area && { area }) });
+      for (const result of [
+        await set("draft"),
+        await set("draft:p_123", "session"),
+        await set("other"),
+      ]) {
+        expect(result).toEqual({ ok: true, data: null });
+      }
+
+      expect(local.getItem("od.alpha.v2.draft")).toBe("new");
+      expect(session.getItem("od.alpha.v2.draft:p_123")).toBe("new");
+      expect(local.getItem("od.alpha.v2.other")).toBe("new");
+      expect(local.getItem("old-draft")).toBe(dualWrite ? "new" : "old local");
+      expect(session.getItem("old-draft:p_123")).toBe(dualWrite ? "new" : "old session");
+      expect(local.getItem("old-draft:p_123")).toBe("wrong area");
+      expect(local.getItem("other")).toBe("old unlisted");
+
+      await expect(beta.bridge.invoke("storage@1", "get", { key: "draft" })).resolves.toEqual({
+        ok: true,
+        data: { value: null },
+      });
+      await expect(alpha.bridge.invoke("storage@1", "remove", { key: "draft" })).resolves.toEqual({
+        ok: true,
+        data: null,
+      });
+      expect(local.getItem("old-draft")).toBe(dualWrite ? null : "old local");
+      await expect(alpha.bridge.invoke("storage@1", "get", { key: "draft" })).resolves.toEqual({
+        ok: true,
+        data: { value: null },
+      });
+    },
+  );
+
+  it.each([
+    { key: "" },
+    { key: "some space" },
+    { key: "a".repeat(129) },
+    { key: "draft", area: null },
+    { key: "draft", area: "disk" },
+  ])("rejects invalid arguments %j", async (params) => {
+    const { alpha } = shellFor(true);
+    for (const method of ["get", "set", "remove"]) {
+      await expect(
+        alpha.bridge.invoke("storage@1", method, { ...params, value: "new" }),
+      ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+    }
+  });
+
+  it("rejects non-string values", async () => {
+    const { alpha } = shellFor(true);
+    await expect(
+      alpha.bridge.invoke("storage@1", "set", { key: "draft", value: 42 }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+  });
+
+  it("reports quota errors and rolls back a write if the legacy copy fails", async () => {
+    const local = memory();
+    local.setItem("od.alpha.v1.draft", "current");
+    local.setItem("old-draft", "previous");
+    const store = {
+      ...local,
+      setItem(key: string, value: string) {
+        if (key === "old-draft") throw new DOMException("Full", "QuotaExceededError");
+        local.setItem(key, value);
+      },
+    };
+    const persistence = createPersistence({
+      open: () => store,
+      legacyKeys: new Map([["alpha", mapped]]),
+    });
+    const { bridge } = createProductBridge("alpha", [
+      storageProvider(persistence.forProduct("alpha")),
+    ]);
+    await expect(
+      bridge.invoke("storage@1", "set", { key: "draft", value: "new" }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "QUOTA_EXCEEDED" } });
+    expect(local.getItem("od.alpha.v1.draft")).toBe("current");
+    expect(local.getItem("old-draft")).toBe("previous");
+  });
+});
+
+describe("persistence", () => {
+  it("copies an old value once, prefers the new one and preserves the source", () => {
+    const { local, session, open } = stores();
+    const options = { open, dualWrite: false, legacyKeys: new Map([["alpha", mapped]]) };
+    const product = createPersistence(options).forProduct("alpha", 2);
+    local.setItem("old-draft", "old");
+    expect(product.get("draft")).toBe("old");
+    expect(local.getItem("od.alpha.v2.draft")).toBe("old");
+    expect(local.getItem("old-draft")).toBe("old");
+    local.setItem("od.alpha.v2.draft", "new");
+    expect(product.get("draft")).toBe("new");
+    local.removeItem("od.alpha.v2.draft");
+    expect(createPersistence(options).forProduct("alpha", 2).get("draft")).toBeNull();
+
+    session.setItem("old-draft:p_123", "old");
+    product.remove("draft:p_123", "session");
+    expect(
+      createPersistence(options).forProduct("alpha", 2).get("draft:p_123", "session"),
+    ).toBeNull();
+    expect(session.getItem("old-draft:p_123")).toBe("old");
+  });
+
+  it("disables colliding claims in the same area, including prefix intersections", () => {
+    const { local, session, open } = stores();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const legacyKeys = new Map<string, LegacyStorageKey[]>([
+      ["alpha", [{ key: "draft:*", legacy: "old:*" }]],
+      [
+        "beta",
+        [
+          { key: "draft", legacy: "old:one" },
+          { key: "draft:*", legacy: "old:two*" },
+        ],
+      ],
+      ["gamma", [{ key: "draft", legacy: "old:one", area: "session" }]],
+    ]);
+    try {
+      const persistence = createPersistence({ open, legacyKeys });
+      local.setItem("old:one", "local");
+      local.setItem("old:two123", "local");
+      session.setItem("old:one", "session");
+      expect(persistence.forProduct("alpha").get("draft:one")).toBeNull();
+      expect(persistence.forProduct("beta").get("draft")).toBeNull();
+      expect(persistence.forProduct("beta").get("draft:123")).toBeNull();
+      persistence.forProduct("alpha").set("draft:one", "isolated");
+      expect(local.getItem("old:one")).toBe("local");
+      expect(persistence.forProduct("gamma").get("draft", "session")).toBe("session");
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("rules out exact duplicate claims and aliases into the platform namespace", () => {
+    const { local, open } = stores();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const legacyKeys = new Map<string, LegacyStorageKey[]>([
+      [
+        "alpha",
+        [
+          { key: "draft", legacy: "old-draft" },
+          { key: "new:*", legacy: "od*" },
+        ],
+      ],
+      ["beta", [{ key: "draft", legacy: "old-draft" }]],
+    ]);
+    try {
+      const persistence = createPersistence({ open, legacyKeys });
+      local.setItem("old-draft", "previous");
+      local.setItem("od.beta.v1.draft", "beta's current value");
+      const alpha = persistence.forProduct("alpha");
+      expect(alpha.get("draft")).toBeNull();
+      expect(persistence.forProduct("beta", 2).get("draft")).toBeNull();
+      expect(alpha.get("new:.beta.v1.draft")).toBeNull();
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([true, false])(
+    "migrates shell device, locale and theme; dual-write is %s",
+    (dualWrite) => {
+      const { local, open } = stores();
+      const prefs = "hf-studio-ui-preferences";
+      const legacyKeys = new Map([["alpha", [{ key: prefs, legacy: prefs }]]]);
+      const persistence = createPersistence({ open, legacyKeys, dualWrite });
+      const product = persistence.forProduct("alpha");
+      const shell = persistence.shell;
+      local.setItem("openmotion:tracking:device_id", "old-device");
+      local.setItem("motion.studio.locale", "en");
+      local.setItem(prefs, '{"theme":"dark","embeddedTheme":"system","dockLayout":{} }');
+
+      expect(shell.get("device-id")).toBe("old-device");
+      expect(shell.get("locale")).toBe("en");
+      expect(shell.get("theme")).toBe('{"theme":"dark","embeddedTheme":"system"}');
+      expect(product.get(prefs)).toBe('{"dockLayout":{}}');
+      shell.set("device-id", "new-device");
+      shell.set("locale", "ja");
+      shell.set("theme", '{"theme":"light","embeddedTheme":"dark"}');
+      product.set(prefs, '{"dockLayout":{"updated":true}}');
+      shell.set("unlisted", "shell only");
+
+      expect(local.getItem("od.shell.v1.device-id")).toBe("new-device");
+      expect(local.getItem("od.shell.v1.locale")).toBe("ja");
+      expect(local.getItem("od.shell.v1.theme")).toBe('{"theme":"light","embeddedTheme":"dark"}');
+      expect(local.getItem("openmotion:tracking:device_id")).toBe(
+        dualWrite ? "new-device" : "old-device",
+      );
+      expect(local.getItem("motion.studio.locale")).toBe(dualWrite ? "ja" : "en");
+      expect(JSON.parse(local.getItem(prefs) ?? "{}")).toEqual(
+        dualWrite
+          ? { theme: "light", embeddedTheme: "dark", dockLayout: { updated: true } }
+          : { theme: "dark", embeddedTheme: "system", dockLayout: {} },
+      );
+      expect(local.getItem("unlisted")).toBeNull();
+      product.remove(prefs);
+      expect(JSON.parse(local.getItem(prefs) ?? "{}")).toEqual(
+        dualWrite
+          ? { theme: "light", embeddedTheme: "dark" }
+          : { theme: "dark", embeddedTheme: "system", dockLayout: {} },
+      );
+    },
+  );
+});
