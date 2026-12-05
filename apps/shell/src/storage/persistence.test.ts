@@ -5,6 +5,7 @@ import { createProductBridge } from "../bridge/product-bridge.ts";
 import { storageProvider } from "../bridge/storage.ts";
 import { createShell } from "../shell.ts";
 import type { HistoryCoordinator } from "../routing/history.ts";
+import { LEGACY_THEME_KEY } from "./legacy-preferences.ts";
 import { createPersistence, type StorageBackend } from "./persistence.ts";
 
 function memory() {
@@ -180,6 +181,127 @@ describe("storage@1", () => {
 });
 
 describe("persistence", () => {
+  it.each([true, false])("frees space for the removal marker with dual-write %s", (dualWrite) => {
+    const current = "od.alpha.v2.draft";
+    const marker = `od.shell.v1.legacy-migrated.${current}`;
+    const legacy = "old-draft";
+    const local = memory();
+    const saved = "x".repeat(8_192);
+    local.setItem(legacy, saved);
+    local.setItem(current, saved);
+    const store = {
+      ...local,
+      setItem(key: string, value: string) {
+        if (key === marker && (local.getItem(current) || (dualWrite && local.getItem(legacy)))) {
+          throw new DOMException("Full", "QuotaExceededError");
+        }
+        local.setItem(key, value);
+      },
+    };
+    const options = { open: () => store, dualWrite, legacyKeys: new Map([["alpha", mapped]]) };
+    createPersistence(options).forProduct("alpha", 2).remove("draft");
+
+    expect(local.getItem(current)).toBeNull();
+    expect(local.getItem(legacy)).toBe(dualWrite ? null : saved);
+    expect(local.getItem(marker)).toBe("1");
+    local.setItem(legacy, "written by the old SPA");
+    expect(createPersistence(options).forProduct("alpha", 2).get("draft")).toBeNull();
+  });
+
+  it("restores both copies when the removal marker still exceeds quota", async () => {
+    const local = memory();
+    local.setItem("od.alpha.v1.draft", "current");
+    local.setItem("old-draft", "previous");
+    const marker = "od.shell.v1.legacy-migrated.od.alpha.v1.draft";
+    const store = {
+      ...local,
+      setItem(key: string, value: string) {
+        if (key === marker) throw new DOMException("Full", "QuotaExceededError");
+        local.setItem(key, value);
+      },
+    };
+    const persistence = createPersistence({
+      open: () => store,
+      legacyKeys: new Map([["alpha", mapped]]),
+    });
+    const { bridge } = createProductBridge("alpha", [
+      storageProvider(persistence.forProduct("alpha")),
+    ]);
+    await expect(bridge.invoke("storage@1", "remove", { key: "draft" })).resolves.toMatchObject({
+      ok: false,
+      error: { code: "QUOTA_EXCEEDED" },
+    });
+    expect(local.getItem("od.alpha.v1.draft")).toBe("current");
+    expect(local.getItem("old-draft")).toBe("previous");
+    expect(local.getItem(marker)).toBeNull();
+  });
+
+  it.each(["theme", "product"] as const)(
+    "retains both legacy preference fields when the %s write starts first",
+    (first) => {
+      const local = memory();
+      const prefs = LEGACY_THEME_KEY;
+      local.setItem(prefs, '{"theme":"dark","panel":1}');
+      let duringRead: (() => void) | undefined;
+      const store = {
+        ...local,
+        getItem(key: string) {
+          const previous = local.getItem(key);
+          if (key === prefs && duringRead) {
+            const write = duringRead;
+            duringRead = undefined;
+            write();
+          }
+          return previous;
+        },
+      };
+      const options = {
+        open: () => store,
+        legacyKeys: new Map([["alpha", [{ key: "ui", legacy: prefs }]]]),
+      };
+      const { shell } = createPersistence(options);
+      const product = createPersistence(options).forProduct("alpha");
+      const writeTheme = () => shell.set("theme", '{"theme":"light"}');
+      const writeProduct = () => product.set("ui", '{"panel":2}');
+      duringRead = first === "theme" ? writeProduct : writeTheme;
+      const writeFirst = first === "theme" ? writeTheme : writeProduct;
+      writeFirst();
+
+      expect(shell.get("theme")).toBe('{"theme":"light"}');
+      expect(product.get("ui")).toBe('{"panel":2}');
+      expect(JSON.parse(local.getItem(prefs) ?? "{}")).toEqual({ theme: "light", panel: 2 });
+    },
+  );
+
+  it.each(["opaque", "", '{ "panel": 2 }'])(
+    "preserves the original product preferences %j when there is no legacy theme to clear",
+    (value) => {
+      const { local, open } = stores();
+      const prefs = LEGACY_THEME_KEY;
+      const persistence = createPersistence({
+        open,
+        legacyKeys: new Map([["alpha", [{ key: "ui", legacy: prefs }]]]),
+      });
+      const product = persistence.forProduct("alpha");
+      product.set("ui", value);
+      persistence.shell.remove("theme");
+
+      expect(product.get("ui")).toBe(value);
+      expect(local.getItem(prefs)).toBe(value);
+    },
+  );
+
+  it("clears legacy theme fields while retaining product preferences", () => {
+    const { local, open } = stores();
+    const prefs = LEGACY_THEME_KEY;
+    local.setItem(prefs, '{"theme":"dark","embeddedTheme":"system","panel":2}');
+    const { shell } = createPersistence({ open });
+    shell.remove("theme");
+
+    expect(shell.get("theme")).toBeNull();
+    expect(local.getItem(prefs)).toBe('{"panel":2}');
+  });
+
   it("copies an old value once, prefers the new one and preserves the source", () => {
     const { local, session, open } = stores();
     const options = { open, dualWrite: false, legacyKeys: new Map([["alpha", mapped]]) };

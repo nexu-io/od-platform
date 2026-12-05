@@ -32,12 +32,11 @@ export function createPersistence({
     };
     const write = (key: string, value: string | null, area: StorageArea) => {
       const { store, current, marker, legacy } = target(key, area);
-      const changes: Change[] = [{ key: current, value }];
-      if (legacy && value === null) changes.unshift({ key: marker, value: "1" });
+      const changes: PendingChange[] = [{ key: current, value }];
       if (legacy && dualWrite) {
-        const raw = store.getItem(legacy.key);
-        changes.push({ key: legacy.key, value: legacy.merge(value, raw) });
+        changes.push({ key: legacy.key, value: (previous) => legacy.merge(value, previous) });
       }
+      if (legacy && value === null) changes.push({ key: marker, value: "1" });
       commit(store, changes);
     };
     return {
@@ -63,20 +62,36 @@ export function createPersistence({
 }
 
 type Change = { key: string; value: string | null };
+type PendingChange = Change | { key: string; value: (previous: string | null) => string | null };
+
+const legacyWriteRevisions = new WeakMap<StorageBackend, number>();
+
+function readForMerge(store: StorageBackend, key: string) {
+  let revision: number | undefined;
+  let previous: string | null;
+  do {
+    revision = legacyWriteRevisions.get(store);
+    previous = store.getItem(key);
+  } while (revision !== legacyWriteRevisions.get(store));
+  return previous;
+}
 
 function apply(store: StorageBackend, { key, value }: Change) {
   if (value === null) store.removeItem(key);
   else store.setItem(key, value);
 }
 
-function commit(store: StorageBackend, changes: readonly Change[]) {
+function commit(store: StorageBackend, changes: readonly PendingChange[]) {
   const applied: Change[] = [];
   try {
-    for (const change of changes) {
-      const previous = store.getItem(change.key);
-      if (previous === change.value) continue;
-      apply(store, change);
-      applied.push({ key: change.key, value: previous });
+    for (const { key, value: next } of changes) {
+      const merge = typeof next === "function";
+      const previous = merge ? readForMerge(store, key) : store.getItem(key);
+      const value = merge ? next(previous) : next;
+      if (previous === value) continue;
+      apply(store, { key, value });
+      applied.push({ key, value: previous });
+      if (merge) legacyWriteRevisions.set(store, (legacyWriteRevisions.get(store) ?? 0) + 1);
     }
   } catch (error) {
     for (const change of applied.toReversed()) apply(store, change);

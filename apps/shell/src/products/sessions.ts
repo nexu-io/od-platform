@@ -1,4 +1,3 @@
-/** Tracks live product sessions until their bridges close. */
 import type { CapabilityId } from "@opendesignai/contracts";
 
 /** @internal Exported for its tests; knip --production ignores it. */

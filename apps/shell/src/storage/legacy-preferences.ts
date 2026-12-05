@@ -29,6 +29,7 @@ export function legacyValue(owner: string, key: string, area: string): LegacyVal
     },
     merge(value, raw) {
       const old = readPreferences(raw) ?? {};
+      if (shell && value === null && Object.keys(select(old, true)).length === 0) return raw;
       const next = readPreferences(value);
       if (value !== null && !next) {
         if (shell || Object.keys(select(old, true)).length > 0) {
