@@ -1,4 +1,5 @@
 import { hostErr, hostOk, isInAppPath, provideCapability } from "@opendesignai/contracts";
+import { storageResult } from "../bridge/storage.ts";
 import { sessionApi } from "./api.ts";
 import { isPendingIntent } from "./intents.ts";
 import type { createSession } from "./session.ts";
@@ -33,15 +34,19 @@ export function sessionProvider(session?: ReturnType<typeof createSession>, prod
       savePendingIntent({ intent }) {
         if (!isPendingIntent(intent))
           return hostErr("INVALID_PARAMS", "Expected a pending intent with an in-app return path");
-        session?.intents.save(intent);
-        return hostOk(null);
+        return storageResult(() => {
+          session?.intents.save(intent);
+          return null;
+        });
       },
       readPendingIntent() {
-        return hostOk({ intent: session?.intents.read()?.intent ?? null });
+        return storageResult(() => ({ intent: session?.intents.read()?.intent ?? null }));
       },
       clearPendingIntent() {
-        session?.intents.clear();
-        return hostOk(null);
+        return storageResult(() => {
+          session?.intents.clear();
+          return null;
+        });
       },
     },
     configured ? {} : { status: "degraded", reason: "The account service is not configured" },

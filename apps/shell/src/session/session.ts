@@ -31,7 +31,7 @@ type SessionOptions = {
   storage: Storage;
   tracking: ReturnType<typeof createTracking>;
   trackingProduct(): string;
-  track(event: TrackEvent): Promise<unknown>;
+  track(event: TrackEvent, signal?: AbortSignal): Promise<unknown>;
   href(): string;
   accountChanged(account: SessionAccount): void;
 };
@@ -79,9 +79,17 @@ export function createSession(options: SessionOptions) {
     for (const listener of listeners) listener();
   }
 
+  function clearSignOutState() {
+    hadSession = false;
+    recoveryReturnTo = undefined;
+    optional(() => storage.remove(hadSessionKey, "session"));
+    optional(() => storage.remove(loginPendingKey, "session"));
+    optional(intents.clear);
+  }
+
   function publish(summary: AccountSummary, change?: SessionChange, fromPeer = false) {
     const previous = view.account;
-    const { account } = summary;
+    const { account, workspaces, appUserId, upgradeHandoff, dev } = summary;
     if (account.state === "signed-in") {
       hadSession = true;
       optedOutInPage = false;
@@ -89,15 +97,9 @@ export function createSession(options: SessionOptions) {
       if (storageFlag(optOutKey)) optional(() => storage.remove(optOutKey));
       optional(intents.restore);
       recoveryReturnTo = undefined;
-      tracking.setIdentity(
-        summary.appUserId ?? account.user?.id ?? null,
-        fromPeer ? "peer" : "local",
-      );
+      tracking.setIdentity(appUserId ?? account.user?.id ?? null, fromPeer ? "peer" : "local");
     } else if (account.state === "signed-out" || account.state === "reauth-required") {
-      if (change === "logout") {
-        hadSession = false;
-        optional(() => storage.remove(hadSessionKey, "session"));
-      }
+      if (change === "logout" && !fromPeer) clearSignOutState();
       tracking.setIdentity(
         null,
         fromPeer || account.state === "reauth-required"
@@ -108,9 +110,14 @@ export function createSession(options: SessionOptions) {
       );
     }
     update({
-      ...summary,
+      account,
+      workspaces,
+      appUserId,
+      upgradeHandoff,
+      dev,
       loading: false,
-      ...(account.state === "signed-in" && { message: "", hasDraft: false }),
+      hasDraft: account.state === "reauth-required" && view.hasDraft,
+      ...(account.state === "signed-in" || change === "logout" ? { message: "" } : {}),
     });
     if (JSON.stringify(previous) !== JSON.stringify(account) || change)
       options.accountChanged(account);
@@ -228,6 +235,7 @@ export function createSession(options: SessionOptions) {
   const sync = sessionSync(storage, (type) => {
     google.cancel();
     if (type === "logout") {
+      clearSignOutState();
       disableGoogleAutoSelect();
       optedOutInPage = true;
       tracking.setIdentity(null, "peer");
@@ -311,7 +319,8 @@ export function createSession(options: SessionOptions) {
     if (tracking.allowed()) params.set("device_id", tracking.getDeviceId());
     const url = api.loginUrl(params);
     if (!url) return false;
-    if (request.intent) intents.save(request.intent);
+    const { intent } = request;
+    if (intent) optional(() => intents.save(intent));
     optional(() => storage.set(loginPendingKey, "1", "session"));
     cancelRead();
     google.cancel();
@@ -328,16 +337,42 @@ export function createSession(options: SessionOptions) {
     return true;
   }
 
+  async function trackSignOut() {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timeout = Promise.withResolvers<void>();
+    const timer = setTimeout(timeout.resolve, 1_000);
+    const send = async () => {
+      await options.track(
+        {
+          event: "ui_click",
+          properties: { page_name: "settings", area: "account", element: "sign_out" },
+        },
+        signal,
+      );
+      if (!signal.aborted) await tracking.flush(signal);
+    };
+    try {
+      await Promise.race([
+        send().catch(() => {
+          // fail-open: tracking failures must not prevent sign-out.
+          return undefined;
+        }),
+        timeout.promise,
+      ]);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  }
+
   async function signOut() {
     if (!api.canSignIn || view.busy) return;
     update({ busy: true, message: "" });
     cancelRead();
     google.cancel();
     try {
-      void options.track({
-        event: "ui_click",
-        properties: { page_name: "settings", area: "account", element: "sign_out" },
-      });
+      await trackSignOut();
       const response = await api.logout();
       if (!response?.ok) {
         update({ message: "Could not sign out. Please try again." });
@@ -345,10 +380,8 @@ export function createSession(options: SessionOptions) {
       }
       cancelRead();
       optedOutInPage = true;
-      recoveryReturnTo = undefined;
       optional(() => storage.set(optOutKey, "1"));
       optional(() => storage.set(suppressOnceKey, "1", "session"));
-      optional(() => storage.remove(loginPendingKey, "session"));
       disableGoogleAutoSelect();
       publish(accountState("signed-out", view.account.guestMode), "logout");
       sync.publish("logout");

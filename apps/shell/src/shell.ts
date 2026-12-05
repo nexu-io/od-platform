@@ -48,6 +48,7 @@ export interface Shell {
   trackShell(
     event: TrackEvent,
     href?: string,
+    signal?: AbortSignal,
   ): ReturnType<ReturnType<typeof createTracking>["track"]>;
   /** Set by `connectNavigation` once the router exists. */
   navigation: ShellNavigation;
@@ -124,7 +125,7 @@ export function createShell(options: ShellOptions): Shell {
       const product = routeProduct(options.history.href()) ?? routeProduct(home);
       return product ? trackingProduct(product.name) : "shell";
     },
-    track: (event) => shell.trackShell(event),
+    track: (event, signal) => shell.trackShell(event, undefined, signal),
     accountChanged: (account) => sessions.broadcast("session@1", "accountChanged", account),
   });
   let titleOwner: string | null = null;
@@ -146,10 +147,10 @@ export function createShell(options: ShellOptions): Shell {
     storage: persistence.shell,
     tracking,
     session,
-    trackShell(event, href = options.history.href()) {
+    trackShell(event, href = options.history.href(), signal) {
       const product = routeProduct(href) ?? routeProduct(home);
       return product
-        ? tracking.track(trackingProduct(product.name), event)
+        ? tracking.track(trackingProduct(product.name), event, signal)
         : Promise.resolve(hostOk({ accepted: false }));
     },
     navigation: unconnected,

@@ -40,15 +40,15 @@ on 8787.
 }
 ```
 
-| Field                   | Rule                                                                                                                                                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).               |
-| `products[].serviceUrl` | `http:` or `https:`, without query or fragment. A path is kept as a prefix (contract §1.4). A product is enabled exactly when it has one; it never leaves the gateway.                    |
-| `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.            |
-| `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.        |
+| Field                   | Rule                                                                                                                                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).                    |
+| `products[].serviceUrl` | `http:` or `https:`, without query or fragment. A path is kept as a prefix (contract §1.4). A product is enabled exactly when it has one; it never leaves the gateway.                         |
+| `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.                 |
+| `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.             |
 | `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. `pricing` is used by the header and One Tap. `mcpSetup` is reserved for the settings page's MCP link. |
-| `services`              | Optional map of named same-origin path prefixes with no query or fragment. Names start with a lowercase letter and can contain letters, digits and hyphens, up to 64 characters.          |
-| `telemetry.sentry`      | Optional browser settings. Supports a public DSN, `environment`, `release`, and `tracesSampleRate` from 0 to 1.                                                                           |
+| `services`              | Optional map of named same-origin path prefixes with no query or fragment. Names start with a lowercase letter and can contain letters, digits and hyphens, up to 64 characters.               |
+| `telemetry.sentry`      | Optional browser settings. Supports a public DSN, `environment`, `release`, and `tracesSampleRate` from 0 to 1.                                                                                |
 
 `home` and `links` are published, so the gateway also refuses either one when it is a URL that
 leads to a product's `serviceUrl`: the same host name, ignoring a trailing dot, and the same

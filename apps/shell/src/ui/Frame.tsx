@@ -1,15 +1,16 @@
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
-import { Breadcrumb } from "./Breadcrumb.tsx";
 import { SessionControls } from "./SessionControls.tsx";
+import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function Frame() {
-  const { products, navigation } = useShell();
+  const { products, links, navigation, session } = useShell();
   const { locale, t } = useShellLanguage();
   const pathname = useBrowserPathname();
   const current = products.find((product) => includesPath(product.basePath, pathname));
+  const pricing = links.pricing;
   return (
     <div className="od-frame">
       <header className="od-frame__header">
@@ -56,7 +57,23 @@ export function Frame() {
               );
             })}
         </nav>
-        <SessionControls />
+        <div className="od-frame__actions">
+          {pricing &&
+            (pricing.startsWith("/") ? (
+              <ShellLink to={pricing}>Pricing</ShellLink>
+            ) : (
+              <a href={pricing} target="_blank" rel="noopener noreferrer">
+                Pricing
+              </a>
+            ))}
+          {session.configured ? (
+            <SessionControls />
+          ) : (
+            <button type="button" disabled data-od-status="degraded" title="Account is unavailable">
+              Account
+            </button>
+          )}
+        </div>
       </header>
       {current && (
         <Breadcrumb

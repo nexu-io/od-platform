@@ -3,9 +3,9 @@ import { isInAppPath, isPlainObject, type SessionAccount } from "@opendesignai/c
 export type AccountSummary = {
   account: SessionAccount;
   workspaces: { id: string; name: string }[];
-  appUserId?: string;
-  upgradeHandoff?: boolean;
-  dev?: boolean;
+  appUserId?: string | undefined;
+  upgradeHandoff?: boolean | undefined;
+  dev?: boolean | undefined;
 };
 
 export function accountState(state: SessionAccount["state"], guestMode?: boolean): AccountSummary {
