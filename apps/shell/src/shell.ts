@@ -2,17 +2,20 @@
 import {
   hostOk,
   productBinding,
+  type BillingSummary,
   type HostCapabilityProvider,
   type HostOffer,
   type TrackEvent,
 } from "@opendesignai/contracts";
+import { billingStatus, createBilling } from "./billing/billing.ts";
+import { createCampaignAttribution } from "./billing/campaigns.ts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
-import { placeholderProviders } from "./bridge/placeholders.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
 import { storageProvider } from "./bridge/storage.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
 import { createI18n, type I18nOptions } from "./i18n/i18n.ts";
+import { createModels } from "./models/models.ts";
 import { buildCatalog, isLoadable, type ShellProduct } from "./products/catalog.ts";
 import { createSessions, type Sessions } from "./products/sessions.ts";
 import type { ProductLoader } from "./products/sources.ts";
@@ -22,6 +25,7 @@ import type { ShellNavigation } from "./routing/navigation.ts";
 import { compileRedirects, matchRedirect, type RedirectTable } from "./routing/redirects.ts";
 import { createPersistence, type PersistenceOptions } from "./storage/persistence.ts";
 import type { ShellRegistry } from "./registry.ts";
+import { serviceEndpoint } from "./service.ts";
 import { sessionProvider } from "./session/provider.ts";
 import { createSession } from "./session/session.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
@@ -45,6 +49,8 @@ export interface Shell {
   storage: ReturnType<typeof createPersistence>["shell"];
   tracking: ReturnType<typeof createTracking>;
   session: ReturnType<typeof createSession>;
+  billing: ReturnType<typeof createBilling>;
+  startBilling(): void;
   trackShell(
     event: TrackEvent,
     href?: string,
@@ -111,6 +117,14 @@ export function createShell(options: ShellOptions): Shell {
     },
   });
   options.setDocumentLocale?.(i18n.getSnapshot().locale);
+  const campaigns = createCampaignAttribution();
+  const models = createModels(registry.services?.product, () =>
+    sessions.broadcast("models@1", "catalogChanged", null),
+  );
+  let catalogScope: string | undefined;
+  const currentProduct = () => routeProduct(options.history.href()) ?? routeProduct(home);
+  const summaryChanged = (summary: BillingSummary) =>
+    sessions.broadcast("billing@1", "summaryChanged", summary);
   const session = createSession({
     product: registry.services?.product,
     auth: registry.services?.auth,
@@ -122,11 +136,43 @@ export function createShell(options: ShellOptions): Shell {
     tracking,
     href: () => options.history.href(),
     trackingProduct: () => {
-      const product = routeProduct(options.history.href()) ?? routeProduct(home);
+      const product = currentProduct();
       return product ? trackingProduct(product.name) : "shell";
     },
+    pricingAttribution: (at) => campaigns.resolve(at, currentProduct()?.name),
     track: (event, signal) => shell.trackShell(event, undefined, signal),
-    accountChanged: (account) => sessions.broadcast("session@1", "accountChanged", account),
+    accountChanged(account) {
+      const scope = JSON.stringify([account.state, account.user?.id, account.workspace?.id]);
+      if (scope !== catalogScope) {
+        catalogScope = scope;
+        if (models.configured) models.invalidate();
+      }
+      sessions.broadcast("session@1", "accountChanged", account);
+    },
+    billingChanged: summaryChanged,
+  });
+  const billing = createBilling({
+    service: registry.services?.product,
+    links: { ...registry.links },
+    get locale() {
+      return i18n.getSnapshot().locale;
+    },
+    session,
+    storage: persistence.shell,
+    campaigns,
+    homeProduct() {
+      const product = routeProduct(home);
+      return product
+        ? { name: product.name, trackingProduct: trackingProduct(product.name) }
+        : { trackingProduct: "shell" };
+    },
+    track: (product, event) => {
+      void tracking.track(product, event);
+    },
+    catalogChanged: () => {
+      if (models.configured) models.invalidate();
+    },
+    summaryChanged,
   });
   let titleOwner: string | null = null;
   const shell: Shell = {
@@ -147,6 +193,13 @@ export function createShell(options: ShellOptions): Shell {
     storage: persistence.shell,
     tracking,
     session,
+    billing,
+    startBilling() {
+      if (session.configured || registry.links?.pricing || registry.links?.billingConsole) {
+        void campaigns.refresh();
+        billing.start();
+      }
+    },
     trackShell(event, href = options.history.href(), signal) {
       const product = routeProduct(href) ?? routeProduct(home);
       return product
@@ -174,8 +227,9 @@ export function createShell(options: ShellOptions): Shell {
         confirmLeave: (requestId) => guardActive() && guards.confirm(product, requestId),
       };
       return [
-        ...placeholderProviders(),
         sessionProvider(session),
+        billing.provider({ name: product, trackingProduct: trackingProduct(product) }, guardActive),
+        ...(models.configured ? [models.provider] : []),
         trackingProvider(tracking, trackingProduct(product)),
         i18n.provider,
         shell.events.provider,
@@ -202,9 +256,15 @@ export function createShell(options: ShellOptions): Shell {
  */
 export function shellOffer(productService?: string): HostOffer {
   const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
+  const models = createModels(productService, () => {});
   return offerOf([
-    ...placeholderProviders(),
     sessionProvider(undefined, productService),
+    {
+      id: "billing@1",
+      methods: {},
+      ...billingStatus(Boolean(serviceEndpoint(productService, "account/summary"))),
+    },
+    ...(models.configured ? [models.provider] : []),
     trackingProvider(
       { track: async () => hostOk({ accepted: false }), flush: async () => {} },
       "shell",

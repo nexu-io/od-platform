@@ -4,6 +4,7 @@ import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { SessionControls } from "./SessionControls.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
+import { UpgradeDialog } from "./UpgradeDialog.tsx";
 
 export function Frame() {
   const { products, links, navigation, session } = useShell();
@@ -85,6 +86,7 @@ export function Frame() {
       <main className="od-frame__main od:p-5">
         <Outlet />
       </main>
+      <UpgradeDialog />
     </div>
   );
 }

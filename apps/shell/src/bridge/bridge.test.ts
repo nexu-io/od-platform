@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { chromeProvider, type ChromeHost } from "./chrome.ts";
-import { placeholderProviders } from "./placeholders.ts";
 import { createProductBridge, offerOf, SHELL_KIND, SHELL_VERSION } from "./product-bridge.ts";
 
 function host() {
@@ -13,7 +12,7 @@ function host() {
 }
 
 function bridgeWith(chrome: ChromeHost, product = "alpha") {
-  return createProductBridge(product, [...placeholderProviders(), chromeProvider(chrome)]);
+  return createProductBridge(product, [chromeProvider(chrome)]);
 }
 
 describe("createProductBridge", () => {
@@ -68,24 +67,17 @@ describe("createProductBridge", () => {
 });
 
 describe("offerOf", () => {
-  it("offers chrome@1 as available and every B2a placeholder as degraded", () => {
-    const offer = offerOf([...placeholderProviders(), chromeProvider(host())]);
+  it("offers chrome@1 as available and preserves a provider's degraded status", () => {
+    const offer = offerOf([
+      { id: "test@1", methods: {}, status: "degraded" },
+      chromeProvider(host()),
+    ]);
     const statuses = Object.fromEntries(offer.capabilities.map((c) => [c.name, c.status]));
     expect(statuses).toEqual({
-      billing: "degraded",
+      test: "degraded",
       chrome: "available",
     });
     expect(offer.capabilities.every((c) => c.version.startsWith("1."))).toBe(true);
-  });
-});
-
-describe("placeholder providers", () => {
-  it("answer with fixed values or UNSUPPORTED, never by throwing", async () => {
-    const { bridge } = bridgeWith(host());
-    await expect(bridge.invoke("billing@1", "getSummary")).resolves.toEqual({
-      ok: true,
-      data: { available: false },
-    });
   });
 });
 

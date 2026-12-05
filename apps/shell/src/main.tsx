@@ -50,6 +50,7 @@ const shell = createShell({
 telemetry = installShellTelemetry(shell);
 await shell.i18n.loadMessages();
 if (shell.session.configured) shell.session.start();
+shell.startBilling();
 const router = createShellRouter(shell);
 shell.navigation = createNavigation({
   router,

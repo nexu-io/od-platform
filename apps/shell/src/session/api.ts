@@ -1,7 +1,10 @@
-import { isInAppPath, isPlainObject, type SessionAccount } from "@opendesignai/contracts";
+import { isPlainObject, type BillingSummary, type SessionAccount } from "@opendesignai/contracts";
+import { billingSummary } from "../billing/summary.ts";
+import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 
 export type AccountSummary = {
   account: SessionAccount;
+  billing: BillingSummary;
   workspaces: { id: string; name: string }[];
   appUserId?: string | undefined;
   upgradeHandoff?: boolean | undefined;
@@ -9,7 +12,11 @@ export type AccountSummary = {
 };
 
 export function accountState(state: SessionAccount["state"], guestMode?: boolean): AccountSummary {
-  return { account: { state, ...(guestMode !== undefined && { guestMode }) }, workspaces: [] };
+  return {
+    account: { state, ...(guestMode !== undefined && { guestMode }) },
+    billing: { available: false },
+    workspaces: [],
+  };
 }
 
 function role(value: unknown): value is NonNullable<SessionAccount["workspace"]>["role"] {
@@ -19,7 +26,7 @@ function role(value: unknown): value is NonNullable<SessionAccount["workspace"]>
 function readSummary(raw: unknown): AccountSummary {
   if (!isPlainObject(raw)) return accountState("unavailable");
   const guestMode = typeof raw.guestMode === "boolean" ? raw.guestMode : undefined;
-  if (raw.authenticated === false) return accountState("signed-out", guestMode);
+  if (raw.authenticated === false) return signedOut(raw);
   const { user, activeWorkspace } = raw;
   if (
     raw.authenticated !== true ||
@@ -65,6 +72,7 @@ function readSummary(raw: unknown): AccountSummary {
   if (account.workspace) workspaces.set(account.workspace.id, account.workspace.name);
   return {
     account,
+    billing: billingSummary(raw.billing),
     workspaces: [...workspaces].map(([id, name]) => ({ id, name })),
     ...(typeof user.appUserId === "string" && user.appUserId && { appUserId: user.appUserId }),
     upgradeHandoff: raw.upgradeHandoffEnabled !== false,
@@ -72,17 +80,15 @@ function readSummary(raw: unknown): AccountSummary {
   };
 }
 
-function endpoint(prefix: string | undefined, path: string) {
-  if (!prefix || !isInAppPath(prefix) || /[?#]/.test(prefix)) return;
-  return `${prefix.replace(/\/+$/u, "")}/${path}`;
-}
-
-export async function readResponse(response: Response | null): Promise<unknown> {
-  try {
-    return await response?.json();
-  } catch {
-    return null;
-  }
+function signedOut(raw: unknown): AccountSummary {
+  const data = isPlainObject(raw) ? raw : {};
+  return {
+    ...accountState("signed-out", typeof data.guestMode === "boolean" ? data.guestMode : undefined),
+    ...(typeof data.upgradeHandoffEnabled === "boolean" && {
+      upgradeHandoff: data.upgradeHandoffEnabled,
+    }),
+    ...(typeof data.authMode === "string" && { dev: data.authMode === "dev" }),
+  };
 }
 
 export function sessionApi(
@@ -90,29 +96,15 @@ export function sessionApi(
   auth: string | undefined,
   send: typeof fetch = fetch,
 ) {
-  const summary = endpoint(product, "account/summary");
-  const workspace = endpoint(product, "account/workspaces/switch");
-  const login = endpoint(auth, "login");
-  const silentComplete = endpoint(auth, "silent-complete");
-  const logout = endpoint(auth, "logout");
-  const challenge = endpoint(auth, "one-tap/challenge");
-  const exchange = endpoint(auth, "one-tap");
-  const upgrade = endpoint(auth, "upgrade-handoff");
-  async function request(url: string | undefined, init: RequestInit = {}) {
-    if (!url) return null;
-    const timeout = AbortSignal.timeout(15_000);
-    try {
-      return await send(url, {
-        ...init,
-        credentials: "same-origin",
-        cache: "no-store",
-        redirect: "error",
-        signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
-      });
-    } catch {
-      return null;
-    }
-  }
+  const summary = serviceEndpoint(product, "account/summary");
+  const workspace = serviceEndpoint(product, "account/workspaces/switch");
+  const login = serviceEndpoint(auth, "login");
+  const silentComplete = serviceEndpoint(auth, "silent-complete");
+  const logout = serviceEndpoint(auth, "logout");
+  const challenge = serviceEndpoint(auth, "one-tap/challenge");
+  const exchange = serviceEndpoint(auth, "one-tap");
+  const upgrade = serviceEndpoint(auth, "upgrade-handoff");
+  const request = (url: string | undefined, init: RequestInit) => requestService(url, init, send);
 
   function post(url: string | undefined, body?: object, signal?: AbortSignal) {
     return request(url, {
@@ -131,12 +123,7 @@ export function sessionApi(
     async summary(refresh: boolean, signal: AbortSignal) {
       const url = summary && (refresh ? `${summary}?refresh=true` : summary);
       const response = await request(url, { signal });
-      if (response?.status === 401) {
-        const data: unknown = await readResponse(response);
-        const guestMode =
-          isPlainObject(data) && typeof data.guestMode === "boolean" ? data.guestMode : undefined;
-        return accountState("signed-out", guestMode);
-      }
+      if (response?.status === 401) return signedOut(await readResponse(response));
       if (!response?.ok) return accountState("unavailable");
       return readSummary(await readResponse(response));
     },
