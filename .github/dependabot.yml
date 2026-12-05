@@ -1,0 +1,15 @@
+# Keeps the commit SHAs that the workflows pin GitHub Actions to (version in the trailing
+# comment) current, as od-harness does. Only GitHub Actions: npm dependencies are exact versions
+# in the pnpm catalog (pnpm-workspace.yaml) and are upgraded by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # A release has to be a week old before it is proposed.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]

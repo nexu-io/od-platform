@@ -13,7 +13,7 @@
     "lint:scope": "node scripts/check-lint-scope.mjs",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "knip": "knip",
+    "knip": "knip --include-subpath-exports --treat-config-hints-as-errors && knip --production --include-subpath-exports --treat-config-hints-as-errors",
     "size": "od-harness size",
     "ratchet": "od-harness ratchet --base origin/main",
     "check": "pnpm lint && pnpm size && pnpm ratchet && pnpm lint:scope && pnpm format:check && pnpm build && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm license:check && pnpm knip",

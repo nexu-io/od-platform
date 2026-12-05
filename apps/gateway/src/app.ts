@@ -12,7 +12,8 @@ export interface GatewayOptions {
 /**
  * The single entry point in front of every product service.
  *
- * `/api/<product>/*` goes to that product's service, path and query unchanged.
+ * `/api/<product>/*` goes to that product's service, path and query unchanged, below the
+ * service URL's own path if it has one. A redirect from the service reaches the browser as is.
  * A product without a configured service URL is disabled: its API returns 404
  * and the shell does not show it, because `/__od/registry` omits it.
  */
@@ -30,13 +31,25 @@ export function createGateway(options: GatewayOptions): Hono {
     const product = c.req.param("product");
     const serviceUrl = services.get(product);
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404);
-    const incoming = new URL(c.req.url);
-    const target = new URL(incoming.pathname + incoming.search, serviceUrl);
-    return proxy(target, {
+    return proxy(serviceTarget(serviceUrl, new URL(c.req.url)), {
       raw: c.req.raw,
+      // A redirect is the browser's to follow: the gateway passes the 3xx on as it came.
+      redirect: "manual",
       ...(options.fetch ? { customFetch: options.fetch } : {}),
     });
   });
 
   return app;
+}
+
+/**
+ * Where a request goes: the service URL with the request's path appended to the service's own
+ * path (`http://svc/base` + `/api/motion/x` → `http://svc/base/api/motion/x`), and the request's
+ * query. The registry refuses a service URL with a query or fragment (`validateRegistry`).
+ */
+function serviceTarget(serviceUrl: string, incoming: URL): URL {
+  const target = new URL(serviceUrl);
+  target.pathname = `${target.pathname.replace(/\/+$/, "")}${incoming.pathname}`;
+  target.search = incoming.search;
+  return target;
 }

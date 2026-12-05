@@ -29,7 +29,11 @@ type PublishedRegistry = PublicRegistry & ShellSettings;
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
 
-/** True for a value `links` may hold: an in-app path or an `https:` URL. */
+/**
+ * True for a value `links` may hold: an in-app path or an `https:` URL.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
+ */
 export function isRegistryLink(value: unknown): value is string {
   return isInAppPath(value) || (typeof value === "string" && /^https:\/\/[^/\\]/.test(value));
 }
@@ -56,6 +60,8 @@ export function publishRegistry(registry: GatewayRegistry): PublishedRegistry {
 /**
  * Checks a registry file (`registry/products.json`) before the gateway serves it. The gateway
  * refuses to start on a bad file instead of publishing part of it; every problem is listed.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
  */
 export function validateRegistry(value: unknown): string[] {
   if (!isObject(value) || !Array.isArray(value.products)) {
@@ -84,6 +90,10 @@ export function validateRegistry(value: unknown): string[] {
     }
     if ("serviceUrl" in entry && !isServiceUrl(entry.serviceUrl)) {
       problems.push(`${at}.serviceUrl must be an http: or https: URL`);
+    } else if (typeof entry.serviceUrl === "string" && /[?#]/.test(entry.serviceUrl)) {
+      problems.push(
+        `${at}.serviceUrl must have no query or fragment: the gateway forwards the request's own`,
+      );
     } else if (typeof entry.serviceUrl === "string") {
       for (const host of serviceHosts(new URL(entry.serviceUrl))) {
         if (!services.has(host)) services.set(host, `${at} (${String(entry.name)})`);

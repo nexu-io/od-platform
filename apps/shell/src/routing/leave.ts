@@ -6,6 +6,7 @@
  */
 import { LEAVE_GUARD_TIMEOUT_MS, type LeaveGuard } from "@open-design/contracts";
 
+/** @internal Exported for its tests; knip --production ignores it. */
 export type LeaveReason = "navigate" | "unmount" | "close";
 
 export interface LeaveGuards {

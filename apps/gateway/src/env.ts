@@ -11,5 +11,14 @@
 export const registryPath: string | URL =
   process.env.OD_REGISTRY_PATH ?? new URL("../../../registry/products.json", import.meta.url);
 
-/** `PORT`: the port the gateway listens on. Defaults to 8787. */
-export const port = Number(process.env.PORT ?? 8787);
+/**
+ * `PORT`: the port the gateway listens on, an integer from 1 to 65535 written in decimal.
+ * Defaults to 8787 when unset. Any other value, an empty one included, is refused: this throws
+ * with one line that says why, and `main.ts` prints it and exits before listening.
+ */
+export function readPort(): number {
+  const value = process.env.PORT;
+  if (value === undefined) return 8787;
+  if (/^[1-9][0-9]{0,4}$/.test(value) && Number(value) <= 65_535) return Number(value);
+  throw new Error(`PORT must be an integer from 1 to 65535, got ${JSON.stringify(value)}`);
+}

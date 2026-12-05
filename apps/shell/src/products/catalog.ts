@@ -62,6 +62,8 @@ export function isLoadable(product: ShellProduct): boolean {
 /**
  * Text for a locale from a per-locale map (`title_i18n`, `label_i18n`): the exact locale,
  * then the same language (`zh` for `zh-CN`, `zh-CN` for `zh`), then `fallback`.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
  */
 export function localize(
   texts: Readonly<Record<string, string>> | undefined,

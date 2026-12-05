@@ -18,9 +18,14 @@ export interface ShellRegistry extends PublicRegistry {
   links?: Record<string, string>;
 }
 
-export const EMPTY_REGISTRY: ShellRegistry = { products: [] };
+/** What the shell starts with when the registry cannot be read: no products. */
+const EMPTY_REGISTRY: ShellRegistry = { products: [] };
 
-/** How long the shell waits for `/__od/registry` before it starts with no products. */
+/**
+ * How long the shell waits for `/__od/registry` before it starts with no products.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
+ */
 export const REGISTRY_TIMEOUT_MS = 5_000;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -68,6 +73,8 @@ async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistr
  * (`RESERVED_PRODUCT_NAMES`: the gateway refuses those, so one here is not from it) or repeats
  * an earlier one are dropped, as are feature values other than booleans, a `home` that is not
  * an in-app path and links `isRegistryLink` refuses.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
  */
 export function parsePublicRegistry(value: unknown): ShellRegistry {
   if (!isObject(value) || !Array.isArray(value.products)) return EMPTY_REGISTRY;

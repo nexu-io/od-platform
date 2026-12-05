@@ -14,6 +14,7 @@
  */
 import { CAPABILITY_ID_PATTERN, parseCapabilityId, type CapabilityId } from "./capability-id.ts";
 import { isPlainObject } from "./json.ts";
+import { RESERVED_PRODUCT_NAMES } from "./registry.ts";
 
 /** Highest manifest `specVersion` this package understands. */
 export const SPEC_VERSION = "1";
@@ -170,6 +171,8 @@ export function validateManifest(value: unknown): ManifestProblem[] {
       problem("specVersion", 'must be a positive integer string, e.g. "1"', value.specVersion),
     );
   }
+  const reserved =
+    typeof value.name === "string" ? RESERVED_PRODUCT_NAMES.get(value.name) : undefined;
   if (typeof value.name !== "string" || !isProductName(value.name)) {
     problems.push(
       problem(
@@ -178,6 +181,8 @@ export function validateManifest(value: unknown): ManifestProblem[] {
         value.name,
       ),
     );
+  } else if (reserved) {
+    problems.push(problem("name", `is reserved: ${reserved}`, value.name));
   }
   if ("title" in value && (typeof value.title !== "string" || value.title.length === 0)) {
     problems.push(problem("title", "must be a non-empty string", value.title));

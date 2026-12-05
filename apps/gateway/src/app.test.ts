@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
 import { createGateway } from "./app.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
@@ -94,4 +97,64 @@ describe("gateway", () => {
       },
     ]);
   });
+
+  it("forwards to a service URL with a path, keeping the path as a prefix", async () => {
+    for (const serviceUrl of [
+      "http://motion.internal:3000/base",
+      "http://motion.internal:3000/base/",
+    ]) {
+      const seen: string[] = [];
+      const gateway = createGateway({
+        registry: { products: [{ name: "motion", serviceUrl }] },
+        fetch: async (request) => {
+          seen.push(request.url);
+          return new Response("ok");
+        },
+      });
+      await gateway.request("http://od.local/api/motion/projects/p%2F1?limit=5");
+      expect(seen).toEqual(["http://motion.internal:3000/base/api/motion/projects/p%2F1?limit=5"]);
+    }
+  });
 });
+
+describe("gateway: redirects from a product service", () => {
+  const servers: Server[] = [];
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((server) => closeServer(server)));
+  });
+
+  /** A real service on a free port: `/api/motion/old` answers 302 to `/api/motion/new`. */
+  async function redirectingService(): Promise<string> {
+    const server = createServer((request, response) => {
+      if (request.url === "/api/motion/old") {
+        response.writeHead(302, { location: "/api/motion/new", "set-cookie": "seen=1; Path=/" });
+        response.end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.end("followed by the gateway");
+    });
+    servers.push(server);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  it("passes a 3xx through to the browser instead of following it", async () => {
+    const serviceUrl = await redirectingService();
+    const gateway = createGateway({ registry: { products: [{ name: "motion", serviceUrl }] } });
+
+    const res = await gateway.request("http://od.local/api/motion/old");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/api/motion/new");
+    expect(res.headers.get("set-cookie")).toBe("seen=1; Path=/");
+    expect(await res.text()).toBe("");
+  });
+});
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+}

@@ -17,6 +17,9 @@ catalog:
   oxfmt: 0.81.0
   tsdown: 0.23.8
   knip: 6.50.0
+  # package checks tsdown runs after building contracts and shell-sdk (publint, attw)
+  publint: 0.3.25
+  "@arethetypeswrong/core": 0.18.5
   # contract tests (devDependencies only; the contracts package has no runtime dependencies)
   ajv: 8.20.0
   happy-dom: 21.0.4
@@ -38,10 +41,21 @@ catalog:
   # browser tests (e2e/)
   "@playwright/test": 1.65.2
 
-# pnpm installs a version only once it is a day old (minimumReleaseAge). od-harness's first
-# release was published on 2026-12-04; drop this entry in the next change after 2026-12-05.
-minimumReleaseAgeExclude:
-  - "@opendesignai/harness@0.1.0-alpha.0"
+# Supply-chain settings, written out so that a pnpm upgrade that changes a default changes
+# nothing here. Checked against pnpm 12.26.0 (packageManager) and pnpm.io/settings:
+# - minimumReleaseAge: install a version only once it is a day old (1440 minutes, the default).
+#   Exceptions go to minimumReleaseAgeExclude as `name@version`, with the date they can go.
+# - minimumReleaseAgeStrict: when no version is old enough, fail instead of installing a newer
+#   one and adding it to minimumReleaseAgeExclude (the default once minimumReleaseAge is set).
+# - trustPolicy: fail when a version has weaker publishing evidence (trusted publishing,
+#   provenance) than an earlier version of the same package (the default is `off`).
+# - blockExoticSubdeps: only direct dependencies may come from git or tarball URLs (default).
+# - strictDepBuilds: fail on a dependency with a build script nobody reviewed (default).
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true
+trustPolicy: no-downgrade
+blockExoticSubdeps: true
+strictDepBuilds: true
 
 permissions:
   tsdown:

@@ -113,3 +113,22 @@ change and approved by the platform owner (CODEOWNERS). There are no inline exem
 snapshots (`packages/*/api/*.api.d.ts`) are, on purpose, so that each stays small enough to read
 in review: an entry's snapshot is split into the parts listed in `ENTRIES[].parts` of
 `scripts/check-api.mjs`. The split is configured by hand; when a part nears the budget, add one.
+
+## Unused code
+
+`pnpm knip` runs knip twice, both times with `--include-subpath-exports` (a workspace package's
+`exports` subpath that no other workspace imports is reported) and
+`--treat-config-hints-as-errors` (a stale or redundant pattern in `knip.json` fails):
+
+- the default run covers everything, tests and tooling included;
+- `--production` covers only what ships, the `!` patterns in `knip.json`: the shell's and the
+  gateway's source, the packages' `src/` without the test fixtures (`*.fixture.ts`) and the
+  test products' entries. The Vite config and its plugins, `scripts/`, the browser tests and
+  test files are left out, so an export that only a test uses is reported. Such an export is
+  tagged `@internal` ("exported for its tests"), which the production run ignores; an export
+  nothing uses is removed.
+
+Two subpath findings are ignored (`ignoreIssues`): the test products' `./App`, which the shell
+loads by package name through the composition file (`virtual:od-products`), invisible to knip,
+and `@open-design/dev-runtime`'s `.`, a B6 placeholder that product repositories, not this
+workspace, will import.

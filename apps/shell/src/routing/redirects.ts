@@ -7,6 +7,7 @@
  */
 import { isInAppPath } from "@open-design/contracts";
 
+/** @internal Exported for its tests; knip --production ignores it. */
 export interface RedirectRule {
   from: string;
   to: string;
@@ -45,6 +46,7 @@ const KIND_RANK = { static: 2, param: 1, splat: 0 } as const;
 const PARAM = /^:([A-Za-z_][A-Za-z0-9_]*)$/;
 const STATIC = /^[A-Za-z0-9._~-]+$/;
 
+/** @internal Exported for its tests; knip --production ignores it. */
 export class RedirectTableError extends Error {}
 
 /** Checks the table and prepares it for matching; throws on a malformed rule. */

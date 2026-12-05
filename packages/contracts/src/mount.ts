@@ -71,7 +71,13 @@ export interface ProductModule {
 
 const BASE_PATH = /^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/;
 
-/** True for `/` and for `/a/b` style prefixes without a trailing slash. */
+/**
+ * True for `/` and for `/a/b` style prefixes without a trailing slash. Dot segments (`.`, `..`)
+ * are refused: a browser resolves them away, so `/a/../b` would not be the prefix it looks like.
+ */
 export function isBasePath(value: string): boolean {
-  return BASE_PATH.test(value);
+  return (
+    BASE_PATH.test(value) &&
+    value.split("/").every((segment) => segment !== "." && segment !== "..")
+  );
 }

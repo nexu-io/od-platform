@@ -22,6 +22,7 @@ import {
   unknownManifestFields,
   validateManifest,
 } from "./manifest.ts";
+import { RESERVED_PRODUCT_NAMES } from "./registry.ts";
 import schemaJson from "../schema/product-manifest.v1.json" with { type: "json" };
 
 const schema: Record<string, unknown> = schemaJson;
@@ -68,6 +69,12 @@ const corpus: [string, unknown][] = [
   ["name starting with digit", { ...valid, name: "1motion" }],
   ["name at max length", { ...valid, name: "a".repeat(PRODUCT_NAME_MAX_LENGTH) }],
   ["name over max length", { ...valid, name: "a".repeat(PRODUCT_NAME_MAX_LENGTH + 1) }],
+  ...[...RESERVED_PRODUCT_NAMES.keys()].map((name): [string, unknown] => [
+    `reserved name ${name}`,
+    { ...valid, name },
+  ]),
+  ["name that starts like a reserved one", { ...valid, name: "api-docs" }],
+  ["name that ends like a reserved one", { ...valid, name: "my-settings" }],
   ["title", { ...valid, title: "Motion Studio" }],
   ["empty title", { ...valid, title: "" }],
   ["numeric title", { ...valid, title: 1 }],
@@ -240,6 +247,25 @@ describe("validateManifest agrees with schema/product-manifest.v1.json", () => {
       minimum: 1,
       maximum: STORAGE_SCHEMA_VERSION_MAX,
     });
+  });
+});
+
+describe("reserved product names", () => {
+  it.each([...RESERVED_PRODUCT_NAMES])(
+    "%s is refused by validateManifest and by the JSON Schema",
+    (name, reason) => {
+      const manifest = { ...valid, name };
+      expect(validateWithSchema(manifest)).toBe(false);
+      expect(validateManifest(manifest)).toContainEqual({
+        path: "name",
+        message: expect.stringContaining(name === "__od" ? "must match" : `is reserved: ${reason}`),
+      });
+    },
+  );
+
+  it("are the same list in the JSON Schema and in RESERVED_PRODUCT_NAMES", () => {
+    const name = (schema.properties as Record<string, { not?: { enum?: unknown } }>).name;
+    expect(name?.not?.enum).toEqual([...RESERVED_PRODUCT_NAMES.keys()]);
   });
 });
 

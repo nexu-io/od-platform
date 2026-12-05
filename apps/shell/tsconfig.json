@@ -1,11 +1,10 @@
 {
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "jsx": "react-jsx",
-    "types": ["vite/client", "node"],
-    "allowImportingTsExtensions": true,
-    "resolveJsonModule": true
-  },
-  "include": ["src", "env.ts", "vite", "vite.config.ts"]
+  // Editors only: each file belongs to one of the projects below, and `pnpm typecheck` checks
+  // each of them (`tsc -p`). Browser code gets no Node types, Node code no DOM.
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.node.json" },
+    { "path": "./tsconfig.test.json" }
+  ]
 }

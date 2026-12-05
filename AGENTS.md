@@ -39,7 +39,8 @@ Product code (Motion, Game, …) lives in each product's own repository, never h
 
 ## Commands
 
-Use pnpm (version pinned in `package.json`; run through corepack).
+Use pnpm at the version `packageManager` in `package.json` pins, installed with
+`npm install --global pnpm@<that version>` (Node 25 and later do not ship corepack).
 
 - `pnpm install` — install
 - `pnpm dev` — shell dev server (start the gateway with `pnpm --filter @open-design/gateway dev`)

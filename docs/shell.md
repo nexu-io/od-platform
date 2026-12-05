@@ -23,7 +23,9 @@ minimal frame (B2c brings navigation, settings and the 404 page).
 
 One JSON file per environment, `registry/products.json` in this repository; the gateway reads
 it at startup (`OD_REGISTRY_PATH`) and refuses to start when it is invalid
-(`apps/gateway/src/registry.ts`).
+(`apps/gateway/src/registry.ts`). It also refuses a `PORT` that is set but is not an integer from
+1 to 65535 (`apps/gateway/src/env.ts`), with one line on stderr and exit code 1; unset, it listens
+on 8787.
 
 ```json
 {
@@ -38,7 +40,7 @@ it at startup (`OD_REGISTRY_PATH`) and refuses to start when it is invalid
 | Field                   | Rule                                                                                                                                                                                |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).         |
-| `products[].serviceUrl` | `http:` or `https:`. A product is enabled exactly when it has one; it never leaves the gateway.                                                                                     |
+| `products[].serviceUrl` | `http:` or `https:`, without query or fragment. A path is kept as a prefix (contract §1.4). A product is enabled exactly when it has one; it never leaves the gateway.              |
 | `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.      |
 | `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.  |
 | `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. The shell names the keys it reads: `mcpSetup`, the settings page's MCP link (B2c uses it). |

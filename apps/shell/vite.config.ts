@@ -18,7 +18,8 @@ export default defineConfig({
     // Product packages built into the shell (B4); none unless OD_COMPOSE names a file.
     composeProducts(compositionFile),
   ],
-  build: { target: "es2024" },
+  // No build.target: Vite's default, `baseline-widely-available` (Chrome and Edge 111, Firefox
+  // 114, Safari and iOS 16.4). The browsers the shell supports are decided in B3-1, not here.
   server: { proxy },
   preview: { proxy },
 });

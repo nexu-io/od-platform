@@ -24,6 +24,7 @@ import { reportUnchecked } from "../diagnostics.ts";
 
 const SYNTHETIC = new WeakSet<Event>();
 
+/** @internal Exported for its tests; knip --production ignores it. */
 export interface PopAttempt {
   from: URL;
   to: URL;
@@ -31,7 +32,11 @@ export interface PopAttempt {
   delta: number;
 }
 
-/** `hold` stops the traversal; call `resume` to complete it later. */
+/**
+ * `hold` stops the traversal; call `resume` to complete it later.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
+ */
 export type PopHandler = (attempt: PopAttempt, resume: () => void) => "pass" | "hold";
 
 export interface HistoryCoordinator {

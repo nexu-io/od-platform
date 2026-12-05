@@ -15,7 +15,11 @@ import {
 import type { ProductBridge } from "../bridge/product-bridge.ts";
 import { record } from "../diagnostics.ts";
 
-/** How long the shell waits for `mount()` or `unmount()` before it gives up on the product. */
+/**
+ * How long the shell waits for `mount()` or `unmount()` before it gives up on the product.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
+ */
 export const SETTLE_TIMEOUT_MS = 10_000;
 
 export interface MountSessionOptions {
