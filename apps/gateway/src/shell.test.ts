@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -169,6 +169,51 @@ describe("gateway shell", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("vary")).toBe("Accept");
     expect(await response.text()).toBe(method === "HEAD" ? "" : page);
+  });
+
+  it("serves the shell after its configured directory appears", async () => {
+    const lateDir = join(tempDir, "late");
+    const app = createGateway({ registry, shellDir: lateDir });
+    const path = "/motion/explore";
+    expect((await app.request(path, { headers: accept })).status).toBe(404);
+
+    await mkdir(lateDir);
+    await writeFile(join(lateDir, "index.html"), page);
+
+    const response = await app.request(path, { headers: accept });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(page);
+  });
+
+  it.each([
+    ["while the old directory exists", false],
+    ["after the old directory is removed", true],
+  ])("serves the new shell after an atomic link switch %s", async (_description, removeOld) => {
+    const releases = await mkdtemp(join(tempDir, "releases-"));
+    const blue = join(releases, "blue");
+    const green = join(releases, "green");
+    const active = join(releases, "active");
+    const next = join(releases, "next");
+    const bluePage = "<!doctype html><title>Blue</title>";
+    const greenPage = "<!doctype html><title>Green</title>";
+    await mkdir(blue);
+    await mkdir(green);
+    await writeFile(join(blue, "index.html"), bluePage);
+    await writeFile(join(green, "index.html"), greenPage);
+    await symlink(blue, active);
+    const app = createGateway({ registry, shellDir: active });
+    const path = "/motion/explore";
+    const initial = await app.request(path, { headers: accept });
+    expect(initial.status).toBe(200);
+    expect(await initial.text()).toBe(bluePage);
+
+    await symlink(green, next);
+    await rename(next, active);
+    if (removeOld) await rm(blue, { recursive: true });
+
+    const response = await app.request(path, { headers: accept });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(greenPage);
   });
 
   it.each([

@@ -46,16 +46,15 @@ function resolveShellFile(root: string, path: string) {
 }
 
 export function serveShell<E extends Env>(root: string): MiddlewareHandler<E> {
-  let rootDir: string;
-  try {
-    rootDir = realpathSync(root);
-  } catch {
-    return (_c, next) => next();
-  }
-
   return async (c, next) => {
     const path = c.req.path;
     if (RESERVED_PATH.test(path)) return next();
+    let rootDir: string;
+    try {
+      rootDir = realpathSync(root);
+    } catch {
+      return next();
+    }
     let file =
       path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
     if (file === null) return next();
