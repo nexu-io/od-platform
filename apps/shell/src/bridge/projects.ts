@@ -15,7 +15,7 @@ export function createProjects() {
     setActive(product: string, project: ProjectRef | null) {
       owner = project === null ? null : product;
       active = project;
-      for (const listen of [...listeners]) listen();
+      for (const listen of Array.from(listeners)) listen();
     },
     clear(product: string) {
       if (owner === product) this.setActive(product, null);

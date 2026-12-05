@@ -76,8 +76,8 @@ describe("projects@1", () => {
   it("exposes the active project to the frame and emits changes through the bridge", async () => {
     const { shell } = shellFor({ products: [{ name: "alpha" }] });
     const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
-    const changed = vi.fn();
-    const frameChanged = vi.fn();
+    const changed = vi.fn<(payload: unknown) => void>();
+    const frameChanged = vi.fn<() => void>();
     const off = bridge.subscribe("projects@1", "activeChanged", changed);
     const stop = shell.projects.subscribe(frameChanged);
     const project = { id: "current", href: "/alpha/editor/current" };
@@ -133,7 +133,7 @@ describe("projects@1", () => {
         ok: true,
         data: null,
       });
-      const changed = vi.fn();
+      const changed = vi.fn<(payload: unknown) => void>();
       const off = bridge.subscribe("projects@1", "activeChanged", changed);
       await expect(
         bridge.invoke("projects@1", "setActive", { project: { id: "next", href } }),
