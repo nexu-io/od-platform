@@ -1,9 +1,14 @@
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Env, MiddlewareHandler } from "hono";
+import { getMimeType } from "hono/utils/mime";
 
-const RESERVED_PATH = /^\/(?:__od|\.well-known|healthz|readyz)(?:\/|$)/;
-const ASSET_PATH = /^\/assets(?:\/|$)/;
+const RESERVED_PATH =
+  /^\/(?:__od|\.well-known|healthz|readyz|api|motion-api|auth|mcp|oauth|install\.md|connect|mcp-ui)(?:\/|$)/i;
+const ASSET_PATH = /^\/assets(?:\/|$)/i;
 const HASHED_ASSET = /^\/assets\/[^/]+-[\w-]{8}\.[^/]+$/;
+const INVALID_STATIC_PATH = /[%\\]|\/\/|(?:^|\/)\.{1,2}(?:\/|$)/;
 
 function acceptsHtml(accept: string | undefined): boolean {
   return (
@@ -17,30 +22,60 @@ function acceptsHtml(accept: string | undefined): boolean {
   );
 }
 
+function isWithinRoot(root: string, real: string): boolean {
+  const fromRoot = relative(root, real);
+  return fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot);
+}
+
+function resolveShellFile(root: string, path: string) {
+  try {
+    let filename = join(root, path);
+    let real = realpathSync(filename);
+    if (!isWithinRoot(root, real)) return null;
+    let stats = statSync(real);
+    if (stats.isDirectory()) {
+      filename = join(filename, "index.html");
+      real = realpathSync(join(real, "index.html"));
+      if (!isWithinRoot(root, real)) return null;
+      stats = statSync(real);
+    }
+    if (stats.isFile()) return { filename, real };
+  } catch {
+    return undefined;
+  }
+}
+
 export function serveShell<E extends Env>(root: string): MiddlewareHandler<E> {
-  const file = serveStatic<E>({ root });
-  const index = serveStatic<E>({ root, path: "index.html" });
+  let rootDir: string;
+  try {
+    rootDir = realpathSync(root);
+  } catch {
+    return (_c, next) => next();
+  }
 
   return async (c, next) => {
     const path = c.req.path;
     if (RESERVED_PATH.test(path)) return next();
-    if (path !== "/") {
-      const response = await file(c, () => Promise.resolve());
-      if (response) {
-        let cache = "no-cache";
-        if (response.headers.get("Content-Type")?.startsWith("text/html")) cache = "no-store";
-        else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
-        response.headers.set("Cache-Control", cache);
-        return response;
-      }
+    let file =
+      path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
+    if (file === null) return next();
+    if (!file) {
+      if (ASSET_PATH.test(path)) return next();
+      c.header("Vary", "Accept", { append: true });
+      if (!acceptsHtml(c.req.header("Accept"))) return next();
+      file = resolveShellFile(rootDir, "index.html");
+      if (!file) return next();
     }
-    if (ASSET_PATH.test(path)) return next();
-    c.header("Vary", "Accept", { append: true });
-    if (acceptsHtml(c.req.header("Accept"))) {
-      const response = await index(c, next);
-      response?.headers.set("Cache-Control", "no-store");
-      return response;
+
+    const response = await serveStatic<E>({ path: file.real })(c, next);
+    if (response) {
+      const mime = getMimeType(file.filename) || "application/octet-stream";
+      response.headers.set("Content-Type", mime);
+      let cache = "no-cache";
+      if (mime.startsWith("text/html")) cache = "no-store";
+      else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
+      response.headers.set("Cache-Control", cache);
     }
-    return next();
+    return response;
   };
 }

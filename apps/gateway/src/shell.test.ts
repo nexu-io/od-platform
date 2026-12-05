@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,29 +14,48 @@ const registry: GatewayRegistry = {
 };
 const page = "<!doctype html><title>Shell</title>";
 const accept = { accept: "text/html" };
+const outsideBody = "outside shell fixture";
 
 describe("gateway shell", () => {
+  let tempDir: string;
   let shellDir: string;
 
   beforeAll(async () => {
-    shellDir = await mkdtemp(join(tmpdir(), "od-shell-"));
+    tempDir = await mkdtemp(join(tmpdir(), "od-shell-"));
+    shellDir = join(tempDir, "shell");
+    const outsideDir = join(tempDir, "shell-outside");
+    const outsideFile = join(outsideDir, "external.txt");
     for (const [path, body] of Object.entries({
       "index.html": page,
       "assets/app-aB2_cD3-.js": "fixture script",
       "assets/icon.svg": "<svg/>",
       "api/other/projects": "static collision",
       "__od/registry": "static collision",
+      "__OD/hidden": "static collision",
       "mcp/index.html": "static collision",
+      "MCP/collision.txt": "static collision",
+      HEALTHZ: "static collision",
       readyz: "static collision",
+      "install.md/extra": "static collision",
     })) {
       const file = join(shellDir, path);
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, body);
     }
+    await mkdir(outsideDir);
+    await writeFile(outsideFile, outsideBody);
+    await mkdir(join(shellDir, "nested"));
+    await mkdir(join(tempDir, "linked-index"));
+    await symlink(outsideFile, join(shellDir, "external.txt"));
+    await symlink(outsideFile, join(shellDir, "assets/external-12345678.js"));
+    await symlink(outsideDir, join(shellDir, "external-dir"));
+    await symlink(outsideFile, join(shellDir, "nested/index.html"));
+    await symlink(outsideFile, join(tempDir, "linked-index/index.html"));
+    await symlink(join(shellDir, "assets/icon.svg"), join(shellDir, "alias.svg"));
   });
 
   afterAll(async () => {
-    await rm(shellDir, { recursive: true, force: true });
+    await rm(tempDir, { recursive: true, force: true });
   });
 
   function gateway() {
@@ -84,6 +103,59 @@ describe("gateway shell", () => {
     const response = await gateway().request("/api/game/projects", { headers: accept });
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "product_disabled", product: "game" });
+  });
+
+  it.each([
+    "/HEALTHZ",
+    "/READYZ",
+    "/__OD/registry",
+    "/__OD/hidden",
+    "/.WELL-KNOWN/oauth-authorization-server",
+    "/ASSETS/missing-12345678.js",
+    "/API/motion/projects",
+    "/MOTION-API/projects",
+    "/MCP",
+    "/MCP/collision.txt",
+    "/OAUTH/authorize",
+    "/AUTH/callback",
+    "/CONNECT/config",
+    "/MCP-UI/example.html",
+    "/install.md/",
+    "/install.md/extra",
+  ])("keeps an unmatched gateway or asset path %s out of the shell", async (path) => {
+    const response = await gateway().request(path, { headers: accept });
+    expect.soft(response.status).toBe(404);
+    const body = await response.text();
+    expect(body).not.toContain(page);
+    expect(body).not.toContain("static collision");
+  });
+
+  it.each([
+    "/external.txt",
+    "/assets/external-12345678.js",
+    "/external-dir/external.txt",
+    "/nested",
+  ])("rejects a static request through an out-of-root link at %s", async (path) => {
+    const response = await gateway().request(path, { headers: accept });
+    expect.soft(response.status).toBe(404);
+    expect.soft(response.headers.get("cache-control")).toBeNull();
+    expect(await response.text()).not.toContain(outsideBody);
+  });
+
+  it.each(["/", "/motion/explore", "/index.html"])(
+    "rejects an out-of-root shell index for %s",
+    async (path) => {
+      const app = createGateway({ registry, shellDir: join(tempDir, "linked-index") });
+      const response = await app.request(path, { headers: accept });
+      expect.soft(response.status).toBe(404);
+      expect(await response.text()).not.toContain(outsideBody);
+    },
+  );
+
+  it("serves a link when its target stays inside the shell directory", async () => {
+    const response = await gateway().request("/alias.svg");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("<svg/>");
   });
 
   it.each([
