@@ -1,148 +1,189 @@
-/**
- * Finds style rules that reach outside a product's root: selectors on `html`, `body` or
- * `:root`, and selectors made only of type, universal and pseudo selectors (`*`, `h1`,
- * `::selection`), which is what a global preflight looks like.
- *
- * A selector counts as scoped when it contains a class, id, attribute or nesting (`&`)
- * selector outside `:not()`, or when it sits inside `@scope`. This is a heuristic: it reads
- * CSS text, not the cascade.
- */
+import init, { transform, type Rule, type Selector } from "lightningcss-wasm";
 
-const RECURSE_AT_RULES = new Set(["media", "supports", "layer", "container", "starting-style"]);
+await init();
 
-interface Block {
-  prelude: string;
-  body: string | null;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const placeholderRule = encoder.encode(".selector { color: red }");
+const documentRules = new Set<Rule["type"]>([
+  "import",
+  "font-face",
+  "font-feature-values",
+  "font-palette-values",
+  "view-transition",
+  "counter-style",
+  "namespace",
+  "page",
+  "viewport",
+  "position-try",
+]);
+
+interface Scope {
+  parentAnchored: boolean;
+  inScope: boolean;
 }
+
+const unscoped: Scope = { parentAnchored: false, inScope: false };
 
 export function findGlobalSelectors(css: string): string[] {
-  const found: string[] = [];
-  scanRules(stripComments(css), found);
-  return found;
-}
-
-function scanRules(css: string, found: string[]): void {
-  for (const block of splitBlocks(css)) {
-    const prelude = block.prelude.trim();
-    if (block.body === null || prelude === "") continue;
-    if (prelude.startsWith("@")) {
-      const name = /^@([\w-]+)/.exec(prelude)?.[1]?.toLowerCase() ?? "";
-      if (RECURSE_AT_RULES.has(name)) scanRules(block.body, found);
-      if (name === "scope") {
-        const root = /^@scope\s*\(([^)]*)\)/i.exec(prelude)?.[1];
-        if (root !== undefined && isGlobalSelector(root)) found.push(prelude);
-      }
-      continue;
-    }
-    for (const selector of splitSelectorList(prelude)) {
-      if (isGlobalSelector(selector)) found.push(selector);
-    }
-  }
+  return scanCss(css).findings;
 }
 
 export function isGlobalSelector(selector: string): boolean {
-  const text = selector.replace(/\[[^\]]*\]/g, "[]").trim();
-  if (text === "") return false;
-  if (/(^|[\s>+~,(])(html|body)(?=$|[\s>+~.#:[),])/i.test(text) || /:root\b/i.test(text)) {
-    return true;
-  }
-  const withoutNegations = removeNegations(text);
-  return !/[.#[&]|:host\b/.test(withoutNegations);
+  let global = false;
+  transform({
+    filename: "selector.css",
+    code: encoder.encode(`${selector} { color: red }`),
+    errorRecovery: true,
+    visitor: {
+      Rule: {
+        style({ value }) {
+          global ||= value.selectors.some((part) =>
+            isGlobal(part, { ...unscoped, parentAnchored: true }),
+          );
+        },
+      },
+    },
+  });
+  return global;
 }
 
-function removeNegations(selector: string): string {
-  let result = "";
-  let index = 0;
-  while (index < selector.length) {
-    if (selector.slice(index, index + 5).toLowerCase() === ":not(") {
-      let depth = 1;
-      index += 5;
-      while (index < selector.length && depth > 0) {
-        if (selector[index] === "(") depth += 1;
-        if (selector[index] === ")") depth -= 1;
-        index += 1;
+interface CssScan {
+  findings: string[];
+  warnings: string[];
+  allowedProperties: string[];
+}
+
+export function scanCss(css: string, product?: string): CssScan {
+  const findings: (() => string)[] = [];
+  const allowedProperties: string[] = [];
+  const scopes = [unscoped];
+  const { warnings } = transform({
+    filename: "stylesheet.css",
+    code: encoder.encode(css),
+    errorRecovery: true,
+    visitor: {
+      Rule(rule) {
+        const parent = scopes.at(-1) ?? unscoped;
+        let scope = parent;
+        if (rule.type === "style") {
+          const globals = rule.value.selectors.filter((selector) => isGlobal(selector, parent));
+          for (const selector of globals) findings.push(() => printSelectors([selector]));
+          scope = { ...parent, parentAnchored: globals.length === 0 };
+        } else if (rule.type === "scope") {
+          const roots = rule.value.scopeStart;
+          const inScope = roots?.length
+            ? roots.every((root) => !isGlobal(root, parent))
+            : parent.inScope || parent.parentAnchored;
+          if (!inScope) {
+            findings.push(() => (roots?.length ? `@scope (${printSelectors(roots)})` : "@scope"));
+          }
+          scope = { ...parent, inScope };
+        } else if (rule.type === "property") {
+          const { name, inherits } = rule.value;
+          const prefix = `--${product}-`;
+          if (
+            product &&
+            name.startsWith(prefix) &&
+            name.length > prefix.length &&
+            !inherits &&
+            !name.startsWith("--od-")
+          ) {
+            allowedProperties.push(name);
+          } else {
+            findings.push(() => `@property ${name}`);
+          }
+        } else {
+          for (const name of globalAtRules(rule)) findings.push(() => name);
+        }
+        scopes.push(scope);
+      },
+      RuleExit() {
+        scopes.pop();
+      },
+    },
+  });
+  return {
+    findings: findings.map((print) => print()),
+    warnings: warnings.map(({ message, loc }) => `line ${loc.line}:${loc.column}: ${message}`),
+    allowedProperties,
+  };
+}
+
+function globalAtRules(rule: Rule): string[] {
+  if (rule.type === "keyframes") return [`@keyframes ${rule.value.name.value}`];
+  if (rule.type === "layer-statement" || rule.type === "layer-block") {
+    const layers = rule.type === "layer-statement" ? rule.value.names : [rule.value.name ?? []];
+    return layers.filter(([first]) => first === "od").map((layer) => `@layer ${layer.join(".")}`);
+  }
+  return documentRules.has(rule.type) ? [`@${rule.type}`] : [];
+}
+
+function isGlobal(selector: Selector, scope: Scope): boolean {
+  return touchesDocumentRoot(selector) || (!scope.inScope && !hasAnchor(selector, scope));
+}
+
+function touchesDocumentRoot(selector: Selector): boolean {
+  return selector.some((component) => {
+    if (component.type === "type") return ["html", "body"].includes(component.name.toLowerCase());
+    if (component.type !== "pseudo-class") return false;
+    if (component.kind === "root") return true;
+    if (component.kind === "not") return false;
+    if ("selectors" in component && Array.isArray(component.selectors?.[0])) {
+      return (component.selectors as Selector[]).some(touchesDocumentRoot);
+    }
+    if (component.kind === "nth-child" || component.kind === "nth-last-child") {
+      return component.of?.some(touchesDocumentRoot) ?? false;
+    }
+    return false;
+  });
+}
+
+function hasAnchor(selector: Selector, scope: Scope): boolean {
+  return selector.some((component) => {
+    switch (component.type) {
+      case "id":
+      case "class":
+      case "attribute":
+        return true;
+      case "nesting":
+        return scope.parentAnchored;
+      case "pseudo-class":
+        switch (component.kind) {
+          case "host":
+            return true;
+          case "is":
+          case "where":
+          case "any":
+            return component.selectors.every((branch) => hasAnchor(branch, scope));
+          case "nth-child":
+          case "nth-last-child":
+            return component.of?.every((branch) => hasAnchor(branch, scope)) ?? false;
+          default:
+            return false;
+        }
+      default:
+        return false;
+    }
+  });
+}
+
+function printSelectors(selectors: Selector[]): string {
+  const canonical = selectors.map((selector): Selector =>
+    selector.map((component) => {
+      if (component.type !== "pseudo-element") return component;
+      if (["before", "after", "first-letter", "first-line"].includes(component.kind)) {
+        return { type: "pseudo-element", kind: "custom", name: component.kind };
       }
-      continue;
-    }
-    result += selector[index];
-    index += 1;
-  }
-  return result;
-}
-
-function stripComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
-}
-
-/** Splits CSS into top-level blocks, skipping strings and `;`-terminated statements. */
-function splitBlocks(css: string): Block[] {
-  const blocks: Block[] = [];
-  let prelude = "";
-  let index = 0;
-  while (index < css.length) {
-    const char = css[index] ?? "";
-    if (char === '"' || char === "'") {
-      const end = skipString(css, index);
-      prelude += css.slice(index, end);
-      index = end;
-    } else if (char === ";") {
-      prelude = "";
-      index += 1;
-    } else if (char === "{") {
-      const end = matchBrace(css, index);
-      blocks.push({ prelude, body: css.slice(index + 1, end) });
-      prelude = "";
-      index = end + 1;
-    } else {
-      prelude += char;
-      index += 1;
-    }
-  }
-  return blocks;
-}
-
-function skipString(css: string, start: number): number {
-  const quote = css[start];
-  let index = start + 1;
-  while (index < css.length && css[index] !== quote) {
-    index += css[index] === "\\" ? 2 : 1;
-  }
-  return index + 1;
-}
-
-function matchBrace(css: string, open: number): number {
-  let depth = 0;
-  let index = open;
-  while (index < css.length) {
-    const char = css[index];
-    if (char === '"' || char === "'") {
-      index = skipString(css, index);
-      continue;
-    }
-    if (char === "{") depth += 1;
-    if (char === "}") {
-      depth -= 1;
-      if (depth === 0) return index;
-    }
-    index += 1;
-  }
-  return css.length;
-}
-
-function splitSelectorList(prelude: string): string[] {
-  const selectors: string[] = [];
-  let depth = 0;
-  let current = "";
-  for (const char of prelude) {
-    if (char === "(" || char === "[") depth += 1;
-    if (char === ")" || char === "]") depth -= 1;
-    if (char === "," && depth === 0) {
-      selectors.push(current.trim());
-      current = "";
-    } else {
-      current += char;
-    }
-  }
-  if (current.trim() !== "") selectors.push(current.trim());
-  return selectors;
+      return component;
+    }),
+  );
+  const output = decoder.decode(
+    transform({
+      filename: "selector.css",
+      code: placeholderRule,
+      visitor: { Selector: () => canonical },
+    }).code,
+  );
+  return output.slice(0, output.lastIndexOf("{")).trimEnd();
 }

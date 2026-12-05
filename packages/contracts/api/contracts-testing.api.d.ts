@@ -136,11 +136,22 @@ interface CheckResult {
   message: string;
   details: string[];
 }
+type RuntimeCheckId =
+  | "mount.remount"
+  | "unmount.releases-listeners"
+  | "unmount.releases-timers"
+  | "globals.storage"
+  | "globals.history"
+  | "globals.custom-elements";
+type RuntimeCheckResult = Omit<CheckResult, "id"> & {
+  id: RuntimeCheckId;
+};
 interface ContractReport {
   /** True when no check failed with severity `error`. */
   ok: boolean;
   product: string | null;
   checks: CheckResult[];
+  runtimeChecks?: RuntimeCheckResult[];
   negotiation: NegotiationResult | null;
   /** Every bridge call the product made. */
   calls: BridgeCall[];
@@ -193,4 +204,6 @@ export type {
   FakeHostOptions,
   FakeHostState,
   GlobalEffects,
+  RuntimeCheckId,
+  RuntimeCheckResult,
 };

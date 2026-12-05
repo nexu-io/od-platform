@@ -15,6 +15,8 @@ export {
   type CheckResult,
   type ContractReport,
   type ExerciseContext,
+  type RuntimeCheckId,
+  type RuntimeCheckResult,
 } from "./check-product.ts";
 export { findGlobalSelectors, isGlobalSelector } from "./css-scan.ts";
 export { defaultFakeHostState, type FakeHostState } from "./fake-capabilities.ts";

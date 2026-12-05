@@ -536,7 +536,8 @@ Products share one document with the shell and with each other. A product must n
    classes or other attributes (`data-theme`) on `<html>` or `<body>`. Scope every rule to
    the product root (`[data-od-product="motion"] …`, `@scope ([data-od-product="motion"])`,
    or class names from a Tailwind `prefix(…)` build without preflight). Design tokens come
-   from the shell as CSS variables.
+   from the shell as CSS variables. Product stylesheets must also avoid document-wide
+   at-rules such as `@import`, `@keyframes`, `@font-face` and `@view-transition`.
 2. **`document.title` and document metadata.** Use `chrome@1` `setTitle`. Products must not
    render `<title>` or `<meta>` tags. React 19 hoists them into the document head, outside the
    product root.
@@ -552,10 +553,13 @@ Products share one document with the shell and with each other. A product must n
    outside `el` they lose the product's scope and theme markers (theme and tokens, below),
    and every node there is a global side effect.
 
-The contract tests check styles, `document.title`, changes to `<html>` and nodes still in
-`<body>` after `unmount()` (§5). On `<html>` they watch only `lang`, `dir`, `style` and
-`class`. Stylesheets the shell owns carry `data-od-host`. The tests attribute every other
-stylesheet in the document to the product.
+Use `storage@1` for storage writes. Release global window and document listeners, timeouts,
+and intervals at unmount. Keep `history.pushState()` and `replaceState()` within `ctx.basePath` and use
+`chrome@1` `navigate` to cross product boundaries. The document-wide custom element
+registry belongs to the host.
+
+Section 5 describes the contract tests. Stylesheets the shell owns carry `data-od-host`.
+The tests attribute every other stylesheet in the document to the product.
 
 ### Cascade layers
 
@@ -577,8 +581,13 @@ stylesheet in the document to the product.
   on `:root`), and use the shell's tokens (`text-(--od-color-accent)`). Tailwind 4 also emits a fallback for browsers without `@property`,
   `@layer properties { @supports (…) { *, ::before, ::after, ::backdrop { … } } }`; its `*`
   rule is global, `globals.styles` fails on it, and `@tailwindcss/vite` cannot turn it off.
-  Remove it in the build; the browsers it serves are below Tailwind 4's own baseline. How the
-  test products do it: [the shell](shell.md#styles).
+  Remove it in the build. The browsers it serves are below Tailwind 4's own baseline.
+  See the [shell and fixture builds](shell.md#styles).
+- Product `@property` rules must use a nonempty suffix in their manifest namespace
+  (`--<name>-*`) and declare `inherits: false`. The `--od-*` namespace belongs to the
+  shell. Registrations apply document-wide, including inside `@scope` or a product layer.
+  If Tailwind emits shared registrations such as `--tw-shadow`, rewrite the registration,
+  declarations and references together in the build or omit the utility.
 
 ### Theme and tokens
 
@@ -615,25 +624,10 @@ them.
 
 Products run the platform's contract tests in their own CI, from the contract package's
 `testing` entry (not published yet, see above): `checkProduct({ manifest, load })` mounts the
-product in a fake shell, exercises it, unmounts it and returns a `ContractReport`;
-`assertContract()` throws with one line per failed check. Setup, options and the limits of
-each check are in [contract tests](contract-tests.md).
-
-| Check                            | Fails when                                                                                                                      |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`                    | there is no DOM                                                                                                                 |
-| `manifest.valid`                 | the manifest breaks a rule in 1.1                                                                                               |
-| `manifest.negotiation`           | the fake shell would not load the product (e.g. a required capability it does not offer)                                        |
-| `mount.handle`                   | `mount` throws, times out, or returns no `unmount()`                                                                            |
-| `mount.renders`                  | nothing was rendered into the mount element                                                                                     |
-| `mount.exercise`                 | the `exercise` step throws                                                                                                      |
-| `unmount.empties-root`           | nodes remain in the mount element after `unmount()`                                                                             |
-| `unmount.no-leftover-nodes`      | nodes the product added to `<body>` remain (nodes left in `<head>` are a warning)                                               |
-| `unmount.releases-subscriptions` | bridge subscriptions are still active after `unmount()`                                                                         |
-| `globals.styles`                 | `<html>`/`<body>` inline styles or classes changed, their computed styles changed, or a product stylesheet has global selectors |
-| `globals.title`                  | `document.title` changed, even if restored later                                                                                |
-| `globals.lang`                   | `<html lang>` or `dir` changed, even if restored later                                                                          |
-| `capabilities.declared`          | the product invoked or subscribed to a capability its manifest does not declare                                                 |
+product in a fake shell, exercises it and unmounts it. After a successful first cycle it
+mounts and unmounts the loaded module again on a fresh element. It returns a `ContractReport`.
+`assertContract()` throws with one line per failed check. See [contract tests](contract-tests.md)
+for setup, options, checks and detection limits.
 
 ## 6. Versioning
 

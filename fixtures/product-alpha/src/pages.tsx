@@ -28,7 +28,7 @@ export const routes: RouteObject[] = [
   },
 ];
 
-const link = "rounded px-2 py-1 text-sm hover:bg-black/5 aria-[current=page]:font-semibold";
+const link = "rounded px-2 py-1 text-sm hover:bg-black/5 aria-[current=page]:[font-weight:600]";
 
 function Layout() {
   const { ctx } = useAlpha();
@@ -37,7 +37,10 @@ function Layout() {
   const [portals, setPortals] = useState<HTMLDivElement | null>(null);
   return (
     <div className="flex flex-col gap-4 p-4" data-testid="alpha-layout">
-      <nav aria-label="Alpha" className="flex gap-2 border-b border-black/10 pb-2">
+      <nav
+        aria-label="Alpha"
+        className="flex gap-2 [border-bottom-width:1px] [border-bottom-style:solid] border-black/10 pb-2"
+      >
         <NavLink end to="/" className={link}>
           Home
         </NavLink>
@@ -84,7 +87,7 @@ function Home() {
   }, [sdk]);
   return (
     <section className="flex flex-col gap-3">
-      <h1 data-testid="alpha-title" className="text-2xl font-bold">
+      <h1 data-testid="alpha-title" className="text-2xl [font-weight:700]">
         Alpha home
       </h1>
       <p data-testid="alpha-plain">A paragraph with no classes.</p>
@@ -114,7 +117,7 @@ function Explore() {
   useTitle("Alpha · Explore");
   return (
     <section>
-      <h1 className="text-xl font-semibold">Alpha explore</h1>
+      <h1 className="text-xl [font-weight:600]">Alpha explore</h1>
       <ul className="mt-2 flex gap-3">
         {ITEMS.map((item) => (
           <li key={item}>
@@ -131,7 +134,7 @@ function Explore() {
 function Item() {
   const { item = "" } = useParams();
   useTitle(`Alpha · ${item}`);
-  return <h1 className="text-xl font-semibold">Alpha item {item}</h1>;
+  return <h1 className="text-xl [font-weight:600]">Alpha item {item}</h1>;
 }
 
 /**
@@ -166,10 +169,10 @@ function Editor() {
   );
   return (
     <section className="flex flex-col gap-3">
-      <h1 className="text-xl font-semibold">Alpha editor</h1>
+      <h1 className="text-xl [font-weight:600]">Alpha editor</h1>
       <input
         aria-label="Draft"
-        className="rounded border border-black/20 px-2 py-1"
+        className="rounded [border-width:1px] [border-style:solid] border-black/20 px-2 py-1"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
       />
@@ -186,7 +189,7 @@ function Editor() {
         <div
           role="dialog"
           aria-label="Discard changes?"
-          className="rounded border border-red-300 p-3"
+          className="rounded [border-width:1px] [border-style:solid] border-red-300 p-3"
         >
           <p>Discard changes?</p>
           <button type="button" className="mr-2 underline" onClick={() => blocker.reset()}>
@@ -208,7 +211,7 @@ function Missing() {
     // The browser tests check that alpha's router never sees a URL outside /alpha.
     console.log(`[alpha] no page for ${pathname}`);
   }, [pathname]);
-  return <h1 className="text-xl font-semibold">Alpha has no page here</h1>;
+  return <h1 className="text-xl [font-weight:600]">Alpha has no page here</h1>;
 }
 
 /** What alpha's router renders for a URL outside its basename, which the shell must prevent. */
@@ -220,5 +223,5 @@ function RouteError() {
       `[alpha] router error at ${pathname}: ${String((error as { status?: unknown })?.status ?? error)}`,
     );
   }, [error, pathname]);
-  return <h1 className="text-xl font-semibold">Alpha cannot show this URL</h1>;
+  return <h1 className="text-xl [font-weight:600]">Alpha cannot show this URL</h1>;
 }

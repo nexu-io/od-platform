@@ -72,7 +72,14 @@ describe("checkProduct: a well-behaved product", () => {
     assertContract(report);
     expect(report.checks.every((check) => check.status === "pass")).toBe(true);
     expect(report.product).toBe("motion");
-    expect(report.calls.map((call) => call.kind)).toEqual(["subscribe", "invoke", "invoke"]);
+    expect(report.calls.map((call) => call.kind)).toEqual([
+      "subscribe",
+      "invoke",
+      "invoke",
+      "subscribe",
+      "invoke",
+      "invoke",
+    ]);
   });
 
   it("accepts a loader and an exercise step", async () => {
@@ -227,6 +234,47 @@ describe("checkProduct: global side effects", () => {
       },
     });
     expect(failed(report)).toEqual(["globals.styles"]);
+  });
+
+  it("checks property registrations against the product namespace and inheritance", async () => {
+    const report = await checkProduct({
+      manifest,
+      mount: misbehaving(() => {
+        const style = document.createElement("style");
+        style.textContent = `
+          @property --motion-shadow { syntax: "*"; inherits: false; initial-value: 0 }
+          @property --tw-shadow { syntax: "*"; inherits: false; initial-value: 0 }
+          @property --od-accent { syntax: "*"; inherits: false; initial-value: red }
+          @property --motion-inherited { syntax: "*"; inherits: true; initial-value: red }
+        `;
+        document.head.append(style);
+      }),
+    });
+    const registrations = details(report, "globals.styles").filter((line) =>
+      line.includes("@property"),
+    );
+    expect(failed(report)).toEqual(["globals.styles"]);
+    expect(registrations).toEqual([
+      "global selector: @property --tw-shadow",
+      "global selector: @property --od-accent",
+      "global selector: @property --motion-inherited",
+    ]);
+  });
+
+  it("samples computed root variables even when their stylesheet is unreadable to the scanner", async () => {
+    const report = await checkProduct({
+      manifest,
+      mount: misbehaving(() => {
+        const style = document.createElement("style");
+        style.setAttribute(HOST_OWNED_ATTRIBUTE, "");
+        style.textContent = ":root { --motion-accent: red }";
+        document.head.append(style);
+      }),
+    });
+    expect(failed(report)).toEqual(["globals.styles"]);
+    expect(details(report, "globals.styles")).toContain(
+      'computed html --motion-accent while mounted: "" → "red"',
+    );
   });
 
   it("ignores stylesheets the host owns", async () => {
@@ -477,7 +525,7 @@ describe("checkProduct: capabilities and manifest", () => {
       },
     });
     assertContract(report);
-    expect(basePaths).toEqual(["/motion"]);
+    expect(basePaths).toEqual(["/motion", "/motion"]);
   });
 
   it("mounts as the web app by default and lets a test choose the mode and features", async () => {
@@ -489,7 +537,7 @@ describe("checkProduct: capabilities and manifest", () => {
     assertContract(await checkProduct({ manifest, mount }));
     const env = { mode: "desktop", features: { diskless: true } } as const;
     assertContract(await checkProduct({ manifest, mount, host: { env } }));
-    expect(envs).toEqual([{ mode: "web", features: {} }, env]);
+    expect(envs).toEqual([{ mode: "web", features: {} }, { mode: "web", features: {} }, env, env]);
   });
 
   it("lets a test simulate a shell without an optional capability", async () => {

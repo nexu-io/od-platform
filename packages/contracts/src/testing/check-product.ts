@@ -16,6 +16,7 @@ import { productBinding } from "../product-binding.ts";
 import type { BridgeCall } from "../host-bridge.ts";
 import { createFakeHost, type FakeHost, type FakeHostOptions } from "./fake-host.ts";
 import { watchGlobalEffects, type GlobalEffects } from "./global-effects.ts";
+import { watchRuntimeEffects } from "./runtime-effects.ts";
 
 export type CheckId =
   | "environment"
@@ -41,11 +42,22 @@ export interface CheckResult {
   details: string[];
 }
 
+export type RuntimeCheckId =
+  | "mount.remount"
+  | "unmount.releases-listeners"
+  | "unmount.releases-timers"
+  | "globals.storage"
+  | "globals.history"
+  | "globals.custom-elements";
+
+export type RuntimeCheckResult = Omit<CheckResult, "id"> & { id: RuntimeCheckId };
+
 export interface ContractReport {
   /** True when no check failed with severity `error`. */
   ok: boolean;
   product: string | null;
   checks: CheckResult[];
+  runtimeChecks?: RuntimeCheckResult[];
   negotiation: NegotiationResult | null;
   /** Every bridge call the product made. */
   calls: BridgeCall[];
@@ -76,18 +88,20 @@ export interface CheckProductOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 5_000;
+const activeDocuments = new WeakSet<Document>();
+const runtimeRules = [
+  ["storage", "globals.storage", "direct storage writes; use storage@1"],
+  ["listeners", "unmount.releases-listeners", "window or document listeners remain after unmount"],
+  ["timers", "unmount.releases-timers", "timeouts or intervals remain after unmount"],
+  ["history", "globals.history", "history state update left the product base path"],
+  ["customElements", "globals.custom-elements", "registered document-wide custom elements"],
+] as const;
 
 export async function checkProduct(options: CheckProductOptions): Promise<ContractReport> {
   const checks: CheckResult[] = [];
-  const add = (
-    id: CheckId,
-    status: CheckResult["status"],
-    message: string,
-    details: string[] = [],
-    severity: CheckResult["severity"] = "error",
-  ): void => {
-    checks.push({ id, status, severity, message, details });
-  };
+  const runtimeChecks: RuntimeCheckResult[] = [];
+  const add = collectChecks<CheckId>(checks);
+  const addRuntime = collectChecks<RuntimeCheckId>(runtimeChecks);
 
   const problems = validateManifest(options.manifest);
   add(
@@ -138,7 +152,13 @@ export async function checkProduct(options: CheckProductOptions): Promise<Contra
     add("environment", "fail", "no DOM: run the check in a DOM environment such as happy-dom");
     return finish(product, checks, negotiation, host);
   }
-  add("environment", "pass", "DOM available");
+  const available = !activeDocuments.has(doc);
+  add(
+    "environment",
+    available ? "pass" : "fail",
+    available ? "DOM available" : "a contract check is already using this document",
+  );
+  if (!available) return finish(product, checks, negotiation, host);
   if (!negotiation?.load) {
     skipMountChecks(add, "skipped: the shell would not load this product");
     return finish(product, checks, negotiation, host);
@@ -153,18 +173,64 @@ export async function checkProduct(options: CheckProductOptions): Promise<Contra
   };
   const mount = options.mount;
   const source = options.load ?? (mount ? () => ({ mount }) : undefined);
-  await runMount(run, product ?? "product", source, add);
-  addCapabilityCheck(add, host, manifest);
-  return finish(product, checks, negotiation, host);
+  activeDocuments.add(doc);
+  try {
+    const module = await runMount(run, product ?? "product", source, add, addRuntime);
+    addCapabilityCheck(add, host, manifest);
+    if (module && ![...checks, ...runtimeChecks].some(isError)) {
+      const repeat: CheckResult[] = [];
+      const repeatRuntime: RuntimeCheckResult[] = [];
+      const addRepeat = collectChecks<CheckId>(repeat);
+      await runMount(
+        { ...run, exercise: undefined },
+        product ?? "product",
+        () => module,
+        addRepeat,
+        collectChecks<RuntimeCheckId>(repeatRuntime),
+      );
+      addCapabilityCheck(addRepeat, host, manifest);
+      const errors = [...repeat, ...repeatRuntime].filter(isError);
+      const warnings = repeat.filter(
+        (check) => check.status === "fail" && check.severity === "warning",
+      );
+      addRuntime(
+        "mount.remount",
+        errors.length ? "fail" : "pass",
+        errors.length ? "second mount cycle failed" : "second mount cycle passed",
+        errors.flatMap((check) => [`${check.id}: ${check.message}`, ...check.details]),
+      );
+      for (const warning of warnings) {
+        const fresh = warning.details.filter(
+          (detail) =>
+            !checks.some(
+              (check) =>
+                check.id === warning.id &&
+                check.severity === "warning" &&
+                check.details.includes(detail),
+            ),
+        );
+        if (fresh.length > 0) add(warning.id, "fail", warning.message, fresh, "warning");
+      }
+    }
+  } finally {
+    activeDocuments.delete(doc);
+  }
+  return finish(product, checks, negotiation, host, runtimeChecks);
 }
 
-type Add = (
-  id: CheckId,
+type Add<Id = CheckId> = (
+  id: Id,
   status: CheckResult["status"],
   message: string,
   details?: string[],
   severity?: CheckResult["severity"],
 ) => void;
+
+function collectChecks<Id>(checks: (Omit<CheckResult, "id"> & { id: Id })[]): Add<Id> {
+  return (id, status, message, details = [], severity = "error") => {
+    checks.push({ id, status, severity, message, details });
+  };
+}
 
 interface RunOptions {
   doc: Document;
@@ -179,20 +245,58 @@ async function runMount(
   product: string,
   source: (() => ProductModule | Promise<ProductModule>) | undefined,
   add: Add,
-): Promise<void> {
-  const { doc, host, settle, timeoutMs } = run;
-  const watcher = watchGlobalEffects(doc);
-  const bodyBefore = new Set(doc.body.childNodes);
-  const headBefore = new Set(doc.head?.childNodes ?? []);
-  const element = doc.createElement("div");
-  element.setAttribute(PRODUCT_ROOT_ATTRIBUTE, product);
-  doc.body.append(element);
+  addRuntime: Add<RuntimeCheckId>,
+): Promise<ProductModule | undefined> {
+  const { doc, host } = run;
   const context = host.context();
+  const watcher = watchGlobalEffects(doc, product);
+  let runtime: ReturnType<typeof watchRuntimeEffects>;
+  try {
+    runtime = watchRuntimeEffects(doc, context.basePath);
+    const bodyBefore = new Set(doc.body.childNodes);
+    const headBefore = new Set(doc.head?.childNodes ?? []);
+    const element = doc.createElement("div");
+    element.setAttribute(PRODUCT_ROOT_ATTRIBUTE, product);
+    doc.body.append(element);
+    let module: ProductModule | undefined;
+    try {
+      module = await mountOnce(run, element, context, source, add, () => {
+        watcher.captureMounted();
+        runtime?.captureMounted();
+      });
+    } finally {
+      element.remove();
+    }
+    addUnmountChecks(doc, host, bodyBefore, headBefore, add);
+    return module;
+  } finally {
+    try {
+      addGlobalChecks(add, watcher.finish());
+    } finally {
+      const effects = runtime?.finish();
+      for (const [key, id, message] of runtimeRules) {
+        if (!effects) addRuntime(id, "skip", "no window available for this check");
+        else if (effects[key].length) addRuntime(id, "fail", message, effects[key]);
+        else addRuntime(id, "pass", "no side effects found");
+      }
+    }
+  }
+}
 
+async function mountOnce(
+  run: RunOptions,
+  element: HTMLElement,
+  context: MountContext,
+  source: (() => ProductModule | Promise<ProductModule>) | undefined,
+  add: Add,
+  captureMounted: () => void,
+): Promise<ProductModule | undefined> {
+  const { host, settle, timeoutMs } = run;
+  let module: ProductModule | undefined;
   let handle: MountHandle | null = null;
   try {
     if (!source) throw new Error("pass `mount` or `load`");
-    const module = await withTimeout(Promise.resolve(source()), timeoutMs, "load");
+    module = await withTimeout(Promise.resolve(source()), timeoutMs, "load");
     handle = await withTimeout(Promise.resolve(module.mount(element, context)), timeoutMs, "mount");
     if (typeof handle?.unmount !== "function") throw new Error("mount must return { unmount() }");
     add("mount.handle", "pass", "mount returned a handle with unmount()");
@@ -202,15 +306,23 @@ async function runMount(
   }
 
   if (handle) {
-    await settle();
+    let settleError: string | undefined;
+    try {
+      await withTimeout(Promise.resolve(settle()), timeoutMs, "settle");
+    } catch (error) {
+      settleError = describeError(error);
+    }
     const rendered =
-      element.childNodes.length > 0 || (element.shadowRoot?.childNodes.length ?? 0) > 0;
+      !settleError &&
+      (element.childNodes.length > 0 || (element.shadowRoot?.childNodes.length ?? 0) > 0);
     add(
       "mount.renders",
       rendered ? "pass" : "fail",
       rendered
         ? "rendered into the mount element"
-        : "mount did not render anything into the element",
+        : settleError
+          ? `mount did not settle: ${settleError}`
+          : "mount did not render anything into the element",
     );
     if (run.exercise) {
       try {
@@ -219,36 +331,58 @@ async function runMount(
           timeoutMs,
           "exercise",
         );
-        await settle();
+        await withTimeout(Promise.resolve(settle()), timeoutMs, "settle");
         add("mount.exercise", "pass", "the exercise step finished");
       } catch (error) {
         add("mount.exercise", "fail", `exercise failed: ${describeError(error)}`);
       }
     }
-    watcher.captureMounted();
-    host.emit("chrome@1", "leaveRequested", { reason: "unmount" });
     try {
-      await withTimeout(Promise.resolve(handle.unmount()), timeoutMs, "unmount");
-      await settle();
-      const empty =
-        element.childNodes.length === 0 && (element.shadowRoot?.childNodes.length ?? 0) === 0;
-      add(
-        "unmount.empties-root",
-        empty ? "pass" : "fail",
-        empty
-          ? "unmount emptied the mount element"
-          : "nodes remain in the mount element after unmount",
-        Array.from(element.childNodes, describeNode),
-      );
-    } catch (error) {
-      add("unmount.empties-root", "fail", `unmount failed: ${describeError(error)}`);
+      captureMounted();
+    } finally {
+      await unmount(run, element, handle, add);
     }
   } else {
     add("mount.renders", "skip", "skipped: mount failed");
     add("unmount.empties-root", "skip", "skipped: mount failed");
+    captureMounted();
   }
-  element.remove();
+  return module;
+}
 
+async function unmount(
+  run: RunOptions,
+  element: HTMLElement,
+  handle: MountHandle,
+  add: Add,
+): Promise<void> {
+  const { host, settle, timeoutMs } = run;
+  try {
+    host.emit("chrome@1", "leaveRequested", { reason: "unmount" });
+    await withTimeout(Promise.resolve(handle.unmount()), timeoutMs, "unmount");
+    await withTimeout(Promise.resolve(settle()), timeoutMs, "settle");
+    const empty =
+      element.childNodes.length === 0 && (element.shadowRoot?.childNodes.length ?? 0) === 0;
+    add(
+      "unmount.empties-root",
+      empty ? "pass" : "fail",
+      empty
+        ? "unmount emptied the mount element"
+        : "nodes remain in the mount element after unmount",
+      Array.from(element.childNodes, describeNode),
+    );
+  } catch (error) {
+    add("unmount.empties-root", "fail", `unmount failed: ${describeError(error)}`);
+  }
+}
+
+function addUnmountChecks(
+  doc: Document,
+  host: FakeHost,
+  bodyBefore: Set<ChildNode>,
+  headBefore: Set<ChildNode>,
+  add: Add,
+): void {
   const bodyLeft = Array.from(doc.body.childNodes).filter((node) => !bodyBefore.has(node));
   const headLeft = Array.from(doc.head?.childNodes ?? []).filter((node) => !headBefore.has(node));
   add(
@@ -276,7 +410,6 @@ async function runMount(
       ? "all bridge subscriptions released"
       : `${active} bridge subscription(s) still active`,
   );
-  addGlobalChecks(add, watcher.finish());
 }
 
 function addGlobalChecks(add: Add, effects: GlobalEffects): void {
@@ -361,9 +494,21 @@ function finish(
   checks: CheckResult[],
   negotiation: NegotiationResult | null,
   host: FakeHost,
+  runtimeChecks?: RuntimeCheckResult[],
 ): ContractReport {
-  const ok = checks.every((check) => check.status !== "fail" || check.severity !== "error");
-  return { ok, product, checks, negotiation, calls: host.calls };
+  const ok = !checks.some(isError) && !runtimeChecks?.some(isError);
+  return {
+    ok,
+    product,
+    checks,
+    negotiation,
+    calls: host.calls,
+    ...(runtimeChecks && { runtimeChecks }),
+  };
+}
+
+function isError(check: Omit<CheckResult, "id">): boolean {
+  return check.status === "fail" && check.severity === "error";
 }
 
 /** One line per failed or warning check, for assertion messages. */
@@ -371,7 +516,7 @@ export function formatReport(report: ContractReport): string {
   const lines = [
     `contract check for ${report.product ?? "(unnamed product)"}: ${report.ok ? "ok" : "FAILED"}`,
   ];
-  for (const check of report.checks) {
+  for (const check of [...report.checks, ...(report.runtimeChecks ?? [])]) {
     if (check.status !== "fail") continue;
     lines.push(`  ${check.severity === "error" ? "✗" : "!"} ${check.id}: ${check.message}`);
     for (const detail of check.details) lines.push(`      ${detail}`);
