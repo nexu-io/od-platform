@@ -11,6 +11,7 @@ import {
   useRouteError,
   type RouteObject,
 } from "react-router";
+import { BillingProbe } from "./BillingProbe.tsx";
 import { useAlpha, useTitle } from "./context.ts";
 import { SessionProbe } from "./SessionProbe.tsx";
 
@@ -69,6 +70,7 @@ function Layout() {
       )}
       {ctx.env.features.trackingProbe && <TrackingProbe />}
       {ctx.env.features.sessionProbe && <SessionProbe />}
+      {ctx.env.features.billingProbe && <BillingProbe />}
       <Outlet />
       <div ref={setPortals} data-testid="alpha-portals" />
       {portals &&

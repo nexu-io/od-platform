@@ -76,6 +76,16 @@ describe("shellOffer", () => {
         .toSorted(),
     ).toEqual(["chrome", "events", "i18n", "projects", "storage", "tracking"]);
   });
+
+  it("offers the billing and models providers as available when the service is configured", () => {
+    const { capabilities } = shellOffer("/product-service");
+    expect(capabilities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "billing", status: "available" }),
+        expect.objectContaining({ name: "models", status: "available" }),
+      ]),
+    );
+  });
 });
 
 describe("tracking@1", () => {
@@ -167,6 +177,72 @@ describe("i18n@1", () => {
     expect(shell.locale).toBe("zh-CN");
     expect(setLocale.mock.calls).toEqual([["alpha"], ["beta"]]);
     expect(storage.get("motion.studio.locale")).toBe("zh-CN");
+  });
+});
+
+describe("billing@1", () => {
+  it("attributes a shell checkout to the configured home product", async () => {
+    const assign = vi.fn<(url: string) => void>();
+    const browser = { parent: {} as object };
+    browser.parent = browser;
+    vi.stubGlobal("window", browser);
+    vi.stubGlobal("location", { origin: "https://shell.example.test", assign });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () => new Response(null, { status: 404 })),
+    );
+    try {
+      const shell = createShell({
+        registry: {
+          products: [{ name: "alpha" }, { name: "beta" }],
+          home: "/beta/explore",
+          links: { pricing: "https://pricing.example.test/pricing/" },
+        },
+        loaders: [
+          {
+            sourceFor({ name }) {
+              return {
+                kind: "remote",
+                manifest: {
+                  name,
+                  title: name,
+                  version: "1.0.0",
+                  specVersion: "1",
+                  od: {
+                    kind: "product",
+                    capabilities: ["billing@1"],
+                    app: { mount: { version: "1", expose: "./App" } },
+                    tracking: { product: `${name}-web` },
+                  },
+                },
+                load: async () => ({ mount: () => ({ unmount() {} }) }),
+              };
+            },
+          },
+        ],
+        history: { ...history, href: () => "/alpha/editor" },
+        languages: ["en"],
+        ask: () => true,
+        setDocumentTitle() {},
+        defaultTitle: "OpenDesign",
+      });
+      expect(shell.billing.openCheckout({})).toEqual({ ok: true, data: { opened: true } });
+      const shellParams = new URL(assign.mock.calls[0]![0]).searchParams;
+      expect(shellParams.get("od_origin")).toBe("beta-web");
+      expect(shellParams.get("utm_source")).toBe("beta-web");
+
+      const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
+      await expect(bridge.invoke("billing@1", "openCheckout")).resolves.toEqual({
+        ok: true,
+        data: { opened: true },
+      });
+      const productParams = new URL(assign.mock.calls[1]![0]).searchParams;
+      expect(productParams.get("od_origin")).toBe("alpha-web");
+      expect(productParams.get("utm_source")).toBe("alpha-web");
+      expect(productParams.get("od_entry_id")).not.toBe(shellParams.get("od_entry_id"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
