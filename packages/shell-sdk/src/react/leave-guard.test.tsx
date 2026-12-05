@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { hostErr, type HostInvokeResult } from "@opendesignai/contracts";
+import { hostErr, hostOk, type HostInvokeResult, type LeaveGuard } from "@opendesignai/contracts";
 import { createFakeHost, requestFakeLeave, type FakeHost } from "@opendesignai/contracts/testing";
 import { useEffect } from "react";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
@@ -111,4 +111,33 @@ describe("useLeaveGuard", () => {
       await view.unmount();
     },
   );
+
+  it("keeps the remaining guard when an older shell only has one slot", async () => {
+    const host = createFakeHost({
+      product: "acme",
+      handlers: {
+        "chrome@1": {
+          setLeaveGuard: ({ guard }) => {
+            host.state.leaveGuard = guard as LeaveGuard | null;
+            return hostOk(null);
+          },
+        },
+      },
+    });
+    const context = host.context();
+    const legacy = { ...context, bridge: { ...context.bridge, capabilities: async () => [] } };
+    const onLeave = () => {};
+    const tree = (first: boolean) => (
+      <ShellProvider context={legacy}>
+        {first && <Guard onLeave={onLeave} />}
+        <Guard onLeave={onLeave} />
+      </ShellProvider>
+    );
+    const view = await render(tree(true));
+    expect(host.state.leaveGuard?.message).toBe("Unsaved changes");
+    await view.rerender(tree(false));
+    expect(host.state.leaveGuard?.message).toBe("Unsaved changes");
+    await view.unmount();
+    expect(host.state.leaveGuard).toBeNull();
+  });
 });
