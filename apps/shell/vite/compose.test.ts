@@ -21,7 +21,7 @@ describe("composeProducts", () => {
     const code = generated(composeProducts(composition));
     for (const name of ["alpha", "beta", "gamma", "delta"]) {
       expect(code).toContain(`"name":"${name}"`);
-      expect(code).toContain(`import("@open-design/fixture-product-${name}/App")`);
+      expect(code).toContain(`import("@opendesignai/fixture-product-${name}/App")`);
     }
   });
 });

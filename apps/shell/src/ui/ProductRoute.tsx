@@ -3,7 +3,7 @@ import { createProductBridge } from "../bridge/product-bridge.ts";
 import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { startMount } from "../products/mount-session.ts";
-import type { ProductModule } from "@open-design/contracts";
+import type { ProductModule } from "@opendesignai/contracts";
 import { useShell } from "./context.ts";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */

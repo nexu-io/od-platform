@@ -3,7 +3,7 @@
  * `mount()`; the adapters in this entry read the bridge from it. No adapter imports shell
  * modules or touches the document: every call crosses through `ctx.bridge`.
  */
-import type { MountContext } from "@open-design/contracts";
+import type { MountContext } from "@opendesignai/contracts";
 import { createElement, useEffect, useMemo, useState, type JSX, type ReactNode } from "react";
 import { connectShell, type ShellSdk } from "../index.ts";
 import { ShellContext, titleStack, useShellBinding, type ShellBinding } from "./binding.ts";

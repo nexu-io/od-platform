@@ -1,12 +1,12 @@
 // Beta, a product for the shell's browser tests only: plain ES modules, no build step. It has
 // its own React root and router (basename `ctx.basePath`) and uses chrome@1 through the SDK.
 import "./app.css";
-import { connectShell } from "@open-design/shell-sdk";
+import { connectShell } from "@opendesignai/shell-sdk";
 import { createElement as h, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, Outlet, RouterProvider, useOutletContext } from "react-router";
 
-/** @type {import("@open-design/contracts").ProductMount} */
+/** @type {import("@opendesignai/contracts").ProductMount} */
 export async function mount(el, ctx) {
   const sdk = await connectShell(ctx.bridge);
   const router = createBrowserRouter(

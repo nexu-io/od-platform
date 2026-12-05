@@ -1,5 +1,5 @@
 /**
- * `@open-design/shell-sdk/react`: React adapters over the shell SDK, for products moving off
+ * `@opendesignai/shell-sdk/react`: React adapters over the shell SDK, for products moving off
  * the shell's own modules. They keep the signatures product code already calls, so moving is a
  * change of import path. One exception: `Tracker.track` and `Tracker.send` take `Events[E]`, so a
  * parameter they are passed to as values must be typed with the same event map, not with a type

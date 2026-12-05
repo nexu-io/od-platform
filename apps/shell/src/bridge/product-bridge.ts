@@ -13,7 +13,7 @@ import {
   type HostInvokeResult,
   type HostOffer,
   type UniversalHostBridge,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 
 /** @internal Exported for its tests; knip --production ignores it. */
 export const SHELL_KIND = "od-shell";

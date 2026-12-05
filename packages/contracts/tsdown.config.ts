@@ -24,7 +24,7 @@ export default defineConfig({
       resolveId(source, importer) {
         if (!importer || !source.startsWith("../")) return null;
         if (!dirname(importer).startsWith(testingDir)) return null;
-        return { id: "@open-design/contracts", external: true };
+        return { id: "@opendesignai/contracts", external: true };
       },
     },
   ],

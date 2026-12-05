@@ -1,5 +1,5 @@
 {
-  "name": "@open-design/fixture-product-hidden",
+  "name": "@opendesignai/fixture-product-hidden",
   "version": "0.0.0",
   "private": true,
   "description": "Test-only product built into the shell but not enabled in the registry: the shell must show it nowhere. Never published.",

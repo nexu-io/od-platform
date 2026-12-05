@@ -11,7 +11,7 @@ import {
   type MountContext,
   type MountHandle,
   type ProductModule,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 import type { ProductBridge } from "../bridge/product-bridge.ts";
 import { record } from "../diagnostics.ts";
 

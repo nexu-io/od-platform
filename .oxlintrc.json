@@ -26,12 +26,12 @@
         "shell": ["apps/shell/"],
         "product": ["fixtures/", "packages/contracts/smoke/external-product/"],
         "aliases": {
-          "@open-design/fixture-product-alpha": "fixtures/product-alpha/",
-          "@open-design/fixture-product-beta": "fixtures/product-beta/",
-          "@open-design/fixture-product-delta": "fixtures/product-delta/",
-          "@open-design/fixture-product-gamma": "fixtures/product-gamma/",
-          "@open-design/fixture-product-hidden": "fixtures/product-hidden/",
-          "@open-design/fixture-product-stray": "fixtures/product-stray/"
+          "@opendesignai/fixture-product-alpha": "fixtures/product-alpha/",
+          "@opendesignai/fixture-product-beta": "fixtures/product-beta/",
+          "@opendesignai/fixture-product-delta": "fixtures/product-delta/",
+          "@opendesignai/fixture-product-gamma": "fixtures/product-gamma/",
+          "@opendesignai/fixture-product-hidden": "fixtures/product-hidden/",
+          "@opendesignai/fixture-product-stray": "fixtures/product-stray/"
         }
       }
     ]

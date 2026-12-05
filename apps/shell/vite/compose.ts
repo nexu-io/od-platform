@@ -12,7 +12,11 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { MANIFEST_FILE_NAME, validateManifest, type ProductManifest } from "@open-design/contracts";
+import {
+  MANIFEST_FILE_NAME,
+  validateManifest,
+  type ProductManifest,
+} from "@opendesignai/contracts";
 import type { Plugin } from "vite";
 
 const VIRTUAL_ID = "virtual:od-products";

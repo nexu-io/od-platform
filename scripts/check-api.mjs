@@ -33,7 +33,7 @@ import { apiOf, compareApis, splitStatements } from "./lib/api-diff.mjs";
  */
 const ENTRIES = [
   {
-    entry: "@open-design/contracts",
+    entry: "@opendesignai/contracts",
     declarations: "packages/contracts/dist/index.d.ts",
     sources: "packages/contracts/src",
     parts: [
@@ -49,19 +49,19 @@ const ENTRIES = [
     ],
   },
   {
-    entry: "@open-design/contracts/testing",
+    entry: "@opendesignai/contracts/testing",
     declarations: "packages/contracts/dist/testing.d.ts",
     sources: "packages/contracts/src/testing",
     parts: [{ snapshot: "packages/contracts/api/contracts-testing.api.d.ts" }],
   },
   {
-    entry: "@open-design/shell-sdk",
+    entry: "@opendesignai/shell-sdk",
     declarations: "packages/shell-sdk/dist/index.d.ts",
     sources: "packages/shell-sdk/src",
     parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk.api.d.ts" }],
   },
   {
-    entry: "@open-design/shell-sdk/react",
+    entry: "@opendesignai/shell-sdk/react",
     declarations: "packages/shell-sdk/dist/react.d.ts",
     sources: "packages/shell-sdk/src/react",
     parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk-react.api.d.ts" }],

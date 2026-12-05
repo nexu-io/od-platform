@@ -4,8 +4,8 @@ import {
   type CapabilityId,
   type MountContext,
   type MountHandle,
-} from "@open-design/contracts";
-import { createFakeHost, type FakeHost } from "@open-design/contracts/testing";
+} from "@opendesignai/contracts";
+import { createFakeHost, type FakeHost } from "@opendesignai/contracts/testing";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectShell } from "../index.ts";

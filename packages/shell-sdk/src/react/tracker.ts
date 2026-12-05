@@ -6,7 +6,7 @@
  * whether tracking is on. A product keeps its event names, its property rules and its typing:
  * `createTracker<Events>()` takes the product's event → properties map as a type argument.
  */
-import type { JsonObject, MountContext, UniversalHostBridge } from "@open-design/contracts";
+import type { JsonObject, MountContext, UniversalHostBridge } from "@opendesignai/contracts";
 import { coreClients, type CoreClients } from "./core-clients.ts";
 
 /**

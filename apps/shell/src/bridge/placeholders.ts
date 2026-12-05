@@ -10,7 +10,7 @@ import {
   parseEventTopic,
   provideCapability,
   type HostCapabilityProvider,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 
 const PLACEHOLDER = {
   status: "degraded",

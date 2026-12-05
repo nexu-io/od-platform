@@ -22,7 +22,8 @@ Product code (Motion, Game, …) lives in each product's own repository, never h
 ## Rules
 
 - The shell never imports product source. Products arrive through the registry and the contract.
-- Products never import shell source. They use `@open-design/shell-sdk` and `@open-design/contracts`.
+- Products never import shell source. They use `@opendesignai/shell-sdk` and
+  `@opendesignai/contracts`.
 - No file over 800 lines (tests and CSS: 1,500; `od-harness size`). Split instead of growing a file.
 - Every `package.json` declares `"license": "Apache-2.0"`. Packages keep no LICENSE of their own;
   `pnpm pack` adds the root `LICENSE` to each tarball (`pnpm license:check`).
@@ -43,7 +44,7 @@ Use pnpm at the version `packageManager` in `package.json` pins, installed with
 `npm install --global pnpm@<that version>` (Node 25 and later do not ship corepack).
 
 - `pnpm install` — install
-- `pnpm dev` — shell dev server (start the gateway with `pnpm --filter @open-design/gateway dev`)
+- `pnpm dev` — shell dev server (start the gateway with `pnpm --filter @opendesignai/gateway dev`)
 - `pnpm e2e` — browser tests (after `pnpm build`; see `docs/shell.md`, browser tests); CI runs
   them in the `browser-tests` job
 - `pnpm check` — everything CI runs: the od-harness gates (lint, file size budget, baseline

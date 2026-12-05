@@ -4,11 +4,11 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter @open-design/shell dev",
+    "dev": "pnpm --filter @opendesignai/shell dev",
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "typecheck": "pnpm -r --workspace-concurrency=1 run typecheck",
     "test": "vitest run",
-    "e2e": "pnpm --filter @open-design/e2e e2e",
+    "e2e": "pnpm --filter @opendesignai/e2e e2e",
     "lint": "oxlint --deny-warnings",
     "lint:scope": "node scripts/check-lint-scope.mjs",
     "format": "oxfmt",
@@ -18,7 +18,7 @@
     "ratchet": "od-harness ratchet --base origin/main",
     "check": "pnpm lint && pnpm size && pnpm ratchet && pnpm lint:scope && pnpm format:check && pnpm build && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm license:check && pnpm knip",
     "api:check": "node scripts/check-api.mjs --merge-base origin/main",
-    "api:update": "pnpm --filter @open-design/contracts --filter @open-design/shell-sdk build && node scripts/check-api.mjs --update --merge-base origin/main",
+    "api:update": "pnpm --filter @opendesignai/contracts --filter @opendesignai/shell-sdk build && node scripts/check-api.mjs --update --merge-base origin/main",
     "contract:pack": "node scripts/check-contract-pack.mjs",
     "license:check": "node scripts/check-license.mjs"
   },

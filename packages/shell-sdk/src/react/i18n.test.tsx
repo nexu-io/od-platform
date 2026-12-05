@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createFakeHost, type FakeHost } from "@open-design/contracts/testing";
+import { createFakeHost, type FakeHost } from "@opendesignai/contracts/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { createI18n, ShellProvider, type MessageValues } from "./index.ts";
 import { render, settle } from "./render.fixture.ts";

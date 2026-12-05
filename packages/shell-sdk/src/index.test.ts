@@ -7,8 +7,8 @@ import {
   type HostInvokeResult,
   type TrackEvent,
   type UniversalHostBridge,
-} from "@open-design/contracts";
-import { createFakeHost } from "@open-design/contracts/testing";
+} from "@opendesignai/contracts";
+import { createFakeHost } from "@opendesignai/contracts/testing";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { connectShell, createShellSdk } from "./index.ts";
 

@@ -83,7 +83,7 @@ kinds of product code can be here, both only for tests:
 The rule resolves relative paths and the `aliases` option, not package names, so `fixtures/`
 alone covers relative imports only. The change that adds a fake product package also adds
 `"<package name>": "fixtures/<name>/"` to `aliases`, for example
-`"@open-design/fixture-product-alpha": "fixtures/product-alpha/"`. To check it, put a temporary
+`"@opendesignai/fixture-product-alpha": "fixtures/product-alpha/"`. To check it, put a temporary
 file in `apps/shell/src/` that statically imports the fake product once by relative path and once
 by package name: `pnpm lint` must report both imports. Then delete the file.
 
@@ -130,5 +130,5 @@ in review: an entry's snapshot is split into the parts listed in `ENTRIES[].part
 
 Two subpath findings are ignored (`ignoreIssues`): the test products' `./App`, which the shell
 loads by package name through the composition file (`virtual:od-products`), invisible to knip,
-and `@open-design/dev-runtime`'s `.`, a B6 placeholder that product repositories, not this
+and `@opendesignai/dev-runtime`'s `.`, a B6 placeholder that product repositories, not this
 workspace, will import.

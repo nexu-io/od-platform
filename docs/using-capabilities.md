@@ -5,7 +5,7 @@ How product code reaches the capabilities of [contract §2](contract.md#2-capabi
 contract to keep it under 800 lines; the contract stays the source of truth for each capability.
 
 ```ts
-import { connectShell } from "@open-design/shell-sdk";
+import { connectShell } from "@opendesignai/shell-sdk";
 
 export async function mount(el: HTMLElement, ctx: MountContext) {
   const sdk = await connectShell(ctx.bridge);
@@ -38,12 +38,12 @@ bridge.
 
 ## From React
 
-With `@open-design/shell-sdk/react`, the mount passes the SDK it connected to `ShellProvider`,
+With `@opendesignai/shell-sdk/react`, the mount passes the SDK it connected to `ShellProvider`,
 and components read it with `useShellSdk()`:
 
 ```ts
-import { connectShell } from "@open-design/shell-sdk";
-import { ShellProvider, useShellSdk } from "@open-design/shell-sdk/react";
+import { connectShell } from "@opendesignai/shell-sdk";
+import { ShellProvider, useShellSdk } from "@opendesignai/shell-sdk/react";
 
 export async function mount(el: HTMLElement, ctx: MountContext) {
   const sdk = await connectShell(ctx.bridge);

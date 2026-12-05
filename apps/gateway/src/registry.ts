@@ -5,12 +5,12 @@ import {
   toPublicRegistry,
   type ProductRegistry,
   type PublicRegistry,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 
 /**
  * The shell's own settings for an environment, kept in the registry file next to `products`
  * (docs/shell.md, registry). They are the gateway's and the shell's, not part of the contract:
- * `@open-design/contracts` has no type for them, so changing them touches only the two apps.
+ * `@opendesignai/contracts` has no type for them, so changing them touches only the two apps.
  * The shell reads the same fields with the same rules (`apps/shell/src/registry.ts`).
  */
 interface ShellSettings {

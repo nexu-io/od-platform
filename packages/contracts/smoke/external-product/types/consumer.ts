@@ -2,12 +2,12 @@
 // skipLibCheck) on this file against the packed tarballs, once with bundler resolution and once
 // with Node's: the published declarations of every entry must resolve and type-check in a
 // product. Nothing here runs.
-import type { MountContext, MountHandle, ProductModule } from "@open-design/contracts";
-import { isInAppPath, validateManifest } from "@open-design/contracts";
-import schema from "@open-design/contracts/schema/product-manifest.v1.json" with { type: "json" };
-import { assertContract, checkProduct, createFakeHost } from "@open-design/contracts/testing";
-import { connectShell, type ShellSdk } from "@open-design/shell-sdk";
-import { ShellProvider, createI18n, createTracker } from "@open-design/shell-sdk/react";
+import type { MountContext, MountHandle, ProductModule } from "@opendesignai/contracts";
+import { isInAppPath, validateManifest } from "@opendesignai/contracts";
+import schema from "@opendesignai/contracts/schema/product-manifest.v1.json" with { type: "json" };
+import { assertContract, checkProduct, createFakeHost } from "@opendesignai/contracts/testing";
+import { connectShell, type ShellSdk } from "@opendesignai/shell-sdk";
+import { ShellProvider, createI18n, createTracker } from "@opendesignai/shell-sdk/react";
 import { createElement } from "react";
 
 const { I18nProvider } = createI18n({

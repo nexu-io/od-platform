@@ -1,4 +1,4 @@
-import type { ProductModule } from "@open-design/contracts";
+import type { ProductModule } from "@opendesignai/contracts";
 import type { ShellProduct } from "./catalog.ts";
 
 export type ProductLoad =

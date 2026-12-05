@@ -5,7 +5,7 @@
  * `/studios/game` wins over `/studios/:studioId`. The query string and the hash are kept as
  * they are.
  */
-import { isInAppPath } from "@open-design/contracts";
+import { isInAppPath } from "@opendesignai/contracts";
 
 /** @internal Exported for its tests; knip --production ignores it. */
 export interface RedirectRule {

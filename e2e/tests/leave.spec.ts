@@ -1,4 +1,4 @@
-import { LEAVE_GUARD_TIMEOUT_MS } from "@open-design/contracts";
+import { LEAVE_GUARD_TIMEOUT_MS } from "@opendesignai/contracts";
 import { expect, test, type Dialog, type Page } from "@playwright/test";
 import {
   consoleLog,

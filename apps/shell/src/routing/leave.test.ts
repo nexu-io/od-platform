@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LEAVE_GUARD_TIMEOUT_MS } from "@open-design/contracts";
+import { LEAVE_GUARD_TIMEOUT_MS } from "@opendesignai/contracts";
 import { createLeaveGuards, type LeaveReason } from "./leave.ts";
 
 const REASON: LeaveReason = "navigate";

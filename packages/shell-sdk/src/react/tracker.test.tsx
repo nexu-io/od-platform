@@ -5,8 +5,8 @@ import {
   type CapabilityHandler,
   type HostErrorCode,
   type UniversalHostBridge,
-} from "@open-design/contracts";
-import { createFakeHost } from "@open-design/contracts/testing";
+} from "@opendesignai/contracts";
+import { createFakeHost } from "@opendesignai/contracts/testing";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTracker } from "./index.ts";

@@ -1,5 +1,5 @@
 {
-  "name": "@open-design/shell",
+  "name": "@opendesignai/shell",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json && tsc -p tsconfig.test.json"
   },
   "dependencies": {
-    "@open-design/contracts": "workspace:*",
+    "@opendesignai/contracts": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-router": "catalog:"

@@ -1,5 +1,5 @@
 // A product that breaks the contract in every way the check knows about.
-/** @type {import("@open-design/contracts").ProductMount} */
+/** @type {import("@opendesignai/contracts").ProductMount} */
 export function mount(el, ctx) {
   el.textContent = "leaky";
   const preflight = document.createElement("style");

@@ -3,7 +3,7 @@
 // into the body would, and removes it in unmount(). The shell sees only the mount element, so
 // a node outside it goes away only through the product's unmount(): the browser tests check
 // that the shell calls it. No real product may do this; alpha keeps its portal inside.
-/** @type {import("@open-design/contracts").ProductMount} */
+/** @type {import("@opendesignai/contracts").ProductMount} */
 export function mount(el) {
   const title = document.createElement("h1");
   title.dataset.testid = "stray-title";

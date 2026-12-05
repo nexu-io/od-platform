@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://open-design.ai/schemas/product.v1.json",
   "title": "OpenDesign product manifest (v1)",
-  "description": "Schema for the `open-design.json` of a product app (`od.kind = \"product\"`). The envelope (`specVersion`, `name`, `version`, `od.kind`, `od.capabilities`, `od.optionalCapabilities`) is frozen; every other field below is optional and checked only when present. Any field not listed here is allowed and ignored by hosts that do not know it. Kept in agreement with `validateManifest()` in @open-design/contracts by a test.",
+  "description": "Schema for the `open-design.json` of a product app (`od.kind = \"product\"`). The envelope (`specVersion`, `name`, `version`, `od.kind`, `od.capabilities`, `od.optionalCapabilities`) is frozen; every other field below is optional and checked only when present. Any field not listed here is allowed and ignored by hosts that do not know it. Kept in agreement with `validateManifest()` in @opendesignai/contracts by a test.",
   "type": "object",
   "required": ["specVersion", "name", "version", "od"],
   "additionalProperties": true,

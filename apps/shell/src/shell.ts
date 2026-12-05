@@ -1,5 +1,5 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
-import type { HostCapabilityProvider, HostOffer } from "@open-design/contracts";
+import type { HostCapabilityProvider, HostOffer } from "@opendesignai/contracts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { placeholderProviders } from "./bridge/placeholders.ts";
 import { offerOf } from "./bridge/product-bridge.ts";

@@ -67,7 +67,7 @@ Each product's switches travel in its own entry (`PublicRegistry.products[].feat
 product without switches has no `features`.
 
 `home` and `links` are the shell's own settings, not part of the contract (decided 12-04):
-`@open-design/contracts` types the products only (`ProductRegistry`, `PublicRegistry`). The
+`@opendesignai/contracts` types the products only (`ProductRegistry`, `PublicRegistry`). The
 gateway (`GatewayRegistry`, `apps/gateway/src/registry.ts`) and the shell (`ShellRegistry`,
 `apps/shell/src/registry.ts`) each declare the two fields and check links with the same rule, so
 changing them touches these two apps and no published type.
@@ -76,7 +76,7 @@ The shell waits for the registry before it renders its routes, at most `REGISTRY
 (5 s). A slow, failing or malformed answer gives the empty registry: the shell starts with no
 products, and its own pages work. Each field is checked again in the browser
 (`parsePublicRegistry()`), with the gateway's rules where the public form has them: an entry
-under a reserved name (`RESERVED_PRODUCT_NAMES` from `@open-design/contracts`, the list the
+under a reserved name (`RESERVED_PRODUCT_NAMES` from `@opendesignai/contracts`, the list the
 gateway uses) is dropped.
 
 - **The shell's own switches: none yet.** The B2a shell reads no switch of its own. When one is
@@ -348,7 +348,7 @@ cannot loop.
 
 ## First load
 
-The shell alone (no products composed, `pnpm --filter @open-design/shell build`), measured the
+The shell alone (no products composed, `pnpm --filter @opendesignai/shell build`), measured the
 way S3 measured Motion's shell (`measure.py`: the entry script, its modulepreloads and the
 entry CSS; gzip level 9; 1 KiB = 1,024 bytes). Measured on the B2a branch after the third
 round of review fixes, on top of the od-harness adoption; the second row is the browser tests'
@@ -379,7 +379,7 @@ repository's empty registry.
 
 ```sh
 pnpm build                                            # builds the test products too
-pnpm --filter @open-design/e2e exec playwright install chromium
+pnpm --filter @opendesignai/e2e exec playwright install chromium
 pnpm e2e                                              # or OD_E2E_CHROME=/path/to/chrome pnpm e2e
 ```
 

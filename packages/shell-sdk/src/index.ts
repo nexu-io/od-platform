@@ -1,5 +1,5 @@
 /**
- * `@open-design/shell-sdk`: what product apps use to talk to the shell.
+ * `@opendesignai/shell-sdk`: what product apps use to talk to the shell.
  *
  * A typed layer over the four host bridge methods. Each capability is a group of methods
  * (`sdk.session.getAccount()`) plus `on(event, callback)` for its events. Every method
@@ -25,7 +25,7 @@ import {
   type HostInvokeResult,
   type KnownCapabilityId,
   type UniversalHostBridge,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 
 export type {
   CapabilityId,
@@ -34,7 +34,7 @@ export type {
   MountHandle,
   ProductManifest,
   ProductMount,
-} from "@open-design/contracts";
+} from "@opendesignai/contracts";
 
 type Params<S extends CapabilitySpec, M extends keyof S["methods"]> = S["methods"][M]["params"];
 type Result<S extends CapabilitySpec, M extends keyof S["methods"]> = Promise<

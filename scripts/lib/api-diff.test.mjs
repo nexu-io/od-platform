@@ -813,7 +813,7 @@ describe("compareApis: reports inside arrays", () => {
 describe("apiOf", () => {
   it("resolves export lists, re-exports and local declarations", () => {
     const api =
-      apiOf(`import { CapabilityId, CapabilityId as CapabilityId$1 } from "@open-design/contracts";
+      apiOf(`import { CapabilityId, CapabilityId as CapabilityId$1 } from "@opendesignai/contracts";
 type Params<S> = S;
 interface FakeHost { product: string; used(): CapabilityId$1[] }
 export declare function createFakeHost(): FakeHost;
@@ -826,7 +826,7 @@ export type { CapabilityId, FakeHost };
       "createFakeHost",
     ]);
     expect(api.get("CapabilityId")).toEqual([
-      're-export CapabilityId from "@open-design/contracts"',
+      're-export CapabilityId from "@opendesignai/contracts"',
     ]);
     expect(api.get("FakeHost")).toEqual([
       "interface FakeHost{product:string;used():CapabilityId[]}",
