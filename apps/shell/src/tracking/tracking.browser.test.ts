@@ -10,6 +10,10 @@ const tracertConsentKey = "tracert:v1:10:test:default:consent";
 const deviceKey = "od.shell.v1.device-id";
 const event = { event: "unhandled_error", properties: { error_name: "TypeError" } };
 
+function nonShellConsentKeys(keys: Iterable<string>) {
+  return [...keys].filter((key) => !key.startsWith("od.shell.v1.") && key.includes("consent"));
+}
+
 function setup(posthogEnabled: boolean) {
   const entries = new Map<string, string>();
   const storage = {
@@ -58,12 +62,13 @@ afterEach(() => {
 });
 
 it("B5 restores Tracert delivery after consent is granted again", async () => {
-  const { tracking, entries, collected } = setup(false);
+  const { tracking, entries, storage, collected } = setup(false);
   try {
     await expect(tracking.track("fixture", { event: "session_start" })).resolves.toEqual({
       ok: true,
       data: { accepted: true },
     });
+    const firstVisitKeys = nonShellConsentKeys(entries.keys());
     tracking.setConsent(false);
     entries.set(tracertConsentKey, "denied");
     tracking.setConsent(true);
@@ -72,6 +77,12 @@ it("B5 restores Tracert delivery after consent is granted again", async () => {
     await tracking.flush();
     expect(receipt).toEqual({ ok: true, data: { accepted: true } });
     expect(collected).toEqual([expect.objectContaining({ event: event.event })]);
+    const restoredKeys = nonShellConsentKeys(entries.keys());
+    tracking.setConsent(false);
+    expect.soft(firstVisitKeys).toEqual([]);
+    expect.soft(restoredKeys).toEqual([]);
+    expect.soft(nonShellConsentKeys(entries.keys())).toEqual([]);
+    expect(nonShellConsentKeys(storage.setItem.mock.calls.map(([key]) => key))).toEqual([]);
   } finally {
     tracking.setConsent(false);
   }
@@ -99,6 +110,7 @@ it("C7 discards the old user queue and sends both transports the rotated device 
       }),
     ]);
     expect(writesOnSignOut).toEqual([[deviceKey, rotated]]);
+    expect(nonShellConsentKeys(entries.keys())).toEqual([]);
   } finally {
     tracking.setConsent(false);
   }

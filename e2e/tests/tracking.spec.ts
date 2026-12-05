@@ -253,6 +253,11 @@ test.describe("tracking@1 browser delivery", () => {
           id: fake.batches[0]?.events[0]?.event_id,
         }),
       ]);
+    const { origins } = await context.storageState();
+    const nonShellConsent = origins
+      .flatMap(({ localStorage }) => localStorage)
+      .filter(({ name }) => !name.startsWith("od.shell.v1.") && name.includes("consent"));
+    expect(nonShellConsent).toEqual([]);
   });
 
   test("reports shell events and sends an unchecked traversal without URL data", async ({
