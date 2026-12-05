@@ -1,4 +1,9 @@
-import { assertContract, checkProduct, createFakeHost } from "@opendesignai/contracts/testing";
+import {
+  assertContract,
+  checkHost,
+  checkProduct,
+  createFakeHost,
+} from "@opendesignai/contracts/testing";
 import { negotiate, storageKey } from "@opendesignai/contracts";
 import schema from "@opendesignai/contracts/schema/product-manifest.v1.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
@@ -73,6 +78,24 @@ describe("acme against the published contract", () => {
     await host.bridge.invoke("storage@1", "set", { key: "draft", value: "{}" });
     expect([...host.state.storage.local.keys()]).toEqual(["od.acme.v1.draft"]);
     expect(storageKey("acme", "draft", 2)).toBe("od.acme.v2.draft");
+  });
+
+  it("checks a host from the packed testing entry", async () => {
+    const host = createFakeHost({
+      product: "acme",
+      legacyKeys: [{ key: "draft", legacy: "old-draft" }],
+    });
+    const store = host.state.storage.local;
+    const report = await checkHost(host.bridge, {
+      storage: {
+        key: "draft",
+        legacyKey: "old-draft",
+        read: (key) => store.get(key) ?? null,
+        seed: (key, value) => store.set(key, value),
+      },
+    });
+    expect(report.ok).toBe(true);
+    expect(report.checks.every(({ status }) => status === "pass")).toBe(true);
   });
 
   it("catches a product that breaks the contract", async () => {
