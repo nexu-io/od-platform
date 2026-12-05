@@ -66,6 +66,7 @@ function Layout() {
           fixtureBanner is on
         </p>
       )}
+      {ctx.env.features.trackingProbe && <TrackingProbe />}
       <Outlet />
       <div ref={setPortals} data-testid="alpha-portals" />
       {portals &&
@@ -78,6 +79,32 @@ function Layout() {
           </div>,
           portals,
         )}
+    </div>
+  );
+}
+
+function TrackingProbe() {
+  const { sdk } = useAlpha();
+  const [receipt, setReceipt] = useState("");
+  const track = async (event: string, properties = {}) => {
+    const result = await sdk.tracking.track({ event, properties });
+    setReceipt(result.ok ? String(result.data.accepted) : result.error.code);
+  };
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => void track("unhandled_error", { error_name: "TypeError" })}
+      >
+        Track allowed event
+      </button>
+      <button type="button" onClick={() => void track("session_start")}>
+        Track event outside the cloud allowlist
+      </button>
+      <button type="button" onClick={() => void track("unhandled_error", { filename: "private" })}>
+        Track unknown property
+      </button>
+      <output aria-label="Tracking receipt">{receipt}</output>
     </div>
   );
 }

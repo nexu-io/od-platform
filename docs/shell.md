@@ -164,14 +164,14 @@ providers (`src/products/mount-session.ts`, `src/bridge/product-bridge.ts`):
   bridge, warns about them and releases them. The bridge then refuses every call with
   `UNSUPPORTED`. An `unmount()` that does not settle within 10 s is given up on and logged.
 
-The shell offers `storage@1`, `projects@1`, `events@1` and `chrome@1` as `available`.
+The shell offers `storage@1`, `projects@1`, `events@1`, `chrome@1` and `tracking@1` as `available`.
 The other providers in `src/bridge/placeholders.ts` report `degraded`.
 
 | Capability   | Shell behavior                                                                                                                                         |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `session@1`  | `getAccount` → `unavailable`; `savePendingIntent` → `UNSUPPORTED`; the rest empty answers.                                                             |
 | `billing@1`  | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                                                     |
-| `tracking@1` | `track` → `{ accepted: false }`.                                                                                                                       |
+| `tracking@1` | Queues schema-validated events. `flush` sends queued events. Consent, Do Not Track and the deployment policy can disable collection.                   |
 | `i18n@1`     | The browser's language (`navigator.language`); `setLocale` to another one → `INVALID_PARAMS`.                                                          |
 | `storage@1`  | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                                              |
 | `projects@1` | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.                                     |
@@ -184,6 +184,27 @@ The stored theme is a JSON object with `theme` and `embeddedTheme` fields. The l
 and product preferences share one object, so the storage layer updates their fields independently.
 Build the shell with `VITE_OD_STORAGE_DUAL_WRITE=0` at T0 to stop updating legacy copies.
 One-time reads from legacy storage continue for values without a current copy or migration marker.
+
+### Browser telemetry
+
+The shell reads browser tracking settings from `GET <services.product>/tracking`. It forwards
+Studio batches to `POST <services.product>/tracking` and sends Tracert events directly to the
+collector described by the browser settings. Both destinations use the same event and browser
+device IDs. The shell takes the Tracert product from the bridge's manifest binding. For events
+the shell emits, it takes that binding from the current route or the home route. Motion resolves
+PostHog identity from the same-origin session and supplies the pilot's PostHog product value.
+
+The closed Studio schema comes from the Motion snapshot under `registry/tracking/`. The browser
+configuration's `allowlistEnabled` flag applies the additional cloud event and surface filters.
+The shell persists browser consent at `od.shell.v1.tracking-consent` and honors Do Not Track.
+It discards pending telemetry when consent is withdrawn. It uses the storage layer to migrate
+the existing browser device ID. The session provider can call `tracking.setIdentity` to update
+Tracert identity and rotate the device ID on sign-out or account switch.
+
+The shell flushes on `pagehide` and when the document becomes hidden. Operational diagnostics
+use `POST <services.product>/diagnostics/events`. Sentry initializes once per page when the
+registry supplies `telemetry.sentry.dsn`. Its environment, release and trace sampling rate come
+from the same settings.
 
 ## Frame
 
@@ -244,9 +265,10 @@ What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
   router, a plain `pushState`, a `#fragment` link) cannot be placed. It passes as before,
   unchecked: no leave flow, and the product's router may see a URL outside its base path. The
   coordinator reports it (`reportUnchecked()` in `diagnostics.ts`): a `console.warn` in
-  development builds, a `traversal-without-index` event (`from`, `to`) in diagnostics builds,
-  nothing yet in production builds. B2b reports it through `tracking@1` once the shell
-  provides that capability.
+  development builds and a `traversal-without-index` event (`from`, `to`) in diagnostics builds.
+  The shell also submits `traversal_without_index` to the tracking provider. Until Motion adds
+  the event to the closed schema, the shell sends the index-presence flags to the diagnostics
+  endpoint when configured and consent permits it.
 - **Navigation from the shell into the mounted product is a push followed by a marked
   `popstate`** (`syncRouters()`), which the product's router handles as a traversal. A replace
   is turned into a push (see the table).
