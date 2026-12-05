@@ -15,7 +15,7 @@ import { hadSessionKey, pendingIntents } from "./intents.ts";
 import { oneTap } from "./one-tap.ts";
 import { campaignPricingHref, openPricing } from "./pricing.ts";
 import { silentSignIn } from "./silent.ts";
-import { sessionSync, type SessionChange } from "./sync.ts";
+import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
 
 const optOutKey = "auth.silent-opt-out";
 const suppressOnceKey = "auth.one-tap-suppress-once";
@@ -35,6 +35,8 @@ type SessionOptions = {
   accountChanged(account: SessionAccount): void;
 };
 
+type SessionSummary = AccountSummary & { generation?: string | undefined };
+
 type SessionView = AccountSummary & {
   loading: boolean;
   busy: boolean;
@@ -53,7 +55,7 @@ function optional<T>(operation: () => T): T | undefined {
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const api = sessionApi(options.product, options.auth);
-  const intents = pendingIntents(storage, () => sync.logoutAt());
+  const intents = pendingIntents(storage);
   const attribution = oneTapAttribution(storage);
   const listeners = new Set<() => void>();
   let view: SessionView = {
@@ -78,24 +80,28 @@ export function createSession(options: SessionOptions) {
     for (const listener of listeners) listener();
   }
 
-  function clearSignOutState() {
-    optional(intents.signOut);
+  function clearSignOutState(generation?: string) {
+    optional(() => intents.signOut(generation));
     hadSession = false;
     recoveryReturnTo = undefined;
     optional(() => storage.remove(hadSessionKey, "session"));
     optional(() => storage.remove(loginPendingKey, "session"));
   }
 
-  function publish(summary: AccountSummary, change?: SessionChange, fromPeer = false) {
+  async function readSummary(force: boolean, signal: AbortSignal): Promise<SessionSummary> {
+    const generation = optional(() => intentGeneration(storage));
+    return { ...(await api.summary(force, signal)), generation };
+  }
+
+  function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
     const previous = view.account;
     const { account, workspaces, appUserId, upgradeHandoff, dev } = summary;
-    optional(() => intents.setAccount(account));
+    optional(() => intents.setAccount(account, summary.generation));
     if (account.state === "signed-in") {
       hadSession = true;
       optedOutInPage = false;
       optional(() => storage.set(hadSessionKey, "1", "session"));
       if (storageFlag(optOutKey)) optional(() => storage.remove(optOutKey));
-      optional(intents.restore);
       recoveryReturnTo = undefined;
       tracking.setIdentity(appUserId ?? account.user?.id ?? null, fromPeer ? "peer" : "local");
     } else if (account.state === "signed-out" || account.state === "reauth-required") {
@@ -108,7 +114,6 @@ export function createSession(options: SessionOptions) {
             : "local",
       );
     }
-    if (account.state === "signed-out") optional(intents.reconcile);
     update({
       account,
       workspaces,
@@ -195,11 +200,11 @@ export function createSession(options: SessionOptions) {
     const initial = !attemptedInitial && change === undefined && !fromPeer;
     attemptedInitial = true;
     const promise = (async () => {
-      let next = await api.summary(force, signal);
+      let next = await readSummary(force, signal);
       if (signal.aborted) return view.account;
       let localChange = change;
       if (initial && next.account.state === "signed-out" && (await trySilent(signal))) {
-        next = await api.summary(true, signal);
+        next = await readSummary(true, signal);
         if (next.account.state === "signed-in") localChange = "login";
       }
       if (signal.aborted) return view.account;
@@ -233,10 +238,10 @@ export function createSession(options: SessionOptions) {
 
   const sync = sessionSync(
     storage,
-    (type) => {
+    (type, generation) => {
       google.cancel();
       if (type === "logout") {
-        clearSignOutState();
+        clearSignOutState(generation);
         disableGoogleAutoSelect();
         optedOutInPage = true;
         tracking.setIdentity(null, "peer");
@@ -268,7 +273,7 @@ export function createSession(options: SessionOptions) {
     const promise = (async () => {
       await trySilent(signal);
       if (signal.aborted) return view.account;
-      const next = await api.summary(true, signal);
+      const next = await readSummary(true, signal);
       if (signal.aborted) return view.account;
       if (next.account.state === "signed-in") {
         publish(next, "login");

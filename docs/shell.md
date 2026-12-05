@@ -202,19 +202,78 @@ One-time reads from legacy storage continue for values without a current copy or
 | Sign out                                                                 | UI control | `POST <services.auth>/logout`. Confirmed logout rotates the tracking device ID and opts this browser out of automatic sign-in until the next sign-in.                                           |
 | Switch workspace                                                         | UI control | `POST <services.product>/account/workspaces/switch`, using the browser session.                                                                                                                 |
 
-A pending intent belongs to the account that saved it. An intent created on the signed-out
-screen belongs to the guest until the next successful sign-in in that tab. The shell then
-binds it to that account before returning the intent or restoring its draft. Switching
-workspaces keeps the intent. Switching accounts discards it. Binding and reauthentication
-keep the original 30-minute expiry.
+#### Pending intent ownership
 
-A confirmed sign-out removes the account's intent, including its legacy copy. Tabs that
-miss the notification check the last sign-out when they resume, even if the same account
-has already signed in again. A guest intent created on the signed-out screen survives a
-peer's sign-out. During reauthentication the shell can show that a draft exists. It releases
-the saved contents only after the service confirms the owning account. An older tab may
-have only a prior-session flag. If neither the tab nor its draft identifies that account,
-interactive sign-in proceeds without saving a new account-bound intent.
+The tab stores its last confirmed owner and its pending intent in session storage. The owner
+is either a guest or an account ID paired with a logout generation. A missing owner in a tab
+with a prior-session flag means **unknown**. Only a successful account summary confirms who
+can read account-owned contents on the current page. A reload requires a new confirmation.
+
+Each successful explicit logout publishes a fresh random revision in shared storage. Login
+and workspace changes leave that revision alone. Equality is sufficient to distinguish
+generations, and independent writers can generate revisions without locking a counter.
+The logout writer records the legacy marker it observed and the one it will publish. Both
+values identify the same new revision while the compatibility write completes. A different
+marker from an older writer changes the effective generation. The tab compares these values
+for equality. Account reads capture the generation before fetching the summary. If logout
+interrupts the request, guest work waits for fresh confirmation. A later logout invalidates
+account work even when the same account signs in again.
+
+| Event                                                | Ownership transition and effect on pending work                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Confirm signed out, including by a summary refresh   | Persist guest ownership. Drop account work. Keep guest work.                                                                                                                                                                                                                                                                       |
+| Save as a guest                                      | Save a tab-local guest intent. The next confirmed account in this tab claims it before reading or restoring it.                                                                                                                                                                                                                    |
+| Confirm signed in or switch workspace                | Keep work for the same account and generation. Discard another account's work. Binding guest work preserves the original save time.                                                                                                                                                                                                |
+| Authentication expires or the service is unavailable | Retain the last confirmed owner for edits. A matching unexpired draft can supply a hint while its contents await account confirmation.                                                                                                                                                                                             |
+| Reload or return from sign-in                        | Recover the owner from storage. Confirmed guest survives a reload even when the prior-session flag still triggers the recovery UI.                                                                                                                                                                                                 |
+| Logout succeeds locally                              | Remove account work and its legacy copy, persist guest ownership and rotate the shared generation. A failed logout keeps the work and recovery destination.                                                                                                                                                                        |
+| Peer logout, missed notification or late delivery    | Reconcile against shared storage. An earlier generation cannot release work. A delayed notice for an already observed logout cannot revoke work confirmed in its new generation. Guest work survives. A legacy logout received only by broadcast uses the existing notification ordering.                                          |
+| Storage fails                                        | Explicit intent operations return storage errors. Interactive sign-in still navigates. Failed migration or binding during account confirmation removes both copies. Logout cleanup removes both copies without allocating a migration marker. A peer needs either a delivered notice or a durable shared change to observe logout. |
+| Upgrade from an older tab                            | An account ID and matching legacy logout marker can identify the previous owner. With only a prior-session flag, sign-in proceeds without saving work whose owner is unknown. An ownerless legacy draft in a fresh tab can be claimed as guest work.                                                                               |
+| Deadline or cancellation                             | Expire at the original save time plus 30 minutes. Cancellation drops ordinary work and disables automatic resume on a draft.                                                                                                                                                                                                       |
+
+Ordering wall clocks across tabs cannot establish which session owned a draft. Keeping
+the owner only in memory also loses the distinction between a confirmed guest and an unknown
+owner on reload. The generation governs ownership independently of the existing change
+notifications used to refresh the account UI.
+
+#### Session regression cases
+
+| Case                    | Expected outcome                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| N1                      | Concurrent recovery callers share one iframe and one forced account read.                               |
+| N2                      | Confirmed logout cancels recovery and removes its iframe.                                               |
+| N3                      | Repeated clicks during logout send one request.                                                         |
+| N4                      | Failed logout preserves the intent. A successful retry clears it.                                       |
+| N5                      | An explicit return path takes precedence and keeps its query and fragment.                              |
+| N6                      | The intent's path takes precedence over the saved recovery path.                                        |
+| N7                      | Peer logout clears account work and the login flag before the summary returns.                          |
+| N8                      | Catch-up after logout and login discards the previous session's intent.                                 |
+| N8 (storage assertions) | The tab stays signed in to the same account. Both stored copies are gone and no home draft is restored. |
+| N9                      | Logout at tab storage capacity clears the pending action.                                               |
+| N9 (storage assertions) | Both copies are physically removed and reads return empty.                                              |
+| N10                     | A restricted read returns `INTERNAL_ERROR`.                                                             |
+| N11                     | A quota failure during explicit clear returns `QUOTA_EXCEEDED`.                                         |
+| R1                      | Interactive sign-in cancels the pending silent retry.                                                   |
+| R2                      | An unrelated failure leaves the original recovery in flight.                                            |
+| R3                      | A duplicate login revision triggers one refresh.                                                        |
+| R4                      | A peer workspace change keeps work for the same account.                                                |
+| R5                      | Logout removes a legacy-only pending record with dual writes disabled.                                  |
+| R6                      | Guest work created after logout survives the next login.                                                |
+| R7                      | Without a return override, use the current path with repeated query fields.                             |
+| R8                      | Failed logout preserves the recovery destination for a login retry.                                     |
+| R9                      | Work submitted on the signed-out screen survives the redirect to a newly confirmed account.             |
+| R10                     | After session expiry and reload, reauthentication can show a draft hint.                                |
+| Q1                      | A 503 and a forced read during recovery still share one refresh.                                        |
+| Q2                      | Repeated 401s retain the first recovery path.                                                           |
+| Q3                      | Guest work survives a missed peer logout and binds on login.                                            |
+| Q4                      | Work saved after a newer confirmed login and a late older logout is immediately readable.               |
+| Q5                      | Failed logout followed by reload keeps the same account's work and original save time.                  |
+| Q6                      | Confirmed logout followed by reload removes the prior intent and its draft hint.                        |
+| Q7                      | A Unicode return path preserves encoded query delimiters and the fragment.                              |
+| Q8                      | Cancelling and retrying preserves repeated query fields and the fragment.                               |
+| Q9                      | A confirmed guest can reload into recovery and submit new work for the returning account.               |
+| Q10                     | Binding one millisecond before expiry preserves the exact original cutoff.                              |
 
 The session provider returns `unavailable` when it cannot read a usable summary. Browser tabs
 notify each other of login, logout and workspace changes using BroadcastChannel. Each tab

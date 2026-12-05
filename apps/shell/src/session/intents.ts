@@ -6,9 +6,11 @@ import {
   type SessionAccount,
 } from "@opendesignai/contracts";
 import type { createPersistence } from "../storage/persistence.ts";
+import { intentGeneration } from "./sync.ts";
 
 type Storage = ReturnType<typeof createPersistence>["shell"];
-type IntentOwner = { accountId: string | null | undefined; logoutAt: number };
+type Owner = { accountId: string; generation: string | null } | { accountId: null };
+const guest: Owner = { accountId: null };
 export const hadSessionKey = "auth.had-session";
 const ownerKey = "auth.intent-owner";
 const pendingKey = "auth.pending-intent";
@@ -34,24 +36,60 @@ export function isPendingIntent(value: unknown): value is PendingIntent & Record
   );
 }
 
-export function pendingIntents(storage: Storage, logoutTime = () => 0) {
-  let confirmed: string | null | undefined;
-  let lastOwner: IntentOwner | undefined;
+function decodeOwner(value: Record<string, unknown>): Owner | undefined {
+  if (value.accountId === null) return guest;
+  if (typeof value.accountId !== "string") return undefined;
+  if (typeof value.generation === "string" || value.generation === null)
+    return { accountId: value.accountId, generation: value.generation };
+  if (
+    value.generation === undefined &&
+    (value.logoutAt === undefined || typeof value.logoutAt === "number")
+  )
+    return { accountId: value.accountId, generation: `/${value.logoutAt ?? 0}` };
+  return undefined;
+}
 
-  function setAccount(account: SessionAccount) {
-    confirmed = account.state === "signed-out" ? null : account.user?.id;
-    if (confirmed === undefined) return;
-    lastOwner = { accountId: confirmed, logoutAt: logoutTime() };
-    if (confirmed === null) {
-      storage.remove(ownerKey, "session");
-      return;
-    }
+export function pendingIntents(storage: Storage) {
+  let confirmed: Owner | undefined;
+
+  function remembered(): Owner | undefined {
+    const raw = storage.get(ownerKey, "session");
+    if (!raw) return undefined;
+    const value: unknown = JSON.parse(raw);
+    return isPlainObject(value) ? decodeOwner(value) : undefined;
+  }
+
+  function remember(owner: Owner) {
     try {
-      storage.set(ownerKey, JSON.stringify(lastOwner), "session");
-    } catch (error) {
+      storage.set(ownerKey, JSON.stringify(owner), "session");
+    } catch {
       storage.remove(ownerKey, "session");
-      throw error;
     }
+  }
+
+  function setAccount(account: SessionAccount, generation?: string) {
+    confirmed = undefined;
+    if (account.state === "signed-out") confirmed = guest;
+    if (account.state === "signed-in" && account.user?.id)
+      confirmed = { accountId: account.user.id, generation: generation ?? null };
+    const owner = confirmed;
+    if (!owner) return;
+    let pending = null;
+    try {
+      if (
+        owner.accountId !== null &&
+        owner.generation !== null &&
+        owner.generation !== intentGeneration(storage)
+      ) {
+        confirmed = undefined;
+        return;
+      }
+      pending = read();
+    } catch {
+      discard();
+    }
+    remember(owner);
+    if (owner.accountId !== null) restore(pending);
   }
 
   function clear() {
@@ -62,14 +100,14 @@ export function pendingIntents(storage: Storage, logoutTime = () => 0) {
     storage.discard(pendingKey, "session");
   }
 
-  function write(intent: PendingIntent, savedAt: number, { accountId, logoutAt }: IntentOwner) {
+  function write(intent: PendingIntent, savedAt: number, owner: Owner) {
     const draft = intent.data ?? {};
     const legacyFields = Object.fromEntries(
       draftFields.filter((key) => key in draft).map((key) => [key, draft[key]]),
     );
     storage.set(
       pendingKey,
-      JSON.stringify({ ...legacyFields, ...intent, savedAt, accountId, logoutAt }),
+      JSON.stringify({ ...legacyFields, ...intent, savedAt, ...owner }),
       "session",
     );
   }
@@ -94,16 +132,21 @@ export function pendingIntents(storage: Storage, logoutTime = () => 0) {
       return null;
     }
     const savedAt = value.savedAt;
-    const logoutAt = logoutTime();
-    const owner = value.accountId;
-    const signedOutSinceSave =
-      typeof value.logoutAt === "number"
-        ? value.logoutAt < logoutAt
-        : logoutAt > 0 && savedAt <= logoutAt;
+    let owner = decodeOwner(value);
+    if (value.accountId === undefined) {
+      owner = remembered();
+      if (
+        !owner &&
+        storage.get(hadSessionKey, "session") !== "1" &&
+        intentGeneration(storage) === "/0"
+      )
+        owner = guest;
+    }
     if (
-      (owner !== null && signedOutSinceSave) ||
-      (owner != null &&
-        (typeof owner !== "string" || (confirmed !== undefined && owner !== confirmed)))
+      !owner ||
+      (owner.accountId !== null &&
+        (owner.generation !== intentGeneration(storage) ||
+          (confirmed && confirmed.accountId !== owner.accountId)))
     ) {
       discard();
       return null;
@@ -123,50 +166,49 @@ export function pendingIntents(storage: Storage, logoutTime = () => 0) {
         ? { data }
         : Object.keys(legacyDraft).length > 0 && { data: legacyDraft }),
     };
-    return { intent, savedAt, accountId: owner, logoutAt };
+    return { intent, savedAt, owner };
   }
 
   function read() {
     const pending = record();
-    if (!pending || (typeof pending.accountId === "string" && confirmed === undefined)) return null;
-    if (typeof confirmed === "string" && pending.accountId !== confirmed) {
-      pending.accountId = confirmed;
-      try {
-        write(pending.intent, pending.savedAt, pending);
-      } catch (error) {
-        discard();
-        throw error;
+    if (!pending) return null;
+    if (confirmed?.accountId != null) {
+      if (pending.owner.accountId === null) {
+        try {
+          if (confirmed.generation === null) throw new Error("Unknown logout generation");
+          if (confirmed.generation !== intentGeneration(storage)) return null;
+          write(pending.intent, pending.savedAt, confirmed);
+        } catch (error) {
+          discard();
+          throw error;
+        }
+        pending.owner = confirmed;
       }
+      return pending.owner.generation === confirmed.generation ? pending : null;
     }
-    return pending;
+    return pending.owner.accountId === null ? pending : null;
   }
 
-  function ownerForSave(): IntentOwner {
-    if (lastOwner) return lastOwner;
-    const raw = storage.get(ownerKey, "session");
-    if (raw) {
-      const saved: unknown = JSON.parse(raw);
-      if (
-        isPlainObject(saved) &&
-        typeof saved.accountId === "string" &&
-        typeof saved.logoutAt === "number"
-      )
-        return { accountId: saved.accountId, logoutAt: saved.logoutAt };
-    }
-    const previous = record();
-    if (previous && previous.accountId !== undefined) return previous;
-    if (storage.get(hadSessionKey, "session") === "1")
-      throw new Error("The previous account must be confirmed before saving an intent");
-    return { accountId: null, logoutAt: logoutTime() };
+  function ownerForSave(): Owner {
+    const owner = confirmed ?? remembered() ?? record()?.owner;
+    if (owner) {
+      if (owner.accountId === null || owner.generation === intentGeneration(storage)) return owner;
+    } else if (storage.get(hadSessionKey, "session") !== "1") return guest;
+    throw new Error("The previous account must be confirmed before saving an intent");
   }
 
-  function signOut() {
-    let guest = false;
+  function signOut(generation?: string) {
+    if (generation) {
+      const owner = confirmed ?? remembered();
+      if (owner?.accountId != null && owner.generation === generation) return;
+    }
+    let keepGuest = false;
     try {
-      guest = record()?.accountId === null;
+      keepGuest = record()?.owner.accountId === null;
     } finally {
-      if (!guest) discard();
-      setAccount({ state: "signed-out" });
+      confirmed = guest;
+      if (!keepGuest) discard();
+      remember(guest);
     }
   }
 
@@ -194,8 +236,8 @@ export function pendingIntents(storage: Storage, logoutTime = () => 0) {
     }
   }
 
-  function restore() {
-    const snapshot = read()?.intent.data?.homeDraftSnapshot;
+  function restore(pending = read()) {
+    const snapshot = pending?.intent.data?.homeDraftSnapshot;
     if (typeof snapshot === "string" && snapshot && !storage.get(homeDraftKey))
       storage.set(homeDraftKey, snapshot);
   }
@@ -205,7 +247,7 @@ export function pendingIntents(storage: Storage, logoutTime = () => 0) {
     if (!pending) return;
     const { intent, savedAt } = pending;
     if (intent.data?.instruction || intent.data?.homeDraftSnapshot) {
-      write({ ...intent, data: { ...intent.data, autoResume: false } }, savedAt, pending);
+      write({ ...intent, data: { ...intent.data, autoResume: false } }, savedAt, pending.owner);
     } else {
       clear();
     }
