@@ -294,3 +294,86 @@ it("commits a verified guest claim in the tab when shared storage is at capacity
   await session.getAccount(true);
   expect(session.intents.read()?.intent).toEqual(example);
 });
+
+it("binds a fresh guest action with writable tab storage and read-only shared storage containing an expired receipt", async () => {
+  stubService();
+  const savedAt = Date.now();
+  const now = vi.spyOn(Date, "now").mockReturnValue(savedAt);
+  const values = new Map<string, string>();
+  const local = {
+    get length() {
+      return values.size;
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
+    removeItem: (key: string) => {
+      values.delete(key);
+    },
+  };
+  const storage = persistence(local);
+  storage.set("auth.intent-binding.abandoned", String(savedAt - 1));
+  const { session, bridge } = setup({ storage, track: noTrack });
+  session.intents.save(example);
+  vi.spyOn(local, "setItem").mockImplementation(deny);
+  vi.spyOn(local, "removeItem").mockImplementation(deny);
+  now.mockReturnValue(savedAt + 30 * 60_000 - 1);
+  expect((await session.getAccount()).user?.id).toBe("user-a");
+  expect(await bridge.invoke("session@1", "readPendingIntent", {})).toMatchObject({
+    ok: true,
+    data: { intent: example },
+  });
+
+  const fresh = setup({ storage, track: noTrack });
+  expect((await fresh.session.getAccount()).user?.id).toBe("user-a");
+  expect(fresh.session.intents.read()).toMatchObject({ intent: example, savedAt });
+  now.mockReturnValue(savedAt + 30 * 60_000);
+  expect(fresh.session.intents.read()).toBeNull();
+});
+
+it("remembers a verified account for new edits even when an older record is on hold", async () => {
+  const service = stubService();
+  const local = memoryStore();
+  const storage = persistence(local);
+  storage.set("auth.logout-sync", "123");
+  const writer = persistence(local);
+  const set = writer.set;
+  const fault = vi.spyOn(writer, "set").mockImplementation((key, ...args) => {
+    if (key === "auth.logout-sync") throw new DOMException("Full", "QuotaExceededError");
+    return set(key, ...args);
+  });
+  sessionSync(writer, () => {}).publish("logout");
+  fault.mockRestore();
+  expect(storage.get("auth.logout-sync")).toBe("123");
+  const raw = JSON.stringify({
+    ...example,
+    accountId: "user-a",
+    logoutAt: 123,
+    savedAt: Date.now(),
+  });
+  storage.set("auth.pending-intent", raw, "session");
+  const first = setup({ storage, track: noTrack });
+  expect((await first.session.getAccount()).user?.id).toBe("user-a");
+  expect(first.session.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBe(raw);
+
+  service.setAccount(null);
+  storage.set("auth.silent-opt-out", "1");
+  const fresh = setup({ storage, track: noTrack });
+  fresh.session.start();
+  expect((await fresh.session.getAccount()).state).toBe("reauth-required");
+  const updated = { ...example, action: "changed-on-reload" };
+  expect(
+    await fresh.bridge.invoke("session@1", "savePendingIntent", { intent: updated }),
+  ).toMatchObject({
+    ok: true,
+  });
+  service.setAccount(account);
+  await fresh.session.getAccount(true);
+  expect(fresh.session.intents.read()?.intent).toEqual(updated);
+  await fresh.session.signOut();
+  expect(fresh.session.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBeNull();
+});
