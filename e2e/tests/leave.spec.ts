@@ -36,6 +36,29 @@ test("a product that saves when asked to leave is left without a question", asyn
   await expectCleanUnmounts(page);
 });
 
+test("the SDK confirms a new leave and rejects the editor's expired request", async ({ page }) => {
+  const log = consoleLog(page);
+  await dirtyEditor(page, { flushOnLeave: false });
+  const link = shellNav(page).getByRole("link", { name: "Beta settings" });
+
+  const dialog = page.waitForEvent("dialog");
+  await link.click();
+  await expect.poll(() => log).toContain("[alpha] leaveRequested navigate");
+  await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
+  await (await dialog).dismiss();
+  await expect(page).toHaveURL(/\/alpha\/editor$/);
+
+  forbidDialogs(page);
+  await page.getByLabel("Save when the shell asks to leave").check();
+  await link.click();
+  await expect.poll(() => log).toContain("[alpha] expired leave request CONFLICT");
+  await expect.poll(() => log).toContain("[alpha] confirmed leave");
+  await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+  await expect(productRoot(page, "alpha")).toHaveCount(0);
+  await expectNotReloaded(page);
+  await expectCleanUnmounts(page);
+});
+
 test("a guard still set after the timeout asks the user: cancel stays, confirm leaves", async ({
   page,
 }) => {
