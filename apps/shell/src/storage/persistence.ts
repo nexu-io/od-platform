@@ -4,10 +4,7 @@ import { compileLegacyKeys } from "./legacy-rules.ts";
 export type StorageBackend = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type BrowserStorage = Pick<Window, "localStorage" | "sessionStorage">;
 
-export function browserStorage(
-  area: StorageArea,
-  browser: BrowserStorage = window,
-): StorageBackend {
+function browserStorage(area: StorageArea, browser: BrowserStorage = window): StorageBackend {
   return area === "local" ? browser.localStorage : browser.sessionStorage;
 }
 
