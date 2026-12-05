@@ -897,3 +897,44 @@ describe("the committed API snapshots", () => {
     },
   );
 });
+
+describe("compareApis: overloads", () => {
+  const OVERLOADS = `export interface Host {
+  get(key: string): string;
+  get(key: string, fallback: number): number;
+}
+export declare function read(key: string): string;
+export declare function read(key: string, fallback: number): number;
+`;
+  const checkOverloads = (after) => check(after, OVERLOADS);
+
+  it("refuses a parameter added to an overload before the last, which can take a later overload's calls", () => {
+    const method = edit(OVERLOADS, [
+      "get(key: string): string",
+      "get(key: string, fallback?: number): string",
+    ]);
+    expect(checkOverloads(method).breaking).toEqual([
+      "Host.get: changed (get(key:string):string → get(key:string,fallback?:number):string)",
+    ]);
+    const fn = edit(OVERLOADS, [
+      "read(key: string): string",
+      "read(key: string, fallback?: number): string",
+    ]);
+    expect(checkOverloads(fn).breaking).toEqual([
+      "read: parameter added to an overload before the last (fallback?:number)",
+    ]);
+  });
+
+  it("accepts an optional trailing parameter on the last overload", () => {
+    const method = edit(OVERLOADS, [
+      "get(key: string, fallback: number): number",
+      "get(key: string, fallback: number, strict?: boolean): number",
+    ]);
+    expect(checkOverloads(method).breaking).toEqual([]);
+    const fn = edit(OVERLOADS, [
+      "read(key: string, fallback: number): number",
+      "read(key: string, fallback: number, strict?: boolean): number",
+    ]);
+    expect(checkOverloads(fn).breaking).toEqual([]);
+  });
+});

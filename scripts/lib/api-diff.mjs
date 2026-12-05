@@ -31,7 +31,9 @@
 // end is an addition; a new required parameter, a new rest parameter of any other type (a tuple
 // such as `...args: [at: number]` can require arguments), a changed or removed parameter,
 // changed type parameters and a changed return type break. The member keeps its form (method
-// or property, optional or not, readonly or not).
+// or property, optional or not, readonly or not). Of an overloaded method or function, only the
+// last overload may gain parameters: a new optional one on an earlier overload can take calls
+// that a later overload answered.
 // Function types elsewhere are compared as written: in a union, as an array element, as a
 // parameter or a return type; so are construct signatures, accessors, and the methods and
 // properties of function type declared in a class body.
@@ -240,8 +242,10 @@ export function compareApis(base, current) {
       const counterpart = unmatchedCurrent[index];
       const union = counterpart === undefined ? null : compareOpenUnion(name, code, counterpart);
       if (counterpart === undefined) breaking.push(`${name}: a declaration was removed`);
-      else if (union === null) breaking.push(...compareDeclarations(name, code, counterpart));
-      else if (union.removed.length > 0) {
+      else if (union === null) {
+        const last = baseCodes.at(-1) === code && currentCodes.at(-1) === counterpart;
+        breaking.push(...compareDeclarations(name, code, counterpart, last));
+      } else if (union.removed.length > 0) {
         breaking.push(`${name}: members removed (${union.removed.join(" | ")})`);
       } else {
         const fallback = WIDENABLE_UNIONS.get(name);
@@ -271,8 +275,12 @@ function compareOpenUnion(name, before, after) {
   };
 }
 
-/** Problems that make `after` incompatible with `before` (both canonical declarations). */
-function compareDeclarations(name, before, after) {
+/**
+ * Problems that make `after` incompatible with `before` (both canonical declarations).
+ * `additions`: whether a function may gain trailing parameters (not for an overload before the
+ * last, see `isLastOverload`).
+ */
+function compareDeclarations(name, before, after, additions = true) {
   if (before === after) return [];
   const objectBefore = objectShape(before);
   const objectAfter = objectShape(after);
@@ -283,7 +291,7 @@ function compareDeclarations(name, before, after) {
   }
   const fnBefore = functionShape(before);
   const fnAfter = functionShape(after);
-  if (fnBefore && fnAfter) return compareFunctions(name, fnBefore, fnAfter);
+  if (fnBefore && fnAfter) return compareFunctions(name, fnBefore, fnAfter, additions);
   return [`${name}: declaration changed`];
 }
 
@@ -303,13 +311,14 @@ function compareMembers(path, before, after, signatures = true) {
     }
     if (counterpart.code === member.code) continue;
     const at = `${path}.${key}`;
+    const last = isLastOverload(membersBefore, key) && isLastOverload(membersAfter, key);
     const inner =
       member.prefix !== counterpart.prefix
         ? null
         : member.type !== null && counterpart.type !== null
           ? (compareTypes(at, member.type, counterpart.type) ??
             (signatures ? compareSignatures(at, member.type, counterpart.type, "=>") : null))
-          : member.method !== null && counterpart.method !== null && signatures
+          : member.method !== null && counterpart.method !== null && signatures && last
             ? compareSignatures(at, member.method, counterpart.method, ":")
             : null;
     problems.push(...(inner ?? [`${at}: changed (${member.code} → ${counterpart.code})`]));
@@ -371,7 +380,7 @@ function arrayType(type) {
   };
 }
 
-function compareFunctions(name, before, after) {
+function compareFunctions(name, before, after, additions = true) {
   if (before.head !== after.head || before.returns !== after.returns) {
     return [`${name}: signature changed`];
   }
@@ -380,7 +389,9 @@ function compareFunctions(name, before, after) {
     if (after.params[index] !== param) problems.push(`${name}: parameter ${index + 1} changed`);
   });
   for (const param of after.params.slice(before.params.length)) {
-    if (!isOptionalParameter(param)) {
+    if (!additions) {
+      problems.push(`${name}: parameter added to an overload before the last (${param})`);
+    } else if (!isOptionalParameter(param)) {
       problems.push(`${name}: required parameter added (${param})`);
     }
   }
@@ -403,6 +414,18 @@ function isOptionalParameter(param) {
   // or space (`keyof A`, `A extends B`).
   if (!/(?:^| )T\[\]$/.test(array.form)) return true;
   return [..."|&=? "].every((char) => indexAtDepth(array.element, char) === -1);
+}
+
+/**
+ * Whether the member `key` (`name`, `name#2`, …, in the order written) is the last overload of
+ * its name in `map`. A parameter added to an earlier overload, even an optional one, can take
+ * calls that a later overload answered: `m(a: string, b?: number): A` ahead of
+ * `m(a: string, b: number): B` turns `m("x", 1)` from `B` into `A`. So only the last overload
+ * may gain trailing parameters.
+ */
+function isLastOverload(map, key) {
+  const match = /^(.*)#(\d+)$/.exec(key);
+  return !map.has(`${match ? match[1] : key}#${match ? Number(match[2]) + 1 : 2}`);
 }
 
 /**
