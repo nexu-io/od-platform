@@ -6,8 +6,8 @@
  * whether tracking is on. A product keeps its event names, its property rules and its typing:
  * `createTracker<Events>()` takes the product's event → properties map as a type argument.
  */
-import type { JsonObject, MountContext } from "@open-design/contracts";
-import { createShellSdk, type ShellSdk } from "../index.ts";
+import type { JsonObject, MountContext, UniversalHostBridge } from "@open-design/contracts";
+import { coreClients, type CoreClients } from "./core-clients.ts";
 
 /**
  * How `track` ended:
@@ -17,7 +17,8 @@ import { createShellSdk, type ShellSdk } from "../index.ts";
  * - `invalid`: the shell refused the event (`INVALID_PARAMS`), e.g. properties that are not JSON.
  * - `duplicate`: the shell already had this event (`CONFLICT`).
  * - `full`: the shell is busy or its queue is full (`BUSY`, `QUOTA_EXCEEDED`).
- * - `config_unavailable`: no shell to send to: the tracker is not connected, the shell lacks
+ * - `config_unavailable`: no shell to send to: the tracker is not connected, mounts with
+ *   different bridges are connected to it at once (see `Tracker.connect`), the shell lacks
  *   `tracking@1`, or the call failed.
  */
 export type TrackReceipt =
@@ -30,8 +31,9 @@ export type TrackReceipt =
 
 /**
  * How `flush` ended: `accepted` (sent), `retry` (the shell is busy or timed out), `drop` (the
- * call failed), `disabled` (no shell, or it lacks `tracking@1`). `empty` is never returned
- * through the bridge; it stays in the type for code written against older receipts.
+ * call failed), `disabled` (no shell, mounts with different bridges connected at once, or the
+ * shell lacks `tracking@1`). `empty` is never returned through the bridge; it stays in the type
+ * for code written against older receipts.
  */
 export type FlushReceipt = "accepted" | "retry" | "drop" | "disabled" | "empty";
 
@@ -42,6 +44,13 @@ export interface Tracker<Events extends TrackedEvents> {
   /**
    * Sends events from now on through this mount's bridge; call it in `mount()` and the returned
    * function in `unmount()`. Before that, `track` resolves to `config_unavailable`.
+   *
+   * Each mount gets its own connection, and disconnecting one never affects another. While
+   * every connected mount has the same bridge, calls go to it. Mounts with different bridges at
+   * once (an overlapping remount, several instances of the product) leave a call no way to say
+   * which mount it comes from, so the tracker sends nothing (`config_unavailable`, `disabled`)
+   * and reports it with `console.error` until one bridge is left. A product that runs several
+   * mounts at once creates one tracker per mount.
    */
   connect: (context: Pick<MountContext, "bridge">) => () => void;
   /** Sends an event; never rejects. */
@@ -52,6 +61,12 @@ export interface Tracker<Events extends TrackedEvents> {
   flush: () => Promise<FlushReceipt>;
 }
 
+/** One mount's connection: its bridge, and the `tracking@1` client calls go through. */
+interface Connection {
+  bridge: UniversalHostBridge;
+  tracking: CoreClients["tracking"];
+}
+
 /**
  * Creates the product's tracker. Create it once, connect it in `mount()`, and export its
  * methods under the names the product's code imports:
@@ -60,17 +75,42 @@ export interface Tracker<Events extends TrackedEvents> {
  * export const tracker = createTracker<ProductEvents>();
  * export const { track, send, flush } = tracker;
  * ```
+ *
+ * The exported functions know no mount: they serve whichever mounts are connected, as long as
+ * those share one bridge (see `connect`).
  */
 export function createTracker<Events extends TrackedEvents>(): Tracker<Events> {
-  let connected: ShellSdk | null = null;
+  /** The connected mounts, oldest first. */
+  const connections: Connection[] = [];
+  /** Whether the current conflict between bridges has been reported. */
+  let reported = false;
+
+  const bridges = (): number => new Set(connections.map((connection) => connection.bridge)).size;
+
+  /**
+   * The client a call goes through: the one bridge every connected mount shares. Null when no
+   * mount is connected, or when mounts with different bridges are, which is reported once.
+   */
+  const target = (call: string): Connection["tracking"] | null => {
+    const count = bridges();
+    if (count <= 1) return connections.at(-1)?.tracking ?? null;
+    if (!reported) {
+      reported = true;
+      console.error(
+        `createTracker: ${call} was not sent: ${count} mounts with different bridges are connected to one tracker, and a call cannot say which mount it comes from. Nothing is sent until one bridge is left; a product that runs several mounts at once creates one tracker per mount.`,
+      );
+    }
+    return null;
+  };
 
   const track = async <E extends keyof Events>(
     event: E,
     properties: Events[E],
   ): Promise<TrackReceipt> => {
-    if (!connected) return "config_unavailable";
+    const tracking = target(`track("${String(event)}")`);
+    if (!tracking) return "config_unavailable";
     // The bridge checks that properties are JSON and answers INVALID_PARAMS otherwise.
-    const result = await connected.tracking.track({
+    const result = await tracking.track({
       event: String(event),
       properties: properties as unknown as JsonObject,
     });
@@ -90,10 +130,13 @@ export function createTracker<Events extends TrackedEvents>(): Tracker<Events> {
 
   return Object.freeze({
     connect: ({ bridge }: Pick<MountContext, "bridge">) => {
-      const sdk = createShellSdk(bridge, []);
-      connected = sdk;
+      const connection: Connection = { bridge, tracking: coreClients(bridge).tracking };
+      connections.push(connection);
       return () => {
-        if (connected === sdk) connected = null;
+        const index = connections.indexOf(connection);
+        if (index === -1) return;
+        connections.splice(index, 1);
+        if (bridges() <= 1) reported = false;
       };
     },
     track,
@@ -101,8 +144,9 @@ export function createTracker<Events extends TrackedEvents>(): Tracker<Events> {
       void track(event, properties);
     },
     flush: async (): Promise<FlushReceipt> => {
-      if (!connected) return "disabled";
-      const result = await connected.tracking.flush();
+      const tracking = target("flush()");
+      if (!tracking) return "disabled";
+      const result = await tracking.flush();
       if (result.ok) return "accepted";
       switch (result.error.code) {
         case "UNSUPPORTED":

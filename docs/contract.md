@@ -480,31 +480,8 @@ capability out; list it under `optionalCapabilities`.
 
 ### Using capabilities from product code
 
-```ts
-import { connectShell } from "@open-design/shell-sdk";
-
-export async function mount(el: HTMLElement, ctx: MountContext) {
-  const sdk = await connectShell(ctx.bridge);
-  const account = await sdk.session.getAccount();
-  if (account.ok && account.data.state === "signed-in") {
-    /* … */
-  }
-  const off = sdk.i18n.on("localeChanged", ({ locale }) => render(locale));
-  if (sdk.models) {
-    /* optional capability: undefined when the shell lacks it */
-  }
-  return {
-    unmount: () => {
-      off(); /* … */
-    },
-  };
-}
-```
-
-Every SDK method resolves to a `HostInvokeResult` and never throws, even if a bridge breaks
-the rules. `sdk.available("billing@1")` says whether the shell offers a capability; groups for
-the eight core capabilities always exist and resolve to `UNSUPPORTED` when not offered. Each
-group has an `on(event, callback)`, so no capability may define a method named `on`.
+How product code reaches these capabilities, with `connectShell`, the React entry and the
+adapters, is in [Using capabilities from product code](using-capabilities.md).
 
 ## 3. Negotiation
 
@@ -747,6 +724,10 @@ Decided in this version:
   `/__od/registry` and passed as `env.features`; values are booleans, keys are named by the
   product that reads them (§1.2). The shell's own settings (`home`, `links`) live in the same
   registry file but outside this package, so changing them is no change to the contract.
+- **The React entry and trackers.** `useShellSdk()` gives React components the SDK built from the
+  shell's capability list; `ShellProviderProps.sdk` passes one in. A tracker created once sends
+  through the mount connected when a call runs; a product that runs several mounts at once
+  creates one tracker per mount ([Using capabilities](using-capabilities.md#from-react)).
 - **`/`** leads to the registry's `home` (`/motion/explore` during the pilot); without one, or
   when it leads into a product that is not enabled, to the first enabled product that can
   load, else the first enabled product. The settings page's MCP link comes from the

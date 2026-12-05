@@ -11,33 +11,52 @@
  * derived per event some other way (docs/contract.md §8 links the migration guide).
  *
  * Every adapter reaches the shell through `MountContext.bridge` and the core SDK; none imports
- * shell code or writes to the document. React is a peer dependency.
+ * shell code or writes to the document. React is a peer dependency. Components read the SDK,
+ * with the shell's capability list, through `useShellSdk()`.
  *
  * ```ts
- * export function mount(el: HTMLElement, ctx: MountContext): MountHandle {
+ * export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
+ *   const sdk = await connectShell(ctx.bridge);
  *   const disconnect = tracker.connect(ctx);
  *   const root = createRoot(el);
- *   root.render(createElement(ShellProvider, { context: ctx }, createElement(App)));
+ *   root.render(createElement(ShellProvider, { context: ctx, sdk }, createElement(App)));
  *   return { unmount: () => { root.unmount(); disconnect(); } };
  * }
  * ```
  */
 import { MountContext } from "@open-design/contracts";
 import { JSX, ReactNode } from "react";
+import { ShellSdk } from "@open-design/shell-sdk";
 interface ShellProviderProps {
   /** The context the shell passed to `mount(el, ctx)`. */
   context: MountContext;
+  /**
+   * The mount's SDK, from `await connectShell(ctx.bridge)` in `mount()`; it must be connected to
+   * `context.bridge`, or the provider throws. With it, `useShellSdk()` returns it from the first
+   * render. Without it, the provider asks the shell for its capabilities itself when it mounts,
+   * and `useShellSdk()` returns null until they arrive.
+   */
+  sdk?: ShellSdk;
   children?: ReactNode;
 }
 /**
  * Gives the components below it the product's mount context. Render it at the product's root,
- * from `mount()`, with the context the shell passed:
+ * from `mount()`, with the context the shell passed and the SDK connected to its bridge:
  *
  * ```ts
- * root.render(createElement(ShellProvider, { context: ctx }, createElement(App)));
+ * const sdk = await connectShell(ctx.bridge);
+ * root.render(createElement(ShellProvider, { context: ctx, sdk }, createElement(App)));
  * ```
  */
 export declare function ShellProvider({ context, children }: ShellProviderProps): JSX.Element;
+/**
+ * The mount's SDK, with the shell's capability list: `available()` and `models` say what the
+ * shell offers. It is the `sdk` given to the nearest `ShellProvider`, or the SDK the provider
+ * connected itself. Null outside a `ShellProvider` and, when the provider got no `sdk`, until
+ * the shell has answered `capabilities()`; the component renders again when it has. If the
+ * shell cannot list its capabilities, the SDK offers none (as from `connectShell`).
+ */
+export declare function useShellSdk(): ShellSdk | null;
 /** One locale a product has messages for: `{ locale: "zh-CN", label: "简体中文" }`. */
 type LanguageOption = {
   readonly locale: string;
@@ -124,14 +143,16 @@ export declare function useRouteDocumentTitle(title: string | null | undefined):
  * - `invalid`: the shell refused the event (`INVALID_PARAMS`), e.g. properties that are not JSON.
  * - `duplicate`: the shell already had this event (`CONFLICT`).
  * - `full`: the shell is busy or its queue is full (`BUSY`, `QUOTA_EXCEEDED`).
- * - `config_unavailable`: no shell to send to: the tracker is not connected, the shell lacks
+ * - `config_unavailable`: no shell to send to: the tracker is not connected, mounts with
+ *   different bridges are connected to it at once (see `Tracker.connect`), the shell lacks
  *   `tracking@1`, or the call failed.
  */
 type TrackReceipt = "config_unavailable" | "disabled" | "invalid" | "duplicate" | "full" | "queued";
 /**
  * How `flush` ended: `accepted` (sent), `retry` (the shell is busy or timed out), `drop` (the
- * call failed), `disabled` (no shell, or it lacks `tracking@1`). `empty` is never returned
- * through the bridge; it stays in the type for code written against older receipts.
+ * call failed), `disabled` (no shell, mounts with different bridges connected at once, or the
+ * shell lacks `tracking@1`). `empty` is never returned through the bridge; it stays in the type
+ * for code written against older receipts.
  */
 type FlushReceipt = "accepted" | "retry" | "drop" | "disabled" | "empty";
 /** A product's events: event name → its properties. */
@@ -140,6 +161,13 @@ interface Tracker<Events extends TrackedEvents> {
   /**
    * Sends events from now on through this mount's bridge; call it in `mount()` and the returned
    * function in `unmount()`. Before that, `track` resolves to `config_unavailable`.
+   *
+   * Each mount gets its own connection, and disconnecting one never affects another. While
+   * every connected mount has the same bridge, calls go to it. Mounts with different bridges at
+   * once (an overlapping remount, several instances of the product) leave a call no way to say
+   * which mount it comes from, so the tracker sends nothing (`config_unavailable`, `disabled`)
+   * and reports it with `console.error` until one bridge is left. A product that runs several
+   * mounts at once creates one tracker per mount.
    */
   connect: (context: Pick<MountContext, "bridge">) => () => void;
   /** Sends an event; never rejects. */
@@ -157,6 +185,9 @@ interface Tracker<Events extends TrackedEvents> {
  * export const tracker = createTracker<ProductEvents>();
  * export const { track, send, flush } = tracker;
  * ```
+ *
+ * The exported functions know no mount: they serve whichever mounts are connected, as long as
+ * those share one bridge (see `connect`).
  */
 export declare function createTracker<Events extends TrackedEvents>(): Tracker<Events>;
 export type {

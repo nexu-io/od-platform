@@ -87,9 +87,12 @@ export function createShellSdk(
   capabilities: readonly HostCapabilityDescriptor[],
 ): ShellSdk {
   const offered = new Set<string>();
-  for (const descriptor of capabilities) {
-    const id = toCapabilityId(descriptor.name, descriptor.version);
-    if (id && descriptor.status !== "unavailable") offered.add(id);
+  for (const descriptor of capabilities as readonly unknown[]) {
+    // A shell that breaks the contract may list entries that are not descriptors: skip them.
+    if (typeof descriptor !== "object" || descriptor === null) continue;
+    const { name, version, status } = descriptor as HostCapabilityDescriptor;
+    const id = toCapabilityId(name, version);
+    if (id && status !== "unavailable") offered.add(id);
   }
   return Object.freeze({
     bridge,
@@ -106,7 +109,12 @@ export function createShellSdk(
   });
 }
 
-/** Asks the shell for its capabilities, then builds the SDK. Never rejects. */
+/**
+ * Asks the shell for its capabilities, then builds the SDK. Never rejects: if the shell cannot
+ * list them (`capabilities()` throws, rejects or returns something other than a list), the SDK
+ * offers none, so `available()` is false and `models` undefined, while the core groups still
+ * call the bridge.
+ */
 export async function connectShell(bridge: UniversalHostBridge): Promise<ShellSdk> {
   let capabilities: HostCapabilityDescriptor[] = [];
   try {

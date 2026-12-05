@@ -100,6 +100,24 @@ describe("createShellSdk", () => {
     });
   });
 
+  it("skips list entries that are not descriptors instead of rejecting", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const models = { name: "models", version: "1.0.0", status: "available" } as const;
+    const listed = [null, undefined, 42, models];
+    const sdk = await connectShell({
+      ...host.bridge,
+      capabilities: async () => listed as never,
+    });
+    expect(sdk.available("models@1")).toBe(true);
+    expect(sdk.available("tracking@1")).toBe(false);
+    expect(sdk.models).toBeDefined();
+    await expect(sdk.session.getAccount()).resolves.toMatchObject({ ok: true });
+    expect(
+      host.calls.filter((call) => call.kind === "invoke").map((call) => call.capability),
+    ).toEqual(["session@1"]);
+    expect(() => createShellSdk(host.bridge, [null] as never)).not.toThrow();
+  });
+
   it("types params and events per capability", async () => {
     const sdk = await connectShell(createFakeHost({ product: "motion" }).bridge);
     expectTypeOf(sdk.storage.get).parameter(0).toEqualTypeOf<{
