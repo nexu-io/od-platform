@@ -30,7 +30,7 @@ function fixture({
   pricing?: string;
 } = {}) {
   const assign = vi.fn<(href: string) => void>();
-  const open = vi.fn<(href: string, target: string, features: string) => void>();
+  const open = vi.fn<(href: string, target: string, features?: string) => Window | null>();
   const browser = {
     open,
     parent: {} as object,
@@ -41,8 +41,17 @@ function fixture({
   if (!frame) browser.parent = browser;
   vi.stubGlobal("window", browser);
   vi.stubGlobal("location", { origin: shellOrigin, pathname: "/sample/start", assign });
+  const values = new Map<string, string>();
   const storage = createPersistence({
-    open: () => ({ getItem: () => null, setItem() {}, removeItem() {} }),
+    open: () => ({
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+      removeItem: (key) => {
+        values.delete(key);
+      },
+    }),
   }).shell;
   const session = createSession({
     product: undefined,
@@ -56,25 +65,41 @@ function fixture({
     href: () => "/sample/start",
     accountChanged() {},
   });
-  vi.spyOn(session, "snapshot").mockReturnValue({
+  const view = {
     ...session.snapshot(),
-    account: { state },
+    account: {
+      state,
+      user: { id: "one" },
+      workspace: { id: "A", name: "Workspace A", role: "owner" as const },
+    },
+    billing: { available: true, plan: "plus" },
     appUserId: "fixture-user",
-  });
+  };
+  vi.spyOn(session, "snapshot").mockReturnValue(view);
+  vi.spyOn(session, "getAccount").mockImplementation(async () => view.account);
   const track = vi.fn<(product: string, event: TrackEvent) => void>();
-  const billing = createBilling({
+  const options: Parameters<typeof createBilling>[0] = {
     service: undefined,
-    links: { pricing },
+    links: { pricing, billingConsole: "https://console.invalid/dashboard" },
     locale: "zh-CN",
     session,
     campaigns,
     storage,
     homeProduct: () => ({ name: "sample", trackingProduct: "home-name" }),
     track,
-    catalogChanged() {},
+    catalogChanged: vi.fn<() => void>(),
     summaryChanged() {},
-  });
-  return { billing, assign, open, track };
+  };
+  return {
+    billing: createBilling(options),
+    options,
+    assign,
+    open,
+    track,
+    campaigns,
+    view,
+    url: () => new URL(assign.mock.lastCall![0], shellOrigin),
+  };
 }
 
 it.each([
@@ -251,5 +276,205 @@ it.each([true, false])(
       properties: { entry_id: params.get("od_entry_id") },
     });
     expect(click.properties?.campaign_id).toBe(ok ? active.id : undefined);
+  },
+);
+
+for (const [path, destination, accepted] of [
+  ["/pricing/teams/", pricingOrigin, true],
+  ["/zh/pricing", pricingOrigin, true],
+  ["/plans/year", pricingOrigin, true],
+  ["/dashboard/plan", "https://console.invalid", true],
+  ["/cloud/dashboard/teams", "https://console.invalid", true],
+  ["/plans2", pricingOrigin, false],
+  ["/dashboard2", "https://console.invalid", false],
+  ["/dashboard/plan", pricingOrigin, false],
+] as const) {
+  it.each([
+    ["", true],
+    ["?utm_term=two+words&utm_content=x%26y&billing=team", true],
+    ["?utm_source=old&utm_medium=old&utm_campaign=old&od_origin=old", true],
+    ["?billing=team&custom=on", false],
+    ["#plans", false],
+  ] as const)(`routes ${destination}${path} with suffix %s`, async (query, supported) => {
+    vi.stubGlobal("fetch", async () => campaignResponse());
+    const { billing, url } = fixture();
+    await billing.openCheckout({ url: destination + path + query });
+    const target = url();
+    const bound = accepted && supported;
+    const direct = new URL(destination + path + query);
+    expect(target.origin + target.pathname + target.hash).toBe(
+      bound ? shellOrigin + handoff : direct.origin + direct.pathname + direct.hash,
+    );
+    expect(target.searchParams.get("expectedAppUserId")).toBe(bound ? "fixture-user" : null);
+    expect(target.searchParams.get("requireAuth")).toBe(bound ? "1" : null);
+    expect(target.searchParams.get("targetPath")).toBe(
+      bound ? path + (query.includes("billing=team") ? "?billing=team" : "") : null,
+    );
+    expect(target.searchParams.get("utm_term")).toBe(direct.searchParams.get("utm_term"));
+    expect(target.searchParams.get("utm_content")).toBe(direct.searchParams.get("utm_content"));
+  });
+}
+
+it.each([
+  [
+    "intersection",
+    {
+      products: ["z", "sample"],
+      paths: ["/p", "/sample/"],
+      modes: ["web", "desktop"],
+      signedIn: true,
+    },
+    ["desktop"],
+    true,
+  ],
+  ["product", { products: ["z"] }, [], false],
+  ["segment", { paths: ["/sam"] }, [], false],
+  ["root", { paths: ["/"] }, [], true],
+  ["mode", { modes: ["embedded"] }, [], false],
+  ["guest", { signedIn: false }, [], false],
+  ["placement", { modes: ["web"] }, ["web"], false],
+] as const)(
+  "matches campaign audience and placement for %s",
+  async (_, audience, excludeModes, matches) => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        schemaVersion: 1,
+        campaigns: [
+          {
+            ...active,
+            audience,
+            placements: { "shell.banner": { excludeModes } },
+          },
+        ],
+      }),
+    );
+    const { billing, campaigns, url, track } = fixture();
+    await campaigns.refresh();
+    await billing.openCheckout(campaignRequest);
+    expect(url().searchParams.get("utm_campaign")).toBe(matches ? "winter" : null);
+    expect(track.mock.lastCall?.[1].properties?.campaign_id).toBe(matches ? active.id : undefined);
+  },
+);
+
+async function campaignClick(phase: string, selected: boolean) {
+  const gate = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => gate.promise);
+  const { billing, campaigns, assign, track, url } = fixture();
+  if (phase === "pending") void campaigns.refresh();
+  if (phase === "ready") {
+    gate.resolve(campaignResponse());
+    await campaigns.refresh();
+  }
+  const clicked = billing.openCheckout(selected ? campaignRequest : {});
+  const navigationsAtClick = assign.mock.calls.length;
+  gate.resolve(campaignResponse());
+  await clicked;
+  return {
+    campaign: url().searchParams.get("utm_campaign"),
+    event: track.mock.lastCall?.[1].properties?.campaign_id,
+    navigationsAtClick,
+  };
+}
+
+it.each(["before", "pending", "ready"])(
+  "waits for the selected campaign, config %s",
+  async (phase) => {
+    expect(await campaignClick(phase, true)).toEqual({
+      campaign: "winter",
+      event: active.id,
+      navigationsAtClick: phase === "ready" ? 1 : 0,
+    });
+  },
+);
+it("attributes a header click to the loaded campaign", async () => {
+  expect((await campaignClick("ready", false)).campaign).toBe("winter");
+});
+it.fails.each(["before", "pending"])(
+  "attributes a header click to the campaign, config %s",
+  async (phase) => {
+    expect((await campaignClick(phase, false)).campaign).toBe("winter");
+  },
+);
+
+it.each([
+  "A-A",
+  "A-B",
+  "B-A",
+  "A-A-other-user",
+  "A-B-during-fetch",
+  "account-during-fetch",
+  "binding-during-fetch",
+])("checks checkout and return ownership for %s", async (transition) => {
+  const gate = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => gate.promise);
+  vi.stubGlobal("document", { addEventListener() {} });
+  const { billing, options, view, assign, track } = fixture();
+  if (transition === "B-A") view.account.workspace.id = "B";
+  const clicked = billing.openCheckout({
+    ...campaignRequest,
+    attribution: { ...campaignRequest.attribution, userPlan: "plus" },
+  });
+  if (transition === "A-B-during-fetch") {
+    view.account.workspace.id = "B";
+    view.billing.plan = "max";
+  }
+  if (transition === "account-during-fetch") view.account.user.id = "two";
+  if (transition === "binding-during-fetch") view.appUserId = "app-two";
+  gate.resolve(campaignResponse());
+  const result = await clicked;
+  const canceled = transition.endsWith("during-fetch");
+  expect(result).toEqual({ ok: true, data: { opened: !canceled } });
+  expect(assign).toHaveBeenCalledTimes(canceled ? 0 : 1);
+  expect(options.storage.get("billing.pending-checkout", "session") === null).toBe(canceled);
+  expect(track).toHaveBeenCalledTimes(canceled ? 0 : 1);
+  if (transition === "A-B") view.account.workspace.id = "B";
+  if (transition === "B-A") view.account.workspace.id = "A";
+  if (transition === "A-A-other-user") view.account.user.id = "two";
+  view.billing.plan = "max";
+  createBilling(options).start();
+  await vi.waitFor(() => expect(options.catalogChanged).toHaveBeenCalledTimes(canceled ? 0 : 1));
+  expect(
+    track.mock.calls
+      .filter(([, event]) => event.event === "entitlement_refresh_result")
+      .map(([, event]) => [event.properties?.plan_before, event.properties?.plan_after]),
+  ).toEqual(transition === "A-A" ? [["plus", "max"]] : []);
+});
+
+it("compares the plan from the click even when the same workspace refreshes during configuration", async () => {
+  const gate = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch", () => gate.promise);
+  vi.stubGlobal("document", { addEventListener() {} });
+  const { billing, options, view, track } = fixture();
+  const clicked = billing.openCheckout(campaignRequest);
+  view.billing.plan = "pro";
+  gate.resolve(campaignResponse());
+  expect(await clicked).toEqual({ ok: true, data: { opened: true } });
+  view.billing.plan = "max";
+  createBilling(options).start();
+  await vi.waitFor(() =>
+    expect(track.mock.lastCall?.[1]).toMatchObject({
+      event: "entitlement_refresh_result",
+      properties: { plan_before: "plus", plan_after: "max" },
+    }),
+  );
+});
+
+it.each([true, false])(
+  "reports a blocked desktop window before saving checkout, pending = %s",
+  async (pending) => {
+    const gate = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", () => gate.promise);
+    const { billing, campaigns, options, track, open } = fixture({ desktop: true });
+    open.mockReturnValue(null);
+    if (!pending) {
+      gate.resolve(campaignResponse());
+      await campaigns.refresh();
+    }
+    const clicked = billing.openCheckout(campaignRequest);
+    gate.resolve(campaignResponse());
+    expect(await clicked).toEqual({ ok: true, data: { opened: false } });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+    expect(track).not.toHaveBeenCalled();
   },
 );
