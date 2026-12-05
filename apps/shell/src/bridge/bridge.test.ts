@@ -46,6 +46,25 @@ describe("createProductBridge", () => {
     product.bridge.subscribe("chrome@1", "leaveRequested", heard)();
     expect(product.activeSubscriptions()).toBe(0);
   });
+
+  it("aborts in-flight calls when the product's bridge closes", async () => {
+    let signal: AbortSignal | undefined;
+    const product = createProductBridge("alpha", [
+      {
+        id: "test@1",
+        methods: {
+          wait: (_params, context) => {
+            signal = context.signal;
+            return new Promise(() => {});
+          },
+        },
+      },
+    ]);
+    const pending = product.bridge.invoke("test@1", "wait");
+    product.close();
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { code: "ABORTED" } });
+    expect(signal?.aborted).toBe(true);
+  });
 });
 
 describe("offerOf", () => {

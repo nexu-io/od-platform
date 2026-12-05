@@ -11,7 +11,9 @@ import {
   type HostCapabilityDescriptor,
   type HostCapabilityStatus,
   type HostInfo,
+  type HostInvokeFailure,
   type HostInvokeResult,
+  type InvokeOptions,
   type UniversalHostBridge,
 } from "./bridge.ts";
 import {
@@ -29,6 +31,7 @@ export interface HostHandlerContext {
   product: string;
   /** Delivers an event to the product's subscribers; returns how many callbacks ran. */
   emit(capability: CapabilityId, event: string, payload: unknown): number;
+  signal?: AbortSignal;
 }
 
 export type CapabilityHandler = (
@@ -78,6 +81,7 @@ export interface HostBridge {
   emit(capability: CapabilityId, event: string, payload: unknown): number;
   /** Subscriptions that have not been released; contract tests expect 0 after unmount. */
   activeSubscriptions(): number;
+  dispose?(): void;
 }
 
 /** Typed handlers for one capability spec; each returns the method's `HostInvokeResult`. */
@@ -112,8 +116,26 @@ export function provideCapability<Id extends KnownCapabilityId>(
 }
 
 type Subscriber = (payload: unknown) => void;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+function timedOut(): HostInvokeFailure {
+  return hostErr("TIMEOUT", "the invocation timed out");
+}
+
+function startTimeout(timeoutMs: number, expire: () => void): () => void {
+  let remaining = Math.ceil(timeoutMs);
+  let timer: ReturnType<typeof setTimeout>;
+  const schedule = () => {
+    const delay = Math.min(remaining, MAX_TIMER_DELAY_MS);
+    remaining -= delay;
+    timer = setTimeout(remaining > 0 ? schedule : expire, delay);
+  };
+  schedule();
+  return () => clearTimeout(timer);
+}
 
 export function createHostBridge(options: HostBridgeOptions): HostBridge {
+  const product = options.info.product;
   const providers = new Map<string, HostCapabilityProvider>();
   for (const provider of options.providers) {
     const parsed = parseCapabilityId(provider.id);
@@ -124,6 +146,8 @@ export function createHostBridge(options: HostBridgeOptions): HostBridge {
     providers.set(provider.id, provider);
   }
   const subscribers = new Map<string, Set<Subscriber>>();
+  const inFlight = new Set<() => void>();
+  let disposed = false;
   const record = (call: BridgeCall): void => {
     try {
       options.onCall?.(call);
@@ -133,6 +157,7 @@ export function createHostBridge(options: HostBridgeOptions): HostBridge {
   };
 
   const emit = (capability: CapabilityId, event: string, payload: unknown): number => {
+    if (disposed) return 0;
     const read = readJson(payload ?? null, "payload");
     if (!read.ok) {
       throw new TypeError(
@@ -141,25 +166,85 @@ export function createHostBridge(options: HostBridgeOptions): HostBridge {
     }
     const callbacks = [...(subscribers.get(topicKey(capability, event)) ?? [])];
     // Each subscriber gets its own copy, as it would across a real boundary.
-    for (const callback of callbacks) deliver(callback, cloneJson(read.value));
-    return callbacks.length;
+    let delivered = 0;
+    for (const callback of callbacks) {
+      if (disposed) break;
+      deliver(callback, cloneJson(read.value));
+      delivered += 1;
+    }
+    return delivered;
   };
-  const context: HostHandlerContext = { product: options.info.product, emit };
 
   const usable = (capability: string): HostCapabilityProvider | undefined => {
     const provider = providers.get(capability);
     return provider && provider.status !== "unavailable" ? provider : undefined;
   };
 
-  const invoke = async (capability: string, method: string, params?: Record<string, unknown>) => {
+  const invoke = async (
+    capability: string,
+    method: string,
+    params?: Record<string, unknown>,
+    invokeOptions?: InvokeOptions,
+  ) => {
     // Read once: the handler and the observer each get a copy of what was read.
     const read = params === undefined ? undefined : readJson(params, "params");
     const observed = read?.ok ? cloneJson(read.value) : undefined;
-    const result = await runInvoke(usable(capability), capability, method, read, context);
+    const result = await runCall(capability, method, read, invokeOptions);
     const copy = cloneJson(result) as HostInvokeResult;
     record({ kind: "invoke", capability, method, params: observed, result: copy });
     return result;
   };
+
+  async function runCall(
+    capability: string,
+    method: string,
+    params: ReturnType<typeof readJson> | undefined,
+    invokeOptions: InvokeOptions | undefined,
+  ): Promise<HostInvokeResult> {
+    if (disposed) return hostErr("UNSUPPORTED", "the host bridge has been disposed");
+    try {
+      const timeoutMs = invokeOptions?.timeoutMs;
+      const caller = invokeOptions?.signal;
+      const signal = caller === undefined ? undefined : AbortSignal.any([caller]);
+      if (signal?.aborted) return hostErr("ABORTED", "the caller aborted the invocation");
+      if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
+        return hostErr("INVALID_PARAMS", "timeoutMs must be a non-negative finite number");
+      }
+      if (disposed) return hostErr("UNSUPPORTED", "the host bridge has been disposed");
+      if (timeoutMs === 0) return timedOut();
+
+      const controller = new AbortController();
+      const cancelled = Promise.withResolvers<HostInvokeFailure>();
+      const cancel = (failure: HostInvokeFailure) => {
+        if (controller.signal.aborted) return;
+        cancelled.resolve(failure);
+        controller.abort(failure.error);
+      };
+      const abort = () => cancel(hostErr("ABORTED", "the caller aborted the invocation"));
+      const dispose = () => cancel(hostErr("ABORTED", "the host bridge was disposed"));
+      inFlight.add(dispose);
+      signal?.addEventListener("abort", abort, { once: true });
+      const stopTimeout =
+        timeoutMs === undefined ? undefined : startTimeout(timeoutMs, () => cancel(timedOut()));
+      try {
+        const context: HostHandlerContext = {
+          product,
+          signal: controller.signal,
+          emit: (id, event, payload) => (controller.signal.aborted ? 0 : emit(id, event, payload)),
+        };
+        return await Promise.race([
+          cancelled.promise,
+          runInvoke(usable(capability), capability, method, params, context),
+        ]);
+      } finally {
+        inFlight.delete(dispose);
+        signal?.removeEventListener("abort", abort);
+        stopTimeout?.();
+      }
+    } catch (error) {
+      return hostErr("INTERNAL_ERROR", error instanceof Error ? error.message : String(error));
+    }
+  }
 
   const bridge: UniversalHostBridge = {
     info: async () => {
@@ -172,9 +257,9 @@ export function createHostBridge(options: HostBridgeOptions): HostBridge {
     },
     invoke: invoke as UniversalHostBridge["invoke"],
     subscribe: (capability, event, callback) => {
-      const accepted = acceptsSubscription(usable(capability), event, callback);
+      const accepted = !disposed && acceptsSubscription(usable(capability), event, callback);
       record({ kind: "subscribe", capability, event, accepted });
-      if (!accepted) return () => {};
+      if (!accepted || disposed) return () => {};
       const key = topicKey(capability, event);
       const set = subscribers.get(key) ?? new Set<Subscriber>();
       subscribers.set(key, set);
@@ -192,6 +277,13 @@ export function createHostBridge(options: HostBridgeOptions): HostBridge {
     bridge,
     emit,
     activeSubscriptions: () => [...subscribers.values()].reduce((sum, set) => sum + set.size, 0),
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      subscribers.clear();
+      for (const cancel of inFlight) cancel();
+      inFlight.clear();
+    },
   };
 }
 
