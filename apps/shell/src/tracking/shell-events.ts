@@ -134,6 +134,8 @@ function isExtensionStack(stack: string | undefined) {
 function isAssetError(reason: unknown) {
   return (
     (reason instanceof DOMException && reason.name === "EncodingError") ||
-    (reason instanceof MediaError && reason.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)
+    (typeof MediaError !== "undefined" &&
+      reason instanceof MediaError &&
+      reason.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)
   );
 }
