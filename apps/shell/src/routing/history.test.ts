@@ -74,10 +74,11 @@ function router(win: FakeWindow) {
 
 function setup(paths: string[] = []) {
   view = new FakeWindow();
+  const browserGo = view.history.go;
   coordinator = installHistoryCoordinator(view as unknown as Window);
   const products = router(view);
   for (const path of paths) products.push(path);
-  return { history: coordinator, router: products };
+  return { history: coordinator, router: products, browserGo };
 }
 
 async function settled() {
@@ -165,6 +166,50 @@ describe("installHistoryCoordinator", () => {
     await settled();
     expect(alpha.heard).toEqual(["/alpha"]);
     expect(view.location.pathname).toBe("/alpha");
+  });
+
+  it("restores a held entry when a second browser Back shifts the pending rollback", async () => {
+    vi.useFakeTimers();
+    try {
+      const { history, router, browserGo } = setup(["/alpha", "/beta"]);
+      const handler = vi.fn<PopHandler>(() => "hold");
+      history.setPopHandler(handler, () => true);
+      browserGo(-1);
+      browserGo(-1);
+
+      await vi.advanceTimersByTimeAsync(0);
+      const restored = history.whenRestored();
+      expect(view.location.pathname).toBe("/");
+      await vi.runAllTimersAsync();
+
+      await expect(Promise.race([restored, Promise.resolve("pending")])).resolves.toBe(true);
+      expect(view.location.pathname).toBe("/beta");
+      expect(history.href()).toBe("/beta");
+      expect(handler).toHaveBeenCalledOnce();
+      expect(router.heard).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a held traversal when the relative rollback never emits popstate", async () => {
+    vi.useFakeTimers();
+    try {
+      const { history, browserGo } = setup();
+      view.history.pushState({ idx: 2 }, "", "/beta");
+      history.setPopHandler(() => "hold");
+      browserGo(-1);
+
+      await vi.advanceTimersByTimeAsync(0);
+      const restored = history.whenRestored();
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await expect(Promise.race([restored, Promise.resolve("pending")])).resolves.toBe(false);
+      expect(history.href()).toBe("/");
+      await expect(history.whenRestored()).resolves.toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("passes traversals between entries without an index, and reports each one", async () => {
