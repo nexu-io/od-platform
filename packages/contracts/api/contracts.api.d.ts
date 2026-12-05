@@ -308,6 +308,11 @@ export interface ProductApp {
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
 }
+export interface LegacyStorageKey {
+  key: string;
+  legacy: string;
+  area?: StorageArea;
+}
 export interface ProductManifestOd {
   kind: "product";
   /** Capabilities the product cannot run without. */
@@ -328,6 +333,7 @@ export interface ProductManifestOd {
    */
   storage?: {
     schemaVersion?: number;
+    legacyKeys?: LegacyStorageKey[];
   };
 }
 export interface ProductManifest {

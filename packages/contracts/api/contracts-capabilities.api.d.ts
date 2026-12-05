@@ -52,6 +52,8 @@ export type UpgradeAttribution = {
     | "session_expired"
     | "other";
   userPlan?: string;
+  campaignId?: string;
+  placement?: string;
 };
 export type UpgradeRequest = {
   /** `guest` asks a signed-out user to sign in; `upgrade` offers a better plan. */
@@ -71,6 +73,7 @@ export type CheckoutRequest = {
   url?: string;
   hookId?: string;
   entryId?: string;
+  attribution?: UpgradeAttribution;
 };
 export type BillingV1 = {
   methods: {

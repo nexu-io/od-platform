@@ -208,6 +208,43 @@ describe("validateManifest agrees with schema/product-manifest.v1.json", () => {
     expect(validateManifest(json).length === 0).toBe(validateWithSchema(json));
   });
 
+  it.each([
+    ["empty list", [], true],
+    ["exact key", [{ key: "drafts", legacy: "old drafts" }], true],
+    ["prefix mapping", [{ key: "draft:*", legacy: "old:draft:*", area: "session" }], true],
+    ["longest key prefix", [{ key: `${"a".repeat(128)}*`, legacy: "old-*" }], true],
+    ["future fields", [{ key: "drafts", legacy: "oldDrafts", future: true }], true],
+    ["null", null, false],
+    ["non-array", {}, false],
+    ["non-object entry", ["drafts"], false],
+    ["missing target", [{ legacy: "oldDrafts" }], false],
+    ["missing source", [{ key: "drafts" }], false],
+    ["empty source", [{ key: "drafts", legacy: "" }], false],
+    ["invalid target", [{ key: "draft s", legacy: "oldDrafts" }], false],
+    ["long target", [{ key: "a".repeat(129), legacy: "oldDrafts" }], false],
+    ["wrong area", [{ key: "drafts", legacy: "oldDrafts", area: "cookies" }], false],
+    ["interior wildcard", [{ key: "d*fts", legacy: "oldDrafts" }], false],
+    ["wildcard without prefix", [{ key: "*", legacy: "old-*" }], false],
+    ["prefix mapped to exact key", [{ key: "draft:*", legacy: "old" }], false],
+    ["exact key mapped to prefix", [{ key: "drafts", legacy: "old-*" }], false],
+    ["platform namespace", [{ key: "drafts", legacy: "od.another.v1.drafts" }], false],
+    ["platform prefix", [{ key: "draft:*", legacy: "od.another.v1.*" }], false],
+  ])("validates legacy storage keys in both implementations: %s", (_name, legacyKeys, accepted) => {
+    const manifest = withOd({ storage: { legacyKeys } });
+    expect(validateWithSchema(manifest)).toBe(accepted);
+    expect(isProductManifest(manifest)).toBe(accepted);
+  });
+
+  it("reports only unknown fields inside legacy storage entries", () => {
+    expect(
+      unknownManifestFields(
+        withOd({
+          storage: { legacyKeys: [{ key: "drafts", legacy: "oldDrafts", future: true }] },
+        }),
+      ),
+    ).toEqual(["od.storage.legacyKeys[0].future"]);
+  });
+
   it("uses the same patterns as the TypeScript validator", () => {
     const properties = schema.properties as Record<
       string,
