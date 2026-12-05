@@ -58,6 +58,7 @@ function decodeOwner(value: Record<string, unknown>, current: Generation): Owner
 
 export function pendingIntents(storage: Storage) {
   let confirmed: Owner | undefined;
+  let interruptedBinding: string | undefined;
 
   function remembered(current: Generation): Owner | undefined {
     const raw = storage.get(ownerKey, "session");
@@ -159,10 +160,21 @@ export function pendingIntents(storage: Storage) {
     }
     const guestId = typeof value.guestId === "string" ? value.guestId : undefined;
     const bindingKey = bindingPrefix + (guestId ?? `legacy.${savedAt}`);
-    if (owner.accountId === null && storage.get(bindingKey)) {
-      if (!guestId) return undefined;
+    if (
+      owner.accountId === null &&
+      (interruptedBinding === bindingKey || storage.get(bindingKey))
+    ) {
+      if (!guestId) {
+        if (
+          interruptedBinding === bindingKey &&
+          reserveBinding(bindingKey, String(savedAt + lifetime))
+        )
+          interruptedBinding = undefined;
+        return undefined;
+      }
       discard();
       storage.remove(bindingKey);
+      interruptedBinding = undefined;
       return null;
     }
     const legacyDraft: JsonObject = {};
@@ -183,6 +195,37 @@ export function pendingIntents(storage: Storage) {
     return { intent, savedAt, owner, guestId, bindingKey };
   }
 
+  function reserveBinding(key: string, expires: string) {
+    try {
+      storage.set(key, expires);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function bind(pending: NonNullable<ReturnType<typeof record>>, owner: Owner) {
+    const { guestId, bindingKey, intent, savedAt } = pending;
+    const expires = String(savedAt + lifetime);
+    storage.removeExpired(bindingPrefix, Date.now());
+    const reserved = guestId && reserveBinding(bindingKey, expires);
+    try {
+      write(intent, savedAt, owner);
+    } catch (error) {
+      try {
+        discard();
+      } catch (cleanupError) {
+        interruptedBinding = bindingKey;
+        if (!reserved) reserveBinding(bindingKey, expires);
+        throw cleanupError;
+      }
+      if (reserved) storage.remove(bindingKey);
+      throw error;
+    }
+    if (reserved) storage.remove(bindingKey);
+    return { ...pending, owner };
+  }
+
   function read(current = intentGeneration(storage)) {
     if (confirmed?.accountId != null && (!current || confirmed.generation === null))
       return undefined;
@@ -190,26 +233,7 @@ export function pendingIntents(storage: Storage) {
     if (!pending) return pending;
     if (confirmed?.accountId != null) {
       if (confirmed.generation !== current?.id) return null;
-      if (pending.owner.accountId === null) {
-        const { guestId, bindingKey, savedAt } = pending;
-        const expires = String(savedAt + lifetime);
-        storage.removeExpired(bindingPrefix, Date.now());
-        if (guestId) storage.set(bindingKey, expires);
-        try {
-          write(pending.intent, savedAt, confirmed);
-        } catch (error) {
-          try {
-            discard();
-          } catch (cleanupError) {
-            if (!guestId) storage.set(bindingKey, expires);
-            throw cleanupError;
-          }
-          if (guestId) storage.remove(bindingKey);
-          throw error;
-        }
-        if (guestId) storage.remove(bindingKey);
-        pending.owner = confirmed;
-      }
+      if (pending.owner.accountId === null) return bind(pending, confirmed);
       return pending.owner.generation === confirmed.generation ? pending : null;
     }
     return pending.owner.accountId === null ? pending : null;
