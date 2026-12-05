@@ -202,6 +202,18 @@ One-time reads from legacy storage continue for values without a current copy or
 | Sign out                                                                 | UI control | `POST <services.auth>/logout`. Confirmed logout rotates the tracking device ID and opts this browser out of automatic sign-in until the next sign-in.                                           |
 | Switch workspace                                                         | UI control | `POST <services.product>/account/workspaces/switch`, using the browser session.                                                                                                                 |
 
+A pending intent belongs to the account that saved it. An intent created on the signed-out
+screen belongs to the guest until the next successful sign-in in that tab. The shell then
+binds it to that account before returning the intent or restoring its draft. Switching
+workspaces keeps the intent. Switching accounts discards it. Binding and reauthentication
+keep the original 30-minute expiry.
+
+A confirmed sign-out removes the account's intent, including its legacy copy. Tabs that
+miss the notification check the last sign-out when they resume, even if the same account
+has already signed in again. A guest intent created on the signed-out screen survives a
+peer's sign-out. During reauthentication the shell can show that a draft exists. It releases
+the saved contents only after the service confirms the owning account.
+
 The session provider returns `unavailable` when it cannot read a usable summary. Browser tabs
 notify each other of login, logout and workspace changes using BroadcastChannel. Each tab
 reloads its account from the service. The channel carries a change type, revision, and timestamp.
