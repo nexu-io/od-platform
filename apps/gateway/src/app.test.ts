@@ -1,6 +1,8 @@
 import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import { createServer, get, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { json } from "node:stream/consumers";
+import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGateway } from "./app.ts";
 import type { GatewayRegistry } from "./registry.ts";
@@ -212,10 +214,40 @@ describe("gateway: forwarding headers", () => {
     expect(request.headers.get("x-forwarded-proto")).toBe("https");
     expect(request.headers.get("x-forwarded-prefix")).toBeNull();
   });
+
+  it("overwrites the forwarded client address with the loopback socket peer", async () => {
+    const gateway = createGateway({
+      registry,
+      fetch: async (request) => Response.json(request.headers.get("x-forwarded-for")),
+    });
+    const server = serve({ fetch: gateway.fetch, hostname: "127.0.0.1", port: 0 });
+    try {
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const request = get(`http://127.0.0.1:${port}/api/motion/projects`, {
+        headers: { "x-forwarded-for": "192.0.2.1" },
+      });
+      const [res] = (await once(request, "response")) as [IncomingMessage];
+      expect(res.statusCode).toBe(200);
+      expect(await json(res)).toBe("127.0.0.1");
+    } finally {
+      await closeServer(server);
+    }
+  });
 });
 
 describe("gateway: upstream failures and cancellation", () => {
   afterEach(() => vi.useRealTimers());
+
+  it("does not call the upstream for a request already aborted", async () => {
+    const fetch = vi.fn<(request: Request) => Promise<Response>>(
+      async () => new Response("unexpected upstream response"),
+    );
+    const gateway = createGateway({ registry, fetch });
+    const res = await gateway.request("/api/motion/projects", { signal: AbortSignal.abort() });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(res.status).toBe(502);
+  });
 
   it("returns a structured 502 for an upstream network error", async () => {
     const gateway = createGateway({
@@ -434,7 +466,7 @@ describe("gateway: redirects from a product service", () => {
   });
 });
 
-function closeServer(server: Server): Promise<void> {
+function closeServer(server: ReturnType<typeof serve>): Promise<void> {
   return new Promise((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
