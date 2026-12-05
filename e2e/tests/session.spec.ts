@@ -6,7 +6,7 @@ import registry from "../registry.json" with { type: "json" };
 const product = "alpha";
 const prefix = `${productApiPrefix(product)}/fixture-session`;
 const auth = `${prefix}/auth`;
-const pricing = "/fixture-pricing";
+const pricing = `${prefix}/fixture-pricing`;
 const browserDevice = storageKey("shell", "device-id");
 const service = new URL(registry.products.find(({ name }) => name === product)!.serviceUrl!);
 const workspaces = [
@@ -21,7 +21,7 @@ async function configureRegistry(context: BrowserContext) {
     await route.fulfill({
       json: {
         ...settings,
-        links: { ...settings.links, pricing: `${new URL(route.request().url()).origin}${pricing}` },
+        links: { ...settings.links, pricing },
         services: { product: prefix, auth },
         products: settings.products.map((entry) =>
           entry.name === product
@@ -129,6 +129,9 @@ const test = base.extend<{
         json(200, { authenticated: true, user: { appUserId: "platform-user" }, planTier: "free" });
       } else if (url.pathname === `${auth}/upgrade-handoff` && request.method === "GET") {
         redirect(`${pricing}${url.search}`);
+      } else if (url.pathname === pricing) {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end("<title>Pricing</title>");
       } else if (url.pathname === `${prefix}/tracking`) {
         json(200, { enabled: true, accepted: true });
       } else {
@@ -210,10 +213,12 @@ test("synchronizes workspace, logout and sign-in across tabs and rotates the tra
   const peer = await context.newPage();
   await peer.goto("/alpha/explore");
   await expect(account(peer)).toContainText('"id":"personal"');
-  await expect
-    .poll(() => page.evaluate((key) => localStorage.getItem(key), browserDevice))
-    .not.toBeNull();
-  const oldDevice = await page.evaluate((key) => localStorage.getItem(key), browserDevice);
+  const readDevice = async () =>
+    (await context.storageState()).origins[0]?.localStorage.find(
+      ({ name }) => name === browserDevice,
+    )?.value;
+  await expect.poll(readDevice).toBeTruthy();
+  const oldDevice = await readDevice();
 
   await page.getByLabel("Workspace", { exact: true }).selectOption("studio");
   await expect(accountEvent(page)).toContainText('"id":"studio"');
@@ -221,9 +226,9 @@ test("synchronizes workspace, logout and sign-in across tabs and rotates the tra
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(accountEvent(page)).toContainText('"state":"signed-out"');
   await expect(accountEvent(peer)).toContainText('"state":"signed-out"');
-  expect(await page.evaluate((key) => localStorage.getItem(key), browserDevice)).not.toBe(
-    oldDevice,
-  );
+  const newDevice = await readDevice();
+  expect(newDevice).toBeTruthy();
+  expect(newDevice).not.toBe(oldDevice);
   await peer.reload();
   await expect(account(peer)).toContainText('"state":"signed-out"');
   expect(upstream.silentCalls).toBe(0);
@@ -248,11 +253,9 @@ test("exchanges a One Tap challenge and opens Pricing with registered attributio
       } } };`,
     }),
   );
-  await page.route("**/fixture-pricing?**", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<title>Pricing</title>" }),
-  );
   await page.goto("/alpha/explore?ref=launch&utm_source=landing");
   await expect(page).toHaveURL(/\/fixture-pricing\?/);
+  await expect(page).toHaveTitle("Pricing");
   const params = new URL(page.url()).searchParams;
   expect(params.get("od_entry_source")).toBe("openmotion_manage_subscription");
   expect(params.get("od_entry_id")).toMatch(/^[0-9a-f-]{36}$/);
