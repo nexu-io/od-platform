@@ -31,6 +31,7 @@ export {
   type MessageValues,
 } from "./i18n.ts";
 export { useRouteDocumentTitle } from "./document-title.ts";
+export { useLeaveGuard } from "./leave-guard.ts";
 export {
   createTracker,
   type FlushReceipt,

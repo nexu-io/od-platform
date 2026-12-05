@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createFakeHost, type FakeHost } from "@opendesignai/contracts/testing";
-import type { ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ShellProvider, useRouteDocumentTitle } from "./index.ts";
 import { render } from "./render.fixture.ts";
@@ -20,6 +20,20 @@ afterEach(() => {
 });
 
 describe("useRouteDocumentTitle", () => {
+  it("sends one title when StrictMode replays the mount effects", async () => {
+    const host = createFakeHost({ product: "acme" });
+    const view = await render(
+      <StrictMode>
+        <ShellProvider context={host.context()}>
+          <Page title="Library" />
+        </ShellProvider>
+      </StrictMode>,
+    );
+    expect(titles(host)).toEqual(["Library"]);
+    await view.unmount();
+    expect(titles(host)).toEqual(["Library", null]);
+  });
+
   it("sets the title through chrome@1 while mounted and restores the shell's on unmount", async () => {
     const host = createFakeHost({ product: "acme" });
     const view = await render(
@@ -66,7 +80,7 @@ describe("useRouteDocumentTitle", () => {
     await view.rerender(tree("Brand Kit"));
     expect(host.state.title).toBe("Brand Kit");
     await view.unmount();
-    expect(titles(host)).toEqual(["Skills", null, "Brand Kit", null]);
+    expect(titles(host)).toEqual(["Skills", "Brand Kit", null]);
   });
 
   it("never writes document.title, and does nothing outside a ShellProvider", async () => {

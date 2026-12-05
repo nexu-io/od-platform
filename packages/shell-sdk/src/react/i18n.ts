@@ -8,12 +8,14 @@
  * once, and the adapters translate with it. Nothing here writes `<html lang>`, the title,
  * `<meta>` tags or storage (docs/contract.md §4).
  */
+import { negotiateLocale } from "@opendesignai/contracts";
 import {
   createContext,
   createElement,
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -101,18 +103,23 @@ export function createI18n<
   if (first === undefined) throw new Error("createI18n: the catalog lists no languages");
   const fallback: Locale = first;
 
-  /** The product locale for a BCP 47 tag: the same tag, else the first with its language. */
-  const resolve = (tag: unknown): Locale | undefined => {
-    if (typeof tag !== "string") return undefined;
-    const lower = tag.toLowerCase();
-    const language = lower.split("-")[0];
-    return (
-      locales.find((locale) => locale.toLowerCase() === lower) ??
-      locales.find((locale) => locale.toLowerCase().split("-")[0] === language)
+  const resolve = (tag: unknown) => negotiateLocale(tag, locales);
+  const loads = new Map<Locale, Promise<void>>();
+  const load = (locale: Locale): Promise<void> | undefined => {
+    const ensure = catalog.ensureLocaleLoaded;
+    if (!ensure || catalog.isLocaleLoaded?.(locale)) return undefined;
+    const pending = loads.get(locale);
+    if (pending) return pending;
+    const next = Promise.resolve().then(() => catalog.ensureLocaleLoaded?.(locale));
+    loads.set(locale, next);
+    void next.then(
+      () => {
+        if (catalog.isLocaleLoaded) loads.delete(locale);
+      },
+      () => loads.delete(locale),
     );
+    return next;
   };
-  const isLoaded = (locale: Locale): boolean =>
-    catalog.ensureLocaleLoaded === undefined || (catalog.isLocaleLoaded?.(locale) ?? false);
 
   const tools = (
     locale: Locale,
@@ -129,27 +136,23 @@ export function createI18n<
 
   function I18nProvider({ children, initialLocale }: I18nProviderProps<Locale>): JSX.Element {
     const shell = useShellBinding();
-    // The mount's `i18n@1` client, which stays the same while the capability list arrives.
     const i18n = shell?.core.i18n;
-    // `loaded` changes when a locale's messages arrive, so consumers translate again. Inside a
-    // shell, the mount locale resolves like every later `localeChanged`; `initialLocale` is only
-    // for use without one.
-    const [shown, setShown] = useState(() => ({
-      locale: shell ? (resolve(shell.context.locale) ?? fallback) : (initialLocale ?? fallback),
-      loaded: 0,
-    }));
-    const request = useRef(0);
+    const initial = shell
+      ? (resolve(shell.context.locale) ?? fallback)
+      : (initialLocale ?? fallback);
+    const [shown, setShown] = useState(() => ({ locale: initial, loaded: 0 }));
+    const revision = useRef({ locale: 0, event: 0, command: 0 });
 
     const apply = useCallback((next: Locale) => {
-      const seq = ++request.current;
-      if (isLoaded(next)) {
+      const sequence = ++revision.current.locale;
+      const pending = load(next);
+      if (!pending) {
         setShown((current) => (current.locale === next ? current : { ...current, locale: next }));
         return;
       }
-      // Keep the current locale on screen while the next one's messages load.
-      catalog.ensureLocaleLoaded?.(next).then(
+      void pending.then(
         () => {
-          if (request.current === seq) {
+          if (revision.current.locale === sequence) {
             setShown((current) => ({ locale: next, loaded: current.loaded + 1 }));
           }
         },
@@ -157,26 +160,28 @@ export function createI18n<
       );
     }, []);
 
-    const locale = shown.locale;
-    useEffect(() => {
-      if (isLoaded(locale)) return undefined;
-      let cancelled = false;
-      catalog.ensureLocaleLoaded?.(locale).then(
-        () => {
-          if (!cancelled) setShown((current) => ({ ...current, loaded: current.loaded + 1 }));
-        },
-        () => {},
-      );
-      return () => {
-        cancelled = true;
-      };
-    }, [locale]);
+    const applyInitial = useEffectEvent(() => apply(initial));
+    const onLocaleChanged = useEffectEvent(({ locale }: { locale: string }) => {
+      revision.current.event += 1;
+      apply(resolve(locale) ?? fallback);
+    });
 
     useEffect(() => {
-      if (!i18n) return undefined;
-      return i18n.on("localeChanged", (payload) => {
-        apply(resolve(payload.locale) ?? fallback);
+      applyInitial();
+      const current = revision.current;
+      const sequence = current.locale;
+      // Subscribe before reading so a change during the initial read wins over its snapshot.
+      const unsubscribe = i18n?.on("localeChanged", (payload) => onLocaleChanged(payload));
+      void i18n?.getLocale().then((result) => {
+        if (current.locale === sequence && result.ok) {
+          apply(resolve(result.data.locale) ?? fallback);
+        }
       });
+      return () => {
+        current.locale += 1;
+        current.command += 1;
+        unsubscribe?.();
+      };
     }, [i18n, apply]);
 
     const setLocale = useCallback(
@@ -186,15 +191,23 @@ export function createI18n<
           apply(next);
           return;
         }
+        const command = ++revision.current.command;
+        const event = revision.current.event;
         void i18n.setLocale({ locale: next }).then((result) => {
-          if (result.ok) apply(resolve(result.data.locale) ?? next);
+          if (
+            revision.current.command === command &&
+            revision.current.event === event &&
+            result.ok
+          ) {
+            apply(resolve(result.data.locale) ?? next);
+          }
         });
       },
       [i18n, apply],
     );
 
     const value = useMemo(() => tools(shown.locale, setLocale), [shown, setLocale]);
-    return createElement(I18nContext.Provider, { value }, children);
+    return createElement(I18nContext, { value }, children);
   }
 
   function useI18n(): I18nTools<Locale, Values> {

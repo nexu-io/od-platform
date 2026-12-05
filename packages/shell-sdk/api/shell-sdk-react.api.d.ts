@@ -24,7 +24,7 @@
  * }
  * ```
  */
-import { MountContext } from "@opendesignai/contracts";
+import { ChromeV1, HostInvokeResult, MountContext } from "@opendesignai/contracts";
 import { JSX, ReactNode } from "react";
 import { ShellSdk } from "@opendesignai/shell-sdk";
 interface ShellProviderProps {
@@ -135,6 +135,12 @@ export declare function createI18n<
  * Never writes `document.title` itself; outside a `ShellProvider` it does nothing.
  */
 export declare function useRouteDocumentTitle(title: string | null | undefined): void;
+export declare function useLeaveGuard(
+  message: string | null | undefined,
+  options: {
+    onLeave: (request: ChromeV1["events"]["leaveRequested"]) => void | Promise<void>;
+  },
+): (requestId: string) => Promise<HostInvokeResult<null>>;
 /**
  * How `track` ended:
  *

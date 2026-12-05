@@ -4,10 +4,19 @@
  * modules or touches the document: every call crosses through `ctx.bridge`.
  */
 import type { MountContext } from "@opendesignai/contracts";
-import { createElement, useEffect, useMemo, useState, type JSX, type ReactNode } from "react";
+import {
+  createElement,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 import { connectShell, type ShellSdk } from "../index.ts";
 import { ShellContext, titleStack, useShellBinding, type ShellBinding } from "./binding.ts";
 import { coreClients } from "./core-clients.ts";
+import { createLeaveGuards } from "./leave-guards.ts";
 
 export interface ShellProviderProps {
   /** The context the shell passed to `mount(el, ctx)`. */
@@ -58,11 +67,20 @@ export function ShellProvider(props: ShellProviderProps): JSX.Element {
   // The adapters' clients and the title stack stay the same while the capability list arrives.
   const core = useMemo(() => sdk ?? coreClients(bridge), [sdk, bridge]);
   const titles = useMemo(() => titleStack(core.chrome), [core]);
-  const binding = useMemo(
-    (): ShellBinding => ({ context, sdk: current, core, titles }),
-    [context, current, core, titles],
+  const aggregateId = useId();
+  const guards = useMemo(
+    () => createLeaveGuards(core.chrome, bridge, aggregateId),
+    [core, bridge, aggregateId],
   );
-  return createElement(ShellContext.Provider, { value: binding }, children);
+  const supportsConfirmation = current?.chrome.confirmLeave !== undefined;
+  useEffect(() => {
+    if (supportsConfirmation) guards.enableSlots();
+  }, [supportsConfirmation, guards]);
+  const binding = useMemo(
+    (): ShellBinding => ({ context, sdk: current, core, titles, guards }),
+    [context, current, core, titles, guards],
+  );
+  return createElement(ShellContext, { value: binding }, children);
 }
 
 /**

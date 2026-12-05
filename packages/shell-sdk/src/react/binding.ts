@@ -7,6 +7,7 @@ import type { MountContext } from "@opendesignai/contracts";
 import { createContext, useContext, type Context } from "react";
 import type { ShellSdk } from "../index.ts";
 import type { CoreClients } from "./core-clients.ts";
+import type { LeaveGuards } from "./leave-guards.ts";
 
 export interface ShellBinding {
   context: MountContext;
@@ -19,6 +20,7 @@ export interface ShellBinding {
   core: CoreClients;
   /** Route titles, most recent last; the shell shows the last one (`chrome@1` `setTitle`). */
   titles: TitleStack;
+  guards: LeaveGuards;
 }
 
 export interface TitleStack {
@@ -37,11 +39,17 @@ export function useShellBinding(): ShellBinding | null {
 export function titleStack(chrome: CoreClients["chrome"]): TitleStack {
   const entries: { title: string }[] = [];
   let shown: string | null = null;
+  let scheduled = false;
   const sync = (): void => {
-    const top = entries.at(-1)?.title ?? null;
-    if (top === shown) return;
-    shown = top;
-    void chrome.setTitle({ title: top });
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      const top = entries.at(-1)?.title ?? null;
+      if (top === shown) return;
+      shown = top;
+      void chrome.setTitle({ title: top });
+    });
   };
   return {
     push(title) {
