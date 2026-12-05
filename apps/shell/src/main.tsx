@@ -12,12 +12,15 @@ import { installShellTelemetry } from "./tracking/shell-events.ts";
 import { ShellContext } from "./ui/context.ts";
 import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
+import { createPersistence } from "./storage/persistence.ts";
+import { bindTheme } from "./styles/theme.ts";
 import "./styles/shell.css";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("#root is missing from index.html");
 
 installChunkReload();
+bindTheme(document, createPersistence().shell, matchMedia("(prefers-color-scheme: dark)"), "web");
 let telemetry: ReturnType<typeof installShellTelemetry> | undefined;
 // Before any router exists, so it sees every traversal first.
 const history = installHistoryCoordinator(window, (traversal) =>

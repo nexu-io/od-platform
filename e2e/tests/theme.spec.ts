@@ -12,15 +12,25 @@ test("the web shell defaults to dark even on a light system", async ({ page }) =
 });
 
 test("the migrated system theme follows media changes and updates the inherited aliases", async ({
-  page,
+  browser,
+  baseURL,
 }) => {
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      "hf-studio-ui-preferences",
-      JSON.stringify({ theme: "system", embeddedTheme: "dark", sidebarWidth: 240 }),
-    );
+  if (!baseURL) throw new Error("missing shell base URL");
+  const saved = { theme: "system", embeddedTheme: "dark", sidebarWidth: 240 };
+  const context = await browser.newContext({
+    baseURL,
+    colorScheme: "light",
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: baseURL,
+          localStorage: [{ name: "hf-studio-ui-preferences", value: JSON.stringify(saved) }],
+        },
+      ],
+    },
   });
+  const page = await context.newPage();
   await page.goto("/alpha");
   await expect(page.getByTestId("alpha-title")).toBeVisible();
   const root = page.locator("html");
@@ -50,13 +60,15 @@ test("the migrated system theme follows media changes and updates the inherited 
   expect(dark).toBeTruthy();
   expect(dark).not.toBe(light);
   expect(darkAlias).toBe(dark);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("od.shell.v1.theme")!))).toEqual(
-    {
-      theme: "system",
-      embeddedTheme: "dark",
-    },
+  const { origins } = await context.storageState();
+  expect(origins[0]?.localStorage).toEqual(
+    expect.arrayContaining([
+      {
+        name: "od.shell.v1.theme",
+        value: JSON.stringify({ theme: "system", embeddedTheme: "dark" }),
+      },
+      { name: "hf-studio-ui-preferences", value: JSON.stringify(saved) },
+    ]),
   );
-  expect(
-    await page.evaluate(() => JSON.parse(localStorage.getItem("hf-studio-ui-preferences")!)),
-  ).toEqual({ theme: "system", embeddedTheme: "dark", sidebarWidth: 240 });
+  await context.close();
 });
