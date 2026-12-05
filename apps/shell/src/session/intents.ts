@@ -86,7 +86,7 @@ export function pendingIntents(storage: Storage) {
     try {
       storage.set(ownerKey, JSON.stringify({ ...owner, legacyIntentOwner }), "session");
     } catch {
-      storage.remove(ownerKey, "session");
+      if (!pendingOnHold) storage.remove(ownerKey, "session");
     }
   }
 
