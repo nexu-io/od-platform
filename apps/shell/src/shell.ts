@@ -24,6 +24,8 @@ export interface Shell {
   home: string | null;
   /** Named destinations from the registry (`mcpSetup`, …), for B2c's pages. */
   links: Readonly<Record<string, string>>;
+  services: Readonly<NonNullable<ShellRegistry["services"]>>;
+  telemetry: Readonly<NonNullable<ShellRegistry["telemetry"]>>;
   history: HistoryCoordinator;
   sessions: Sessions;
   guards: LeaveGuards;
@@ -74,6 +76,8 @@ export function createShell(options: ShellOptions): Shell {
     products,
     home: resolveHome(registry.home, products),
     links: { ...registry.links },
+    services: { ...registry.services },
+    telemetry: { ...registry.telemetry },
     history: options.history,
     sessions,
     guards,

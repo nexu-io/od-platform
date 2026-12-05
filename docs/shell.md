@@ -33,7 +33,9 @@ on 8787.
     { "name": "motion", "serviceUrl": "http://motion:3000", "features": { "diskless": true } }
   ],
   "home": "/motion/explore",
-  "links": { "mcpSetup": "/motion/mcp-setup" }
+  "links": { "mcpSetup": "/motion/mcp-setup" },
+  "services": { "product": "/motion-api", "auth": "/auth" },
+  "telemetry": { "sentry": { "environment": "test", "tracesSampleRate": 0.1 } }
 }
 ```
 
@@ -44,6 +46,8 @@ on 8787.
 | `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.            |
 | `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.        |
 | `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. `pricing` is the header's Pricing link. `mcpSetup` is reserved for the settings page's MCP link. |
+| `services`              | Optional map of named same-origin path prefixes with no query or fragment. Names start with a lowercase letter and can contain letters, digits and hyphens, up to 64 characters.          |
+| `telemetry.sentry`      | Optional browser settings. Supports a public DSN, `environment`, `release`, and `tracesSampleRate` from 0 to 1.                                                                           |
 
 `home` and `links` are published, so the gateway also refuses either one when it is a URL that
 leads to a product's `serviceUrl`: the same host name, ignoring a trailing dot, and the same
@@ -51,26 +55,26 @@ port. The scheme is not compared, so `https://game.internal:3000/levels` leads t
 `http://game.internal:3000`, and `https://motion.internal` to `http://motion.internal` (both on
 their default port). A service address written inside a URL's query is not looked for.
 
-`GET /__od/registry` publishes an allowlist built field by field (the gateway's
-`publishRegistry()`: the contract's `toPublicRegistry()` for the products, then `home` and
-`links`), so a secret put in the wrong place does not reach the browser:
+`GET /__od/registry` publishes enabled products, their switches, and the validated shell settings.
+The gateway builds the response field by field and keeps each product's upstream address private.
 
 ```json
 {
   "products": [{ "name": "motion", "features": { "diskless": true } }],
   "home": "/motion/explore",
-  "links": { "mcpSetup": "/motion/mcp-setup" }
+  "links": { "mcpSetup": "/motion/mcp-setup" },
+  "services": { "product": "/motion-api", "auth": "/auth" },
+  "telemetry": { "sentry": { "environment": "test", "tracesSampleRate": 0.1 } }
 }
 ```
 
 Each product's switches travel in its own entry (`PublicRegistry.products[].features`); a
 product without switches has no `features`.
 
-`home` and `links` are the shell's own settings, not part of the contract (decided 12-04):
-`@opendesignai/contracts` types the products only (`ProductRegistry`, `PublicRegistry`). The
-gateway (`GatewayRegistry`, `apps/gateway/src/registry.ts`) and the shell (`ShellRegistry`,
-`apps/shell/src/registry.ts`) each declare the two fields and check links with the same rule, so
-changing them touches these two apps and no published type.
+`home`, `links`, `services` and `telemetry` belong to the shell settings.
+`@opendesignai/contracts` types the product entries. The gateway and shell share the validator
+for `services` and `telemetry` in `registry/shell-settings.ts`. The shell drops invalid fields
+while keeping valid ones.
 
 The shell waits for the registry before it renders its routes, at most `REGISTRY_TIMEOUT_MS`
 (5 s). A slow, failing or malformed answer gives the empty registry: the shell starts with no
@@ -160,18 +164,26 @@ providers (`src/products/mount-session.ts`, `src/bridge/product-bridge.ts`):
   bridge, warns about them and releases them. The bridge then refuses every call with
   `UNSUPPORTED`. An `unmount()` that does not settle within 10 s is given up on and logged.
 
-The B2a providers (`src/bridge/placeholders.ts`) answer with fixed values or `UNSUPPORTED`:
+The shell offers `storage@1`, `projects@1`, `events@1` and `chrome@1` as `available`.
+The other providers in `src/bridge/placeholders.ts` report `degraded`.
 
-| Capability   | B2a answer                                                                                                                                             |
+| Capability   | Shell behavior                                                                                                                                         |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `session@1`  | `getAccount` → `unavailable`; `savePendingIntent` → `UNSUPPORTED`; the rest empty answers.                                                             |
 | `billing@1`  | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                                                     |
 | `tracking@1` | `track` → `{ accepted: false }`.                                                                                                                       |
 | `i18n@1`     | The browser's language (`navigator.language`); `setLocale` to another one → `INVALID_PARAMS`.                                                          |
-| `storage@1`  | `get` → `null`; `set` → `UNSUPPORTED`.                                                                                                                 |
-| `projects@1` | No active project.                                                                                                                                     |
-| `events@1`   | Delivered to the publishing product's own subscribers; namespace rules enforced.                                                                       |
+| `storage@1`  | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                                              |
+| `projects@1` | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.                                     |
+| `events@1`   | Delivers publications to live product bridges and shell subscribers. A product can publish under its own namespace.                                    |
 | `chrome@1`   | Real: `navigate`, `back`, `setTitle`, `setLeaveGuard`, `leaveRequested`. `openSettings` → `UNSUPPORTED` (B2c); `requestSignIn` → `{ started: false }`. |
+
+The shell stores its own values under `od.shell.v1.*`. During the rollout, writes and removals
+also update the legacy copy for manifest allowlisted keys, the device ID, locale, and theme.
+The stored theme is a JSON object with `theme` and `embeddedTheme` fields. The legacy theme
+and product preferences share one object, so the storage layer updates their fields independently.
+Build the shell with `VITE_OD_STORAGE_DUAL_WRITE=0` at T0 to stop updating legacy copies.
+One-time reads from legacy storage continue for values without a current copy or migration marker.
 
 ## Frame
 

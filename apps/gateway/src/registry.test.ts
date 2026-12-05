@@ -58,6 +58,29 @@ describe("validateRegistry", () => {
     ]);
   });
 
+  it.each([
+    [{ services: [] }, "services must be an object"],
+    [{ services: { auth: "//upstream.invalid" } }, "services.auth"],
+    [{ services: { auth: "https://upstream.invalid" } }, "services.auth"],
+    [{ services: { auth: "/auth?query=1" } }, "services.auth"],
+    [{ services: { auth: "/auth#fragment" } }, "services.auth"],
+    [{ telemetry: [] }, "telemetry must be an object"],
+    [{ telemetry: { sentry: { dsn: "https://telemetry.invalid/123" } } }, "telemetry.sentry.dsn"],
+    [{ telemetry: { sentry: { tracesSampleRate: 2 } } }, "telemetry.sentry.tracesSampleRate"],
+    [{ telemetry: { sentry: { privateField: "example" } } }, "telemetry.sentry.privateField"],
+  ])("rejects malformed public settings %j", (settings, problem) => {
+    expect(() => parseRegistry(JSON.stringify({ products: [], ...settings }))).toThrow(problem);
+  });
+
+  it("loads valid runtime settings from a registry file", () => {
+    const settings = {
+      products: [],
+      services: { auth: "/auth", product: "/motion-api/" },
+      telemetry: { sentry: { dsn: "https://example@telemetry.invalid/123", tracesSampleRate: 0 } },
+    };
+    expect(parseRegistry(JSON.stringify(settings))).toEqual(settings);
+  });
+
   it("lists every problem", () => {
     expect(
       validateRegistry({

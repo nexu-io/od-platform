@@ -4,6 +4,10 @@ import {
   RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
 } from "@opendesignai/contracts";
+import {
+  readShellRuntimeSettings,
+  type ShellRuntimeSettings,
+} from "../../../registry/shell-settings.ts";
 
 /**
  * What the shell reads from `/__od/registry`: the contract's public registry and the shell's
@@ -11,7 +15,7 @@ import {
  * (`@opendesignai/contracts` has no type for them); the gateway checks and publishes the same
  * fields (`apps/gateway/src/registry.ts`, docs/shell.md, registry).
  */
-export interface ShellRegistry extends PublicRegistry {
+export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   /** Where `/` leads: an in-app path. */
   home?: string;
   /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
@@ -93,7 +97,7 @@ export function parsePublicRegistry(value: unknown): ShellRegistry {
   if (isInAppPath(value.home)) registry.home = value.home;
   const links = pick(value.links, isRegistryLink);
   if (links) registry.links = links;
-  return registry;
+  return { ...registry, ...readShellRuntimeSettings(value, isInAppPath).settings };
 }
 
 /** The gateway's rule for a value `links` may hold: an in-app path or an `https:` URL. */

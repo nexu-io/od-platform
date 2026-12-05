@@ -32,6 +32,8 @@ describe("loadRegistry", () => {
       products: [{ name: "motion", features: { diskless: true } }, { name: "game" }],
       home: "/motion/explore",
       links: { mcpSetup: "/motion/mcp-setup" },
+      services: { auth: "/auth", product: "/product-service" },
+      telemetry: { sentry: { dsn: "https://example@telemetry.invalid/123" } },
     };
     expect(await loadRegistry(respond(body))).toEqual(body);
   });
@@ -93,6 +95,35 @@ describe("loadRegistry", () => {
 });
 
 describe("parsePublicRegistry", () => {
+  it("keeps valid runtime settings and drops malformed fields", () => {
+    expect(
+      parsePublicRegistry({
+        products: [],
+        services: {
+          auth: "/auth",
+          external: "https://upstream.invalid",
+          relative: "product",
+          query: "/api?x=1",
+          fragment: "/api#x",
+        },
+        telemetry: {
+          sentry: {
+            dsn: "https://telemetry.invalid/123",
+            tracesSampleRate: 0.25,
+            environment: "",
+            release: "shell-test",
+            privateField: "ignore",
+          },
+          unknown: true,
+        },
+      }),
+    ).toEqual({
+      products: [],
+      services: { auth: "/auth" },
+      telemetry: { sentry: { tracesSampleRate: 0.25, release: "shell-test" } },
+    });
+  });
+
   it("drops entries whose name is not a safe product name, and repeats", () => {
     expect(
       parsePublicRegistry({
