@@ -106,6 +106,25 @@ describe("createNavigation", () => {
     expect(setup("/", null).traverse("/alpha").decision).toBe("pass");
   });
 
+  it("holds both directions during a cross-product navigation, even after the URL changes", async () => {
+    const { navigation, router, traverse } = setup("/alpha/editor", "alpha");
+    const navigate = router.navigate.getMockImplementation()!;
+    const finish = Promise.withResolvers<void>();
+    router.navigate.mockImplementationOnce(async (to) => {
+      await navigate(to);
+      await finish.promise;
+    });
+
+    navigation.navigate("/beta");
+    expect(traverse("/alpha", -1).decision).toBe("hold");
+    await settled();
+    expect(router.navigate).toHaveBeenCalledOnce();
+    expect(traverse("/alpha/editor", -1).decision).toBe("hold");
+    expect(traverse("/beta/settings", 1).decision).toBe("hold");
+    finish.resolve();
+    await settled();
+  });
+
   it("holds a traversal out of the mounted product until it has unmounted", async () => {
     const { navigation, traverse, emitted, unmount } = setup("/alpha/editor", "alpha");
     const { decision, resume } = traverse("/beta");
