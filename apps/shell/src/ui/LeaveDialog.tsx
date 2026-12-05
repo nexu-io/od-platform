@@ -8,6 +8,7 @@ export function createLeavePrompt() {
   };
   return {
     ask(message: string) {
+      current?.resolve(false);
       const { promise, resolve } = Promise.withResolvers<boolean>();
       current = { message, resolve };
       notify();
@@ -29,13 +30,14 @@ export function createLeavePrompt() {
 
 export function LeaveDialog({ prompt }: { prompt: ReturnType<typeof createLeavePrompt> }) {
   const request = useSyncExternalStore(prompt.subscribe, prompt.getSnapshot);
+  const open = request !== null;
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
-    if (!dialog || !request) return;
+    if (!dialog || !open) return;
     dialog.showModal();
     return () => dialog.close();
-  }, [request]);
+  }, [open]);
 
   return (
     <dialog
@@ -43,6 +45,9 @@ export function LeaveDialog({ prompt }: { prompt: ReturnType<typeof createLeaveP
       className="od-leave-dialog"
       aria-labelledby="od-leave-title"
       aria-describedby="od-leave-message"
+      onClose={(event) => {
+        if (!event.currentTarget.open && prompt.getSnapshot()) prompt.answer(false);
+      }}
       onCancel={(event) => {
         event.preventDefault();
         prompt.answer(false);
