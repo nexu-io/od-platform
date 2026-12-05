@@ -88,15 +88,20 @@ export function validateRegistry(value: unknown): string[] {
     } else {
       names.add(entry.name);
     }
-    if ("serviceUrl" in entry && !isServiceUrl(entry.serviceUrl)) {
-      problems.push(`${at}.serviceUrl must be an http: or https: URL`);
-    } else if (typeof entry.serviceUrl === "string" && /[?#]/.test(entry.serviceUrl)) {
-      problems.push(
-        `${at}.serviceUrl must have no query or fragment: the gateway forwards the request's own`,
-      );
-    } else if (typeof entry.serviceUrl === "string") {
-      for (const host of serviceHosts(new URL(entry.serviceUrl))) {
-        if (!services.has(host)) services.set(host, `${at} (${String(entry.name)})`);
+    if ("serviceUrl" in entry) {
+      const service = parseServiceUrl(entry.serviceUrl);
+      if (!service) {
+        problems.push(`${at}.serviceUrl must be an http: or https: URL`);
+      } else if (service.username || service.password) {
+        problems.push(`${at}.serviceUrl must have no username or password`);
+      } else if (/[?#]/.test(service.href)) {
+        problems.push(
+          `${at}.serviceUrl must have no query or fragment: the gateway forwards the request's own`,
+        );
+      } else {
+        for (const host of serviceHosts(service)) {
+          if (!services.has(host)) services.set(host, `${at} (${String(entry.name)})`);
+        }
       }
     }
     if ("features" in entry)
@@ -189,8 +194,7 @@ function isBoolean(value: unknown): boolean {
   return typeof value === "boolean";
 }
 
-function isServiceUrl(value: unknown): boolean {
-  if (typeof value !== "string" || !URL.canParse(value)) return false;
-  const { protocol } = new URL(value);
-  return protocol === "http:" || protocol === "https:";
+function parseServiceUrl(value: unknown): URL | undefined {
+  const service = typeof value === "string" ? URL.parse(value) : null;
+  if (service?.protocol === "http:" || service?.protocol === "https:") return service;
 }

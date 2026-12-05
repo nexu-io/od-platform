@@ -176,6 +176,21 @@ describe("validateRegistry", () => {
     }
   });
 
+  it.each(["fixture@", ":fixture@", "fixture:fixture@"])(
+    "refuses userinfo in a service URL",
+    (userinfo) => {
+      const value = {
+        products: [{ name: "motion", serviceUrl: `https://${userinfo}motion.internal/base` }],
+      };
+      expect(validateRegistry(value)).toEqual([
+        "products[0].serviceUrl must have no username or password",
+      ]);
+      expect(() => parseRegistry(JSON.stringify(value))).toThrow(
+        /must have no username or password/,
+      );
+    },
+  );
+
   it("throws on an invalid file instead of serving part of it", () => {
     expect(() => parseRegistry('{"products":[{"name":"x","features":{"a":1}}]}')).toThrow(
       /products\[0\]\.features\.a must be a boolean/,
