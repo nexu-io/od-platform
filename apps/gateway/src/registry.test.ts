@@ -158,6 +158,24 @@ describe("validateRegistry", () => {
     expect(refused("http://[::1]:3000", "https://[::2]:3000/docs")).toBe(false);
   });
 
+  it("accepts a service URL with a path, which the gateway keeps as a prefix", () => {
+    for (const serviceUrl of ["http://motion:3000", "http://motion:3000/", "http://lb/motion/"]) {
+      expect(validateRegistry({ products: [{ name: "motion", serviceUrl }] })).toEqual([]);
+    }
+  });
+
+  it("refuses a service URL with a query or a fragment, which forwarding would drop", () => {
+    for (const serviceUrl of [
+      "http://motion:3000/?token=1",
+      "http://motion:3000/base#x",
+      "http://m/?",
+    ]) {
+      expect(validateRegistry({ products: [{ name: "motion", serviceUrl }] })).toEqual([
+        "products[0].serviceUrl must have no query or fragment: the gateway forwards the request's own",
+      ]);
+    }
+  });
+
   it("throws on an invalid file instead of serving part of it", () => {
     expect(() => parseRegistry('{"products":[{"name":"x","features":{"a":1}}]}')).toThrow(
       /products\[0\]\.features\.a must be a boolean/,

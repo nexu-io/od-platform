@@ -323,7 +323,11 @@ below and is the one place these rules live.
 the same language (`zh-CN` for `zh-TW`, `zh` for `zh-CN`, and back); only then the fallback.
 
 - There is no separate service prefix: the API path is always `/api/<name>/`, which is also how
-  `apps/gateway` routes (`/api/:product/*`, looked up by registry name).
+  `apps/gateway` routes (`/api/:product/*`, looked up by registry name). The gateway forwards
+  path and query unchanged to the entry's `serviceUrl`, below the service URL's own path when it
+  has one (`http://lb/motion` → `http://lb/motion/api/motion/…`); it refuses a `serviceUrl` with
+  a query or fragment. A redirect (3xx) from the service reaches the browser as it came: the
+  gateway does not follow it.
 - **Reserved names.** A product lives at `/<name>`, so its name cannot be the first segment of
   a URL the platform answers itself, nor a namespace the platform keeps: `api`, `healthz` and
   `__od` (the gateway), `assets` (the shell's built files), `settings` (the shell's settings

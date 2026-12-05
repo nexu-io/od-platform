@@ -84,6 +84,10 @@ export function validateRegistry(value: unknown): string[] {
     }
     if ("serviceUrl" in entry && !isServiceUrl(entry.serviceUrl)) {
       problems.push(`${at}.serviceUrl must be an http: or https: URL`);
+    } else if (typeof entry.serviceUrl === "string" && /[?#]/.test(entry.serviceUrl)) {
+      problems.push(
+        `${at}.serviceUrl must have no query or fragment: the gateway forwards the request's own`,
+      );
     } else if (typeof entry.serviceUrl === "string") {
       for (const host of serviceHosts(new URL(entry.serviceUrl))) {
         if (!services.has(host)) services.set(host, `${at} (${String(entry.name)})`);
