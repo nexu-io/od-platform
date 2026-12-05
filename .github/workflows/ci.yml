@@ -4,13 +4,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The merge queue: gates.yml compares with the queue's base (HARNESS_BASE_REF).
+  merge_group:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it supersedes. Runs on main and in the merge queue
+# always finish: each one checks a commit that is, or is about to be, on main.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The single required check, reported as `harness-gates / harness-gates`. od-harness's
@@ -38,7 +42,8 @@ jobs:
 
   # Browser tests of the shell (e2e/, B2a): the shell in the dev server, in a production build and
   # with an empty registry, against the test products in fixtures/. A separate job, so the gates
-  # above stay what od-harness provides. Actions are pinned to the commits gates.yml uses.
+  # above stay what od-harness provides. Actions are pinned to commits (the version in the
+  # comment), the ones gates.yml uses; Dependabot proposes updates (.github/dependabot.yml).
   browser-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
