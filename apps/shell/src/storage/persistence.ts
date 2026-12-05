@@ -1,4 +1,5 @@
 import { storageKey, type LegacyStorageKey, type StorageArea } from "@opendesignai/contracts";
+import { LEGACY_THEME_KEY } from "./legacy-preferences.ts";
 import { compileLegacyKeys } from "./legacy-rules.ts";
 
 export type StorageBackend = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -30,13 +31,26 @@ export function createPersistence({
         store: open(area),
       };
     };
-    const write = (key: string, value: string | null, area: StorageArea) => {
+    const write = (key: string, value: string | null, area: StorageArea, signal?: AbortSignal) => {
       const { store, current, marker, legacy } = target(key, area);
       const changes: PendingChange[] = [{ key: current, value }];
       if (legacy && dualWrite) {
         changes.push({ key: legacy.key, value: (previous) => legacy.merge(value, previous) });
       }
       if (legacy && value === null) changes.push({ key: marker, value: "1" });
+      if (
+        dualWrite &&
+        area === "local" &&
+        legacy?.key === LEGACY_THEME_KEY &&
+        open === browserStorage
+      ) {
+        const locks = window.navigator.locks;
+        if (locks) {
+          return locks.request(`od:storage:${legacy.key}`, signal ? { signal } : {}, () => {
+            commit(store, changes);
+          });
+        }
+      }
       commit(store, changes);
     };
     return {
@@ -54,8 +68,10 @@ export function createPersistence({
         }
         return old;
       },
-      set: (key: string, value: string, area: StorageArea = "local") => write(key, value, area),
-      remove: (key: string, area: StorageArea = "local") => write(key, null, area),
+      set: (key: string, value: string, area: StorageArea = "local", signal?: AbortSignal) =>
+        write(key, value, area, signal),
+      remove: (key: string, area: StorageArea = "local", signal?: AbortSignal) =>
+        write(key, null, area, signal),
     };
   };
   return { shell: scoped("shell"), forProduct: scoped };

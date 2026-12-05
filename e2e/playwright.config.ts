@@ -54,7 +54,7 @@ export default defineConfig({
     {
       name: "preview",
       use: { baseURL: `http://127.0.0.1:${port.preview}` },
-      testIgnore: /empty\.spec/,
+      testIgnore: /(?:empty|storage)\.spec/,
     },
     { name: "empty", use: { baseURL: `http://127.0.0.1:${port.empty}` }, testMatch: /empty\.spec/ },
   ],

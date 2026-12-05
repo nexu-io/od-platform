@@ -6,32 +6,32 @@ type ProductStorage = ReturnType<ReturnType<typeof createPersistence>["forProduc
 export function storageProvider(storage: ProductStorage) {
   return provideCapability("storage@1", {
     get: (params) => access(params, (key, area) => ({ value: storage.get(key, area) })),
-    set: (params) => {
+    set: (params, { signal }) => {
       if (typeof params.value !== "string")
         return hostErr("INVALID_PARAMS", "value must be a string");
       const value = params.value;
-      return access(params, (key, area) => {
-        storage.set(key, value, area);
+      return access(params, async (key, area) => {
+        await storage.set(key, value, area, signal);
         return null;
       });
     },
-    remove: (params) =>
-      access(params, (key, area) => {
-        storage.remove(key, area);
+    remove: (params, { signal }) =>
+      access(params, async (key, area) => {
+        await storage.remove(key, area, signal);
         return null;
       }),
   });
 }
 
-function access<T>(
+async function access<T>(
   { key, area = "local" }: { key: unknown; area?: unknown },
-  operation: (key: string, area: "local" | "session") => T,
+  operation: (key: string, area: "local" | "session") => T | Promise<T>,
 ) {
   if (!isStorageKey(key)) return hostErr("INVALID_PARAMS", "invalid storage key");
   if (area !== "local" && area !== "session")
     return hostErr("INVALID_PARAMS", "invalid storage area");
   try {
-    return hostOk(operation(key, area));
+    return hostOk(await operation(key, area));
   } catch (error) {
     if (error instanceof DOMException && error.name === "QuotaExceededError") {
       return hostErr("QUOTA_EXCEEDED", "browser storage quota exceeded");
