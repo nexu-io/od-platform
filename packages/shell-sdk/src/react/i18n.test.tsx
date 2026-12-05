@@ -208,9 +208,9 @@ describe("useI18n and I18nProvider", () => {
     await click(view.element, "xx");
     expect(shownLocale(view.element)).toBe("en");
     expect(
-      host.calls
-        .filter((call) => call.kind === "invoke" && call.method === "setLocale")
-        .map((call) => call.params),
+      host.calls.flatMap((call) =>
+        call.kind === "invoke" && call.method === "setLocale" ? [call.params] : [],
+      ),
     ).toEqual([{ locale: "ja" }]);
     await view.unmount();
   });
