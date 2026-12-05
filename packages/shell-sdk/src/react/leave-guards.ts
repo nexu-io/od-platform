@@ -13,6 +13,7 @@ type LeaveRequest = ChromeV1["events"]["leaveRequested"];
 type OnLeave = (request: LeaveRequest) => void | Promise<void>;
 
 export interface LeaveGuards {
+  enableSlots(): void;
   register(id: string, message: string, onLeave: OnLeave): () => void;
   confirm(requestId: string): Promise<HostInvokeResult<null>>;
 }
@@ -20,15 +21,34 @@ export interface LeaveGuards {
 export function createLeaveGuards(
   chrome: CoreClients["chrome"],
   bridge: UniversalHostBridge,
+  aggregateId: string,
 ): LeaveGuards {
   const guards = new Map<string, { onLeave: OnLeave }>();
   const removed = new Set<string>();
+  const aggregate = new Map<string, string>();
+  let aggregateMessage: string | null = null;
+  let slots = false;
   let unsubscribe: (() => void) | undefined;
   let requests = 0;
 
-  const clear = (id: string): void => {
-    void chrome.setLeaveGuard({ id, guard: null });
+  const write = (id: string, message: string | null): void => {
+    void chrome.setLeaveGuard({ id, guard: message === null ? null : { message } });
   };
+
+  const set = (id: string, message: string | null): void => {
+    if (slots) {
+      write(id, message);
+      return;
+    }
+    if (message === null) aggregate.delete(id);
+    else aggregate.set(id, message);
+    const next = aggregate.values().next().value ?? null;
+    if (next === aggregateMessage) return;
+    aggregateMessage = next;
+    write(aggregateId, next);
+  };
+
+  const clear = (id: string): void => set(id, null);
 
   const confirm: LeaveGuards["confirm"] = async (requestId) => {
     const result = await invoke(bridge, "chrome@1", "confirmLeave", { requestId });
@@ -83,11 +103,19 @@ export function createLeaveGuards(
   }
 
   return {
+    enableSlots() {
+      if (slots) return;
+      slots = true;
+      // Until the C0 method is advertised, use one slot so older shells can keep all guards.
+      for (const [id, message] of aggregate) write(id, message);
+      if (aggregateMessage !== null) write(aggregateId, null);
+      aggregate.clear();
+    },
     register(id, message, onLeave) {
       guards.set(id, { onLeave });
       removed.delete(id);
       unsubscribe ??= chrome.on("leaveRequested", (request) => void leave(request));
-      void chrome.setLeaveGuard({ id, guard: { message } });
+      set(id, message);
       return () => {
         guards.delete(id);
         // Clearing the last slot would let the shell leave while a save is pending.

@@ -8,6 +8,7 @@ import { render, settle } from "./render.fixture.ts";
 
 const confirmations = (host: FakeHost) =>
   host.calls.filter((call) => call.kind === "invoke" && call.method === "confirmLeave");
+const noSave = () => {};
 
 function Guard({ onLeave }: { onLeave: () => void | Promise<void> }) {
   useLeaveGuard("Unsaved changes", { onLeave });
@@ -97,7 +98,7 @@ describe("useLeaveGuard", () => {
       });
       const view = await render(
         <ShellProvider context={host.context()}>
-          <Guard onLeave={() => {}} />
+          <Guard onLeave={noSave} />
         </ShellProvider>,
       );
       const left = requestIdSupplied
@@ -126,11 +127,10 @@ describe("useLeaveGuard", () => {
     });
     const context = host.context();
     const legacy = { ...context, bridge: { ...context.bridge, capabilities: async () => [] } };
-    const onLeave = () => {};
     const tree = (first: boolean) => (
       <ShellProvider context={legacy}>
-        {first && <Guard onLeave={onLeave} />}
-        <Guard onLeave={onLeave} />
+        {first && <Guard onLeave={noSave} />}
+        <Guard onLeave={noSave} />
       </ShellProvider>
     );
     const view = await render(tree(true));
