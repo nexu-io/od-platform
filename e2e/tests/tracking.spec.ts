@@ -200,6 +200,61 @@ test.describe("tracking@1 browser delivery", () => {
     }
   });
 
+  test("E4 resumes both transports after cross-tab opt-out, opt-in and reload", async ({
+    context,
+    page,
+    fake,
+  }) => {
+    const otherTab = await context.newPage();
+    await configureRegistry(page);
+    await configureRegistry(otherTab);
+    fake.configuration = {
+      enabled: true,
+      allowlistEnabled: true,
+      tracert: { spmA: 10, endpoint: `${prefix}/collect`, environment: "test" },
+    };
+    await otherTab.goto("/after-tracking");
+    const writer = await context.newCDPSession(otherTab);
+    const storageId = { securityOrigin: new URL(otherTab.url()).origin, isLocalStorage: true };
+    await page.goto("/alpha");
+    const track = page.getByRole("button", { name: "Track allowed event" });
+    const receipt = page.getByLabel("Tracking receipt");
+    await track.click();
+    await expect(receipt).toHaveText("true");
+
+    await writer.send("DOMStorage.setDOMStorageItem", { storageId, key: consentKey, value: "off" });
+    await track.click();
+    await expect(receipt).toHaveText("false");
+    await writer.send("DOMStorage.setDOMStorageItem", {
+      storageId,
+      key: "tracert:v1:10:test:default:consent",
+      value: "denied",
+    });
+    await writer.send("DOMStorage.setDOMStorageItem", { storageId, key: consentKey, value: "on" });
+
+    await page.reload();
+    await track.click();
+    await expect(receipt).toHaveText("true");
+    await page.goto("/after-tracking");
+
+    await expect
+      .poll(() => fake.batches)
+      .toEqual([
+        {
+          device_id: expect.any(String),
+          events: [expect.objectContaining({ event: "unhandled_error" })],
+        },
+      ]);
+    await expect
+      .poll(() => fake.tracert)
+      .toEqual([
+        expect.objectContaining({
+          event: "unhandled_error",
+          id: fake.batches[0]?.events[0]?.event_id,
+        }),
+      ]);
+  });
+
   test("reports shell events and sends an unchecked traversal without URL data", async ({
     page,
     fake,

@@ -1,0 +1,136 @@
+// @vitest-environment happy-dom
+import { afterEach, expect, it, vi } from "vitest";
+import { installHistoryCoordinator } from "../routing/history.ts";
+import { createShell } from "../shell.ts";
+import { createPersistence } from "../storage/persistence.ts";
+import { installShellTelemetry } from "./shell-events.ts";
+import { createTracking } from "./tracking.ts";
+
+const tracertConsentKey = "tracert:v1:10:test:default:consent";
+const deviceKey = "od.shell.v1.device-id";
+const event = { event: "unhandled_error", properties: { error_name: "TypeError" } };
+
+function setup(posthogEnabled: boolean) {
+  const entries = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: vi.fn<(key: string, value: string) => void>((key, value) => {
+      entries.set(key, value);
+    }),
+    removeItem: (key: string) => {
+      entries.delete(key);
+    },
+  };
+  vi.stubGlobal("localStorage", storage);
+  const batches: unknown[] = [];
+  const collected: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (url, init) => {
+      if (init?.method !== "POST") {
+        return Response.json({
+          enabled: true,
+          posthogEnabled,
+          tracert: { spmA: 10, endpoint: "/fixture/collect", environment: "test" },
+        });
+      }
+      const body = JSON.parse(String(init.body)) as { batch: { id: string }[] };
+      if (String(url).endsWith("/collect")) {
+        collected.push(...body.batch);
+        return Response.json({
+          schema_version: 1,
+          request_id: "fixture",
+          results: body.batch.map(({ id }, index) => ({ id, index, status: "accepted" })),
+        });
+      }
+      batches.push(body);
+      return Response.json({ accepted: true });
+    }),
+  );
+  const tracking = createTracking("/fixture", createPersistence({ open: () => storage }).shell);
+  return { tracking, entries, storage, batches, collected };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("B5 restores Tracert delivery after consent is granted again", async () => {
+  const { tracking, entries, collected } = setup(false);
+  try {
+    await expect(tracking.track("fixture", { event: "session_start" })).resolves.toEqual({
+      ok: true,
+      data: { accepted: true },
+    });
+    tracking.setConsent(false);
+    entries.set(tracertConsentKey, "denied");
+    tracking.setConsent(true);
+
+    const receipt = await tracking.track("fixture", event);
+    await tracking.flush();
+    expect(receipt).toEqual({ ok: true, data: { accepted: true } });
+    expect(collected).toEqual([expect.objectContaining({ event: event.event })]);
+  } finally {
+    tracking.setConsent(false);
+  }
+});
+
+it("C7 discards the old user queue and sends both transports the rotated device id", async () => {
+  const { tracking, entries, storage, batches, collected } = setup(true);
+  entries.set(deviceKey, "signed-in-device");
+  try {
+    tracking.setIdentity("user-1");
+    await tracking.track("fixture", { event: "session_start" });
+    storage.setItem.mockClear();
+    tracking.setIdentity(null);
+    const writesOnSignOut = storage.setItem.mock.calls.slice();
+    const rotated = entries.get(deviceKey);
+    expect(rotated).toMatch(/^[0-9a-f-]{36}$/);
+
+    await tracking.track("fixture", event);
+    await tracking.flush();
+    expect(batches).toEqual([{ device_id: rotated, events: [expect.objectContaining(event)] }]);
+    expect(collected).toEqual([
+      expect.objectContaining({
+        event: event.event,
+        identity: expect.objectContaining({ device_id: rotated, anonymous_id: rotated }),
+      }),
+    ]);
+    expect(writesOnSignOut).toEqual([[deviceKey, rotated]]);
+  } finally {
+    tracking.setConsent(false);
+  }
+});
+
+it("D4 reports a string rejection when MediaError is unavailable", () => {
+  const history = installHistoryCoordinator(window);
+  try {
+    const shell = createShell({
+      registry: { products: [] },
+      loaders: [],
+      history,
+      locale: "en",
+      ask: () => true,
+      setDocumentTitle() {},
+      defaultTitle: "Shell",
+    });
+    const trackShell = vi.spyOn(shell, "trackShell");
+    installShellTelemetry(shell);
+    const rejection = Object.assign(new Event("unhandledrejection", { bubbles: true }), {
+      reason: "plain string",
+    });
+    const target = document.body.appendChild(document.createElement("div"));
+    try {
+      expect(() => target.dispatchEvent(rejection)).not.toThrow();
+    } finally {
+      target.remove();
+    }
+    expect(trackShell).toHaveBeenCalledWith({
+      event: "unhandled_promise_rejection",
+      properties: { error_name: "NonError" },
+    });
+  } finally {
+    history.dispose();
+  }
+});
