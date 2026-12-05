@@ -14,10 +14,11 @@ export function Breadcrumb({
 }) {
   const { locale, projects = noProject, sessions } = useShell();
   const active = useSyncExternalStore(projects.subscribe, projects.getActive);
-  const project = sessions.mounted() === product.name ? active : null;
+  const mounted = useSyncExternalStore(sessions.subscribe, sessions.mounted);
+  const project = mounted === product.name ? active : null;
   const name = displayName(product, locale);
   const parent = section?.href !== product.basePath ? section : undefined;
-  const label = project ? project.title || project.id : parent?.label;
+  const label = project ? project.title?.trim() || project.id : parent?.label;
   return (
     <nav aria-label="Breadcrumb" className="od-breadcrumb">
       <ol>

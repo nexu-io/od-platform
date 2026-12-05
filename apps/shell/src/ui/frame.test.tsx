@@ -110,12 +110,8 @@ describe("the shell frame", () => {
     }
   });
 
-  it("shows updates from the active project store in the current breadcrumb", async () => {
+  it("shows active project updates for the mounted product in the breadcrumb", async () => {
     const { container, shell, render, dispose } = setup("/alpha");
-    const unregister = shell.sessions.register("alpha", {
-      emit: () => 0,
-      disposed: Promise.resolve(),
-    });
     let active: ProjectRef | null = null;
     const listeners = new Set<() => void>();
     shell.projects = {
@@ -132,18 +128,32 @@ describe("the shell frame", () => {
       });
     const current = () =>
       container.querySelector('nav[aria-label="Breadcrumb"] [aria-current=page]')?.textContent;
+    let unregister: (() => void) | undefined;
     try {
       await render();
       expect(current()).toBe("alpha");
       await update({ id: "p_1", title: "Storyboard" });
+      expect(current()).toBe("alpha");
+      await act(() => {
+        unregister = shell.sessions.register("alpha", {
+          emit: () => 0,
+          disposed: Promise.resolve(),
+        });
+      });
       expect(current()).toBe("Storyboard");
       await update({ id: "p_2" });
       expect(current()).toBe("p_2");
+      await update({ id: "p_3", title: "  " });
+      expect(current()).toBe("p_3");
       await update(null);
       expect(current()).toBe("alpha");
+      await update({ id: "p_4", title: "Draft" });
+      expect(current()).toBe("Draft");
+      await act(() => unregister?.());
+      expect(current()).toBe("alpha");
     } finally {
-      unregister();
       await dispose();
+      unregister?.();
     }
   });
 });
