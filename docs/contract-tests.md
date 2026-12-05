@@ -69,5 +69,9 @@ cascade.
 `@open-design/contracts` and `@open-design/shell-sdk`, installs the tarballs with React into a
 copy of `packages/contracts/smoke/external-product` in a temporary directory outside the
 workspace, and runs that project's tests: the contract tests, the SDK over the fake shell, and
-the React entry rendered with the project's own React. Set `OD_KEEP_SMOKE=1` to keep the
-directory.
+the React entry rendered with the project's own React. It also checks that each tarball carries
+the `.d.ts` of every entry and type-checks a TypeScript consumer of all four entries with the
+catalog's TypeScript (strict, no `skipLibCheck`), under bundler and `nodenext` resolution. Set
+`OD_KEEP_SMOKE=1` to keep the directory. The build checks the packages first: tsdown runs
+publint and attw (`esm-only`) on `@open-design/contracts` and `@open-design/shell-sdk`, and a
+problem fails it.

@@ -9,6 +9,10 @@
 //    from the registry at the versions pinned in the workspace catalog. No workspace links;
 //    an override points the SDK's dependency on the contracts at the packed tarball too.
 // 3. Runs that project's tests.
+// 4. Type-checks its TypeScript consumer (types/consumer.ts) against the packed declarations
+//    with the catalog's TypeScript, strict and without skipLibCheck, under bundler resolution
+//    and under Node's (nodenext): the published `.d.ts` files of every entry must resolve and
+//    type-check in a product.
 //
 // Set OD_KEEP_SMOKE=1 to keep the temporary directory. It is kept on failure too.
 import { execFileSync } from "node:child_process";
@@ -36,7 +40,13 @@ const PACKAGES = [
   {
     name: "@open-design/contracts",
     dir: contracts,
-    files: ["dist/index.js", "dist/testing.js", "schema/product-manifest.v1.json"],
+    files: [
+      "dist/index.js",
+      "dist/index.d.ts",
+      "dist/testing.js",
+      "dist/testing.d.ts",
+      "schema/product-manifest.v1.json",
+    ],
   },
   {
     name: "@open-design/shell-sdk",
@@ -69,7 +79,12 @@ try {
         type: "module",
         scripts: { test: "vitest run" },
         dependencies: { ...specs, react: catalog.react, "react-dom": catalog["react-dom"] },
-        devDependencies: { "happy-dom": catalog["happy-dom"], vitest: catalog.vitest },
+        devDependencies: {
+          "@types/react": catalog["@types/react"],
+          "happy-dom": catalog["happy-dom"],
+          typescript: catalog.typescript,
+          vitest: catalog.vitest,
+        },
       },
       null,
       2,
@@ -82,7 +97,7 @@ try {
     `overrides:\n  "@open-design/contracts": "${specs["@open-design/contracts"]}"\n`,
   );
 
-  step("install the tarballs, React and the test tools");
+  step("install the tarballs, React, the test tools and TypeScript");
   pnpm(["install", "--prefer-offline", "--no-frozen-lockfile"], product);
   const sdk = realpathSync(join(product, "node_modules/@open-design/shell-sdk"));
   const installed = {
@@ -102,8 +117,19 @@ try {
     cwd: product,
     stdio: "inherit",
   });
+
+  const tsc = join(product, "node_modules/.bin/tsc");
+  for (const resolution of ["bundler", "nodenext"]) {
+    step(`type-check types/consumer.ts against the packed declarations (${resolution})`);
+    const options =
+      resolution === "bundler" ? [] : ["--module", "nodenext", "--moduleResolution", "nodenext"];
+    execFileSync(tsc, ["--version"], { cwd: product, stdio: "inherit" });
+    execFileSync(tsc, ["-p", "tsconfig.json", ...options], { cwd: product, stdio: "inherit" });
+  }
   ok = true;
-  console.log("\nContract and SDK tests pass outside the workspace, against the packed tarballs.");
+  console.log(
+    "\nContract and SDK tests pass and the declarations type-check outside the workspace, against the packed tarballs.",
+  );
 } finally {
   if (ok && !keepSmoke) rmSync(work, { recursive: true, force: true });
   else console.error(`Kept ${work}`);
@@ -143,7 +169,7 @@ function readCatalog() {
     const match = inside ? /^\s+"?([^":#\s]+)"?:\s*([^\s#]+)/.exec(line) : null;
     if (match?.[1] && match[2]) catalog[match[1]] = match[2];
   }
-  for (const name of ["vitest", "happy-dom", "react", "react-dom"]) {
+  for (const name of ["vitest", "happy-dom", "react", "react-dom", "typescript", "@types/react"]) {
     if (!catalog[name]) fail(`no ${name} version in the pnpm-workspace.yaml catalog`);
   }
   return catalog;

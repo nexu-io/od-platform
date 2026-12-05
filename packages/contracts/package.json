@@ -35,8 +35,10 @@
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
+    "@arethetypeswrong/core": "catalog:",
     "ajv": "catalog:",
     "happy-dom": "catalog:",
+    "publint": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:"
   }

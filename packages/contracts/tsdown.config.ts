@@ -10,6 +10,12 @@ export default defineConfig({
   platform: "neutral",
   dts: { generator: "oxc" },
   exports: false,
+  // Check the package as it will be published, after every build: publint for package.json
+  // (exports, files, types), attw for the declarations each entry resolves to under Node's ESM
+  // and bundler resolution (the package is ESM only). A problem fails the build.
+  publint: { level: "suggestion" },
+  attw: { profile: "esm-only", level: "error" },
+  failOnWarn: true,
   plugins: [
     {
       // The testing entry imports the contract through the package itself, so both entries

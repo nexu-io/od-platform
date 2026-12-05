@@ -17,6 +17,9 @@ catalog:
   oxfmt: 0.81.0
   tsdown: 0.23.8
   knip: 6.50.0
+  # package checks tsdown runs after building contracts and shell-sdk (publint, attw)
+  publint: 0.3.25
+  "@arethetypeswrong/core": 0.18.5
   # contract tests (devDependencies only; the contracts package has no runtime dependencies)
   ajv: 8.20.0
   happy-dom: 21.0.4
