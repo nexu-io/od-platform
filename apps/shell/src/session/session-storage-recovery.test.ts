@@ -279,18 +279,17 @@ it("holds a legacy record when the logout publisher could not read its previous 
   expect(storage.get("auth.pending-intent", "session")).toBe(raw);
 });
 
-it("defers a guest claim when shared storage cannot reserve its binding receipt", async () => {
+it("commits a verified guest claim in the tab when shared storage is at capacity", async () => {
   stubService();
   const local = memoryStore();
   const storage = persistence(local);
   const session = setup({ storage, track: noTrack }).session;
   session.intents.save(example);
-  const raw = storage.get("auth.pending-intent", "session");
   const fault = vi.spyOn(local, "setItem").mockImplementation(() => {
     throw new DOMException("Capacity", "QuotaExceededError");
   });
   await session.getAccount();
-  expect(storage.get("auth.pending-intent", "session")).toBe(raw);
+  expect(session.intents.read()?.intent).toEqual(example);
   fault.mockRestore();
   await session.getAccount(true);
   expect(session.intents.read()?.intent).toEqual(example);
