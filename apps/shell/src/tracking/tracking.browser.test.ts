@@ -47,7 +47,8 @@ function setup(posthogEnabled: boolean) {
       return Response.json({ accepted: true });
     }),
   );
-  const tracking = createTracking("/fixture", createPersistence({ open: () => storage }).shell);
+  const persistence = createPersistence({ open: () => storage, dualWrite: false });
+  const tracking = createTracking("/fixture", persistence.shell);
   return { tracking, entries, storage, batches, collected };
 }
 
