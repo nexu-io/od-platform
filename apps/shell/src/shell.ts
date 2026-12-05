@@ -85,7 +85,11 @@ export function createShell(options: ShellOptions): Shell {
   return shell;
 }
 
-/** What the shell offers in negotiation; the same for every product. */
+/**
+ * What the shell offers in negotiation; the same for every product.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
+ */
 export function shellOffer(locale: string): HostOffer {
   const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
   return offerOf([...placeholderProviders(locale), chromeProvider(inert)]);
@@ -94,6 +98,8 @@ export function shellOffer(locale: string): HostOffer {
 /**
  * `home` from the registry when it leads into an enabled product (B2 decision 4); otherwise
  * the first enabled product that can load, else the first enabled product.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
  */
 export function resolveHome(
   home: string | undefined,

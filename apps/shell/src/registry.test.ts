@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RESERVED_PRODUCT_NAMES } from "@open-design/contracts";
-import {
-  EMPTY_REGISTRY,
-  REGISTRY_TIMEOUT_MS,
-  loadRegistry,
-  parsePublicRegistry,
-} from "./registry.ts";
+import { REGISTRY_TIMEOUT_MS, loadRegistry, parsePublicRegistry } from "./registry.ts";
+
+/** What `loadRegistry` returns when it cannot use the answer. */
+const EMPTY = { products: [] };
 
 type Fetch = Parameters<typeof loadRegistry>[0];
 
@@ -39,19 +37,17 @@ describe("loadRegistry", () => {
   });
 
   it("falls back to an empty registry when the gateway fails", async () => {
-    expect(await loadRegistry(respond({}, 502))).toEqual(EMPTY_REGISTRY);
+    expect(await loadRegistry(respond({}, 502))).toEqual(EMPTY);
     expect(
       await loadRegistry(async () => {
         throw new Error("offline");
       }),
-    ).toEqual(EMPTY_REGISTRY);
+    ).toEqual(EMPTY);
   });
 
   it("falls back to an empty registry when the payload has the wrong shape", async () => {
-    expect(await loadRegistry(respond({ products: [{ title: "motion" }] }))).toEqual(
-      EMPTY_REGISTRY,
-    );
-    expect(await loadRegistry(respond("motion"))).toEqual(EMPTY_REGISTRY);
+    expect(await loadRegistry(respond({ products: [{ title: "motion" }] }))).toEqual(EMPTY);
+    expect(await loadRegistry(respond("motion"))).toEqual(EMPTY);
   });
 
   it("waits for a gateway that answers within the timeout", async () => {
@@ -70,7 +66,7 @@ describe("loadRegistry", () => {
     await vi.advanceTimersByTimeAsync(REGISTRY_TIMEOUT_MS - 1);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(await pending).toEqual(EMPTY_REGISTRY);
+    expect(await pending).toEqual(EMPTY);
     expect(warn).toHaveBeenCalledOnce();
   });
 
@@ -79,7 +75,7 @@ describe("loadRegistry", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const pending = loadRegistry(slow("hang", {}), 250);
     await vi.advanceTimersByTimeAsync(250);
-    expect(await pending).toEqual(EMPTY_REGISTRY);
+    expect(await pending).toEqual(EMPTY);
   });
 
   it("aborts the request when it times out", async () => {

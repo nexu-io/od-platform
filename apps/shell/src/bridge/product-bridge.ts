@@ -15,7 +15,9 @@ import {
   type UniversalHostBridge,
 } from "@open-design/contracts";
 
+/** @internal Exported for its tests; knip --production ignores it. */
 export const SHELL_KIND = "od-shell";
+/** @internal Exported for its tests; knip --production ignores it. */
 export const SHELL_VERSION = "0.0.0";
 
 export interface ProductBridge {

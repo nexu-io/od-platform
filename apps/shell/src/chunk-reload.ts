@@ -4,8 +4,11 @@
  * reloads once and keeps the error from surfacing. Within the cooldown it lets the error
  * through instead, so a chunk that is really gone cannot cause a reload loop: the product's
  * route then shows its notice. Products never reload and never listen for this event.
+ *
+ * @internal Exported for its tests; knip --production ignores it.
  */
 export const CHUNK_RELOAD_KEY = "od.shell.v1.chunk-reload";
+/** @internal Exported for its tests; knip --production ignores it. */
 export const CHUNK_RELOAD_COOLDOWN_MS = 15_000;
 
 export function installChunkReload(

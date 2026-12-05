@@ -2,12 +2,25 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs"]
+      "entry": ["scripts/*.mjs"],
+      "project": ["scripts/**/*.mjs", "!scripts/**!"]
     },
-    "apps/*": {},
-    "packages/*": {},
-    "fixtures/*": {},
+    "apps/gateway": {},
+    "apps/shell": {
+      "project": ["**/*.{ts,tsx,css}!", "!vite.config.ts!", "!vite/**!", "!env.ts!"]
+    },
+    "packages/*": {
+      "project": ["src/**/*.{ts,tsx}!", "!src/**/*.fixture.ts!"]
+    },
+    "fixtures/*": {
+      "entry": ["src/app.{js,tsx}!"],
+      "project": ["**/*.{js,ts,tsx}!"]
+    },
+    "fixtures/product-alpha": {
+      "project": ["**/*.{ts,tsx,css}!"]
+    },
     "e2e": {
+      "project": ["**/*.ts", "!**!"],
       "ignoreDependencies": [
         "@open-design/fixture-product-alpha",
         "@open-design/fixture-product-beta",
@@ -19,5 +32,8 @@
     }
   },
   "ignore": ["packages/contracts/smoke/**"],
-  "ignoreFiles": ["packages/*/api/*.api.d.ts"]
+  "ignoreIssues": {
+    "fixtures/*/package.json": ["subpaths"],
+    "packages/dev-runtime/package.json": ["subpaths"]
+  }
 }

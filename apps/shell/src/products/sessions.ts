@@ -1,6 +1,7 @@
 /** Which products are mounted right now: one, or briefly two of the same while React StrictMode remounts. */
 import type { CapabilityId } from "@open-design/contracts";
 
+/** @internal Exported for its tests; knip --production ignores it. */
 export interface SessionEntry {
   emit(capability: CapabilityId, event: string, payload: unknown): number;
   /** Settles when the product has unmounted and its bridge is closed. */
