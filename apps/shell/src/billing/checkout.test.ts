@@ -30,7 +30,14 @@ function fixture({
   pricing?: string;
 } = {}) {
   const assign = vi.fn<(href: string) => void>();
-  const open = vi.fn<(href: string, target: string, features?: string) => Window | null>();
+  const link = { href: "", rel: "", click: vi.fn<() => void>() };
+  const popup = {
+    closed: false,
+    close: vi.fn<() => void>(),
+    opener: {} as object | null,
+    document: { createElement: () => link, body: { append() {} } },
+  };
+  const open = vi.fn<(href: string, target: string) => typeof popup | null>(() => popup);
   const browser = {
     open,
     parent: {} as object,
@@ -95,6 +102,8 @@ function fixture({
     options,
     assign,
     open,
+    popup,
+    link,
     track,
     campaigns,
     view,
@@ -128,14 +137,15 @@ it.each([
   "opens pricing with session $state, frame $frame and desktop $desktop",
   async (mode) => {
     vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
-    const { billing, assign, open } = fixture(mode);
-    await billing.openCheckout({});
+    const { billing, assign, open, popup, link } = fixture(mode);
+    expect(await billing.openCheckout({})).toEqual({ ok: true, data: { opened: true } });
     const detached = mode.frame || mode.desktop;
-    const navigation = detached ? open : assign;
-    expect(navigation).toHaveBeenCalledTimes(1);
-    const [href] = navigation.mock.calls[0]!;
-    const url = new URL(href, shellOrigin);
-    expect(open.mock.calls).toEqual(detached ? [[href, "_blank", "noopener,noreferrer"]] : []);
+    expect(open.mock.calls).toEqual(detached ? [["about:blank", "_blank"]] : []);
+    expect(assign).toHaveBeenCalledTimes(detached ? 0 : 1);
+    expect(link.click).toHaveBeenCalledTimes(detached ? 1 : 0);
+    expect(popup.opener === null).toBe(detached);
+    expect(link.rel).toBe(detached ? "noreferrer" : "");
+    const url = new URL(detached ? link.href : assign.mock.calls[0]![0], shellOrigin);
     expect(url.origin + url.pathname).toBe(
       mode.desktop ? pricingOrigin + "/zh/pricing/" : shellOrigin + handoff,
     );
@@ -474,6 +484,28 @@ it.each([true, false])(
     gate.resolve(campaignResponse());
     expect(await clicked).toEqual({ ok: true, data: { opened: false } });
     expect(open).toHaveBeenCalledTimes(1);
+    expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+    expect(track).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["workspace changed", "window closed", "navigation denied"])(
+  "releases a reserved window when %s",
+  async (reason) => {
+    const gate = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", () => gate.promise);
+    const { billing, view, popup, link, options, track } = fixture({ desktop: true });
+    const clicked = billing.openCheckout(campaignRequest);
+    if (reason === "workspace changed") view.account.workspace.id = "B";
+    if (reason === "window closed") popup.closed = true;
+    if (reason === "navigation denied")
+      link.click.mockImplementation(() => {
+        throw new DOMException("Navigation denied", "SecurityError");
+      });
+    gate.resolve(campaignResponse());
+    expect(await clicked).toEqual({ ok: true, data: { opened: false } });
+    expect(popup.close).toHaveBeenCalledTimes(1);
+    expect(link.click).toHaveBeenCalledTimes(reason === "navigation denied" ? 1 : 0);
     expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
     expect(track).not.toHaveBeenCalled();
   },

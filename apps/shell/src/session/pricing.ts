@@ -125,9 +125,15 @@ export function openPricing(href: string) {
 }
 
 export function reservePricingWindow() {
-  const popup = window.open("about:blank", "_blank");
-  if (!popup) return;
-  popup.opener = null;
+  let popup: Window | null = null;
+  try {
+    popup = window.open("about:blank", "_blank");
+    if (!popup) return;
+    popup.opener = null;
+  } catch {
+    popup?.close();
+    return;
+  }
   return {
     closed: () => popup.closed,
     open(href: string) {

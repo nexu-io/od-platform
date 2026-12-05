@@ -15,7 +15,6 @@ import {
   billingUrl,
   campaignPricingHref,
   isConsoleHandoffPath,
-  openPricing,
   pricingMode,
   reservePricingWindow,
 } from "../session/pricing.ts";
@@ -149,9 +148,19 @@ export function createBilling(options: Options) {
     const mode = pricingMode();
     const campaignSelection = selection(request, product);
 
-    function navigate(open: (href: string) => void) {
-      const view = session.snapshot();
-      const { state } = view.account;
+    const { account, appUserId, billing } = session.snapshot();
+    const { state } = account;
+    const accountId = account.user?.id;
+    const workspaceId = account.workspace?.id;
+    const scope = checkoutScope(account);
+    const attribution = {
+      ...request.attribution,
+      ...(billing.available && billing.plan && { userPlan: billing.plan }),
+    };
+    const popup = mode === "web" ? undefined : reservePricingWindow();
+    if (mode !== "web" && !popup) return hostOk({ opened: false });
+
+    function navigate() {
       const requireAuth = state === "signed-in" || state === "reauth-required";
       const handoffOrigin = isConsoleHandoffPath(target.pathname)
         ? consoleUrl?.origin
@@ -168,17 +177,27 @@ export function createBilling(options: Options) {
         source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
         trackingProduct: product.trackingProduct,
         requireAuth,
-        ...(requireAuth && view.appUserId && { expectedAppUserId: view.appUserId }),
+        ...(requireAuth && appUserId && { expectedAppUserId: appUserId }),
         entryId,
         at,
         attribution: campaign,
         explicit,
       });
-      if (!href) return hostOk({ opened: false });
+      if (!href || popup?.closed()) {
+        popup?.close();
+        return hostOk({ opened: false });
+      }
+      try {
+        if (popup) popup.open(href);
+        else location.assign(href);
+      } catch {
+        popup?.close();
+        return hostOk({ opened: false });
+      }
       const fields = entitlementFields(
         request.hookId,
         entryId,
-        request.attribution,
+        attribution,
         campaign?.campaignId,
         campaign?.placement,
       );
@@ -196,33 +215,27 @@ export function createBilling(options: Options) {
         at: at.getTime(),
         product: product.trackingProduct,
         fields,
-        scope: checkoutScope(view.account),
+        scope,
       });
-      try {
-        open(href);
-      } catch (error) {
-        checkout.discard();
-        throw error;
-      }
       return hostOk({ opened: true });
     }
 
     const pending = campaigns.refresh();
     if (!pending || !(campaignSelection.campaignId || campaignSelection.placement))
-      return navigate(openPricing);
-    const popup = mode === "embedded" ? reservePricingWindow() : undefined;
-    if (mode === "embedded" && !popup) return hostOk({ opened: false });
+      return navigate();
     return pending.then(() => {
-      if (!active() || popup?.closed()) {
+      const current = session.snapshot();
+      if (
+        !active() ||
+        current.account.state !== state ||
+        current.account.user?.id !== accountId ||
+        current.appUserId !== appUserId ||
+        current.account.workspace?.id !== workspaceId
+      ) {
         popup?.close();
         return hostOk({ opened: false });
       }
-      try {
-        return navigate(popup?.open ?? openPricing);
-      } catch (error) {
-        popup?.close();
-        throw error;
-      }
+      return navigate();
     });
   }
 

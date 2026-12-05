@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { productApiPrefix } from "@opendesignai/contracts";
+import { productApiPrefix, toPublicRegistry } from "@opendesignai/contracts";
 import { expect, test as base, type Page } from "@playwright/test";
 import registry from "../registry.json" with { type: "json" };
 
@@ -57,18 +57,16 @@ export const test = base.extend<{ upstream: Upstream }>({
       campaignEndsAt: "2026-12-12T00:00:00+08:00",
     };
     await context.route("**/__od/registry", async (route) => {
-      const response = await route.fetch();
-      const settings = (await response.json()) as typeof registry;
       await route.fulfill({
         json: {
-          ...settings,
+          home: registry.home,
           services: { product: prefix, auth },
           links: {
-            ...settings.links,
+            ...registry.links,
             pricing: "https://pricing.example.test/pricing/",
             billingConsole: "https://console.example.test/cloud/dashboard?billing=plan",
           },
-          products: settings.products.map((entry) =>
+          products: toPublicRegistry(registry).products.map((entry) =>
             entry.name === "alpha"
               ? { ...entry, features: { ...entry.features, billingProbe: true } }
               : entry,

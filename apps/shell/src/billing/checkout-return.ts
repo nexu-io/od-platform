@@ -97,7 +97,6 @@ export function checkoutReturn(options: {
         // fail-open: the in-page copy still works when browser storage is unavailable.
       }
     },
-    discard: take,
     start() {
       void refresh();
       document.addEventListener("visibilitychange", () => {
