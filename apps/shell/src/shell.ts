@@ -12,6 +12,7 @@ import { placeholderProviders } from "./bridge/placeholders.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
 import { storageProvider } from "./bridge/storage.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
+import { createI18n, type I18nOptions } from "./i18n/i18n.ts";
 import { buildCatalog, isLoadable, type ShellProduct } from "./products/catalog.ts";
 import { createSessions, type Sessions } from "./products/sessions.ts";
 import type { ProductLoader } from "./products/sources.ts";
@@ -25,7 +26,8 @@ import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
 export interface Shell {
-  locale: string;
+  readonly locale: string;
+  i18n: ReturnType<typeof createI18n>;
   products: ShellProduct[];
   /** Where `/` leads, or null when no product is enabled. */
   home: string | null;
@@ -58,7 +60,8 @@ export interface ShellOptions {
   registry: ShellRegistry;
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
-  locale: string;
+  languages?: I18nOptions["languages"];
+  setDocumentLocale?(locale: string): void;
   ask(message: string): boolean | Promise<boolean>;
   setDocumentTitle(title: string): void;
   defaultTitle: string;
@@ -66,8 +69,8 @@ export interface ShellOptions {
 }
 
 export function createShell(options: ShellOptions): Shell {
-  const { registry, locale } = options;
-  const products = buildCatalog(registry.products, options.loaders, shellOffer(locale));
+  const { registry } = options;
+  const products = buildCatalog(registry.products, options.loaders, shellOffer());
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
   const rules = compileRedirects(redirectTable as RedirectTable);
@@ -90,9 +93,22 @@ export function createShell(options: ShellOptions): Shell {
     return manifest ? productBinding(manifest).trackingProduct : product;
   };
   const routeProduct = (href: string | null) => productsByName.get(href?.split(/[/?#]/)[1] ?? "");
+  const i18n = createI18n({
+    storage: persistence.shell,
+    languages: options.languages,
+    defaultLocale: registry.defaultLocale,
+    onChange(locale) {
+      options.setDocumentLocale?.(locale);
+      sessions.broadcast("i18n@1", "localeChanged", { locale });
+    },
+  });
+  options.setDocumentLocale?.(i18n.getSnapshot().locale);
   let titleOwner: string | null = null;
   const shell: Shell = {
-    locale,
+    get locale() {
+      return i18n.getSnapshot().locale;
+    },
+    i18n,
     products,
     home,
     links: { ...registry.links },
@@ -131,8 +147,9 @@ export function createShell(options: ShellOptions): Shell {
         confirmLeave: (requestId) => guardActive() && guards.confirm(product, requestId),
       };
       return [
-        ...placeholderProviders(locale),
+        ...placeholderProviders(),
         trackingProvider(tracking, trackingProduct(product)),
+        i18n.provider,
         shell.events.provider,
         storageProvider(
           persistence.forProduct(product, storageSettings.get(product)?.schemaVersion),
@@ -155,14 +172,15 @@ export function createShell(options: ShellOptions): Shell {
  *
  * @internal Exported for its tests; knip --production ignores it.
  */
-export function shellOffer(locale: string): HostOffer {
+export function shellOffer(): HostOffer {
   const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
   return offerOf([
-    ...placeholderProviders(locale),
+    ...placeholderProviders(),
     trackingProvider(
       { track: async () => hostOk({ accepted: false }), flush: async () => {} },
       "shell",
     ),
+    createI18n().provider,
     createEvents(createSessions()).provider,
     storageProvider(createPersistence().shell),
     chromeProvider(inert),

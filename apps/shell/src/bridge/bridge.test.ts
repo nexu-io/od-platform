@@ -13,7 +13,7 @@ function host() {
 }
 
 function bridgeWith(chrome: ChromeHost, product = "alpha") {
-  return createProductBridge(product, [...placeholderProviders("en"), chromeProvider(chrome)]);
+  return createProductBridge(product, [...placeholderProviders(), chromeProvider(chrome)]);
 }
 
 describe("createProductBridge", () => {
@@ -69,12 +69,11 @@ describe("createProductBridge", () => {
 
 describe("offerOf", () => {
   it("offers chrome@1 as available and every B2a placeholder as degraded", () => {
-    const offer = offerOf([...placeholderProviders("en"), chromeProvider(host())]);
+    const offer = offerOf([...placeholderProviders(), chromeProvider(host())]);
     const statuses = Object.fromEntries(offer.capabilities.map((c) => [c.name, c.status]));
     expect(statuses).toEqual({
       session: "degraded",
       billing: "degraded",
-      i18n: "degraded",
       chrome: "available",
     });
     expect(offer.capabilities.every((c) => c.version.startsWith("1."))).toBe(true);
@@ -91,14 +90,6 @@ describe("placeholder providers", () => {
     await expect(bridge.invoke("session@1", "savePendingIntent", {})).resolves.toMatchObject({
       ok: false,
       error: { code: "UNSUPPORTED" },
-    });
-    await expect(bridge.invoke("i18n@1", "getLocale")).resolves.toEqual({
-      ok: true,
-      data: { locale: "en" },
-    });
-    await expect(bridge.invoke("i18n@1", "setLocale", { locale: "ja" })).resolves.toMatchObject({
-      ok: false,
-      error: { code: "INVALID_PARAMS" },
     });
   });
 });

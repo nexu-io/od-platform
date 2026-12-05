@@ -7,25 +7,14 @@
  * - The shell carries the only preflight (`od.base`); products ship none.
  * - Tailwind utilities use the `od` prefix (`od:flex`) and the shell's own classes start with
  *   `od-`, so a product's unprefixed class names never match the shell's elements.
- * - Design tokens are `--od-*` CSS variables (Tailwind's prefix applies to its theme variables
- *   too). Products only read them. The B2a placeholders below sit where Tailwind's `@theme`
- *   puts them, on `:root`; B2b brings the real tokens and the transitional `--motion-*`
- *   aliases under `:where([data-od-ui])`, with `data-od-ui` and `data-theme` on `<html>`
- *   (docs/contract.md §4, theme and tokens).
  */
-@layer od.theme, od.base, od.components, od.utilities;
+@layer od.theme, od.tokens, od.base, od.components, od.utilities;
 @import "tailwindcss/theme.css" layer(od.theme) prefix(od);
+@import "./tokens.css" layer(od.tokens);
+@import "./motion-token-aliases.css" layer(od.tokens);
 @import "tailwindcss/preflight.css" layer(od.base);
 @import "tailwindcss/utilities.css" layer(od.utilities);
 @source "../";
-
-/* Placeholder tokens until B2b; `static` keeps them even when no shell utility uses them. */
-@theme static {
-  --color-surface: oklch(98.5% 0 0);
-  --color-text: oklch(21% 0.006 285.885);
-  --color-muted: oklch(55.2% 0.016 285.938);
-  --color-accent: oklch(54.6% 0.245 262.881);
-}
 
 @layer od.components {
   .od-frame {

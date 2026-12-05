@@ -123,7 +123,7 @@ it("D4 reports a string rejection when MediaError is unavailable", () => {
       registry: { products: [] },
       loaders: [],
       history,
-      locale: "en",
+      languages: ["en"],
       ask: () => true,
       setDocumentTitle() {},
       defaultTitle: "Shell",

@@ -1,10 +1,12 @@
 import { useRouteError, isRouteErrorResponse } from "react-router";
+import { useShellLanguage } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function NotFound() {
+  const { t } = useShellLanguage();
   return (
     <section className="od-route-notice" data-testid="not-found">
-      <h1>Page not found</h1>
+      <h1>{t("Page not found")}</h1>
       <p>Check the address or return to OpenDesign.</p>
       <ShellLink to="/">Back to OpenDesign</ShellLink>
     </section>

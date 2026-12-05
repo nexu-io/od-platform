@@ -31,6 +31,7 @@ describe("loadRegistry", () => {
     const body = {
       products: [{ name: "motion", features: { diskless: true } }, { name: "game" }],
       home: "/motion/explore",
+      defaultLocale: "zh-CN",
       links: { mcpSetup: "/motion/mcp-setup" },
       services: { auth: "/auth", product: "/product-service" },
       telemetry: { sentry: { dsn: "https://example@telemetry.invalid/123" } },
@@ -95,6 +96,16 @@ describe("loadRegistry", () => {
 });
 
 describe("parsePublicRegistry", () => {
+  it.each([null, 42, "", "zh-HK", "EN", "unsupported"])(
+    "drops an unsupported default locale and keeps valid fields: %j",
+    (defaultLocale) => {
+      expect(parsePublicRegistry({ products: [], defaultLocale, home: "/alpha" })).toEqual({
+        products: [],
+        home: "/alpha",
+      });
+    },
+  );
+
   it("keeps valid runtime settings and drops malformed fields", () => {
     expect(
       parsePublicRegistry({

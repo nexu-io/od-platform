@@ -1,11 +1,12 @@
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
-import { useBrowserPathname, useShell } from "./context.ts";
+import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function Frame() {
-  const { products, locale, links, navigation } = useShell();
+  const { products, links, navigation } = useShell();
+  const { locale, t } = useShellLanguage();
   const pathname = useBrowserPathname();
   const current = products.find((product) => includesPath(product.basePath, pathname));
   const pricing = links.pricing;
@@ -32,7 +33,7 @@ export function Frame() {
             ))}
           </select>
         )}
-        <nav aria-label="Products" className="od-product-nav">
+        <nav aria-label={t("Products")} className="od-product-nav">
           {products
             .filter((product) => product.manifest)
             .map((product) => {
@@ -70,7 +71,11 @@ export function Frame() {
         </div>
       </header>
       {current && (
-        <Breadcrumb product={current} section={currentLink(navLinks(current, locale), pathname)} />
+        <Breadcrumb
+          product={current}
+          locale={locale}
+          section={currentLink(navLinks(current, locale), pathname)}
+        />
       )}
       <main className="od-frame__main od:p-5">
         <Outlet />

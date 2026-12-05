@@ -111,6 +111,7 @@ function TrackingProbe() {
 
 function Home() {
   const { sdk, ctx } = useAlpha();
+  const { search } = useLocation();
   useTitle("Alpha · Home");
   const [locale, setLocale] = useState<string | null>(null);
   useEffect(() => {
@@ -118,8 +119,10 @@ function Home() {
     void sdk.i18n.getLocale().then((result) => {
       if (live && result.ok) setLocale(result.data.locale);
     });
+    const off = sdk.i18n.on("localeChanged", (value) => setLocale(value.locale));
     return () => {
       live = false;
+      off();
     };
   }, [sdk]);
   return (
@@ -131,6 +134,11 @@ function Home() {
       <p data-testid="alpha-context">
         basePath {ctx.basePath} · mode {ctx.env.mode} · locale {ctx.locale} · i18n@1 {locale ?? "…"}
       </p>
+      {new URLSearchParams(search).has("localeSwitch") && (
+        <button type="button" onClick={() => void sdk.i18n.setLocale({ locale: "zh-CN" })}>
+          Switch to Simplified Chinese
+        </button>
+      )}
       <span data-testid="alpha-accent" className="text-(--od-color-accent)">
         accent from the shell
       </span>

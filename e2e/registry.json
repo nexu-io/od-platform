@@ -14,6 +14,7 @@
     { "name": "hidden" }
   ],
   "sharedSessionCookies": { "motion": "om_session" },
+  "defaultLocale": "zh-CN",
   "home": "/alpha/explore",
   "links": { "mcpSetup": "/motion/mcp-setup" }
 }

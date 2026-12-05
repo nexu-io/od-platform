@@ -61,3 +61,15 @@ test("a production build says nothing about a back or forward it cannot place", 
   expect(await page.evaluate(() => "odShellDiagnostics" in window)).toBe(false);
   expect(log.filter((line) => line.includes("[od-shell]"))).toEqual([]);
 });
+
+test.describe("registry language fallback", () => {
+  test.use({ locale: "pl-PL" });
+
+  test("uses the pilot default when the browser language is unsupported", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(page.getByTestId("empty-registry")).toHaveText("此环境中没有启用的产品。");
+    const registry = await page.request.get("/__od/registry");
+    expect(await registry.json()).toMatchObject({ defaultLocale: "zh-CN" });
+  });
+});

@@ -7,12 +7,14 @@ const noProject = { subscribe: () => () => {}, getActive: () => null };
 
 export function Breadcrumb({
   product,
+  locale,
   section,
 }: {
   product: ShellProduct;
+  locale: string;
   section?: { href: string; label: string } | undefined;
 }) {
-  const { locale, projects = noProject, sessions } = useShell();
+  const { projects = noProject, sessions } = useShell();
   const active = useSyncExternalStore(projects.subscribe, projects.getActive);
   const mounted = useSyncExternalStore(sessions.subscribe, sessions.mounted);
   const project = mounted === product.name ? active : null;
