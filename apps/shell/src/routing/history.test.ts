@@ -135,7 +135,7 @@ describe("installHistoryCoordinator", () => {
 
   it("hides a held traversal and its revert from the routers, and replays it on resume", async () => {
     const { history, router: alpha } = setup(["/alpha", "/beta"]);
-    const held: (() => void)[] = [];
+    const held: (() => Promise<boolean>)[] = [];
     history.setPopHandler((_attempt, resume) => {
       held.push(resume);
       return "hold";
@@ -148,8 +148,8 @@ describe("installHistoryCoordinator", () => {
 
     history.setPopHandler(null);
     expect(held).toHaveLength(1);
-    held[0]?.();
-    held[0]?.();
+    void held[0]?.();
+    void held[0]?.();
     await settled();
     expect(alpha.heard).toEqual(["/alpha"]);
     expect(history.href()).toBe("/alpha");
@@ -158,7 +158,7 @@ describe("installHistoryCoordinator", () => {
   it("waits for the revert before it replays a traversal resumed at once", async () => {
     const { history, router: alpha } = setup(["/alpha", "/beta"]);
     history.setPopHandler((_attempt, resume) => {
-      resume();
+      void resume();
       return "hold";
     });
     view.history.go(-1);
@@ -190,7 +190,7 @@ describe("installHistoryCoordinator", () => {
   it("reports nothing for traversals it can place, its own reverts and replays", async () => {
     const { history } = setup(["/alpha", "/beta"]);
     history.setPopHandler((_attempt, resume) => {
-      resume();
+      void resume();
       return "hold";
     });
     view.history.go(-1);

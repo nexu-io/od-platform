@@ -20,14 +20,24 @@ test("shell clicks and traversals in the same task stay in the same document", a
   await markPage(page);
   const loads: string[] = [];
   page.on("load", () => loads.push(page.url()));
-
   await page.evaluate(async () => {
-    const link = (href: string) =>
-      document.querySelector<HTMLAnchorElement>(`nav[aria-label="Products"] a[href="${href}"]`)!;
+    window.addEventListener(
+      "pagehide",
+      () => {
+        (window as unknown as { odTestNoReload: boolean }).odTestNoReload = false;
+      },
+      { once: true },
+    );
+    const beta = document.querySelector<HTMLAnchorElement>(
+      'nav[aria-label="Products"] a[href="/beta/settings"]',
+    )!;
+    const alpha = document.querySelector<HTMLAnchorElement>(
+      'nav[aria-label="Products"] a[href="/alpha"]',
+    )!;
     for (let i = 0; i < 10; i += 1) {
-      link("/beta/settings").click();
+      beta.click();
       history.back();
-      link("/alpha").click();
+      alpha.click();
       history.forward();
       await new Promise((resolve) => setTimeout(resolve, 5));
     }

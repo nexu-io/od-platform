@@ -18,6 +18,7 @@ function setup(href: string, mounted: string | null, index: number | null = 1) {
     href: () => current,
     index: () => index,
     syncRouters: vi.fn<() => void>(),
+    whenRestored: async () => true,
     setPopHandler(handler) {
       popHandler = handler;
     },
@@ -58,7 +59,7 @@ function setup(href: string, mounted: string | null, index: number | null = 1) {
   });
   const traverse = (to: string, delta = -1) => {
     const attempt: PopAttempt = { from: new URL(current, ORIGIN), to: new URL(to, ORIGIN), delta };
-    const resume = vi.fn<() => void>();
+    const resume = vi.fn<() => Promise<boolean>>(async () => true);
     return { decision: popHandler?.(attempt, resume), resume };
   };
   return { navigation, router, history, guards, ask, emitted, unmount, traverse, goBack };

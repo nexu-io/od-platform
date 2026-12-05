@@ -47,7 +47,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
     const element = container.current;
-    if (!element) return;
+    if (!element || shell.history.href().split(/[/?#]/)[1] !== product.name) return;
     const name = product.name;
     let guardActive = true;
     const bridge = createProductBridge(

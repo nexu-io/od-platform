@@ -59,50 +59,58 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
       sessions.emit(product, "chrome@1", "leaveRequested", { reason, requestId }),
     );
 
-  history.setPopHandler(({ to }, resume) => {
-    const mounted = sessions.mounted();
-    if (!mounted || productOf(history.href()) !== mounted || productOf(to.pathname) === mounted) {
-      return "pass";
-    }
-    if (busy) return "hold"; // a leave is already in progress; this traversal is dropped
-    busy = true;
-    void (async () => {
-      try {
-        if (!(await confirmLeave(mounted))) return;
-        setLeaving(mounted);
-        await sessions.whenUnmounted(mounted);
-        resume();
-      } finally {
-        busy = false;
+  history.setPopHandler(
+    ({ from, to }, resume) => {
+      if (busy) return "hold";
+      const mounted = sessions.mounted();
+      if (!mounted || productOf(from.pathname) !== mounted || productOf(to.pathname) === mounted) {
+        return "pass";
       }
-    })();
-    return "hold";
-  });
+      busy = true;
+      void (async () => {
+        try {
+          if (!(await history.whenRestored()) || !(await confirmLeave(mounted))) return;
+          setLeaving(mounted);
+          await sessions.whenUnmounted(mounted);
+          if (!(await resume())) setLeaving(null);
+        } finally {
+          busy = false;
+        }
+      })();
+      return "hold";
+    },
+    () => busy,
+  );
 
   const navigate: ShellNavigation["navigate"] = (to, { replace = false } = {}) => {
     if (busy) return;
     const mounted = sessions.mounted();
     const from = mounted && productOf(history.href()) === mounted ? mounted : null;
     const target = productOf(to);
-    if (from && target === from) {
-      void router.navigate(to).then(() => history.syncRouters());
-      return;
-    }
-    if (!from) {
-      void router.navigate(to, { replace });
-      return;
-    }
     busy = true;
-    void confirmLeave(from)
-      .then((ok) => (ok ? router.navigate(to, { replace }) : undefined))
-      .finally(() => {
+    void (async () => {
+      let sync = false;
+      try {
+        if (from && target !== from && !(await confirmLeave(from))) return;
+        if (!(await history.whenRestored())) return;
+        if (from && target === from) {
+          await router.navigate(to);
+          sync = await history.whenRestored();
+        } else {
+          await router.navigate(to, { replace });
+          if (from) await sessions.whenUnmounted(from);
+        }
+      } finally {
         busy = false;
-      });
+        if (sync) history.syncRouters();
+      }
+    })();
   };
 
   return {
     navigate,
     back(fallback) {
+      if (busy) return;
       const index = history.index();
       if (index !== null && index > 0) options.goBack();
       else navigate(fallback);
