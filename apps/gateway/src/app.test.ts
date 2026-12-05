@@ -46,6 +46,37 @@ describe("gateway", () => {
     expect(text).not.toContain("motion.internal");
   });
 
+  it("publishes validated service prefixes and browser telemetry separately from links", async () => {
+    const configured = {
+      ...registry,
+      links: { mcpSetup: "/motion/mcp-setup" },
+      services: { product: "/motion-api", auth: "/auth" },
+      telemetry: {
+        sentry: {
+          dsn: "https://example@telemetry.invalid/123",
+          environment: "test",
+          release: "shell-test",
+          tracesSampleRate: 0.25,
+          ignored: "private",
+        },
+      },
+    };
+    const res = await createGateway({ registry: configured }).request("/__od/registry");
+    expect(await res.json()).toEqual({
+      products: [{ name: "motion" }],
+      links: { mcpSetup: "/motion/mcp-setup" },
+      services: { product: "/motion-api", auth: "/auth" },
+      telemetry: {
+        sentry: {
+          dsn: "https://example@telemetry.invalid/123",
+          environment: "test",
+          release: "shell-test",
+          tracesSampleRate: 0.25,
+        },
+      },
+    });
+  });
+
   it("cannot be talked into publishing a service URL", async () => {
     // Every place a request could reach: query, path variants, headers, methods.
     const secret = "http://motion.internal:3000";

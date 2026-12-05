@@ -112,20 +112,7 @@ describe("the shell frame", () => {
 
   it("shows active project updates for the mounted product in the breadcrumb", async () => {
     const { container, shell, render, dispose } = setup("/alpha");
-    let active: ProjectRef | null = null;
-    const listeners = new Set<() => void>();
-    shell.projects = {
-      getActive: () => active,
-      subscribe(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-    };
-    const update = (project: ProjectRef | null) =>
-      act(() => {
-        active = project;
-        for (const listener of listeners) listener();
-      });
+    const update = (project: ProjectRef) => act(() => shell.projects.setActive("alpha", project));
     const current = () =>
       container.querySelector('nav[aria-label="Breadcrumb"] [aria-current=page]')?.textContent;
     let unregister: (() => void) | undefined;
@@ -145,7 +132,7 @@ describe("the shell frame", () => {
       expect(current()).toBe("p_2");
       await update({ id: "p_3", title: "  " });
       expect(current()).toBe("p_3");
-      await update(null);
+      await act(() => shell.projects.clear("alpha"));
       expect(current()).toBe("alpha");
       await update({ id: "p_4", title: "Draft" });
       expect(current()).toBe("Draft");

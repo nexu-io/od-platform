@@ -1,0 +1,116 @@
+import { storageKey, type LegacyStorageKey, type StorageArea } from "@opendesignai/contracts";
+import { LEGACY_THEME_KEY } from "./legacy-preferences.ts";
+import { compileLegacyKeys } from "./legacy-rules.ts";
+
+export type StorageBackend = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type BrowserStorage = Pick<Window, "localStorage" | "sessionStorage">;
+
+function browserStorage(area: StorageArea, browser: BrowserStorage = window): StorageBackend {
+  return area === "local" ? browser.localStorage : browser.sessionStorage;
+}
+
+export interface PersistenceOptions {
+  open?: (area: StorageArea) => StorageBackend;
+  dualWrite?: boolean;
+  legacyKeys?: ReadonlyMap<string, readonly LegacyStorageKey[]>;
+}
+
+export function createPersistence({
+  open = browserStorage,
+  dualWrite = true,
+  legacyKeys = new Map(),
+}: PersistenceOptions = {}) {
+  const resolveLegacy = compileLegacyKeys(legacyKeys);
+  const scoped = (owner: string, version?: number) => {
+    const target = (key: string, area: StorageArea) => {
+      const current = storageKey(owner, key, version);
+      return {
+        current,
+        marker: storageKey("shell", `legacy-migrated.${current}`),
+        legacy: resolveLegacy(owner, key, area),
+        store: open(area),
+      };
+    };
+    const write = (key: string, value: string | null, area: StorageArea, signal?: AbortSignal) => {
+      const { store, current, marker, legacy } = target(key, area);
+      const changes: PendingChange[] = [{ key: current, value }];
+      if (legacy && dualWrite) {
+        changes.push({ key: legacy.key, value: (previous) => legacy.merge(value, previous) });
+      }
+      if (legacy && value === null) changes.push({ key: marker, value: "1" });
+      if (
+        dualWrite &&
+        area === "local" &&
+        legacy?.key === LEGACY_THEME_KEY &&
+        open === browserStorage
+      ) {
+        const locks = window.navigator.locks;
+        if (locks) {
+          return locks.request(`od:storage:${legacy.key}`, signal ? { signal } : {}, () => {
+            commit(store, changes);
+          });
+        }
+      }
+      commit(store, changes);
+    };
+    return {
+      get(key: string, area: StorageArea = "local") {
+        const { store, current, marker, legacy } = target(key, area);
+        const value = store.getItem(current);
+        if (value !== null || !legacy || store.getItem(marker) !== null) return value;
+        const raw = store.getItem(legacy.key);
+        const old = raw === null ? null : legacy.read(raw);
+        if (old !== null) {
+          commit(store, [
+            { key: marker, value: "1" },
+            { key: current, value: old },
+          ]);
+        }
+        return old;
+      },
+      set: (key: string, value: string, area: StorageArea = "local", signal?: AbortSignal) =>
+        write(key, value, area, signal),
+      remove: (key: string, area: StorageArea = "local", signal?: AbortSignal) =>
+        write(key, null, area, signal),
+    };
+  };
+  return { shell: scoped("shell"), forProduct: scoped };
+}
+
+type Change = { key: string; value: string | null };
+type PendingChange = Change | { key: string; value: (previous: string | null) => string | null };
+
+const legacyWriteRevisions = new WeakMap<StorageBackend, number>();
+
+function readForMerge(store: StorageBackend, key: string) {
+  let revision: number | undefined;
+  let previous: string | null;
+  do {
+    revision = legacyWriteRevisions.get(store);
+    previous = store.getItem(key);
+  } while (revision !== legacyWriteRevisions.get(store));
+  return previous;
+}
+
+function apply(store: StorageBackend, { key, value }: Change) {
+  if (value === null) store.removeItem(key);
+  else store.setItem(key, value);
+}
+
+function commit(store: StorageBackend, changes: readonly PendingChange[]) {
+  const applied: Change[] = [];
+  try {
+    for (const { key, value: next } of changes) {
+      const merge = typeof next === "function";
+      const previous = merge ? readForMerge(store, key) : store.getItem(key);
+      const value = merge ? next(previous) : next;
+      if (previous === value) continue;
+      apply(store, { key, value });
+      applied.push({ key, value: previous });
+      if (merge) legacyWriteRevisions.set(store, (legacyWriteRevisions.get(store) ?? 0) + 1);
+    }
+  } catch (error) {
+    for (const change of applied.toReversed()) apply(store, change);
+    throw error;
+  }
+}

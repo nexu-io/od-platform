@@ -27,3 +27,4 @@ export {
   type FakeHostOptions,
 } from "./fake-host.ts";
 export { HOST_OWNED_ATTRIBUTE, type GlobalEffects } from "./global-effects.ts";
+export { checkHost, type HostCheckOptions, type HostCheckReport } from "./check-host.ts";

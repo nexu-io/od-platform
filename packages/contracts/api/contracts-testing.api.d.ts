@@ -34,6 +34,7 @@ import {
   SessionAccount,
   StorageArea,
   TrackEvent,
+  UniversalHostBridge,
 } from "@opendesignai/contracts";
 /** Everything the fake host remembers; tests read and seed it directly. */
 interface FakeHostState {
@@ -195,6 +196,28 @@ interface GlobalEffects {
   /** Stylesheets that could not be read (for example cross-origin `<link>`). */
   unreadableStyles: string[];
 }
+interface HostCheckOptions {
+  storage?: {
+    key: string;
+    legacyKey: string;
+    schemaVersion?: number;
+    area?: StorageArea;
+    read(key: string): string | null;
+    seed(key: string, value: string): void;
+  };
+}
+interface HostCheckReport {
+  ok: boolean;
+  checks: {
+    id: string;
+    status: "pass" | "fail" | "skip";
+    message: string;
+  }[];
+}
+export declare function checkHost(
+  bridge: UniversalHostBridge,
+  options?: HostCheckOptions,
+): Promise<HostCheckReport>;
 export type {
   CheckId,
   CheckProductOptions,
@@ -205,6 +228,8 @@ export type {
   FakeHostOptions,
   FakeHostState,
   GlobalEffects,
+  HostCheckOptions,
+  HostCheckReport,
   RuntimeCheckId,
   RuntimeCheckResult,
 };

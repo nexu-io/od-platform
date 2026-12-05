@@ -56,7 +56,7 @@ describe("resolveHome", () => {
 });
 
 describe("shellOffer", () => {
-  it("offers every capability B2a provides, at spec version 1", () => {
+  it("offers the implemented and degraded capabilities at spec version 1", () => {
     const offer = shellOffer("en");
     expect(offer.specVersion).toBe("1");
     expect(offer.capabilities.map((c) => c.name).toSorted()).toEqual([
@@ -69,7 +69,89 @@ describe("shellOffer", () => {
       "storage",
       "tracking",
     ]);
+    expect(
+      offer.capabilities
+        .filter(({ status }) => status === "available")
+        .map(({ name }) => name)
+        .toSorted(),
+    ).toEqual(["chrome", "events", "projects", "storage"]);
   });
+});
+
+describe("projects@1", () => {
+  it("exposes the active project to the frame and emits changes through the bridge", async () => {
+    const { shell } = shellFor({ products: [{ name: "alpha" }] });
+    const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
+    const changed = vi.fn<(payload: unknown) => void>();
+    const frameChanged = vi.fn<() => void>();
+    const off = bridge.subscribe("projects@1", "activeChanged", changed);
+    const stop = shell.projects.subscribe(frameChanged);
+    const project = { id: "current", href: "/alpha/editor/current" };
+
+    await expect(bridge.invoke("projects@1", "setActive", { project })).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(shell.projects.getActive()).toEqual(project);
+    expect(changed.mock.calls).toEqual([[{ project }]]);
+    shell.projects.clear("beta");
+    expect(shell.projects.getActive()).toEqual(project);
+    shell.projects.clear("alpha");
+    expect(shell.projects.getActive()).toBeNull();
+    expect(frameChanged).toHaveBeenCalledTimes(2);
+    off();
+    stop();
+  });
+
+  it.each([
+    ["javascript:alert(1)"],
+    ["JavaScript:alert(1)"],
+    [" javascript:alert(1)"],
+    ["\tjavascript:alert(1)"],
+    ["java\nscript:alert(1)"],
+    ["data:text/html,<script>alert(1)</script>"],
+    ["vbscript:msgbox(1)"],
+    ["//evil.example"],
+    ["/\\evil.example"],
+    ["\\\\evil.example"],
+    ["/..//evil.example"],
+    ["/./x"],
+    ["/a/../../b"],
+    ["https://evil.example"],
+    ["http:/evil.example"],
+    ["/\u2028x"],
+    ["/\u00a0x"],
+    ["/x\u0000"],
+    ["/x y"],
+    [""],
+    ["relative/path"],
+    [null],
+    [123],
+    [{}],
+    [["/a"]],
+  ])(
+    "rejects an invalid project href without changing the active project: %j",
+    async (href: unknown) => {
+      const { shell } = shellFor({ products: [{ name: "alpha" }] });
+      const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
+      const project = { id: "current", title: "Current", href: "/alpha/editor/current" };
+      await expect(bridge.invoke("projects@1", "setActive", { project })).resolves.toEqual({
+        ok: true,
+        data: null,
+      });
+      const changed = vi.fn<(payload: unknown) => void>();
+      const off = bridge.subscribe("projects@1", "activeChanged", changed);
+      await expect(
+        bridge.invoke("projects@1", "setActive", { project: { id: "next", href } }),
+      ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+      await expect(bridge.invoke("projects@1", "getActive")).resolves.toEqual({
+        ok: true,
+        data: { project },
+      });
+      expect(changed).not.toHaveBeenCalled();
+      off();
+    },
+  );
 });
 
 describe("createShell", () => {

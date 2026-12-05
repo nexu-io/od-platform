@@ -432,7 +432,8 @@ Both keys use the same area (default `local`). For prefixes, end both strings wi
 same suffix replaces both stars. The target prefix follows the storage key pattern
 above. Legacy keys under `od.` are reserved, and each legacy key in an area belongs to one product.
 On a missing `get`, a provider that supports migration uses the first matching entry to
-copy the old value and retain its source. `remove` prevents a later copy of that value.
+copy the old value and retain its source. The shell disables conflicting legacy rules in the
+same area and keeps a migration marker so `remove` prevents a later copy of that value.
 
 ### `projects@1` — the open project
 
@@ -630,6 +631,11 @@ product in a fake shell, exercises it and unmounts it. After a successful first 
 mounts and unmounts the loaded module again on a fresh element. It returns a `ContractReport`.
 `assertContract()` throws with one line per failed check. See [contract tests](contract-tests.md)
 for setup, options, checks and detection limits.
+
+Host implementations can run `checkHost(bridge)` from the same entry point. It returns a
+`HostCheckReport` with the result of each probe. Use an isolated product bridge. The optional
+`storage` adapter seeds a legacy key and reads the backing store so the check can verify the
+physical key, the copied value and removal.
 
 ## 6. Versioning
 

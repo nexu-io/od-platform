@@ -76,9 +76,6 @@ describe("offerOf", () => {
       billing: "degraded",
       tracking: "degraded",
       i18n: "degraded",
-      storage: "degraded",
-      projects: "degraded",
-      events: "degraded",
       chrome: "available",
     });
     expect(offer.capabilities.every((c) => c.version.startsWith("1."))).toBe(true);
@@ -92,7 +89,7 @@ describe("placeholder providers", () => {
       ok: true,
       data: { state: "unavailable" },
     });
-    await expect(bridge.invoke("storage@1", "set", { key: "k", value: 1 })).resolves.toMatchObject({
+    await expect(bridge.invoke("session@1", "savePendingIntent", {})).resolves.toMatchObject({
       ok: false,
       error: { code: "UNSUPPORTED" },
     });
@@ -101,23 +98,6 @@ describe("placeholder providers", () => {
       data: { locale: "en" },
     });
     await expect(bridge.invoke("i18n@1", "setLocale", { locale: "ja" })).resolves.toMatchObject({
-      ok: false,
-      error: { code: "INVALID_PARAMS" },
-    });
-  });
-
-  it("deliver a product's events to its own subscribers, only under its namespace", async () => {
-    const { bridge } = bridgeWith(host());
-    const heard = vi.fn<(payload: unknown) => void>();
-    bridge.subscribe("events@1", "alpha:saved", heard);
-    await expect(
-      bridge.invoke("events@1", "publish", { topic: "alpha:saved", payload: { id: 1 } }),
-    ).resolves.toEqual({ ok: true, data: { delivered: 1 } });
-    expect(heard).toHaveBeenCalledWith({ id: 1 });
-    await expect(
-      bridge.invoke("events@1", "publish", { topic: "beta:saved" }),
-    ).resolves.toMatchObject({ ok: false, error: { code: "POLICY_DENIED" } });
-    await expect(bridge.invoke("events@1", "publish", { topic: "saved" })).resolves.toMatchObject({
       ok: false,
       error: { code: "INVALID_PARAMS" },
     });

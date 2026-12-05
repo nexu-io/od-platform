@@ -6,6 +6,10 @@ import {
   type ProductRegistry,
   type PublicRegistry,
 } from "@opendesignai/contracts";
+import {
+  readShellRuntimeSettings,
+  type ShellRuntimeSettings,
+} from "../../../registry/shell-settings.ts";
 
 /**
  * The shell's own settings for an environment, kept in the registry file next to `products`
@@ -13,7 +17,7 @@ import {
  * `@opendesignai/contracts` has no type for them, so changing them touches only the two apps.
  * The shell reads the same fields with the same rules (`apps/shell/src/registry.ts`).
  */
-interface ShellSettings {
+interface ShellSettings extends ShellRuntimeSettings {
   /** Where `/` leads: an in-app path (`/motion/explore`). */
   home?: string;
   /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
@@ -56,7 +60,7 @@ export function publishRegistry(registry: GatewayRegistry): PublishedRegistry {
       )
     : {};
   if (Object.keys(links).length > 0) result.links = links;
-  return result;
+  return { ...result, ...readShellRuntimeSettings({ ...registry }, isInAppPath).settings };
 }
 
 /**
@@ -147,6 +151,12 @@ export function validateRegistry(value: unknown): string[] {
           problems.push(`sharedSessionCookies.${product} must be a cookie name`);
       }
     }
+  }
+  const runtime = readShellRuntimeSettings(value, isInAppPath);
+  problems.push(...runtime.problems);
+  const telemetryTarget = serviceAt(runtime.settings.telemetry?.sentry?.dsn, services);
+  if (telemetryTarget) {
+    problems.push(`telemetry.sentry.dsn must not lead to the service of ${telemetryTarget}`);
   }
   return problems;
 }
