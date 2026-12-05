@@ -12,6 +12,10 @@ import { sessionSync } from "./sync.ts";
 
 const account = { authenticated: true as const, user: { id: "user-a" } };
 
+function deny() {
+  throw new DOMException("Read only", "SecurityError");
+}
+
 it.each([
   { failed: "", skew: 0 },
   { failed: "auth.sync", skew: 0 },
@@ -102,10 +106,10 @@ it.each(["none", "same millisecond", "later"] as const)(
 it("restores two independent guest actions after simultaneous reload with a third revoked tab", async () => {
   const service = stubService();
   const local = memoryStore();
-  const stores = Array.from({ length: 3 }, () => persistence(local));
-  const [owner, guestA, guestB] = stores.map(
-    (storage) => setup({ storage, track: noTrack }).session,
-  );
+  const stores = [persistence(local), persistence(local), persistence(local)] as const;
+  const owner = setup({ storage: stores[0], track: noTrack }).session;
+  const guestA = setup({ storage: stores[1], track: noTrack }).session;
+  const guestB = setup({ storage: stores[2], track: noTrack }).session;
   await owner.getAccount();
   owner.intents.save({ ...example, action: "old" });
   service.setAccount(null);
@@ -132,9 +136,6 @@ it("reports read-only tab writes, preserves the prior action, and still navigate
   const { session, bridge } = setup({ storage, track: noTrack });
   await session.getAccount();
   session.intents.save(example);
-  const deny = () => {
-    throw new DOMException("Read only", "SecurityError");
-  };
   vi.spyOn(tab, "setItem").mockImplementation(deny);
   vi.spyOn(tab, "removeItem").mockImplementation(deny);
   const changed = { ...example, action: "new" };
@@ -161,9 +162,6 @@ it("drops a guest draft after binding fails on fully read-only tab storage", asy
   const session = setup({ storage, track: noTrack }).session;
   await session.getAccount();
   session.intents.save(example);
-  const deny = () => {
-    throw new DOMException("Read only", "SecurityError");
-  };
   const writes = vi.spyOn(tab, "setItem").mockImplementation(deny);
   const deletes = vi.spyOn(tab, "removeItem").mockImplementation(deny);
   service.setAccount(account);
@@ -249,9 +247,6 @@ it("holds an older guest copy when both binding and cleanup are denied", async (
   const storage = persistence(memoryStore(), tab);
   const raw = JSON.stringify({ ...example, accountId: null, savedAt: Date.now() });
   storage.set("auth.pending-intent", raw, "session");
-  const deny = () => {
-    throw new DOMException("Read only", "SecurityError");
-  };
   const writes = vi.spyOn(tab, "setItem").mockImplementation(deny);
   const deletes = vi.spyOn(tab, "removeItem").mockImplementation(deny);
   await setup({ storage, track: noTrack }).session.getAccount();
@@ -261,4 +256,42 @@ it("holds an older guest copy when both binding and cleanup are denied", async (
   await session.getAccount();
   expect(session.intents.read()).toBeNull();
   expect(storage.get("auth.pending-intent", "session")).toBe(raw);
+});
+
+it("holds a legacy record when the logout publisher could not read its previous marker", async () => {
+  stubService();
+  const local = memoryStore();
+  const storage = persistence(local);
+  vi.spyOn(Date, "now").mockReturnValue(1000);
+  storage.set("auth.logout-sync", "1000");
+  const raw = JSON.stringify({ ...example, accountId: "user-a", logoutAt: 1000, savedAt: 1000 });
+  storage.set("auth.pending-intent", raw, "session");
+  const writer = persistence(local);
+  const get = writer.get;
+  vi.spyOn(writer, "get").mockImplementation((key, ...args) => {
+    if (key === "auth.logout-sync") throw new DOMException("Unavailable", "SecurityError");
+    return get(key, ...args);
+  });
+  sessionSync(writer, () => {}).publish("logout");
+  const session = setup({ storage, track: noTrack }).session;
+  await session.getAccount();
+  expect(session.intents.read()).toBeNull();
+  expect(storage.get("auth.pending-intent", "session")).toBe(raw);
+});
+
+it("defers a guest claim when shared storage cannot reserve its binding receipt", async () => {
+  stubService();
+  const local = memoryStore();
+  const storage = persistence(local);
+  const session = setup({ storage, track: noTrack }).session;
+  session.intents.save(example);
+  const raw = storage.get("auth.pending-intent", "session");
+  const fault = vi.spyOn(local, "setItem").mockImplementation(() => {
+    throw new DOMException("Capacity", "QuotaExceededError");
+  });
+  await session.getAccount();
+  expect(storage.get("auth.pending-intent", "session")).toBe(raw);
+  fault.mockRestore();
+  await session.getAccount(true);
+  expect(session.intents.read()?.intent).toEqual(example);
 });
