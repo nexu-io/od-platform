@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { hostOk } from "@opendesignai/contracts";
 import { createFakeHost, type FakeHost } from "@opendesignai/contracts/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { createI18n, ShellProvider, type MessageValues } from "./index.ts";
@@ -158,9 +159,9 @@ describe("useI18n and I18nProvider", () => {
       select!.value = "zh-CN";
       select!.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(host.calls.filter((call) => call.kind === "invoke")).toMatchObject([
-      { capability: "i18n@1", method: "setLocale", params: { locale: "zh-CN" } },
-    ]);
+    expect(
+      host.calls.filter((call) => call.kind === "invoke" && call.method === "setLocale"),
+    ).toMatchObject([{ capability: "i18n@1", method: "setLocale", params: { locale: "zh-CN" } }]);
     expect(host.state.locale).toBe("zh-CN");
     expect(text(view.element)).toBe("你好，Ada · 保存 · 1,234.5");
     await view.unmount();
@@ -179,10 +180,73 @@ describe("useI18n and I18nProvider", () => {
     await click(view.element, "ja"); // the fake shell offers en and zh-CN only
     await click(view.element, "xx");
     expect(shownLocale(view.element)).toBe("en");
-    expect(host.calls.filter((call) => call.kind === "invoke").map((call) => call.params)).toEqual([
-      { locale: "ja" },
-    ]);
+    expect(
+      host.calls
+        .filter((call) => call.kind === "invoke" && call.method === "setLocale")
+        .map((call) => call.params),
+    ).toEqual([{ locale: "ja" }]);
     await view.unmount();
+  });
+
+  it("loads messages once when the locale event and the setLocale reply both select them", async () => {
+    const host = createFakeHost({ product: "acme", state: { locales: shellLocales } });
+    const view = await mountInShell(host);
+    const select = view.element.querySelector("select");
+    await settle(() => {
+      select!.value = "ja";
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(loads.map((load) => load.locale)).toEqual(["ja"]);
+    await settle(() => loads[0]?.finish());
+    expect(shownLocale(view.element)).toBe("ja");
+    await view.unmount();
+  });
+
+  it("reads the current shell locale when the mount snapshot missed a change", async () => {
+    const host = createFakeHost({ product: "acme" });
+    const context = host.context();
+    host.state.locale = "zh-CN";
+    const view = await render(
+      <ShellProvider context={context}>
+        <I18nProvider>
+          <Greeting />
+        </I18nProvider>
+      </ShellProvider>,
+    );
+    expect(shownLocale(view.element)).toBe("zh-CN");
+    await view.unmount();
+  });
+
+  it("keeps a locale event that arrives while the initial read is pending", async () => {
+    const read = Promise.withResolvers<ReturnType<typeof hostOk<{ locale: string }>>>();
+    const host = createFakeHost({
+      product: "acme",
+      handlers: { "i18n@1": { getLocale: () => read.promise } },
+    });
+    const view = await mountInShell(host);
+    await settle(() => host.emit("i18n@1", "localeChanged", { locale: "zh-CN" }));
+    await settle(() => read.resolve(hostOk({ locale: "en" })));
+    expect(shownLocale(view.element)).toBe("zh-CN");
+    await view.unmount();
+  });
+
+  it("ignores a setLocale reply after the provider unmounts", async () => {
+    const reply = Promise.withResolvers<ReturnType<typeof hostOk<{ locale: string }>>>();
+    const host = createFakeHost({
+      product: "acme",
+      handlers: { "i18n@1": { setLocale: () => reply.promise } },
+    });
+    const view = await render(
+      <ShellProvider context={host.context()}>
+        <I18nProvider>
+          <LocaleButtons locales={["ja"]} />
+        </I18nProvider>
+      </ShellProvider>,
+    );
+    await click(view.element, "ja");
+    await view.unmount();
+    await settle(() => reply.resolve(hostOk({ locale: "ja" })));
+    expect(loads).toEqual([]);
   });
 
   it("keep the current locale on screen until the next one's messages load", async () => {
