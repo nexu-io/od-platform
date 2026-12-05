@@ -60,7 +60,6 @@ export function createTracking(
   function discard() {
     generation += 1;
     queue.reset();
-    tracert?.setConsent("denied");
     tracert?.destroy();
     tracert = null;
   }
@@ -125,7 +124,8 @@ export function createTracking(
             () => ({ deviceId: getDeviceId(), userId }),
             () => allowed() && !request.signal.aborted,
           );
-          if (!request.signal.aborted) tracert = client;
+          if (request.signal.aborted) client?.destroy();
+          else tracert = client;
         } catch {
           retryAt = Date.now() + 30_000;
         }

@@ -9,7 +9,7 @@ export async function initializeTracert(
 ) {
   const { Tracert } = await import("@powerformer/tracert");
   if (!allowed()) return null;
-  return new Tracert().init({
+  const client = new Tracert().init({
     ...config,
     plugins: [],
     identity: { storage: "memory" },
@@ -25,6 +25,8 @@ export async function initializeTracert(
       };
     },
   });
+  client.setConsent("granted");
+  return client;
 }
 
 export function captureTracert(client: Tracert, product: string, event: StudioEvent) {
