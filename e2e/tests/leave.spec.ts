@@ -37,18 +37,20 @@ test("a product that saves when asked to leave is left without a question", asyn
 });
 
 test("the SDK confirms a new leave and rejects the editor's expired request", async ({ page }) => {
+  forbidDialogs(page);
   const log = consoleLog(page);
   await dirtyEditor(page, { flushOnLeave: false });
   const link = shellNav(page).getByRole("link", { name: "Beta settings" });
+  const dialog = page.getByRole("dialog", { name: "Leave this page?" });
 
-  const dialog = page.waitForEvent("dialog");
   await link.click();
   await expect.poll(() => log).toContain("[alpha] leaveRequested navigate");
   await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
-  await (await dialog).dismiss();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Stay" }).click();
+  await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(/\/alpha\/editor$/);
 
-  forbidDialogs(page);
   await page.getByLabel("Save when the shell asks to leave").check();
   await link.click();
   await expect.poll(() => log).toContain("[alpha] expired leave request CONFLICT");
