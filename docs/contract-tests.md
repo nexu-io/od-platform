@@ -46,8 +46,14 @@ Notes:
   `{ handlers: { "billing@1": { getSummary: () => hostOk(…) } } }`.
 - `createFakeHost({ product })` is also usable on its own: it records every call in `calls`
   and its in-memory state (storage under `od.<product>.v<schemaVersion>.`, title, navigation,
-  tracking) in `state`. `checkProduct()` binds it from the manifest like a real shell
-  (`productBinding()`): product id, storage schema version and analytics product.
+  tracking) in `state`. `checkProduct()` takes the product id, storage schema version,
+  analytics product and any `od.storage.legacyKeys` from the manifest.
+- To test migration on its own, pass `legacyKeys` to `createFakeHost()` and seed the original
+  keys in `state.storage.local` or `state.storage.session`. The fake host copies on first read
+  and retains the original value. Removing a destination prevents another copy.
+- Use `requestFakeLeave(host, reason?, timeoutMs?)` to emit `leaveRequested` and wait for
+  confirmation or for all guard slots to clear. It resolves to `false` if guards remain at the
+  deadline. The legacy slot is in `state.leaveGuard` and named slots are in `state.leaveGuards`.
 - A successful `exercise` step is reported as a passing `mount.exercise` check.
 
 Limits of `globals.styles`: it reads CSS text and samples computed styles; it does not run the

@@ -267,12 +267,13 @@ Known limits:
 
 ## Leave guards
 
-`chrome@1` `setLeaveGuard` stores one guard per product. Before the shell leaves a product it
-emits `leaveRequested` (`reason: "navigate"`); a product that saves and clears its guard is
-left without a question. A guard still set after `LEAVE_GUARD_TIMEOUT_MS` (10 s) makes the shell
-ask the user with the guard's message; staying keeps the product as it was, URL included. On
-`beforeunload` the shell emits `leaveRequested` with `reason: "close"` and asks the browser to
-confirm while a guard is set.
+`chrome@1` `setLeaveGuard` stores a default slot and optional named slots per product.
+Before changing products the shell emits `leaveRequested` with `reason: "navigate"` and a
+`requestId`. The shell proceeds when the product confirms that request or clears every slot.
+After `LEAVE_GUARD_TIMEOUT_MS` (10 s), the shell shows the first remaining guard's message
+and asks the user. Staying keeps the product and URL in place. On `beforeunload` the shell
+emits `leaveRequested` with `reason: "close"` and prompts through the browser if any guard
+remains after event delivery and the product did not confirm synchronously.
 
 ## Redirects
 
