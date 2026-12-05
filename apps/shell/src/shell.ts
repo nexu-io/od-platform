@@ -1,6 +1,7 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
 import type { HostCapabilityProvider, HostOffer } from "@opendesignai/contracts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
+import { createEvents } from "./bridge/events.ts";
 import { placeholderProviders } from "./bridge/placeholders.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
@@ -25,6 +26,7 @@ export interface Shell {
   sessions: Sessions;
   guards: LeaveGuards;
   projects: ReturnType<typeof createProjects>;
+  events: ReturnType<typeof createEvents>;
   /** Set by `connectNavigation` once the router exists. */
   navigation: ShellNavigation;
   /** The new URL for an old one, while the product that owns it is enabled. */
@@ -61,6 +63,7 @@ export function createShell(options: ShellOptions): Shell {
     sessions,
     guards,
     projects: createProjects(),
+    events: createEvents(sessions),
     navigation: unconnected,
     redirect(location) {
       const found = matchRedirect(rules, location);
@@ -82,6 +85,7 @@ export function createShell(options: ShellOptions): Shell {
       };
       return [
         ...placeholderProviders(locale),
+        shell.events.provider,
         chromeProvider(host),
         projectsProvider(shell.projects, guardActive),
       ];
@@ -104,6 +108,7 @@ export function shellOffer(locale: string): HostOffer {
   const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
   return offerOf([
     ...placeholderProviders(locale),
+    createEvents(createSessions()).provider,
     chromeProvider(inert),
     projectsProvider(createProjects(), () => false),
   ]);

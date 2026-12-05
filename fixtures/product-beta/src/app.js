@@ -9,6 +9,7 @@ import { createBrowserRouter, Link, Outlet, RouterProvider, useOutletContext } f
 /** @type {import("@opendesignai/contracts").ProductMount} */
 export async function mount(el, ctx) {
   const sdk = await connectShell(ctx.bridge);
+  const offEvents = startEventPeer(ctx);
   const router = createBrowserRouter(
     [
       {
@@ -32,6 +33,7 @@ export async function mount(el, ctx) {
       root.unmount();
       stopWatching();
       router.dispose();
+      offEvents?.();
       console.log("[beta] unmounted");
     },
   };
@@ -94,4 +96,25 @@ function Page({ title }) {
     void sdk.chrome.setTitle({ title: `Beta · ${title}` });
   }, [sdk, title]);
   return h("h1", { className: "beta-title", "data-testid": "beta-title" }, title);
+}
+
+/** @param {import("@opendesignai/contracts").MountContext} ctx */
+function startEventPeer({ bridge }) {
+  if (!new URLSearchParams(location.search).has("eventPeer")) return;
+  const off = bridge.subscribe("events@1", "alpha:pong", (payload) => {
+    console.log("[beta] received pong", JSON.stringify(payload));
+  });
+  void (async () => {
+    await bridge.invoke("events@1", "publish", {
+      topic: "beta:ping",
+      payload: { id: "round-trip" },
+    });
+    const denied = await bridge.invoke("events@1", "publish", {
+      topic: "alpha:pong",
+      payload: "forged",
+    });
+    if (!denied.ok) console.log("[beta] publication denied", denied.error.code);
+    await bridge.invoke("events@1", "publish", { topic: "beta:done" });
+  })();
+  return off;
 }

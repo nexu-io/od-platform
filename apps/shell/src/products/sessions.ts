@@ -1,4 +1,4 @@
-/** Which products are mounted right now: one, or briefly two of the same while React StrictMode remounts. */
+/** Tracks live product sessions until their bridges close. */
 import type { CapabilityId } from "@opendesignai/contracts";
 
 /** @internal Exported for its tests; knip --production ignores it. */
@@ -14,6 +14,7 @@ export interface Sessions {
   mounted(): string | null;
   subscribe(listener: () => void): () => void;
   emit(product: string, capability: CapabilityId, event: string, payload: unknown): void;
+  broadcast(capability: CapabilityId, event: string, payload: unknown): number;
   whenUnmounted(product: string): Promise<void>;
 }
 
@@ -44,6 +45,10 @@ export function createSessions(): Sessions {
     },
     emit(product, capability, event, payload) {
       for (const entry of live.get(product) ?? []) entry.emit(capability, event, payload);
+    },
+    broadcast(capability, event, payload) {
+      const entries = [...live.values()].flatMap((set) => [...set]);
+      return entries.reduce((total, entry) => total + entry.emit(capability, event, payload), 0);
     },
     async whenUnmounted(product) {
       await Promise.all([...(live.get(product) ?? [])].map((entry) => entry.disposed));

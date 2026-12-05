@@ -31,7 +31,8 @@ export const routes: RouteObject[] = [
 const link = "rounded px-2 py-1 text-sm hover:bg-black/5 aria-[current=page]:[font-weight:600]";
 
 function Layout() {
-  const { ctx } = useAlpha();
+  const { ctx, sdk } = useAlpha();
+  const { search } = useLocation();
   // Portals go into a container inside the mount element, never into document.body
   // (contract §4, rule 5): there they keep alpha's scope and theme markers.
   const [portals, setPortals] = useState<HTMLDivElement | null>(null);
@@ -51,6 +52,15 @@ function Layout() {
           Editor
         </NavLink>
       </nav>
+      {new URLSearchParams(search).has("eventPeer") && (
+        <button
+          type="button"
+          data-testid="alpha-event-peer"
+          onClick={() => void sdk.chrome.navigate({ to: "/beta?eventPeer" })}
+        >
+          Exchange events with Beta
+        </button>
+      )}
       {ctx.env.features.fixtureBanner && (
         <p data-testid="alpha-banner" className="rounded bg-amber-100 px-3 py-2 text-sm">
           fixtureBanner is on

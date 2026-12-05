@@ -7,7 +7,6 @@
 import {
   hostErr,
   hostOk,
-  parseEventTopic,
   provideCapability,
   type HostCapabilityProvider,
 } from "@opendesignai/contracts";
@@ -66,24 +65,6 @@ export function placeholderProviders(locale: string): HostCapabilityProvider[] {
         remove: () => hostOk(null),
       },
       PLACEHOLDER,
-    ),
-    provideCapability(
-      "events@1",
-      {
-        // Delivered to the publishing product's own subscribers; across products in B2b.
-        publish: ({ topic, payload }, host) => {
-          const parsed = typeof topic === "string" ? parseEventTopic(topic) : null;
-          if (!parsed) return hostErr("INVALID_PARAMS", "topic must be <namespace>:<name>");
-          if (parsed.namespace !== host.product) {
-            return hostErr(
-              "POLICY_DENIED",
-              `${host.product} may publish only under ${host.product}:`,
-            );
-          }
-          return hostOk({ delivered: host.emit("events@1", topic, payload ?? null) });
-        },
-      },
-      { ...PLACEHOLDER, acceptEvent: (event) => parseEventTopic(event) !== null },
     ),
   ];
 }

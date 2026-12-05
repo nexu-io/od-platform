@@ -33,6 +33,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   };
   const context = { ...ctx, bridge };
   const sdk = await connectShell(bridge);
+  const eventPeer = startEventPeer(ctx);
   const router = createBrowserRouter(routes, { basename: ctx.basePath });
   const stopWatching = reportForeignUrls(router, ctx.basePath);
   const root = createRoot(el);
@@ -51,6 +52,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       // The router listens to popstate on window until it is disposed.
       router.dispose();
       console.log("[alpha] unmounted");
+      return eventPeer?.();
     },
   };
 }
@@ -67,4 +69,19 @@ function reportForeignUrls(router: ReturnType<typeof createBrowserRouter>, baseP
   };
   check(router.state.location.pathname);
   return router.subscribe((state) => check(state.location.pathname));
+}
+
+function startEventPeer({ bridge }: MountContext) {
+  if (!new URLSearchParams(location.search).has("eventPeer")) return;
+  const finished = Promise.withResolvers<void>();
+  const offPing = bridge.subscribe("events@1", "beta:ping", (payload) => {
+    console.log("[alpha] received ping", JSON.stringify(payload));
+    void bridge.invoke("events@1", "publish", { topic: "alpha:pong", payload });
+  });
+  const offDone = bridge.subscribe("events@1", "beta:done", () => finished.resolve());
+  return async () => {
+    await finished.promise;
+    offPing();
+    offDone();
+  };
 }

@@ -6,7 +6,7 @@
   "version": "0.0.0",
   "od": {
     "kind": "product",
-    "capabilities": ["chrome@1"],
+    "capabilities": ["chrome@1", "events@1"],
     "app": {
       "mount": { "expose": "./App", "version": "1" },
       "nav": [
