@@ -421,10 +421,10 @@ production build (`e2e/composition.json`, `VITE_OD_DIAGNOSTICS=1`):
 | Shell alone (B2a)                      | 311.3 KiB | 98.5 KiB  | 6.1 KiB | 2.0 KiB  | 317.4 KiB | 100.4 KiB  |
 | Shell with the six test products (e2e) | 317.4 KiB | 101.7 KiB | 6.1 KiB | 2.0 KiB  | 323.5 KiB | 103.7 KiB  |
 
-B2b-4's shell-only build measures 365.0 KiB raw and 112.3 KiB gzip with the same
+B2b-4's shell-only build measures 371.4 KiB raw and 114.2 KiB gzip with the same
 entry files. With the initial catalog included, the pilot default (`zh-CN`) measures
-387.7 KiB raw and 121.8 KiB gzip. The largest initial catalog (`ru`) brings it to
-399.5 KiB raw and 123.2 KiB gzip.
+394.1 KiB raw and 123.7 KiB gzip. The largest initial catalog (`ru`) brings it to
+405.8 KiB raw and 125.1 KiB gzip.
 
 React, react-dom and react-router are most of it; with products composed they move into one
 shared chunk that the shell and every product use (a single copy). The products' own code

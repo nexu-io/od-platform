@@ -10,7 +10,9 @@ import { loadShellMessages, type ShellMessages } from "./messages.ts";
 const codes = shellLocales.map(({ code }) => code);
 
 export interface I18nOptions {
-  storage?: ShellStorage;
+  storage?: Pick<ShellStorage, "get"> & {
+    set(key: "locale", value: ShellLocale): void | Promise<void>;
+  };
   languages?: readonly string[] | undefined;
   defaultLocale?: ShellLocale | undefined;
   onChange?(locale: ShellLocale): void;
@@ -44,10 +46,11 @@ export function createI18n({
 
   const provider = provideCapability("i18n@1", {
     getLocale: () => hostOk({ locale: snapshot.locale }),
-    setLocale({ locale }) {
+    async setLocale({ locale }) {
       if (!isShellLocale(locale)) return hostErr("INVALID_PARAMS", "unsupported shell locale");
       try {
-        storage?.set("locale", locale);
+        const pending = storage?.set("locale", locale);
+        if (pending) await pending;
       } catch (error) {
         if (error instanceof DOMException && error.name === "QuotaExceededError") {
           return hostErr("QUOTA_EXCEEDED", "browser storage quota exceeded");

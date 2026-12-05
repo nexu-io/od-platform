@@ -24,7 +24,7 @@ function setup(path: string) {
     registry: { products: [{ name: "alpha" }, { name: "broken" }] },
     loaders: [],
     history,
-    locale: "en",
+    languages: ["en"],
     ask: () => false,
     setDocumentTitle() {},
     defaultTitle: "OpenDesign",
