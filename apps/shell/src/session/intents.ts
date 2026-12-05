@@ -60,16 +60,31 @@ export function pendingIntents(storage: Storage) {
   let confirmed: Owner | undefined;
   let interruptedBinding: string | undefined;
 
-  function remembered(current: Generation): Owner | undefined {
+  function storedOwner(forLegacyIntent = false) {
     const raw = storage.get(ownerKey, "session");
     if (!raw) return undefined;
     const value: unknown = JSON.parse(raw);
-    return isPlainObject(value) ? decodeOwner(value, current) : undefined;
+    if (!isPlainObject(value)) return undefined;
+    if (!forLegacyIntent || value.legacyIntentOwner === undefined) return value;
+    return isPlainObject(value.legacyIntentOwner) ? value.legacyIntentOwner : null;
   }
 
-  function remember(owner: Owner) {
+  function remembered(current: Generation, forLegacyIntent = false) {
+    const value = storedOwner(forLegacyIntent);
+    return value ? decodeOwner(value, current) : value;
+  }
+
+  function remember(owner: Owner, pendingOnHold = false) {
+    let legacyIntentOwner: ReturnType<typeof storedOwner>;
+    if (pendingOnHold) {
+      try {
+        legacyIntentOwner = storedOwner(true) ?? null;
+      } catch {
+        legacyIntentOwner = null;
+      }
+    }
     try {
-      storage.set(ownerKey, JSON.stringify(owner), "session");
+      storage.set(ownerKey, JSON.stringify({ ...owner, legacyIntentOwner }), "session");
     } catch {
       storage.remove(ownerKey, "session");
     }
@@ -88,10 +103,8 @@ export function pendingIntents(storage: Storage) {
       return;
     }
     const pending = read(current);
-    if (pending !== undefined) {
-      remember(owner);
-      if (owner.accountId !== null) restore(pending);
-    }
+    remember(owner, pending === undefined);
+    if (pending !== undefined && owner.accountId !== null) restore(pending);
   }
 
   function clear() {
@@ -142,8 +155,13 @@ export function pendingIntents(storage: Storage) {
     const savedAt = value.savedAt;
     let owner = decodeOwner(value, current);
     if (value.accountId === undefined) {
-      owner = remembered(current);
-      if (!owner && storage.get(hadSessionKey, "session") !== "1" && current?.id === "/0")
+      const legacyOwner = remembered(current, true);
+      owner = legacyOwner ?? undefined;
+      if (
+        legacyOwner === undefined &&
+        storage.get(hadSessionKey, "session") !== "1" &&
+        current?.id === "/0"
+      )
         owner = guest;
     }
     if (!owner) return undefined;
@@ -207,7 +225,11 @@ export function pendingIntents(storage: Storage) {
   function bind(pending: NonNullable<ReturnType<typeof record>>, owner: Owner) {
     const { guestId, bindingKey, intent, savedAt } = pending;
     const expires = String(savedAt + lifetime);
-    storage.removeExpired(bindingPrefix, Date.now());
+    try {
+      storage.removeExpired(bindingPrefix, Date.now());
+    } catch {
+      // fail-open: The current draft can bind even if expired receipts remain.
+    }
     const reserved = guestId && reserveBinding(bindingKey, expires);
     try {
       write(intent, savedAt, owner);

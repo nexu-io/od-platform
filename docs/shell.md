@@ -204,10 +204,12 @@ One-time reads from legacy storage continue for values without a current copy or
 
 #### Pending intent ownership
 
-The tab stores its last confirmed owner and its pending intent in session storage. The owner
-is either a guest or an account ID paired with a logout generation. A missing owner in a tab
-with a prior-session flag means **unknown**. Only a successful account summary confirms who
-can read account-owned contents on the current page. A reload requires a new confirmation.
+The tab stores its last confirmed owner and its pending intent in session storage, keeping
+the confirmed owner available for new edits even while an older intent stays on hold with
+its original ownership evidence. The owner is either a guest or an account ID paired with
+a logout generation. A missing owner in a tab with a prior-session flag means **unknown**.
+Only a successful account summary confirms who can read account-owned contents on the
+current page. A reload requires a new confirmation.
 
 Each successful explicit logout publishes a fresh random revision in shared storage. Login
 and workspace changes leave that revision alone. Equality is sufficient to distinguish
@@ -240,7 +242,8 @@ New logout writers advance the marker even when the clock repeats. A legacy writ
 changes the marker also changes the effective generation.
 
 The shared binding receipt contains only a draft identifier and its deadline. Successful
-binding removes the receipt. Later bindings clear expired receipts left by closed tabs.
+binding removes the receipt. Later bindings try to clear expired receipts left by closed
+tabs and continue if that cleanup fails.
 A peer needs a delivered notice or a durable shared change to observe a logout.
 
 #### Session regression cases
