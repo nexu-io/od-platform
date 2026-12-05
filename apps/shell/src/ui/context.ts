@@ -1,4 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
+import { formatShellMessage } from "../i18n/messages.ts";
 import type { Shell } from "../shell.ts";
 
 export const ShellContext = createContext<Shell | null>(null);
@@ -7,6 +8,16 @@ export function useShell(): Shell {
   const shell = useContext(ShellContext);
   if (!shell) throw new Error("useShell() outside the shell");
   return shell;
+}
+
+export function useShellLanguage() {
+  const { i18n } = useShell();
+  const { locale, messages } = useSyncExternalStore(i18n.subscribe, i18n.getSnapshot);
+  return {
+    locale,
+    t: (key: string, values?: Record<string, string | number>) =>
+      formatShellMessage(messages, key, values),
+  };
 }
 
 /**

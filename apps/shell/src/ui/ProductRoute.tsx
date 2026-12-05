@@ -4,7 +4,7 @@ import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { startMount } from "../products/mount-session.ts";
 import type { ProductModule } from "@opendesignai/contracts";
-import { useShell } from "./context.ts";
+import { useShell, useShellLanguage } from "./context.ts";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
@@ -103,7 +103,7 @@ function ProductNotice(props: {
   detail?: string;
   reason?: string;
 }) {
-  const { locale } = useShell();
+  const { locale, t } = useShellLanguage();
   return (
     <section
       role="status"
@@ -112,7 +112,7 @@ function ProductNotice(props: {
       data-od-notice={props.reason ?? "loading"}
     >
       <h1 className="od:text-xl od:font-semibold">{displayName(props.product, locale)}</h1>
-      <p className="od:mt-2">{props.title}</p>
+      <p className="od:mt-2">{t(props.title)}</p>
       {props.detail && (
         <p className="od:mt-2 od:text-sm od:text-(--od-color-muted)">{props.detail}</p>
       )}

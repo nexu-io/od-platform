@@ -1,7 +1,7 @@
 import { createBrowserRouter, Navigate, useLocation } from "react-router";
 import type { ShellProduct } from "../products/catalog.ts";
 import type { Shell } from "../shell.ts";
-import { useShell } from "./context.ts";
+import { useShell, useShellLanguage } from "./context.ts";
 import { Frame } from "./Frame.tsx";
 import { ProductRoute } from "./ProductRoute.tsx";
 import { NotFound, RouteError } from "./RouteNotice.tsx";
@@ -38,8 +38,9 @@ export function createShellRouter(shell: Shell) {
 function HomeRoute() {
   const shell = useShell();
   const target = shell.redirect(useLocation()) ?? shell.home;
+  const { t } = useShellLanguage();
   if (target) return <Navigate to={target} replace />;
-  return <p data-testid="empty-registry">No products are enabled in this environment.</p>;
+  return <p data-testid="empty-registry">{t("No products are enabled in this environment.")}</p>;
 }
 
 /**

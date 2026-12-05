@@ -61,7 +61,7 @@ function shellFor(dualWrite: boolean) {
       },
     ],
     history: {} as HistoryCoordinator,
-    locale: "en",
+    languages: ["en"],
     ask: () => true,
     setDocumentTitle() {},
     defaultTitle: "OpenDesign",

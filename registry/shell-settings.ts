@@ -1,4 +1,7 @@
+import { isShellLocale, type ShellLocale } from "./shell-locales.ts";
+
 export interface ShellRuntimeSettings {
+  defaultLocale?: ShellLocale;
   services?: Record<string, string>;
   telemetry?: { sentry?: SentrySettings };
 }
@@ -22,6 +25,10 @@ export function readShellRuntimeSettings(
 ) {
   const settings: ShellRuntimeSettings = {};
   const problems: string[] = [];
+  if ("defaultLocale" in value) {
+    if (isShellLocale(value.defaultLocale)) settings.defaultLocale = value.defaultLocale;
+    else problems.push("defaultLocale must be a supported shell locale");
+  }
   if ("services" in value) {
     if (!isObject(value.services)) {
       problems.push("services must be an object");

@@ -33,7 +33,7 @@ function shellFor(registry: ShellRegistry) {
     registry,
     loaders: [],
     history,
-    locale: "en",
+    languages: ["en"],
     ask: () => true,
     setDocumentTitle,
     defaultTitle: "OpenDesign",
@@ -57,7 +57,7 @@ describe("resolveHome", () => {
 
 describe("shellOffer", () => {
   it("offers the implemented and degraded capabilities at spec version 1", () => {
-    const offer = shellOffer("en");
+    const offer = shellOffer();
     expect(offer.specVersion).toBe("1");
     expect(offer.capabilities.map((c) => c.name).toSorted()).toEqual([
       "billing",
@@ -104,7 +104,7 @@ describe("i18n@1", () => {
       registry: { products: [{ name: "alpha" }, { name: "beta" }] },
       loaders: [],
       history,
-      locale: "en",
+      languages: ["en"],
       ask: () => true,
       setDocumentTitle() {},
       defaultTitle: "OpenDesign",
@@ -122,12 +122,12 @@ describe("i18n@1", () => {
     });
     const alpha = createProductBridge("alpha", shell.providersFor("alpha"));
     const beta = createProductBridge("beta", shell.providersFor("beta"));
-    for (const [name, product] of [
+    for (const [name, mounted] of [
       ["alpha", alpha],
       ["beta", beta],
     ] as const) {
-      shell.sessions.register(name, { emit: product.emit, disposed: Promise.resolve() });
-      product.bridge.subscribe("i18n@1", "localeChanged", (payload) => {
+      shell.sessions.register(name, { emit: mounted.emit, disposed: Promise.resolve() });
+      mounted.bridge.subscribe("i18n@1", "localeChanged", (payload) => {
         expect(storage.get("od.shell.v1.locale")).toBe("zh-CN");
         expect(payload).toEqual({ locale: "zh-CN" });
         setLocale(name);
@@ -139,7 +139,7 @@ describe("i18n@1", () => {
     });
     expect(storage.get("od.shell.v1.locale")).toBe("ja");
     expect(storage.get("motion.studio.locale")).toBe("ja");
-    const list = await alpha.bridge.invoke("i18n@1", "listLocales");
+    const list = await alpha.bridge.invoke<{ locales: unknown[] }>("i18n@1", "listLocales");
     expect(list).toMatchObject({
       ok: true,
       data: {
@@ -149,7 +149,7 @@ describe("i18n@1", () => {
         ]),
       },
     });
-    if (list.ok) expect(list.data.locales).toHaveLength(11);
+    expect(list.ok && list.data.locales).toHaveLength(11);
     await expect(
       alpha.bridge.invoke("i18n@1", "setLocale", { locale: "zh-HK" }),
     ).resolves.toMatchObject({

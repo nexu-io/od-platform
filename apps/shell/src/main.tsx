@@ -27,16 +27,16 @@ const root = createRoot(container);
 root.render(<p className="od-boot od:p-5">Loading…</p>);
 
 const registry = await loadRegistry();
-// B2b brings the shell's language handling; until then the browser's language.
-const locale = navigator.language || "en";
-document.documentElement.lang = locale;
 
 const leavePrompt = createLeavePrompt();
 const shell = createShell({
   registry,
   loaders: [packageLoader(packageProducts)],
   history,
-  locale,
+  languages: navigator.languages.length > 0 ? navigator.languages : [navigator.language],
+  setDocumentLocale(locale) {
+    document.documentElement.lang = locale;
+  },
   ask: leavePrompt.ask,
   setDocumentTitle: (title) => {
     document.title = title;
@@ -45,6 +45,7 @@ const shell = createShell({
   storage: { dualWrite: import.meta.env.VITE_OD_STORAGE_DUAL_WRITE !== "0" },
 });
 telemetry = installShellTelemetry(shell);
+await shell.i18n.loadMessages();
 const router = createShellRouter(shell);
 shell.navigation = createNavigation({
   router,

@@ -11,7 +11,7 @@ const PLACEHOLDER = {
 } as const;
 const LATER = "not provided by the B2a shell; arrives in B2b";
 
-export function placeholderProviders(locale: string): HostCapabilityProvider[] {
+export function placeholderProviders(): HostCapabilityProvider[] {
   return [
     provideCapability(
       "session@1",
@@ -31,18 +31,6 @@ export function placeholderProviders(locale: string): HostCapabilityProvider[] {
         getResolutionCap: () => hostOk({ cap: null }),
         openUpgrade: () => hostOk({ opened: false }),
         openCheckout: () => hostOk({ opened: false }),
-      },
-      PLACEHOLDER,
-    ),
-    provideCapability(
-      "i18n@1",
-      {
-        getLocale: () => hostOk({ locale }),
-        setLocale: ({ locale: next }) =>
-          next === locale
-            ? hostOk({ locale })
-            : hostErr("INVALID_PARAMS", `the B2a shell only offers ${locale}`),
-        listLocales: () => hostOk({ locales: [{ code: locale, label: locale }] }),
       },
       PLACEHOLDER,
     ),

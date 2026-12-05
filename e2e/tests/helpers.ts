@@ -44,7 +44,7 @@ export async function expectCleanUnmounts(page: Page): Promise<void> {
 }
 
 export function shellNav(page: Page): Locator {
-  return page.getByRole("navigation", { name: "Products" });
+  return page.locator(".od-frame__header").getByRole("navigation");
 }
 
 export function productRoot(page: Page, name?: string): Locator {

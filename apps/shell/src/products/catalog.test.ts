@@ -5,7 +5,7 @@ import { buildCatalog, displayName, isLoadable, localize, navLinks } from "./cat
 import { loadProductModule, type ProductLoad } from "./load.ts";
 import { packageLoader, type PackageProduct, type ProductLoader } from "./sources.ts";
 
-const OFFER = shellOffer("en");
+const OFFER = shellOffer();
 const MODULE: ProductModule = { mount: () => ({ unmount() {} }) };
 
 function manifest(name: string, extra: { capabilities?: string[]; app?: unknown } = {}) {
