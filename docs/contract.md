@@ -500,6 +500,9 @@ the bridge, but must not go through `window` either.
 `status` is `ready`, `empty`, `auth-required` or `unavailable`. Shells may leave this
 capability out; list it under `optionalCapabilities`.
 
+`gateway: "mock"` is reserved for local development and tests. The same restriction applies
+to mock implementations of `billing@1` and `session@1`.
+
 ### Using capabilities from product code
 
 How product code reaches these capabilities, with `connectShell`, the React entry and the
@@ -642,8 +645,11 @@ each check are in [contract tests](contract-tests.md).
 - **Capabilities:** methods and events are added within a major, never changed or removed. A
   redesign ships as a new major (`session@2`) next to the old one; products move at their own
   pace and a shell offers both while anyone needs the old one.
-- **`specVersion`:** bumps only when the envelope itself must change incompatibly. A shell
-  accepts every `specVersion` up to its own.
+- **`specVersion`:** bumps only when the envelope itself must change incompatibly. The comparator
+  accepts positive decimal integer strings and currently takes the sign of their difference
+  after conversion to JavaScript numbers. Malformed strings return `NaN`. Large adjacent integers
+  can compare as equal, and two values that overflow to infinity return `NaN`. Exact integer
+  comparison would change which manifests negotiate successfully at those boundaries.
 - **Packages:** pre-release (`0.x-alpha`) during the pilot. Not published yet; they will be
   published as `@opendesignai/*` under the `alpha` dist-tag.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
@@ -680,10 +686,26 @@ each check are in [contract tests](contract-tests.md).
   | `HostErrorCode` | `INTERNAL_ERROR`              | §1.3            |
   | `RuntimeMode`   | `web`                         | §1.2            |
   | `SessionState`  | `unavailable`                 | §2, `session@1` |
+  | `CheckId`       | `unknown`                     | §6 below        |
 
-  The list is `WIDENABLE_UNIONS` in `scripts/lib/api-diff.mjs`. A union joins it only together
-  with such a rule here; `models@1` `status` and `NegotiationOutcome` have none, so they are
-  closed.
+  Use a default branch for unfamiliar `CheckId` values. Use `unknown` as the display category,
+  preserve the reported id and diagnostics, and use `status`, `severity` and `ContractReport.ok`
+  to report failures. The `unknown` category is reserved for consumers.
+
+  The list is `WIDENABLE_UNIONS` in `scripts/lib/api-diff.mjs`. `models@1` `status` and
+  `NegotiationOutcome` are closed. `leaveRequested.reason` stays closed to `navigate`, `unmount`
+  and `close`. Add a new optional field if consumers need a finer distinction. For a new
+  `gateReason`, send the existing `other` value and put the detail in a new optional field.
+  The `gateReason` union stays closed.
+
+### Follow-ups
+
+- Export a Standard Schema v1 (`~standard`) adapter over `validateManifest()`.
+- Consider optional model metadata such as `contextWindow` and `modalities`, and optional
+  billing and storage fields once consumers define what they need. New reusable types or
+  helpers for these additions can ship as additional exports.
+- Add optional `LocaleOption.dir` when consumers need text direction from the locale list.
+- Review the compatibility impact of changing `specVersion` comparison to exact integers.
 
 ## 7. Not in v1
 

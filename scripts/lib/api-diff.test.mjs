@@ -167,8 +167,6 @@ describe("compareApis: additions pass", () => {
 });
 
 // Unions as tsdown builds them from `bridge.ts`, `mount.ts`, `negotiate.ts` and the capabilities.
-// HostErrorCode, RuntimeMode and SessionState are output unions whose unknown members products
-// handle by a documented rule (WIDENABLE_UNIONS); the other two have no such rule.
 const UNIONS = `export type HostErrorCode =
   | "UNSUPPORTED"
   | "INVALID_PARAMS"
@@ -209,7 +207,12 @@ describe("compareApis: unions", () => {
     );
     expect(checkUnions(after).breaking).toEqual([]);
     expect(checkUnions(after).widened).toHaveLength(2);
-    expect([...WIDENABLE_UNIONS.keys()]).toEqual(["HostErrorCode", "RuntimeMode", "SessionState"]);
+    expect([...WIDENABLE_UNIONS.keys()]).toEqual([
+      "HostErrorCode",
+      "RuntimeMode",
+      "SessionState",
+      "CheckId",
+    ]);
   });
 
   it("passes a union whose members only changed order, at any depth", () => {
@@ -867,6 +870,21 @@ describe("the committed API snapshots", () => {
     expect(statements.filter((statement) => statement.kind === "other")).toEqual([]);
     const api = apiOf(readFileSync(file, "utf8"));
     expect(compareApis(api, api)).toEqual({ breaking: [], added: [], widened: [] });
+  });
+
+  it("passes a new CheckId member in the testing entry", () => {
+    const before = readFileSync(join(dirs[0], "contracts-testing.api.d.ts"), "utf8");
+    const after = edit(before, [
+      '| "capabilities.declared";',
+      '| "capabilities.declared" | "globals.meta";',
+    ]);
+    expect(check(after, before)).toEqual({
+      breaking: [],
+      added: [],
+      widened: [
+        'CheckId: members added ("globals.meta"); products treat unknown members as "unknown"',
+      ],
+    });
   });
 
   it.each([...WIDENABLE_UNIONS])(

@@ -37,9 +37,9 @@
 // properties of function type declared in a class body.
 
 /**
- * Output unions that may gain members within a major: values the shell hands to products, for
- * which docs/contract.md tells products how to treat a value they do not know. Name → that
- * value. A new member breaks no product that follows the rule; a removed member still breaks.
+ * Output unions that may gain members within a major. Name → the fallback documented in
+ * docs/contract.md. A new member breaks no product that follows the rule; a removed member
+ * still breaks.
  * Every other union is closed: widening it is a breaking change, because a product or host
  * written against the old members has no rule for the new one.
  *
@@ -49,6 +49,7 @@ export const WIDENABLE_UNIONS = new Map([
   ["HostErrorCode", '"INTERNAL_ERROR"'],
   ["RuntimeMode", '"web"'],
   ["SessionState", '"unavailable"'],
+  ["CheckId", '"unknown"'],
 ]);
 
 /**

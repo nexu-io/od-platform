@@ -18,6 +18,7 @@ import { createFakeHost, type FakeHost, type FakeHostOptions } from "./fake-host
 import { watchGlobalEffects, type GlobalEffects } from "./global-effects.ts";
 
 export type CheckId =
+  | "unknown"
   | "environment"
   | "manifest.valid"
   | "manifest.negotiation"
