@@ -1,0 +1,252 @@
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createGateway } from "./app.ts";
+import type { GatewayRegistry } from "./registry.ts";
+
+const registry: GatewayRegistry = {
+  products: [
+    { name: "motion", serviceUrl: "http://motion.example" },
+    { name: "other", serviceUrl: "http://other.example" },
+    { name: "game" },
+  ],
+};
+const page = "<!doctype html><title>Shell</title>";
+const accept = { accept: "text/html" };
+const outsideBody = "outside shell fixture";
+
+describe("gateway shell", () => {
+  let tempDir: string;
+  let shellDir: string;
+
+  beforeAll(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "od-shell-"));
+    shellDir = join(tempDir, "shell");
+    const outsideDir = join(tempDir, "shell-outside");
+    const outsideFile = join(outsideDir, "external.txt");
+    for (const [path, body] of Object.entries({
+      "index.html": page,
+      "assets/app-aB2_cD3-.js": "fixture script",
+      "assets/icon.svg": "<svg/>",
+      "api/other/projects": "static collision",
+      "__od/registry": "static collision",
+      "__OD/hidden": "static collision",
+      "mcp/index.html": "static collision",
+      "MCP/collision.txt": "static collision",
+      HEALTHZ: "static collision",
+      readyz: "static collision",
+      "install.md/extra": "static collision",
+    })) {
+      const file = join(shellDir, path);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, body);
+    }
+    await mkdir(outsideDir);
+    await writeFile(outsideFile, outsideBody);
+    await mkdir(join(shellDir, "nested"));
+    await mkdir(join(tempDir, "linked-index"));
+    await symlink(outsideFile, join(shellDir, "external.txt"));
+    await symlink(outsideFile, join(shellDir, "assets/external-12345678.js"));
+    await symlink(outsideDir, join(shellDir, "external-dir"));
+    await symlink(outsideFile, join(shellDir, "nested/index.html"));
+    await symlink(outsideFile, join(tempDir, "linked-index/index.html"));
+    await symlink(join(shellDir, "assets/icon.svg"), join(shellDir, "alias.svg"));
+  });
+
+  afterAll(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  function gateway() {
+    return createGateway({
+      registry,
+      shellDir,
+      fetch: async (request) => new Response(request.url, { status: 401 }),
+    });
+  }
+
+  it.each([
+    ["/api/other/projects", "http://other.example/api/other/projects"],
+    ["/api/legacy", "http://motion.example/api/legacy"],
+    ["/motion-api/projects", "http://motion.example/motion-api/projects"],
+    ["/mcp", "http://motion.example/mcp"],
+    ["/oauth/authorize", "http://motion.example/oauth/authorize"],
+    [
+      "/.well-known/oauth-protected-resource/mcp",
+      "http://motion.example/.well-known/oauth-protected-resource/mcp",
+    ],
+    ["/auth/callback", "http://motion.example/auth/callback"],
+    ["/install.md", "http://motion.example/install.md"],
+    ["/connect/config", "http://motion.example/connect/config"],
+    ["/mcp-ui/example.html", "http://motion.example/mcp-ui/example.html"],
+  ])(
+    "keeps the upstream response for %s ahead of static files and HTML fallback",
+    async (path, upstream) => {
+      const response = await gateway().request(path, { headers: accept });
+      expect(response.status).toBe(401);
+      expect(await response.text()).toBe(upstream);
+    },
+  );
+
+  it.each([
+    ["/healthz", { ok: true }],
+    ["/readyz", { ok: true }],
+    ["/__od/registry", { products: [{ name: "motion" }, { name: "other" }] }],
+  ])("serves gateway JSON at %s ahead of static files", async (path, body) => {
+    const response = await gateway().request(path, { headers: accept });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(body);
+  });
+
+  it("preserves a disabled product's 404 JSON", async () => {
+    const response = await gateway().request("/api/game/projects", { headers: accept });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "product_disabled", product: "game" });
+  });
+
+  it.each([
+    "/HEALTHZ",
+    "/READYZ",
+    "/__OD/registry",
+    "/__OD/hidden",
+    "/.WELL-KNOWN/oauth-authorization-server",
+    "/ASSETS/missing-12345678.js",
+    "/API/motion/projects",
+    "/MOTION-API/projects",
+    "/MCP",
+    "/MCP/collision.txt",
+    "/OAUTH/authorize",
+    "/AUTH/callback",
+    "/CONNECT/config",
+    "/MCP-UI/example.html",
+    "/install.md/",
+    "/install.md/extra",
+  ])("keeps an unmatched gateway or asset path %s out of the shell", async (path) => {
+    const response = await gateway().request(path, { headers: accept });
+    expect.soft(response.status).toBe(404);
+    const body = await response.text();
+    expect(body).not.toContain(page);
+    expect(body).not.toContain("static collision");
+  });
+
+  it.each([
+    "/external.txt",
+    "/assets/external-12345678.js",
+    "/external-dir/external.txt",
+    "/nested",
+  ])("rejects a static request through an out-of-root link at %s", async (path) => {
+    const response = await gateway().request(path, { headers: accept });
+    expect.soft(response.status).toBe(404);
+    expect.soft(response.headers.get("cache-control")).toBeNull();
+    expect(await response.text()).not.toContain(outsideBody);
+  });
+
+  it.each(["/", "/motion/explore", "/index.html"])(
+    "rejects an out-of-root shell index for %s",
+    async (path) => {
+      const app = createGateway({ registry, shellDir: join(tempDir, "linked-index") });
+      const response = await app.request(path, { headers: accept });
+      expect.soft(response.status).toBe(404);
+      expect(await response.text()).not.toContain(outsideBody);
+    },
+  );
+
+  it("serves a link when its target stays inside the shell directory", async () => {
+    const response = await gateway().request("/alias.svg");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("<svg/>");
+  });
+
+  it.each([
+    ["/", "GET"],
+    ["/motion/projects/draft.v2?tab=mine", "GET"],
+    ["/motion/projects/draft.v2", "HEAD"],
+  ])("serves non-cacheable HTML for %s (%s)", async (path, method) => {
+    const response = await gateway().request(path, { method, headers: accept });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toMatch(/^text\/html/);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("vary")).toBe("Accept");
+    expect(await response.text()).toBe(method === "HEAD" ? "" : page);
+  });
+
+  it("serves the shell after its configured directory appears", async () => {
+    const lateDir = join(tempDir, "late");
+    const app = createGateway({ registry, shellDir: lateDir });
+    const path = "/motion/explore";
+    expect((await app.request(path, { headers: accept })).status).toBe(404);
+
+    await mkdir(lateDir);
+    await writeFile(join(lateDir, "index.html"), page);
+
+    const response = await app.request(path, { headers: accept });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(page);
+  });
+
+  it.each([
+    ["while the old directory exists", false],
+    ["after the old directory is removed", true],
+  ])("serves the new shell after an atomic link switch %s", async (_description, removeOld) => {
+    const releases = await mkdtemp(join(tempDir, "releases-"));
+    const blue = join(releases, "blue");
+    const green = join(releases, "green");
+    const active = join(releases, "active");
+    const next = join(releases, "next");
+    const bluePage = "<!doctype html><title>Blue</title>";
+    const greenPage = "<!doctype html><title>Green</title>";
+    await mkdir(blue);
+    await mkdir(green);
+    await writeFile(join(blue, "index.html"), bluePage);
+    await writeFile(join(green, "index.html"), greenPage);
+    await symlink(blue, active);
+    const app = createGateway({ registry, shellDir: active });
+    const path = "/motion/explore";
+    const initial = await app.request(path, { headers: accept });
+    expect(initial.status).toBe(200);
+    expect(await initial.text()).toBe(bluePage);
+
+    await symlink(green, next);
+    await rename(next, active);
+    if (removeOld) await rm(blue, { recursive: true });
+
+    const response = await app.request(path, { headers: accept });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(greenPage);
+  });
+
+  it.each([
+    ["/assets/app-aB2_cD3-.js", "GET", "public, max-age=31536000, immutable", "fixture script"],
+    ["/assets/app-aB2_cD3-.js", "HEAD", "public, max-age=31536000, immutable", ""],
+    ["/assets/icon.svg", "GET", "no-cache", "<svg/>"],
+    ["/index.html", "GET", "no-store", page],
+  ])("serves %s (%s) with cache policy %s", async (path, method, cache, body) => {
+    const response = await gateway().request(path, { method });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe(cache);
+    expect(await response.text()).toBe(body);
+  });
+
+  it.each([
+    ["/", "GET", "*/*"],
+    ["/motion/projects", "GET", "application/json"],
+    ["/motion/projects", "GET", "text/html;q=0, */*"],
+    ["/motion/projects", "POST", "text/html"],
+    ["/assets/missing.js", "GET", "text/html"],
+    ["/.well-known/missing", "GET", "text/html"],
+    ["/__od/missing", "GET", "text/html"],
+    ["/__od/registry", "POST", "text/html"],
+  ])("leaves %s (%s, Accept %s) as a 404", async (path, method, header) => {
+    const response = await gateway().request(path, { method, headers: { accept: header } });
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain(page);
+  });
+
+  it("does not enable the shell without a directory", async () => {
+    const response = await createGateway({ registry }).request("/motion/explore", {
+      headers: accept,
+    });
+    expect(response.status).toBe(404);
+  });
+});

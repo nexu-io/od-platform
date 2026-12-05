@@ -40,8 +40,8 @@ jobs:
         pnpm license:check
         pnpm knip
 
-  # Browser tests of the shell (e2e/, B2a): the shell in the dev server, in a production build and
-  # with an empty registry, against the test products in fixtures/. A separate job, so the gates
+  # Browser tests of the shell (e2e/, B2a): Vite dev and preview with test products in fixtures/,
+  # and the gateway serving the production shell with an empty registry. A separate job, so the gates
   # above stay what od-harness provides. Actions are pinned to commits (the version in the
   # comment), the ones gates.yml uses; Dependabot proposes updates (.github/dependabot.yml).
   browser-tests:
@@ -70,3 +70,13 @@ jobs:
           name: playwright-traces
           path: e2e/test-results/
           retention-days: 7
+
+  gateway-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build gateway image
+        run: docker build --tag od-platform-gateway:ci .

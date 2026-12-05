@@ -363,9 +363,9 @@ element; the reference that follows the contract), `beta` (plain ES modules, Rea
 `delta` (`mount()` fails), `hidden` (built in, but without a service URL in the registry, so
 never shown) and `stray`, a counter-example that breaks the contract on purpose: it puts a node
 into `document.body`, outside its mount element, which only its `unmount()` removes, so the
-tests can check that the shell calls it. Three shells are served, each behind its own gateway:
-the dev server, a production build, and a production build with no products and the
-repository's empty registry.
+tests can check that the shell calls it. Vite dev and Vite preview each use the fixture registry.
+The built gateway also serves the production shell from `dist/` with the repository's empty
+registry.
 
 ```sh
 pnpm build                                            # builds the test products too
