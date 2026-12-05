@@ -3,18 +3,18 @@
 This is the contract between the od-platform shell and openX product apps (Motion, Game,
 …). It lives in two packages:
 
-| Package                           | What it holds                                                                                                                                             |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@opendesignai/contracts`         | Manifest types and validation, the host bridge, capability definitions, negotiation, the manifest JSON Schema. Zero runtime dependencies.                 |
-| `@opendesignai/contracts/testing` | Contract tests a product runs in its own CI: a fake shell and `checkProduct()`.                                                                           |
-| `@opendesignai/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@opendesignai/contracts`.                                                         |
-| `@opendesignai/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). React is a peer dependency. |
+| Package                           | What it holds                                                                                                                                                         |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@opendesignai/contracts`         | Manifest types and validation, the host bridge, capability definitions, negotiation, the manifest JSON Schema. Zero runtime dependencies.                             |
+| `@opendesignai/contracts/testing` | Contract tests a product runs in its own CI: a fake shell and `checkProduct()`.                                                                                       |
+| `@opendesignai/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@opendesignai/contracts`.                                                                     |
+| `@opendesignai/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). Requires React and React DOM `^19.2.0`. |
 
 Status: `0.1.0-alpha.0`. The contract stays pre-release while Motion is the only product on
 it; it gets a stable version after Game joins as the second one. The packages are not
 published yet: they will be published to the public npm registry with the `alpha` dist-tag.
-CI will publish them with npm trusted publishing (OIDC); that is not configured yet. License:
-Apache-2.0.
+CI will publish them with npm trusted publishing (OIDC) after the [manual first release](release.md).
+The license is Apache-2.0.
 
 The rules follow the desktop host contract (`UniversalHostBridge` in openmotion
 `shared/desktop-contract.ts`): only the envelope is frozen, features live in capabilities that
