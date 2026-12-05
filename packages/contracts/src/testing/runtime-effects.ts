@@ -12,7 +12,6 @@ interface RuntimeWatcher {
 }
 
 type Restore = () => void;
-type Track = (details: string[]) => void;
 
 export function watchRuntimeEffects(doc: Document, basePath: string): RuntimeWatcher | undefined {
   const view = doc.defaultView;
@@ -292,14 +291,19 @@ function watchTimers(
   findLeftovers: Restore[],
 ): void {
   const targets = globals && !Object.is(globals, view) ? [view, globals] : [view];
-  const report: Track[] = [];
+  const pending = new Map<
+    TimerHandle,
+    { name: "setTimeout" | "setInterval"; clear: TimerHost["clearTimeout"] }
+  >();
   for (const target of targets) {
     const timers = target as unknown as TimerHost;
-    const pending = new Map<TimerHandle, "setTimeout" | "setInterval">();
     const clearTimeout = timers.clearTimeout.bind(timers);
     const clearInterval = timers.clearInterval.bind(timers);
 
-    for (const name of ["setTimeout", "setInterval"] as const) {
+    for (const [name, clear] of [
+      ["setTimeout", clearTimeout],
+      ["setInterval", clearInterval],
+    ] as const) {
       const set = timers[name].bind(timers);
       restore.push(
         replaceValue(
@@ -315,7 +319,7 @@ function watchTimers(
                   }
                 : callback;
             handle = set(dispatch, delay, ...args);
-            pending.set(handle, name);
+            pending.set(handle, { name, clear });
             return handle;
           },
         ),
@@ -327,21 +331,18 @@ function watchTimers(
     ] as const) {
       restore.push(
         replaceValue(target, name, (handle?: TimerHandle) => {
-          clear(handle);
+          const timer = handle === undefined ? undefined : pending.get(handle);
+          (timer?.clear ?? clear)(handle);
           if (handle !== undefined) pending.delete(handle);
         }),
       );
     }
-    report.push((found) => {
-      for (const [handle, name] of pending) {
-        found.push(name);
-        if (name === "setTimeout") clearTimeout(handle);
-        else clearInterval(handle);
-      }
-    });
   }
   findLeftovers.push(() => {
-    for (const inspect of report) inspect(details);
+    for (const [handle, { name, clear }] of pending) {
+      details.push(name);
+      clear(handle);
+    }
   });
 }
 
