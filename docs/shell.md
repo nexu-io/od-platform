@@ -34,7 +34,7 @@ on 8787.
   ],
   "home": "/motion/explore",
   "defaultLocale": "zh-CN",
-  "links": { "mcpSetup": "/motion/mcp-setup" },
+  "links": { "mcpSetup": "/motion/mcp-setup", "pricing": "https://open-design.ai/pricing/" },
   "services": { "product": "/motion-api", "auth": "/auth" },
   "telemetry": { "sentry": { "environment": "test", "tracesSampleRate": 0.1 } }
 }
@@ -46,7 +46,7 @@ on 8787.
 | `products[].serviceUrl` | `http:` or `https:`, without query or fragment. A path is kept as a prefix (contract §1.4). A product is enabled exactly when it has one; it never leaves the gateway.                    |
 | `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.            |
 | `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.        |
-| `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. `pricing` is the header's Pricing link. `mcpSetup` is reserved for the settings page's MCP link. |
+| `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. `pricing` is used by the header and One Tap. `mcpSetup` is reserved for the settings page's MCP link. |
 | `services`              | Optional map of named same-origin path prefixes with no query or fragment. Names start with a lowercase letter and can contain letters, digits and hyphens, up to 64 characters.          |
 | `telemetry.sentry`      | Optional browser settings. Supports a public DSN, `environment`, `release`, and `tracesSampleRate` from 0 to 1.                                                                           |
 
@@ -63,7 +63,7 @@ The gateway builds the response field by field and keeps each product's upstream
 {
   "products": [{ "name": "motion", "features": { "diskless": true } }],
   "home": "/motion/explore",
-  "links": { "mcpSetup": "/motion/mcp-setup" },
+  "links": { "mcpSetup": "/motion/mcp-setup", "pricing": "https://open-design.ai/pricing/" },
   "services": { "product": "/motion-api", "auth": "/auth" },
   "telemetry": { "sentry": { "environment": "test", "tracesSampleRate": 0.1 } }
 }
@@ -166,27 +166,47 @@ providers (`src/products/mount-session.ts`, `src/bridge/product-bridge.ts`):
   bridge, warns about them and releases them. The bridge then refuses every call with
   `UNSUPPORTED`. An `unmount()` that does not settle within 10 s is given up on and logged.
 
-The shell offers `storage@1`, `projects@1`, `events@1`, `i18n@1`, `chrome@1` and
-`tracking@1` as `available`.
-The other providers in `src/bridge/placeholders.ts` report `degraded`.
+The shell offers `storage@1`, `projects@1`, `events@1`, `i18n@1`, `chrome@1` and `tracking@1` as `available`.
+`session@1` is `available` when `services.product` is configured and `degraded` otherwise.
+The providers in `src/bridge/placeholders.ts` report `degraded`.
 
-| Capability   | Shell behavior                                                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `session@1`  | `getAccount` → `unavailable`; `savePendingIntent` → `UNSUPPORTED`; the rest empty answers.                                                             |
-| `billing@1`  | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                                                     |
-| `tracking@1` | Queues schema-validated events. `flush` sends queued events. Consent, Do Not Track and the deployment policy can disable collection.                   |
-| `i18n@1`     | Owns the active language and announces changes to live products.                                                                                       |
-| `storage@1`  | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                                              |
-| `projects@1` | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.                                     |
-| `events@1`   | Delivers publications to live product bridges and shell subscribers. A product can publish under its own namespace.                                    |
-| `chrome@1`   | Real: `navigate`, `back`, `setTitle`, `setLeaveGuard`, `leaveRequested`. `openSettings` → `UNSUPPORTED` (B2c); `requestSignIn` → `{ started: false }`. |
+| Capability   | Shell behavior                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `session@1`  | Shares the account and active workspace, recovers from 401s, and preserves intents across sign-in.                                   |
+| `billing@1`  | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                                   |
+| `tracking@1` | Queues schema-validated events. `flush` sends queued events. Consent, Do Not Track and the deployment policy can disable collection. |
+| `i18n@1`     | Owns the active language and announces changes to live products.                                        |
+| `storage@1`  | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                            |
+| `projects@1` | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.                   |
+| `events@1`   | Delivers publications to live product bridges and shell subscribers. A product can publish under its own namespace.                  |
+| `chrome@1`   | Handles navigation, leave guards, titles, and sign-in. `openSettings` → `UNSUPPORTED` (B2c).                                         |
 
 The shell stores its own values under `od.shell.v1.*`. During the rollout, writes and removals
-also update the legacy copy for manifest allowlisted keys, the device ID, locale, and theme.
+also update the legacy copy for manifest allowlisted keys and shell-owned preferences,
+including existing session keys.
 The stored theme is a JSON object with `theme` and `embeddedTheme` fields. The legacy theme
 and product preferences share one object, so the storage layer updates their fields independently.
 Build the shell with `VITE_OD_STORAGE_DUAL_WRITE=0` at T0 to stop updating legacy copies.
 One-time reads from legacy storage continue for values without a current copy or migration marker.
+
+### Browser session
+
+| Method, event or shell action                                            | Category   | HTTP interface                                                                                                                                                                                  |
+| ------------------------------------------------------------------------ | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session@1.getAccount`                                                   | Business   | `GET <services.product>/account/summary`. A forced read adds `?refresh=true`.                                                                                                                   |
+| `session@1.reportAuthFailure`                                            | UI control | A reported 401 attempts browser session recovery via silent sign-in before asking the user to sign in again.                                                                                    |
+| `session@1.savePendingIntent`, `readPendingIntent`, `clearPendingIntent` | UI control | Browser storage. Intents expire after 30 minutes and survive the sign-in redirect in the same tab.                                                                                              |
+| `session@1.accountChanged`                                               | UI control | The bridge event carries the new public account summary.                                                                                                                                        |
+| `chrome@1.requestSignIn`                                                 | UI control | `GET <services.auth>/login` with an in-app `returnTo`. Silent sign-in uses `prompt=none` and `<services.auth>/silent-complete`.                                                                 |
+| One Tap                                                                  | UI control | `POST <services.auth>/one-tap/challenge`, then `POST <services.auth>/one-tap`. For Free and Go accounts with Pricing configured, the destination can use `GET <services.auth>/upgrade-handoff`. |
+| Sign out                                                                 | UI control | `POST <services.auth>/logout`. Confirmed logout rotates the tracking device ID and opts this browser out of automatic sign-in until the next sign-in.                                           |
+| Switch workspace                                                         | UI control | `POST <services.product>/account/workspaces/switch`, using the browser session.                                                                                                                 |
+
+The session provider returns `unavailable` when it cannot read a usable summary. Browser tabs
+notify each other of login, logout and workspace changes using BroadcastChannel. Each tab
+reloads its account from the service. The channel carries only a change type and revision.
+For line B, non-browser callers use OAuth 2.1 with PKCE or a PAT. The product service validates
+the bearer token and the gateway forwards the request.
 
 ### Browser telemetry
 
