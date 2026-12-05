@@ -74,7 +74,17 @@ export function createPersistence({
         write(key, null, area, signal),
     };
   };
-  return { shell: scoped("shell"), forProduct: scoped };
+  return {
+    shell: {
+      ...scoped("shell"),
+      removeLegacyTracertConsent(spmA: string | number, environment: string) {
+        try {
+          open("local").removeItem(`tracert:v1:${spmA}:${environment}:default:consent`);
+        } catch {}
+      },
+    },
+    forProduct: scoped,
+  };
 }
 
 type Change = { key: string; value: string | null };

@@ -74,7 +74,25 @@ describe("shellOffer", () => {
         .filter(({ status }) => status === "available")
         .map(({ name }) => name)
         .toSorted(),
-    ).toEqual(["chrome", "events", "projects", "storage"]);
+    ).toEqual(["chrome", "events", "projects", "storage", "tracking"]);
+  });
+});
+
+describe("tracking@1", () => {
+  it("exposes the available provider on the product bridge and disables tracking without configuration", async () => {
+    const { shell } = shellFor({ products: [{ name: "alpha" }] });
+    const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
+    await expect(bridge.capabilities()).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "tracking", version: "1.0.0", status: "available" }),
+      ]),
+    );
+    await expect(bridge.invoke("tracking@1", "track", { event: "session_start" })).resolves.toEqual(
+      {
+        ok: true,
+        data: { accepted: false },
+      },
+    );
   });
 });
 

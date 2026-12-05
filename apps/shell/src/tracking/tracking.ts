@@ -1,0 +1,232 @@
+import { hostErr, hostOk, isPlainObject, provideCapability } from "@opendesignai/contracts";
+import type { Tracert } from "@powerformer/tracert";
+import type { createPersistence } from "../storage/persistence.ts";
+import { trackingApi } from "./api.ts";
+import { browserDiagnostics } from "./browser-diagnostics.ts";
+import type { TrackingConfig } from "./config.ts";
+import { posthogQueue, type StudioEvent } from "./posthog.ts";
+import { allowedInCloud, validProperties } from "./schema.ts";
+import { captureTracert, initializeTracert } from "./tracert.ts";
+
+export const CONSENT_KEY = "tracking-consent";
+const DEVICE_KEY = "device-id";
+const deviceFormat = /^[A-Za-z0-9._-]{8,128}$/;
+const deviceEncoder = new TextEncoder();
+
+export function createTracking(
+  prefix: string | undefined,
+  storage: ReturnType<typeof createPersistence>["shell"],
+) {
+  const api = trackingApi(prefix);
+  let config: TrackingConfig | null = null;
+  let loading: Promise<void> | undefined;
+  let retryAt = 0;
+  let controller: AbortController | undefined;
+  let tracert: Tracert | null = null;
+  let device: string | undefined;
+  let userId: string | null = null;
+  let localConsent: boolean | undefined;
+  let generation = 0;
+
+  function getDeviceId(): string {
+    if (device) return device;
+    try {
+      const stored = storage.get(DEVICE_KEY)?.trim();
+      if (stored && deviceFormat.test(stored)) return (device = stored);
+      device ??= crypto.randomUUID();
+      storage.set(DEVICE_KEY, device);
+    } catch {
+      device ??= crypto.randomUUID();
+    }
+    return device;
+  }
+
+  function consent() {
+    if (localConsent !== undefined) return localConsent;
+    try {
+      return storage.get(CONSENT_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  }
+
+  function allowed() {
+    return (typeof navigator === "undefined" || navigator.doNotTrack !== "1") && consent();
+  }
+
+  const queue = posthogQueue(api.sendEvents, () => allowed() && config?.posthogEnabled === true);
+  const diagnostics = browserDiagnostics(api, allowed);
+
+  function discard() {
+    generation += 1;
+    queue.reset();
+    tracert?.destroy();
+    tracert = null;
+  }
+
+  function syncConsent() {
+    if (allowed()) return;
+    controller?.abort();
+    discard();
+    diagnostics.discard();
+  }
+
+  function setConsent(value: boolean) {
+    try {
+      storage.set(CONSENT_KEY, value ? "on" : "off");
+      localConsent = undefined;
+    } catch {
+      localConsent = value;
+    }
+    syncConsent();
+  }
+
+  function setIdentity(nextUserId: string | null) {
+    const next = nextUserId?.trim() || null;
+    if (next === userId) return;
+    if (userId !== null) {
+      discard();
+      device = crypto.randomUUID();
+      try {
+        storage.set(DEVICE_KEY, device);
+      } catch {
+        // fail-open: the rotated id is still used in this page.
+      }
+    }
+    userId = next;
+  }
+
+  async function readConfig(signal: AbortSignal) {
+    try {
+      const parsed = await api.configuration(signal);
+      if (!signal.aborted) {
+        config = parsed;
+        if (!parsed) retryAt = Date.now() + 30_000;
+      }
+    } catch {
+      if (!signal.aborted) retryAt = Date.now() + 30_000;
+    }
+  }
+
+  function ready() {
+    if (!api.configured || !allowed()) return;
+    if (loading && !controller?.signal.aborted) return loading;
+    if (config && (!config.tracert || tracert)) return;
+    if (Date.now() < retryAt) return;
+    const request = new AbortController();
+    controller = request;
+    const run = async () => {
+      if (!config) await readConfig(request.signal);
+      if (config?.tracert && !request.signal.aborted) {
+        try {
+          const client = await initializeTracert(
+            config.tracert,
+            () => ({ deviceId: getDeviceId(), userId }),
+            () => allowed() && !request.signal.aborted,
+            storage,
+          );
+          if (request.signal.aborted) client?.destroy();
+          else tracert = client;
+        } catch {
+          retryAt = Date.now() + 30_000;
+        }
+      }
+    };
+    loading = run().finally(() => {
+      if (controller !== request) return;
+      loading = undefined;
+      controller = undefined;
+    });
+    return loading;
+  }
+
+  async function track(product: string, params: unknown, signal?: AbortSignal) {
+    if (signal?.aborted) return hostErr("ABORTED", "Tracking call cancelled");
+    if (!api.configured || !allowed()) return hostOk({ accepted: false });
+    const current = generation;
+    await ready();
+    if (signal?.aborted) return hostErr("ABORTED", "Tracking call cancelled");
+    if (current !== generation || !allowed() || !config?.enabled)
+      return hostOk({ accepted: false });
+    if (
+      !isPlainObject(params) ||
+      typeof params.event !== "string" ||
+      Object.keys(params).some((key) => key !== "event" && key !== "properties")
+    ) {
+      return hostErr("INVALID_PARAMS", "Expected a tracking event");
+    }
+    const { event, properties = {} } = params;
+    if (!validProperties(event, properties)) {
+      return hostErr("INVALID_PARAMS", "Event or properties are outside the tracking schema");
+    }
+    if (config.allowlistEnabled && !allowedInCloud(event, properties)) {
+      return hostOk({ accepted: false });
+    }
+    const item: StudioEvent = {
+      event,
+      event_id: crypto.randomUUID(),
+      occurred_at: new Date().toISOString(),
+      entrypoint: "studio",
+      device_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+      utc_offset_minutes: -new Date().getTimezoneOffset(),
+      properties: { ...properties },
+    };
+    if (deviceEncoder.encode(JSON.stringify(item)).byteLength > 4_000) {
+      return hostErr("INVALID_PARAMS", "Tracking event exceeds the batch size limit");
+    }
+    if (config.posthogEnabled) {
+      const queued = queue.enqueue(item, getDeviceId());
+      if (queued === "duplicate") return hostErr("CONFLICT", "Duplicate tracking event");
+      if (queued === "full") return hostErr("BUSY", "Tracking queue is full");
+      if (queued === "disabled") return hostOk({ accepted: false });
+    }
+    const captured = tracert ? captureTracert(tracert, product, item) : null;
+    if (
+      !config.posthogEnabled &&
+      captured?.status === "dropped" &&
+      captured.reason === "QUEUE_FULL"
+    ) {
+      return hostErr("BUSY", "Tracking queue is full");
+    }
+    return hostOk({ accepted: config.posthogEnabled || captured?.status === "accepted" });
+  }
+
+  async function flushOnHide(signal?: AbortSignal) {
+    if (!allowed() || signal?.aborted) {
+      syncConsent();
+      return;
+    }
+    // Tracert's own lifecycle listeners already send its queue with Beacon.
+    await Promise.all([queue.flush(signal), diagnostics.flush()]);
+  }
+
+  async function flush(signal?: AbortSignal) {
+    const client = !signal?.aborted && allowed() ? tracert : null;
+    await Promise.all([flushOnHide(signal), client?.flush({ timeoutMs: 2_000 })]);
+  }
+
+  return {
+    track,
+    flush,
+    flushOnHide,
+    allowed,
+    consent,
+    setConsent,
+    syncConsent,
+    setIdentity,
+    diagnostics,
+  };
+}
+
+export function trackingProvider(
+  tracking: Pick<ReturnType<typeof createTracking>, "track" | "flush">,
+  product: string,
+) {
+  return provideCapability("tracking@1", {
+    track: (params, { signal }) => tracking.track(product, params, signal),
+    async flush(_params, { signal }) {
+      await tracking.flush(signal);
+      return hostOk(null);
+    },
+  });
+}

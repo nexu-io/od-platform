@@ -35,11 +35,6 @@ export function placeholderProviders(locale: string): HostCapabilityProvider[] {
       PLACEHOLDER,
     ),
     provideCapability(
-      "tracking@1",
-      { track: () => hostOk({ accepted: false }), flush: () => hostOk(null) },
-      PLACEHOLDER,
-    ),
-    provideCapability(
       "i18n@1",
       {
         getLocale: () => hostOk({ locale }),

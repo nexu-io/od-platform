@@ -28,9 +28,7 @@ export function record(event: ShellEvent): void {
 
 /**
  * Something the shell let through unchecked because a product breaks a rule of the contract
- * (§1.2). Development builds warn in the console, diagnostics builds record the event, and
- * production builds say nothing yet: once the shell provides `tracking@1` (B2b), it reports
- * these there.
+ * (§1.2). Development builds warn in the console and diagnostics builds record the event.
  */
 export function reportUnchecked(event: ShellEvent, warning: string): void {
   record(event);

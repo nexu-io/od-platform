@@ -7,7 +7,8 @@
   "version": "0.0.0",
   "od": {
     "kind": "product",
-    "capabilities": ["chrome@1", "events@1", "i18n@1"],
+    "capabilities": ["chrome@1", "events@1", "i18n@1", "tracking@1"],
+    "tracking": { "product": "fixture-alpha" },
     "app": {
       "mount": { "expose": "./App", "version": "1" },
       "nav": [

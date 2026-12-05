@@ -8,6 +8,7 @@ import { loadRegistry } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { createShell } from "./shell.ts";
+import { installShellTelemetry } from "./tracking/shell-events.ts";
 import { ShellContext } from "./ui/context.ts";
 import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
@@ -17,8 +18,11 @@ const container = document.getElementById("root");
 if (!container) throw new Error("#root is missing from index.html");
 
 installChunkReload();
+let telemetry: ReturnType<typeof installShellTelemetry> | undefined;
 // Before any router exists, so it sees every traversal first.
-const history = installHistoryCoordinator(window);
+const history = installHistoryCoordinator(window, (traversal) =>
+  telemetry?.uncheckedTraversal(traversal),
+);
 const root = createRoot(container);
 root.render(<p className="od-boot od:p-5">Loading…</p>);
 
@@ -40,6 +44,7 @@ const shell = createShell({
   defaultTitle: document.title,
   storage: { dualWrite: import.meta.env.VITE_OD_STORAGE_DUAL_WRITE !== "0" },
 });
+telemetry = installShellTelemetry(shell);
 const router = createShellRouter(shell);
 shell.navigation = createNavigation({
   router,

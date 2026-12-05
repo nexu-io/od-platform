@@ -1,6 +1,10 @@
 {
   "products": [
-    { "name": "alpha", "serviceUrl": "http://127.0.0.1:9", "features": { "fixtureBanner": true } },
+    {
+      "name": "alpha",
+      "serviceUrl": "http://127.0.0.1:18792",
+      "features": { "fixtureBanner": true }
+    },
     { "name": "beta", "serviceUrl": "http://127.0.0.1:9" },
     { "name": "gamma", "serviceUrl": "http://127.0.0.1:9" },
     { "name": "delta", "serviceUrl": "http://127.0.0.1:9" },
