@@ -642,12 +642,16 @@ each check are in [contract tests](contract-tests.md).
      (or the previous `main` on a push), locally the merge base with `origin/main`. A removed
      export, a changed declaration, a removed member or a new required member fails; new
      exports, new optional members (`name?:`, at any depth), new optional trailing parameters
-     and new members of an open union (below) pass. The order of union members does not
-     matter. "At any depth" follows properties whose type is an object literal or an array of
-     one (`{ … }[]`, `Array<{ … }>`, their `readonly` forms, nested): an array element gains
-     optional members like any object type, so `items: { id: string }[]` may become
-     `items: { id: string; label?: string }[]`. Other types, and the parameters and return
-     types of functions and methods, are compared as written.
+     (of a function, of an interface method and of a property of function type, at any depth)
+     and new members of an open union (below) pass. A new trailing parameter is optional when it
+     is `name?:` or a rest parameter of an array type (`...more: T[]`); a rest parameter of a
+     tuple type (`...more: [at: number]`), or of any other type, counts as required. The order of
+     union members does not matter. "At any depth" follows properties whose type is an object
+     literal or an array of one (`{ … }[]`, `Array<{ … }>`, their `readonly` forms, nested): an
+     array element gains optional members like any object type, so `items: { id: string }[]` may
+     become `items: { id: string; label?: string }[]`. Other types, and the parameters and
+     return types of functions and methods, are compared as written; so are a function type in a
+     union, as an array element, as a parameter or as a return type, and the methods of a class.
      `pnpm api:update` refuses to write snapshots that fail this check, so breaking
      changes are blocked by CI, not by review; `api:update` is only for additions.
 
@@ -723,6 +727,8 @@ Decided in this version:
   (§6).
 - The API guard follows the elements of arrays of object literals: an element gains optional
   members like any object type (§6).
+- Interface methods and properties of function type gain optional trailing parameters like
+  functions (§6).
 - Motion keeps all of its pages during the pilot
   ([Motion's migration](motion-migration.md#2-urls)), and the settings page's MCP section only
   links to Motion's MCP setup page (§2, `chrome@1`).

@@ -8,8 +8,8 @@
 // - a name that disappears is breaking;
 // - a declaration that changes is breaking, except for additions that cannot break anyone:
 //   a new optional member (`name?:`) in an object type or interface, at any depth, a new
-//   optional trailing parameter of a function, and a new member of a union listed in
-//   `WIDENABLE_UNIONS`;
+//   optional trailing parameter of a function, of an interface method or of a property whose
+//   type is a function type, and a new member of a union listed in `WIDENABLE_UNIONS`;
 // - a new required member is breaking: old products or hosts do not provide it.
 // Names that only exist in the current API are additions.
 //
@@ -21,9 +21,20 @@
 // compared the same way whether products or the shell provide it (a capability's `params` or
 // its `result`): either side may be older than the other, which is why only optional members
 // may be added. Any other type is compared as written, so a new optional member inside it is a
-// change: a union such as `{ … } | null`, a function type, and the parameters and return type
-// of a function or method (inputs included). A named type (`Entry[]`) changes through its own
-// declaration, which these rules cover.
+// change: a union such as `{ … } | null`, and the parameters and return type of a function or
+// method (inputs included). A named type (`Entry[]`) changes through its own declaration, which
+// these rules cover.
+//
+// A method of an interface or object type (`add(x: T): void`) and a property whose type is a
+// function type (`onChange: (x: T) => void`, `<T>(…) => …`) are compared like a function, at
+// any depth: a new optional parameter (`name?:`) or a rest parameter of an array type at the
+// end is an addition; a new required parameter, a new rest parameter of any other type (a tuple
+// such as `...args: [at: number]` can require arguments), a changed or removed parameter,
+// changed type parameters and a changed return type break. The member keeps its form (method
+// or property, optional or not, readonly or not).
+// Function types elsewhere are compared as written: in a union, as an array element, as a
+// parameter or a return type; so are construct signatures, accessors, and the methods and
+// properties of function type declared in a class body.
 
 /**
  * Output unions that may gain members within a major: values the shell hands to products, for
@@ -266,7 +277,8 @@ function compareDeclarations(name, before, after) {
   const objectAfter = objectShape(after);
   if (objectBefore && objectAfter) {
     if (objectBefore.head !== objectAfter.head) return [`${name}: declaration changed`];
-    return compareMembers(name, objectBefore.body, objectAfter.body);
+    const signatures = !/^class\b/.test(objectBefore.head);
+    return compareMembers(name, objectBefore.body, objectAfter.body, signatures);
   }
   const fnBefore = functionShape(before);
   const fnAfter = functionShape(after);
@@ -274,7 +286,11 @@ function compareDeclarations(name, before, after) {
   return [`${name}: declaration changed`];
 }
 
-function compareMembers(path, before, after) {
+/**
+ * Problems between two object type bodies. `signatures`: whether methods and properties of
+ * function type compare like functions (not for the members of a class).
+ */
+function compareMembers(path, before, after, signatures = true) {
   const problems = [];
   const membersBefore = members(before);
   const membersAfter = members(after);
@@ -285,11 +301,17 @@ function compareMembers(path, before, after) {
       continue;
     }
     if (counterpart.code === member.code) continue;
+    const at = `${path}.${key}`;
     const inner =
-      member.type !== null && counterpart.type !== null && member.prefix === counterpart.prefix
-        ? compareTypes(`${path}.${key}`, member.type, counterpart.type)
-        : null;
-    problems.push(...(inner ?? [`${path}.${key}: changed (${member.code} → ${counterpart.code})`]));
+      member.prefix !== counterpart.prefix
+        ? null
+        : member.type !== null && counterpart.type !== null
+          ? (compareTypes(at, member.type, counterpart.type) ??
+            (signatures ? compareSignatures(at, member.type, counterpart.type, "=>") : null))
+          : member.method !== null && counterpart.method !== null && signatures
+            ? compareSignatures(at, member.method, counterpart.method, ":")
+            : null;
+    problems.push(...(inner ?? [`${at}: changed (${member.code} → ${counterpart.code})`]));
   }
   for (const [key, member] of membersAfter) {
     if (!membersBefore.has(key) && !member.optional) {
@@ -357,11 +379,57 @@ function compareFunctions(name, before, after) {
     if (after.params[index] !== param) problems.push(`${name}: parameter ${index + 1} changed`);
   });
   for (const param of after.params.slice(before.params.length)) {
-    if (!/^(?:\.\.\.|[\w$]+\?:)/.test(param)) {
+    if (!isOptionalParameter(param)) {
       problems.push(`${name}: required parameter added (${param})`);
     }
   }
   return problems;
+}
+
+/**
+ * True for a parameter a caller may leave out: `name?: T`, or a rest parameter whose type is an
+ * array type as a whole (`...name: T[]`, `readonly T[]`, `Array<T>`, `ReadonlyArray<T>`). A rest
+ * parameter of any other type can require arguments, so adding it breaks: a tuple
+ * (`...args: [at: number]`), or a union that only ends in an array (`[at: number] | number[]`).
+ */
+function isOptionalParameter(param) {
+  if (/^[\w$]+\?:/.test(param)) return true;
+  const type = /^\.\.\.[\w$]+:(.+)$/.exec(param)?.[1];
+  const array = type === undefined ? null : arrayType(type);
+  if (array === null) return false;
+  // `Array<T>` and `(T)[]` enclose their element. A bare `T[]` is the whole type only when nothing
+  // in `T` outside brackets binds looser than `[]`: no `|`, `&`, `=>`, `?` (a conditional type)
+  // or space (`keyof A`, `A extends B`).
+  if (!/(?:^| )T\[\]$/.test(array.form)) return true;
+  return [..."|&=? "].every((char) => indexAtDepth(array.element, char) === -1);
+}
+
+/**
+ * Problems between two call signatures, `<…>(…): R` of a method (`returns` is `:`) or
+ * `<…>(…) => R` of a function type (`=>`), compared like functions; null when either is not
+ * one, which the caller reports as a changed member.
+ */
+function compareSignatures(path, before, after, returns) {
+  const shapeBefore = signatureShape(before, returns);
+  const shapeAfter = signatureShape(after, returns);
+  return shapeBefore && shapeAfter ? compareFunctions(path, shapeBefore, shapeAfter) : null;
+}
+
+/** `<T>(a: A, b?: B): R` (or `=> R`): type parameters, parameters and return type; or null. */
+function signatureShape(code, returns) {
+  let open = 0;
+  if (code.startsWith("<")) {
+    open = matching(code, 0) + 1;
+    if (open === 0) return null;
+  }
+  if (code[open] !== "(") return null;
+  const end = matching(code, open);
+  if (end === -1 || !code.startsWith(returns, end + 1)) return null;
+  return {
+    head: code.slice(0, open),
+    params: splitAtDepth(code.slice(open + 1, end), ","),
+    returns: code.slice(end + 1 + returns.length),
+  };
 }
 
 /** `interface X<…> extends Y { … }` or `type X<…> = { … }`: the part before `{` and the body. */
@@ -390,6 +458,8 @@ function functionShape(code) {
 /**
  * Members of an object type body, keyed by property or method name. `type` is the type of a
  * property (`name: type`), for comparing it by its members; null for methods and the rest.
+ * `method` is the call signature of a method (`<T>(…): R`); null for properties, accessors
+ * (`get`, `set`), construct signatures (`new (…)`) and the rest.
  */
 function members(body) {
   const result = new Map();
@@ -401,11 +471,13 @@ function members(body) {
     let key = match ? match[2] : code;
     let suffix = 2;
     while (result.has(key)) key = `${match ? match[2] : code}#${suffix++}`;
+    const method = match !== null && match[4] !== ":" && match[1] === "" && match[2] !== "new";
     result.set(key, {
       code,
       optional: Boolean(match?.[3]),
       prefix: match ? `${match[1]}${match[3] ?? ""}` : code,
       type: match && match[4] === ":" ? code.slice(match[0].length) : null,
+      method: method ? code.slice(match[0].length - 1) : null,
     });
   }
   return result;

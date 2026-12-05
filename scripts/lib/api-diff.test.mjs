@@ -115,6 +115,27 @@ describe("compareApis: additions pass", () => {
     expect(check(required).breaking).toEqual([
       "storageKey: required parameter added (schemaVersion:number)",
     ]);
+    const restTuple = edit(BASE, [
+      "key: string): string",
+      "key: string, ...extra: [schemaVersion: number]): string",
+    ]);
+    expect(check(restTuple).breaking).toEqual([
+      "storageKey: required parameter added (...extra:[schemaVersion:number])",
+    ]);
+    const restArray = edit(BASE, [
+      "key: string): string",
+      "key: string, ...extra: number[]): string",
+    ]);
+    expect(check(restArray).breaking).toEqual([]);
+    // A union is no array type, even when it ends in one: `[schemaVersion: number]` requires
+    // an argument, and a function type taking fewer parameters no longer fits.
+    const restUnion = edit(BASE, [
+      "key: string): string",
+      "key: string, ...extra: [schemaVersion: number] | number[]): string",
+    ]);
+    expect(check(restUnion).breaking).toEqual([
+      "storageKey: required parameter added (...extra:[schemaVersion:number]|number[])",
+    ]);
   });
 
   it("rejects a changed union, return type or declaration kind", () => {
@@ -514,6 +535,246 @@ describe.each([...Object.entries(ELEMENT_CASES), ...Object.entries(UNCHANGED_CAS
   (_group, cases) => {
     it.each(cases)("$title", ({ edits, breaking = [] }) => {
       expect(check(edit(ARRAYS, ...edits), ARRAYS)).toEqual({ breaking, added: [], widened: [] });
+    });
+  },
+);
+
+// Interface methods and properties of function type, next to a plain function: a new optional
+// trailing parameter is an addition for all of them alike. Function types elsewhere (in a union,
+// as an array element, as a parameter) and class members stay compared as written.
+const SIGNATURES = `export interface Host {
+  add(items: string[]): void;
+  remove?(id: string): boolean;
+  pick<T>(list: T[]): T;
+  readonly onChange: (products: readonly string[]) => void;
+  later: ((id: string) => void) | null;
+  callbacks: ((id: string) => void)[];
+  watch(listener: (id: string) => void): () => void;
+  get size(): number;
+  nested: { run(id: string): void; stop: (id: string) => void };
+  handlers: { run: (id: string) => void }[];
+  make: new (id: string) => Host;
+}
+export type Bridge = {
+  invoke: <T = unknown>(capability: string, method: string) => Promise<T>;
+  subscribe(capability: string, event: string): () => void;
+};
+export declare class Store {
+  get(key: string): string;
+}
+export declare function storageKey(product: string, key: string): string;
+`;
+
+/**
+ * One edit of \`SIGNATURES\` per row, as in the array tables: \`breaking\` names the member; a row
+ * without it must pass as an addition.
+ *
+ * @type {Record<string, ArrayCase[]>}
+ */
+const SIGNATURE_CASES = {
+  "a new optional trailing parameter: an addition, as for a function": [
+    {
+      title: "a plain function (unchanged rule)",
+      edits: [
+        [
+          "product: string, key: string): string",
+          "product: string, key: string, v?: number): string",
+        ],
+      ],
+    },
+    {
+      title: "an interface method",
+      edits: [["add(items: string[]): void", "add(items: string[], at?: number): void"]],
+    },
+    {
+      title: "an optional interface method",
+      edits: [["remove?(id: string): boolean", "remove?(id: string, force?: boolean): boolean"]],
+    },
+    {
+      title: "a generic interface method",
+      edits: [["pick<T>(list: T[]): T", "pick<T>(list: T[], fallback?: T): T"]],
+    },
+    {
+      title: "a method of a type literal",
+      edits: [["event: string): () => void", "event: string, once?: boolean): () => void"]],
+    },
+    {
+      title: "a property of function type",
+      edits: [["readonly string[]) => void", "readonly string[], reason?: string) => void"]],
+    },
+    {
+      title: "a generic property of function type",
+      edits: [
+        [
+          "method: string) => Promise<T>",
+          "method: string, params?: Record<string, unknown>) => Promise<T>",
+        ],
+      ],
+    },
+    {
+      title: "a rest parameter",
+      edits: [["add(items: string[]): void", "add(items: string[], ...more: string[][]): void"]],
+    },
+    {
+      title: "two optional parameters at once",
+      edits: [["add(items: string[]): void", "add(items: string[], a?: number, b?: string): void"]],
+    },
+    {
+      title: "a method of an object literal property",
+      edits: [["run(id: string): void;", "run(id: string, force?: boolean): void;"]],
+    },
+    {
+      title: "a property of function type in an object literal property",
+      edits: [["stop: (id: string) => void }", "stop: (id: string, force?: boolean) => void }"]],
+    },
+    {
+      title: "a property of function type in an array element",
+      edits: [["run: (id: string) => void }[]", "run: (id: string, force?: boolean) => void }[]"]],
+    },
+  ],
+  "anything else that changes a method or a property of function type: breaking": [
+    {
+      title: "a new required parameter of a method",
+      edits: [["add(items: string[]): void", "add(items: string[], at: number): void"]],
+      breaking: ["Host.add: required parameter added (at:number)"],
+    },
+    {
+      title: "a new required parameter of a property of function type",
+      edits: [["readonly string[]) => void", "readonly string[], reason: string) => void"]],
+      breaking: ["Host.onChange: required parameter added (reason:string)"],
+    },
+    {
+      title: "an optional and then a required parameter",
+      edits: [["add(items: string[]): void", "add(items: string[], a?: number, b: string): void"]],
+      breaking: ["Host.add: required parameter added (b:string)"],
+    },
+    {
+      title: "a rest parameter of a tuple type, which requires an argument (method)",
+      edits: [["add(items: string[]): void", "add(items: string[], ...more: [at: number]): void"]],
+      breaking: ["Host.add: required parameter added (...more:[at:number])"],
+    },
+    {
+      title:
+        "a rest parameter of a tuple type, which requires an argument (property of function type)",
+      edits: [
+        [
+          "readonly string[]) => void",
+          "readonly string[], ...rest: [string, ...number[]]) => void",
+        ],
+      ],
+      breaking: ["Host.onChange: required parameter added (...rest:[string,...number[]])"],
+    },
+    {
+      title: "a parameter of a method changes its type",
+      edits: [["add(items: string[]): void", "add(items: number[]): void"]],
+      breaking: ["Host.add: parameter 1 changed"],
+    },
+    {
+      title: "a parameter of a property of function type changes its type",
+      edits: [["(products: readonly string[]) =>", "(products: string[]) =>"]],
+      breaking: ["Host.onChange: parameter 1 changed"],
+    },
+    {
+      title: "a parameter becomes optional",
+      edits: [["add(items: string[]): void", "add(items?: string[]): void"]],
+      breaking: ["Host.add: parameter 1 changed"],
+    },
+    {
+      title: "a parameter is removed",
+      edits: [["remove?(id: string): boolean", "remove?(): boolean"]],
+      breaking: ["Host.remove: parameter 1 changed"],
+    },
+    {
+      title: "a parameter is renamed",
+      edits: [["add(items: string[]): void", "add(list: string[]): void"]],
+      breaking: ["Host.add: parameter 1 changed"],
+    },
+    {
+      title: "the return type changes",
+      edits: [["remove?(id: string): boolean", "remove?(id: string, force?: boolean): void"]],
+      breaking: ["Host.remove: signature changed"],
+    },
+    {
+      title: "the return type of a property of function type changes",
+      edits: [["readonly string[]) => void", "readonly string[], reason?: string) => boolean"]],
+      breaking: ["Host.onChange: signature changed"],
+    },
+    {
+      title: "the type parameters change",
+      edits: [["<T = unknown>(capability", "<T = string>(capability"]],
+      breaking: ["Bridge.invoke: signature changed"],
+    },
+    {
+      title: "a method becomes optional",
+      edits: [["add(items: string[]): void", "add?(items: string[], at?: number): void"]],
+      breaking: [about("Host.add")],
+    },
+    {
+      title: "an optional method becomes required",
+      edits: [["remove?(id: string)", "remove(id: string)"]],
+      breaking: [about("Host.remove")],
+    },
+    {
+      title: "a property of function type loses readonly",
+      edits: [["readonly onChange:", "onChange:"]],
+      breaking: [about("Host.onChange")],
+    },
+    {
+      title: "a method becomes a property of function type",
+      edits: [["add(items: string[]): void", "add: (items: string[], at?: number) => void"]],
+      breaking: [about("Host.add")],
+    },
+  ],
+  "a new optional parameter elsewhere: compared as written, as before": [
+    {
+      title: "a function type in a union",
+      edits: [["((id: string) => void) | null", "((id: string, force?: boolean) => void) | null"]],
+      breaking: [about("Host.later")],
+    },
+    {
+      title: "a function type as an array element",
+      edits: [["((id: string) => void)[]", "((id: string, force?: boolean) => void)[]"]],
+      breaking: [about("Host.callbacks")],
+    },
+    {
+      title: "a function type as a parameter",
+      edits: [
+        ["(listener: (id: string) => void)", "(listener: (id: string, at?: number) => void)"],
+      ],
+      breaking: ["Host.watch: parameter 1 changed"],
+    },
+    {
+      title: "a function type as a return type",
+      edits: [["void): () => void;\n  get", "void): (all?: boolean) => void;\n  get"]],
+      breaking: ["Host.watch: signature changed"],
+    },
+    {
+      title: "a construct signature",
+      edits: [["new (id: string) => Host", "new (id: string, at?: number) => Host"]],
+      breaking: [about("Host.make")],
+    },
+    {
+      title: "a getter",
+      edits: [["get size(): number", "get size(): number | null"]],
+      breaking: [about("Host.size")],
+    },
+    {
+      title: "a class method",
+      edits: [["get(key: string): string;", "get(key: string, area?: string): string;"]],
+      breaking: [about("Store.get")],
+    },
+  ],
+};
+
+describe.each(Object.entries(SIGNATURE_CASES))(
+  "compareApis: interface methods and properties of function type, %s",
+  (_group, cases) => {
+    it.each(cases)("$title", ({ edits, breaking = [] }) => {
+      expect(check(edit(SIGNATURES, ...edits), SIGNATURES)).toEqual({
+        breaking,
+        added: [],
+        widened: [],
+      });
     });
   },
 );
