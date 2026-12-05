@@ -127,6 +127,9 @@ function stubBroadcast() {
       }
     },
   );
+  return (data: unknown) => {
+    for (const peer of channels) peer.dispatchEvent(new MessageEvent("message", { data }));
+  };
 }
 
 afterEach(() => {
@@ -381,7 +384,16 @@ it.each(["QuotaExceededError", "SecurityError"] as const)(
 const example = { action: "open", returnTo: "/alpha/list" };
 const noTrack = async () => {};
 
+function stubSilentPage() {
+  vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(function (
+    this: HTMLIFrameElement,
+  ) {
+    this.srcdoc = "<title>Silent sign-in</title>";
+  });
+}
+
 it("N1 recovery shares a single frame and one forced read across mixed callers", async () => {
+  stubSilentPage();
   const service = stubService();
   const { session } = setup({ track: noTrack });
   await session.getAccount();
@@ -392,17 +404,20 @@ it("N1 recovery shares a single frame and one forced read across mixed callers",
     session.reportAuthFailure({ status: 401 }),
     session.getAccount(false),
   ];
-  const frames = attach.mock.calls.map(([n]) => n).filter((n) => n instanceof HTMLIFrameElement);
+  const frames = attach.mock.calls
+    .map(([node]) => node)
+    .filter((node) => node instanceof HTMLIFrameElement);
   expect(frames).toHaveLength(1);
   frames[0]?.dispatchEvent(new Event("load"));
   await Promise.all(pending);
   expect(
-    service.request.mock.calls.filter(([u]) => String(u).includes("refresh=true")),
+    service.request.mock.calls.filter(([url]) => String(url).includes("refresh=true")),
   ).toHaveLength(1);
   expect(frames[0]?.isConnected).toBe(false);
 });
 
 it("N2 logout cancels concurrent silent recovery and leaves no attached frame", async () => {
+  stubSilentPage();
   stubService();
   const { session } = setup({ track: noTrack });
   await session.getAccount();
@@ -423,7 +438,9 @@ it("N3 repeated logout during telemetry wait submits only one logout", async () 
   expect(session.requestSignIn()).toBe(false);
   gate.resolve();
   await Promise.all(pending);
-  expect(service.request.mock.calls.filter(([u]) => String(u).endsWith("/logout"))).toHaveLength(1);
+  expect(
+    service.request.mock.calls.filter(([url]) => String(url).endsWith("/logout")),
+  ).toHaveLength(1);
 });
 
 it("N4 failed logout preserves pending action and retry clears it", async () => {
@@ -465,7 +482,7 @@ it("N6 intent return path takes precedence over remembered recovery path", async
 });
 
 it("N7 peer logout clears pending state before the summary finishes", async () => {
-  stubBroadcast();
+  const broadcast = stubBroadcast();
   const service = stubService();
   const storage = persistence();
   const { session } = setup({ storage, track: noTrack });
@@ -475,7 +492,7 @@ it("N7 peer logout clears pending state before the summary finishes", async () =
   storage.set("auth.login-pending", "1", "session");
   const hold = Promise.withResolvers<Response>();
   service.request.mockImplementationOnce(() => hold.promise);
-  new BroadcastChannel("om_onetap_sync").postMessage({
+  broadcast({
     type: "logout",
     at: Date.now(),
     revision: "update-1",
@@ -511,6 +528,7 @@ it("N11 explicit intent clear maps a quota failure to QUOTA_EXCEEDED", async () 
 });
 
 it("R1 interactive sign-in cancels an outstanding silent retry", async () => {
+  stubSilentPage();
   const service = stubService();
   vi.spyOn(location, "assign").mockImplementation(() => {});
   const { session } = setup({ track: noTrack });
@@ -527,6 +545,7 @@ it("R1 interactive sign-in cancels an outstanding silent retry", async () => {
 });
 
 it("R2 unrelated status during recovery keeps the original retry", async () => {
+  stubSilentPage();
   stubService();
   const { session } = setup({ track: noTrack });
   await session.getAccount();
@@ -541,15 +560,14 @@ it("R2 unrelated status during recovery keeps the original retry", async () => {
 });
 
 it("R3 duplicate login broadcasts refresh exactly once", async () => {
-  stubBroadcast();
+  const broadcast = stubBroadcast();
   const service = stubService();
   const { session } = setup({ track: noTrack });
   session.start();
   await session.getAccount();
-  const peer = new BroadcastChannel("om_onetap_sync");
   const notice = { type: "login", at: 61, revision: "once" };
-  peer.postMessage(notice);
-  peer.postMessage(notice);
+  broadcast(notice);
+  broadcast(notice);
   await session.getAccount();
   expect(
     service.request.mock.calls.filter(([url]) => String(url).includes("refresh=true")),
@@ -557,13 +575,13 @@ it("R3 duplicate login broadcasts refresh exactly once", async () => {
 });
 
 it("R4 peer workspace refresh keeps a same-account pending action", async () => {
-  stubBroadcast();
+  const broadcast = stubBroadcast();
   stubService();
   const { session } = setup({ track: noTrack });
   session.start();
   await session.getAccount();
   session.intents.save(example);
-  new BroadcastChannel("om_onetap_sync").postMessage({
+  broadcast({
     type: "workspace",
     at: 71,
     revision: "workspace",
@@ -680,7 +698,7 @@ it("binds a guest intent to the first confirmed account across subsequent reload
 });
 
 it("keeps guest work when a peer's logout arrives on the signed-out screen", async () => {
-  stubBroadcast();
+  const broadcast = stubBroadcast();
   const service = stubService();
   const storage = persistence();
   service.setAccount(null);
@@ -689,7 +707,7 @@ it("keeps guest work when a peer's logout arrives on the signed-out screen", asy
   session.start();
   expect((await session.getAccount()).state).toBe("signed-out");
   session.intents.save(example);
-  new BroadcastChannel("om_onetap_sync").postMessage({
+  broadcast({
     type: "logout",
     at: Date.now(),
     revision: "peer",
@@ -744,5 +762,49 @@ it("keeps a draft saved during cold reauthentication with its previous account",
   service.setAccount({ authenticated: true, user: { id: "user-b" } });
   await session.getAccount(true);
   expect(session.intents.read()).toBeNull();
+  expect(storage.get("auth.home-draft")).toBeNull();
+});
+
+it("preserves the owner when editing a pre-upgrade draft during reauthentication", async () => {
+  const service = stubService();
+  const storage = persistence();
+  storage.set("auth.had-session", "1", "session");
+  storage.set("auth.silent-opt-out", "1");
+  storage.set(
+    "auth.pending-intent",
+    JSON.stringify({
+      ...example,
+      accountId: "user-a",
+      logoutAt: 0,
+      savedAt: Date.now(),
+    }),
+    "session",
+  );
+  service.setAccount(null);
+  const { session } = setup({ storage, track: noTrack });
+  session.start();
+  expect((await session.getAccount()).state).toBe("reauth-required");
+  session.intents.save(intent);
+  service.setAccount({ authenticated: true, user: { id: "user-b" } });
+  await session.getAccount(true);
+  expect(session.intents.read()).toBeNull();
+  expect(storage.get("auth.home-draft")).toBeNull();
+});
+
+it("continues sign-in without sharing a draft when an expired legacy session has no account ID", async () => {
+  const service = stubService();
+  const storage = persistence();
+  storage.set("auth.had-session", "1", "session");
+  storage.set("auth.silent-opt-out", "1");
+  service.setAccount(null);
+  vi.spyOn(location, "assign").mockImplementation(() => {});
+  const { session } = setup({ storage, track: noTrack });
+  session.start();
+  expect((await session.getAccount()).state).toBe("reauth-required");
+  expect(session.requestSignIn({ intent })).toBe(true);
+  service.setAccount({ authenticated: true, user: { id: "user-b" } });
+  const returned = setup({ storage, track: noTrack }).session;
+  await returned.getAccount();
+  expect(returned.intents.read()).toBeNull();
   expect(storage.get("auth.home-draft")).toBeNull();
 });
