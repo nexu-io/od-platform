@@ -20,7 +20,15 @@
 // A missing or empty value, an unknown option or both bases at once exits 2 (lib/api-args.ts).
 // A base without snapshots (from before they existed) skips the base check.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { format, type FormatConfig } from "oxfmt";
 import { USAGE, parseApiArgs } from "./lib/api-args.ts";
@@ -310,11 +318,20 @@ function declarationIndex(dir: string) {
 }
 
 function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((dirent) => {
-    const path = join(dir, dirent.name);
-    if (dirent.isDirectory()) return sourceFiles(path);
-    return /\.tsx?$/.test(dirent.name) && !/\.test\.tsx?$/.test(dirent.name) ? [path] : [];
-  });
+  const directories = new Set([dir]);
+  const files = new Set<string>();
+  for (const cwd of directories) {
+    for (const entry of globSync(["**/*.{ts,tsx}", "**/.*"], { cwd, withFileTypes: true })) {
+      const path = join(entry.parentPath, entry.name);
+      if (entry.isDirectory()) {
+        // Globstars skip dot directories, so scan each one from its own root.
+        if (entry.name.startsWith(".")) directories.add(path);
+      } else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+        files.add(path);
+      }
+    }
+  }
+  return [...files].toSorted();
 }
 
 /** The repository's oxfmt settings, so `pnpm format:check` accepts the snapshots as written. */

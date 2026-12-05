@@ -11,10 +11,10 @@
 //    the tarball with the root one, byte for byte, so a stale copy in a package or a pnpm that
 //    stops adding the root's fails here.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pnpm } from "./lib/pnpm.ts";
+import { tempDirectory } from "./lib/temp-directory.ts";
 
 const LICENSE_ID = "Apache-2.0";
 const root = resolve(import.meta.dirname, "..");
@@ -49,10 +49,10 @@ for (const dir of [".", ...workspaceDirs]) {
   }
 }
 
-const work = mkdtempSync(join(tmpdir(), "od-license-"));
-try {
+{
+  using work = tempDirectory("od-license-");
   for (const dir of workspaceDirs.filter((d) => d.startsWith("packages/"))) {
-    const destination = join(work, dir.replace("/", "-"));
+    const destination = join(work.path, dir.replace("/", "-"));
     mkdirSync(destination);
     pnpm(["pack", "--pack-destination", destination], join(root, dir), [
       "ignore",
@@ -77,8 +77,6 @@ try {
     }
     console.log(`${tarball}: carries the repository's LICENSE`);
   }
-} finally {
-  rmSync(work, { recursive: true, force: true });
 }
 
 if (failures.length > 0) {

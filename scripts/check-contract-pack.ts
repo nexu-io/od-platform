@@ -20,17 +20,15 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { keepSmoke } from "./lib/env.ts";
 import { pnpm } from "./lib/pnpm.ts";
+import { tempDirectory } from "./lib/temp-directory.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const contracts = join(root, "packages/contracts");
@@ -56,12 +54,32 @@ const PACKAGES: PackageToPack[] = [
     files: ["dist/index.js", "dist/index.d.ts", "dist/react.js", "dist/react.d.ts"],
   },
 ];
-const work = realpathSync(mkdtempSync(join(tmpdir(), "od-contract-smoke-")));
-if (!relative(root, work).startsWith(".."))
-  fail(`temporary directory ${work} is inside the workspace`);
+using smoke = smokeDirectory();
+checkPack(smoke.path);
+smoke.complete();
+console.log(
+  "\nContract and SDK tests pass and the declarations type-check outside the workspace, against the packed tarballs.",
+);
 
-let ok = false;
-try {
+function smokeDirectory() {
+  const temporary = tempDirectory("od-contract-smoke-");
+  const path = realpathSync(temporary.path);
+  if (!relative(root, path).startsWith(".."))
+    fail(`temporary directory ${path} is inside the workspace`);
+  let complete = false;
+  return {
+    path,
+    complete() {
+      complete = true;
+    },
+    [Symbol.dispose]() {
+      if (complete && !keepSmoke) temporary.remove();
+      else console.error(`Kept ${path}`);
+    },
+  };
+}
+
+function checkPack(work: string) {
   const tarballs = join(work, "tarballs");
   mkdirSync(tarballs);
   /** Package name → `file:` spec of its tarball, relative to the product directory. */
@@ -128,13 +146,6 @@ try {
     execFileSync(tsc, ["--version"], { cwd: product, stdio: "inherit" });
     execFileSync(tsc, ["-p", "tsconfig.json", ...options], { cwd: product, stdio: "inherit" });
   }
-  ok = true;
-  console.log(
-    "\nContract and SDK tests pass and the declarations type-check outside the workspace, against the packed tarballs.",
-  );
-} finally {
-  if (ok && !keepSmoke) rmSync(work, { recursive: true, force: true });
-  else console.error(`Kept ${work}`);
 }
 
 /** Packs one package into `destination`, checks the tarball's files, returns its file name. */
