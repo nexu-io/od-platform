@@ -102,6 +102,24 @@ describe("createNavigation", () => {
     expect(emitted).toEqual([]);
   });
 
+  it("logs a router rejection and accepts the next navigation", async () => {
+    const { navigation, router } = setup("/", null);
+    const error = new Error("Router failed");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      router.navigate.mockRejectedValueOnce(error);
+      navigation.navigate("/alpha");
+      await settled();
+      expect(log).toHaveBeenCalledWith("[od-shell] Shell navigation failed", error);
+
+      navigation.navigate("/beta");
+      await settled();
+      expect(router.navigate).toHaveBeenLastCalledWith("/beta", { replace: false });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("passes traversals that stay inside the mounted product or start outside it", () => {
     expect(setup("/alpha/editor", "alpha").traverse("/alpha").decision).toBe("pass");
     expect(setup("/", null).traverse("/alpha").decision).toBe("pass");

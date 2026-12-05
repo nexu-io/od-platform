@@ -73,6 +73,9 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
           setLeaving(mounted);
           await sessions.whenUnmounted(mounted);
           if (!(await resume())) setLeaving(null);
+        } catch (error) {
+          if (leaving === mounted) setLeaving(null);
+          console.error("[od-shell] History navigation failed", error);
         } finally {
           busy = false;
         }
@@ -104,7 +107,9 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
         busy = false;
         if (sync) history.syncRouters();
       }
-    })();
+    })().catch((error: unknown) => {
+      console.error("[od-shell] Shell navigation failed", error);
+    });
   };
 
   return {
