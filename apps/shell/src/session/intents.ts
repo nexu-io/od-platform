@@ -3,11 +3,14 @@ import {
   isPlainObject,
   type JsonObject,
   type PendingIntent,
+  type SessionAccount,
 } from "@opendesignai/contracts";
 import type { createPersistence } from "../storage/persistence.ts";
 
 type Storage = ReturnType<typeof createPersistence>["shell"];
-type IntentSession = { accountId: string | undefined; logoutAt: number };
+type IntentOwner = { accountId: string | null | undefined; logoutAt: number };
+export const hadSessionKey = "auth.had-session";
+const ownerKey = "auth.intent-owner";
 const pendingKey = "auth.pending-intent";
 const homeDraftKey = "auth.home-draft";
 const studioDraftsKey = "auth.studio-drafts";
@@ -31,10 +34,26 @@ export function isPendingIntent(value: unknown): value is PendingIntent & Record
   );
 }
 
-export function pendingIntents(
-  storage: Storage,
-  currentSession: () => IntentSession = () => ({ accountId: undefined, logoutAt: 0 }),
-) {
+export function pendingIntents(storage: Storage, logoutTime = () => 0) {
+  let confirmed: string | null | undefined;
+  let lastOwner: IntentOwner | undefined;
+
+  function setAccount(account: SessionAccount) {
+    confirmed = account.state === "signed-out" ? null : account.user?.id;
+    if (confirmed === undefined) return;
+    lastOwner = { accountId: confirmed, logoutAt: logoutTime() };
+    if (confirmed === null) {
+      storage.remove(ownerKey, "session");
+      return;
+    }
+    try {
+      storage.set(ownerKey, JSON.stringify(lastOwner), "session");
+    } catch (error) {
+      storage.remove(ownerKey, "session");
+      throw error;
+    }
+  }
+
   function clear() {
     storage.remove(pendingKey, "session");
   }
@@ -43,7 +62,7 @@ export function pendingIntents(
     storage.discard(pendingKey, "session");
   }
 
-  function write(intent: PendingIntent, savedAt: number, { accountId, logoutAt }: IntentSession) {
+  function write(intent: PendingIntent, savedAt: number, { accountId, logoutAt }: IntentOwner) {
     const draft = intent.data ?? {};
     const legacyFields = Object.fromEntries(
       draftFields.filter((key) => key in draft).map((key) => [key, draft[key]]),
@@ -55,7 +74,7 @@ export function pendingIntents(
     );
   }
 
-  function read(allowUnknownAccount = false) {
+  function record() {
     const raw = storage.get(pendingKey, "session");
     if (!raw) return null;
     let value: unknown;
@@ -75,20 +94,20 @@ export function pendingIntents(
       return null;
     }
     const savedAt = value.savedAt;
-    const { accountId, logoutAt } = currentSession();
-    const owner = typeof value.accountId === "string" ? value.accountId : undefined;
+    const logoutAt = logoutTime();
+    const owner = value.accountId;
     const signedOutSinceSave =
       typeof value.logoutAt === "number"
         ? value.logoutAt < logoutAt
         : logoutAt > 0 && savedAt <= logoutAt;
     if (
-      signedOutSinceSave ||
-      (owner !== undefined && accountId !== undefined && owner !== accountId)
+      (owner !== null && signedOutSinceSave) ||
+      (owner != null &&
+        (typeof owner !== "string" || (confirmed !== undefined && owner !== confirmed)))
     ) {
       discard();
       return null;
     }
-    if (owner !== undefined && accountId === undefined && !allowUnknownAccount) return null;
     const legacyDraft: JsonObject = {};
     for (const field of draftFields) {
       const entry = value[field];
@@ -107,8 +126,52 @@ export function pendingIntents(
     return { intent, savedAt, accountId: owner, logoutAt };
   }
 
+  function read() {
+    const pending = record();
+    if (!pending || (typeof pending.accountId === "string" && confirmed === undefined)) return null;
+    if (typeof confirmed === "string" && pending.accountId !== confirmed) {
+      pending.accountId = confirmed;
+      try {
+        write(pending.intent, pending.savedAt, pending);
+      } catch (error) {
+        discard();
+        throw error;
+      }
+    }
+    return pending;
+  }
+
+  function ownerForSave(): IntentOwner {
+    if (lastOwner) return lastOwner;
+    const raw = storage.get(ownerKey, "session");
+    if (raw) {
+      const saved: unknown = JSON.parse(raw);
+      if (
+        isPlainObject(saved) &&
+        typeof saved.accountId === "string" &&
+        typeof saved.logoutAt === "number"
+      )
+        return { accountId: saved.accountId, logoutAt: saved.logoutAt };
+    }
+    const previous = record();
+    if (previous && previous.accountId !== undefined) return previous;
+    if (storage.get(hadSessionKey, "session") === "1")
+      throw new Error("The previous account must be confirmed before saving an intent");
+    return { accountId: null, logoutAt: logoutTime() };
+  }
+
+  function signOut() {
+    let guest = false;
+    try {
+      guest = record()?.accountId === null;
+    } finally {
+      if (!guest) discard();
+      setAccount({ state: "signed-out" });
+    }
+  }
+
   function hasDraft() {
-    const data = read()?.intent.data;
+    const data = record()?.intent.data;
     if (data && (data.instruction || data.templateId || data.homeDraftSnapshot)) return true;
     if (storage.get(homeDraftKey)?.trim()) return true;
     const raw = storage.get(studioDraftsKey, "session");
@@ -138,7 +201,7 @@ export function pendingIntents(
   }
 
   function cancel() {
-    const pending = read(true);
+    const pending = record();
     if (!pending) return;
     const { intent, savedAt } = pending;
     if (intent.data?.instruction || intent.data?.homeDraftSnapshot) {
@@ -149,10 +212,14 @@ export function pendingIntents(
   }
 
   return {
-    save: (intent: PendingIntent) => write(intent, Date.now(), currentSession()),
-    read: () => read(),
+    setAccount,
+    signOut,
+    save: (intent: PendingIntent) => write(intent, Date.now(), ownerForSave()),
+    read,
     clear,
-    discard,
+    reconcile: () => {
+      record();
+    },
     cancel,
     restore,
     hasDraft,

@@ -11,13 +11,12 @@ import type { createTracking } from "../tracking/tracking.ts";
 import { accountState, sessionApi, type AccountSummary } from "./api.ts";
 import { oneTapAttribution } from "./attribution.ts";
 import { disableGoogleAutoSelect } from "./google.ts";
-import { pendingIntents } from "./intents.ts";
+import { hadSessionKey, pendingIntents } from "./intents.ts";
 import { oneTap } from "./one-tap.ts";
 import { campaignPricingHref, openPricing } from "./pricing.ts";
 import { silentSignIn } from "./silent.ts";
 import { sessionSync, type SessionChange } from "./sync.ts";
 
-const hadSessionKey = "auth.had-session";
 const optOutKey = "auth.silent-opt-out";
 const suppressOnceKey = "auth.one-tap-suppress-once";
 const loginPendingKey = "auth.login-pending";
@@ -54,11 +53,7 @@ function optional<T>(operation: () => T): T | undefined {
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const api = sessionApi(options.product, options.auth);
-  let intentAccountId: string | undefined;
-  const intents = pendingIntents(storage, () => ({
-    accountId: intentAccountId,
-    logoutAt: sync.logoutAt(),
-  }));
+  const intents = pendingIntents(storage, () => sync.logoutAt());
   const attribution = oneTapAttribution(storage);
   const listeners = new Set<() => void>();
   let view: SessionView = {
@@ -84,8 +79,7 @@ export function createSession(options: SessionOptions) {
   }
 
   function clearSignOutState() {
-    optional(intents.discard);
-    intentAccountId = undefined;
+    optional(intents.signOut);
     hadSession = false;
     recoveryReturnTo = undefined;
     optional(() => storage.remove(hadSessionKey, "session"));
@@ -95,8 +89,8 @@ export function createSession(options: SessionOptions) {
   function publish(summary: AccountSummary, change?: SessionChange, fromPeer = false) {
     const previous = view.account;
     const { account, workspaces, appUserId, upgradeHandoff, dev } = summary;
+    optional(() => intents.setAccount(account));
     if (account.state === "signed-in") {
-      intentAccountId = account.user?.id;
       hadSession = true;
       optedOutInPage = false;
       optional(() => storage.set(hadSessionKey, "1", "session"));
@@ -114,7 +108,7 @@ export function createSession(options: SessionOptions) {
             : "local",
       );
     }
-    if (account.state !== "signed-in") optional(intents.read);
+    if (account.state === "signed-out") optional(intents.reconcile);
     update({
       account,
       workspaces,
@@ -122,7 +116,7 @@ export function createSession(options: SessionOptions) {
       upgradeHandoff,
       dev,
       loading: false,
-      hasDraft: account.state === "reauth-required" && view.hasDraft,
+      hasDraft: account.state === "reauth-required" && (optional(intents.hasDraft) ?? false),
       ...(account.state === "signed-in" || change === "logout" ? { message: "" } : {}),
     });
     if (JSON.stringify(previous) !== JSON.stringify(account) || change)
@@ -219,7 +213,6 @@ export function createSession(options: SessionOptions) {
         (view.account.state === "reauth-required" || (initial && hadSession))
       ) {
         next = accountState("reauth-required", next.account.guestMode);
-        update({ hasDraft: optional(intents.hasDraft) ?? false });
       }
       const confirmedChange =
         next.account.state === "signed-in" || next.account.state === "signed-out"
@@ -250,7 +243,7 @@ export function createSession(options: SessionOptions) {
       }
       void load(true, type, true);
     },
-    () => optional(intents.read),
+    () => optional(intents.reconcile),
   );
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
@@ -281,8 +274,6 @@ export function createSession(options: SessionOptions) {
         publish(next, "login");
         sync.publish("login");
       } else {
-        const hasDraft = optional(intents.hasDraft) ?? false;
-        update({ hasDraft });
         publish(accountState("reauth-required", next.account.guestMode ?? view.account.guestMode));
       }
       return view.account;

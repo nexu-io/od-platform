@@ -212,7 +212,9 @@ A confirmed sign-out removes the account's intent, including its legacy copy. Ta
 miss the notification check the last sign-out when they resume, even if the same account
 has already signed in again. A guest intent created on the signed-out screen survives a
 peer's sign-out. During reauthentication the shell can show that a draft exists. It releases
-the saved contents only after the service confirms the owning account.
+the saved contents only after the service confirms the owning account. An older tab may
+have only a prior-session flag. If neither the tab nor its draft identifies that account,
+interactive sign-in proceeds without saving a new account-bound intent.
 
 The session provider returns `unavailable` when it cannot read a usable summary. Browser tabs
 notify each other of login, logout and workspace changes using BroadcastChannel. Each tab
