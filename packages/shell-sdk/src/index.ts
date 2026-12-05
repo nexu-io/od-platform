@@ -15,6 +15,7 @@
  */
 import {
   capabilityDefinition,
+  CHROME_V1,
   hostErr,
   isHostInvokeResult,
   toCapabilityId,
@@ -23,6 +24,7 @@ import {
   type CapabilitySpec,
   type HostCapabilityDescriptor,
   type HostInvokeResult,
+  type InvokeOptions,
   type KnownCapabilityId,
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
@@ -87,25 +89,60 @@ export function createShellSdk(
   capabilities: readonly HostCapabilityDescriptor[],
 ): ShellSdk {
   const offered = new Set<string>();
+  const chromeMethods = new Set<string>();
   for (const descriptor of capabilities as readonly unknown[]) {
     // A shell that breaks the contract may list entries that are not descriptors: skip them.
     if (typeof descriptor !== "object" || descriptor === null) continue;
     const { name, version, status } = descriptor as HostCapabilityDescriptor;
     const id = toCapabilityId(name, version);
-    if (id && status !== "unavailable") offered.add(id);
+    if (!id || status === "unavailable") continue;
+    offered.add(id);
+    if (id === "chrome@1") {
+      const { methods } = descriptor as HostCapabilityDescriptor;
+      if (Array.isArray(methods)) {
+        for (const method of CHROME_V1.optionalMethods ?? []) {
+          if (methods.includes(method)) chromeMethods.add(method);
+        }
+      }
+    }
   }
+  return sdkForBridge(bridge, (id) => offered.has(id), offered.has("models@1"), [...chromeMethods]);
+}
+
+export function withInvokeOptions(sdk: ShellSdk, options: InvokeOptions): ShellSdk {
+  const original = sdk.bridge;
+  const defaults = { ...options };
+  const bridge: UniversalHostBridge = {
+    info: () => original.info(),
+    capabilities: () => original.capabilities(),
+    invoke: (capability, method, params, overrides) =>
+      original.invoke(capability, method, params, { ...defaults, ...overrides }),
+    subscribe: (capability, event, callback) => original.subscribe(capability, event, callback),
+  };
+  const chromeMethods = (CHROME_V1.optionalMethods ?? []).filter((method) =>
+    Object.hasOwn(sdk.chrome, method),
+  );
+  return sdkForBridge(bridge, (id) => sdk.available(id), sdk.models !== undefined, chromeMethods);
+}
+
+function sdkForBridge(
+  bridge: UniversalHostBridge,
+  available: ShellSdk["available"],
+  includeModels: boolean,
+  chromeMethods: readonly string[],
+): ShellSdk {
   return Object.freeze({
     bridge,
-    available: (id: CapabilityId) => offered.has(id),
+    available,
     session: client(bridge, "session@1"),
     billing: client(bridge, "billing@1"),
     tracking: client(bridge, "tracking@1"),
     i18n: client(bridge, "i18n@1"),
     storage: client(bridge, "storage@1"),
     projects: client(bridge, "projects@1"),
-    chrome: client(bridge, "chrome@1"),
+    chrome: client(bridge, "chrome@1", chromeMethods),
     events: client(bridge, "events@1"),
-    models: offered.has("models@1") ? client(bridge, "models@1") : undefined,
+    models: includeModels ? client(bridge, "models@1") : undefined,
   });
 }
 
@@ -129,9 +166,10 @@ export async function connectShell(bridge: UniversalHostBridge): Promise<ShellSd
 function client<Id extends KnownCapabilityId>(
   bridge: UniversalHostBridge,
   id: Id,
+  optionalMethods: readonly string[] = [],
 ): CapabilityClient<Id> {
   const group: Record<string, unknown> = {};
-  for (const method of capabilityDefinition(id)?.methods ?? []) {
+  for (const method of [...(capabilityDefinition(id)?.methods ?? []), ...optionalMethods]) {
     group[method] = (params?: Record<string, unknown>) => invoke(bridge, id, method, params);
   }
   group.on = (event: string, callback: (payload: unknown) => void) =>

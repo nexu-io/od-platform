@@ -7,11 +7,18 @@ import type { LocaleOption } from "../capabilities/i18n.ts";
 import type { ModelCatalog } from "../capabilities/models.ts";
 import type { ProjectRef } from "../capabilities/projects.ts";
 import type { PendingIntent, SessionAccount } from "../capabilities/session.ts";
-import { isStorageKey, storageKey, type StorageArea } from "../capabilities/storage.ts";
+import {
+  isStorageKey,
+  STORAGE_KEY_PREFIX,
+  storageKey,
+  type StorageArea,
+} from "../capabilities/storage.ts";
 import type { TrackEvent } from "../capabilities/tracking.ts";
 import { provideCapability, type HostCapabilityProvider } from "../host-bridge.ts";
 import type { JsonValue } from "../json.ts";
+import type { LegacyStorageKey } from "../manifest.ts";
 import { isInAppPath } from "../paths.ts";
+import type { createFakeLeave } from "./fake-leave.ts";
 import { defaultFakeLocales } from "./fake-locales.ts";
 
 /** Everything the fake host remembers; tests read and seed it directly. */
@@ -26,6 +33,7 @@ export interface FakeHostState {
   pendingIntent: PendingIntent | null;
   title: string | null;
   leaveGuard: LeaveGuard | null;
+  leaveGuards?: Map<string, LeaveGuard>;
   activeProject: ProjectRef | null;
   /** `chrome@1` navigation-like calls, in order: navigate, back, openSettings, requestSignIn. */
   chrome: { method: string; params: Record<string, unknown> }[];
@@ -107,11 +115,13 @@ function isCheckoutUrl(url: unknown): boolean {
 export interface FakeBinding {
   storageSchemaVersion: number;
   trackingProduct: string;
+  legacyKeys?: readonly LegacyStorageKey[];
 }
 
 export function fakeProviders(
   state: FakeHostState,
   binding: FakeBinding,
+  leave: ReturnType<typeof createFakeLeave>,
 ): HostCapabilityProvider[] {
   return [
     provideCapability("session@1", {
@@ -192,7 +202,7 @@ export function fakeProviders(
         return hostOk(null);
       },
     }),
-    chromeProvider(state),
+    chromeProvider(state, leave),
     provideCapability(
       "events@1",
       {
@@ -219,6 +229,35 @@ export function fakeProviders(
   ];
 }
 
+const migratedKeys = new WeakMap<Map<string, string>, Set<string>>();
+
+function legacyKeyFor(
+  rules: readonly LegacyStorageKey[],
+  key: string,
+  store: StorageArea,
+): string | undefined {
+  for (const rule of rules) {
+    if ((rule.area ?? "local") !== store) continue;
+    let legacy: string;
+    if (rule.key.endsWith("*")) {
+      const prefix = rule.key.slice(0, -1);
+      if (!key.startsWith(prefix) || !rule.legacy.endsWith("*")) continue;
+      legacy = rule.legacy.slice(0, -1) + key.slice(prefix.length);
+    } else {
+      if (rule.key !== key) continue;
+      legacy = rule.legacy;
+    }
+    if (!legacy.startsWith(STORAGE_KEY_PREFIX)) return legacy;
+  }
+  return undefined;
+}
+
+function markMigrated(map: Map<string, string>, key: string): void {
+  const migrated = migratedKeys.get(map) ?? new Set<string>();
+  migrated.add(key);
+  migratedKeys.set(map, migrated);
+}
+
 function storageProvider(state: FakeHostState, binding: FakeBinding): HostCapabilityProvider {
   const target = (params: { key?: unknown; area?: unknown }, product: string) => {
     const store = area(params.area);
@@ -227,13 +266,25 @@ function storageProvider(state: FakeHostState, binding: FakeBinding): HostCapabi
     return {
       map: state.storage[store],
       key: storageKey(product, params.key, binding.storageSchemaVersion),
+      legacy: legacyKeyFor(binding.legacyKeys ?? [], params.key, store),
     };
   };
   return provideCapability("storage@1", {
     get: (params, host) => {
       const found = target(params, host.product);
       if ("ok" in found) return found;
-      return hostOk({ value: found.map.get(found.key) ?? null });
+      const { map, key, legacy } = found;
+      const current = map.get(key);
+      if (current !== undefined) return hostOk({ value: current });
+      if (legacy !== undefined && !migratedKeys.get(map)?.has(key)) {
+        const old = map.get(legacy);
+        if (old !== undefined) {
+          map.set(key, old);
+          markMigrated(map, key);
+          return hostOk({ value: old });
+        }
+      }
+      return hostOk({ value: null });
     },
     set: (params, host) => {
       const found = target(params, host.product);
@@ -247,12 +298,16 @@ function storageProvider(state: FakeHostState, binding: FakeBinding): HostCapabi
       const found = target(params, host.product);
       if ("ok" in found) return found;
       found.map.delete(found.key);
+      if (found.legacy !== undefined) markMigrated(found.map, found.key);
       return hostOk(null);
     },
   });
 }
 
-function chromeProvider(state: FakeHostState): HostCapabilityProvider {
+function chromeProvider(
+  state: FakeHostState,
+  leave: ReturnType<typeof createFakeLeave>,
+): HostCapabilityProvider {
   const record = (method: string, params: Record<string, unknown>) => {
     state.chrome.push({ method, params });
     return hostOk(null);
@@ -280,12 +335,7 @@ function chromeProvider(state: FakeHostState): HostCapabilityProvider {
       state.title = title;
       return hostOk(null);
     },
-    setLeaveGuard: ({ guard }) => {
-      if (guard !== null && typeof guard?.message !== "string") {
-        return hostErr("INVALID_PARAMS", "guard must be null or have a message");
-      }
-      state.leaveGuard = guard;
-      return hostOk(null);
-    },
+    setLeaveGuard: leave.set,
+    confirmLeave: leave.confirm,
   });
 }

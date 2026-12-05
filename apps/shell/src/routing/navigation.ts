@@ -55,8 +55,8 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
     return products.includes(first) ? first : null;
   };
   const confirmLeave = (product: string) =>
-    guards.confirmLeave(product, "navigate", () =>
-      sessions.emit(product, "chrome@1", "leaveRequested", { reason: "navigate" }),
+    guards.confirmLeave(product, "navigate", (requestId, reason) =>
+      sessions.emit(product, "chrome@1", "leaveRequested", { reason, requestId }),
     );
 
   history.setPopHandler(({ to }, resume) => {

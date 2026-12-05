@@ -92,6 +92,32 @@ describe("checkProduct: a well-behaved product", () => {
 });
 
 describe("checkProduct: binding the fake shell from the manifest", () => {
+  it("migrates seeded legacy storage according to the manifest", async () => {
+    const local = new Map([["old-drafts", "saved"]]);
+    const report = await checkProduct({
+      manifest: {
+        ...manifest,
+        od: {
+          ...manifest.od,
+          storage: { schemaVersion: 2, legacyKeys: [{ key: "drafts", legacy: "old-drafts" }] },
+        },
+      },
+      host: { state: { storage: { local, session: new Map() } } },
+      mount: goodMount,
+      exercise: async ({ context }) => {
+        await expect(context.bridge.invoke("storage@1", "get", { key: "drafts" })).resolves.toEqual(
+          {
+            ok: true,
+            data: { value: "saved" },
+          },
+        );
+      },
+    });
+    assertContract(report);
+    expect(local.get("od.motion.v2.drafts")).toBe("saved");
+    expect(local.get("old-drafts")).toBe("saved");
+  });
+
   it("writes storage with the manifest's schema version", async () => {
     const keys: string[] = [];
     const report = await checkProduct({

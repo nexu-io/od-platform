@@ -10,9 +10,66 @@ import {
 } from "@opendesignai/contracts";
 import { createFakeHost } from "@opendesignai/contracts/testing";
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { connectShell, createShellSdk } from "./index.ts";
+import { connectShell, createShellSdk, withInvokeOptions } from "./index.ts";
+
+describe("withInvokeOptions", () => {
+  it("applies options to typed and raw calls without affecting the original SDK", async () => {
+    const host = createFakeHost({ product: "motion", capabilities: ["session@1", "i18n@1"] });
+    const sdk = await connectShell(host.bridge);
+    const view = withInvokeOptions(sdk, { signal: AbortSignal.abort() });
+    await expect(view.session.getAccount()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "ABORTED" },
+    });
+    await expect(view.bridge.invoke("session@1", "getAccount")).resolves.toMatchObject({
+      ok: false,
+      error: { code: "ABORTED" },
+    });
+    await expect(sdk.session.getAccount()).resolves.toMatchObject({ ok: true });
+    expect(view.available("session@1")).toBe(true);
+    expect(view.available("models@1")).toBe(false);
+    expect(view.models).toBeUndefined();
+
+    const locales: string[] = [];
+    const off = view.i18n.on("localeChanged", ({ locale }) => locales.push(locale));
+    await sdk.i18n.setLocale({ locale: "zh-CN" });
+    off();
+    expect(locales).toEqual(["zh-CN"]);
+    expect(host.activeSubscriptions()).toBe(0);
+  });
+
+  it("forwards the timeout and lets raw calls override view defaults", async () => {
+    const sdk = await connectShell(createFakeHost({ product: "motion" }).bridge);
+    const view = withInvokeOptions(sdk, { timeoutMs: 0 });
+    await expect(view.models?.listModels()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "TIMEOUT" },
+    });
+    await expect(
+      view.bridge.invoke("models@1", "listModels", undefined, { timeoutMs: 100 }),
+    ).resolves.toMatchObject({ ok: true });
+  });
+});
 
 describe("createShellSdk", () => {
+  it("exposes leave confirmation only when advertised by the host", async () => {
+    const host = createFakeHost({ product: "motion" });
+    const sdk = await connectShell(host.bridge);
+    const view = withInvokeOptions(sdk, { signal: AbortSignal.abort() });
+    await expect(view.chrome.confirmLeave?.({ requestId: "old" })).resolves.toMatchObject({
+      ok: false,
+      error: { code: "ABORTED" },
+    });
+
+    const { bridge } = recordingBridge(hostErr("UNSUPPORTED", "method not offered"));
+    const oldSdk = await connectShell(bridge);
+    expect(oldSdk.available("chrome@1")).toBe(true);
+    expect(oldSdk.chrome.confirmLeave).toBeUndefined();
+    await expect(
+      oldSdk.bridge.invoke("chrome@1", "confirmLeave", { requestId: "old" }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "UNSUPPORTED" } });
+  });
+
   it("calls capabilities through the bridge with typed results", async () => {
     const host = createFakeHost({ product: "motion" });
     const sdk = await connectShell(host.bridge);

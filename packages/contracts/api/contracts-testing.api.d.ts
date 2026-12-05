@@ -16,10 +16,12 @@ import {
   BridgeCall,
   CapabilityHandler,
   CapabilityId,
+  ChromeV1,
   HostCapabilityStatus,
   HostOffer,
   JsonValue,
   LeaveGuard,
+  LegacyStorageKey,
   LocaleOption,
   ModelCatalog,
   MountContext,
@@ -45,6 +47,7 @@ interface FakeHostState {
   pendingIntent: PendingIntent | null;
   title: string | null;
   leaveGuard: LeaveGuard | null;
+  leaveGuards?: Map<string, LeaveGuard>;
   activeProject: ProjectRef | null;
   /** `chrome@1` navigation-like calls, in order: navigate, back, openSettings, requestSignIn. */
   chrome: {
@@ -71,6 +74,7 @@ interface FakeHostOptions {
   product: string;
   /** Schema version in storage keys, as the manifest's `od.storage.schemaVersion`; defaults to 1. */
   storageSchemaVersion?: number;
+  legacyKeys?: readonly LegacyStorageKey[];
   /** Product id the shell adds to analytics events, as `od.tracking.product`; defaults to `product`. */
   trackingProduct?: string;
   /** Capabilities to offer; defaults to every v1 capability. */
@@ -104,6 +108,11 @@ interface FakeHost {
   /** Capability ids the product invoked or subscribed to, in first-use order. */
   usedCapabilities(): string[];
 }
+export declare function requestFakeLeave(
+  host: FakeHost,
+  reason?: ChromeV1["events"]["leaveRequested"]["reason"],
+  timeoutMs?: number,
+): Promise<boolean>;
 export declare function createFakeHost(options: FakeHostOptions): FakeHost;
 type CheckId =
   | "environment"

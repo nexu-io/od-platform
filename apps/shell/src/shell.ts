@@ -28,7 +28,7 @@ export interface Shell {
   /** The new URL for an old one, while the product that owns it is enabled. */
   redirect(location: { pathname: string; search: string; hash: string }): string | null;
   /** Capability providers bound to one product; a new set for each mount. */
-  providersFor(product: string): HostCapabilityProvider[];
+  providersFor(product: string, guardActive?: () => boolean): HostCapabilityProvider[];
   /** Restores the default title if `product` set the current one. */
   resetTitle(product: string): void;
 }
@@ -63,7 +63,7 @@ export function createShell(options: ShellOptions): Shell {
       const found = matchRedirect(rules, location);
       return found && products.some((p) => p.name === found.product) ? found.to : null;
     },
-    providersFor(product) {
+    providersFor(product, guardActive = () => true) {
       const host: ChromeHost = {
         navigate: (to, { replace }) => shell.navigation.navigate(to, { replace }),
         back: (fallback) => shell.navigation.back(fallback),
@@ -72,7 +72,10 @@ export function createShell(options: ShellOptions): Shell {
           titleOwner = title === null ? null : product;
           options.setDocumentTitle(title ?? options.defaultTitle);
         },
-        setLeaveGuard: (guard) => guards.set(product, guard),
+        setLeaveGuard(guard, id) {
+          if (guardActive()) guards.set(product, guard, id);
+        },
+        confirmLeave: (requestId) => guardActive() && guards.confirm(product, requestId),
       };
       return [...placeholderProviders(locale), chromeProvider(host)];
     },

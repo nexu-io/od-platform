@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createProductBridge } from "./bridge/product-bridge.ts";
 import type { ShellProduct } from "./products/catalog.ts";
 import type { ShellRegistry } from "./registry.ts";
 import type { HistoryCoordinator } from "./routing/history.ts";
@@ -72,6 +73,68 @@ describe("shellOffer", () => {
 });
 
 describe("createShell", () => {
+  it("keeps a remounted product's guard when the retired mount clears its old slot", async () => {
+    const { shell } = shellFor({ products: [{ name: "alpha" }] });
+    let guardActive = true;
+    const old = createProductBridge(
+      "alpha",
+      shell.providersFor("alpha", () => guardActive),
+    );
+    await old.bridge.invoke("chrome@1", "setLeaveGuard", {
+      id: "editor",
+      guard: { message: "Old" },
+    });
+    guardActive = false;
+    shell.guards.clear("alpha");
+    const current = createProductBridge("alpha", shell.providersFor("alpha"));
+    await current.bridge.invoke("chrome@1", "setLeaveGuard", {
+      id: "editor",
+      guard: { message: "Current" },
+    });
+    await old.bridge.invoke("chrome@1", "setLeaveGuard", { id: "editor", guard: null });
+    expect(shell.guards.get("alpha")).toEqual({ message: "Current" });
+  });
+
+  it("confirms an active leave through only the departing product's bridge", async () => {
+    vi.useFakeTimers();
+    try {
+      const { shell } = shellFor({ products: [{ name: "alpha" }, { name: "beta" }] });
+      const alpha = createProductBridge("alpha", shell.providersFor("alpha"));
+      const beta = createProductBridge("beta", shell.providersFor("beta"));
+      await alpha.bridge.invoke("chrome@1", "setLeaveGuard", {
+        guard: { message: "Saving" },
+        id: "editor",
+      });
+      let payload: unknown;
+      alpha.bridge.subscribe("chrome@1", "leaveRequested", (event) => {
+        payload = event;
+      });
+      const left = shell.guards.confirmLeave("alpha", "navigate", (requestId, reason) =>
+        alpha.emit("chrome@1", "leaveRequested", { requestId, reason }),
+      );
+      expect(payload).toEqual({ reason: "navigate", requestId: expect.any(String) });
+      const { requestId } = payload as { requestId: string };
+      await expect(
+        beta.bridge.invoke("chrome@1", "confirmLeave", { requestId }),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { code: "CONFLICT" },
+      });
+      expect(vi.getTimerCount()).toBe(1);
+      await expect(alpha.bridge.invoke("chrome@1", "confirmLeave", { requestId })).resolves.toEqual(
+        {
+          ok: true,
+          data: null,
+        },
+      );
+      await expect(left).resolves.toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(shell.guards.get("alpha")).toEqual({ message: "Saving" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gives each product its own switches from the registry", () => {
     const { shell } = shellFor({
       products: [{ name: "motion", features: { diskless: true } }, { name: "constructor" }],
