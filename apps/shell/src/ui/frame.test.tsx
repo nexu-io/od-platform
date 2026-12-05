@@ -8,6 +8,7 @@ import { installHistoryCoordinator } from "../routing/history.ts";
 import { createShell } from "../shell.ts";
 import { createShellRouter } from "./routes.tsx";
 import { ShellContext } from "./context.ts";
+import { createLeavePrompt, LeaveDialog } from "./LeaveDialog.tsx";
 
 vi.mock("./ProductRoute.tsx", () => ({
   ProductRoute: ({ product }: { product: { name: string } }) => {
@@ -52,6 +53,40 @@ function setup(path: string) {
 
 beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
 afterEach(() => vi.unstubAllGlobals());
+
+describe("the leave dialog", () => {
+  it("settles the leave prompt when the dialog closes without cancel", async () => {
+    const prompt = createLeavePrompt();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      const pending = prompt.ask("Unsaved changes");
+      await act(() => root.render(<LeaveDialog prompt={prompt} />));
+      const dialog = container.querySelector("dialog")!;
+      expect(dialog.open).toBe(true);
+
+      await act(() => dialog.close());
+
+      await expect(Promise.race([pending, Promise.resolve("pending")])).resolves.toBe(false);
+      expect(prompt.getSnapshot()).toBeNull();
+    } finally {
+      await act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("settles the previous leave prompt when a new one takes its place", async () => {
+    const prompt = createLeavePrompt();
+    const previous = prompt.ask("First request");
+    const next = prompt.ask("Second request");
+
+    await expect(Promise.race([previous, Promise.resolve("pending")])).resolves.toBe(false);
+    expect(prompt.getSnapshot()?.message).toBe("Second request");
+    prompt.answer(true);
+    await expect(next).resolves.toBe(true);
+  });
+});
 
 describe("the shell frame", () => {
   it("handles a thrown product route with its errorElement and keeps the frame usable", async () => {
