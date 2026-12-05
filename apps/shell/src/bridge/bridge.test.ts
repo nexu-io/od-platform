@@ -77,7 +77,6 @@ describe("offerOf", () => {
       tracking: "degraded",
       i18n: "degraded",
       storage: "degraded",
-      projects: "degraded",
       events: "degraded",
       chrome: "available",
     });

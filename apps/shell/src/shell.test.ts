@@ -73,6 +73,30 @@ describe("shellOffer", () => {
 });
 
 describe("projects@1", () => {
+  it("exposes the active project to the frame and emits changes through the bridge", async () => {
+    const { shell } = shellFor({ products: [{ name: "alpha" }] });
+    const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
+    const changed = vi.fn();
+    const frameChanged = vi.fn();
+    const off = bridge.subscribe("projects@1", "activeChanged", changed);
+    const stop = shell.projects.subscribe(frameChanged);
+    const project = { id: "current", href: "/alpha/editor/current" };
+
+    await expect(bridge.invoke("projects@1", "setActive", { project })).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(shell.projects.getActive()).toEqual(project);
+    expect(changed.mock.calls).toEqual([[{ project }]]);
+    shell.projects.clear("beta");
+    expect(shell.projects.getActive()).toEqual(project);
+    shell.projects.clear("alpha");
+    expect(shell.projects.getActive()).toBeNull();
+    expect(frameChanged).toHaveBeenCalledTimes(2);
+    off();
+    stop();
+  });
+
   it.each([
     ["javascript:alert(1)"],
     ["JavaScript:alert(1)"],

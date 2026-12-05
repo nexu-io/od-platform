@@ -1,7 +1,8 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
-import type { HostCapabilityProvider, HostOffer, ProjectRef } from "@opendesignai/contracts";
+import type { HostCapabilityProvider, HostOffer } from "@opendesignai/contracts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { placeholderProviders } from "./bridge/placeholders.ts";
+import { createProjects, projectsProvider } from "./bridge/projects.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
 import { buildCatalog, isLoadable, type ShellProduct } from "./products/catalog.ts";
 import { createSessions, type Sessions } from "./products/sessions.ts";
@@ -23,10 +24,7 @@ export interface Shell {
   history: HistoryCoordinator;
   sessions: Sessions;
   guards: LeaveGuards;
-  projects?: {
-    getActive(): ProjectRef | null;
-    subscribe(listener: () => void): () => void;
-  };
+  projects: ReturnType<typeof createProjects>;
   /** Set by `connectNavigation` once the router exists. */
   navigation: ShellNavigation;
   /** The new URL for an old one, while the product that owns it is enabled. */
@@ -62,6 +60,7 @@ export function createShell(options: ShellOptions): Shell {
     history: options.history,
     sessions,
     guards,
+    projects: createProjects(),
     navigation: unconnected,
     redirect(location) {
       const found = matchRedirect(rules, location);
@@ -81,7 +80,11 @@ export function createShell(options: ShellOptions): Shell {
         },
         confirmLeave: (requestId) => guardActive() && guards.confirm(product, requestId),
       };
-      return [...placeholderProviders(locale), chromeProvider(host)];
+      return [
+        ...placeholderProviders(locale),
+        chromeProvider(host),
+        projectsProvider(shell.projects, guardActive),
+      ];
     },
     resetTitle(product) {
       if (titleOwner !== product) return;
@@ -99,7 +102,11 @@ export function createShell(options: ShellOptions): Shell {
  */
 export function shellOffer(locale: string): HostOffer {
   const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
-  return offerOf([...placeholderProviders(locale), chromeProvider(inert)]);
+  return offerOf([
+    ...placeholderProviders(locale),
+    chromeProvider(inert),
+    projectsProvider(createProjects(), () => false),
+  ]);
 }
 
 /**

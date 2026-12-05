@@ -68,11 +68,6 @@ export function placeholderProviders(locale: string): HostCapabilityProvider[] {
       PLACEHOLDER,
     ),
     provideCapability(
-      "projects@1",
-      { getActive: () => hostOk({ project: null }), setActive: () => hostOk(null) },
-      PLACEHOLDER,
-    ),
-    provideCapability(
       "events@1",
       {
         // Delivered to the publishing product's own subscribers; across products in B2b.

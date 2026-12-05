@@ -74,6 +74,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     return () => {
       guardActive = false;
       shell.guards.clear(name);
+      shell.projects.clear(name);
       void session.dispose().finally(() => {
         shell.resetTitle(name);
         unregister();
