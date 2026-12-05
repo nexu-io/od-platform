@@ -653,10 +653,10 @@ for setup, options, checks and detection limits.
      After an intended addition run `pnpm api:update` and commit the snapshots.
   2. The build is compared with the snapshots on the base commit: in CI the pull request's base
      (or the previous `main` on a push), locally the merge base with `origin/main`. A removed
-     export, a changed declaration, a removed member or a new required member fails; new
-     exports, new optional members (`name?:`, at any depth), new optional trailing parameters
-     (of a function, of an interface method and of a property of function type, at any depth)
-     and new members of an open union (below) pass. Optional trailing parameters use `name?:`
+     export, a changed declaration, a removed member or a new required member fails, subject to
+     the exceptions below. New exports, new optional members (`name?:`, at any depth) and new
+     optional trailing parameters (of a function, of an interface method and of a property of
+     function type, at any depth) pass. Optional trailing parameters use `name?:`
      or array rest (`...more: T[]`). Other rest types, including tuples (`...more: [at: number]`),
      count as required. Of an overloaded method or function, only the last overload may gain
      parameters: one added to an earlier overload can take calls that a later one answered.
@@ -670,8 +670,13 @@ for setup, options, checks and detection limits.
      changes are blocked by CI, not by review; `api:update` is only for additions.
 
   Consequences: a method, event or field added to an existing capability within its major is
-  declared optional (`name?:`), since older shells and products do not have it. Widening a
-  union is a breaking change, except for the open unions: output unions for which this
+  declared optional (`name?:`), since older shells and products do not have it.
+
+  `CapabilityRegistry` in `@opendesignai/contracts` can gain required top-level keys for new
+  capabilities and new majors. It maps each capability ID to its spec. The guard still applies
+  its usual rules to existing keys and their types.
+
+  Widening a union is a breaking change, except for the open unions: output unions for which this
   document tells products how to treat a value they do not know. They may gain members within a
   major; removing a member still fails.
 
@@ -686,10 +691,13 @@ for setup, options, checks and detection limits.
   preserve the reported id and diagnostics, and use `status`, `severity` and `ContractReport.ok`
   to report failures. `checkProduct()` never reports `unknown` itself.
 
-  `WIDENABLE_UNIONS` in `scripts/lib/api-diff.ts` lists the open unions. `models@1` `status`
-  and `NegotiationOutcome` are closed. `leaveRequested.reason` stays closed to `navigate`,
-  `unmount` and `close`. Add an optional field for finer distinctions. Keep `gateReason` closed
-  by sending `other` for new reasons and putting the detail in a new optional field.
+  The guard looks up both exceptions by entry point and exported type name in
+  `scripts/lib/api-diff.ts`. `HostErrorCode`, `RuntimeMode` and `SessionState` belong to
+  `@opendesignai/contracts`; `CheckId` belongs to `@opendesignai/contracts/testing`. A union joins
+  `WIDENABLE_UNIONS` only with a fallback rule documented here. `models@1` `status` and
+  `NegotiationOutcome` are closed. `leaveRequested.reason` stays closed to `navigate`, `unmount`
+  and `close`. Add an optional field for finer distinctions. Keep `gateReason` closed by sending
+  `other` for new reasons and putting the detail in a new optional field.
 
 ### Follow-ups
 

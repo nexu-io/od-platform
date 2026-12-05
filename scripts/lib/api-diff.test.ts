@@ -44,7 +44,8 @@ function edit(text: string, ...replacements: [string, string][]) {
   return out;
 }
 
-const check = (after: string, before = BASE) => compareApis(apiOf(before), apiOf(after));
+const check = (after: string, before = BASE, entry = "@opendesignai/contracts") =>
+  compareApis(apiOf(before), apiOf(after), entry);
 
 describe("compareApis: the review's API guard experiments", () => {
   it("A. an export that disappears is breaking", () => {
@@ -166,6 +167,49 @@ describe("compareApis: additions pass", () => {
   });
 });
 
+describe("compareApis: capability registry keys", () => {
+  const before = `export type CapabilityRegistry = {
+  "chrome@1": { enabled: boolean };
+  "session@1": SessionV1;
+};`;
+  const after = edit(before, [
+    '  "session@1": SessionV1;',
+    '  "session@1": SessionV1;\n  "chrome@2": ChromeV2;',
+  ]);
+  const required = '"chrome@2": added as required ("chrome@2":ChromeV2); make it optional';
+
+  it("accepts a new required key in the contracts capability registry", () => {
+    expect(check(after, before).breaking).toEqual([]);
+  });
+
+  it("rejects a new required key in another type in the contracts entry point", () => {
+    expect(
+      check(
+        after.replace("CapabilityRegistry", "OtherRegistry"),
+        before.replace("CapabilityRegistry", "OtherRegistry"),
+      ).breaking,
+    ).toEqual([`OtherRegistry.${required}`]);
+  });
+
+  it("rejects a new required key in a same-named type in another entry point", () => {
+    expect(check(after, before, "@opendesignai/contracts/testing").breaking).toEqual([
+      `CapabilityRegistry.${required}`,
+    ]);
+  });
+
+  it("still rejects breaking edits to existing capability registry keys", () => {
+    const changed = edit(
+      after,
+      ["enabled: boolean", "enabled: boolean; mode: string"],
+      ['  "session@1": SessionV1;\n', ""],
+    );
+    expect(check(changed, before).breaking).toEqual([
+      'CapabilityRegistry."chrome@1".mode: added as required (mode:string); make it optional',
+      'CapabilityRegistry."session@1": removed',
+    ]);
+  });
+});
+
 // Unions as tsdown builds them from `bridge.ts`, `mount.ts`, `negotiate.ts` and the capabilities.
 const UNIONS = `export type HostErrorCode =
   | "UNSUPPORTED"
@@ -207,12 +251,26 @@ describe("compareApis: unions", () => {
     );
     expect(checkUnions(after).breaking).toEqual([]);
     expect(checkUnions(after).widened).toHaveLength(2);
-    expect([...WIDENABLE_UNIONS.keys()]).toEqual([
+    expect([...WIDENABLE_UNIONS.get("@opendesignai/contracts")!.keys()]).toEqual([
       "HostErrorCode",
       "RuntimeMode",
       "SessionState",
+    ]);
+    expect([...WIDENABLE_UNIONS.get("@opendesignai/contracts/testing")!.keys()]).toEqual([
       "CheckId",
     ]);
+  });
+
+  it("rejects widening a same-named union in another entry point", () => {
+    const after = edit(UNIONS, [
+      '"web" | "desktop" | "embedded"',
+      '"web" | "desktop" | "embedded" | "kiosk"',
+    ]);
+    expect(check(after, UNIONS, "@opendesignai/contracts/testing")).toEqual({
+      breaking: ["RuntimeMode: declaration changed"],
+      added: [],
+      widened: [],
+    });
   });
 
   it("passes a union whose members only changed order, at any depth", () => {
@@ -858,11 +916,13 @@ describe("the committed API snapshots", () => {
   );
 
   it.each(files)("%s parses into declarations only", (file) => {
-    const statements = splitStatements(readFileSync(file, "utf8"));
+    const text = readFileSync(file, "utf8");
+    const statements = splitStatements(text);
     expect(statements.length).toBeGreaterThan(0);
     expect(statements.filter((statement) => statement.kind === "other")).toEqual([]);
-    const api = apiOf(readFileSync(file, "utf8"));
-    expect(compareApis(api, api)).toEqual({ breaking: [], added: [], widened: [] });
+    const api = apiOf(text);
+    const entry = /^\/\/ API snapshot of (\S+)/.exec(text)?.[1] ?? "";
+    expect(compareApis(api, api, entry)).toEqual({ breaking: [], added: [], widened: [] });
   });
 
   it("passes a new CheckId member in the testing entry", () => {
@@ -871,7 +931,7 @@ describe("the committed API snapshots", () => {
       '| "capabilities.declared";',
       '| "capabilities.declared" | "globals.meta";',
     ]);
-    expect(check(after, before)).toEqual({
+    expect(check(after, before, "@opendesignai/contracts/testing")).toEqual({
       breaking: [],
       added: [],
       widened: [
@@ -880,10 +940,27 @@ describe("the committed API snapshots", () => {
     });
   });
 
-  it.each([...WIDENABLE_UNIONS])(
-    "open union %s is a union type in the snapshots and keeps its fallback %s",
-    (name, fallback) => {
-      const api = apiOf(files.map((file) => readFileSync(file, "utf8")).join("\n"));
+  it("rejects a new CheckId member in the root entry", () => {
+    const before = readFileSync(join(dirs[0], "contracts-testing.api.d.ts"), "utf8");
+    const after = edit(before, [
+      '| "capabilities.declared";',
+      '| "capabilities.declared" | "globals.meta";',
+    ]);
+    expect(check(after, before).breaking).not.toEqual([]);
+  });
+
+  const openUnions = [...WIDENABLE_UNIONS].flatMap(([entry, unions]) =>
+    [...unions].map(([name, fallback]) => ({ entry, name, fallback })),
+  );
+  it.each(openUnions)(
+    "$entry exports $name as a union with fallback $fallback",
+    ({ entry, name, fallback }) => {
+      const api = apiOf(
+        files
+          .map((file) => readFileSync(file, "utf8"))
+          .filter((text) => text.startsWith(`// API snapshot of ${entry} (`))
+          .join("\n"),
+      );
       const [code] = api.get(name) ?? [];
       expect(code).toMatch(new RegExp(`^type ${name}=`));
       expect(code?.slice(`type ${name}=`.length).split("|")).toContain(fallback);
