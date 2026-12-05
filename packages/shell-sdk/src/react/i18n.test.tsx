@@ -135,6 +135,33 @@ describe("useI18n and I18nProvider", () => {
     await view.unmount();
   });
 
+  it("selects Traditional Chinese when the product offers it", async () => {
+    const chinese = createI18n({
+      languages: [
+        { locale: "zh-CN", label: "Simplified Chinese" },
+        { locale: "zh-TW", label: "Traditional Chinese" },
+      ],
+      translate: (locale) => locale,
+    });
+    function Locale() {
+      return <p>{chinese.useI18n().locale}</p>;
+    }
+    const host = createFakeHost({ product: "acme", state: { locale: "zh-HK" } });
+    const view = await render(
+      <ShellProvider context={host.context()}>
+        <chinese.I18nProvider>
+          <Locale />
+        </chinese.I18nProvider>
+      </ShellProvider>,
+    );
+    expect(text(view.element)).toBe("zh-TW");
+    await settle(() => host.emit("i18n@1", "localeChanged", { locale: "zh-CN" }));
+    expect(text(view.element)).toBe("zh-CN");
+    await settle(() => host.emit("i18n@1", "localeChanged", { locale: "zh-Hant" }));
+    expect(text(view.element)).toBe("zh-TW");
+    await view.unmount();
+  });
+
   it("follow i18n@1 localeChanged and release the subscription on unmount", async () => {
     const host = createFakeHost({ product: "acme", state: { locale: "zh-CN" } });
     const view = await mountInShell(host);
