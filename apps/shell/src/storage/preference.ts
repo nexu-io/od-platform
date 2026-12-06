@@ -6,6 +6,7 @@ export function readPreference(storage: Pick<ShellStorage, "get"> | undefined, k
   try {
     return storage?.get(key) ?? null;
   } catch {
+    // fail-open: the shell can start with defaults when storage is blocked.
     return null;
   }
 }

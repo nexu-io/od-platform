@@ -66,6 +66,7 @@ function readPreferences(raw: string | null): Record<string, unknown> | null {
       ? (data as Record<string, unknown>)
       : null;
   } catch {
+    // fail-open: malformed legacy preferences contain no recoverable shell theme.
     return null;
   }
 }

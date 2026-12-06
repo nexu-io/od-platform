@@ -1,5 +1,5 @@
 import { setTimeout } from "node:timers/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const legacyKey = "hf-studio-ui-preferences";
 const rounds = 60;
@@ -9,6 +9,13 @@ declare global {
   interface Window {
     writePreference: (value: string) => Promise<void>;
   }
+}
+
+async function readStoredValues(page: Page, keys: string[]) {
+  return page.evaluate((storedKeys) => {
+    const store = window.browserStorage("local");
+    return storedKeys.map((key) => store.getItem(key));
+  }, keys);
 }
 
 for (const settle of [false, true]) {
@@ -23,17 +30,25 @@ for (const settle of [false, true]) {
     const writers = [themeTab, productTab];
     await Promise.all([...writers, observer].map((page) => page.goto(probePath)));
     await Promise.all(
-      writers.map((page, index) =>
+      (
+        [
+          [themeTab, "theme"],
+          [productTab, "product"],
+          [observer, "observer"],
+        ] as const
+      ).map(([page, role]) =>
         page.evaluate(
-          async ({ legacyKey: oldKey, themeWriter }) => {
+          async ({ legacyKey: oldKey, writer }) => {
             const persistencePath = "/src/storage/persistence.ts";
-            const { createPersistence } = (await import(
+            const { browserStorage, createPersistence } = (await import(
               persistencePath
             )) as typeof import("../../apps/shell/src/storage/persistence.ts");
+            window.browserStorage = browserStorage;
+            if (writer === "observer") return;
             const { shell, forProduct } = createPersistence({
               legacyKeys: new Map([["alpha", [{ key: "ui", legacy: oldKey }]]]),
             });
-            if (themeWriter) {
+            if (writer === "theme") {
               window.writePreference = async (value) => {
                 await shell.set("theme", value);
               };
@@ -53,7 +68,7 @@ for (const settle of [false, true]) {
               if (!result.ok) throw new Error(result.error.code);
             };
           },
-          { legacyKey, themeWriter: index === 0 },
+          { legacyKey, writer: role },
         ),
       ),
     );
@@ -78,26 +93,19 @@ for (const settle of [false, true]) {
       );
       if (settle) await setTimeout(100);
 
-      const state = await observer.evaluate((key) => {
-        const { localStorage: local } = window;
-        return {
-          current: [local.getItem("od.shell.v1.theme"), local.getItem("od.alpha.v1.ui")],
-          legacy: local.getItem(key),
-        };
-      }, legacyKey);
+      const [themeValue, productValue, legacyValue = null] = await readStoredValues(observer, [
+        "od.shell.v1.theme",
+        "od.alpha.v1.ui",
+        legacyKey,
+      ]);
       if (settle) {
         const copies = await Promise.all(
-          writers.map((page) =>
-            page.evaluate((key) => {
-              const { localStorage: local } = window;
-              return local.getItem(key);
-            }, legacyKey),
-          ),
+          writers.map(async (page) => (await readStoredValues(page, [legacyKey]))[0]),
         );
-        expect(copies).toEqual([state.legacy, state.legacy]);
+        expect(copies).toEqual([legacyValue, legacyValue]);
       }
-      expect(state.current).toEqual(values);
-      const legacy = state.legacy === null ? null : JSON.parse(state.legacy);
+      expect([themeValue, productValue]).toEqual(values);
+      const legacy = legacyValue === null ? null : JSON.parse(legacyValue);
       if (legacy?.theme !== theme || legacy?.panel !== panel) {
         lostFields.push({ round: panel, expected: { theme, panel }, legacy });
       }

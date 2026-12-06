@@ -1,0 +1,5 @@
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        nexu-io/od-harness/.github/workflows/gates.yml: ref-pin

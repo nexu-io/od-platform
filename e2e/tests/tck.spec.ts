@@ -1,10 +1,12 @@
 import type { checkProduct } from "@opendesignai/contracts/testing";
 import { expect, test } from "@playwright/test";
+import type { browserStorage } from "../../apps/shell/src/storage/persistence.ts";
 import { tckOrigin } from "../env.ts";
 
 declare global {
   interface Window {
     checkProduct: typeof checkProduct;
+    browserStorage: typeof browserStorage;
   }
 }
 
@@ -27,34 +29,35 @@ test("TCK preserves native storage receivers and reports and restores writes", a
           return { unmount: () => element.replaceChildren() };
         },
       });
-    const { localStorage: local, sessionStorage: session } = window;
-    local.setItem("host", "original");
-    session.setItem("host", "original");
+    const hostLocal = window.browserStorage("local");
+    const hostSession = window.browserStorage("session");
+    hostLocal.setItem("host", "original");
+    hostSession.setItem("host", "original");
     let nativeRead: string | null | undefined;
     const methods = await run(() => {
-      const { localStorage, sessionStorage } = window;
+      const local = window.browserStorage("local");
+      const session = window.browserStorage("session");
       try {
-        nativeRead = Storage.prototype.getItem.call(localStorage, "missing");
+        nativeRead = Storage.prototype.getItem.call(local, "missing");
       } catch (error) {
         nativeRead = String(error);
       }
-      localStorage.setItem("draft", "added");
-      localStorage.removeItem("host");
-      sessionStorage.clear();
+      local.setItem("draft", "added");
+      local.removeItem("host");
+      session.clear();
     });
     const named = await run(() => {
-      const { localStorage, sessionStorage } = window;
-      localStorage["draft"] = "added";
-      delete sessionStorage["host"];
+      window.browserStorage("local")["draft"] = "added";
+      delete window.browserStorage("session")["host"];
     });
 
     return {
       nativeRead,
       methods: methods.runtimeChecks?.find(({ id }) => id === "globals.storage"),
       named: named.runtimeChecks?.find(({ id }) => id === "globals.storage"),
-      localDraft: local.getItem("draft"),
-      localHost: local.getItem("host"),
-      sessionHost: session.getItem("host"),
+      localDraft: hostLocal.getItem("draft"),
+      localHost: hostLocal.getItem("host"),
+      sessionHost: hostSession.getItem("host"),
     };
   });
   expect(result).toMatchObject({

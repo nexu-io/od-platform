@@ -39,6 +39,7 @@ function parse(raw: string | null): Attribution {
   try {
     return fromObject(JSON.parse(raw));
   } catch {
+    // fail-open: malformed cached attribution is optional.
     return {};
   }
 }
@@ -58,6 +59,7 @@ function fromLandingCookie() {
     }
     return result;
   } catch {
+    // fail-open: malformed cookie data must not prevent sign-in.
     return {};
   }
 }
@@ -73,6 +75,7 @@ export function oneTapAttribution(storage: ReturnType<typeof createPersistence>[
     try {
       return parse(storage.get(key));
     } catch {
+      // fail-open: the cookie and URL are still available without stored attribution.
       return {};
     }
   }
@@ -84,6 +87,7 @@ export function oneTapAttribution(storage: ReturnType<typeof createPersistence>[
       try {
         storage.set(attributionKey, JSON.stringify({ ...stored(attributionKey), ...landing }));
       } catch {
+        // fail-open: the current URL can still provide attribution without a persisted copy.
         return;
       }
     },

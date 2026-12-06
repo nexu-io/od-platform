@@ -1,0 +1,35 @@
+{
+  "verify": {
+    "clones": true,
+    "unused": true,
+    "agentsDocs": {},
+    "extra": [
+      {
+        "id": "agent-hooks",
+        "run": "od-harness init --check",
+        "when": [
+          ".agents/**",
+          ".claude/**",
+          ".codex/**",
+          ".gitattributes",
+          ".github/CODEOWNERS",
+          "CLAUDE.md",
+          "package.json",
+          "pnpm-lock.yaml"
+        ]
+      },
+      {
+        "id": "agent-instructions",
+        "run": "od-harness agents sync --check",
+        "when": [
+          "AGENTS.md",
+          "**/AGENTS.md",
+          "CLAUDE.md",
+          "**/CLAUDE.md",
+          ".harness/config.json",
+          "package.json"
+        ]
+      }
+    ]
+  }
+}

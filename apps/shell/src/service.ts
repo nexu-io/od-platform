@@ -9,6 +9,7 @@ export async function readResponse(response: Response | null): Promise<unknown> 
   try {
     return await response?.json();
   } catch {
+    // fail-open: callers handle unreadable bodies as missing service data.
     return null;
   }
 }
@@ -29,6 +30,7 @@ export async function requestService(
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     });
   } catch {
+    // fail-open: callers use the same unavailable state for offline and cancelled requests.
     return null;
   }
 }

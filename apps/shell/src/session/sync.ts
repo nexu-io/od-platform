@@ -33,6 +33,7 @@ export function intentGeneration(storage: Storage) {
       legacyStamp: value.beforeKnown === false || stamp === before ? null : stamp,
     };
   } catch {
+    // fail-open: callers cannot assume an intent generation without readable storage.
     return undefined;
   }
 }
@@ -82,6 +83,7 @@ export function sessionSync(
       const raw = storage.get(syncKey);
       return raw ? notice(JSON.parse(raw)) : undefined;
     } catch {
+      // fail-open: an unreadable saved notice does not invalidate a peer broadcast.
       return undefined;
     }
   }
@@ -99,6 +101,7 @@ export function sessionSync(
     try {
       return storage.get(legacyLogoutKey);
     } catch {
+      // fail-open: an unreadable logout marker cannot establish a peer logout.
       return undefined;
     }
   }

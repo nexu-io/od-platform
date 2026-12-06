@@ -12,6 +12,7 @@ function readPreferences(storage: Pick<ShellStorage, "get">): Record<string, unk
     const value: unknown = JSON.parse(raw);
     return isPlainObject(value) ? value : {};
   } catch {
+    // fail-open: unreadable theme preferences fall back to the defaults.
     return {};
   }
 }

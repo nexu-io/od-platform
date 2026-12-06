@@ -41,6 +41,7 @@ function resolveShellFile(root: string, path: string) {
     }
     if (stats.isFile()) return { filename, real };
   } catch {
+    // fail-open: a missing static file can fall through to the shell index.
     return undefined;
   }
 }

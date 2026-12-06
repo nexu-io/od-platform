@@ -17,18 +17,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The single required check, reported as `harness-gates / harness-gates`. od-harness's
-  # reusable workflow checks out the full history, installs with the frozen lockfile and runs
-  # its gates (oxlint with .oxlintrc.json, `od-harness size`, `od-harness ratchet` against the
-  # base), then the commands below in order. Every command runs even after a failure; the job
-  # fails if any failed. `pnpm check` runs the same steps locally.
+  # The required check is reported as `harness-gates / harness-gates`.
   harness-gates:
-    uses: nexu-io/od-harness/.github/workflows/gates.yml@v1
+    uses: nexu-io/od-harness/.github/workflows/gates.yml@v2
     with:
+      use-verify: true
       commands: |
-        # Oxlint above checks every tracked file under the root .oxlintrc.json alone: no nested
-        # configs, no .eslintignore, no tracked file that .gitignore matches.
-        pnpm lint:scope
         pnpm format:check
         pnpm build
         # API snapshots, and no breaking change against the base: the PR base, or the previous

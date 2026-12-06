@@ -56,6 +56,20 @@ describe("installChunkReload", () => {
     expect(win.location.reload).not.toHaveBeenCalled();
   });
 
+  it("can reload after a failed cooldown read if it can still write the guard", () => {
+    const setItem = vi.fn<Storage["setItem"]>();
+    const win = fakeWindow({
+      getItem: () => {
+        throw new Error("storage cannot be read");
+      },
+      setItem,
+    });
+    installChunkReload(win, () => 1_000_000);
+    expect(preloadError(win).defaultPrevented).toBe(true);
+    expect(setItem).toHaveBeenCalledExactlyOnceWith(CHUNK_RELOAD_KEY, "1000000");
+    expect(win.location.reload).toHaveBeenCalledOnce();
+  });
+
   it("stops listening when uninstalled", () => {
     const win = fakeWindow(memoryStorage());
     installChunkReload(win)();

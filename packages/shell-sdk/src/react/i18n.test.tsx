@@ -19,7 +19,7 @@ const dictionaries: Record<Locale, Record<string, string>> = {
   ja: { "Hello, {name}": "こんにちは、{name}", Skills: "スキル" },
 };
 const loaded = new Set<Locale>(["en", "zh-CN"]);
-const loads: { locale: Locale; finish(): void }[] = [];
+const loads: { locale: Locale; finish(): void; fail(): void }[] = [];
 
 const catalog = {
   languages,
@@ -37,13 +37,14 @@ const catalog = {
   },
   isLocaleLoaded: (locale: Locale) => loaded.has(locale),
   ensureLocaleLoaded: (locale: Locale) =>
-    new Promise<void>((resolve) => {
+    new Promise<void>((resolve, reject) => {
       loads.push({
         locale,
         finish: () => {
           loaded.add(locale);
           resolve();
         },
+        fail: () => reject(new Error("Catalog unavailable")),
       });
     }),
 };
@@ -294,6 +295,15 @@ describe("useI18n and I18nProvider", () => {
     await settle(() => host.emit("i18n@1", "localeChanged", { locale: "zh-CN" }));
     await settle(() => loads[0]?.finish());
     expect(shownLocale(view.element)).toBe("zh-CN");
+    await view.unmount();
+  });
+
+  it("keeps the current locale when replacement messages fail to load", async () => {
+    const host = createFakeHost({ product: "acme", state: { locales: shellLocales } });
+    const view = await mountInShell(host);
+    await settle(() => host.emit("i18n@1", "localeChanged", { locale: "ja" }));
+    await settle(() => loads[0]?.fail());
+    expect(shownLocale(view.element)).toBe("en");
     await view.unmount();
   });
 

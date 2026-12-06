@@ -10,6 +10,7 @@ export async function loadShellMessages(locale: ShellLocale): Promise<ShellMessa
   try {
     return (await dictionaries[`./locales/${locale}.json`]?.())?.shell;
   } catch {
+    // fail-open: the shell can render source copy without a catalog.
     return undefined;
   }
 }

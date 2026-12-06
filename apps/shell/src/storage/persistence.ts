@@ -4,10 +4,13 @@ import { compileLegacyKeys } from "./legacy-rules.ts";
 
 export type StorageBackend = Pick<Storage, "getItem" | "setItem" | "removeItem"> &
   Partial<Pick<Storage, "length" | "key">>;
-type BrowserStorage = Pick<Window, "localStorage" | "sessionStorage">;
 
-function browserStorage(area: StorageArea, browser: BrowserStorage = window): StorageBackend {
-  return area === "local" ? browser.localStorage : browser.sessionStorage;
+export function browserStorage<Area extends StorageArea>(
+  area: Area,
+  browser: Pick<Window, `${Area}Storage`> = window,
+): Storage {
+  const key: `${Area}Storage` = `${area}Storage`;
+  return browser[key];
 }
 
 export interface PersistenceOptions {
