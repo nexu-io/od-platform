@@ -2,7 +2,7 @@
 // The SDK and its React entry as a product installs them: packed tarballs, with the product's
 // own React as the peer. Server rendering keeps this to Node; hooks fail if the entry gets a
 // React copy of its own.
-import { negotiateLocale } from "@opendesignai/contracts";
+import { createHostBridge, hostOk, negotiateLocale, SPEC_VERSION } from "@opendesignai/contracts";
 import { createFakeHost, requestFakeLeave } from "@opendesignai/contracts/testing";
 import { confirmLeave, connectShell, withInvokeOptions } from "@opendesignai/shell-sdk";
 import {
@@ -89,6 +89,30 @@ describe("acme against the published shell SDK", () => {
       data: { value: "[]" },
     });
     expect(host.state.storage.local.get("od.acme.v1.drafts")).toBe("[]");
+  });
+
+  it("queries and observes optional campaign placements through the packed SDK", async () => {
+    const serverTime = "2026-12-05T09:00:00Z";
+    const host = createHostBridge({
+      info: { product: "acme", hostKind: "test", shellVersion: "1", specVersion: SPEC_VERSION },
+      providers: [
+        {
+          id: "campaigns@1",
+          methods: { list: () => hostOk({ serverTime, placements: [] }) },
+          events: ["changed"],
+        },
+      ],
+    });
+    const sdk = await connectShell(host.bridge);
+    const received = [];
+    const off = sdk.campaigns.on("changed", (event) => received.push(event));
+    try {
+      await expect(sdk.campaigns.list()).resolves.toEqual(hostOk({ serverTime, placements: [] }));
+      host.emit("campaigns@1", "changed", null);
+      expect(received).toEqual([null]);
+    } finally {
+      off();
+    }
   });
 
   it("tracks through the bridge once connected", async () => {

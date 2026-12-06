@@ -22,6 +22,7 @@ import {
   confirmLeave,
   connectShell,
   withInvokeOptions,
+  type CampaignPlacement,
   type ShellSdk,
 } from "@opendesignai/shell-sdk";
 import {
@@ -50,6 +51,11 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     project: { id: "p_1", href: "/acme/p_1" },
   });
   if (!result.ok) el.dataset.error = result.error.code;
+  const activity = await sdk.campaigns?.list({ placement: "acme:showcase" });
+  const active: CampaignPlacement | undefined = activity?.ok
+    ? activity.data.placements[0]
+    : undefined;
+  if (active) el.dataset.campaign = active.campaignId;
   el.dataset.inApp = String(isInAppPath(ctx.basePath));
   el.lang = negotiateLocale(ctx.locale, ["en", "zh-CN"]) ?? "en";
   el.dataset.tree = typeof createElement(

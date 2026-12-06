@@ -12,6 +12,13 @@ const pricingPaths = new Map([["zh", "/zh/pricing"]]);
 const publicPricingPaths = ["/pricing", "/plans", "/zh/pricing"];
 const consolePaths = ["/dashboard", "/cloud/dashboard"];
 const forwardedUtmKeys = ["utm_content", "utm_term"];
+const modalControlKeys = new Set(
+  `billing checkout plan interval workspaceId cloud_console_base
+od_origin od_entry_id od_entry_source od_entry_at od_conversion_source od_device_id od_placement_id od_campaign_id
+auth_token token access_token id_token code state od_auth od_flow od_flow_at redirect return_to email
+od_bf_seen bf_modal_preview bf_modal_variant od_campaign_preview
+targetPath requireAuth expectedAppUserId expectedSession unavailable reauth`.split(/\s+/u),
+);
 
 function matchesPath(path: string, prefixes: string[]) {
   return prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
@@ -67,6 +74,7 @@ export function campaignPricingHref(options: {
   at?: Date;
   attribution?: PricingAttribution | undefined;
   explicit?: boolean;
+  modalSource?: URL | undefined;
 }) {
   const { pricing, authHandoff, locale, trackingProduct, source, expectedAppUserId, attribution } =
     options;
@@ -82,7 +90,7 @@ export function campaignPricingHref(options: {
     if (!url.pathname.endsWith("/")) url.pathname += "/";
     if (localize) url.pathname = `${localizedPath}/`;
   }
-  const params = {
+  const params = new URLSearchParams({
     od_origin: trackingProduct,
     od_entry_source: attribution?.entrySource ?? "openmotion_manage_subscription",
     od_entry_id: options.entryId ?? crypto.randomUUID(),
@@ -90,8 +98,24 @@ export function campaignPricingHref(options: {
     utm_source: trackingProduct,
     utm_medium: attribution?.medium ?? medium[source],
     ...(attribution?.utmCampaign && { utm_campaign: attribution.utmCampaign }),
-  };
-  for (const key of [...Object.keys(params), "utm_campaign"]) url.searchParams.delete(key);
+  });
+  const attributionKeys = [...params.keys(), "utm_campaign"];
+  if (options.modalSource) {
+    const current = options.modalSource;
+    const owned = new Set([...attributionKeys, ...url.searchParams.keys(), ...modalControlKeys]);
+    for (const [key, value] of current.searchParams) {
+      if (!owned.has(key)) params.append(key, value);
+    }
+    for (const [key, value] of Object.entries({
+      od_bf_source_origin: current.origin,
+      od_bf_source_path: current.pathname,
+      od_bf_placement: "black_friday_modal",
+    })) {
+      url.searchParams.delete(key);
+      params.set(key, value);
+    }
+  }
+  for (const key of attributionKeys) url.searchParams.delete(key);
   if (
     authHandoff &&
     !desktopHost() &&
@@ -105,17 +129,19 @@ export function campaignPricingHref(options: {
       if (value !== null) forwardedUtm.set(key, value);
       url.searchParams.delete(key);
     }
-    return `${authHandoff}?${new URLSearchParams({
-      targetPath: `${path}${url.search}`,
-      ...(options.requireAuth && {
-        requireAuth: "1",
-        ...(expectedAppUserId && { expectedAppUserId }),
+    return `${authHandoff}?${new URLSearchParams([
+      ...Object.entries({
+        targetPath: `${path}${url.search}`,
+        ...(options.requireAuth && {
+          requireAuth: "1",
+          ...(expectedAppUserId && { expectedAppUserId }),
+        }),
       }),
       ...params,
-      ...Object.fromEntries(forwardedUtm),
-    })}`;
+      ...forwardedUtm,
+    ])}`;
   }
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  for (const [key, value] of params) url.searchParams.append(key, value);
   return url.href;
 }
 

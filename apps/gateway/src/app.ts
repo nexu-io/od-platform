@@ -1,6 +1,8 @@
 import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
+import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-schema.ts";
+import { campaignSource } from "./campaigns.ts";
 import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { serveShell } from "./shell.ts";
@@ -8,6 +10,8 @@ import { serveShell } from "./shell.ts";
 export interface GatewayOptions {
   registry: GatewayRegistry;
   shellDir?: string;
+  campaignsPath?: string | URL;
+  campaignClock?: () => number;
   isDraining?: () => boolean;
   fetch?: (request: Request) => Promise<Response>;
   upstreamTimeoutMs?: number;
@@ -37,6 +41,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fetchUpstream = options.fetch ?? fetch;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
+  const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
   app.get("/healthz", (c) => c.json({ ok: true }));
   app.get("/readyz", (c) => {
     c.header("Cache-Control", "no-store");
@@ -52,6 +57,21 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return c.json({ error: "gateway_draining" }, 503);
   });
   app.get("/__od/registry", (c) => c.json(publishRegistry(options.registry)));
+  app.get(CAMPAIGNS_PATH, async (c) => {
+    const { document, etag, serverTime } = await campaigns();
+    c.header("Cache-Control", `public, max-age=${CAMPAIGNS_TTL_MS / 1000}`);
+    c.header("ETag", etag);
+    c.header("Date", serverTime.toUTCString());
+    const validators =
+      c.req
+        .header("If-None-Match")
+        ?.split(",")
+        .map((tag) => tag.trim()) ?? [];
+    if (validators.some((tag) => tag === "*" || tag.replace(/^W\//u, "") === etag.slice(2))) {
+      return c.body(null, 304);
+    }
+    return c.json(document);
+  });
 
   async function forward(c: Context<GatewayEnv>, product: string): Promise<Response> {
     const serviceUrl = services.get(product);

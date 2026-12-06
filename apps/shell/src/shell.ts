@@ -3,12 +3,15 @@ import {
   hostOk,
   productBinding,
   type BillingSummary,
+  type CheckoutRequest,
   type HostCapabilityProvider,
   type HostOffer,
   type TrackEvent,
 } from "@opendesignai/contracts";
 import { billingStatus, createBilling } from "./billing/billing.ts";
 import { createCampaignAttribution } from "./billing/campaigns.ts";
+import { CAMPAIGNS_ID, createCampaignRuntime, type CampaignView } from "./campaigns/runtime.ts";
+import { createCampaignSource } from "./campaigns/source.ts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
@@ -29,7 +32,7 @@ import type { ShellRegistry } from "./registry.ts";
 import { serviceEndpoint } from "./service.ts";
 import { sessionProvider } from "./session/provider.ts";
 import { createSession } from "./session/session.ts";
-import { pricingMode } from "./session/pricing.ts";
+import { campaignPricingHref, pricingMode } from "./session/pricing.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import { isSettingsSection } from "./ui/settings/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
@@ -54,7 +57,14 @@ export interface Shell {
   session: ReturnType<typeof createSession>;
   billing: ReturnType<typeof createBilling>;
   models: ReturnType<typeof createModels>;
+  campaigns: ReturnType<typeof createCampaignRuntime>;
   startBilling(): void;
+  campaignPricingLink(pricing: string, badge: CampaignView): string;
+  openCampaignCheckout(
+    request: CheckoutRequest,
+    modalSource?: URL,
+    openLink?: (href: string, remember: () => void) => void,
+  ): ReturnType<Shell["billing"]["openCheckout"]>;
   trackShell(
     event: TrackEvent,
     href?: string,
@@ -121,7 +131,8 @@ export function createShell(options: ShellOptions): Shell {
     },
   });
   options.setDocumentLocale?.(i18n.getSnapshot().locale);
-  const campaigns = createCampaignAttribution();
+  const campaignSource = createCampaignSource();
+  const campaigns = createCampaignAttribution(campaignSource);
   const models = createModels(registry.services?.product, () =>
     sessions.broadcast("models@1", "catalogChanged", null),
   );
@@ -160,6 +171,10 @@ export function createShell(options: ShellOptions): Shell {
     },
     billingChanged: summaryChanged,
   });
+  const billingProduct = (product: ShellProduct | undefined) =>
+    product
+      ? { name: product.name, trackingProduct: trackingProduct(product.name) }
+      : { trackingProduct: "shell" };
   const billing = createBilling({
     service: registry.services?.product,
     links: { ...registry.links },
@@ -169,12 +184,7 @@ export function createShell(options: ShellOptions): Shell {
     session,
     storage: persistence.shell,
     campaigns,
-    homeProduct() {
-      const product = routeProduct(home);
-      return product
-        ? { name: product.name, trackingProduct: trackingProduct(product.name) }
-        : { trackingProduct: "shell" };
-    },
+    homeProduct: () => billingProduct(routeProduct(home)),
     track: (product, event) => {
       void tracking.track(product, event);
     },
@@ -204,11 +214,68 @@ export function createShell(options: ShellOptions): Shell {
     session,
     billing,
     models,
+    campaigns: createCampaignRuntime({
+      source: campaignSource,
+      storage: persistence.shell,
+      previewEnabled: import.meta.env.DEV,
+      context() {
+        const href = options.history.href();
+        return {
+          href,
+          product: routeProduct(href)?.name,
+          path: new URL(href, "https://shell.invalid").pathname,
+          mode: pricingMode(),
+          state: session.snapshot().account.state,
+          locale: i18n.getSnapshot().locale,
+        };
+      },
+      subscribeContext: (listener) => [
+        options.history.subscribe(listener),
+        i18n.subscribe(listener),
+        session.subscribe(listener),
+      ],
+      changed: () => {
+        sessions.broadcast(CAMPAIGNS_ID, "changed", null);
+      },
+      track: (event) => {
+        void shell.trackShell(event);
+      },
+    }),
     startBilling() {
       if (session.configured || registry.links?.pricing || registry.links?.billingConsole) {
         void campaigns.refresh();
         billing.start();
       }
+    },
+    campaignPricingLink(pricing, badge) {
+      const at = new Date();
+      const product = billingProduct(currentProduct());
+      const attribution = campaigns.resolve(at, product.name, badge, {
+        path: location.pathname,
+        mode: pricingMode(),
+        state: session.snapshot().account.state,
+      });
+      const href = campaignPricingHref({
+        pricing,
+        authHandoff: undefined,
+        locale: i18n.getSnapshot().locale,
+        trackingProduct: product.trackingProduct,
+        source: "openmotion_header_pricing",
+        explicit: true,
+        at,
+        attribution,
+      });
+      return href ?? pricing;
+    },
+    openCampaignCheckout(request, modalSource, openLink) {
+      const product = currentProduct();
+      return billing.openCheckout(
+        request,
+        billingProduct(product),
+        () => currentProduct() === product,
+        modalSource,
+        openLink,
+      );
     },
     trackShell(event, href = options.history.href(), signal) {
       const product = routeProduct(href) ?? routeProduct(home);
@@ -249,6 +316,7 @@ export function createShell(options: ShellOptions): Shell {
         sessionProvider(session),
         billing.provider({ name: product, trackingProduct: trackingProduct(product) }, guardActive),
         ...(models.configured ? [models.provider] : []),
+        shell.campaigns.provider(product),
         trackingProvider(tracking, trackingProduct(product)),
         i18n.provider,
         shell.events.provider,
@@ -284,6 +352,7 @@ export function shellOffer(productService?: string): HostOffer {
       ...billingStatus(Boolean(serviceEndpoint(productService, "account/summary"))),
     },
     ...(models.configured ? [models.provider] : []),
+    { id: CAMPAIGNS_ID, methods: {} },
     trackingProvider(
       { track: async () => hostOk({ accepted: false }), flush: async () => {} },
       "shell",

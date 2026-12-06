@@ -84,3 +84,4 @@ root.render(
     </ShellContext>
   </StrictMode>,
 );
+shell.campaigns.start();

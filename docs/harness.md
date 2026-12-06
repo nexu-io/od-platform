@@ -114,6 +114,13 @@ includes API snapshots (`packages/*/api/*.api.d.ts`) and skips the lockfile and 
 Each entry's snapshot is split into the parts listed in `ENTRIES[].parts` of
 `scripts/check-api.ts`. Add a part when an existing part nears the budget.
 
+## Duplicated code
+
+`od-harness clones` checks every JavaScript and TypeScript file that git does not ignore, tests
+and fixtures included, except the API snapshots: `clones.ignore` in `.harness/config.json` lists
+`packages/*/api/**`. `pnpm api:update` generates the snapshots from the packages' declarations,
+so they repeat the source they describe.
+
 ## Unused code
 
 `pnpm knip` runs knip twice, both times with `--include-subpath-exports` (a workspace package's

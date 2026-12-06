@@ -14,6 +14,7 @@
 @import "./motion-token-aliases.css" layer(od.tokens);
 @import "tailwindcss/preflight.css" layer(od.base);
 @import "tailwindcss/utilities.css" layer(od.utilities);
+@import "./campaigns.css";
 @source "../";
 
 @layer od.components {

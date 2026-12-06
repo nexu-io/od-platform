@@ -123,6 +123,8 @@ export function createBilling(options: Options) {
     entryId: string,
     fromUpgrade = false,
     active = () => true,
+    modalSource?: URL,
+    openLink?: (href: string, remember: () => void) => void,
   ) {
     const { origin } = location;
     const pricing = billingUrl(links.pricing, origin);
@@ -157,8 +159,9 @@ export function createBilling(options: Options) {
       ...request.attribution,
       ...(billing.available && billing.plan && { userPlan: billing.plan }),
     };
-    const popup = mode === "web" ? undefined : reservePricingWindow();
-    if (mode !== "web" && !popup) return hostOk({ opened: false });
+    const detached = !openLink && mode !== "web";
+    const popup = detached ? reservePricingWindow() : undefined;
+    if (detached && !popup) return hostOk({ opened: false });
 
     function navigate() {
       const requireAuth = state === "signed-in" || state === "reauth-required";
@@ -172,7 +175,8 @@ export function createBilling(options: Options) {
       });
       const href = campaignPricingHref({
         pricing: target,
-        authHandoff: target.origin === handoffOrigin ? session.billingHandoff() : undefined,
+        authHandoff:
+          !openLink && target.origin === handoffOrigin ? session.billingHandoff() : undefined,
         locale,
         source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
         trackingProduct: product.trackingProduct,
@@ -182,15 +186,9 @@ export function createBilling(options: Options) {
         at,
         attribution: campaign,
         explicit,
+        modalSource,
       });
       if (!href || popup?.closed()) {
-        popup?.close();
-        return hostOk({ opened: false });
-      }
-      try {
-        if (popup) popup.open(href);
-        else location.assign(href);
-      } catch {
         popup?.close();
         return hostOk({ opened: false });
       }
@@ -201,6 +199,16 @@ export function createBilling(options: Options) {
         campaign?.campaignId,
         campaign?.placement,
       );
+      const remember = () =>
+        checkout.remember({ at: at.getTime(), product: product.trackingProduct, fields, scope });
+      try {
+        if (openLink) openLink(href, remember);
+        else if (popup) popup.open(href);
+        else location.assign(href);
+      } catch {
+        popup?.close();
+        return hostOk({ opened: false });
+      }
       options.track(
         product.trackingProduct,
         fromUpgrade
@@ -211,17 +219,12 @@ export function createBilling(options: Options) {
               fields,
             ),
       );
-      checkout.remember({
-        at: at.getTime(),
-        product: product.trackingProduct,
-        fields,
-        scope,
-      });
+      if (!openLink) remember();
       return hostOk({ opened: true });
     }
 
     const pending = campaigns.refresh();
-    if (!pending || !(campaignSelection.campaignId || campaignSelection.placement))
+    if (openLink || !pending || !(campaignSelection.campaignId || campaignSelection.placement))
       return navigate();
     return pending.then(() => {
       const current = session.snapshot();
@@ -243,9 +246,12 @@ export function createBilling(options: Options) {
     request: CheckoutRequest,
     product = options.homeProduct(),
     active = () => true,
+    modalSource?: URL,
+    openLink?: (href: string, remember: () => void) => void,
   ) {
     if (!validRequest(request)) return hostErr("INVALID_PARAMS", "Invalid checkout attribution");
-    return launch(request, product, entryIdFor(request.entryId), false, active);
+    const entryId = entryIdFor(request.entryId);
+    return launch(request, product, entryId, false, active, modalSource, openLink);
   }
 
   function setUpgrade(next: Upgrade | null) {

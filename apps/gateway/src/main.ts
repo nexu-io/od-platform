@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { createGateway } from "./app.ts";
-import { readPort, readShutdownTimeout, registryPath, shellDir } from "./env.ts";
+import { campaignsPath, readPort, readShutdownTimeout, registryPath, shellDir } from "./env.ts";
 import { parseRegistry } from "./registry.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
@@ -23,6 +23,7 @@ const registry = parseRegistry(await readFile(registryPath, "utf8"));
 let draining = false;
 const app = createGateway({
   registry,
+  campaignsPath,
   ...(shellDir ? { shellDir } : {}),
   isDraining: () => draining,
 });

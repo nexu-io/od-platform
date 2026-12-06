@@ -1,4 +1,7 @@
 {
+  "clones": {
+    "ignore": ["packages/*/api/**"]
+  },
   "verify": {
     "clones": true,
     "unused": true,

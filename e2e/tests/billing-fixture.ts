@@ -27,6 +27,7 @@ type TrackingEvent = { event: string; properties: Record<string, unknown> };
 
 type Upstream = {
   signedIn: boolean;
+  upgradeHandoffEnabled: boolean;
   accountId: string;
   appUserId: string;
   plan: string;
@@ -41,6 +42,7 @@ type Upstream = {
   telemetry: TrackingEvent[];
   tracert: TrackingEvent[];
   campaignEndsAt: string;
+  pricing: string;
   tokens: (typeof existingToken)[];
   connections: (typeof connection)[];
   accessRequests: { method: string; path: string; body?: unknown }[];
@@ -50,6 +52,7 @@ export const test = base.extend<{ upstream: Upstream }>({
   upstream: async ({ context }, run) => {
     const upstream: Upstream = {
       signedIn: true,
+      upgradeHandoffEnabled: true,
       accountId: "fixture-user",
       appUserId: "billing-user",
       plan: "plus",
@@ -64,6 +67,7 @@ export const test = base.extend<{ upstream: Upstream }>({
       telemetry: [],
       tracert: [],
       campaignEndsAt: "2026-12-12T00:00:00+08:00",
+      pricing: "https://pricing.example.test/pricing/",
       tokens: [existingToken],
       connections: [connection],
       accessRequests: [],
@@ -75,7 +79,7 @@ export const test = base.extend<{ upstream: Upstream }>({
           services: { product: prefix, auth },
           links: {
             ...registry.links,
-            pricing: "https://pricing.example.test/pricing/",
+            pricing: upstream.pricing,
             billingConsole: "https://console.example.test/cloud/dashboard?billing=plan",
           },
           products: toPublicRegistry(registry).products.map((entry) =>
@@ -171,7 +175,7 @@ export const test = base.extend<{ upstream: Upstream }>({
           json(200, {
             authenticated: true,
             authMode: "oidc",
-            upgradeHandoffEnabled: true,
+            upgradeHandoffEnabled: upstream.upgradeHandoffEnabled,
             user: { id: upstream.accountId, appUserId: upstream.appUserId, displayName: "Alice" },
             activeWorkspace: workspaces[upstream.workspace],
             workspaces,
