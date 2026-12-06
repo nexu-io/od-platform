@@ -8,7 +8,11 @@ import { composeProducts } from "./vite/compose.ts";
 import { hostStyles } from "./vite/host-styles.ts";
 import { tailwindPropertiesFallback } from "./vite/tailwind-polyfill.ts";
 
-const proxy = { "/__od": gatewayUrl, "/api": gatewayUrl };
+const proxy = {
+  "^/(?:__od|api|motion-api|auth|mcp|oauth|connect|mcp-ui)(?:/|\\?|$)": gatewayUrl,
+  "^/\\.well-known/oauth-[^/?]+(?:/|\\?|$)": gatewayUrl,
+  "^/install\\.md(?:\\?|$)": gatewayUrl,
+};
 
 export default defineConfig({
   plugins: [
