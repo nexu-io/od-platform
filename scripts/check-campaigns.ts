@@ -1,4 +1,4 @@
-import { readCampaignFile } from "../apps/gateway/src/campaigns.ts";
+import { readCampaignFile } from "../apps/gateway/src/campaign-file.ts";
 import { campaignsPath } from "../apps/gateway/src/env.ts";
 
 const file = process.argv[2] ?? campaignsPath;

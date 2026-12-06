@@ -1,13 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { isInAppPath } from "@opendesignai/contracts";
-import { CAMPAIGNS_TTL_MS, readCampaignDocument } from "../../../registry/campaign-schema.ts";
+import { CAMPAIGNS_TTL_MS } from "../../../registry/campaign-schema.ts";
+import { readCampaignFile } from "./campaign-file.ts";
 
-export async function readCampaignFile(path: string | URL) {
-  return readCampaignDocument(JSON.parse(await readFile(path, "utf8")), isInAppPath);
-}
-
-function snapshot(campaigns: ReturnType<typeof readCampaignDocument>["campaigns"]) {
+function snapshot(campaigns: Awaited<ReturnType<typeof readCampaignFile>>["campaigns"]) {
   const document = { schemaVersion: 1 as const, campaigns };
   const hash = createHash("sha256").update(JSON.stringify(document)).digest("base64url");
   return { document, etag: `W/"${hash}"` };
