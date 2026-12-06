@@ -17,3 +17,11 @@ export const ci = Boolean(process.env.CI);
 export const chromePath = process.env.OD_E2E_CHROME;
 
 export const tckOrigin = "http://127.0.0.1:15183";
+
+export const motionSmoke = {
+  baseURL: process.env.OD_SMOKE_BASE_URL,
+  shellDir: process.env.OD_SMOKE_SHELL_DIR,
+  projectId: process.env.OD_SMOKE_PROJECT_ID,
+  storageState: process.env.OD_SMOKE_STORAGE_STATE,
+  mockProjectId: "00000000-0000-4000-8000-000000000001",
+};

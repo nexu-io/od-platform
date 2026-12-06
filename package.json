@@ -9,6 +9,7 @@
     "typecheck": "tsc -p scripts && pnpm -r --workspace-concurrency=1 run typecheck",
     "test": "vitest run",
     "e2e": "pnpm --filter @opendesignai/e2e e2e",
+    "e2e:motion": "pnpm --filter @opendesignai/e2e e2e:motion",
     "lint": "oxlint --deny-warnings",
     "lint:scope": "node scripts/check-lint-scope.ts",
     "format": "oxfmt",
