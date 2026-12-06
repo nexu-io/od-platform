@@ -152,10 +152,11 @@ jobs:
             --arg buildId "$BUILD_ID" --arg buildUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg uri "ghcr.io/nexu-io/od-platform-gateway@$DIGEST" --arg digest "$DIGEST" \
             '{$appId, $sourceRef, $sourceSha, $buildId, $buildUrl, artifact: {kind: "container", $uri, $digest}}' > "$payload"
-          status=$(curl --silent --show-error --max-time 30 --retry 5 --retry-delay 20 --retry-connrefused \
-            --header "Authorization: Bearer $ORBIT_BUILD_TOKEN" --header "Idempotency-Key: $BUILD_ID" \
+          status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
+            curl --config - --silent --show-error --max-time 30 --retry 5 --retry-delay 20 --retry-max-time 150 \
+            --retry-connrefused --header "Idempotency-Key: $BUILD_ID" \
             --header 'Content-Type: application/json' --output "$response" --write-out '%{http_code}' \
             --data-binary "@$payload" https://orbit.powerformer.com/api/automation/v1/releases)
           [[ "$status" == 2?? ]] || { echo "Orbit release registration returned HTTP $status" >&2; exit 1; }
-          release=$(jq -er '.id | strings | select(test("^rel_[A-Za-z0-9_-]+$"))' "$response")
+          release=$(jq -ers 'select(length == 1) | .[0].id | strings | select(test("\\Arel_[A-Za-z0-9_-]+\\z"))' "$response")
           printf '### Orbit release\n\n`%s` for `%s`.\n' "$release" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
