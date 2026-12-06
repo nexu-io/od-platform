@@ -45,23 +45,14 @@ it("preserves relative worker and WASM resources from a packed product in the sh
   writeFileSync(
     join(dist, "App.js"),
     `
-      import { requireExternal } from "./rolldown-runtime-test.js";
-      if (typeof requireExternal("react").createElement !== "function") {
+      import { createElement } from "react";
+      if (typeof createElement !== "function") {
         throw new Error("Missing host React");
       }
       export function mount(element) {
         element.dataset.wasm = new URL("./kernel.wasm?no-inline", import.meta.url).href;
         const worker = new Worker(new URL("./task.js", import.meta.url), { type: "module" });
         return { unmount() { worker.terminate(); } };
-      }
-    `,
-  );
-  writeFileSync(
-    join(dist, "rolldown-runtime-test.js"),
-    `
-      export function requireExternal(id) {
-        if (typeof require === "function") return require(id);
-        throw new Error("Calling \`require\` for " + id + " without require");
       }
     `,
   );
