@@ -61,6 +61,7 @@ describe("shellOffer", () => {
     expect(offer.specVersion).toBe("1");
     expect(offer.capabilities.map((c) => c.name).toSorted()).toEqual([
       "billing",
+      "campaigns",
       "chrome",
       "events",
       "i18n",
@@ -74,7 +75,7 @@ describe("shellOffer", () => {
         .filter(({ status }) => status === "available")
         .map(({ name }) => name)
         .toSorted(),
-    ).toEqual(["chrome", "events", "i18n", "projects", "storage", "tracking"]);
+    ).toEqual(["campaigns", "chrome", "events", "i18n", "projects", "storage", "tracking"]);
   });
 
   it("offers the billing and models providers as available when the service is configured", () => {

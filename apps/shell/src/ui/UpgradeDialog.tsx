@@ -14,6 +14,7 @@ export function UpgradeDialog() {
   const guest = upgrade?.request.mode === "guest";
   return (
     <dialog
+      data-od-dialog=""
       ref={dialog}
       className="od:m-auto od:rounded-lg od:bg-(--od-color-surface) od:p-6 od:text-(--od-color-text) od:shadow-xl od:backdrop:bg-black/40"
       aria-labelledby="od-upgrade-title"

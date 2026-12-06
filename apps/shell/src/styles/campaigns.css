@@ -1,0 +1,91 @@
+@layer od.components {
+  html:has([data-od-dialog][open]) body {
+    overflow: hidden;
+  }
+
+  .od-campaign-banner,
+  .od-campaign-modal__body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem 1rem;
+    padding: 0.75rem 1.25rem;
+  }
+
+  .od-campaign-banner {
+    background: color-mix(in oklab, var(--od-color-accent) 14%, var(--od-color-surface));
+    border-bottom: 1px solid color-mix(in oklab, var(--od-color-accent) 25%, transparent);
+  }
+
+  .od-campaign__countdown {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .od-campaign__cta,
+  .od-campaign__close {
+    padding: 0.35rem 0.65rem;
+    border: 1px solid currentColor;
+    border-radius: 0.375rem;
+    font-size: 0.875rem;
+    font-weight: 650;
+  }
+
+  .od-campaign__close {
+    margin-inline-start: auto;
+  }
+
+  .od-campaign-modal {
+    position: fixed;
+    width: min(32rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    margin: auto;
+    padding: 0;
+    border-radius: 0.75rem;
+    background: var(--od-color-surface);
+    color: var(--od-color-text);
+  }
+
+  .od-campaign-modal::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
+
+  .od-campaign-modal > .od-campaign__close {
+    position: absolute;
+    inset-block-start: 0.75rem;
+    inset-inline-end: 0.75rem;
+    background: var(--od-color-surface);
+  }
+
+  .od-campaign-modal__body {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 1.5rem;
+  }
+
+  .od-campaign-modal h2 {
+    margin-inline-end: 2.5rem;
+    font-size: 1.25rem;
+    font-weight: 650;
+  }
+
+  .od-campaign__media {
+    width: 100%;
+    max-height: 18rem;
+    object-fit: contain;
+  }
+
+  .od-campaign-pricing {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  .od-campaign-pricing__badge {
+    padding: 0.125rem 0.375rem;
+    border-radius: 0.375rem;
+    background: color-mix(in oklab, var(--od-color-accent) 18%, var(--od-color-surface));
+    font-size: 0.75rem;
+    font-weight: 650;
+  }
+}

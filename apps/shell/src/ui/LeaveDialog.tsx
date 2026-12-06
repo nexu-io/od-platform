@@ -41,6 +41,7 @@ export function LeaveDialog({ prompt }: { prompt: ReturnType<typeof createLeaveP
 
   return (
     <dialog
+      data-od-dialog=""
       ref={ref}
       className="od-leave-dialog"
       aria-labelledby="od-leave-title"

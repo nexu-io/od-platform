@@ -1,19 +1,26 @@
+import { useEffect, useSyncExternalStore } from "react";
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { SessionControls } from "./SessionControls.tsx";
+import { CampaignBanner, CampaignModal, PricingEntry } from "./Campaigns.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 import { UpgradeDialog } from "./UpgradeDialog.tsx";
 
 export function Frame() {
-  const { products, links, navigation, session } = useShell();
+  const { products, links, navigation, session, campaigns } = useShell();
+  useEffect(() => campaigns.start(), [campaigns]);
+  const views = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot);
+  const banner = views["shell.banner"];
+  const modal = views["shell.modal"];
   const { locale, t } = useShellLanguage();
   const pathname = useBrowserPathname();
   const current = products.find((product) => includesPath(product.basePath, pathname));
   const pricing = links.pricing;
   return (
     <div className="od-frame">
+      {banner && <CampaignBanner view={banner} />}
       <header className="od-frame__header">
         <ShellLink to="/" className="od-brand">
           OpenDesign
@@ -59,14 +66,7 @@ export function Frame() {
             })}
         </nav>
         <div className="od-frame__actions">
-          {pricing &&
-            (pricing.startsWith("/") ? (
-              <ShellLink to={pricing}>Pricing</ShellLink>
-            ) : (
-              <a href={pricing} target="_blank" rel="noopener noreferrer">
-                Pricing
-              </a>
-            ))}
+          {pricing && <PricingEntry pricing={pricing} badge={views["shell.pricingBadge"]} />}
           {session.configured ? (
             <SessionControls />
           ) : (
@@ -87,6 +87,7 @@ export function Frame() {
         <Outlet />
       </main>
       <UpgradeDialog />
+      {modal && <CampaignModal key={modal.campaignId} view={modal} />}
     </div>
   );
 }
