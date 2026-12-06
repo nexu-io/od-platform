@@ -8,7 +8,6 @@
     "dev": "node --watch src/main.ts",
     "build": "tsdown",
     "start": "node dist/main.mjs",
-    "campaigns:check": "node src/validate-campaigns.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
