@@ -3,7 +3,16 @@ WORKDIR /workspace
 RUN npm install --global pnpm@12.26.0
 COPY . .
 RUN pnpm install --frozen-lockfile
-RUN pnpm --filter '@opendesignai/gateway...' --filter '@opendesignai/shell...' -r run build
+ARG OD_MOTION_TARBALL
+RUN if [ -n "$OD_MOTION_TARBALL" ]; then \
+      pnpm compose:motion --tarball "$OD_MOTION_TARBALL" && \
+      mv .compose/dist apps/shell/dist && \
+      rm -rf apps/shell/dist/.vite && \
+      cp compose/registry.motion.json registry/products.json && \
+      pnpm --filter @opendesignai/gateway build; \
+    else \
+      pnpm --filter '@opendesignai/gateway...' --filter '@opendesignai/shell...' -r run build; \
+    fi
 RUN pnpm --filter @opendesignai/gateway deploy --prod --legacy /runtime
 
 FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
