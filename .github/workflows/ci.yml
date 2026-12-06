@@ -17,12 +17,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The single required check, reported as `harness-gates / harness-gates`. od-harness's
-  # reusable workflow checks out the full history, installs with the frozen lockfile and runs
-  # `od-harness verify --ci` against the base, then the commands below in order. The job fails
-  # if any command fails. `pnpm check` runs the same checks locally.
+  # The required check is reported as `harness-gates / harness-gates`.
   harness-gates:
-    uses: nexu-io/od-harness/.github/workflows/gates.yml@d0da7a9e31faa92af764f3f7b73ea4dd1518e02f # v2
+    uses: nexu-io/od-harness/.github/workflows/gates.yml@v2
     with:
       use-verify: true
       commands: |
