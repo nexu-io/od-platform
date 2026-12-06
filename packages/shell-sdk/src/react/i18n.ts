@@ -156,7 +156,9 @@ export function createI18n<
             setShown((current) => ({ locale: next, loaded: current.loaded + 1 }));
           }
         },
-        () => {},
+        () => {
+          // fail-open: keep rendering the current locale if its replacement fails to load.
+        },
       );
     }, []);
 

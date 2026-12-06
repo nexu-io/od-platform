@@ -47,6 +47,7 @@ export function createTracking(
     try {
       return storage.get(CONSENT_KEY) !== "off";
     } catch {
+      // fail-open: an unavailable preference uses the unset default.
       return true;
     }
   }

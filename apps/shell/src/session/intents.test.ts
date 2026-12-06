@@ -20,6 +20,12 @@ function setup() {
 }
 
 describe("pending intents", () => {
+  it("does not report a draft from malformed legacy studio data", () => {
+    const { intents, storage } = setup();
+    storage.set("auth.studio-drafts", "{", "session");
+    expect(intents.hasDraft()).toBe(false);
+  });
+
   it("migrates an existing draft and restores its home snapshot", () => {
     const { intents, stores, storage } = setup();
     const draft = {

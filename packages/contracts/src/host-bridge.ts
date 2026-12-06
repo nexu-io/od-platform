@@ -356,6 +356,7 @@ function acceptsSubscription(
   try {
     return provider.acceptEvent?.(event) === true;
   } catch {
+    // fail-open: a provider that cannot check an event leaves the subscription inert.
     return false;
   }
 }

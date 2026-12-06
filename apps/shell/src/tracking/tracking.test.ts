@@ -38,6 +38,15 @@ afterEach(() => {
 });
 
 describe("shell tracking", () => {
+  it("uses the unset consent default when the preference cannot be read", () => {
+    const storage = createPersistence({
+      open() {
+        throw new Error("storage is blocked");
+      },
+    }).shell;
+    expect(createTracking(undefined, storage).consent()).toBe(true);
+  });
+
   it("drops queued events on consent withdrawal and persists the local choice", async () => {
     const { tracking, request, entries, bodies } = setup();
     await expect(tracking.track("fixture", { event: "session_start" })).resolves.toMatchObject({

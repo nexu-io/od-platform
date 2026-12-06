@@ -359,6 +359,7 @@ function git(gitArgs: string[]) {
       .split("\n")
       .filter(Boolean);
   } catch {
+    // fail-open: callers decide whether an unavailable ref or snapshot can be skipped.
     return [];
   }
 }

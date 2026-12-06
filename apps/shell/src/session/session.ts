@@ -51,6 +51,7 @@ function optional<T>(operation: () => T): T | undefined {
   try {
     return operation();
   } catch {
+    // fail-open: best-effort storage work must not interrupt account transitions.
     return undefined;
   }
 }

@@ -7,7 +7,9 @@
   <body>
     <script type="module">
       import { checkProduct } from "@opendesignai/contracts/testing";
+      import { browserStorage } from "../../apps/shell/src/storage/persistence.ts";
       window.checkProduct = checkProduct;
+      window.browserStorage = browserStorage;
     </script>
   </body>
 </html>

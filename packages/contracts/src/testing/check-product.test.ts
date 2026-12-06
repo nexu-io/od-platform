@@ -287,6 +287,34 @@ describe("checkProduct: global side effects", () => {
     assertContract(report);
   });
 
+  it("warns when browser security prevents reading CSS rules", async () => {
+    const href = "https://styles.example/theme.css";
+    const report = await checkProduct({
+      manifest,
+      mount: misbehaving(() => {
+        const link = document.createElement("link");
+        link.rel = "alternate stylesheet";
+        link.href = href;
+        Object.defineProperty(link, "sheet", {
+          value: {
+            get cssRules() {
+              throw new DOMException("CSS rules are inaccessible", "SecurityError");
+            },
+          },
+        });
+        document.head.append(link);
+      }),
+    });
+    expect(report.checks).toContainEqual(
+      expect.objectContaining({
+        id: "globals.styles",
+        status: "fail",
+        severity: "warning",
+        details: [href],
+      }),
+    );
+  });
+
   it("catches inline styles and classes on <body> and <html>, and restores them", async () => {
     const report = await checkProduct({
       manifest,
