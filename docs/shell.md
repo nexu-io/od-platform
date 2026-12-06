@@ -341,6 +341,8 @@ uses the current product and matching navigation entry, and adds the project whe
 `projects@1` provider supplies an active project. The Account control is disabled while
 `session@1` is degraded. The header shows Pricing when the registry has a `links.pricing`
 destination. In-app links follow the shell's leave flow and HTTPS links open in a new tab.
+The frame can render [configured campaigns](campaigns.md) above the header, in a launch dialog,
+and next to Pricing.
 
 Unknown shell URLs show the 404 page with a link back to the configured home. Route errors
 show a recovery link, with the frame still available when the error was in a child route.
