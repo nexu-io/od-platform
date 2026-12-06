@@ -58,6 +58,8 @@ function parseCatalog(raw: unknown): ModelCatalog {
 export function createModels(service: string | undefined, changed: () => void) {
   const url = serviceEndpoint(service, "models/catalog");
   const legacy = serviceEndpoint(service, "models");
+  const listeners = new Set<() => void>();
+  let revision = 0;
   let cache: { catalog: ModelCatalog; expires: number } | undefined;
   let inFlight:
     | { controller: AbortController; refresh: boolean; promise: Promise<ModelCatalog> }
@@ -99,10 +101,18 @@ export function createModels(service: string | undefined, changed: () => void) {
 
   return {
     configured: url !== undefined,
+    load,
+    revision: () => revision,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     invalidate() {
       cache = undefined;
       inFlight?.controller.abort();
       inFlight = undefined;
+      revision += 1;
+      for (const listener of listeners) listener();
       changed();
     },
     provider: provideCapability("models@1", {

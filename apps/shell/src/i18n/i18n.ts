@@ -44,33 +44,36 @@ export function createI18n({
     notify();
   };
 
+  const setLocale = async ({ locale }: { locale: string }) => {
+    if (!isShellLocale(locale)) return hostErr("INVALID_PARAMS", "unsupported shell locale");
+    try {
+      const pending = storage?.set("locale", locale);
+      if (pending) await pending;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "QuotaExceededError") {
+        return hostErr("QUOTA_EXCEEDED", "browser storage quota exceeded");
+      }
+      return hostErr("INTERNAL_ERROR", "could not save the shell locale");
+    }
+    if (snapshot.locale !== locale) {
+      snapshot = { locale };
+      notify();
+      onChange?.(locale);
+      void loadMessages();
+    }
+    return hostOk({ locale });
+  };
+
   const provider = provideCapability("i18n@1", {
     getLocale: () => hostOk({ locale: snapshot.locale }),
-    async setLocale({ locale }) {
-      if (!isShellLocale(locale)) return hostErr("INVALID_PARAMS", "unsupported shell locale");
-      try {
-        const pending = storage?.set("locale", locale);
-        if (pending) await pending;
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "QuotaExceededError") {
-          return hostErr("QUOTA_EXCEEDED", "browser storage quota exceeded");
-        }
-        return hostErr("INTERNAL_ERROR", "could not save the shell locale");
-      }
-      if (snapshot.locale !== locale) {
-        snapshot = { locale };
-        notify();
-        onChange?.(locale);
-        void loadMessages();
-      }
-      return hostOk({ locale });
-    },
+    setLocale,
     listLocales: () =>
       hostOk({ locales: shellLocales.map(({ code, label }) => ({ code, label })) }),
   });
 
   return {
     provider,
+    setLocale,
     loadMessages,
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {

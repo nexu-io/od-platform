@@ -1,7 +1,3 @@
-/**
- * `chrome@1` for one product. Navigation, the leave guard and the title are real in B2a,
- * since mounting and routing depend on them; settings and sign-in arrive with B2b and B2c.
- */
 import {
   hostErr,
   hostOk,
@@ -19,6 +15,7 @@ import { isPendingIntent } from "../session/intents.ts";
 export interface ChromeHost {
   navigate(to: string, options: { replace: boolean }): void;
   back(fallback: string): void;
+  openSettings?(section: unknown): void;
   setTitle(title: string | null): void;
   setLeaveGuard(guard: LeaveGuard | null, id?: string): void;
   confirmLeave?(requestId: string): boolean;
@@ -40,7 +37,11 @@ export function chromeProvider(host: ChromeHost): HostCapabilityProvider {
       host.back(fallback ?? "/");
       return hostOk(null);
     },
-    openSettings: () => hostErr("UNSUPPORTED", "settings arrive with B2c"),
+    openSettings: ({ section }) => {
+      if (!host.openSettings) return hostErr("UNSUPPORTED", "settings are not available");
+      host.openSettings(section);
+      return hostOk(null);
+    },
     requestSignIn: (request) => {
       const { returnTo, intent, mode, hookId, entryId } = request;
       if (returnTo !== undefined && !isInAppPath(returnTo)) return invalidPath("returnTo");

@@ -88,6 +88,26 @@ describe("shellOffer", () => {
   });
 });
 
+describe("chrome@1 settings", () => {
+  it("acknowledges known sections and sends unknown sections to settings home", async () => {
+    const { shell } = shellFor({ products: [{ name: "alpha" }] });
+    const navigate = vi.fn<typeof shell.navigation.navigate>();
+    shell.navigation = { ...shell.navigation, navigate };
+    const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
+    for (const section of ["models", "appearance", "unlisted"]) {
+      await expect(bridge.invoke("chrome@1", "openSettings", { section })).resolves.toEqual({
+        ok: true,
+        data: null,
+      });
+    }
+    expect(navigate.mock.calls).toEqual([
+      ["/settings/models"],
+      ["/settings/appearance"],
+      ["/settings"],
+    ]);
+  });
+});
+
 describe("tracking@1", () => {
   it("exposes the available provider on the product bridge and disables tracking without configuration", async () => {
     const { shell } = shellFor({ products: [{ name: "alpha" }] });
