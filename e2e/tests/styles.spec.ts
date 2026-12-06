@@ -64,6 +64,34 @@ test("the od layer comes first and holds every rule of the shell", async ({ page
   }
 });
 
+test("a mounted product fills the viewport below shell chrome and shell pages keep their padding", async ({
+  page,
+}) => {
+  await page.goto("/alpha");
+  await expect(page.getByTestId("alpha-title")).toBeVisible();
+  const main = page.getByRole("main");
+  const product = main.locator('[data-od-product="alpha"]');
+  await expect(main).toHaveCSS("padding", "0px");
+  expect(
+    await product.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const mainBox = element.closest("main")!.getBoundingClientRect();
+      return {
+        startsAtMain: Math.abs(box.top - mainBox.top) < 1,
+        fillsWidth: box.left === 0 && box.right === document.documentElement.clientWidth,
+        reachesViewportBottom: Math.abs(box.bottom - window.innerHeight) < 1,
+      };
+    }),
+  ).toEqual({ startsAtMain: true, fillsWidth: true, reachesViewportBottom: true });
+
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(main).toHaveCSS("padding", "20px");
+  await page.goto("/delta");
+  await expect(page.getByTestId("product-notice")).toHaveAttribute("data-od-notice", "mount");
+  await expect(main).toHaveCSS("padding", "20px");
+});
+
 test("data-od-host marks the shell's stylesheets and nothing else", async ({ page }) => {
   await page.goto("/beta");
   await expect(page.getByTestId("beta-title")).toBeVisible();

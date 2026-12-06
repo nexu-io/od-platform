@@ -9,21 +9,23 @@
  * `<package>/open-design.json` and its mount module under the subpath `od.app.mount.expose`
  * names (`./App` → `<package>/App`): the same name a module federation remote exposes (B7).
  */
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { createRequire, findPackageJSON } from "node:module";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   MANIFEST_FILE_NAME,
   validateManifest,
   type ProductManifest,
 } from "@opendesignai/contracts";
-import type { Plugin } from "vite";
+import { searchForWorkspaceRoot, type Plugin } from "vite";
 
 const VIRTUAL_ID = "virtual:od-products";
 const RESOLVED_ID = `\0${VIRTUAL_ID}`;
 
 interface ComposedProduct {
   packageName: string;
+  packageDir: string;
   manifest: ProductManifest;
   /** `<package>/<expose without ./>`, the module the shell imports to mount the product. */
   specifier: string;
@@ -35,6 +37,17 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
   const specifiers = new Set(products.map((product) => product.specifier));
   return {
     name: "od:compose-products",
+    config(config, { command }) {
+      if (command !== "serve" || products.length === 0) return;
+      const allow = new Set(products.map(({ packageDir }) => packageDir));
+      if (!config.server?.fs?.allow) {
+        allow.add(searchForWorkspaceRoot(resolve(config.root ?? ".")));
+      }
+      return {
+        optimizeDeps: { exclude: products.map(({ packageName }) => packageName) },
+        server: { fs: { allow: [...allow] } },
+      };
+    },
     resolveId(source, importer) {
       if (source === VIRTUAL_ID) return RESOLVED_ID;
       // The product modules resolve from the composition file, not from the shell package.
@@ -77,6 +90,13 @@ function readComposition(file: string): ComposedProduct[] {
     const other = seen.get(valid.name);
     if (other) throw new Error(`${packageName} and ${other} are both named ${valid.name}`);
     seen.set(valid.name, packageName);
-    return { packageName, manifest: valid, specifier: `${packageName}/${expose.slice(2)}` };
+    const packageFile = findPackageJSON(pathToFileURL(manifestPath).href) ?? manifestPath;
+    const packageDir = dirname(realpathSync(packageFile));
+    return {
+      packageName,
+      packageDir,
+      manifest: valid,
+      specifier: `${packageName}/${expose.slice(2)}`,
+    };
   });
 }
