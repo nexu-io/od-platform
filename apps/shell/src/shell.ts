@@ -3,6 +3,7 @@ import {
   hostOk,
   productBinding,
   type BillingSummary,
+  type CheckoutRequest,
   type HostCapabilityProvider,
   type HostOffer,
   type TrackEvent,
@@ -55,6 +56,7 @@ export interface Shell {
   billing: ReturnType<typeof createBilling>;
   campaigns: ReturnType<typeof createCampaignRuntime>;
   startBilling(): void;
+  openCampaignCheckout(request: CheckoutRequest): ReturnType<Shell["billing"]["openCheckout"]>;
   trackShell(
     event: TrackEvent,
     href?: string,
@@ -161,6 +163,10 @@ export function createShell(options: ShellOptions): Shell {
     },
     billingChanged: summaryChanged,
   });
+  const billingProduct = (product: ShellProduct | undefined) =>
+    product
+      ? { name: product.name, trackingProduct: trackingProduct(product.name) }
+      : { trackingProduct: "shell" };
   const billing = createBilling({
     service: registry.services?.product,
     links: { ...registry.links },
@@ -170,12 +176,7 @@ export function createShell(options: ShellOptions): Shell {
     session,
     storage: persistence.shell,
     campaigns,
-    homeProduct() {
-      const product = currentProduct();
-      return product
-        ? { name: product.name, trackingProduct: trackingProduct(product.name) }
-        : { trackingProduct: "shell" };
-    },
+    homeProduct: () => billingProduct(routeProduct(home)),
     track: (product, event) => {
       void tracking.track(product, event);
     },
@@ -236,6 +237,14 @@ export function createShell(options: ShellOptions): Shell {
         void campaigns.refresh();
         billing.start();
       }
+    },
+    openCampaignCheckout(request) {
+      const product = currentProduct();
+      return billing.openCheckout(
+        request,
+        billingProduct(product),
+        () => currentProduct() === product,
+      );
     },
     trackShell(event, href = options.history.href(), signal) {
       const product = routeProduct(href) ?? routeProduct(home);

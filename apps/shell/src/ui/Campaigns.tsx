@@ -51,7 +51,7 @@ function Countdown({ view }: { view: CampaignView }) {
 }
 
 function useCampaignAction(view: CampaignView) {
-  const { links, campaigns, billing, navigation } = useShell();
+  const { links, campaigns, openCampaignCheckout, navigation } = useShell();
   return (cta: CampaignCta, event: MouseEvent<HTMLButtonElement>, badge = false) => {
     const entryId = crypto.randomUUID();
     const hookId = badge ? "header_pricing" : campaigns.claim(view, interaction(event), entryId);
@@ -61,7 +61,7 @@ function useCampaignAction(view: CampaignView) {
     }
     const url = cta.kind === "console" ? links.billingConsole : undefined;
     if (cta.kind === "console" && !url) return;
-    void billing.openCheckout({
+    void openCampaignCheckout({
       hookId,
       entryId,
       ...(!view.preview && {
