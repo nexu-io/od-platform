@@ -142,3 +142,53 @@ it("lists active product placements and reports the Hero boundary, locale and ex
     mounted.close();
   }
 });
+
+it("keeps a minute countdown on minute ticks when only product copy contains seconds", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(start));
+  const entry = {
+    ...campaign,
+    window: { startsAt: start, endsAt: "2026-12-05T10:00:00Z" },
+    placements: { ...campaign.placements, [slot]: { priority: 10 } },
+    copy: {
+      default: "en",
+      messages: {
+        en: {
+          "banner.title": "Winter",
+          "countdown.template": "Ends in {hours}:{minutes}",
+          "hero.title": "{seconds} seconds left",
+        },
+      },
+    },
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ schemaVersion: 1, campaigns: [entry] }));
+  const source = createCampaignSource();
+  const runtime = createCampaignRuntime({
+    source,
+    storage: createPersistence().shell,
+    previewEnabled: false,
+    context: () => ({
+      href: "/alpha/explore",
+      path: "/alpha/explore",
+      product: "alpha",
+      mode: "web",
+      state: "signed-out",
+      locale: "en",
+    }),
+    subscribeContext: () => [],
+    changed() {},
+    track() {},
+  });
+  const stop = runtime.start();
+  try {
+    await source.refresh();
+    const view = runtime.snapshot()["shell.banner"];
+    expect(view).toBeDefined();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(runtime.snapshot()["shell.banner"]).toBe(view);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runtime.snapshot()["shell.banner"]?.now).toBe(Date.parse(start) + 60_000);
+  } finally {
+    stop();
+  }
+});
