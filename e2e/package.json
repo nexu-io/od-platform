@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "e2e": "playwright test",
+    "e2e:motion": "playwright test -c playwright.motion.config.ts",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {

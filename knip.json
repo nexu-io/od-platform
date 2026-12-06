@@ -39,7 +39,8 @@
         "@opendesignai/fixture-product-gamma",
         "@opendesignai/fixture-product-hidden",
         "@opendesignai/fixture-product-stray"
-      ]
+      ],
+      "entry": ["motion-smoke/mock-motion-server.ts"]
     }
   },
   "ignore": ["packages/contracts/smoke/**"],
