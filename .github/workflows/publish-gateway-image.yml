@@ -84,6 +84,9 @@ jobs:
         shell: bash
     env:
       IMAGE: ghcr.io/nexu-io/od-platform-gateway
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      motion: ${{ steps.build.outputs.motion }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,6 +101,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Build and push gateway image
+        id: build
         env:
           COMPOSE_MOTION: ${{ needs.build-motion.result == 'success' }}
         run: |
@@ -119,3 +123,39 @@ jobs:
             --metadata-file "$metadata" --push .
           digest=$(jq -er '."containerimage.digest" | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
           printf '### Gateway image\n\n    %s@%s\n\nTag: `sha-%s%s`. Motion revision: `%s`.\n' "$IMAGE" "$digest" "$GITHUB_SHA" "$suffix" "$motion" >> "$GITHUB_STEP_SUMMARY"
+          printf 'digest=%s\nmotion=%s\n' "$digest" "$motion" >> "$GITHUB_OUTPUT"
+
+  register:
+    name: Register Orbit release
+    needs: publish
+    if: needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' && vars.ORBIT_OD_GRA_APP_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: orbit-test
+    permissions: {}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Register the gateway image with Orbit
+        env:
+          ORBIT_APP_ID: ${{ vars.ORBIT_OD_GRA_APP_ID }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_GRA_BUILD_TOKEN }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          BUILD_ID: ${{ github.repository }}:${{ github.run_id }}.${{ github.run_attempt }}
+        run: |
+          : "${ORBIT_BUILD_TOKEN:?Configure ORBIT_OD_GRA_BUILD_TOKEN in the orbit-test environment}"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid gateway image digest" >&2; exit 1; }
+          payload="$RUNNER_TEMP/release.json"
+          response="$RUNNER_TEMP/release-response.json"
+          jq -n --arg appId "$ORBIT_APP_ID" --arg sourceRef "$GITHUB_REF" --arg sourceSha "$GITHUB_SHA" \
+            --arg buildId "$BUILD_ID" --arg buildUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg uri "ghcr.io/nexu-io/od-platform-gateway@$DIGEST" --arg digest "$DIGEST" \
+            '{$appId, $sourceRef, $sourceSha, $buildId, $buildUrl, artifact: {kind: "container", $uri, $digest}}' > "$payload"
+          status=$(curl --silent --show-error --max-time 30 --retry 5 --retry-delay 20 --retry-connrefused \
+            --header "Authorization: Bearer $ORBIT_BUILD_TOKEN" --header "Idempotency-Key: $BUILD_ID" \
+            --header 'Content-Type: application/json' --output "$response" --write-out '%{http_code}' \
+            --data-binary "@$payload" https://orbit.powerformer.com/api/automation/v1/releases)
+          [[ "$status" == 2?? ]] || { echo "Orbit release registration returned HTTP $status" >&2; exit 1; }
+          release=$(jq -er '.id | strings | select(test("^rel_[A-Za-z0-9_-]+$"))' "$response")
+          printf '### Orbit release\n\n`%s` for `%s`.\n' "$release" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
