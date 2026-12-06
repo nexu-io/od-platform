@@ -149,6 +149,13 @@ jobs:
         env:
           OD_SMOKE_IMAGE: ghcr.io/nexu-io/od-platform-gateway@${{ needs.publish.outputs.digest }}
         run: pnpm e2e:motion
+      - name: Keep traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: motion-smoke-traces
+          path: e2e/test-results/
+          retention-days: 7
 
   register:
     name: Register Orbit release

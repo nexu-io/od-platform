@@ -38,7 +38,7 @@ export default defineConfig({
           },
           {
             command: image
-              ? `exec docker run --rm --network host --env PORT --env OD_REGISTRY_PATH=/tmp/od-smoke-registry.json --volume "$OD_REGISTRY_PATH:/tmp/od-smoke-registry.json:ro" -- "$OD_SMOKE_IMAGE"`
+              ? `exec docker run --rm --network host --env PORT --env OD_SHUTDOWN_TIMEOUT_MS=2000 --env OD_REGISTRY_PATH=/tmp/od-smoke-registry.json --volume "$OD_REGISTRY_PATH:/tmp/od-smoke-registry.json:ro" -- "$OD_SMOKE_IMAGE"`
               : "node apps/gateway/src/main.ts",
             cwd: root,
             url: `${localBaseURL}/healthz`,
