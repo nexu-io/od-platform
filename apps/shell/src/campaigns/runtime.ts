@@ -46,12 +46,29 @@ function hookId(view: CampaignView) {
   return "bf_banner";
 }
 
+export function campaignCountdownCopy(copy: CampaignPlacement["copy"]) {
+  const prefix = copy["countdown.prefix"];
+  return (
+    copy["countdown.template"] ??
+    (prefix?.includes("{") ? prefix : [prefix, "{hours}:{minutes}"].filter(Boolean).join(" "))
+  );
+}
+
+const campaignTextKeys = {
+  "shell.banner": ["banner.title", "banner.cta"],
+  "shell.modal": ["modal.title", "modal.description", "modal.cta"],
+};
+
 function nextCountdownTick(view: CampaignView): number {
   if (!view.countdownEndsAt) return Infinity;
   const remaining = Date.parse(view.countdownEndsAt) - view.now;
   if (remaining <= 0) return Infinity;
-  const seconds = Object.values(view.copy).some((text) => text.includes("{seconds}"));
-  const unit = seconds ? 1000 : 60_000;
+  const copy = view.copy;
+  const text =
+    view.placement === "shell.pricingBadge"
+      ? [copy[view.text ?? "pricing.badge"]]
+      : [campaignCountdownCopy(copy), ...campaignTextKeys[view.placement].map((key) => copy[key])];
+  const unit = text.some((value) => value?.includes("{seconds}")) ? 1000 : 60_000;
   return remaining % unit || unit;
 }
 

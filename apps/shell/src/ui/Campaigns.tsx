@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, type MouseEvent } from "react";
 import type { CampaignCta } from "../../../../registry/campaign-types.ts";
-import type { CampaignView } from "../campaigns/runtime.ts";
+import { campaignCountdownCopy, type CampaignView } from "../campaigns/runtime.ts";
 import { useShell } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
 
@@ -10,7 +10,7 @@ function interaction(event: MouseEvent) {
 
 function viewText(view: CampaignView, text: string) {
   const deadline = Date.parse(view.countdownEndsAt ?? "");
-  const unit = Object.values(view.copy).some((value) => value.includes("{seconds}")) ? 1 : 60;
+  const unit = text.includes("{seconds}") ? 1 : 60;
   const remaining = Math.max(0, (deadline - view.now) / 1000 || 0);
   const seconds = Math.ceil(remaining / unit) * unit;
   const hours = Math.floor(seconds / 3600);
@@ -34,10 +34,6 @@ function CampaignText({ view, text }: { view: CampaignView; text: string }) {
 
 function Countdown({ view }: { view: CampaignView }) {
   if (!view.countdownEndsAt) return null;
-  const prefix = view.copy["countdown.prefix"];
-  const template =
-    view.copy["countdown.template"] ??
-    (prefix?.includes("{") ? prefix : [prefix, "{hours}:{minutes}"].filter(Boolean).join(" "));
   return (
     <time
       className="od-campaign__countdown"
@@ -45,7 +41,7 @@ function Countdown({ view }: { view: CampaignView }) {
       aria-live="off"
       dateTime={view.countdownEndsAt}
     >
-      <CampaignText view={view} text={template} />
+      <CampaignText view={view} text={campaignCountdownCopy(view.copy)} />
     </time>
   );
 }
