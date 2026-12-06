@@ -143,6 +143,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
       - name: Install Chromium
         run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
       - name: Run Motion smoke tests
