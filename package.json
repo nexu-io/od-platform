@@ -23,7 +23,8 @@
     "api:check": "node scripts/check-api.ts --merge-base origin/main",
     "api:update": "pnpm --filter @opendesignai/contracts --filter @opendesignai/shell-sdk build && node scripts/check-api.ts --update --merge-base origin/main",
     "contract:pack": "node scripts/check-contract-pack.ts",
-    "license:check": "node scripts/check-license.ts"
+    "license:check": "node scripts/check-license.ts",
+    "compose:motion": "node scripts/compose-motion.ts"
   },
   "devDependencies": {
     "@opendesignai/harness": "0.4.0-alpha.0",

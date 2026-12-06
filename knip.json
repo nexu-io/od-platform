@@ -10,7 +10,7 @@
       "ignoreDependencies": ["@opendesignai/shell-sdk"],
       "vite": {
         "config": [],
-        "entry": ["vite.config.ts"]
+        "entry": ["vite.config.ts", "vite/compose-motion.config.ts"]
       },
       "project": [
         "**/*.{ts,tsx,css}!",

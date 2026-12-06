@@ -577,13 +577,26 @@ pnpm size:first-load --dir e2e/.output/first-load-alpha --forbid-entry-pattern '
 The check fails if a separate catalog chunk for another locale enters the first load or
 if an emitted stylesheet contains `--lightningcss-` variables.
 
-| Build            | Catalog | Raw (B) | Gzip (B) |
-| ---------------- | ------- | ------: | -------: |
-| Shell alone      | `zh-CN` | 564,827 |  170,890 |
-| Shell alone      | `ru`    | 577,439 |  172,176 |
-| Shell with Alpha | `zh-CN` | 566,596 |  172,525 |
+| Build             | Catalog | Raw (B) | Gzip (B) |
+| ----------------- | ------- | ------: | -------: |
+| Shell alone       | `zh-CN` | 564,827 |  170,890 |
+| Shell alone       | `ru`    | 577,439 |  172,176 |
+| Shell with Alpha  | `zh-CN` | 566,596 |  172,525 |
+| Shell with Motion | `zh-CN` | 576,384 |  178,573 |
 
-These builds are within both size limits.
+These builds are within both size limits. The pinned Motion composition reported zero CSS violations.
+
+Run `pnpm compose:motion --tarball /path/to/opendesignai-motion.tgz` with an npm-packed
+Motion package, or use `--motion-dir` with a built `packages/motion` directory or
+its OpenMotion checkout. The command uses `.compose/` for staging and writes the shell
+to `.compose/dist`. It checks the shared dependency paths and keeps editor modules
+outside the entry graph. The size report is `.compose/dist/.vite/first-load.json`.
+Use `--out-dir` to choose a different output directory. The build clears that directory.
+
+The `compose-motion` CI job builds and packs Motion from the full OpenMotion commit in
+`compose/motion-pin.json`. It uploads the first-load report and builds the composed
+gateway image. See the [gateway image instructions](../deploy/README.md#gateway-image)
+for local builds.
 
 ## Browser tests
 

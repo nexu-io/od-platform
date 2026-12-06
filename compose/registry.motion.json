@@ -1,0 +1,9 @@
+{
+  "products": [
+    { "name": "motion", "serviceUrl": "http://127.0.0.1:4173", "features": { "diskless": true } }
+  ],
+  "services": { "product": "/motion-api", "auth": "/auth" },
+  "sharedSessionCookies": { "motion": "om_session" },
+  "home": "/motion/explore",
+  "defaultLocale": "zh-CN"
+}

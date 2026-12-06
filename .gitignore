@@ -10,3 +10,6 @@ coverage/
 e2e/.output/
 test-results/
 playwright-report/
+
+/.compose/
+/.cache/

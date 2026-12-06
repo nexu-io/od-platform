@@ -3,7 +3,12 @@
 import { execFileSync, type StdioOptions } from "node:child_process";
 import { npmExecPath } from "./env.ts";
 
-export function pnpm(args: string[], cwd: string, stdio: StdioOptions = "inherit") {
+export function pnpm(
+  args: string[],
+  cwd: string,
+  stdio: StdioOptions = "inherit",
+  env?: NodeJS.ProcessEnv,
+) {
   const exec = npmExecPath;
   const [command, prefix] =
     exec && /pnpm/.test(exec)
@@ -11,5 +16,5 @@ export function pnpm(args: string[], cwd: string, stdio: StdioOptions = "inherit
         ? [process.execPath, [exec]]
         : [exec, []]
       : ["pnpm", []];
-  execFileSync(command, [...prefix, ...args], { cwd, stdio });
+  execFileSync(command, [...prefix, ...args], { cwd, stdio, env });
 }
