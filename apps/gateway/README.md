@@ -4,12 +4,22 @@ The gateway loads the product registry at startup, publishes its public fields a
 `/__od/registry` and forwards product requests. Set `OD_SHELL_DIR` to also serve the built shell
 from the same origin. Local development uses Vite's proxy with `OD_SHELL_DIR` unset.
 
-| Environment variable     | Default                                                                            | Purpose                                                                                                                                                              |
-| ------------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                   | `8787`                                                                             | HTTP listener port, an integer from 1 to 65535.                                                                                                                      |
-| `OD_REGISTRY_PATH`       | Repository `registry/products.json`, or `/app/registry/products.json` in the image | Registry file. The image includes an empty product registry for smoke tests.                                                                                         |
-| `OD_SHELL_DIR`           | Unset, or `/app/shell` in the image                                                | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                                              |
-| `OD_SHUTDOWN_TIMEOUT_MS` | `25000`                                                                            | Maximum drain duration in milliseconds. The default leaves five seconds within a 30-second container termination grace period. Set it below the actual grace period. |
+| Environment variable      | Default                                                                            | Purpose                                                                                                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                    | `8787`                                                                             | HTTP listener port, an integer from 1 to 65535.                                                                                                                      |
+| `OD_REGISTRY_PATH`        | Repository `registry/products.json`, or `/app/registry/products.json` in the image | Registry file. The image includes an empty product registry for smoke tests.                                                                                         |
+| `OD_SHELL_DIR`            | Unset, or `/app/shell` in the image                                                | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                                              |
+| `OD_PRECONNECT_ORIGINS`   | Unset                                                                              | Comma-separated HTTPS origins to advertise in `Link` preconnect headers.                                                                                             |
+| `OD_ORIGIN_AGENT_CLUSTER` | Unset                                                                              | Set to `1` to send `Origin-Agent-Cluster: ?1`. All other values leave the header disabled.                                                                           |
+| `OD_SHUTDOWN_TIMEOUT_MS`  | `25000`                                                                            | Maximum drain duration in milliseconds. The default leaves five seconds within a 30-second container termination grace period. Set it below the actual grace period. |
+
+For example, set `OD_PRECONNECT_ORIGINS=https://assets.example.com,https://preview.example.com`.
+Use HTTPS origins with an optional port and trailing slash. The gateway trims whitespace
+around each entry, normalizes it to an origin, and rejects empty entries, paths, queries,
+fragments, and userinfo at startup. An unset or blank list disables preconnect.
+
+These settings apply only to responses serving the shell's `index.html` on GET or HEAD.
+Each configured origin gets a `Link` value of `<origin>; rel="preconnect"; crossorigin`.
 
 ## Routing and cache behavior
 
