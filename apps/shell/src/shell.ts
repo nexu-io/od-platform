@@ -10,7 +10,7 @@ import {
 } from "@opendesignai/contracts";
 import { billingStatus, createBilling } from "./billing/billing.ts";
 import { createCampaignAttribution } from "./billing/campaigns.ts";
-import { CAMPAIGNS_ID, createCampaignRuntime } from "./campaigns/runtime.ts";
+import { CAMPAIGNS_ID, createCampaignRuntime, type CampaignView } from "./campaigns/runtime.ts";
 import { createCampaignSource } from "./campaigns/source.ts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
@@ -32,7 +32,7 @@ import type { ShellRegistry } from "./registry.ts";
 import { serviceEndpoint } from "./service.ts";
 import { sessionProvider } from "./session/provider.ts";
 import { createSession } from "./session/session.ts";
-import { pricingMode } from "./session/pricing.ts";
+import { campaignPricingHref, pricingMode } from "./session/pricing.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import { isSettingsSection } from "./ui/settings/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
@@ -59,10 +59,11 @@ export interface Shell {
   models: ReturnType<typeof createModels>;
   campaigns: ReturnType<typeof createCampaignRuntime>;
   startBilling(): void;
+  campaignPricingLink(pricing: string, badge: CampaignView): string;
   openCampaignCheckout(
     request: CheckoutRequest,
     modalSource?: URL,
-    openLink?: (href: string) => void,
+    openLink?: (href: string, remember: () => void) => void,
   ): ReturnType<Shell["billing"]["openCheckout"]>;
   trackShell(
     event: TrackEvent,
@@ -245,6 +246,26 @@ export function createShell(options: ShellOptions): Shell {
         void campaigns.refresh();
         billing.start();
       }
+    },
+    campaignPricingLink(pricing, badge) {
+      const at = new Date();
+      const product = billingProduct(currentProduct());
+      const attribution = campaigns.resolve(at, product.name, badge, {
+        path: location.pathname,
+        mode: pricingMode(),
+        state: session.snapshot().account.state,
+      });
+      const href = campaignPricingHref({
+        pricing,
+        authHandoff: undefined,
+        locale: i18n.getSnapshot().locale,
+        trackingProduct: product.trackingProduct,
+        source: "openmotion_header_pricing",
+        explicit: true,
+        at,
+        attribution,
+      });
+      return href ?? pricing;
     },
     openCampaignCheckout(request, modalSource, openLink) {
       const product = currentProduct();

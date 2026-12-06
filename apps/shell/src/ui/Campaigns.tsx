@@ -189,9 +189,13 @@ export function PricingEntry({
   pricing: string;
   badge: CampaignView | undefined;
 }) {
-  const { navigation, openCampaignCheckout } = useShell();
+  const { navigation, openCampaignCheckout, campaignPricingLink } = useShell();
   const local = pricing.startsWith("/");
   const activeBadge = badge?.preview ? undefined : badge;
+  const attributed = () => (activeBadge ? campaignPricingLink(pricing, activeBadge) : pricing);
+  const attribute = ({ currentTarget }: { currentTarget: HTMLAnchorElement }) => {
+    currentTarget.href = attributed();
+  };
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     const { button, metaKey, ctrlKey, shiftKey, altKey } = event;
     if (!activeBadge || button !== 0 || metaKey || ctrlKey || shiftKey || altKey) return;
@@ -203,9 +207,13 @@ export function PricingEntry({
         attribution: { campaignId: activeBadge.campaignId, placement: activeBadge.placement },
       },
       undefined,
-      (href) => {
-        if (local) navigation.navigate(href.slice(location.origin.length));
-        else window.open(href, "_blank", "noopener,noreferrer");
+      (href, remember) => {
+        if (local) {
+          navigation.navigate(href.slice(location.origin.length), { onNavigated: remember });
+          return;
+        }
+        window.open(href, "_blank", "noopener,noreferrer");
+        remember();
       },
     );
   };
@@ -226,10 +234,12 @@ export function PricingEntry({
     </ShellLink>
   ) : (
     <a
-      href={pricing}
+      href={attributed()}
       {...styling}
       target={local ? undefined : "_blank"}
       rel={local ? undefined : "noopener noreferrer"}
+      onPointerDown={attribute}
+      onKeyDown={attribute}
       onClick={onClick}
     >
       {label}

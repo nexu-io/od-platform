@@ -124,7 +124,7 @@ export function createBilling(options: Options) {
     fromUpgrade = false,
     active = () => true,
     modalSource?: URL,
-    openLink?: (href: string) => void,
+    openLink?: (href: string, remember: () => void) => void,
   ) {
     const { origin } = location;
     const pricing = billingUrl(links.pricing, origin);
@@ -192,14 +192,6 @@ export function createBilling(options: Options) {
         popup?.close();
         return hostOk({ opened: false });
       }
-      try {
-        if (openLink) openLink(href);
-        else if (popup) popup.open(href);
-        else location.assign(href);
-      } catch {
-        popup?.close();
-        return hostOk({ opened: false });
-      }
       const fields = entitlementFields(
         request.hookId,
         entryId,
@@ -207,6 +199,16 @@ export function createBilling(options: Options) {
         campaign?.campaignId,
         campaign?.placement,
       );
+      const remember = () =>
+        checkout.remember({ at: at.getTime(), product: product.trackingProduct, fields, scope });
+      try {
+        if (openLink) openLink(href, remember);
+        else if (popup) popup.open(href);
+        else location.assign(href);
+      } catch {
+        popup?.close();
+        return hostOk({ opened: false });
+      }
       options.track(
         product.trackingProduct,
         fromUpgrade
@@ -217,12 +219,7 @@ export function createBilling(options: Options) {
               fields,
             ),
       );
-      checkout.remember({
-        at: at.getTime(),
-        product: product.trackingProduct,
-        fields,
-        scope,
-      });
+      if (!openLink) remember();
       return hostOk({ opened: true });
     }
 
@@ -250,7 +247,7 @@ export function createBilling(options: Options) {
     product = options.homeProduct(),
     active = () => true,
     modalSource?: URL,
-    openLink?: (href: string) => void,
+    openLink?: (href: string, remember: () => void) => void,
   ) {
     if (!validRequest(request)) return hostErr("INVALID_PARAMS", "Invalid checkout attribution");
     const entryId = entryIdFor(request.entryId);
