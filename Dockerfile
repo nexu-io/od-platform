@@ -11,11 +11,12 @@ WORKDIR /app
 COPY --from=build /workspace/apps/gateway/dist/ ./dist/
 COPY --from=build /runtime/node_modules/ ./node_modules/
 COPY --from=build /workspace/apps/shell/dist/ ./shell/
-COPY --from=build /workspace/registry/products.json ./registry/products.json
+COPY --from=build /workspace/registry/products.json /workspace/registry/campaigns.json ./registry/
 ENV NODE_ENV=production \
     PORT=8787 \
     OD_SHELL_DIR=/app/shell \
-    OD_REGISTRY_PATH=/app/registry/products.json
+    OD_REGISTRY_PATH=/app/registry/products.json \
+    OD_CAMPAIGNS_PATH=/app/registry/campaigns.json
 USER node
 EXPOSE 8787
 CMD ["node", "dist/main.mjs"]
