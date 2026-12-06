@@ -27,7 +27,10 @@ import {
   type KnownCapabilityId,
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
+import type { CampaignPlacement } from "../../../registry/campaign-types.ts";
 import { invoke, invokeLeaveConfirmation } from "./invoke.ts";
+
+export type { CampaignPlacement };
 
 export type {
   CapabilityId,
@@ -62,6 +65,16 @@ export type EventClient<S extends CapabilitySpec> = {
 export type CapabilityClient<Id extends KnownCapabilityId> = MethodClient<CapabilityRegistry[Id]> &
   EventClient<CapabilityRegistry[Id]>;
 
+export interface CampaignsClient {
+  list(params?: { placement?: string }): Promise<
+    HostInvokeResult<{
+      serverTime: string;
+      placements: CampaignPlacement[];
+    }>
+  >;
+  on(event: "changed", callback: (payload: null) => void): () => void;
+}
+
 export interface ShellSdk {
   bridge: UniversalHostBridge;
   /** True when the shell offers the capability with status `available` or `degraded`. */
@@ -77,12 +90,14 @@ export interface ShellSdk {
   events: CapabilityClient<"events@1">;
   /** Optional capability: undefined when the shell does not offer `models@1`. */
   models: CapabilityClient<"models@1"> | undefined;
+  /** Optional UI capability for the product's active campaign placements. */
+  campaigns?: CampaignsClient;
 }
 
 /**
  * Builds the SDK from a bridge and the shell's capability list (`await bridge.capabilities()`).
  * Groups for capabilities the shell lacks still exist and resolve to `UNSUPPORTED`, except
- * optional ones (`models`), which are `undefined`; check `available()` for the rest.
+ * optional ones (`models` and `campaigns`), which are `undefined`; check `available()` for the rest.
  */
 export function createShellSdk(
   bridge: UniversalHostBridge,
@@ -153,6 +168,7 @@ function sdkForBridge(
     chrome: client(bridge, "chrome@1", chromeMethods),
     events: client(bridge, "events@1"),
     models: includeModels ? client(bridge, "models@1") : undefined,
+    ...(available("campaigns@1") && { campaigns: campaignsClient(bridge) }),
   });
 }
 
@@ -185,6 +201,18 @@ function client<Id extends KnownCapabilityId>(
   group.on = (event: string, callback: (payload: unknown) => void) =>
     subscribe(bridge, id, event, callback);
   return Object.freeze(group) as CapabilityClient<Id>;
+}
+
+function campaignsClient(bridge: UniversalHostBridge): CampaignsClient {
+  const group: CampaignsClient = {
+    list: (params) =>
+      invoke(bridge, "campaigns@1", "list", params) as ReturnType<CampaignsClient["list"]>,
+    on: (event, callback) =>
+      subscribe(bridge, "campaigns@1", event, (payload) => {
+        if (payload === null) callback(payload);
+      }),
+  };
+  return Object.freeze(group);
 }
 
 function subscribe(

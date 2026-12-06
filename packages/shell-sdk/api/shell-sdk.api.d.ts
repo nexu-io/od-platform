@@ -34,6 +34,30 @@ import {
   ProductMount,
   UniversalHostBridge,
 } from "@opendesignai/contracts";
+type CampaignCta =
+  | {
+      kind: "pricing" | "console" | "checkout";
+      medium: string;
+    }
+  | {
+      kind: "path";
+      medium: string;
+      to: string;
+    };
+type CampaignMedia = {
+  kind: "image" | "video";
+  src: string;
+};
+interface CampaignPlacement {
+  campaignId: string;
+  placement: string;
+  startsAt: string;
+  endsAt: string;
+  copy: Record<string, string>;
+  countdownEndsAt?: string;
+  media?: CampaignMedia[];
+  cta?: CampaignCta;
+}
 type Params<S extends CapabilitySpec, M extends keyof S["methods"]> = S["methods"][M]["params"];
 type Result<S extends CapabilitySpec, M extends keyof S["methods"]> = Promise<
   HostInvokeResult$1<S["methods"][M]["result"]>
@@ -54,6 +78,15 @@ export type EventClient<S extends CapabilitySpec> = {
 /** One capability as a group: its methods plus `on` (so no capability may name a method `on`). */
 export type CapabilityClient<Id extends KnownCapabilityId> = MethodClient<CapabilityRegistry[Id]> &
   EventClient<CapabilityRegistry[Id]>;
+export interface CampaignsClient {
+  list(params?: { placement?: string }): Promise<
+    HostInvokeResult$1<{
+      serverTime: string;
+      placements: CampaignPlacement[];
+    }>
+  >;
+  on(event: "changed", callback: (payload: null) => void): () => void;
+}
 export interface ShellSdk {
   bridge: UniversalHostBridge;
   /** True when the shell offers the capability with status `available` or `degraded`. */
@@ -69,11 +102,13 @@ export interface ShellSdk {
   events: CapabilityClient<"events@1">;
   /** Optional capability: undefined when the shell does not offer `models@1`. */
   models: CapabilityClient<"models@1"> | undefined;
+  /** Optional UI capability for the product's active campaign placements. */
+  campaigns?: CampaignsClient;
 }
 /**
  * Builds the SDK from a bridge and the shell's capability list (`await bridge.capabilities()`).
  * Groups for capabilities the shell lacks still exist and resolve to `UNSUPPORTED`, except
- * optional ones (`models`), which are `undefined`; check `available()` for the rest.
+ * optional ones (`models` and `campaigns`), which are `undefined`; check `available()` for the rest.
  */
 export declare function createShellSdk(
   bridge: UniversalHostBridge,
@@ -92,6 +127,7 @@ export declare function confirmLeave(
  */
 export declare function connectShell(bridge: UniversalHostBridge): Promise<ShellSdk>;
 export type {
+  CampaignPlacement,
   CapabilityId,
   HostInvokeResult,
   MountContext,
