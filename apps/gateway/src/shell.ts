@@ -13,7 +13,7 @@ const RESERVED_PATH =
   /^\/(?:__od|\.well-known|healthz|readyz|api|motion-api|auth|mcp|oauth|install\.md|connect|mcp-ui)(?:\/|$)/i;
 const ASSET_PATH = /^\/assets(?:\/|$)/i;
 const HASHED_ASSET = /^\/assets\/[^/]+-[\w-]{8}\.[^/]+$/;
-const INVALID_STATIC_PATH = /[%\\]|\/\/|(?:^|\/)\.{1,2}(?:\/|$)/;
+const INVALID_STATIC_PATH = /[%\\]|\/\//;
 
 function acceptsHtml(accept: string | undefined): boolean {
   return (
@@ -57,7 +57,7 @@ export function serveShell<E extends Env>(
 ): MiddlewareHandler<E> {
   return async (c, next) => {
     const path = c.req.path;
-    if (RESERVED_PATH.test(path)) return next();
+    if (RESERVED_PATH.test(path) || path.includes("/.")) return next();
     let rootDir: string;
     try {
       rootDir = realpathSync(root);

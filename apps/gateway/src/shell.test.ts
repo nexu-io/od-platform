@@ -30,6 +30,8 @@ describe("gateway shell", () => {
       "assets/app-aB2_cD3-.js": "fixture script",
       "assets/icon.svg": "<svg/>",
       "assets/help.html": "<!doctype html><title>Help</title>",
+      ".vite/manifest.json": "{}",
+      "assets/.internal.json": "{}",
       "api/other/projects": "static collision",
       "__od/registry": "static collision",
       "__OD/hidden": "static collision",
@@ -157,6 +159,13 @@ describe("gateway shell", () => {
     const response = await gateway().request("/alias.svg");
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("<svg/>");
+  });
+
+  it("rejects dot-prefixed static path segments", async () => {
+    const app = gateway();
+    expect((await app.request("/.vite/manifest.json")).status).toBe(404);
+    expect((await app.request("/.vite/manifest.json", { headers: accept })).status).toBe(404);
+    expect((await app.request("/assets/.internal.json")).status).toBe(404);
   });
 
   it.each([
