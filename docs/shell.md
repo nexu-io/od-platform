@@ -553,24 +553,38 @@ cannot loop.
 
 ## First load
 
-The shell alone (no products composed, `pnpm --filter @opendesignai/shell build`), measured the
-way S3 measured Motion's shell (`measure.py`: the entry script, its modulepreloads and the
-entry CSS; gzip level 9; 1 KiB = 1,024 bytes). Measured on the B2a branch after the third
-round of review fixes, on top of the od-harness adoption; the second row is the browser tests'
-production build (`e2e/composition.json`, `VITE_OD_DIAGNOSTICS=1`):
+`pnpm build` emits the shell's Vite manifest. Run `pnpm size:first-load` to check the built
+shell, or add `--json` for a machine-readable report. Both `pnpm check` and CI run the check
+after the build.
 
-| Build                                  | JS raw    | JS gzip   | CSS raw | CSS gzip | Total raw | Total gzip |
-| -------------------------------------- | --------- | --------- | ------- | -------- | --------- | ---------- |
-| Shell alone (B2a)                      | 311.3 KiB | 98.5 KiB  | 6.1 KiB | 2.0 KiB  | 317.4 KiB | 100.4 KiB  |
-| Shell with the six test products (e2e) | 317.4 KiB | 101.7 KiB | 6.1 KiB | 2.0 KiB  | 323.5 KiB | 103.7 KiB  |
+The budget covers the module entry scripts, module preloads and linked stylesheets in
+`index.html`, plus the initial `zh-CN` catalog and its static dependencies. The check uses
+the catalog's source path in the Vite manifest, counts each file once and sums the sizes
+of the individual files compressed at gzip level 9. It reports the remaining JS and CSS
+in `assets/` separately. The limits are 2,359,296 B raw (2.25 MiB) and 665,600 B gzip
+(650 KiB).
 
-The shell-only entry with telemetry measures 449.7 KiB raw and 132.5 KiB gzip.
-Including the initial `zh-CN` catalog brings it to 472.3 KiB raw and 142.0 KiB gzip.
-With `ru`, the largest catalog, it measures 484.1 KiB raw and 143.4 KiB gzip.
+Build custom output with `pnpm --filter @opendesignai/shell build --manifest` and pass its
+directory with `--dir`. Use `--locale` to measure a different catalog, and
+`--max-raw-bytes` or `--max-gzip-bytes` to override the limits. For example, after building
+the shell with the Alpha fixture into `e2e/.output/first-load-alpha`, verify that its app
+chunk stays out of the entry scripts and module preloads.
 
-React, react-dom and react-router are most of it; with products composed they move into one
-shared chunk that the shell and every product use (a single copy). The products' own code
-loads with their route. B4's budget for the shell with Motion is 2.25 MiB, 650 KiB gzip.
+```sh
+pnpm size:first-load --dir e2e/.output/first-load-alpha --forbid-entry-pattern 'assets/app-' --json
+```
+
+The check fails if a separate catalog chunk for another locale enters the first load or
+if an emitted stylesheet contains `--lightningcss-` variables.
+
+| Build            | Catalog | Raw (B) | Gzip (B) |
+| ---------------- | ------- | ------: | -------: |
+| Shell alone      | `zh-CN` | 564,520 |  170,846 |
+| Shell alone      | `ru`    | 577,132 |  172,132 |
+| Shell with Alpha | `zh-CN` | 566,289 |  172,481 |
+
+These builds are within both size limits. Their shared shell stylesheet contains six
+`--lightningcss-` occurrences, which the check reports alongside the size totals.
 
 ## Browser tests
 
