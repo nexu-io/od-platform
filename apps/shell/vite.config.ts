@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import tailwind from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { Features } from "lightningcss";
 import { defineConfig } from "vite";
 import { compositionFile, gatewayUrl } from "./env.ts";
 import { composeProducts } from "./vite/compose.ts";
@@ -20,6 +21,16 @@ export default defineConfig({
   ],
   // No build.target: Vite's default, `baseline-widely-available` (Chrome and Edge 111, Firefox
   // 114, Safari and iOS 16.4). The browsers the shell supports are decided in B3-1, not here.
+  css: { lightningcss: { exclude: Features.LightDark } },
+  resolve: {
+    dedupe: [
+      "react",
+      "react-dom",
+      "react-router",
+      "@opendesignai/contracts",
+      "@opendesignai/shell-sdk",
+    ],
+  },
   server: { proxy },
   preview: { proxy },
 });

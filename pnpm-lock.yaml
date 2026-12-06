@@ -219,6 +219,9 @@ catalogs:
     knip:
       specifier: 6.50.0
       version: 6.50.0
+    lightningcss:
+      specifier: 1.33.0
+      version: 1.33.0
     oxfmt:
       specifier: 0.81.0
       version: 0.81.0
@@ -306,6 +309,9 @@ importers:
       '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@opendesignai/shell-sdk':
+        specifier: workspace:*
+        version: link:../../packages/shell-sdk
       '@powerformer/tracert':
         specifier: 0.8.0
         version: 0.8.0
@@ -340,6 +346,9 @@ importers:
       happy-dom:
         specifier: 'catalog:'
         version: 21.0.4
+      lightningcss:
+        specifier: 'catalog:'
+        version: 1.33.0
       tailwindcss:
         specifier: 'catalog:'
         version: 4.3.5
