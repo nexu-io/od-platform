@@ -30,8 +30,12 @@ async function access<T>(
   if (!isStorageKey(key)) return hostErr("INVALID_PARAMS", "invalid storage key");
   if (area !== "local" && area !== "session")
     return hostErr("INVALID_PARAMS", "invalid storage area");
+  return storageResult(() => operation(key, area));
+}
+
+export async function storageResult<T>(operation: () => T | Promise<T>) {
   try {
-    return hostOk(await operation(key, area));
+    return hostOk(await operation());
   } catch (error) {
     if (error instanceof DOMException && error.name === "QuotaExceededError") {
       return hostErr("QUOTA_EXCEEDED", "browser storage quota exceeded");

@@ -81,16 +81,23 @@ export function createTracking(
     syncConsent();
   }
 
-  function setIdentity(nextUserId: string | null) {
+  function setIdentity(nextUserId: string | null, source: "local" | "peer" | "logout" = "local") {
     const next = nextUserId?.trim() || null;
-    if (next === userId) return;
-    if (userId !== null) {
+    if (source === "peer") {
+      const previousDevice = device;
+      device = undefined;
+      if (next === userId && (!previousDevice || getDeviceId() === previousDevice)) return;
       discard();
-      device = crypto.randomUUID();
-      try {
-        storage.set(DEVICE_KEY, device);
-      } catch {
-        // fail-open: the rotated id is still used in this page.
+    } else {
+      if (next === userId && source !== "logout") return;
+      if (userId !== null || source === "logout") {
+        discard();
+        device = crypto.randomUUID();
+        try {
+          storage.set(DEVICE_KEY, device);
+        } catch {
+          // fail-open: keep using the rotated id in this page.
+        }
       }
     }
     userId = next;
@@ -214,6 +221,7 @@ export function createTracking(
     setConsent,
     syncConsent,
     setIdentity,
+    getDeviceId,
     diagnostics,
   };
 }

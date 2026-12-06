@@ -1,11 +1,12 @@
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
+import { SessionControls } from "./SessionControls.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function Frame() {
-  const { products, links, navigation } = useShell();
+  const { products, links, navigation, session } = useShell();
   const { locale, t } = useShellLanguage();
   const pathname = useBrowserPathname();
   const current = products.find((product) => includesPath(product.basePath, pathname));
@@ -65,9 +66,13 @@ export function Frame() {
                 Pricing
               </a>
             ))}
-          <button type="button" disabled data-od-status="degraded" title="Account is unavailable">
-            Account
-          </button>
+          {session.configured ? (
+            <SessionControls />
+          ) : (
+            <button type="button" disabled data-od-status="degraded" title="Account is unavailable">
+              Account
+            </button>
+          )}
         </div>
       </header>
       {current && (

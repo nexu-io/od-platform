@@ -6,6 +6,14 @@ export const SHELL_LEGACY_KEYS: readonly LegacyStorageKey[] = [
   { key: "device-id", legacy: "openmotion:tracking:device_id" },
   { key: "locale", legacy: "motion.studio.locale" },
   { key: "theme", legacy: LEGACY_THEME_KEY },
+  { key: "auth.pending-intent", legacy: "openmotion.auth.pending-draft.v1", area: "session" },
+  { key: "auth.home-draft", legacy: "motion.home.draft.v1" },
+  { key: "auth.studio-drafts", legacy: "openmotion.studio.drafts.v1", area: "session" },
+  { key: "auth.had-session", legacy: "openmotion.auth.had-session.v1", area: "session" },
+  { key: "auth.one-tap-suppress-once", legacy: "od_onetap_suppressed_once", area: "session" },
+  { key: "auth.logout-sync", legacy: "om_onetap_logout_sync" },
+  { key: "auth.one-tap-attribution", legacy: "om_onetap_attribution_v1" },
+  { key: "auth.silent-opt-out", legacy: "om_od_silent_signin_opt_out" },
 ];
 
 export interface LegacyValue {
