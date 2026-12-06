@@ -4,6 +4,11 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import type { Env, MiddlewareHandler } from "hono";
 import { getMimeType } from "hono/utils/mime";
 
+export interface ShellHeaders {
+  preconnectOrigins: readonly string[];
+  originAgentCluster: boolean;
+}
+
 const RESERVED_PATH =
   /^\/(?:__od|\.well-known|healthz|readyz|api|motion-api|auth|mcp|oauth|install\.md|connect|mcp-ui)(?:\/|$)/i;
 const ASSET_PATH = /^\/assets(?:\/|$)/i;
@@ -46,7 +51,10 @@ function resolveShellFile(root: string, path: string) {
   }
 }
 
-export function serveShell<E extends Env>(root: string): MiddlewareHandler<E> {
+export function serveShell<E extends Env>(
+  root: string,
+  headers?: ShellHeaders,
+): MiddlewareHandler<E> {
   return async (c, next) => {
     const path = c.req.path;
     if (RESERVED_PATH.test(path)) return next();
@@ -72,8 +80,15 @@ export function serveShell<E extends Env>(root: string): MiddlewareHandler<E> {
       const mime = getMimeType(file.filename) || "application/octet-stream";
       response.headers.set("Content-Type", mime);
       let cache = "no-cache";
-      if (mime.startsWith("text/html")) cache = "no-store";
-      else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
+      if (mime.startsWith("text/html")) {
+        cache = "no-store";
+        if (headers && response.ok && file.filename === join(rootDir, "index.html")) {
+          for (const origin of headers.preconnectOrigins) {
+            response.headers.append("Link", `<${origin}>; rel="preconnect"; crossorigin`);
+          }
+          if (headers.originAgentCluster) response.headers.set("Origin-Agent-Cluster", "?1");
+        }
+      } else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
       response.headers.set("Cache-Control", cache);
     }
     return response;

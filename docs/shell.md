@@ -18,6 +18,20 @@ settings and error pages.
 | `src/chunk-reload.ts` | The one place that reloads the page (`vite:preloadError`).                               |
 | `vite/`               | Build-time composition (`virtual:od-products`), `data-od-host`, Tailwind fallback strip. |
 
+## Gateway response headers
+
+When the gateway serves the built shell through `OD_SHELL_DIR`, it can add two optional
+headers to `index.html` responses, including page URLs that fall back to that file.
+
+- `OD_PRECONNECT_ORIGINS` takes a comma-separated list of HTTPS origins, such as
+  `https://assets.example.com,https://preview.example.com`. The gateway emits a `Link`
+  preconnect value with `crossorigin` per origin. The list defaults to empty and invalid
+  entries stop the gateway at startup.
+- `OD_ORIGIN_AGENT_CLUSTER=1` sends `Origin-Agent-Cluster: ?1` to request an origin-keyed
+  agent cluster. The setting defaults to off.
+
+See the [gateway configuration](../apps/gateway/README.md) for the accepted origin format.
+
 ## Registry
 
 One JSON file per environment, `registry/products.json` in this repository; the gateway reads

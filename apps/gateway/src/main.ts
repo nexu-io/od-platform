@@ -3,15 +3,24 @@ import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { createGateway } from "./app.ts";
-import { campaignsPath, readPort, readShutdownTimeout, registryPath, shellDir } from "./env.ts";
+import {
+  campaignsPath,
+  readPort,
+  readShellHeaders,
+  readShutdownTimeout,
+  registryPath,
+  shellDir,
+} from "./env.ts";
 import { parseRegistry } from "./registry.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let port: number;
 let shutdownTimeout: number;
+let shellHeaders: ReturnType<typeof readShellHeaders>;
 try {
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
+  shellHeaders = readShellHeaders();
 } catch (error) {
   console.error(`od-platform gateway: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
@@ -25,6 +34,7 @@ const app = createGateway({
   registry,
   campaignsPath,
   ...(shellDir ? { shellDir } : {}),
+  shellHeaders,
   isDraining: () => draining,
 });
 const handleRequest = getRequestListener(app.fetch);

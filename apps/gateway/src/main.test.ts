@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readShellHeaders } from "./env.ts";
 
 const main = fileURLToPath(new URL("main.ts", import.meta.url));
 
@@ -25,12 +26,9 @@ interface Run {
   stderr: string;
 }
 
-/** Starts the gateway with `PORT` set to `port`; stops it once it listens. */
-async function startWithPort(port: string, shutdownTimeout?: string): Promise<Run> {
+async function startGateway(env: NodeJS.ProcessEnv): Promise<Run> {
   const child = spawn(process.execPath, [main], {
-    // Only PORT: the gateway reads nothing else it needs here, and an outer OD_REGISTRY_PATH
-    // must not leak in.
-    env: { PORT: port, OD_SHUTDOWN_TIMEOUT_MS: shutdownTimeout },
+    env,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -61,7 +59,7 @@ describe("gateway startup: PORT", () => {
   it.each(["", "abc", "0", "65536", "80.5", "8080 ", "0x50", "-1", "08080"])(
     "refuses PORT=%j with one line and exit code 1, without listening",
     async (value) => {
-      const run = await startWithPort(value);
+      const run = await startGateway({ PORT: value });
       expect(run.stdout).toBe("");
       expect(run.stderr).toBe(
         `od-platform gateway: PORT must be an integer from 1 to 65535, got ${JSON.stringify(value)}\n`,
@@ -72,7 +70,7 @@ describe("gateway startup: PORT", () => {
 
   it("listens on a valid PORT", async () => {
     const port = await freePort();
-    const run = await startWithPort(String(port));
+    const run = await startGateway({ PORT: String(port) });
     expect(run.stdout).toBe(`od-platform gateway listening on http://localhost:${port}\n`);
     expect(run.stderr).toBe("");
   });
@@ -81,12 +79,64 @@ describe("gateway startup: PORT", () => {
 it.each(["0", "100.5", "2147483648"])(
   "rejects an invalid shutdown timeout %s before listening",
   async (timeout) => {
-    const run = await startWithPort(String(await freePort()), timeout);
+    const run = await startGateway({
+      PORT: String(await freePort()),
+      OD_SHUTDOWN_TIMEOUT_MS: timeout,
+    });
     expect(run.code).toBe(1);
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("OD_SHUTDOWN_TIMEOUT_MS must be an integer");
   },
 );
+
+describe("gateway startup: shell headers", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("normalizes HTTPS origins and enables origin-keyed agent clustering for 1", () => {
+    vi.stubEnv(
+      "OD_PRECONNECT_ORIGINS",
+      " HTTPS://Assets.Example:443/, https://preview.example:8443 ",
+    );
+    vi.stubEnv("OD_ORIGIN_AGENT_CLUSTER", "1");
+
+    expect(readShellHeaders()).toEqual({
+      preconnectOrigins: ["https://assets.example", "https://preview.example:8443"],
+      originAgentCluster: true,
+    });
+  });
+
+  it.each([
+    [undefined, undefined],
+    ["  ", "true"],
+  ])(
+    "disables the headers with OD_PRECONNECT_ORIGINS=%j and OD_ORIGIN_AGENT_CLUSTER=%j",
+    (origins, cluster) => {
+      vi.stubEnv("OD_PRECONNECT_ORIGINS", origins);
+      vi.stubEnv("OD_ORIGIN_AGENT_CLUSTER", cluster);
+
+      expect(readShellHeaders()).toEqual({ preconnectOrigins: [], originAgentCluster: false });
+    },
+  );
+
+  it.each([
+    "http://example.com",
+    "https://example.com:65536",
+    "https://example.com/assets",
+    "https://example.com/other/..",
+    "https://example.com?",
+    "https://example.com#section",
+    "https://user@example.com",
+    "https:example.com",
+    "",
+  ])("rejects a list containing %j before listening", async (origin) => {
+    const run = await startGateway({ OD_PRECONNECT_ORIGINS: `https://valid.example,${origin}` });
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      "od-platform gateway: OD_PRECONNECT_ORIGINS entry 2 must be an HTTPS origin\n",
+    );
+  });
+});
 
 interface DrainGateway {
   port: number;

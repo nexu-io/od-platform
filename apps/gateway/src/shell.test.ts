@@ -29,6 +29,7 @@ describe("gateway shell", () => {
       "index.html": page,
       "assets/app-aB2_cD3-.js": "fixture script",
       "assets/icon.svg": "<svg/>",
+      "assets/help.html": "<!doctype html><title>Help</title>",
       "api/other/projects": "static collision",
       "__od/registry": "static collision",
       "__OD/hidden": "static collision",
@@ -169,6 +170,54 @@ describe("gateway shell", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("vary")).toBe("Accept");
     expect(await response.text()).toBe(method === "HEAD" ? "" : page);
+  });
+
+  describe("optional shell headers", () => {
+    const shellHeaders = {
+      preconnectOrigins: ["https://assets.example", "https://preview.example:8443"],
+      originAgentCluster: true,
+    };
+
+    it.each([
+      ["/", "GET"],
+      ["/motion/explore", "HEAD"],
+      ["/index.html", "GET"],
+    ])("adds configured headers to %s (%s)", async (path, method) => {
+      const app = createGateway({ registry, shellDir, shellHeaders });
+      const response = await app.request(path, { method, headers: accept });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("link")).toBe(
+        '<https://assets.example>; rel="preconnect"; crossorigin, <https://preview.example:8443>; rel="preconnect"; crossorigin',
+      );
+      expect(response.headers.get("origin-agent-cluster")).toBe("?1");
+      expect(await response.text()).toBe(method === "HEAD" ? "" : page);
+    });
+
+    it.each([
+      ["/assets/app-aB2_cD3-.js", "fixture script"],
+      ["/assets/help.html", "<!doctype html><title>Help</title>"],
+      ["/api/other/projects", "upstream HTML"],
+    ])("omits the configured headers from %s", async (path, body) => {
+      const app = createGateway({
+        registry,
+        shellDir,
+        shellHeaders,
+        fetch: async () =>
+          new Response("upstream HTML", { headers: { "Content-Type": "text/html" } }),
+      });
+      const response = await app.request(path, { headers: accept });
+      expect(response.status).toBe(200);
+      expect(response.headers.has("link")).toBe(false);
+      expect(response.headers.has("origin-agent-cluster")).toBe(false);
+      expect(await response.text()).toBe(body);
+    });
+
+    it("omits the headers by default", async () => {
+      const response = await gateway().request("/", { method: "HEAD", headers: accept });
+      expect(response.status).toBe(200);
+      expect(response.headers.has("link")).toBe(false);
+      expect(response.headers.has("origin-agent-cluster")).toBe(false);
+    });
   });
 
   it("serves the shell after its configured directory appears", async () => {

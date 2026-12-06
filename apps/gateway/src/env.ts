@@ -16,6 +16,33 @@ export const campaignsPath: string | URL =
 
 export const shellDir = process.env.OD_SHELL_DIR;
 
+export function readShellHeaders() {
+  return {
+    preconnectOrigins: readPreconnectOrigins(),
+    originAgentCluster: process.env.OD_ORIGIN_AGENT_CLUSTER === "1",
+  };
+}
+
+function readPreconnectOrigins(): string[] {
+  const value = process.env.OD_PRECONNECT_ORIGINS?.trim();
+  if (!value) return [];
+
+  return value.split(",").map((entry, index) => {
+    const input = entry.trim();
+    const message = `OD_PRECONNECT_ORIGINS entry ${index + 1} must be an HTTPS origin`;
+    let url: URL;
+    try {
+      url = new URL(input);
+    } catch {
+      throw new Error(message);
+    }
+    if (url.protocol !== "https:" || !/^[a-z]+:\/\/[^/?#@\\\s]+\/?$/i.test(input)) {
+      throw new Error(message);
+    }
+    return url.origin;
+  });
+}
+
 /**
  * `PORT`: the port the gateway listens on, an integer from 1 to 65535 written in decimal.
  * Defaults to 8787 when unset. Any other value, an empty one included, is refused: this throws
