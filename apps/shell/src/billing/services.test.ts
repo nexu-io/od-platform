@@ -12,9 +12,10 @@ function providers(product: string | undefined) {
       index: () => null,
       syncRouters() {},
       setPopHandler() {},
+      whenRestored: () => Promise.resolve(true),
       dispose() {},
     },
-    locale: "en",
+    languages: ["en"],
     ask: () => true,
     setDocumentTitle() {},
     defaultTitle: "Fixture",
@@ -29,7 +30,7 @@ it.each([
 ])(
   "offers the same billing and models statuses in the bridge and handshake for $product",
   ({ product, statuses }) => {
-    for (const offer of [offerOf(providers(product)), shellOffer("en", product)]) {
+    for (const offer of [offerOf(providers(product)), shellOffer(product)]) {
       const capabilities = offer.capabilities.filter(
         ({ name }) => name === "billing" || name === "models",
       );
