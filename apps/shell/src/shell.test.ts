@@ -241,6 +241,11 @@ describe("billing@1", () => {
       expect(productParams.get("od_origin")).toBe("alpha-web");
       expect(productParams.get("utm_source")).toBe("alpha-web");
       expect(productParams.get("od_entry_id")).not.toBe(shellParams.get("od_entry_id"));
+
+      expect(shell.openCampaignCheckout({})).toEqual({ ok: true, data: { opened: true } });
+      const campaignParams = new URL(assign.mock.calls[2]![0]).searchParams;
+      expect(campaignParams.get("od_origin")).toBe("alpha-web");
+      expect(campaignParams.get("utm_source")).toBe("alpha-web");
     } finally {
       vi.unstubAllGlobals();
     }
