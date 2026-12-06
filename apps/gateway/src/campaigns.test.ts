@@ -60,7 +60,6 @@ it("serves only public campaign fields with a clock, cache policy and conditiona
   const body = await response.json();
   expect(body).toEqual({
     schemaVersion: 1,
-    serverTime: new Date(start).toISOString(),
     campaigns: [
       {
         id: campaign.id,
@@ -132,8 +131,8 @@ it("reloads the file on the same gateway and keeps the last valid response on er
   now += 60_000;
   const fallback = await get();
   expect(fallback.headers.get("etag")).toBe(tag);
+  expect(fallback.headers.get("date")).toBe(new Date(now).toUTCString());
   expect(await fallback.json()).toMatchObject({
-    serverTime: new Date(now).toISOString(),
     campaigns: [{ revision: 2 }],
   });
   expect(warn).toHaveBeenLastCalledWith(expect.stringContaining("campaigns[0].window.endsAt"));

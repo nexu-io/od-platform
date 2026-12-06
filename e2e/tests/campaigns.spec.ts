@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { toPublicRegistry } from "@opendesignai/contracts";
 import { expect, test, type Page } from "@playwright/test";
 import registry from "../registry.json" with { type: "json" };
+import { createGateway } from "../../apps/gateway/src/app.ts";
 import { CAMPAIGNS_PATH } from "../../registry/campaign-schema.ts";
 import { campaign, campaignDocument, campaignRoute, field, fileRoute } from "./campaign-fixture.ts";
-import { expectNotReloaded, markPage, productRoot } from "./helpers.ts";
+import { consoleLog, expectNotReloaded, forbidDialogs, markPage, productRoot } from "./helpers.ts";
 
 const at = "2026-12-05T09:00:00Z";
 const { "shell.modal": modal, ...bannerPlacements } = campaign.placements;
@@ -68,7 +69,7 @@ test("updates a live campaign from the gateway file and preserves its last valid
       "datetime",
       "2026-12-05T08:01:30.000Z",
     );
-    await expect(page.getByRole("button", { name: "Pricing Winter sale" })).toBeVisible();
+    await expect(page.getByText("Winter sale", { exact: true })).toBeVisible();
 
     const renamed = {
       ...entry,
@@ -103,9 +104,139 @@ test("updates a live campaign from the gateway file and preserves its last valid
     await expect(banner(page)).toContainText("Annual event");
     await tick(4500);
     await expect(banner(page)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Pricing Winter sale" })).toHaveCount(0);
+    await expect(page.getByText("Winter sale", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Pricing", exact: true })).toBeVisible();
     await expectNotReloaded(page);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("keeps both Pricing destinations and their navigation behavior with a campaign badge", async ({
+  page,
+  context,
+}) => {
+  let pricing = "/beta/settings?from=header#plans";
+  let showBadge = false;
+  await page.route("**/__od/registry", (route) =>
+    route.fulfill({
+      json: { ...toPublicRegistry(registry), links: { ...registry.links, pricing } },
+    }),
+  );
+  await page.route(campaignRoute, (route) =>
+    route.fulfill({
+      json: {
+        ...campaignDocument(campaign, at),
+        campaigns: showBadge
+          ? [
+              {
+                ...campaign,
+                placements: { "shell.pricingBadge": bannerPlacements["shell.pricingBadge"] },
+              },
+            ]
+          : [],
+      },
+    }),
+  );
+  await context.route("https://pricing.example.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Pricing destination</title>" }),
+  );
+  await page.clock.setFixedTime(new Date(at));
+  forbidDialogs(page);
+  const log = consoleLog(page);
+  const link = () =>
+    page.getByRole("link", { name: showBadge ? "Pricing Winter sale" : "Pricing", exact: true });
+  function expectDestination(actual: string, original: URL) {
+    const destination = new URL(actual);
+    expect(destination.origin + destination.pathname + destination.hash).toBe(
+      original.origin + original.pathname + original.hash,
+    );
+    expect(destination.searchParams.get("from")).toBe("header");
+    expect(destination.searchParams.get("utm_campaign")).toBe(showBadge ? field : null);
+    if (showBadge) expect(destination.searchParams.get("utm_medium")).toBe("header");
+  }
+  for (const active of [false, true]) {
+    showBadge = active;
+    pricing = "/beta/settings?from=header#plans";
+    await page.goto("/alpha/editor");
+    await page.getByLabel("Draft").fill("Unsaved draft");
+    await expect(page.getByTestId("alpha-dirty")).toHaveText("unsaved · guarded");
+    await markPage(page);
+    const original = new URL(pricing, page.url());
+    const leaveCount = log.filter((line) => line === "[alpha] leaveRequested navigate").length;
+    await link().click();
+    await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+    expect(log.filter((line) => line === "[alpha] leaveRequested navigate")).toHaveLength(
+      leaveCount + 1,
+    );
+    expectDestination(page.url(), original);
+    await expectNotReloaded(page);
+
+    pricing = "https://pricing.example.test/plans?from=header#plans";
+    await page.goto("/alpha/editor");
+    const productUrl = page.url();
+    const opened = context.waitForEvent("page");
+    await link().click();
+    const popup = await opened;
+    await expect(popup).toHaveTitle("Pricing destination");
+    expectDestination(popup.url(), new URL(pricing));
+    await expect(page).toHaveURL(productUrl);
+    await popup.close();
+  }
+});
+
+test("uses refreshed cache headers to end an expired campaign", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "od-campaign-cache-"));
+  try {
+    const file = join(directory, "campaigns.json");
+    const start = Date.parse(at);
+    const endsAt = new Date(start + 240_000).toISOString();
+    await writeFile(
+      file,
+      JSON.stringify(
+        campaignDocument({
+          ...campaign,
+          window: { ...campaign.window, endsAt },
+          placements: bannerPlacements,
+        }),
+      ),
+    );
+    let now = start;
+    const app = createGateway({
+      registry: { products: [] },
+      campaignsPath: file,
+      campaignClock: () => now,
+    });
+    const first = await app.request(CAMPAIGNS_PATH);
+    expect(first.status).toBe(200);
+    const body = await first.text();
+    const etag = first.headers.get("etag")!;
+    await page.route(campaignRoute, (route) =>
+      route.fulfill({ body, headers: { ...Object.fromEntries(first.headers), age: "30" } }),
+    );
+    await page.clock.install({ time: start - 1000 });
+    await page.clock.pauseAt(start);
+    await page.goto("/alpha/explore");
+    await expect(banner(page)).toBeVisible();
+    await expect(banner(page).getByRole("timer")).toHaveText("Ends in 00:03:30");
+
+    now = start + 300_000;
+    const revalidated = await app.request(CAMPAIGNS_PATH, { headers: { "If-None-Match": etag } });
+    expect(revalidated.status).toBe(304);
+    await page.route(campaignRoute, (route) =>
+      route.fulfill({
+        body,
+        headers: {
+          ...Object.fromEntries(first.headers),
+          ...Object.fromEntries(revalidated.headers),
+          age: "0",
+        },
+      }),
+    );
+    const refreshed = page.waitForResponse(campaignRoute);
+    await page.clock.runFor(60_000);
+    await refreshed;
+    await expect(banner(page)).toHaveCount(0);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -201,7 +332,7 @@ test("accepts a console handoff and migrates existing shell activity storage whi
     route.fulfill({ json: campaignDocument(campaign, at) }),
   );
   await page.goto("/alpha/explore");
-  await expect(page.getByRole("button", { name: "Pricing Winter sale" })).toBeVisible();
+  await expect(page.getByText("Winter sale", { exact: true })).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
   await expect(dialog(page)).toHaveCount(0);
   expect(

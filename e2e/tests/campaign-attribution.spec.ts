@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 import { at, button, test } from "./billing-fixture.ts";
 import { campaign, campaignDocument, campaignRoute, field } from "./campaign-fixture.ts";
+import { productRoot } from "./helpers.ts";
 
 for (const medium of ["banner", "modal"] as const) {
   test(`sends Motion-compatible ${medium} attribution through billing and tracking`, async ({
@@ -62,3 +63,111 @@ for (const medium of ["banner", "modal"] as const) {
       .toMatchObject({ campaign_id: field, hook_id: "bf_banner" });
   });
 }
+
+test("forwards console modal source attribution and filters landing control parameters", async ({
+  context,
+  page,
+  upstream,
+}) => {
+  const modal = campaign.placements["shell.modal"];
+  await context.route(campaignRoute, (route) =>
+    route.fulfill({
+      json: campaignDocument(
+        { ...campaign, placements: { "shell.modal": modal } },
+        "2026-12-05T09:00:00Z",
+      ),
+    }),
+  );
+  await context.route("https://console.example.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Console destination</title>" }),
+  );
+  for (const handoff of [false, true]) {
+    upstream.upgradeHandoffEnabled = handoff;
+    await context.clearCookies();
+    const source = handoff ? await context.newPage() : page;
+    await source.clock.setFixedTime(new Date(at));
+    await source.goto(
+      "/alpha/explore?gclid=abc&partner=p1&partner=p2&utm_content=winter&billing=annual&od_entry_id=ignored&auth_token=ignored&bf_modal_variant=ignored&od_bf_placement=ignored&targetPath=%2Funrelated",
+    );
+    const origin = new URL(source.url()).origin;
+    await expect(button(source, "Sign out")).toBeVisible();
+    await button(source, "Start winter offer").click();
+    await expect(source).toHaveTitle(handoff ? "Pricing" : "Console destination");
+    const destination = new URL(source.url());
+    const params = handoff ? new URLSearchParams(upstream.handoffs[0]) : destination.searchParams;
+    expect(Object.fromEntries(params)).toMatchObject({
+      gclid: "abc",
+      utm_content: "winter",
+      od_bf_source_origin: origin,
+      od_bf_source_path: "/alpha/explore",
+      od_bf_placement: "black_friday_modal",
+      od_entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+    });
+    expect(params.getAll("partner")).toEqual(["p1", "p2"]);
+    for (const key of ["auth_token", "bf_modal_variant"]) expect(params.has(key)).toBe(false);
+    if (handoff) {
+      expect(upstream.handoffs).toHaveLength(1);
+      expect(Object.fromEntries(params)).toMatchObject({
+        targetPath: "/cloud/dashboard?billing=plan",
+        requireAuth: "1",
+        expectedAppUserId: "billing-user",
+      });
+    } else {
+      expect(destination.origin + destination.pathname).toBe(
+        "https://console.example.test/cloud/dashboard",
+      );
+      expect(params.get("billing")).toBe("plan");
+      expect(params.has("targetPath")).toBe(false);
+    }
+    await expect
+      .poll(() =>
+        upstream.telemetry.some(
+          ({ event, properties }) =>
+            event === "ui_click" &&
+            properties.element === "claim_offer" &&
+            properties.entry_id === params.get("od_entry_id"),
+        ),
+      )
+      .toBe(true);
+  }
+});
+
+test("closes a claimed modal after an in-app navigation and shows it once per session", async ({
+  page,
+  upstream,
+}) => {
+  const modal = {
+    ...campaign.placements["shell.modal"],
+    cta: { kind: "path", medium: "modal", to: "/alpha/editor" },
+  };
+  await page.route(campaignRoute, (route) =>
+    route.fulfill({
+      json: campaignDocument(
+        { ...campaign, placements: { "shell.modal": modal } },
+        "2026-12-05T09:00:00Z",
+      ),
+    }),
+  );
+  await page.clock.setFixedTime(new Date(at));
+  await page.goto("/alpha/explore");
+  await expect(button(page, "Sign out")).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Winter launch" });
+  await dialog.getByRole("button", { name: "Start winter offer" }).click();
+  await expect(page).toHaveURL(/\/alpha\/editor$/u);
+  await expect(dialog).toHaveCount(0);
+  await page.getByLabel("Draft").click();
+  await expect(page.getByLabel("Draft")).toBeFocused();
+  await page.reload();
+  await expect(productRoot(page, "alpha")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() =>
+      upstream.telemetry.filter(
+        ({ event, properties }) =>
+          event === "ui_click" &&
+          properties.area === "campaign_banner" &&
+          properties.element === "claim_offer",
+      ),
+    )
+    .toHaveLength(1);
+});

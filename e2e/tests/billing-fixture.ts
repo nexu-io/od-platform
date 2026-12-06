@@ -21,6 +21,7 @@ type TrackingEvent = { event: string; properties: Record<string, unknown> };
 
 type Upstream = {
   signedIn: boolean;
+  upgradeHandoffEnabled: boolean;
   accountId: string;
   appUserId: string;
   plan: string;
@@ -41,6 +42,7 @@ export const test = base.extend<{ upstream: Upstream }>({
   upstream: async ({ context }, run) => {
     const upstream: Upstream = {
       signedIn: true,
+      upgradeHandoffEnabled: true,
       accountId: "fixture-user",
       appUserId: "billing-user",
       plan: "plus",
@@ -122,7 +124,7 @@ export const test = base.extend<{ upstream: Upstream }>({
           json(200, {
             authenticated: true,
             authMode: "oidc",
-            upgradeHandoffEnabled: true,
+            upgradeHandoffEnabled: upstream.upgradeHandoffEnabled,
             user: { id: upstream.accountId, appUserId: upstream.appUserId, displayName: "Alice" },
             activeWorkspace: workspaces[upstream.workspace],
             workspaces,
