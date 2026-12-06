@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { at, button, test } from "./billing-fixture.ts";
+import { at, button, test, visit } from "./billing-fixture.ts";
 import { campaign, campaignDocument, campaignRoute, field } from "./campaign-fixture.ts";
 import { productRoot } from "./helpers.ts";
 
@@ -170,4 +170,98 @@ test("closes a claimed modal after an in-app navigation and shows it once per se
       ),
     )
     .toHaveLength(1);
+});
+
+test.describe("Pricing badge", () => {
+  test.beforeEach(async ({ context, page, upstream }) => {
+    const badge = campaign.placements["shell.pricingBadge"];
+    await context.route(campaignRoute, (route) =>
+      route.fulfill({
+        json: campaignDocument(
+          { ...campaign, placements: { "shell.pricingBadge": badge } },
+          "2026-12-05T09:00:00Z",
+        ),
+      }),
+    );
+    await context.route("https://pricing.example.test/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Pricing</title>" }),
+    );
+    await visit(page);
+    await expect
+      .poll(() => upstream.tracert.some(({ event }) => event === "session_start"))
+      .toBe(true);
+  });
+
+  test("correlates the signed-in Pricing click with the return refresh", async ({
+    page,
+    context,
+    upstream,
+  }) => {
+    const [pricing] = await Promise.all([
+      context.waitForEvent("page"),
+      page.getByRole("link", { name: "Pricing Winter sale" }).click(),
+    ]);
+    await expect(pricing).toHaveTitle("Pricing");
+    const params = new URL(pricing.url()).searchParams;
+    const entryId = params.get("od_entry_id");
+    expect(entryId).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(params.get("utm_medium")).toBe("header");
+    expect(params.get("utm_campaign")).toBe(field);
+
+    const pending = await page.evaluate(() => {
+      const { sessionStorage: session } = window;
+      return JSON.parse(
+        session.getItem("od.shell.v1.billing.pending-checkout") ?? "null",
+      ) as unknown;
+    });
+    expect.soft(pending).toMatchObject({ at: Date.parse(at), fields: { entry_id: entryId } });
+    await expect.soft
+      .poll(() =>
+        upstream.telemetry.filter(
+          ({ event, properties }) =>
+            event === "ui_click" &&
+            properties.element === "open_pricing" &&
+            properties.entry_id === entryId,
+        ),
+      )
+      .toHaveLength(1);
+
+    upstream.plan = "pro";
+    await pricing.close();
+    await page.reload();
+    await expect(button(page, "Sign out")).toBeVisible();
+    await expect.soft.poll(() => upstream.summaryCalls).toContain("?refresh=true");
+    await expect.soft
+      .poll(() =>
+        upstream.telemetry.filter(
+          ({ event, properties }) =>
+            event === "entitlement_refresh_result" &&
+            properties.entry_id === entryId &&
+            properties.plan_after === "pro",
+        ),
+      )
+      .toHaveLength(1);
+  });
+
+  test("uses a fresh entry ID and click time for each Pricing click", async ({ page, context }) => {
+    const ids = new Set<string | null>();
+    const entryTimes = [];
+    const times = [15_000, 30_000].map((offset) => new Date(Date.parse(at) + offset));
+    for (const time of times) {
+      await page.clock.setFixedTime(time);
+      const [pricing] = await Promise.all([
+        context.waitForEvent("page"),
+        page.getByRole("link", { name: "Pricing Winter sale" }).click(),
+      ]);
+      await expect(pricing).toHaveTitle("Pricing");
+      const params = new URL(pricing.url()).searchParams;
+      const entryId = params.get("od_entry_id");
+      expect(entryId).toMatch(/^[0-9a-f-]{36}$/u);
+      ids.add(entryId);
+      entryTimes.push(params.get("od_entry_at"));
+      await pricing.close();
+    }
+    expect.soft(ids.size).toBe(2);
+    expect(entryTimes).toEqual(times.map((time) => time.toISOString()));
+  });
 });
