@@ -1,43 +1,14 @@
 import { realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, sep } from "node:path";
 import { defineConfig, mergeConfig, type Plugin } from "vite";
-import { compositionFile } from "../env.ts";
 import shell from "../vite.config.ts";
 
 export default defineConfig(
   mergeConfig(shell, {
-    plugins: [resolveMotionCommonJSReact(), checkComposition()],
+    plugins: [checkComposition()],
   }),
 );
-
-function resolveMotionCommonJSReact(): Plugin {
-  const dist =
-    compositionFile &&
-    join(dirname(compositionFile), "node_modules/@opendesignai/motion/dist") + sep;
-  return {
-    name: "od:motion-commonjs-react",
-    enforce: "pre",
-    apply: "build",
-    transform(code, id) {
-      if (
-        !dist ||
-        !id.startsWith(dist) ||
-        !/^rolldown-runtime-.*\.js$/.test(basename(id)) ||
-        !code.includes("Calling `require` for")
-      ) {
-        return;
-      }
-      return `
-import __odHostReact from "react";
-const require = (id) => {
-  if (id === "react") return __odHostReact;
-  throw new Error("Unsupported Motion CommonJS dependency: " + id);
-};
-${code}`;
-    },
-  };
-}
 
 function checkComposition(): Plugin {
   const peers = new Map<string, string>();

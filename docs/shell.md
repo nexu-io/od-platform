@@ -582,9 +582,9 @@ if an emitted stylesheet contains `--lightningcss-` variables.
 | Shell alone       | `zh-CN` | 564,827 |  170,890 |
 | Shell alone       | `ru`    | 577,439 |  172,176 |
 | Shell with Alpha  | `zh-CN` | 566,596 |  172,525 |
-| Shell with Motion | `zh-CN` | 576,384 |  178,573 |
+| Shell with Motion | `zh-CN` | 576,384 |  178,565 |
 
-These builds are within both size limits. The pinned Motion composition reported zero CSS violations.
+All four measurements passed both size limits and reported zero stylesheet violations.
 
 Run `pnpm compose:motion --tarball /path/to/opendesignai-motion.tgz` with an npm-packed
 Motion package, or use `--motion-dir` with a built `packages/motion` directory or

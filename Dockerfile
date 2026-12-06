@@ -7,6 +7,7 @@ ARG OD_MOTION_TARBALL
 RUN if [ -n "$OD_MOTION_TARBALL" ]; then \
       pnpm compose:motion --tarball "$OD_MOTION_TARBALL" && \
       mv .compose/dist apps/shell/dist && \
+      rm -rf apps/shell/dist/.vite && \
       cp compose/registry.motion.json registry/products.json && \
       pnpm --filter @opendesignai/gateway build; \
     else \
