@@ -9,13 +9,14 @@ const projectId = motionSmoke.projectId ?? motionSmoke.mockProjectId;
 const editorPath = `/${motion}/editor/${encodeURIComponent(projectId)}`;
 const mountSelector = `[data-od-product="${motion}"]`;
 const exportTimeout = motionSmoke.baseURL ? 120_000 : 10_000;
+const imageMode = !motionSmoke.baseURL && Boolean(motionSmoke.image);
 
 test.beforeAll(() => {
   if (motionSmoke.baseURL && !motionSmoke.projectId) {
     throw new Error("Set OD_SMOKE_PROJECT_ID to the prepared Motion project on OD_SMOKE_BASE_URL");
   }
-  if (!motionSmoke.baseURL && !motionSmoke.shellDir) {
-    throw new Error("Set OD_SMOKE_SHELL_DIR to the composed Motion shell's build directory");
+  if (!motionSmoke.baseURL && !imageMode && !motionSmoke.shellDir) {
+    throw new Error("Set OD_SMOKE_IMAGE or OD_SMOKE_SHELL_DIR to run Motion locally");
   }
 });
 
@@ -158,8 +159,8 @@ test("unmounts Motion cleanly in settings and remounts with the shell theme", as
   expect(["light", "dark"]).toContain(initial);
   await expect(motionStudio).toHaveAttribute("data-theme", initial ?? "");
   await markPage(page);
-  const hasDiagnostics = await page.evaluate(() => "odShellDiagnostics" in window);
-  if (!motionSmoke.baseURL) expect(hasDiagnostics).toBe(true);
+  const hasDiagnostics = !imageMode && (await page.evaluate(() => "odShellDiagnostics" in window));
+  if (!motionSmoke.baseURL && !imageMode) expect(hasDiagnostics).toBe(true);
   const motionUnmounts = async () =>
     (await shellEvents(page)).filter(
       (event) => event.product === motion && event.type === "unmounted",
