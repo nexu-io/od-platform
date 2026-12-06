@@ -452,3 +452,34 @@ it("revokes held legacy work on account change after a temporarily full tab", as
   expect(page.intents.read()).toBeNull();
   expect(storage.get("auth.pending-intent", "session")).toBeNull();
 });
+
+it("rejects edits during reauthentication after an account switch fails to persist its owner", async () => {
+  const service = stubService();
+  const tab = memoryStore();
+  const storage = persistence(memoryStore(), tab);
+  const open = () => setup({ storage, track: noTrack });
+  storage.set("auth.had-session", "1", "session");
+  const legacy = JSON.stringify({ ...example, savedAt: Date.now() });
+  storage.set("auth.pending-intent", legacy, "session");
+  const page = open();
+  expect((await page.session.getAccount()).user?.id).toBe("user-a");
+  const nextAccount = { authenticated: true as const, user: { id: "user-b" } };
+  service.setAccount(nextAccount);
+  const full = vi.spyOn(tab, "setItem").mockImplementation(denyCapacity);
+  expect((await page.session.getAccount(true)).user?.id).toBe("user-b");
+  expect(storage.get("auth.pending-intent", "session")).toBe(legacy);
+  full.mockRestore();
+
+  service.setAccount(null);
+  storage.set("auth.silent-opt-out", "1");
+  const fresh = open();
+  fresh.session.start();
+  expect((await fresh.session.getAccount()).state).toBe("reauth-required");
+  const edit = { ...example, action: "new-edit" };
+  expect(
+    await fresh.bridge.invoke("session@1", "savePendingIntent", { intent: edit }),
+  ).toMatchObject({ ok: false });
+  service.setAccount(nextAccount);
+  expect((await fresh.session.getAccount(true)).user?.id).toBe("user-b");
+  expect(storage.get("auth.pending-intent", "session")).toBe(legacy);
+});
