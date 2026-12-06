@@ -579,12 +579,11 @@ if an emitted stylesheet contains `--lightningcss-` variables.
 
 | Build            | Catalog | Raw (B) | Gzip (B) |
 | ---------------- | ------- | ------: | -------: |
-| Shell alone      | `zh-CN` | 564,520 |  170,846 |
-| Shell alone      | `ru`    | 577,132 |  172,132 |
-| Shell with Alpha | `zh-CN` | 566,289 |  172,481 |
+| Shell alone      | `zh-CN` | 564,827 |  170,890 |
+| Shell alone      | `ru`    | 577,439 |  172,176 |
+| Shell with Alpha | `zh-CN` | 566,596 |  172,525 |
 
-These builds are within both size limits. Their shared shell stylesheet contains six
-`--lightningcss-` occurrences, which the check reports alongside the size totals.
+These builds are within both size limits.
 
 ## Browser tests
 
