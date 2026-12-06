@@ -7,6 +7,10 @@
     },
     "apps/gateway": {},
     "apps/shell": {
+      "vite": {
+        "config": [],
+        "entry": ["vite.config.ts"]
+      },
       "project": [
         "**/*.{ts,tsx,css}!",
         "!vite.config.ts!",
