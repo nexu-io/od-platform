@@ -11,3 +11,6 @@
 e2e/.output
 **/test-results
 **/playwright-report
+.cache
+.compose/*
+!.compose/motion.tgz
