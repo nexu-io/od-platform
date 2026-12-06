@@ -7,7 +7,7 @@ import { mockOrigin } from "./motion-smoke/motion-api.ts";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const gatewayPort = 18861;
 const localBaseURL = `http://127.0.0.1:${gatewayPort}`;
-const { baseURL, shellDir, storageState } = motionSmoke;
+const { baseURL, image, shellDir, storageState } = motionSmoke;
 
 export default defineConfig({
   testDir: "motion-smoke",
@@ -27,7 +27,7 @@ export default defineConfig({
     ...(chromePath ? { launchOptions: { executablePath: chromePath } } : {}),
   },
   webServer:
-    shellDir && !baseURL
+    !baseURL && (image || shellDir)
       ? [
           {
             command: "node e2e/motion-smoke/mock-motion-server.ts",
@@ -37,14 +37,22 @@ export default defineConfig({
             stdout: "pipe",
           },
           {
-            command: "node apps/gateway/src/main.ts",
+            command: image
+              ? `exec docker run --rm --network host --env PORT --env OD_SHUTDOWN_TIMEOUT_MS=2000 --env OD_REGISTRY_PATH=/tmp/od-smoke-registry.json --volume "$OD_REGISTRY_PATH:/tmp/od-smoke-registry.json:ro" -- "$OD_SMOKE_IMAGE"`
+              : "node apps/gateway/src/main.ts",
             cwd: root,
             url: `${localBaseURL}/healthz`,
             env: {
               PORT: String(gatewayPort),
               OD_REGISTRY_PATH: resolve(root, "e2e/motion-smoke/registry.json"),
-              OD_SHELL_DIR: resolve(root, shellDir),
+              ...(!image && shellDir ? { OD_SHELL_DIR: resolve(root, shellDir) } : {}),
             },
+            ...(image
+              ? {
+                  timeout: 120_000,
+                  gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5_000 },
+                }
+              : {}),
             reuseExistingServer: false,
           },
         ]
