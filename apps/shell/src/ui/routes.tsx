@@ -5,6 +5,7 @@ import { useShell, useShellLanguage } from "./context.ts";
 import { Frame } from "./Frame.tsx";
 import { ProductRoute } from "./ProductRoute.tsx";
 import { NotFound, RouteError } from "./RouteNotice.tsx";
+import { SettingsPage } from "./settings/SettingsPage.tsx";
 
 /**
  * `/` → `home`; `/<name>/*` for each enabled product; old URLs; then not found.
@@ -23,6 +24,7 @@ export function createShellRouter(shell: Shell) {
       errorElement,
       children: [
         { index: true, element: <HomeRoute />, errorElement },
+        { path: "/settings/:section?", element: <SettingsPage />, errorElement },
         ...shell.products.map((product) => ({
           path: `${product.basePath}/*`,
           caseSensitive: true,

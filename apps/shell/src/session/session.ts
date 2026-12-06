@@ -64,7 +64,7 @@ export function createSession(options: SessionOptions) {
   const listeners = new Set<() => void>();
   let view: SessionView = {
     ...accountState("unavailable"),
-    loading: true,
+    loading: api.configured,
     busy: false,
     message: "",
     hasDraft: false,

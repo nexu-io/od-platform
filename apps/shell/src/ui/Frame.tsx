@@ -59,6 +59,9 @@ export function Frame() {
             })}
         </nav>
         <div className="od-frame__actions">
+          <ShellLink to="/settings" current={pathname === "/settings"}>
+            {t("Settings")}
+          </ShellLink>
           {pricing &&
             (pricing.startsWith("/") ? (
               <ShellLink to={pricing}>Pricing</ShellLink>

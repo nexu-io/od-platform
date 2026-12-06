@@ -27,6 +27,7 @@ export function createTracking(
   let userId: string | null = null;
   let localConsent: boolean | undefined;
   let generation = 0;
+  const consentListeners = new Set<() => void>();
 
   function getDeviceId(): string {
     if (device) return device;
@@ -65,10 +66,12 @@ export function createTracking(
   }
 
   function syncConsent() {
-    if (allowed()) return;
-    controller?.abort();
-    discard();
-    diagnostics.discard();
+    if (!allowed()) {
+      controller?.abort();
+      discard();
+      diagnostics.discard();
+    }
+    for (const listener of consentListeners) listener();
   }
 
   function setConsent(value: boolean) {
@@ -218,6 +221,10 @@ export function createTracking(
     flushOnHide,
     allowed,
     consent,
+    subscribeConsent(listener: () => void) {
+      consentListeners.add(listener);
+      return () => consentListeners.delete(listener);
+    },
     setConsent,
     syncConsent,
     setIdentity,

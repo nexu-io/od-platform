@@ -19,11 +19,13 @@ describe("createShellRouter", () => {
       const children = router.routes[0]?.children ?? [];
       expect(children.map(({ path, caseSensitive }) => ({ path, caseSensitive }))).toEqual([
         { path: undefined, caseSensitive: undefined },
+        { path: "/settings/:section?", caseSensitive: undefined },
         { path: "/alpha/*", caseSensitive: true },
         { path: "/beta/*", caseSensitive: true },
         { path: "*", caseSensitive: undefined },
       ]);
       const last = (pathname: string) => matchRoutes(router.routes, pathname)?.at(-1)?.route.path;
+      expect(last("/settings/models")).toBe("/settings/:section?");
       expect(last("/alpha/editor")).toBe("/alpha/*");
       expect(last("/ALPHA/editor")).toBe("*");
       expect(last("/Beta")).toBe("*");

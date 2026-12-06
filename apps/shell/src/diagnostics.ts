@@ -9,6 +9,7 @@ export type ShellEvent =
   | { type: "unmounted"; product: string; leftoverNodes: number; leakedSubscriptions: number }
   /** A `mount()` that settled after `unmounted` (the shell stopped waiting) was unmounted. */
   | { type: "unmounted-late"; product: string; leftoverNodes: number }
+  | { type: "unknown-settings-section"; product: string }
   /**
    * A back or forward to or from an entry without `history.state.idx`: the history coordinator
    * could not place it and let it through unchecked (`routing/history.ts`).

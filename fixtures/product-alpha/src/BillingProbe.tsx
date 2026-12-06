@@ -9,6 +9,7 @@ export function BillingProbe() {
   const [catalog, setCatalog] = useState("");
   const [cap, setCap] = useState("");
   const [checkout, setCheckout] = useState("");
+  const [settingsResult, setSettingsResult] = useState("");
   useEffect(
     () =>
       sdk.billing.on("summaryChanged", (value) => {
@@ -34,6 +35,20 @@ export function BillingProbe() {
       <output aria-label="Catalog changes">{catalogChanges}</output>
       <output aria-label="Resolution cap">{cap}</output>
       <output aria-label="Checkout result">{checkout}</output>
+      <output aria-label="Settings result">{settingsResult}</output>
+      {["models", "appearance", "unlisted"].map((section) => (
+        <button
+          key={section}
+          type="button"
+          onClick={() =>
+            void sdk.chrome
+              .openSettings({ section })
+              .then((result) => setSettingsResult(result.ok ? "opened" : result.error.code))
+          }
+        >
+          Open {section} settings
+        </button>
+      ))}
       <button
         type="button"
         onClick={() =>

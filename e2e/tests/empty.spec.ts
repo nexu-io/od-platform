@@ -73,3 +73,38 @@ test.describe("registry language fallback", () => {
     expect(await registry.json()).toMatchObject({ defaultLocale: "zh-CN" });
   });
 });
+
+test.describe("settings with an empty registry", () => {
+  test.use({ locale: "en-US" });
+
+  for (const [section, message] of [
+    ["account", "Account is unavailable."],
+    ["subscription", "Billing is unavailable."],
+  ] as const) {
+    test(`${section} settings show an unavailable message`, async ({ page }) => {
+      await page.goto(`/settings/${section}`);
+      await expect(page.getByRole("main").getByRole("status")).toHaveText(message);
+    });
+  }
+
+  test("uses light theme labels in nine locales", async ({ page }) => {
+    await page.goto("/settings/appearance");
+    const language = page.locator("#od-settings-language");
+    const light = page.locator('#od-settings-theme option[value="light"]');
+    for (const [locale, label] of [
+      ["de", "Hell"],
+      ["es", "Claro"],
+      ["fr", "Clair"],
+      ["it", "Chiaro"],
+      ["ja", "ライト"],
+      ["ko", "밝음"],
+      ["pt-BR", "Claro"],
+      ["ru", "Светлая"],
+      ["tr", "Açık"],
+    ] as const) {
+      await language.selectOption(locale);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await expect.soft(light, locale).toHaveText(label, { timeout: 2_000 });
+    }
+  });
+});
