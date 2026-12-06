@@ -85,7 +85,7 @@ export function Frame() {
           section={currentLink(navLinks(current, locale), pathname)}
         />
       )}
-      <main className="od-frame__main od:p-5">
+      <main className="od-frame__main">
         <Outlet />
       </main>
       <UpgradeDialog />

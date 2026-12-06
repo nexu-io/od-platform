@@ -19,10 +19,40 @@
 
 @layer od.components {
   .od-frame {
+    display: flex;
+    flex-direction: column;
     min-height: 100dvh;
     background: var(--od-color-surface);
     color: var(--od-color-text);
     font-family: var(--od-font-sans);
+  }
+
+  .od-frame__main {
+    @apply od:p-5;
+  }
+
+  .od-frame:has(> .od-frame__main > .od-product-host:not([hidden])) {
+    height: 100dvh;
+
+    > .od-frame__main {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-height: 0;
+      padding: 0;
+    }
+  }
+
+  .od-product-host:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .od-product-host:not([hidden]),
+  .od-product-root {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
   }
 
   .od-frame__header {
