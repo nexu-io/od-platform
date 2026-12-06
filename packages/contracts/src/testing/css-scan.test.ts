@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findGlobalSelectors, isGlobalSelector } from "./css-scan.ts";
+import { findGlobalSelectors, isGlobalSelector, scanCss } from "./css-scan.ts";
 
 describe("isGlobalSelector", () => {
   it.each([
@@ -114,4 +114,44 @@ describe("findGlobalSelectors", () => {
       `),
     ).toEqual(["@layer od", "@layer od.base", "@view-transition"]);
   });
+});
+
+describe("scanCss keyframes", () => {
+  it.each(["@keyframes motion-spin", '@keyframes "motion-spin"', "@-webkit-keyframes motion-spin"])(
+    "allows %s in the product namespace",
+    (rule) => {
+      expect(scanCss(`${rule} { to { opacity: 0 } }`, "motion")).toMatchObject({
+        findings: [],
+        warnings: [],
+      });
+    },
+  );
+
+  it.each([
+    ["@keyframes spin", "motion", "spin"],
+    ["@keyframes od-spin", "od", "od-spin"],
+    ["@keyframes motion-", "motion", "motion-"],
+    ['@keyframes "game-spin"', "motion", "game-spin"],
+    ["@keyframes motion-spin", undefined, "motion-spin"],
+    ["@-webkit-keyframes spin", "motion", "spin"],
+  ])("reports %s for product %s", (rule, product, name) => {
+    expect(scanCss(`${rule} { to { opacity: 0 } }`, product)).toMatchObject({
+      findings: [`@keyframes ${name}`],
+      warnings: [],
+    });
+  });
+
+  it.each(["@media (width > 1px)", "@layer animations", "@scope (.motion)"])(
+    "checks the product namespace inside %s",
+    (group) => {
+      const css = `${group} {
+        @keyframes motion-spin { to { opacity: 0 } }
+        @keyframes spin { to { opacity: 0 } }
+      }`;
+      expect(scanCss(css, "motion")).toMatchObject({
+        findings: ["@keyframes spin"],
+        warnings: [],
+      });
+    },
+  );
 });

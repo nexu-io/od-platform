@@ -540,7 +540,10 @@ Products share one document with the shell and with each other. A product must n
    the product root (`[data-od-product="motion"] …`, `@scope ([data-od-product="motion"])`,
    or class names from a Tailwind `prefix(…)` build without preflight). Design tokens come
    from the shell as CSS variables. Product stylesheets must also avoid document-wide
-   at-rules such as `@import`, `@keyframes`, `@font-face` and `@view-transition`.
+   at-rules such as `@import`, `@font-face` and `@view-transition`. Product `@keyframes`
+   rules must use a nonempty suffix in their manifest namespace (`<name>-*`). The `od-*`
+   namespace belongs to the shell. Keyframe names apply document-wide, including inside
+   `@scope` or a product layer. The same rule applies to `@-webkit-keyframes` and quoted names.
 2. **`document.title` and document metadata.** Use `chrome@1` `setTitle`. Products must not
    render `<title>` or `<meta>` tags. React 19 hoists them into the document head, outside the
    product root.

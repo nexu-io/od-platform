@@ -94,7 +94,7 @@ export function scanCss(css: string, product?: string): CssScan {
             findings.push(() => `@property ${name}`);
           }
         } else {
-          for (const name of globalAtRules(rule)) findings.push(() => name);
+          for (const name of globalAtRules(rule, product)) findings.push(() => name);
         }
         scopes.push(scope);
       },
@@ -110,8 +110,20 @@ export function scanCss(css: string, product?: string): CssScan {
   };
 }
 
-function globalAtRules(rule: Rule): string[] {
-  if (rule.type === "keyframes") return [`@keyframes ${rule.value.name.value}`];
+function globalAtRules(rule: Rule, product?: string): string[] {
+  if (rule.type === "keyframes") {
+    const name = rule.value.name.value;
+    const prefix = `${product}-`;
+    if (
+      product &&
+      name.startsWith(prefix) &&
+      name.length > prefix.length &&
+      !name.startsWith("od-")
+    ) {
+      return [];
+    }
+    return [`@keyframes ${name}`];
+  }
   if (rule.type === "layer-statement" || rule.type === "layer-block") {
     const layers = rule.type === "layer-statement" ? rule.value.names : [rule.value.name ?? []];
     return layers.filter(([first]) => first === "od").map((layer) => `@layer ${layer.join(".")}`);
