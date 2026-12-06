@@ -1,0 +1,107 @@
+import { isPlainObject, type BillingSummary, type TrackEvent } from "@opendesignai/contracts";
+import type { createPersistence } from "../storage/persistence.ts";
+import { billingEvent } from "./telemetry.ts";
+
+const key = "billing.pending-checkout";
+const lifetime = 30 * 60_000;
+
+type Scope = { accountId: string; workspaceId: string };
+
+type Pending = {
+  at: number;
+  product: string;
+  fields: Record<string, unknown>;
+  scope: Scope | undefined;
+};
+
+function readScope(value: unknown): Scope | undefined {
+  if (
+    isPlainObject(value) &&
+    typeof value.accountId === "string" &&
+    typeof value.workspaceId === "string"
+  ) {
+    return { accountId: value.accountId, workspaceId: value.workspaceId };
+  }
+}
+
+export function checkoutReturn(options: {
+  storage: ReturnType<typeof createPersistence>["shell"];
+  summary(): Promise<{ billing: BillingSummary; scope: Scope | undefined }>;
+  catalogChanged(): void;
+  track(product: string, event: TrackEvent): void;
+}) {
+  const { storage } = options;
+  let pending: Pending | undefined;
+
+  function take() {
+    const previous = pending;
+    pending = undefined;
+    try {
+      const saved = storage.get(key, "session");
+      if (saved === null) return previous;
+      storage.remove(key, "session");
+      if (previous) return previous;
+      const value: unknown = JSON.parse(saved);
+      if (
+        isPlainObject(value) &&
+        typeof value.at === "number" &&
+        typeof value.product === "string" &&
+        isPlainObject(value.fields)
+      ) {
+        return {
+          at: value.at,
+          product: value.product,
+          fields: value.fields,
+          scope: readScope(value.scope),
+        };
+      }
+    } catch {
+      return previous;
+    }
+  }
+
+  async function refresh() {
+    const checkout = take();
+    if (!checkout || Date.now() - checkout.at >= lifetime) return;
+    const { billing, scope } = await options.summary();
+    options.catalogChanged();
+    if (
+      !scope ||
+      !checkout.scope ||
+      scope.accountId !== checkout.scope.accountId ||
+      scope.workspaceId !== checkout.scope.workspaceId
+    )
+      return;
+    const plan = billing.plan;
+    const success = billing.available && plan && plan !== "cloud" && plan !== "unknown";
+    options.track(
+      checkout.product,
+      billingEvent(
+        "entitlement_refresh_result",
+        { outcome: success ? "success" : "failure" },
+        {
+          ...checkout.fields,
+          plan_before: checkout.fields.user_plan,
+          plan_after: success ? plan : undefined,
+        },
+      ),
+    );
+  }
+
+  return {
+    remember(checkout: Pending) {
+      pending = checkout;
+      try {
+        storage.set(key, JSON.stringify(checkout), "session");
+      } catch {
+        // fail-open: the in-page copy still works when browser storage is unavailable.
+      }
+    },
+    start() {
+      void refresh();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") void refresh();
+      });
+    },
+  };
+}

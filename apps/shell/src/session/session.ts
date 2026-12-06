@@ -2,6 +2,7 @@ import {
   isInAppPath,
   type AuthFailure,
   type AuthFailureOutcome,
+  type BillingSummary,
   type SessionAccount,
   type SignInRequest,
   type TrackEvent,
@@ -13,7 +14,7 @@ import { oneTapAttribution } from "./attribution.ts";
 import { disableGoogleAutoSelect } from "./google.ts";
 import { hadSessionKey, pendingIntents } from "./intents.ts";
 import { oneTap } from "./one-tap.ts";
-import { campaignPricingHref, openPricing } from "./pricing.ts";
+import { campaignPricingHref, openPricing, type PricingAttribution } from "./pricing.ts";
 import { silentSignIn } from "./silent.ts";
 import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
 
@@ -30,9 +31,11 @@ type SessionOptions = {
   storage: Storage;
   tracking: ReturnType<typeof createTracking>;
   trackingProduct(): string;
+  pricingAttribution?(at: Date): PricingAttribution | undefined;
   track(event: TrackEvent, signal?: AbortSignal): Promise<unknown>;
   href(): string;
   accountChanged(account: SessionAccount): void;
+  billingChanged?(billing: BillingSummary): void;
 };
 
 type SessionSummary = AccountSummary & { generation?: string | undefined };
@@ -55,6 +58,7 @@ function optional<T>(operation: () => T): T | undefined {
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const api = sessionApi(options.product, options.auth);
+  let billingHandoff = api.upgrade;
   const intents = pendingIntents(storage);
   const attribution = oneTapAttribution(storage);
   const listeners = new Set<() => void>();
@@ -95,7 +99,10 @@ export function createSession(options: SessionOptions) {
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
     const previous = view.account;
-    const { account, workspaces, appUserId, upgradeHandoff, dev } = summary;
+    const previousBilling = view.billing;
+    const { account, billing, workspaces, appUserId, upgradeHandoff, dev } = summary;
+    if (dev !== undefined || upgradeHandoff !== undefined)
+      billingHandoff = dev || upgradeHandoff === false ? undefined : api.upgrade;
     optional(() => intents.setAccount(account, summary.generation));
     if (account.state === "signed-in") {
       hadSession = true;
@@ -116,6 +123,7 @@ export function createSession(options: SessionOptions) {
     }
     update({
       account,
+      billing,
       workspaces,
       appUserId,
       upgradeHandoff,
@@ -126,6 +134,8 @@ export function createSession(options: SessionOptions) {
     });
     if (JSON.stringify(previous) !== JSON.stringify(account) || change)
       options.accountChanged(account);
+    if (JSON.stringify(previousBilling) !== JSON.stringify(billing))
+      options.billingChanged?.(billing);
   }
 
   function storageFlag(key: string, area: "local" | "session" = "local") {
@@ -174,12 +184,16 @@ export function createSession(options: SessionOptions) {
     pricing(appUserId) {
       if (view.account.state !== "signed-in" || optedOut() || view.busy) return;
       const expectedAppUserId = appUserId ?? view.appUserId;
+      const at = new Date();
       const url = campaignPricingHref({
         pricing: options.pricing,
         authHandoff: !view.dev && view.upgradeHandoff ? api.upgrade : undefined,
         locale: options.locale,
         trackingProduct: options.trackingProduct(),
         source: "openmotion_onetap",
+        at,
+        attribution: options.pricingAttribution?.(at),
+        requireAuth: true,
         ...(expectedAppUserId && { expectedAppUserId }),
       });
       if (url) openPricing(url);
@@ -428,6 +442,7 @@ export function createSession(options: SessionOptions) {
   return {
     configured: api.configured,
     canSignIn: api.canSignIn,
+    billingHandoff: () => billingHandoff,
     intents,
     start,
     subscribe(listener: () => void) {

@@ -1,5 +1,6 @@
 import { isPlainObject, type TrackEvent } from "@opendesignai/contracts";
-import { readResponse, type sessionApi } from "./api.ts";
+import { readResponse } from "../service.ts";
+import type { sessionApi } from "./api.ts";
 import type { oneTapAttribution } from "./attribution.ts";
 import { loadGoogleIdentity } from "./google.ts";
 
