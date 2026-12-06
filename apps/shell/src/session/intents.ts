@@ -86,7 +86,16 @@ export function pendingIntents(storage: Storage) {
     try {
       storage.set(ownerKey, JSON.stringify({ ...owner, legacyIntentOwner }), "session");
     } catch {
-      if (!pendingOnHold) storage.remove(ownerKey, "session");
+      if (pendingOnHold) {
+        let previousAccountId: unknown;
+        try {
+          previousAccountId = storedOwner()?.accountId;
+        } catch {
+          previousAccountId = undefined;
+        }
+        if (previousAccountId === owner.accountId) return;
+      }
+      storage.remove(ownerKey, "session");
     }
   }
 
