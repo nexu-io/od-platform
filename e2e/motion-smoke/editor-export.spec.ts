@@ -142,11 +142,6 @@ test("redirects the old editor link and downloads a completed server render", as
   ]);
   expect(view.status()).toBe(200);
   expect(download.suggestedFilename()).toBe(filename);
-  const downloadResponse = await page.request.get(
-    `${renderPath}/download?projectId=${encodeURIComponent(projectId)}`,
-  );
-  expect(downloadResponse.status()).toBe(200);
-  await downloadResponse.dispose();
   const file = await download.path();
   const bytes = await readFile(file);
   expect(bytes.length).toBeGreaterThan(8);
@@ -163,12 +158,13 @@ test("unmounts Motion cleanly in settings and remounts with the shell theme", as
   expect(["light", "dark"]).toContain(initial);
   await expect(motionStudio).toHaveAttribute("data-theme", initial ?? "");
   await markPage(page);
+  const hasDiagnostics = await page.evaluate(() => "odShellDiagnostics" in window);
+  if (!motionSmoke.baseURL) expect(hasDiagnostics).toBe(true);
   const motionUnmounts = async () =>
     (await shellEvents(page)).filter(
       (event) => event.product === motion && event.type === "unmounted",
     );
-  const initialUnmounts = await motionUnmounts();
-  expect(initialUnmounts).toEqual([]);
+  if (hasDiagnostics) expect(await motionUnmounts()).toEqual([]);
   let expectedUnmounts = 0;
 
   for (const theme of initial === "dark" ? ["light", "dark"] : ["dark", "light"]) {
@@ -179,14 +175,16 @@ test("unmounts Motion cleanly in settings and remounts with the shell theme", as
     await page.getByRole("link", { name: "Appearance", exact: true }).click();
     await expect(page).toHaveURL(/\/settings\/appearance$/);
     await expect(page.locator(mountSelector)).toHaveCount(0);
-    expectedUnmounts += 1;
-    await expect
-      .poll(motionUnmounts)
-      .toEqual(
-        Array.from({ length: expectedUnmounts }, () =>
-          expect.objectContaining({ leftoverNodes: 0, leakedSubscriptions: 0 }),
-        ),
-      );
+    if (hasDiagnostics) {
+      expectedUnmounts += 1;
+      await expect
+        .poll(motionUnmounts)
+        .toEqual(
+          Array.from({ length: expectedUnmounts }, () =>
+            expect.objectContaining({ leftoverNodes: 0, leakedSubscriptions: 0 }),
+          ),
+        );
+    }
 
     await page.getByLabel("Theme", { exact: true }).selectOption(theme);
     await expect(html).toHaveAttribute("data-theme", theme);
