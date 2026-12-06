@@ -102,15 +102,20 @@ jobs:
           COMPOSE_MOTION: ${{ needs.build-motion.result == 'success' }}
         run: |
           build_args=()
+          suffix=-standalone
+          motion=none
           if [[ "$COMPOSE_MOTION" == true ]]; then
             build_args+=(--build-arg OD_MOTION_TARBALL=.compose/motion.tgz)
+            suffix=
+            motion=$(jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
           fi
           metadata="$RUNNER_TEMP/gateway-image.json"
           docker buildx build --platform linux/amd64 "${build_args[@]}" \
             --label org.opencontainers.image.source=https://github.com/nexu-io/od-platform \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$IMAGE:sha-$GITHUB_SHA" \
-            --tag "$IMAGE:sha-${GITHUB_SHA:0:12}" \
+            --label "ai.opendesign.motion.revision=$motion" \
+            --tag "$IMAGE:sha-$GITHUB_SHA$suffix" \
+            --tag "$IMAGE:sha-${GITHUB_SHA:0:12}$suffix" \
             --metadata-file "$metadata" --push .
           digest=$(jq -er '."containerimage.digest" | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
-          printf '### Gateway image\n\n    %s@%s\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Gateway image\n\n    %s@%s\n\nTag: `sha-%s%s`. Motion revision: `%s`.\n' "$IMAGE" "$digest" "$GITHUB_SHA" "$suffix" "$motion" >> "$GITHUB_STEP_SUMMARY"
