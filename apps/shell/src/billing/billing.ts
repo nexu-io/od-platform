@@ -124,6 +124,7 @@ export function createBilling(options: Options) {
     fromUpgrade = false,
     active = () => true,
     modalSource?: URL,
+    openLink?: (href: string) => void,
   ) {
     const { origin } = location;
     const pricing = billingUrl(links.pricing, origin);
@@ -158,8 +159,9 @@ export function createBilling(options: Options) {
       ...request.attribution,
       ...(billing.available && billing.plan && { userPlan: billing.plan }),
     };
-    const popup = mode === "web" ? undefined : reservePricingWindow();
-    if (mode !== "web" && !popup) return hostOk({ opened: false });
+    const detached = !openLink && mode !== "web";
+    const popup = detached ? reservePricingWindow() : undefined;
+    if (detached && !popup) return hostOk({ opened: false });
 
     function navigate() {
       const requireAuth = state === "signed-in" || state === "reauth-required";
@@ -173,7 +175,8 @@ export function createBilling(options: Options) {
       });
       const href = campaignPricingHref({
         pricing: target,
-        authHandoff: target.origin === handoffOrigin ? session.billingHandoff() : undefined,
+        authHandoff:
+          !openLink && target.origin === handoffOrigin ? session.billingHandoff() : undefined,
         locale,
         source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
         trackingProduct: product.trackingProduct,
@@ -190,7 +193,8 @@ export function createBilling(options: Options) {
         return hostOk({ opened: false });
       }
       try {
-        if (popup) popup.open(href);
+        if (openLink) openLink(href);
+        else if (popup) popup.open(href);
         else location.assign(href);
       } catch {
         popup?.close();
@@ -223,7 +227,7 @@ export function createBilling(options: Options) {
     }
 
     const pending = campaigns.refresh();
-    if (!pending || !(campaignSelection.campaignId || campaignSelection.placement))
+    if (openLink || !pending || !(campaignSelection.campaignId || campaignSelection.placement))
       return navigate();
     return pending.then(() => {
       const current = session.snapshot();
@@ -246,9 +250,11 @@ export function createBilling(options: Options) {
     product = options.homeProduct(),
     active = () => true,
     modalSource?: URL,
+    openLink?: (href: string) => void,
   ) {
     if (!validRequest(request)) return hostErr("INVALID_PARAMS", "Invalid checkout attribution");
-    return launch(request, product, entryIdFor(request.entryId), false, active, modalSource);
+    const entryId = entryIdFor(request.entryId);
+    return launch(request, product, entryId, false, active, modalSource, openLink);
   }
 
   function setUpgrade(next: Upgrade | null) {
