@@ -8,8 +8,8 @@ export type ShellEvent = {
     | "mount-failed"
     | "unmounted"
     | "unmounted-late"
-    | "traversal-without-index";
-  /** Absent on `traversal-without-index`. */
+    | "traversal-without-index"
+    | "unknown-settings-section";
   product?: string;
   leftoverNodes?: number;
   leakedSubscriptions?: number;

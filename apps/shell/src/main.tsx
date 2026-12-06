@@ -9,18 +9,23 @@ import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { createShell } from "./shell.ts";
 import { installShellTelemetry } from "./tracking/shell-events.ts";
-import { ShellContext } from "./ui/context.ts";
+import { ShellContext, ThemeContext } from "./ui/context.ts";
 import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
 import { createPersistence } from "./storage/persistence.ts";
-import { bindTheme } from "./styles/theme.ts";
+import { bindTheme, createTheme } from "./styles/theme.ts";
 import "./styles/shell.css";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("#root is missing from index.html");
 
 installChunkReload();
-bindTheme(document, createPersistence().shell, matchMedia("(prefers-color-scheme: dark)"), "web");
+const storage = { dualWrite: import.meta.env.VITE_OD_STORAGE_DUAL_WRITE !== "0" };
+const themeStorage = createPersistence(storage).shell;
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const theme = createTheme(themeStorage, () =>
+  bindTheme(document, themeStorage, systemTheme, "web"),
+);
 let telemetry: ReturnType<typeof installShellTelemetry> | undefined;
 // Before any router exists, so it sees every traversal first.
 const history = installHistoryCoordinator(window, (traversal) =>
@@ -45,7 +50,7 @@ const shell = createShell({
     document.title = title;
   },
   defaultTitle: document.title,
-  storage: { dualWrite: import.meta.env.VITE_OD_STORAGE_DUAL_WRITE !== "0" },
+  storage,
 });
 telemetry = installShellTelemetry(shell);
 await shell.i18n.loadMessages();
@@ -72,7 +77,9 @@ window.addEventListener("beforeunload", (event) => {
 root.render(
   <StrictMode>
     <ShellContext value={shell}>
-      <RouterProvider router={router} />
+      <ThemeContext value={theme}>
+        <RouterProvider router={router} />
+      </ThemeContext>
       <LeaveDialog prompt={leavePrompt} />
     </ShellContext>
   </StrictMode>,

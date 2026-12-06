@@ -23,3 +23,11 @@ it("fails before rendering snapshots when the source path is missing or is a fil
   expect(file.status).toBe(1);
   expect(file.stderr).toContain("packages/contracts/src is not a directory");
 });
+
+it("reports an unknown explicit base as a failed API comparison", () => {
+  const script = fileURLToPath(new URL("./check-api.ts", import.meta.url));
+  const base = "refs/heads/check-api-missing-base";
+  const result = spawnSync(process.execPath, [script, "--base", base], { encoding: "utf8" });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(`API base check failed: base commit ${base} not found`);
+});

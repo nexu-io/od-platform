@@ -1,0 +1,119 @@
+import { storageKey } from "@opendesignai/contracts";
+import { expect } from "@playwright/test";
+import { button, test, visit } from "./billing-fixture.ts";
+import { shellEvents } from "./helpers.ts";
+
+test.use({ locale: "en-US" });
+
+test("opens model and appearance sections from the product bridge", async ({ page, upstream }) => {
+  await visit(page);
+  await button(page, "Open models settings").click();
+  await expect(page).toHaveURL(/\/settings\/models$/);
+  await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
+  await expect(page.getByText("Image A", { exact: true })).toBeVisible();
+  expect(upstream.modelsCalls).toContain("");
+
+  await page.goBack();
+  await button(page, "Open appearance settings").click();
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
+  await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
+  await page.getByLabel("Theme", { exact: true }).selectOption("light");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByLabel("Language", { exact: true }).selectOption("zh-CN");
+  await expect(page.getByRole("heading", { name: "外观" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "外观" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+
+test("opens the settings home and records one diagnostic for an unknown section", async ({
+  page,
+  upstream: _upstream,
+}) => {
+  await visit(page);
+  await button(page, "Open unlisted settings").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  const events = await shellEvents(page);
+  expect(events.filter(({ type }) => type === "unknown-settings-section")).toEqual([
+    expect.objectContaining({ product: "alpha" }),
+  ]);
+  await page.getByRole("link", { name: "MCP", exact: true }).click();
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "Set up connection" }),
+  ).toHaveAttribute("href", "/motion/mcp-setup");
+});
+
+test("applies the privacy setting to the tracking provider and the stored consent", async ({
+  page,
+  context,
+  upstream: _upstream,
+}) => {
+  await visit(page);
+  const receipt = page.getByLabel("Tracking receipt");
+  await button(page, "Track allowed event").click();
+  await expect(receipt).toHaveText("true");
+
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("link", { name: "Privacy & data" }).click();
+  const consent = page.getByRole("checkbox", { name: "Share usage data" });
+  await expect(consent).toBeChecked();
+  await consent.uncheck();
+  expect((await context.storageState()).origins[0]?.localStorage).toContainEqual({
+    name: storageKey("shell", "tracking-consent"),
+    value: "off",
+  });
+  await page.goBack();
+  await page.goBack();
+  await button(page, "Track allowed event").click();
+  await expect(receipt).toHaveText("false");
+
+  await page.goto("/settings/privacy");
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  await page.goto("/alpha/explore");
+  await button(page, "Track allowed event").click();
+  await expect(receipt).toHaveText("true");
+});
+
+test("manages workspace tokens and connected applications through the configured service", async ({
+  page,
+  upstream,
+}) => {
+  await visit(page);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("link", { name: "Account", exact: true }).click();
+  const main = page.getByRole("main");
+  await expect(main.getByText("Alice", { exact: true })).toBeVisible();
+  const tokens = main.getByRole("region", { name: "Personal access tokens" });
+  await expect(tokens.getByText("Test runner")).toBeVisible();
+  await tokens.getByLabel("Token name").fill("Build runner");
+  await tokens.getByRole("button", { name: "Create token" }).click();
+  await expect(tokens.getByText("Copy your new token now")).toBeVisible();
+  await expect(tokens.locator("code").filter({ hasText: "fake-once-only-value" })).toBeVisible();
+  await tokens.getByRole("button", { name: "Dismiss" }).click();
+  await expect(tokens.getByText("Copy your new token now")).toHaveCount(0);
+  const newToken = tokens.getByRole("listitem").filter({ hasText: "Build runner" });
+  await expect(newToken).toBeVisible();
+  await newToken.getByRole("button", { name: "Revoke" }).click();
+  await newToken.getByRole("button", { name: "Confirm revocation" }).click();
+  await expect(newToken).toHaveCount(0);
+
+  const connections = main.getByRole("region", { name: "Connected applications" });
+  await expect(connections.getByText("Local editor")).toBeVisible();
+  await connections.getByRole("button", { name: "Disconnect" }).click();
+  await connections.getByRole("button", { name: "Confirm disconnection" }).click();
+  await expect(connections.getByText("No connected applications yet.")).toBeVisible();
+  expect(upstream.accessRequests).toEqual(
+    expect.arrayContaining([
+      { method: "GET", path: "/tokens" },
+      { method: "POST", path: "/tokens", body: { name: "Build runner", expiresInDays: 90 } },
+      { method: "DELETE", path: "/tokens/new-token" },
+      { method: "GET", path: "/connections" },
+      { method: "DELETE", path: "/connections/local%2Fclient" },
+    ]),
+  );
+
+  await page.getByRole("link", { name: "Subscription & usage" }).click();
+  await expect(main.getByText("plus", { exact: true })).toBeVisible();
+});

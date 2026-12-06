@@ -65,6 +65,9 @@ export function Frame() {
             })}
         </nav>
         <div className="od-frame__actions">
+          <ShellLink to="/settings" current={pathname === "/settings"}>
+            {t("Settings")}
+          </ShellLink>
           {pricing && <PricingEntry pricing={pricing} badge={views["shell.pricingBadge"]} />}
           {session.configured ? (
             <SessionControls />

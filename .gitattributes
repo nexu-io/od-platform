@@ -1,0 +1,3 @@
+# od-harness: generated skill copies
+/.agents/skills/od-*/** linguist-generated=true
+/.claude/skills/od-*/** linguist-generated=true

@@ -11,7 +11,7 @@ const workflows = readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name))
 const ci = readFileSync(join(WORKFLOWS, "ci.yml"), "utf8");
 
 /** The reusable workflow that runs the gates follows od-harness's major tag on purpose. */
-const TAGGED_WORKFLOWS = new Set(["nexu-io/od-harness/.github/workflows/gates.yml@v1"]);
+const TAGGED_WORKFLOWS = new Set(["nexu-io/od-harness/.github/workflows/gates.yml@v2"]);
 
 describe("ci.yml", () => {
   it("runs for pull requests, pushes to main and the merge queue", () => {

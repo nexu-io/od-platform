@@ -8,13 +8,15 @@ documented in od-harness (`docs/rules/`, also in `node_modules/@opendesignai/har
 
 ## What runs
 
-- **CI**: `.github/workflows/ci.yml` calls `nexu-io/od-harness/.github/workflows/gates.yml@v1`.
-  It runs the gates (`oxlint --deny-warnings`, `od-harness size`,
-  `od-harness ratchet --base "$HARNESS_BASE_REF"`), then the repository's commands in order:
-  lint scope, format, build, API snapshots and base comparison, typecheck, test, packed contract tests,
-  license, knip. The required check is `harness-gates / harness-gates`.
-- **Locally**: `pnpm check` runs the same steps in the same order. The ratchet compares with
-  `origin/main`, the API base comparison with the merge base with `origin/main`.
+- **CI** runs `od-harness verify --ci --base "$HARNESS_BASE_REF"` through the `v2` release of
+  `gates.yml`.
+  `.harness/config.json` enables the incremental duplication and unused code gates, the agent
+  instruction check, and checks that the generated hooks and instructions are up to date. The
+  workflow then runs format, build, API snapshots and base comparison, typecheck, tests, packed
+  contract tests, license, and knip. The required check is `harness-gates / harness-gates`.
+- **Locally**, `pnpm verify` lints changed files and runs the harness gates against the merge
+  base with `origin/main`. `pnpm check` runs the full CI suite, with `origin/main` as the
+  ratchet base and its merge base as the API comparison base.
 
 `HARNESS_BASE_REF` is the pull request's base commit, or the previous `main` commit on a push.
 When there is none (a first push), gates.yml sets it to `HEAD` and the API base comparison is
@@ -33,10 +35,9 @@ comments are not a way out either: the repository rejects every one of them, for
 
 Nor is configuration outside `.oxlintrc.json`. Oxlint also loads nested config files, which
 replace the root config for their subtree, reads `.eslintignore`, and skips every file that
-`.gitignore` matches, tracked or not. `pnpm lint:scope` (`scripts/check-lint-scope.ts`, a CI
-command) fails on any tracked `.oxlintrc*`, `oxlint.config.*` or `.eslintignore` other than the
-root `.oxlintrc.json`, and on any tracked file that an ignore rule matches, so the root config
-alone decides what is linted.
+`.gitignore` matches, tracked or not. The lint scope check in `pnpm verify` rejects nested
+`.oxlintrc*`, `oxlint.config.*` and `.eslintignore` files in the working tree, and any tracked
+file that an ignore rule matches. The root config alone decides what is linted.
 
 ## Lint configuration
 
@@ -108,11 +109,10 @@ change and approved by the platform owner (CODEOWNERS). There are no inline exem
 
 ## File size budget
 
-`od-harness size`: 800 lines for source, 1,500 for tests and CSS. There is no
-`.harness/config.json`: nothing is excluded. The lockfile and JSON files are not counted. The API
-snapshots (`packages/*/api/*.api.d.ts`) are, on purpose, so that each stays small enough to read
-in review: an entry's snapshot is split into the parts listed in `ENTRIES[].parts` of
-`scripts/check-api.ts`. The split is configured by hand; when a part nears the budget, add one.
+`od-harness size` allows 800 lines for source and 1,500 for tests and CSS. The default scope
+includes API snapshots (`packages/*/api/*.api.d.ts`) and skips the lockfile and JSON files.
+Each entry's snapshot is split into the parts listed in `ENTRIES[].parts` of
+`scripts/check-api.ts`. Add a part when an existing part nears the budget.
 
 ## Unused code
 

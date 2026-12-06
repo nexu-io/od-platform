@@ -17,6 +17,7 @@ import { createEvents } from "./bridge/events.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
 import { storageProvider } from "./bridge/storage.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
+import { record } from "./diagnostics.ts";
 import { createI18n, type I18nOptions } from "./i18n/i18n.ts";
 import { createModels } from "./models/models.ts";
 import { buildCatalog, isLoadable, type ShellProduct } from "./products/catalog.ts";
@@ -33,6 +34,7 @@ import { sessionProvider } from "./session/provider.ts";
 import { createSession } from "./session/session.ts";
 import { pricingMode } from "./session/pricing.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
+import { isSettingsSection } from "./ui/settings/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
 export interface Shell {
@@ -54,6 +56,7 @@ export interface Shell {
   tracking: ReturnType<typeof createTracking>;
   session: ReturnType<typeof createSession>;
   billing: ReturnType<typeof createBilling>;
+  models: ReturnType<typeof createModels>;
   campaigns: ReturnType<typeof createCampaignRuntime>;
   startBilling(): void;
   openCampaignCheckout(
@@ -209,6 +212,7 @@ export function createShell(options: ShellOptions): Shell {
     tracking,
     session,
     billing,
+    models,
     campaigns: createCampaignRuntime({
       source: campaignSource,
       storage: persistence.shell,
@@ -267,6 +271,15 @@ export function createShell(options: ShellOptions): Shell {
       const host: ChromeHost = {
         navigate: (to, { replace }) => shell.navigation.navigate(to, { replace }),
         back: (fallback) => shell.navigation.back(fallback),
+        openSettings(section) {
+          const known = isSettingsSection(section);
+          if (section !== undefined && !known) {
+            const type = "unknown-settings-section";
+            record({ type, product });
+            tracking.diagnostics.record(type, "A product requested an unknown settings section");
+          }
+          shell.navigation.navigate(known ? `/settings/${section}` : "/settings");
+        },
         setTitle(title) {
           if (sessions.mounted() !== product) return;
           titleOwner = title === null ? null : product;

@@ -1,9 +1,36 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { persistence } from "./session.fixture.ts";
-import { sessionSync, type SessionChange } from "./sync.ts";
+import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("uses peer broadcasts when the saved notice is malformed and the logout marker is unreadable", () => {
+  const channel = new EventTarget();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      addEventListener = channel.addEventListener.bind(channel);
+      postMessage() {}
+    },
+  );
+  const storage = {
+    ...persistence(),
+    get(key: string) {
+      if (key === "auth.sync") return "{";
+      if (key === "auth.logout-sync") throw new Error("storage is blocked");
+      return null;
+    },
+  };
+  const onChange = vi.fn<(type: SessionChange) => void>();
+  expect(intentGeneration(storage)).toBeUndefined();
+  sessionSync(storage, onChange).start();
+  expect(onChange).not.toHaveBeenCalled();
+  channel.dispatchEvent(
+    new MessageEvent("message", { data: { type: "login", revision: "next", at: 11 } }),
+  );
+  expect(onChange).toHaveBeenCalledExactlyOnceWith("login");
+});
 
 it("accepts a login broadcast before the tab can read its persisted revision", () => {
   const channel = new EventTarget();

@@ -2,9 +2,8 @@
 
 `apps/shell` hosts the openX products: it reads the environment's registry, gives every enabled
 product one route under `/<name>`, mounts the product's own app there through the contract
-([contract](contract.md)) and takes it down again. This page describes the B2a state: the
-mounting skeleton, with placeholder capabilities (B2b brings the real providers) and a
-minimal frame (B2c brings navigation, settings and the 404 page).
+([contract](contract.md)) and takes it down again. The frame owns platform navigation,
+settings and error pages.
 
 | Path (`apps/shell/`)  | What it does                                                                             |
 | --------------------- | ---------------------------------------------------------------------------------------- |
@@ -40,15 +39,15 @@ on 8787.
 }
 ```
 
-| Field                   | Rule                                                                                                                                                                                           |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).                    |
-| `products[].serviceUrl` | `http:` or `https:`, without query or fragment. A path is kept as a prefix (contract §1.4). A product is enabled exactly when it has one; it never leaves the gateway.                         |
-| `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.                 |
-| `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.             |
-| `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. `pricing` is used by the header and One Tap. `mcpSetup` is reserved for the settings page's MCP link. |
-| `services`              | Optional map of named same-origin path prefixes with no query or fragment. Names start with a lowercase letter and can contain letters, digits and hyphens, up to 64 characters.               |
-| `telemetry.sentry`      | Optional browser settings. Supports a public DSN, `environment`, `release`, and `tracesSampleRate` from 0 to 1.                                                                                |
+| Field                   | Rule                                                                                                                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `products[].name`       | A product name (`^[a-z][a-z0-9-]*$`), unique, not reserved (`api`, `healthz`, `__od`, `assets`, `settings`, `shell`, `common`, `auth`, `mcp`, `motion-api`; contract §1.4).             |
+| `products[].serviceUrl` | `http:` or `https:`, without query or fragment. A path is kept as a prefix (contract §1.4). A product is enabled exactly when it has one; it never leaves the gateway.                  |
+| `products[].features`   | Optional. The product's feature switches here, JSON booleans only (`env.features` is `Record<string, boolean>`). Keys: letters, digits, `.`, `_`, `-`, starting with a letter.          |
+| `home`                  | Optional. Where `/` leads: an in-app path. Without it, or when it points into a product that is not enabled, `/` leads to the first enabled product that can load, else the first.      |
+| `links`                 | Optional. Named destinations the shell links to, each an in-app path or an `https:` URL. `pricing` is used by the header and One Tap. `mcpSetup` supplies the settings page's MCP link. |
+| `services`              | Optional map of named same-origin path prefixes with no query or fragment. Names start with a lowercase letter and can contain letters, digits and hyphens, up to 64 characters.        |
+| `telemetry.sentry`      | Optional browser settings. Supports a public DSN, `environment`, `release`, and `tracesSampleRate` from 0 to 1.                                                                         |
 
 `home` and `links` are published, so the gateway also refuses either one when it is a URL that
 leads to a product's `serviceUrl`: the same host name, ignoring a trailing dot, and the same
@@ -179,7 +178,7 @@ The providers in `src/bridge/placeholders.ts` report `degraded`.
 | `storage@1`  | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                            |
 | `projects@1` | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.                   |
 | `events@1`   | Delivers publications to live product bridges and shell subscribers. A product can publish under its own namespace.                  |
-| `chrome@1`   | Handles navigation, leave guards, titles, and sign-in. `openSettings` → `UNSUPPORTED` (B2c).                                         |
+| `chrome@1`   | Handles navigation, leave guards, titles, sign-in and opening settings.                                                              |
 
 The shell stores its own values under `od.shell.v1.*`. During the rollout, writes and removals
 also update the legacy copy for manifest allowlisted keys and shell-owned preferences,
@@ -188,6 +187,32 @@ The stored theme is a JSON object with `theme` and `embeddedTheme` fields. The l
 and product preferences share one object, so the storage layer updates their fields independently.
 Build the shell with `VITE_OD_STORAGE_DUAL_WRITE=0` at T0 to stop updating legacy copies.
 One-time reads from legacy storage continue for values without a current copy or migration marker.
+
+### Settings
+
+`chrome@1.openSettings` is a UI control with no business HTTP interface. It opens `/settings`
+or a section under it through standard shell navigation, including product leave guards. An
+unknown section opens `/settings` and records `unknown-settings-section`. The diagnostic
+omits the caller-provided section value.
+
+- `account` uses the session summary. Its token list and mutations are scoped to the active
+  workspace by the product service. A newly created token appears once and stays in page memory
+  until dismissed or the panel closes. Connected applications are scoped to the signed-in user.
+- `subscription` uses the billing provider for summaries and checkout. `models` reads the shared
+  model catalog and workspace defaults, with a refresh action.
+- `appearance` saves theme and language through shell storage. `privacy` changes tracking's
+  browser consent preference. Do Not Track still takes precedence over consent for event delivery.
+- `mcp` links to the registry's `links.mcpSetup` destination.
+
+Account management uses the browser session on same-origin product endpoints. The settings
+page makes these calls directly through `services.product`.
+
+| Business operation               | HTTP interface                                     |
+| -------------------------------- | -------------------------------------------------- |
+| List and create workspace tokens | `GET`, `POST <services.product>/tokens`            |
+| Revoke a workspace token         | `DELETE <services.product>/tokens/{id}`            |
+| List connected applications      | `GET <services.product>/connections`               |
+| Disconnect an application        | `DELETE <services.product>/connections/{clientId}` |
 
 ### Browser session
 

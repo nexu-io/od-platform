@@ -7,6 +7,12 @@ const prefix = `${productApiPrefix("alpha")}/fixture-billing`;
 const auth = `${prefix}/auth`;
 const service = new URL(registry.products.find(({ name }) => name === "alpha")!.serviceUrl!);
 export const at = "2026-11-22T00:00:00.000Z";
+const existingToken = { id: "existing-token", name: "Test runner", tokenPrefix: "test-prefix" };
+const connection = {
+  clientId: "local/client",
+  clientName: "Local editor",
+  redirectHost: "localhost",
+};
 const media = [
   { provider: "fixture", modelId: "a", label: "Image A", modality: "image" },
   { provider: "fixture", modelId: "b", label: "Video B", modality: "video" },
@@ -36,6 +42,9 @@ type Upstream = {
   telemetry: TrackingEvent[];
   tracert: TrackingEvent[];
   campaignEndsAt: string;
+  tokens: (typeof existingToken)[];
+  connections: (typeof connection)[];
+  accessRequests: { method: string; path: string; body?: unknown }[];
 };
 
 export const test = base.extend<{ upstream: Upstream }>({
@@ -57,6 +66,9 @@ export const test = base.extend<{ upstream: Upstream }>({
       telemetry: [],
       tracert: [],
       campaignEndsAt: "2026-12-12T00:00:00+08:00",
+      tokens: [existingToken],
+      connections: [connection],
+      accessRequests: [],
     };
     await context.route("**/__od/registry", async (route) => {
       await route.fulfill({
@@ -70,7 +82,10 @@ export const test = base.extend<{ upstream: Upstream }>({
           },
           products: toPublicRegistry(registry).products.map((entry) =>
             entry.name === "alpha"
-              ? { ...entry, features: { ...entry.features, billingProbe: true } }
+              ? {
+                  ...entry,
+                  features: { ...entry.features, billingProbe: true, trackingProbe: true },
+                }
               : entry,
           ),
         },
@@ -114,6 +129,40 @@ export const test = base.extend<{ upstream: Upstream }>({
         for await (const chunk of request) chunks.push(chunk as Buffer);
         return JSON.parse(Buffer.concat(chunks).toString("utf8"));
       };
+      const { method = "GET" } = request;
+      const path = url.pathname.slice(prefix.length);
+      if (path.startsWith("/tokens") || path.startsWith("/connections")) {
+        const body = method === "POST" ? await readBody() : undefined;
+        upstream.accessRequests.push({ method, path, ...(body !== undefined && { body }) });
+        if (!upstream.signedIn) {
+          json(401, {});
+        } else if (method === "GET" && path === "/tokens") {
+          json(200, { tokens: upstream.tokens });
+        } else if (
+          method === "POST" &&
+          path === "/tokens" &&
+          typeof (body as { name?: unknown })?.name === "string"
+        ) {
+          const created = {
+            id: "new-token",
+            name: (body as { name: string }).name,
+            tokenPrefix: "new-prefix",
+          };
+          upstream.tokens.push(created);
+          json(201, { ...created, token: "fake-once-only-value" });
+        } else if (method === "DELETE" && path === "/tokens/new-token") {
+          upstream.tokens = upstream.tokens.filter(({ id }) => id !== "new-token");
+          json(200, { ok: true, id: "new-token" });
+        } else if (method === "GET" && path === "/connections") {
+          json(200, { connections: upstream.connections });
+        } else if (method === "DELETE" && path === "/connections/local%2Fclient") {
+          upstream.connections = [];
+          json(200, { ok: true, clientId: connection.clientId, revokedTokens: 1 });
+        } else {
+          json(404, {});
+        }
+        return;
+      }
       switch (url.pathname) {
         case `${prefix}/account/summary`:
           upstream.summaryCalls.push(url.search);

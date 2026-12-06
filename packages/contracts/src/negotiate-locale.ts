@@ -3,6 +3,7 @@ function parseLocale(tag: unknown): Intl.Locale | undefined {
   try {
     return new Intl.Locale(tag);
   } catch {
+    // fail-open: invalid tags are skipped during locale negotiation.
     return undefined;
   }
 }

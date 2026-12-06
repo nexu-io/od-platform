@@ -51,6 +51,7 @@ function optional<T>(operation: () => T): T | undefined {
   try {
     return operation();
   } catch {
+    // fail-open: best-effort storage work must not interrupt account transitions.
     return undefined;
   }
 }
@@ -64,7 +65,7 @@ export function createSession(options: SessionOptions) {
   const listeners = new Set<() => void>();
   let view: SessionView = {
     ...accountState("unavailable"),
-    loading: true,
+    loading: api.configured,
     busy: false,
     message: "",
     hasDraft: false,

@@ -1,8 +1,10 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { formatShellMessage } from "../i18n/messages.ts";
 import type { Shell } from "../shell.ts";
+import type { createTheme } from "../styles/theme.ts";
 
 export const ShellContext = createContext<Shell | null>(null);
+export const ThemeContext = createContext<ReturnType<typeof createTheme> | null>(null);
 
 export function useShell(): Shell {
   const shell = useContext(ShellContext);

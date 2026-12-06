@@ -1,4 +1,5 @@
 import { storageKey } from "@opendesignai/contracts";
+import { browserStorage } from "./storage/persistence.ts";
 
 /**
  * Only the shell reloads the page (B2 decision 9; contract §4). When a lazily loaded chunk
@@ -22,7 +23,7 @@ export function installChunkReload(
   const onPreloadError = (event: Event) => {
     const last = Number(read(win, CHUNK_RELOAD_KEY) ?? 0);
     if (now() - last < CHUNK_RELOAD_COOLDOWN_MS) return;
-    if (!write(win, CHUNK_RELOAD_KEY, String(now()))) return; // no storage, no loop guard: let it fail
+    if (!write(win, CHUNK_RELOAD_KEY, String(now()))) return;
     event.preventDefault();
     win.location.reload();
   };
@@ -32,17 +33,19 @@ export function installChunkReload(
 
 function read(win: Pick<Window, "sessionStorage">, key: string): string | null {
   try {
-    return win.sessionStorage.getItem(key);
+    return browserStorage("session", win).getItem(key);
   } catch {
+    // fail-open: reloading still requires a successful cooldown write.
     return null;
   }
 }
 
 function write(win: Pick<Window, "sessionStorage">, key: string, value: string): boolean {
   try {
-    win.sessionStorage.setItem(key, value);
+    browserStorage("session", win).setItem(key, value);
     return true;
   } catch {
+    // fail-open: let the preload error surface when the reload guard cannot be saved.
     return false;
   }
 }

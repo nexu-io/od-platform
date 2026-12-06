@@ -307,6 +307,7 @@ export function createBilling(options: Options) {
 
   return {
     start: checkout.start,
+    getSummary: summary,
     openCheckout,
     openUpgrade,
     subscribe(listener: () => void) {

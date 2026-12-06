@@ -250,6 +250,7 @@ function readRules(sheet: CSSStyleSheet | null | undefined): string | null {
   try {
     return Array.from(sheet.cssRules, (rule) => rule.cssText).join("\n");
   } catch {
+    // fail-open: the stylesheet scan reports unreadable CSSOM separately.
     return null;
   }
 }

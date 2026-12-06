@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { shellLocales, type ShellLocale } from "../../../../registry/shell-locales.ts";
 import { createI18n } from "./i18n.ts";
 import { formatShellMessage, loadShellMessages } from "./messages.ts";
@@ -39,6 +39,19 @@ const placeholders = (text: string) =>
   [...text.matchAll(/\{\w+\}/g)].map(([token]) => token).toSorted();
 
 describe("shell catalogs", () => {
+  it("falls back to source copy when a catalog import fails", async () => {
+    vi.doMock("./locales/de.json", () => {
+      throw new Error("Catalog unavailable");
+    });
+    try {
+      const messages = await loadShellMessages("de");
+      expect(messages).toBeUndefined();
+      expect(formatShellMessage(messages, "Settings")).toBe("Settings");
+    } finally {
+      vi.doUnmock("./locales/de.json");
+    }
+  });
+
   it("interpolates catalog values and preserves missing arguments in source copy", async () => {
     const messages = await loadShellMessages("de");
     expect(formatShellMessage(messages, "Use {model} as default", { model: "V3" })).toBe(
@@ -54,7 +67,7 @@ describe("shell catalogs", () => {
     async (code: ShellLocale) => {
       const english = Object.keys((await loadShellMessages("en")) ?? {}).toSorted();
       const messages = (await loadShellMessages(code)) ?? {};
-      expect(english).toHaveLength(336);
+      expect(english).toHaveLength(362);
       expect(Object.keys(messages).toSorted()).toEqual(english);
       expect(Object.values(messages).map(placeholders)).toEqual(
         Object.keys(messages).map(placeholders),

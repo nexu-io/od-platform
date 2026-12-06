@@ -1,23 +1,40 @@
-import type { RuntimeMode } from "@opendesignai/contracts";
+import { isPlainObject, type RuntimeMode } from "@opendesignai/contracts";
 import { readPreference, type ShellStorage } from "../storage/preference.ts";
 
 const themeColors = { light: "#f4f4f4", dark: "#0c0d0e" };
 type Theme = keyof typeof themeColors;
-type ThemePreference = Theme | "system";
+export type ThemePreference = Theme | "system";
+
+function readPreferences(storage: Pick<ShellStorage, "get">): Record<string, unknown> {
+  const raw = readPreference(storage, "theme");
+  if (raw === null) return {};
+  try {
+    const value: unknown = JSON.parse(raw);
+    return isPlainObject(value) ? value : {};
+  } catch {
+    // fail-open: unreadable theme preferences fall back to the defaults.
+    return {};
+  }
+}
+
+const preferenceKey = (mode: RuntimeMode) => (mode === "embedded" ? "embeddedTheme" : "theme");
 
 function readTheme(storage: Pick<ShellStorage, "get">, mode: RuntimeMode): ThemePreference {
-  const fallback = mode === "embedded" ? "system" : "dark";
-  const raw = readPreference(storage, "theme");
-  if (raw !== null) {
-    try {
-      const preferences = JSON.parse(raw) as { theme?: unknown; embeddedTheme?: unknown } | null;
-      const saved = mode === "embedded" ? preferences?.embeddedTheme : preferences?.theme;
-      if (saved === "dark" || saved === "light" || saved === "system") return saved;
-    } catch {
-      return fallback;
-    }
-  }
-  return fallback;
+  const saved = readPreferences(storage)[preferenceKey(mode)];
+  if (saved === "dark" || saved === "light" || saved === "system") return saved;
+  return mode === "embedded" ? "system" : "dark";
+}
+
+export function createTheme(storage: ShellStorage, bind: () => () => void) {
+  let unbind = bind();
+  return {
+    preference: () => readTheme(storage, "web"),
+    async setPreference(value: ThemePreference) {
+      await storage.set("theme", JSON.stringify({ ...readPreferences(storage), theme: value }));
+      unbind();
+      unbind = bind();
+    },
+  };
 }
 
 export function bindTheme(
@@ -26,7 +43,10 @@ export function bindTheme(
   system: MediaQueryList,
   mode: RuntimeMode,
 ): () => void {
-  const preference = readTheme(storage, mode);
+  return applyTheme(doc, system, readTheme(storage, mode));
+}
+
+function applyTheme(doc: Document, system: MediaQueryList, preference: ThemePreference) {
   const root = doc.documentElement;
   const themeColor = doc.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   const colorScheme = doc.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');

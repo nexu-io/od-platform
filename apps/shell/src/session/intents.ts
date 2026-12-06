@@ -318,6 +318,7 @@ export function pendingIntents(storage: Storage) {
         )
       );
     } catch {
+      // fail-open: an unreadable legacy draft cannot be offered for recovery.
       return false;
     }
   }

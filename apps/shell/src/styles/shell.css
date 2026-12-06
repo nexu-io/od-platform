@@ -138,3 +138,141 @@
     color: white;
   }
 }
+
+@layer od.components {
+  .od-settings {
+    --od-settings-border: color-mix(in oklab, currentColor 18%, transparent);
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr);
+    gap: clamp(1rem, 4vw, 3rem);
+    max-width: 68rem;
+    margin: 1.5rem auto 3rem;
+    line-height: 1.5;
+  }
+
+  .od-settings__nav {
+    align-self: start;
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .od-settings__nav a {
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.5rem;
+  }
+
+  .od-settings__nav a:hover,
+  .od-settings__nav a[aria-current="page"],
+  .od-settings button:not(:disabled):hover {
+    background: color-mix(in oklab, currentColor 10%, transparent);
+  }
+
+  .od-settings__nav a[aria-current="page"] {
+    font-weight: 650;
+  }
+
+  .od-settings__body {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+  }
+
+  .od-settings h1 {
+    font-size: clamp(1.4rem, 4vw, 2rem);
+    font-weight: 650;
+  }
+
+  .od-settings h2 {
+    font-size: 1rem;
+    font-weight: 650;
+  }
+
+  .od-settings__card,
+  .od-settings__secret {
+    display: grid;
+    justify-items: start;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 1rem;
+    border: 1px solid var(--od-settings-border);
+    border-radius: 0.625rem;
+  }
+
+  .od-settings__row,
+  .od-settings__actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+  }
+
+  .od-settings__row {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .od-settings__actions {
+    align-items: end;
+  }
+
+  .od-settings__list {
+    width: 100%;
+  }
+
+  .od-settings__list li {
+    padding-block: 0.65rem;
+    border-block-start: 1px solid var(--od-settings-border);
+    overflow-wrap: anywhere;
+  }
+
+  .od-settings__muted,
+  .od-settings button:disabled,
+  .od-settings dt {
+    color: var(--od-color-muted);
+  }
+
+  .od-settings dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.4rem 1.5rem;
+  }
+
+  .od-settings__field,
+  .od-settings form label {
+    display: inline-grid;
+    gap: 0.25rem;
+    max-width: 100%;
+  }
+
+  .od-settings button,
+  .od-settings select,
+  .od-settings input[type="text"] {
+    padding: 0.35rem 0.65rem;
+    max-width: 100%;
+    border: 1px solid var(--od-settings-border);
+    border-radius: 0.375rem;
+    background: var(--od-color-surface);
+  }
+
+  .od-settings__body a {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .od-settings__secret code {
+    font-family: var(--od-font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 42rem) {
+    .od-settings {
+      grid-template-columns: minmax(0, 1fr);
+      margin-block-start: 0;
+    }
+
+    .od-settings__nav {
+      display: flex;
+      flex-wrap: wrap;
+    }
+  }
+}
