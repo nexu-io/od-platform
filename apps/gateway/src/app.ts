@@ -5,11 +5,12 @@ import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-sch
 import { campaignSource } from "./campaigns.ts";
 import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
-import { serveShell } from "./shell.ts";
+import { serveShell, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
   shellDir?: string;
+  shellHeaders?: ShellHeaders;
   campaignsPath?: string | URL;
   campaignClock?: () => number;
   isDraining?: () => boolean;
@@ -118,7 +119,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return forward(c, services.has(product) ? product : migration.product);
   });
   for (const path of MIGRATION_ROUTES) app.all(path, (c) => forward(c, migration.product));
-  if (options.shellDir) app.get("*", serveShell<GatewayEnv>(options.shellDir));
+  if (options.shellDir)
+    app.get("*", serveShell<GatewayEnv>(options.shellDir, options.shellHeaders));
 
   return app;
 }
