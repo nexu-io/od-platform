@@ -23,6 +23,7 @@ export function createCampaignSource() {
     try {
       document = readCampaignDocument(raw, isInAppPath, acceptAttributionOnly);
     } catch {
+      // fail-open: an invalid document keeps the last validated campaigns and clock.
       return;
     }
     const serverTime = Date.parse(document.serverTime ?? response.headers.get("Date") ?? "");

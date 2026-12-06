@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { at, button, test, visit } from "./billing-fixture.ts";
 import { campaign, campaignDocument, campaignRoute, field } from "./campaign-fixture.ts";
-import { productRoot } from "./helpers.ts";
+import { productRoot, storedValues } from "./helpers.ts";
 
 for (const medium of ["banner", "modal"] as const) {
   test(`sends Motion-compatible ${medium} attribution through billing and tracking`, async ({
@@ -208,13 +208,10 @@ test.describe("Pricing badge", () => {
     expect(params.get("utm_medium")).toBe("header");
     expect(params.get("utm_campaign")).toBe(field);
 
-    const pending = await page.evaluate(() => {
-      const { sessionStorage: session } = window;
-      return JSON.parse(
-        session.getItem("od.shell.v1.billing.pending-checkout") ?? "null",
-      ) as unknown;
-    });
-    expect.soft(pending).toMatchObject({ at: Date.parse(at), fields: { entry_id: entryId } });
+    const [pending] = await storedValues(page, "session", ["od.shell.v1.billing.pending-checkout"]);
+    expect
+      .soft(JSON.parse(pending ?? "null"))
+      .toMatchObject({ at: Date.parse(at), fields: { entry_id: entryId } });
     await expect.soft
       .poll(() =>
         upstream.telemetry.filter(

@@ -7,7 +7,15 @@ import registry from "../registry.json" with { type: "json" };
 import { createGateway } from "../../apps/gateway/src/app.ts";
 import { CAMPAIGNS_PATH } from "../../registry/campaign-schema.ts";
 import { campaign, campaignDocument, campaignRoute, field, fileRoute } from "./campaign-fixture.ts";
-import { consoleLog, expectNotReloaded, forbidDialogs, markPage, productRoot } from "./helpers.ts";
+import {
+  consoleLog,
+  expectNotReloaded,
+  forbidDialogs,
+  markPage,
+  productRoot,
+  storedValues,
+  storeValues,
+} from "./helpers.ts";
 
 const at = "2026-12-05T09:00:00Z";
 const { "shell.modal": modal, ...bannerPlacements } = campaign.placements;
@@ -262,12 +270,9 @@ test("calibrates with Date and restores a dismissed banner at the next local mid
   await expect(banner(page).getByRole("timer")).toHaveText("Ends in 11:00:00");
   await closeBanner(page).click();
   await expect(banner(page)).toHaveCount(0);
-  expect(
-    await page.evaluate((id) => {
-      const { localStorage: local } = window;
-      return local.getItem(`od.shell.v1.campaign.${id}.dismissedOn`);
-    }, field),
-  ).toBe("2026-12-04");
+  expect(await storedValues(page, "local", [`od.shell.v1.campaign.${field}.dismissedOn`])).toEqual([
+    "2026-12-04",
+  ]);
   await page.clock.runFor(3000);
   await expect(banner(page)).toHaveCount(0);
   await page.clock.runFor(1100);
@@ -322,11 +327,12 @@ test("shares the launch modal's session cookie across subdomains and retains a s
 test("accepts a console handoff and migrates existing shell activity storage while keeping the old keys", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    const { localStorage: local, sessionStorage: session } = window;
-    local.setItem("openmotion.black-friday-banner.dismissed-on", "2026-12-05");
-    session.setItem("od_bf_magi2_modal_seen", "1");
-  });
+  await page.route("**/campaign-storage", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Campaign storage</title>" }),
+  );
+  await page.goto("/campaign-storage");
+  await storeValues(page, "local", { "openmotion.black-friday-banner.dismissed-on": "2026-12-05" });
+  await storeValues(page, "session", { od_bf_magi2_modal_seen: "1" });
   await page.clock.setFixedTime(new Date(at));
   await page.route(campaignRoute, (route) =>
     route.fulfill({ json: campaignDocument(campaign, at) }),
@@ -335,17 +341,16 @@ test("accepts a console handoff and migrates existing shell activity storage whi
   await expect(page.getByText("Winter sale", { exact: true })).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
   await expect(dialog(page)).toHaveCount(0);
-  expect(
-    await page.evaluate(() => {
-      const { localStorage: local, sessionStorage: session } = window;
-      return [
-        local.getItem("openmotion.black-friday-banner.dismissed-on"),
-        local.getItem("od.shell.v1.campaign.black_friday_2026.dismissedOn"),
-        session.getItem("od_bf_magi2_modal_seen"),
-        session.getItem("od.shell.v1.campaign.black_friday_2026.modalSeen"),
-      ];
-    }),
-  ).toEqual(["2026-12-05", "2026-12-05", "1", "1"]);
+  expect([
+    ...(await storedValues(page, "local", [
+      "openmotion.black-friday-banner.dismissed-on",
+      "od.shell.v1.campaign.black_friday_2026.dismissedOn",
+    ])),
+    ...(await storedValues(page, "session", [
+      "od_bf_magi2_modal_seen",
+      "od.shell.v1.campaign.black_friday_2026.modalSeen",
+    ])),
+  ]).toEqual(["2026-12-05", "2026-12-05", "1", "1"]);
 
   await page.goto("/alpha/explore?keep=1&od_bf_seen=1#section");
   await expect(page).toHaveURL(/\/alpha\/explore\?keep=1#section$/u);

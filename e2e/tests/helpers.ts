@@ -1,4 +1,6 @@
+import type { StorageArea } from "@opendesignai/contracts";
 import { expect, type Locator, type Page } from "@playwright/test";
+import { browserStorage } from "../../apps/shell/src/storage/persistence.ts";
 
 /** The shell's diagnostics log (`window.odShellDiagnostics`, diagnostics builds only). */
 export type ShellEvent = {
@@ -98,4 +100,16 @@ export async function expectNotReloaded(page: Page): Promise<void> {
   expect(
     await page.evaluate(() => (window as unknown as { odTestNoReload?: boolean }).odTestNoReload),
   ).toBe(true);
+}
+
+export async function storedValues(page: Page, area: StorageArea, keys: string[]) {
+  const storage = await page.evaluateHandle(browserStorage, area);
+  return storage.evaluate((store, names) => names.map((name) => store.getItem(name)), keys);
+}
+
+export async function storeValues(page: Page, area: StorageArea, values: Record<string, string>) {
+  const storage = await page.evaluateHandle(browserStorage, area);
+  await storage.evaluate((store, entries) => {
+    for (const [key, value] of Object.entries(entries)) store.setItem(key, value);
+  }, values);
 }

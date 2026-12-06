@@ -41,6 +41,7 @@ export function createCampaignFatigue(storage: ShellStorage) {
       try {
         return storage.get(bannerKey(id)) === today;
       } catch {
+        // fail-open: The in-memory dismissal was already checked.
         return false;
       }
     },
@@ -65,6 +66,7 @@ export function createCampaignFatigue(storage: ShellStorage) {
         const cookie = `${seenCookieName(id, config)}=1`;
         return document.cookie.split(";").some((pair) => pair.trim() === cookie);
       } catch {
+        // fail-open: The in-memory and session storage records were already checked.
         return false;
       }
     },
