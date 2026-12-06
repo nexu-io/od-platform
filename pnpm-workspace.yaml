@@ -52,6 +52,8 @@ catalog:
 # - blockExoticSubdeps: only direct dependencies may come from git or tarball URLs (default).
 # - strictDepBuilds: fail on a dependency with a build script nobody reviewed (default).
 minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - "@opendesignai/harness@0.3.0-alpha.0" # Remove after 2026-12-07 01:25 UTC.
 minimumReleaseAgeStrict: true
 trustPolicy: no-downgrade
 blockExoticSubdeps: true
