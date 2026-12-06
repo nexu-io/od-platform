@@ -5,7 +5,7 @@ import { readCampaignFile } from "./campaign-file.ts";
 function snapshot(campaigns: Awaited<ReturnType<typeof readCampaignFile>>["campaigns"]) {
   const document = { schemaVersion: 1 as const, campaigns };
   const hash = createHash("sha256").update(JSON.stringify(document)).digest("base64url");
-  return { document, etag: `W/"${hash}"` };
+  return { document, etag: `W/"date-${hash}"` };
 }
 
 export function campaignSource(path?: string | URL, now = Date.now) {

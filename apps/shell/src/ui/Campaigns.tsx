@@ -48,23 +48,30 @@ function Countdown({ view }: { view: CampaignView }) {
 
 function useCampaignAction(view: CampaignView) {
   const { links, campaigns, openCampaignCheckout, navigation } = useShell();
-  return (cta: CampaignCta, event: MouseEvent<HTMLButtonElement>, badge = false) => {
+  return (cta: CampaignCta, event: MouseEvent<HTMLButtonElement>) => {
     const entryId = crypto.randomUUID();
-    const hookId = badge ? "header_pricing" : campaigns.claim(view, interaction(event), entryId);
+    const hookId = campaigns.claim(view, interaction(event), entryId);
+    const modal = view.placement === "shell.modal";
     if (cta.kind === "path") {
-      navigation.navigate(cta.to);
+      navigation.navigate(
+        cta.to,
+        modal ? { onNavigated: () => campaigns.dismiss(view) } : undefined,
+      );
       return;
     }
     const url = cta.kind === "console" ? links.billingConsole : undefined;
     if (cta.kind === "console" && !url) return;
-    void openCampaignCheckout({
-      hookId,
-      entryId,
-      ...(!view.preview && {
-        attribution: { campaignId: view.campaignId, placement: view.placement },
-      }),
-      ...(url && { url }),
-    });
+    void openCampaignCheckout(
+      {
+        hookId,
+        entryId,
+        ...(!view.preview && {
+          attribution: { campaignId: view.campaignId, placement: view.placement },
+        }),
+        ...(url && { url }),
+      },
+      modal && url ? new URL(location.href) : undefined,
+    );
   };
 }
 
@@ -175,23 +182,6 @@ export function CampaignModal({ view }: { view: CampaignView }) {
   );
 }
 
-function PricingWithBadge({ view }: { view: CampaignView }) {
-  const run = useCampaignAction(view);
-  const label = view.copy[view.text ?? "pricing.badge"] ?? "";
-  return (
-    <button
-      className="od-campaign-pricing"
-      type="button"
-      onClick={(event) => run({ kind: "pricing", medium: "header" }, event, true)}
-    >
-      Pricing{" "}
-      <span className="od-campaign-pricing__badge">
-        <CampaignText view={view} text={label} />
-      </span>
-    </button>
-  );
-}
-
 export function PricingEntry({
   pricing,
   badge,
@@ -199,12 +189,26 @@ export function PricingEntry({
   pricing: string;
   badge: CampaignView | undefined;
 }) {
-  if (badge) return <PricingWithBadge view={badge} />;
-  return pricing.startsWith("/") ? (
-    <ShellLink to={pricing}>Pricing</ShellLink>
-  ) : (
-    <a href={pricing} target="_blank" rel="noopener noreferrer">
+  const { campaignPricingLink } = useShell();
+  const href = badge ? campaignPricingLink(pricing, badge) : pricing;
+  const styling = badge ? { className: "od-campaign-pricing" } : {};
+  const label = (
+    <>
       Pricing
+      {badge && (
+        <span className="od-campaign-pricing__badge">
+          <CampaignText view={badge} text={badge.copy[badge.text ?? "pricing.badge"] ?? ""} />
+        </span>
+      )}
+    </>
+  );
+  return pricing.startsWith("/") ? (
+    <ShellLink to={href} {...styling}>
+      {label}
+    </ShellLink>
+  ) : (
+    <a href={href} {...styling} target="_blank" rel="noopener noreferrer">
+      {label}
     </a>
   );
 }

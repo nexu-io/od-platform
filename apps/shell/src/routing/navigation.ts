@@ -18,7 +18,7 @@ import type { HistoryCoordinator } from "./history.ts";
 import type { Sessions } from "../products/sessions.ts";
 
 export interface ShellNavigation {
-  navigate(to: string, options?: { replace?: boolean }): void;
+  navigate(to: string, options?: { replace?: boolean; onNavigated?: () => void }): void;
   back(fallback: string): void;
   /** The product being taken down before a traversal completes; its route renders nothing. */
   leaving(): string | null;
@@ -85,10 +85,11 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
     () => busy,
   );
 
-  const navigate: ShellNavigation["navigate"] = (to, { replace = false } = {}) => {
+  const navigate: ShellNavigation["navigate"] = (to, { replace = false, onNavigated } = {}) => {
     if (busy) return;
     const mounted = sessions.mounted();
-    const from = mounted && productOf(history.href()) === mounted ? mounted : null;
+    const before = history.href();
+    const from = mounted && productOf(before) === mounted ? mounted : null;
     const target = productOf(to);
     busy = true;
     void (async () => {
@@ -107,6 +108,7 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
         busy = false;
         if (sync) history.syncRouters();
       }
+      if (onNavigated && (history.href() !== before || history.href() === to)) onNavigated();
     })().catch((error: unknown) => {
       console.error("[od-shell] Shell navigation failed", error);
     });

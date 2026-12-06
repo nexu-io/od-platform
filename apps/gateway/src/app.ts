@@ -70,7 +70,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (validators.some((tag) => tag === "*" || tag.replace(/^W\//u, "") === etag.slice(2))) {
       return c.body(null, 304);
     }
-    return c.json({ ...document, serverTime: serverTime.toISOString() });
+    return c.json(document);
   });
 
   async function forward(c: Context<GatewayEnv>, product: string): Promise<Response> {

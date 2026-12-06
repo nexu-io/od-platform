@@ -261,13 +261,13 @@ export function createCampaignRuntime(options: Options) {
       if (view.placement === "shell.modal") fatigue.markSeen(view.campaignId, view.seen);
       track(view, view.placement === "shell.modal" ? "modal" : "banner");
     },
-    dismiss(view: CampaignView, method: Interaction) {
+    dismiss(view: CampaignView, method?: Interaction) {
       if (view.preview) previewDismissed.add(`${view.campaignId}:${view.placement}`);
       else if (view.placement === "shell.banner")
         fatigue.dismissBanner(view.campaignId, new Date());
       else fatigue.markSeen(view.campaignId, view.seen);
-      if (view.placement === "shell.modal") openModal = undefined;
-      track(view, "close_banner", method);
+      if (view.placement === "shell.modal" && openModal === view.campaignId) openModal = undefined;
+      if (method) track(view, "close_banner", method);
       update();
     },
     claim(view: CampaignView, method: Interaction, entryId: string) {

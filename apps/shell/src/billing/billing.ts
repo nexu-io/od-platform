@@ -123,6 +123,7 @@ export function createBilling(options: Options) {
     entryId: string,
     fromUpgrade = false,
     active = () => true,
+    modalSource?: URL,
   ) {
     const { origin } = location;
     const pricing = billingUrl(links.pricing, origin);
@@ -182,6 +183,7 @@ export function createBilling(options: Options) {
         at,
         attribution: campaign,
         explicit,
+        modalSource,
       });
       if (!href || popup?.closed()) {
         popup?.close();
@@ -243,9 +245,10 @@ export function createBilling(options: Options) {
     request: CheckoutRequest,
     product = options.homeProduct(),
     active = () => true,
+    modalSource?: URL,
   ) {
     if (!validRequest(request)) return hostErr("INVALID_PARAMS", "Invalid checkout attribution");
-    return launch(request, product, entryIdFor(request.entryId), false, active);
+    return launch(request, product, entryIdFor(request.entryId), false, active, modalSource);
   }
 
   function setUpgrade(next: Upgrade | null) {

@@ -1,7 +1,7 @@
 # Campaigns
 
 The shell fetches the same-origin `GET /__od/campaigns` after startup. It checks the document
-and uses `serverTime` or the HTTP `Date` header to calibrate its clock.
+and calibrates its clock from the gateway's HTTP `Date` header and any cache `Age`.
 
 | Surface                                             | Category      | HTTP interface                                                                      |
 | --------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------- |
