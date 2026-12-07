@@ -137,11 +137,15 @@ function Handoff({
     const element = container.current;
     if (!element || mounted || !selector) return;
     const reveal = () => setMounted(true);
-    const ready = `${selector}, [data-od-notice]:not([data-od-notice="loading"])`;
+    const ready = `:is(${selector}):not([data-od-preparing] *), [data-od-notice]:not([data-od-notice="loading"])`;
     const observer = new MutationObserver(() => {
       if (element.querySelector(ready)) reveal();
     });
-    observer.observe(element, { childList: true, subtree: true });
+    observer.observe(element, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["data-od-preparing"],
+    });
     const deadline = setTimeout(reveal, 20_000);
     if (element.querySelector(ready)) queueMicrotask(reveal);
     return () => {

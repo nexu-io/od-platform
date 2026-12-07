@@ -7,12 +7,16 @@ import { CampaignBanner, CampaignModal, PricingEntry } from "./Campaigns.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 import { UpgradeDialog } from "./UpgradeDialog.tsx";
+import { MotionHeaderControls } from "./MotionHeaderControls.tsx";
 import type { ProductHeaderContext } from "./product-header.ts";
 
 export function Frame() {
   const { products, links, navigation, session, campaigns } = useShell();
   const initial = useContext(DocumentContext) === "initial";
   const [header, setHeader] = useState<ProductHeaderContext["header"]>(null);
+  const [productMain, setMain] = useState<ProductHeaderContext["main"]>(null);
+  const [presentedOwner, setPresentedOwner] = useState<string | null>(null);
+  const [scrollPositions] = useState(() => new Map<string, number>());
   const content = useRef<HTMLDivElement>(null);
   const views = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot, campaigns.snapshot);
   const banner = views["shell.banner"];
@@ -25,12 +29,21 @@ export function Frame() {
     navigation.leaving,
     navigation.leaving,
   );
-  const integratedHeader =
+  const availableHeader =
     header?.product === current?.name &&
     header?.product !== leaving &&
     header?.brand.isConnected &&
     header.actions.isConnected
       ? header
+      : null;
+  const presentedHeader = availableHeader?.owner === presentedOwner ? availableHeader : null;
+  const integratedHeader = presentedHeader?.fallback ? null : presentedHeader;
+  const presentedMain =
+    productMain?.owner === presentedOwner &&
+    productMain?.product === current?.name &&
+    productMain?.product !== leaving &&
+    productMain?.element.isConnected
+      ? productMain.element
       : null;
   const pricing = links.pricing;
   const brand = (
@@ -76,15 +89,27 @@ export function Frame() {
     </div>
   );
   const productHeader: ProductHeaderContext = {
-    header: integratedHeader,
+    header: availableHeader,
     setHeader,
-    brand: (
-      <div className="od-frame__brand">
-        {brand}
-        {switcher}
-      </div>
-    ),
-    actions,
+    main: productMain,
+    setMain,
+    setPresentedOwner,
+    scrollPositions,
+    brand:
+      availableHeader?.variant === "account-menu" ? (
+        switcher || null
+      ) : (
+        <div className="od-frame__brand">
+          {brand}
+          {switcher}
+        </div>
+      ),
+    actions:
+      availableHeader?.variant === "account-menu" ? (
+        <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
+      ) : (
+        actions
+      ),
   };
   return (
     <div className="od-frame">
@@ -92,7 +117,7 @@ export function Frame() {
         className="od-skip-link"
         href="#od-main-content"
         onClick={(event) => {
-          const target = integratedHeader?.main ?? content.current;
+          const target = presentedMain ?? content.current;
           if (!target) return;
           event.preventDefault();
           if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
@@ -142,7 +167,7 @@ export function Frame() {
       <div
         className="od-frame__main"
         id="od-main-content"
-        role={integratedHeader ? undefined : "main"}
+        role={presentedMain ? undefined : "main"}
         tabIndex={-1}
         ref={content}
       >

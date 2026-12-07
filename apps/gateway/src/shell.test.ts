@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import { createGateway } from "./app.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
@@ -19,6 +20,31 @@ const outsideBody = "outside shell fixture";
 describe("gateway shell", () => {
   let tempDir: string;
   let shellDir: string;
+
+  it("omits invalid startup markup from a built shell document", async () => {
+    const startupDir = join(tempDir, "startup-shell");
+    await mkdir(startupDir);
+    await writeFile(
+      join(startupDir, "index.html"),
+      '<!doctype html><head><title>Shell</title></head><body><div id="root"></div></body>',
+    );
+    const app = createGateway({ registry, shellDir: startupDir });
+    for (const loading of [
+      { version: "1", html: "<div></div></div>", css: "" },
+      { version: "1", html: "<div></div>", css: "</STYLE>" },
+    ]) {
+      await writeFile(
+        join(startupDir, STARTUP_ASSET),
+        JSON.stringify({ motion: { loading, preload: [] } }),
+      );
+      const response = await app.request("/motion/explore", { headers: accept });
+      expect(response.status).toBe(200);
+      const document = await response.text();
+      expect(document).toContain('id="od-public-registry"');
+      expect(document).toContain('<div id="root"></div>');
+      expect(document).not.toContain("data-od-startup-style");
+    }
+  });
 
   beforeAll(async () => {
     tempDir = await mkdtemp(join(tmpdir(), "od-shell-"));

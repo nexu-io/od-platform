@@ -5,6 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { isInAppPath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
 import { getMimeType } from "hono/utils/mime";
+import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 import {
   compileRedirects,
@@ -13,7 +14,9 @@ import {
   type RedirectTable,
 } from "../../../registry/shell-routes.ts";
 import type { ShellRenderer } from "./shell-ssr.ts";
+import { renderDocument } from "./document-startup.ts";
 import migration from "./migration.json" with { type: "json" };
+import type { PublishedRegistry } from "./registry.ts";
 
 export interface ShellHeaders {
   preconnectOrigins: readonly string[];
@@ -82,11 +85,12 @@ function resolveShellFile(root: string, path: string) {
 
 export function serveShell<E extends Env>(
   root: string,
-  products: ReadonlySet<string>,
+  registry: PublishedRegistry,
   headers?: ShellHeaders,
   render?: ShellRenderer,
 ): MiddlewareHandler<E> {
-  const { rules } = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
+  const products = new Set(registry.products.map(({ name }) => name));
+  const redirects = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
   return async (c, next) => {
     const path = c.req.path;
     if (RESERVED_PATH.test(path) || path.includes("/.")) return next();
@@ -106,21 +110,24 @@ export function serveShell<E extends Env>(
     let file =
       path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
     if (file === null) return next();
+    const indexPath = join(rootDir, "index.html");
+    const location = !file || file.filename === indexPath ? new URL(c.req.url) : undefined;
+    const documentPath = location?.pathname ?? path;
+    const redirect = location ? matchRedirect(redirects.rules, location, isInAppPath) : undefined;
     let notFound = false;
     if (!file) {
       if (extname(path) || (ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))) return next();
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
-      const location = new URL(c.req.url);
       notFound =
-        !isShellPage(location.pathname) &&
-        !products.has(location.pathname.split("/", 2)[1] ?? "") &&
-        !matchRedirect(rules, location, isInAppPath);
+        !isShellPage(documentPath) &&
+        !products.has(documentPath.split("/", 2)[1] ?? "") &&
+        !redirect;
     }
 
-    const index = file.filename === join(rootDir, "index.html");
+    const isIndex = file.filename === indexPath;
     let response: Response | void = undefined;
-    if (render && index && c.req.method === "GET" && acceptsHtml(c.req.header("Accept"))) {
+    if (render && isIndex && c.req.method === "GET" && acceptsHtml(c.req.header("Accept"))) {
       const document = await render(c.req.raw);
       if (document) {
         response = c.newResponse(document, notFound ? 404 : 200, {
@@ -129,7 +136,29 @@ export function serveShell<E extends Env>(
         });
       }
     }
-    if (!response && notFound) {
+    const startup = isIndex && !notFound ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
+    const rendered =
+      !response && isIndex && location
+        ? await renderDocument(
+            await readFile(file.real, "utf8"),
+            registry,
+            location,
+            redirects,
+            startup?.real,
+          )
+        : undefined;
+    if (rendered) {
+      response = c.newResponse(
+        c.req.method === "HEAD" ? null : rendered.html,
+        notFound ? 404 : 200,
+        {
+          "Content-Length": String(Buffer.byteLength(rendered.html)),
+        },
+      );
+      for (const href of rendered.preload) {
+        response.headers.append("Link", `<${href}>; rel="modulepreload"; crossorigin`);
+      }
+    } else if (!response && notFound) {
       const document = c.req.method === "HEAD" ? null : await readFile(file.real);
       response = c.newResponse(document, 404, {
         "Content-Length": String(document?.byteLength ?? file.stats.size),
@@ -144,7 +173,7 @@ export function serveShell<E extends Env>(
       let cache = "no-cache";
       if (mime.startsWith("text/html")) {
         cache = "no-store";
-        if (headers && (response.ok || notFound) && index) {
+        if (headers && (response.ok || notFound) && isIndex) {
           for (const origin of headers.preconnectOrigins) {
             response.headers.append("Link", `<${origin}>; rel="preconnect"; crossorigin`);
           }

@@ -6,6 +6,7 @@ export function ShellLink(props: {
   to: string;
   className?: string;
   current?: boolean;
+  onNavigate?: () => void;
   children: ReactNode;
 }) {
   const { navigation } = useShell();
@@ -14,6 +15,7 @@ export function ShellLink(props: {
       return;
     }
     event.preventDefault();
+    props.onNavigate?.();
     navigation.navigate(props.to);
   };
   return (

@@ -20,6 +20,7 @@ import {
 } from "./capabilities/storage.ts";
 import { isPlainObject } from "./json.ts";
 import { RESERVED_PRODUCT_NAMES } from "./registry.ts";
+import { isStaticStartupCss, isStaticStartupHtml } from "./startup-markup.ts";
 
 /** Highest manifest `specVersion` this package understands. */
 export const SPEC_VERSION = "1";
@@ -90,6 +91,21 @@ export interface ProductApp {
   server?: ProductServerEntry;
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
+  /** Optional first-paint placeholder from the trusted product build. */
+  loading?: ProductLoadingEntry;
+  /** Modules to preload, named as expose subpaths and resolved by the host's build. */
+  preload?: string[];
+}
+
+export interface ProductLoadingEntry {
+  /** Version of the static loading entry format. */
+  version: string;
+  /** Static HTML fragment for the loading surface. */
+  html: string;
+  /** Critical CSS, scoped to the product's loading surface. */
+  css: string;
+  /** The mounted product supplies header slots and does not use the shell header during startup. */
+  providesHeader?: boolean;
 }
 
 export interface ProductServerEntry extends ProductMountEntry {
@@ -169,11 +185,12 @@ const LEGACY_PATTERN = stringRule(`${LEGACY_EXACT.pattern.slice(0, -1)}\\*$`);
 const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "": ["$schema", "specVersion", "name", "title", "title_i18n", "version", "od"],
   od: ["kind", "capabilities", "optionalCapabilities", "app", "tracking", "storage"],
-  "od.app": ["mount", "hydrate", "server", "nav"],
+  "od.app": ["mount", "hydrate", "server", "nav", "loading", "preload"],
   "od.app.hydrate": ["expose", "version"],
   "od.app.server": ["expose", "version", "routes"],
   "od.app.server.routes[]": ["path", "timeoutMs", "data"],
   "od.app.mount": ["expose", "version"],
+  "od.app.loading": ["version", "html", "css", "providesHeader"],
   "od.app.nav[]": ["path", "label", "label_i18n"],
   "od.tracking": ["product"],
   "od.storage": ["schemaVersion", "legacyKeys"],
@@ -294,6 +311,22 @@ function validateApp(app: unknown): ManifestProblem[] {
       problems.push(problem("od.app.nav", "must be an array of navigation entries", app.nav));
     }
   }
+  if ("loading" in app) problems.push(...validateLoading(app.loading));
+  if ("preload" in app) {
+    if (!Array.isArray(app.preload) || app.preload.length > 8) {
+      problems.push(
+        problem("od.app.preload", "must be an array of up to 8 module exposes", app.preload),
+      );
+    } else {
+      const unique = new Set(app.preload);
+      if (unique.size !== app.preload.length) {
+        problems.push(problem("od.app.preload", "must not contain duplicates", app.preload));
+      }
+      app.preload.forEach((expose: unknown, index) => {
+        problems.push(...validateString(expose, `od.app.preload[${index}]`, EXPOSE));
+      });
+    }
+  }
   return problems;
 }
 
@@ -343,6 +376,37 @@ function validateServer(entry: unknown): ManifestProblem[] {
     }
   });
   return problems;
+}
+
+function validateLoading(entry: unknown): ManifestProblem[] {
+  const path = "od.app.loading";
+  if (!isPlainObject(entry)) return [problem(path, "must be an object", entry)];
+  const problems = validateString(entry.version, `${path}.version`, ENTRY_VERSION);
+  const { html, css, providesHeader } = entry;
+  if (typeof html !== "string" || html === "" || [...html].length > 16384) {
+    problems.push(problem(`${path}.html`, "must be a string of 1 to 16384 characters", html));
+  } else if (entry.version === "1" && !isStaticStartupHtml(html)) {
+    problems.push({
+      path: `${path}.html`,
+      message: "must contain balanced, passive startup markup",
+    });
+  }
+  if (typeof css !== "string" || [...css].length > 8192) {
+    problems.push(problem(`${path}.css`, "must be a string of up to 8192 characters", css));
+  } else if (entry.version === "1" && !isStaticStartupCss(css)) {
+    problems.push({
+      path: `${path}.css`,
+      message: "must contain balanced, scoped startup styling without external resources",
+    });
+  }
+  if ("providesHeader" in entry && typeof providesHeader !== "boolean") {
+    problems.push(problem(`${path}.providesHeader`, "must be a boolean", providesHeader));
+  }
+  return problems;
+}
+
+export function isProductLoadingEntry(value: unknown): value is ProductLoadingEntry {
+  return validateLoading(value).length === 0;
 }
 
 function validateStorage(storage: unknown): ManifestProblem[] {
@@ -479,6 +543,7 @@ export function unknownManifestFields(value: unknown): string[] {
   }
   if (isPlainObject(od.app)) {
     visit(od.app.mount, "od.app.mount", "od.app.mount");
+    visit(od.app.loading, "od.app.loading", "od.app.loading");
     if (Array.isArray(od.app.nav)) {
       od.app.nav.forEach((item: unknown, index) => {
         visit(item, `od.app.nav[${index}]`, "od.app.nav[]");

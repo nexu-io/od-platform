@@ -4,7 +4,7 @@ import { packageProducts } from "virtual:od-products";
 import { isShellLocale } from "../../../registry/shell-locales.ts";
 import { installChunkReload } from "./chunk-reload.ts";
 import { packageLoader } from "./products/sources.ts";
-import { loadRegistry } from "./registry.ts";
+import { loadRegistry, readInlineRegistry } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { createShell } from "./shell.ts";
@@ -15,6 +15,7 @@ import { localeCookie, themeCookie } from "./ssr/preferences.ts";
 import { installShellTelemetry } from "./tracking/shell-events.ts";
 import { createLeavePrompt } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
+import { preserveInjectedStartup } from "./ui/product-startup.ts";
 import { ShellApp } from "./ui/ShellApp.tsx";
 import { createPersistence } from "./storage/persistence.ts";
 import { readPreference } from "./storage/preference.ts";
@@ -75,10 +76,9 @@ async function start(container: HTMLElement) {
   const history = installHistoryCoordinator(window, (traversal) =>
     telemetry?.uncheckedTraversal(traversal),
   );
+  if (!hydrating) preserveInjectedStartup(container);
   const root = hydrating ? undefined : createRoot(container);
-  if (!initial) root?.render(<p className="od-boot od:p-5">Loading…</p>);
-
-  const registry = bootstrap?.registry ?? (await loadRegistry());
+  const registry = bootstrap?.registry ?? readInlineRegistry(document) ?? (await loadRegistry());
   const leavePrompt = createLeavePrompt();
   const shell = createShell({
     registry: registry ?? { products: [] },
@@ -143,9 +143,8 @@ async function start(container: HTMLElement) {
       ? createClientStream(initial.stream, initial.href, initial.locale, shell.products)
       : null;
   if (stream) {
-    const initialKey = router.state.location.key;
     const unsubscribe = router.subscribe(({ location }) => {
-      if (location.key === initialKey) return;
+      if (location.pathname + location.search + location.hash === stream.href) return;
       stream.active = false;
       stream.hydration?.finish();
       unsubscribe();

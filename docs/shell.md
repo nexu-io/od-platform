@@ -125,7 +125,9 @@ for `defaultLocale`, `services` and `telemetry` in `registry/shell-settings.ts`.
 rejects a configured `defaultLocale` without a shell catalog. The shell drops invalid fields
 while keeping valid ones.
 
-The shell waits for the registry before it renders its routes. Each attempt has a 5 s
+The gateway includes the same public registry in gateway-served shell documents as inert JSON.
+The shell validates it before rendering routes and fetches `/__od/registry` when the document
+lacks a usable snapshot. Each fetch attempt has a 5 s
 deadline, including the response body. The shell retries once after 500 ms. If both attempts
 fail, the home page and unresolved URLs offer a reload. Shell settings remain accessible.
 A successfully loaded empty registry shows that no products are enabled. Each field is checked again in the browser
@@ -144,6 +146,18 @@ gateway uses) is dropped.
 ## Products
 
 ### Where a product's code and manifest come from
+
+The production composition resolves the manifest's optional preload exposures to the emitted
+module URLs and writes those URLs and optional loading markup to `.od-startup.json`. The
+gateway reads that build artifact for the enabled product selected by the page URL or a legacy
+redirect. It inserts the loading markup into `#root` and publishes module preloads in the document
+and in its `Link` header. The registry and the build artifact contain public data. The gateway
+keeps the artifact itself outside the public static route.
+
+The shell keeps the injected surface visible until the product and its header slots are ready. It
+switches to the mounted product with a view transition when supported and follows the user's
+reduced-motion preference. The shell serves Albert Sans, used for shared header text and responsive
+navigation measurements. The font is distributed under the [SIL Open Font License](../apps/shell/public/fonts/Albert-Sans-OFL.txt).
 
 The shell needs a product's manifest before it loads the product's code: the navigation, the
 display name and negotiation use it. A **source** pairs the two:
@@ -645,6 +659,9 @@ the catalog's source path in the Vite manifest, counts each file once and sums t
 of the individual files compressed at gzip level 9. It reports the remaining JS and CSS
 in `assets/` separately. The limits are 2,359,296 B raw (2.25 MiB) and 665,600 B gzip
 (650 KiB).
+
+The check applies both limits to each product page after adding that product's gateway preloads.
+The summary reports the measured page with the largest compressed first load.
 
 Build custom output with `pnpm --filter @opendesignai/shell build --manifest` and pass its
 directory with `--dir`. Use `--locale` to measure a different catalog, and

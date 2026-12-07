@@ -87,6 +87,21 @@ mount entry is the exception: a shell that does not know `od.app.mount.version` 
 the product (§3). A product without `od.app` has no user interface, and the shell creates no
 route for it.
 
+`od.app.loading` may declare a static first-paint surface with `version: "1"`, a fragment of
+`html`, and scoped `css`. The host may use it before the mount module runs. It contains only
+public, passive presentation markup and styles from the trusted product build. Format `"1"`
+accepts balanced layout and text tags, inline SVG shapes, and scoped styles without external
+resources. Script, links, embedded documents, forms, and event or URL attributes are outside
+this format. Provide a `role="status"` element around the localized loading message. A product
+that sets `providesHeader: true`
+supplies the integrated header slots at mount. Hosts skip loading formats they do not support.
+Products can mark the changing region with `data-od-startup-content` to opt into a transition
+between the placeholder and the mounted content. The header changes in the same frame.
+
+`od.app.preload` lists up to eight unique exposed module subpaths such as `./App`. The host
+resolves them against the deployed build. The manifest contains logical module names, independent
+of content hashes, asset URL prefixes, and the host's module loader.
+
 The envelope reuses the field names of the plugin manifest schema (`open-design.plugin.v1.json`):
 `specVersion`, `name`, `version`, `od.kind`, `od.capabilities`, and the optional `title` and
 `title_i18n` with the same rules. New here are

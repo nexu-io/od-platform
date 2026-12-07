@@ -35,7 +35,7 @@ async function routeBadge(context: BrowserContext) {
 
 async function opened(page: Page, open: () => Promise<void>) {
   const [tab] = await Promise.all([page.context().waitForEvent("page"), open()]);
-  await tab.waitForLoadState();
+  await tab.waitForURL((url) => url.protocol !== "about:", { waitUntil: "load" });
   return tab;
 }
 

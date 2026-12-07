@@ -2,6 +2,7 @@ import type { ModelCatalog } from "@opendesignai/contracts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useShell, useShellLanguage } from "../context.ts";
 import { ShellLink } from "../ShellLink.tsx";
+import { SettingsLoading } from "./SettingsLoading.tsx";
 
 export function SubscriptionSettings() {
   const { billing, session, links } = useShell();
@@ -37,7 +38,7 @@ export function SubscriptionSettings() {
   return (
     <div className="od-settings__card">
       {loading ? (
-        <p role="status">{t("Loading…")}</p>
+        <SettingsLoading />
       ) : summary.available ? (
         <dl>
           <dt>{t("Current plan")}</dt>
@@ -132,7 +133,7 @@ function Catalog() {
           </button>
         )}
       </div>
-      {!catalog && <p role="status">{t("Loading…")}</p>}
+      {!catalog && <SettingsLoading />}
       {catalog?.status === "unavailable" && (
         <p role="status">{t("The model catalog is unavailable.")}</p>
       )}

@@ -70,6 +70,7 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
       void (async () => {
         try {
           if (!(await history.whenRestored()) || !(await confirmLeave(mounted))) return;
+          sessions.captureScroll(mounted);
           setLeaving(mounted);
           await sessions.whenUnmounted(mounted);
           if (!(await resume())) setLeaving(null);
@@ -101,6 +102,7 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
           await router.navigate(to);
           sync = await history.whenRestored();
         } else {
+          if (from) sessions.captureScroll(from);
           await router.navigate(to, { replace });
           if (from) await sessions.whenUnmounted(from);
         }

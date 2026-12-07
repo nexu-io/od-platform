@@ -15,10 +15,13 @@ import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   MANIFEST_FILE_NAME,
+  negotiate,
   validateManifest,
   type ProductManifest,
 } from "@opendesignai/contracts";
 import { searchForWorkspaceRoot, type Plugin } from "vite";
+import { STARTUP_ASSET, type DocumentStartup } from "../../../registry/document-startup.ts";
+import { shellOffer } from "../src/shell-offer.ts";
 
 const VIRTUAL_ID = "virtual:od-products";
 const RESOLVED_ID = `\0${VIRTUAL_ID}`;
@@ -43,9 +46,20 @@ export function composeProducts(
       stream ? [specifier, stream.specifier] : [specifier],
     ),
   );
+  const extraPreloads = new Map<string, string>();
+  const standalone = shellOffer();
+  const connected = shellOffer("/product-service");
+  const startupCandidates = products.flatMap((product) => {
+    const needsService = !negotiate(product.manifest, standalone).load;
+    return needsService && !negotiate(product.manifest, connected).load
+      ? []
+      : [{ ...product, needsService }];
+  });
+  let building = false;
   return {
     name: "od:compose-products",
     config(config, { command }) {
+      building = command === "build";
       if (command !== "serve" || products.length === 0) return;
       const allow = new Set(products.map(({ packageDir }) => packageDir));
       if (!config.server?.fs?.allow) {
@@ -76,6 +90,54 @@ export function composeProducts(
         return `  { packageName: ${JSON.stringify(packageName)}, manifest: ${JSON.stringify(manifest)}, load: ${mount}${view} },`;
       });
       return `export const packageProducts = [\n${entries.join("\n")}\n];\n`;
+    },
+    async buildStart() {
+      if (server || !building || !file) return;
+      extraPreloads.clear();
+      for (const { manifest, packageName } of startupCandidates) {
+        const app = manifest.od.app;
+        for (const expose of app?.preload ?? []) {
+          if (expose === app?.mount.expose) continue;
+          const specifier = `${packageName}/${expose.slice(2)}`;
+          const path = await this.resolve(specifier, file);
+          if (!path || path.external) this.error(`${packageName}: cannot bundle preload ${expose}`);
+          extraPreloads.set(
+            specifier,
+            this.emitFile({ type: "chunk", id: path.id, preserveSignature: "exports-only" }),
+          );
+        }
+      }
+    },
+    async generateBundle(_options, bundle) {
+      if (server || !file) return;
+      const startup: DocumentStartup = {};
+      for (const { manifest, packageName, needsService } of startupCandidates) {
+        const app = manifest.od.app;
+        const loading = app?.loading?.version === "1" ? app.loading : undefined;
+        const preload: string[] = [];
+        for (const expose of app?.preload ?? []) {
+          const specifier = `${packageName}/${expose.slice(2)}`;
+          const reference = extraPreloads.get(specifier);
+          if (reference) {
+            preload.push(`/${this.getFileName(reference)}`);
+            continue;
+          }
+          const path = await this.resolve(specifier, file);
+          const chunk = Object.values(bundle).find(
+            (output) => output.type === "chunk" && output.facadeModuleId === path?.id,
+          );
+          if (chunk) preload.push(`/${chunk.fileName}`);
+          else this.error(`${packageName}: no emitted chunk for preload ${expose}`);
+        }
+        startup[manifest.name] = {
+          preload,
+          ...(loading && { loading }),
+          ...(needsService && { needsProductService: true as const }),
+        };
+      }
+      if (Object.keys(startup).length > 0) {
+        this.emitFile({ type: "asset", fileName: STARTUP_ASSET, source: JSON.stringify(startup) });
+      }
     },
   };
 }

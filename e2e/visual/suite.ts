@@ -63,6 +63,7 @@ async function visualTargets(scenario: VisualScenario) {
 export function registerVisualScenarios(scenarios: readonly VisualScenario[]) {
   for (const scenario of scenarios) {
     test(scenario.id, async ({ browser }, info) => {
+      if (scenario.timeout !== undefined) info.setTimeout(scenario.timeout);
       const profile = visualProfiles.find(({ name }) => name === info.project.name);
       if (!profile) throw new Error("Unknown visual profile");
       const { viewport, colorScheme, hasTouch } = profile;

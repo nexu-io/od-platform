@@ -8,7 +8,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { motionSmoke } from "../env.ts";
-import { productRoot } from "../tests/helpers.ts";
+import { openHeaderSettings, productRoot } from "../tests/helpers.ts";
 import { createMotionMock } from "./mock-motion-server.ts";
 import { motionPaths } from "./motion-api.ts";
 
@@ -585,9 +585,6 @@ const shellTest = legacy ? test.skip : test;
 shellTest(
   "stays in the editor on a pending save and leaves for Settings after it saves",
   async ({ editor, page }) => {
-    const settings = page
-      .locator(".od-frame__actions")
-      .getByRole("link", { name: "Settings", exact: true });
     const release = Promise.withResolvers<void>();
     await page.route(edits, async (route) => {
       await release.promise;
@@ -600,7 +597,7 @@ shellTest(
         page.keyboard.press("Delete"),
       ]);
       await expect(editor.getByRole("status", { name: "Saving…" })).toBeVisible();
-      await settings.click();
+      await openHeaderSettings(page);
 
       const guard = page.getByRole("dialog", { name: "Leave this page?" });
       await expect(guard).toBeVisible({ timeout: 15_000 });
@@ -610,7 +607,7 @@ shellTest(
       await expect(editor).toBeVisible();
       await expectPath(page).toBe(editorPath);
 
-      await settings.click();
+      await openHeaderSettings(page);
       await editAndWait(page, async () => release.resolve());
       await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
       await expect(editor).toHaveCount(0);
@@ -664,10 +661,7 @@ shellTest(
 
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
-      await page
-        .locator(".od-frame__actions")
-        .getByRole("link", { name: "Settings", exact: true })
-        .click();
+      await openHeaderSettings(page);
       await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
       await expect(editor).toHaveCount(0);
       release.resolve();

@@ -14,12 +14,13 @@ import { routes } from "./pages.tsx";
 /** Test hook: `?mountDelay=<ms>` on the URL alpha is opened with makes `mount()` that slow. */
 function mountDelay(): number {
   const value = Number(new URLSearchParams(window.location.search).get("mountDelay"));
-  return Number.isFinite(value) && value > 0 ? Math.min(value, 5_000) : 0;
+  return Number.isFinite(value) && value > 0 ? Math.min(value, 15_000) : 0;
 }
 
 export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
   const delay = mountDelay();
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  const params = new URLSearchParams(location.search);
   const bridge: MountContext["bridge"] = {
     ...ctx.bridge,
     invoke: async <T,>(...args: Parameters<MountContext["bridge"]["invoke"]>) => {
@@ -37,20 +38,27 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   const router = createBrowserRouter(routes, { basename: ctx.basePath });
   const stopWatching = reportForeignUrls(router, ctx.basePath);
   const root = createRoot(el);
-  const withHeader = new URLSearchParams(location.search).has("productHeader");
-  const content = <RouterProvider router={router} />;
+  const headerVariant = params.get("productHeader");
+  const emptyMain = params.has("emptyMain");
+  const content = emptyMain ? null : <RouterProvider router={router} />;
   root.render(
     <ShellProvider context={context} sdk={sdk}>
       <AlphaContext value={{ sdk, ctx }}>
-        {withHeader ? (
+        {headerVariant !== null ? (
           <>
-            <header aria-label="Alpha header" className="alpha-header">
+            <header
+              aria-label="Alpha header"
+              className="alpha-header"
+              data-od-header-variant={headerVariant === "account-menu" ? headerVariant : undefined}
+            >
               <div data-od-header-slot="brand" />
               <nav aria-label="Alpha creative navigation">Alpha tools</nav>
               <div data-od-header-slot="actions" />
             </header>
             <main>{content}</main>
           </>
+        ) : emptyMain ? (
+          <main />
         ) : (
           content
         )}

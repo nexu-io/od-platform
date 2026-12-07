@@ -27,6 +27,7 @@ function requestHistory(href: string): HistoryCoordinator {
     href: () => href,
     subscribe: () => () => {},
     index: () => null,
+    entryKey: () => "default",
     syncRouters() {},
     setPopHandler() {},
     whenRestored: () => Promise.resolve(true),

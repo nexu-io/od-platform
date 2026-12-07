@@ -311,6 +311,20 @@ export interface ProductApp {
   server?: ProductServerEntry;
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
+  /** Optional first-paint placeholder from the trusted product build. */
+  loading?: ProductLoadingEntry;
+  /** Modules to preload, named as expose subpaths and resolved by the host's build. */
+  preload?: string[];
+}
+export interface ProductLoadingEntry {
+  /** Version of the static loading entry format. */
+  version: string;
+  /** Static HTML fragment for the loading surface. */
+  html: string;
+  /** Critical CSS, scoped to the product's loading surface. */
+  css: string;
+  /** The mounted product supplies header slots and does not use the shell header during startup. */
+  providesHeader?: boolean;
 }
 export interface ProductServerEntry extends ProductMountEntry {
   routes: {
@@ -376,6 +390,7 @@ export declare function isProductName(name: string): boolean;
  * `schema/product-manifest.v1.json` encodes the same rules and a test keeps the two in agreement.
  */
 export declare function validateManifest(value: unknown): ManifestProblem[];
+export declare function isProductLoadingEntry(value: unknown): value is ProductLoadingEntry;
 export declare function isProductManifest(value: unknown): value is ProductManifest;
 /**
  * Fields the contract does not define, as dotted paths (`author`, `od.superAgentModes`,

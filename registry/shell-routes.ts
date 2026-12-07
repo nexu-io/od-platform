@@ -45,6 +45,8 @@ export interface Redirect {
   rule: string;
 }
 
+type ShellLocation = { pathname: string; search: string; hash: string };
+
 type Segment =
   | { kind: "static"; value: string }
   | { kind: "param"; name: string }
@@ -98,10 +100,41 @@ export function compileRedirects(table: RedirectTable, enabled: (product: string
   return { rules, productBookmarks };
 }
 
+export function matchShellRedirect(
+  redirects: ReturnType<typeof compileRedirects>,
+  location: ShellLocation,
+  isInAppPath: (path: string) => boolean,
+  productRoute: boolean,
+): Redirect | null {
+  const { pathname, search, hash } = location;
+  const bookmark = redirects.productBookmarks.find(
+    ([from]) => pathname === from || pathname.startsWith(`${from}/`),
+  );
+  if (productRoute && !bookmark) return null;
+  let target = pathname;
+  if (bookmark) target = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
+  else if (pathname === "/" && isAttributedHome(search, hash)) target = "/explore";
+  return matchRedirect(redirects.rules, { pathname: target, search, hash }, isInAppPath);
+}
+
+function isAttributedHome(search: string, hash: string): boolean {
+  const query = new URLSearchParams(search);
+  const checkout = query.get("checkout");
+  return (
+    (checkout === "success" ||
+      checkout === "cancel" ||
+      [...query.keys()].some((key) => key.startsWith("utm_") || key.startsWith("od_entry_"))) &&
+    !["page", "project", "session"].some((key) => query.has(key)) &&
+    query.get("templates") !== "1" &&
+    query.get("hostChrome") !== "1" &&
+    !hash.startsWith("#project/")
+  );
+}
+
 /** The redirect for a location, or null when no rule matches it. */
 export function matchRedirect(
   rules: readonly CompiledRule[],
-  location: { pathname: string; search: string; hash: string },
+  location: ShellLocation,
   isInAppPath: (path: string) => boolean,
 ): Redirect | null {
   const segments = splitPath(location.pathname);

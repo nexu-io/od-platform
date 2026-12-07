@@ -6,8 +6,9 @@ import type { Shell } from "../shell.ts";
 import { DocumentContext, useShell, useShellLanguage } from "./context.ts";
 import { Frame } from "./Frame.tsx";
 import { ProductStream } from "../ssr/ProductStream.tsx";
+import { ProductRedirect } from "./ProductRoute.tsx";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
-import { resolveSettingsSection } from "./settings/sections.ts";
+import { legacySettingsLocation } from "./settings/sections.ts";
 import { SettingsPage } from "./settings/SettingsPage.tsx";
 
 /**
@@ -52,6 +53,10 @@ function ClientRedirect(props: NavigateProps) {
   return useContext(DocumentContext) === "initial" ? null : <Navigate {...props} />;
 }
 
+function ClientProductRedirect({ to }: { to: string }) {
+  return useContext(DocumentContext) === "initial" ? null : <ProductRedirect to={to} />;
+}
+
 function SettingsRoute() {
   return useContext(DocumentContext) === "initial" ? null : <SettingsPage />;
 }
@@ -60,19 +65,10 @@ function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
   const shell = useShell();
   const location = useLocation();
   const { t } = useShellLanguage();
-  const query = new URLSearchParams(location.search);
-  const requested = query.get("section");
-  const section = resolveSettingsSection(requested);
-  if (query.get("page") === "settings" && (!requested || section)) {
-    query.delete("page");
-    query.delete("section");
-    const pathname = section ? `/settings/${section}` : "/settings";
-    return (
-      <ClientRedirect to={{ pathname, search: query.toString(), hash: location.hash }} replace />
-    );
-  }
+  const settings = legacySettingsLocation(location);
+  if (settings) return <ClientRedirect to={settings} replace />;
   const target = shell.redirect(location) ?? shell.home;
-  if (target) return <ClientRedirect to={target} replace />;
+  if (target) return <ClientProductRedirect to={target} />;
   if (!registryAvailable) return <RegistryUnavailable />;
   return <p data-testid="empty-registry">{t("No products are enabled in this environment.")}</p>;
 }
@@ -89,13 +85,13 @@ function ExactProductRoute({ product }: { product: ShellProduct }) {
   const segment = location.pathname.split("/")[1];
   if (segment !== product.name) return <NotFound />;
   const target = shell.redirect(location, { productRoute: true });
-  if (target) return <ClientRedirect to={target} replace />;
+  if (target) return <ClientProductRedirect to={target} />;
   return <ProductStream product={product} />;
 }
 
 function FallbackRoute() {
   const shell = useShell();
   const target = shell.redirect(useLocation());
-  if (target) return <ClientRedirect to={target} replace />;
+  if (target) return <ClientProductRedirect to={target} />;
   return <NotFound />;
 }
