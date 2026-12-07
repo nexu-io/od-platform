@@ -172,11 +172,15 @@
     padding: 0.5rem 1rem;
     border-color: transparent;
     border-radius: 0.4375rem;
-    background: #121212;
+    background: var(--od-neutral-n11);
     color: var(--od-black-friday-ink-light);
     font-size: 0.875rem;
     font-weight: 650;
     overflow-wrap: anywhere;
+  }
+
+  .od-settings .od-account-campaign__action button:not(:disabled):hover {
+    background: var(--od-neutral-n10);
   }
 
   .od-settings .od-account-campaign__action button:focus-visible {
