@@ -337,9 +337,16 @@
     gap: 0.25rem;
   }
 
-  .od-settings__nav a {
+  .od-settings__nav :is(a, .od-settings__back) {
     padding: 0.55rem 0.75rem;
     border-radius: 0.5rem;
+  }
+
+  .od-settings__back {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    text-align: start;
   }
 
   .od-settings__nav a:hover,

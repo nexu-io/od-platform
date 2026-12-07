@@ -74,7 +74,7 @@ test("restores a product's scroll position when Back returns from Settings", asy
   await settings.click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(root).toHaveCount(0);
-  await page.goBack();
+  await page.getByRole("button", { name: "Go back", exact: true }).click();
   await expect(page).toHaveURL(/\/alpha\/explore\?productHeader$/);
   await expect(settings).toBeVisible();
   await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(720);
