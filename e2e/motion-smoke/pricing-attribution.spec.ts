@@ -8,7 +8,10 @@ const collect = "/a1-tracking-collect";
 const handoff = "/auth/upgrade-handoff";
 const source = "openmotion_manage_subscription";
 
-test.skip(Boolean(motionSmoke.baseURL), "Requires the current composed shell build");
+test.skip(
+  Boolean(motionSmoke.baseURL) || motionSmoke.image === "od-platform-gateway:compat",
+  "Requires the current composed shell build",
+);
 
 for (const interaction of ["pointer", "keyboard"] as const) {
   test(`attributes header Pricing from an attributed Explore arrival via ${interaction}`, async ({
