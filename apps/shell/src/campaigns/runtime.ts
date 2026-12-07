@@ -4,7 +4,6 @@ import {
   type HostCapabilityProvider,
   type TrackEvent,
 } from "@opendesignai/contracts";
-import { CAMPAIGNS_TTL_MS } from "../../../../registry/campaign-schema.ts";
 import type { CampaignPlacement, CampaignSeen } from "../../../../registry/campaign-types.ts";
 import { billingEvent } from "../billing/telemetry.ts";
 import { billingUrl, productCampaignPricingUrl } from "../session/pricing.ts";
@@ -217,19 +216,23 @@ export function createCampaignRuntime(options: Options) {
   return {
     start() {
       active = true;
+      let poll: ReturnType<typeof setTimeout> | undefined;
+      const refresh = () => {
+        clearTimeout(poll);
+        if (document.hidden) return;
+        void source.refresh();
+        poll = setTimeout(refresh, Math.max(1, Math.ceil(source.refreshDelay())));
+      };
       const onVisibility = () => {
-        if (!document.hidden) void source.refresh();
+        refresh();
         update();
       };
       const disposers = [source.subscribe(update), ...options.subscribeContext(update)];
-      const poll = setInterval(() => {
-        if (!document.hidden) void source.refresh();
-      }, CAMPAIGNS_TTL_MS);
       document.addEventListener("visibilitychange", onVisibility);
       onVisibility();
       return () => {
         active = false;
-        clearInterval(poll);
+        clearTimeout(poll);
         clearTimeout(timer);
         document.removeEventListener("visibilitychange", onVisibility);
         for (const stop of disposers) stop();

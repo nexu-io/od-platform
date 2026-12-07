@@ -16,7 +16,7 @@ import {
 import { createBilling } from "./billing/billing.ts";
 import { createCampaignAttribution } from "./billing/campaigns.ts";
 import { createCampaignRuntime, type CampaignView } from "./campaigns/runtime.ts";
-import { CAMPAIGNS_ID, createCampaignSource } from "./campaigns/source.ts";
+import { CAMPAIGNS_ID, createCampaignSource, type InlineCampaigns } from "./campaigns/source.ts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
@@ -94,6 +94,7 @@ export interface Shell {
 
 export interface ShellOptions {
   registry: ShellRegistry;
+  initialCampaigns?: InlineCampaigns;
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
   languages?: I18nOptions["languages"];
@@ -145,7 +146,7 @@ export function createShell(options: ShellOptions): Shell {
     },
   });
   options.setDocumentLocale?.(i18n.getSnapshot().locale);
-  const campaignSource = createCampaignSource();
+  const campaignSource = createCampaignSource(options.initialCampaigns);
   const campaigns = createCampaignAttribution(campaignSource);
   const models = createModels(registry.services?.product, () =>
     sessions.broadcast("models@1", "catalogChanged", null),

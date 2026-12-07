@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import { packageProducts } from "virtual:od-products";
+import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import { installChunkReload } from "./chunk-reload.ts";
 import { packageLoader } from "./products/sources.ts";
 import { loadRegistry, readInlineRegistry } from "./registry.ts";
@@ -36,10 +37,22 @@ preserveInjectedStartup(container);
 const root = createRoot(container);
 
 const registry = readInlineRegistry(document) ?? (await loadRegistry());
+const campaignDocument = document.getElementById(CAMPAIGNS_SCRIPT_ID)?.textContent;
+const navigationTiming = performance.getEntriesByType("navigation")[0] as
+  | PerformanceNavigationTiming
+  | undefined;
+const campaignReceipt = navigationTiming?.responseStart;
 
 const leavePrompt = createLeavePrompt();
 const shell = createShell({
   registry: registry ?? { products: [] },
+  ...(campaignDocument &&
+    campaignReceipt && {
+      initialCampaigns: {
+        document: campaignDocument,
+        receivedAt: campaignReceipt,
+      },
+    }),
   loaders:
     import.meta.env.VITE_OD_DEV_RUNTIME === "1"
       ? [

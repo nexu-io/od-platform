@@ -13,6 +13,7 @@ import {
   matchRedirect,
   type RedirectTable,
 } from "../../../registry/shell-routes.ts";
+import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
 import migration from "./migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
@@ -85,6 +86,7 @@ function resolveShellFile(root: string, path: string) {
 export function serveShell<E extends Env>(
   root: string,
   registry: PublishedRegistry,
+  campaigns: ReturnType<typeof campaignSource>,
   headers?: ShellHeaders,
 ): MiddlewareHandler<E> {
   const products = new Set(registry.products.map(({ name }) => name));
@@ -125,16 +127,14 @@ export function serveShell<E extends Env>(
 
     const isIndex = file.filename === indexPath;
     const startup = isIndex && !notFound ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
-    const rendered =
-      isIndex && location
-        ? await renderDocument(
-            await readFile(file.real, "utf8"),
-            registry,
-            location,
-            redirects,
-            startup?.real,
-          )
-        : undefined;
+    let rendered;
+    if (isIndex && location) {
+      const [html, snapshot] = await Promise.all([
+        readFile(file.real, "utf8"),
+        notFound ? undefined : campaigns(),
+      ]);
+      rendered = await renderDocument(html, registry, location, redirects, startup?.real, snapshot);
+    }
     let response: Response | void;
     if (rendered) {
       response = c.newResponse(

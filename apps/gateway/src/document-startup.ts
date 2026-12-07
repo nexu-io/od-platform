@@ -4,11 +4,17 @@ import {
   legacySettingsLocation,
   resolveSettingsSection,
 } from "../../shell/src/ui/settings/sections.ts";
+import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import type { DocumentStartup } from "../../../registry/document-startup.ts";
 import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
+import type { campaignSource } from "./campaigns.ts";
 import type { PublishedRegistry } from "./registry.ts";
 
 const ROOT = '<div id="root"></div>';
+
+function jsonScript(id: string, data: unknown) {
+  return `<script type="application/json" id="${id}">${JSON.stringify(data).replaceAll("<", "\\u003c")}</script>`;
+}
 
 function isPreloadPath(path: unknown): path is string {
   return (
@@ -64,10 +70,16 @@ export async function renderDocument(
   location: URL,
   redirects: ReturnType<typeof compileRedirects>,
   asset: string | undefined,
+  campaigns?: Awaited<ReturnType<ReturnType<typeof campaignSource>>>,
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;
-  const payload = JSON.stringify(registry).replaceAll("<", "\\u003c");
-  const settings = `<script type="application/json" id="od-public-registry">${payload}</script>`;
+  const settings = jsonScript("od-public-registry", registry);
+  const offers = campaigns?.document.campaigns.length
+    ? jsonScript(CAMPAIGNS_SCRIPT_ID, {
+        ...campaigns.document,
+        serverTime: campaigns.serverTime.toISOString(),
+      })
+    : "";
   const startup = await readDocumentStartup(asset);
   const product = startup ? selectProduct(location, registry, redirects, startup) : undefined;
   const start = product ? startup?.[product] : undefined;
@@ -83,7 +95,7 @@ export async function renderDocument(
     html = html.replace(ROOT, () => `<div id="root">${shell}</div>`);
   }
   return {
-    html: html.replace("</head>", () => `${settings}${links.join("")}${css}</head>`),
+    html: html.replace("</head>", () => `${settings}${offers}${links.join("")}${css}</head>`),
     preload,
   };
 }

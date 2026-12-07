@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isInAppPath } from "@opendesignai/contracts";
 import { afterEach, expect, it, vi } from "vitest";
-import { CAMPAIGNS_PATH, readCampaignDocument } from "../../../registry/campaign-schema.ts";
+import {
+  CAMPAIGNS_PATH,
+  CAMPAIGNS_SCRIPT_ID,
+  readCampaignDocument,
+} from "../../../registry/campaign-schema.ts";
 import { createGateway } from "./app.ts";
 
 const start = Date.parse("2026-12-05T09:00:00Z");
@@ -40,7 +44,10 @@ it("serves only public campaign fields with a clock, cache policy and conditiona
   const file = join(directory, "campaigns.json");
   const shell = join(directory, "shell");
   await mkdir(shell);
-  await writeFile(join(shell, "index.html"), "<title>Shell</title>");
+  await writeFile(
+    join(shell, "index.html"),
+    '<!doctype html><head><title>Shell</title></head><body><div id="root"></div></body>',
+  );
   await writeFile(
     file,
     JSON.stringify({ ...payload(campaign), serverTime: "2000-01-01T00:00:00Z" }),
@@ -79,6 +86,16 @@ it("serves only public campaign fields with a clock, cache policy and conditiona
       },
     ],
   });
+  const page = await app.request("/");
+  const html = await page.text();
+  const inline = html.split(`<script type="application/json" id="${CAMPAIGNS_SCRIPT_ID}">`)[1];
+  const { serverTime, ...inlineDocument } = JSON.parse(inline!.split("</script>")[0]!) as Record<
+    string,
+    unknown
+  >;
+  expect(inlineDocument).toEqual(body);
+  expect(serverTime).toBe(new Date(start).toISOString());
+  expect(page.headers.get("cache-control")).toBe("no-store");
   const cached = await app.request(CAMPAIGNS_PATH, {
     headers: { "If-None-Match": `"other", ${etag.slice(2)}` },
   });

@@ -169,7 +169,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     }
   }
   if (options.shellDir) {
-    app.get("*", serveShell<GatewayEnv>(options.shellDir, publicRegistry, options.shellHeaders));
+    app.get(
+      "*",
+      serveShell<GatewayEnv>(options.shellDir, publicRegistry, campaigns, options.shellHeaders),
+    );
   }
 
   return app;
