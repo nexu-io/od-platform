@@ -18,7 +18,7 @@ export type ProductHeaderContext = {
 };
 
 const slotMarker = "[data-od-header-slot]";
-const mainMarker = 'main, [role="main"]';
+const mainMarker = 'main:not([role]), [role="main"]';
 const contentMarker = "[data-od-content]";
 const hidden = '[hidden], [inert], [aria-hidden="true"]';
 

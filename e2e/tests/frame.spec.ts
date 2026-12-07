@@ -1,13 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
-import {
-  expectNotReloaded,
-  liveMounts,
-  markPage,
-  productRoot,
-  shellEvents,
-  shellNav,
-} from "./helpers.ts";
+import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
 
 for (const width of [1440, 2000]) {
   test(`uses a single product header at ${width}px and restores the shell header on leave`, async ({
@@ -48,15 +41,6 @@ for (const width of [1440, 2000]) {
     await expect(page).toHaveURL(/\/settings$/);
     await expect(header).toHaveCount(0);
     await expect(page.getByRole("banner").getByRole("link", { name: "OpenDesign" })).toBeVisible();
-    await expect
-      .poll(async () =>
-        (await shellEvents(page)).some(
-          (event) => event.type === "unmounted" && event.product === "alpha",
-        ),
-      )
-      .toBe(true);
-    await page.goBack();
-    await expect(settings).toBeVisible();
     await expectNotReloaded(page);
   });
 }

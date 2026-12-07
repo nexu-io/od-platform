@@ -222,6 +222,7 @@ export function createSession(options: SessionOptions) {
     const promise = (async () => {
       let next = await readSummary(force, signal);
       if (signal.aborted) return view.account;
+      if (refresh === "revalidate" && next.account.state === "unavailable") return view.account;
       let localChange = change;
       if (initial && next.account.state === "signed-out" && (await trySilent(signal))) {
         next = await readSummary(true, signal);
@@ -235,7 +236,8 @@ export function createSession(options: SessionOptions) {
       } else if (
         next.account.state === "signed-out" &&
         !localChange &&
-        (view.account.state === "reauth-required" || (initial && hadSession))
+        (view.account.state === "reauth-required" ||
+          ((initial || refresh === "revalidate") && hadSession))
       ) {
         next = accountState("reauth-required", next.account.guestMode);
       }
