@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { expect, it } from "vitest";
+import { STARTUP_ASSET } from "../registry/document-startup.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const script = fileURLToPath(new URL("./check-first-load.ts", import.meta.url));
@@ -82,6 +83,34 @@ it("measures entry assets and the manifest catalog once each", () => {
     },
     violations: [],
   });
+});
+
+it("budgets different product preloads on their respective pages", () => {
+  using dir = tempDirectory("check-first-load-pages-");
+  const check = fixture(dir.path);
+  const base = JSON.parse(check().stdout).firstLoad.total.rawBytes;
+  const productModule = "x".repeat(1500);
+  const limit = base + productModule.length;
+  writeFileSync(join(dir.path, "assets/alpha.js"), productModule);
+  writeFileSync(join(dir.path, "assets/bravo.js"), productModule);
+  writeFileSync(
+    join(dir.path, STARTUP_ASSET),
+    JSON.stringify({
+      alpha: { preload: ["/assets/alpha.js"] },
+      bravo: { preload: ["/assets/bravo.js"] },
+    }),
+  );
+
+  const allowed = check("--max-raw-bytes", String(limit));
+  expect(allowed.status).toBe(0);
+  expect(JSON.parse(allowed.stdout)).toMatchObject({ firstLoad: { total: { rawBytes: limit } } });
+
+  const refused = check("--max-raw-bytes", String(limit - 1));
+  expect(refused.status).toBe(1);
+  expect(JSON.parse(refused.stdout).violations).toEqual([
+    expect.stringContaining("First load raw size on /alpha"),
+    expect.stringContaining("First load raw size on /bravo"),
+  ]);
 });
 
 it.each([

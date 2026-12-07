@@ -9,7 +9,7 @@ import { matchShellRedirect, type compileRedirects } from "../../../registry/she
 import type { PublishedRegistry } from "./registry.ts";
 
 const ROOT = '<div id="root"></div>';
-const PRELOAD_PATH = /^\/assets\/[\w-]+\.m?js$/;
+const PRELOAD_PATH = /^\/assets\/(?:[\w~-][\w.~-]*\/)*[\w~-][\w.~-]*\.m?js$/;
 
 async function readDocumentStartup(asset: string | undefined) {
   if (!asset) return;

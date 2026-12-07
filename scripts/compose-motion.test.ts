@@ -45,7 +45,7 @@ function fixtureTarball(dir: string, withStartup = false) {
       type: "module",
       exports: {
         "./App": "./dist/App.js",
-        "./BootHelper": "./dist/BootHelper.js",
+        "./BootHelper": "./dist/boot.browser.js",
         "./open-design.json": "./dist/open-design.json",
       },
     }),
@@ -65,7 +65,7 @@ function fixtureTarball(dir: string, withStartup = false) {
     builtManifest.od.app.preload = ["./App", "./BootHelper"];
   }
   writeFileSync(join(dist, "open-design.json"), JSON.stringify(builtManifest));
-  writeFileSync(join(dist, "BootHelper.js"), 'export const boot = "startup helper";');
+  writeFileSync(join(dist, "boot.browser.js"), 'export const boot = "startup helper";');
   writeFileSync(
     join(dist, "App.js"),
     `
@@ -178,7 +178,7 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   expect(worker).toBeDefined();
   expect(kernel).toBeDefined();
   const app = files.find((file) => /^App-.*\.js$/.test(file));
-  const helper = files.find((file) => /^BootHelper-.*\.js$/.test(file));
+  const helper = files.find((file) => /^boot\.browser-.*\.js$/.test(file));
   expect(app).toBeDefined();
   expect(helper).toBeDefined();
   expect(html).toContain(`<link rel="modulepreload" href="/assets/${app}" crossorigin>`);

@@ -660,6 +660,9 @@ of the individual files compressed at gzip level 9. It reports the remaining JS 
 in `assets/` separately. The limits are 2,359,296 B raw (2.25 MiB) and 665,600 B gzip
 (650 KiB).
 
+The check applies both limits to each product page after adding that product's gateway preloads.
+The summary reports the measured page with the largest compressed first load.
+
 Build custom output with `pnpm --filter @opendesignai/shell build --manifest` and pass its
 directory with `--dir`. Use `--locale` to measure a different catalog, and
 `--max-raw-bytes` or `--max-gzip-bytes` to override the limits. For example, after building
