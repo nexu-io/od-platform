@@ -52,17 +52,14 @@ export function readShellHeaders() {
   };
 }
 
-/**
- * The security headers of the shell document. Each variable replaces one header's value; unset,
- * the header carries its default, and a blank value leaves the header out.
- */
 function readDocumentHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [name, variable, fallback] of DOCUMENT_HEADERS) {
-    const value = (process.env[variable] ?? fallback).trim();
-    if (!/^[\x20-\x7e]*$/.test(value)) {
+    const configuredValue = process.env[variable] ?? fallback;
+    if (/[^\x20-\x7e]/.test(configuredValue)) {
       throw new Error(`${variable} must be printable ASCII on one line`);
     }
+    const value = configuredValue.trim();
     if (value) headers[name] = value;
   }
   return headers;

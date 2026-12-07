@@ -33,8 +33,9 @@ headers to `index.html` responses, including page URLs that fall back to that fi
 See the [gateway configuration](../apps/gateway/README.md) for the accepted origin format.
 
 The same responses carry five document security headers. Each has a default and a variable
-that replaces its value; a blank value leaves the header out, and a value that is not printable
-ASCII on one line stops the gateway at startup.
+that replaces its value. The gateway checks that the entire value is printable ASCII on one
+line before trimming spaces and stops at startup if the check fails. An empty value or one
+containing only spaces leaves the header out.
 
 | Header                                | Variable                        | Default                                                         |
 | ------------------------------------- | ------------------------------- | --------------------------------------------------------------- |

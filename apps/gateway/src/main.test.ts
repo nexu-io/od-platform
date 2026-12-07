@@ -145,17 +145,20 @@ describe("gateway startup: shell headers", () => {
     });
   });
 
-  it.each(["no-referrer\r\nSet-Cookie: a=b", "same\u00e9origin"])(
-    "rejects the document header value %j before listening",
-    async (value) => {
-      const run = await startGateway({ OD_REFERRER_POLICY: value });
-      expect(run.code).toBe(1);
-      expect(run.stdout).toBe("");
-      expect(run.stderr).toBe(
-        "od-platform gateway: OD_REFERRER_POLICY must be printable ASCII on one line\n",
-      );
-    },
-  );
+  it.each([
+    "no-referrer\r\nSet-Cookie: a=b",
+    "no-referrer\n",
+    "\t",
+    "\u00a0no-referrer",
+    "same\u00e9origin",
+  ])("rejects the document header value %j before listening", async (value) => {
+    const run = await startGateway({ OD_REFERRER_POLICY: value });
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      "od-platform gateway: OD_REFERRER_POLICY must be printable ASCII on one line\n",
+    );
+  });
 
   it.each([
     "http://example.com",
