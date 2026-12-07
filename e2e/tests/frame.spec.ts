@@ -1,6 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
-import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
+import {
+  expectNotReloaded,
+  liveMounts,
+  markPage,
+  measureLayoutShifts,
+  productRoot,
+  shellNav,
+} from "./helpers.ts";
 
 test("uses the injected registry and keeps the first HTML until the product header is ready", async ({
   page,
@@ -73,27 +80,7 @@ for (const width of [1440, 2000]) {
     await expect(placeholder).toHaveCount(1);
     expect(await mounted.boundingBox()).toEqual(before);
 
-    const shifts = await page.evaluate(async () => {
-      if (!PerformanceObserver.supportedEntryTypes.includes("layout-shift")) {
-        throw new Error("The browser does not report layout shifts");
-      }
-      const values: number[] = [];
-      function collect(entries: PerformanceEntry[]) {
-        for (const entry of entries) {
-          const shift = entry as PerformanceEntry & { value: number; hadRecentInput: boolean };
-          if (!shift.hadRecentInput) values.push(shift.value);
-        }
-      }
-      const observer = new PerformanceObserver((list) => collect(list.getEntries()));
-      observer.observe({ type: "layout-shift", buffered: true });
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
-      collect(observer.takeRecords());
-      observer.disconnect();
-      return values;
-    });
-    const cls = shifts.reduce((total, value) => total + value, 0);
+    const { cls, shifts } = await measureLayoutShifts(page);
     await testInfo.attach("layout-shifts", {
       body: JSON.stringify({ cls, shifts }),
       contentType: "application/json",
