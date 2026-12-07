@@ -89,11 +89,22 @@ for (const signedIn of [false, true]) {
     await page.goto("/settings/account");
     const accountOffer = page.getByRole("region", { name: /7 days of unlimited use/u });
     await expect(accountOffer).toBeVisible();
-    await expect(
-      accountOffer.getByRole("button", {
-        name: signedIn ? "Upgrade to Plus" : "Sign in now",
-      }),
-    ).toBeVisible();
+    await expect(accountOffer).toHaveCSS("background-image", /url\(/u);
+    const modelImages = accountOffer.locator("img");
+    await expect(modelImages).toHaveCount(4);
+    await expect
+      .poll(() =>
+        modelImages.evaluateAll((images) =>
+          images.every((image) => image instanceof HTMLImageElement && image.naturalWidth > 0),
+        ),
+      )
+      .toBe(true);
+    const offerAction = accountOffer.getByRole("button", {
+      name: signedIn ? "Upgrade to Plus" : "Sign in now",
+    });
+    await expect(offerAction).toBeVisible();
+    await offerAction.hover();
+    await expect(offerAction).toHaveCSS("background-color", "rgb(53, 53, 53)");
     await page.goto("/motion/explore");
     await expect(pricing).toHaveText(/50% OFF/u);
 
