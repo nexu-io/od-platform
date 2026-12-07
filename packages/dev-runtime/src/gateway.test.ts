@@ -81,3 +81,22 @@ test("a local product stays enabled when no upstream is configured", async () =>
     await response.body?.cancel();
   }
 });
+
+test.each([
+  [{ serviceUrl: "/backend" }, /products\[0\]\.serviceUrl must be an http: or https: URL/],
+  [{ features: { "invalid key": true } }, /products\[0\]\.features: key "invalid key"/],
+])("rejects invalid gateway options without a product: %j", (options, problem) => {
+  expect(() => createDevGatewayMiddleware(options)).toThrow(problem);
+});
+
+test("valid gateway options without a product leave the registry empty", async () => {
+  const middleware = createDevGatewayMiddleware({
+    serviceUrl: "http://127.0.0.1:4173",
+    features: { preview: true },
+  });
+  await using server = await serve((req, res) =>
+    middleware(req, res, () => res.writeHead(418).end()),
+  );
+  const registry = await fetch(`${server.origin}/__od/registry`);
+  expect(await registry.json()).toEqual({ products: [] });
+});

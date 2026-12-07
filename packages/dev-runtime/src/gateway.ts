@@ -23,15 +23,19 @@ export function createDevGatewayMiddleware({
   home,
   defaultLocale,
 }: DevGatewayOptions): (req: IncomingMessage, res: ServerResponse, next: () => void) => void {
+  const name =
+    product === undefined && (serviceUrl !== undefined || features !== undefined)
+      ? "local-product"
+      : product;
   const registry: GatewayRegistry = {
     products:
-      product === undefined
+      name === undefined
         ? []
         : [
             {
-              name: product,
+              name,
               ...(serviceUrl !== undefined && { serviceUrl }),
-              ...(features && { features }),
+              ...(features !== undefined && { features }),
             },
           ],
     ...(services && { services }),
@@ -57,6 +61,7 @@ export function createDevGatewayMiddleware({
   }
   if (problems.length)
     throw new Error(`Invalid dev gateway configuration:\n${problems.join("\n")}`);
+  if (product === undefined) registry.products = [];
   if (!serviceUrl) delete registry.services;
   const app = createGateway({
     registry,

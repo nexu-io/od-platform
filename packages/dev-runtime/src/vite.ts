@@ -85,9 +85,22 @@ export function odDevShell({
       }
 
       let current = refresh();
+      let closing = false;
       server.watcher.add(file).on("all", (event, path) => {
-        if (path !== file || !["add", "change", "unlink"].includes(event)) return;
-        current = refresh();
+        if (closing || path !== file || !["add", "change", "unlink"].includes(event)) return;
+        try {
+          current = refresh();
+        } catch (error) {
+          logger.error(error instanceof Error ? error.message : String(error));
+          if (strictNegotiation) {
+            closing = true;
+            process.exitCode = 1;
+            void server.close().catch((closeError: unknown) => {
+              logger.error(`Could not close the development server: ${String(closeError)}`);
+            });
+          }
+          return;
+        }
         server.ws.send({ type: "full-reload", path: "*" });
       });
 
