@@ -69,7 +69,7 @@ jobs:
           curl --fail --silent --show-error --max-time 15 "$OD_SMOKE_BASE_URL/auth/me" |
             jq -e '.authenticated == true and .authMethod == "dev_bypass"'
           project_id=$(curl --fail --silent --show-error --max-time 60 \
-            --header 'Content-Type: application/json' --data '{"title":"Local stack smoke"}' \
+            --header 'Content-Type: application/json' --data '{"title":"local-stack-smoke"}' \
             "$OD_SMOKE_BASE_URL/motion-api/templates/decision-tree/clone" |
             jq -er '.projectId | select(type == "string" and
               test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))')
