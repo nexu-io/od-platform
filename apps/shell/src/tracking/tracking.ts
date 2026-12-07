@@ -10,6 +10,8 @@ import { captureTracert, initializeTracert } from "./tracert.ts";
 
 export const CONSENT_KEY = "tracking-consent";
 const DEVICE_KEY = "device-id";
+const REAUTH_DEVICE_KEY = "reauth-device";
+const TRACERT_LINK_KEY = "tracert-link";
 const deviceFormat = /^[A-Za-z0-9._-]{8,128}$/;
 const deviceEncoder = new TextEncoder();
 
@@ -23,6 +25,7 @@ export function createTracking(
   let retryAt = 0;
   let controller: AbortController | undefined;
   let tracert: Tracert | null = null;
+  let linkAttempted = false;
   let device: string | undefined;
   let userId: string | null = null;
   let localConsent: boolean | undefined;
@@ -64,6 +67,7 @@ export function createTracking(
     queue.reset();
     tracert?.destroy();
     tracert = null;
+    linkAttempted = false;
   }
 
   function syncConsent() {
@@ -85,7 +89,7 @@ export function createTracking(
     syncConsent();
   }
 
-  function setIdentity(nextUserId: string | null, source: "local" | "peer" | "logout" = "local") {
+  function setIdentity(nextUserId: string | null, source: "local" | "peer" | "reset" = "local") {
     const next = nextUserId?.trim() || null;
     if (source === "peer") {
       const previousDevice = device;
@@ -93,18 +97,70 @@ export function createTracking(
       if (next === userId && (!previousDevice || getDeviceId() === previousDevice)) return;
       discard();
     } else {
-      if (next === userId && source !== "logout") return;
-      if (userId !== null || source === "logout") {
+      if (next === userId && source !== "reset") return;
+      if (userId !== null || source === "reset") {
         discard();
         device = crypto.randomUUID();
         try {
           storage.set(DEVICE_KEY, device);
+          storage.remove(TRACERT_LINK_KEY);
         } catch {
           // fail-open: keep using the rotated id in this page.
         }
       }
     }
     userId = next;
+    if (next) {
+      try {
+        const pending = storage.get(REAUTH_DEVICE_KEY);
+        if (pending && pending === getDeviceId()) storage.remove(REAUTH_DEVICE_KEY);
+      } catch {
+        // fail-open: an unavailable reauth marker must not prevent sign-in.
+      }
+    }
+  }
+
+  function expireIdentity() {
+    setIdentity(null, "peer");
+    try {
+      if (storage.get(REAUTH_DEVICE_KEY) === getDeviceId()) return;
+    } catch {
+      // fail-open: storage failure needs a fresh in-memory device.
+    }
+    setIdentity(null, "reset");
+    try {
+      storage.set(REAUTH_DEVICE_KEY, getDeviceId());
+    } catch {
+      // fail-open: the reauthentication flow can still use the rotated in-memory ID.
+    }
+  }
+
+  function claimTracertLink(account: string) {
+    if (linkAttempted) return;
+    linkAttempted = true;
+    const id = getDeviceId();
+    const pending = JSON.stringify([id, account, false]);
+    try {
+      if (storage.get(DEVICE_KEY) !== id) return;
+      const saved = storage.get(TRACERT_LINK_KEY);
+      const link: unknown = saved && JSON.parse(saved);
+      if (Array.isArray(link) && link[0] === id && (link[1] !== account || link[2] === true))
+        return;
+      storage.set(TRACERT_LINK_KEY, pending);
+    } catch {
+      // fail-open: activity capture remains available with an unverified link state.
+      return;
+    }
+    const current = generation;
+    return () => {
+      if (current !== generation || account !== userId || !allowed()) return;
+      try {
+        if (storage.get(DEVICE_KEY) === id && storage.get(TRACERT_LINK_KEY) === pending)
+          storage.set(TRACERT_LINK_KEY, JSON.stringify([id, account, true]));
+      } catch {
+        // fail-open: a missing confirmation leaves the link retryable for this account.
+      }
+    };
   }
 
   async function readConfig(signal: AbortSignal) {
@@ -191,7 +247,9 @@ export function createTracking(
       if (queued === "full") return hostErr("BUSY", "Tracking queue is full");
       if (queued === "disabled") return hostOk({ accepted: false });
     }
-    const captured = tracert ? captureTracert(tracert, product, item) : null;
+    const captured = tracert
+      ? captureTracert(tracert, product, userId, claimTracertLink, item)
+      : null;
     if (
       !config.posthogEnabled &&
       captured?.status === "dropped" &&
@@ -229,6 +287,7 @@ export function createTracking(
     setConsent,
     syncConsent,
     setIdentity,
+    expireIdentity,
     getDeviceId,
     diagnostics,
   };

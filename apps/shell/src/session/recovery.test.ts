@@ -10,6 +10,7 @@ import {
   stubLocation,
   autoLoadIframes,
 } from "./session-browser.fixture.ts";
+import { memoryStore, persistence, setup, stubService } from "./session.fixture.ts";
 
 it("A1: 10 concurrent 401s + concurrent getAccount calls trigger only 1 silent login and 1 refresh", async () => {
   stubLocation();
@@ -73,21 +74,21 @@ it("A1: 10 concurrent 401s + concurrent getAccount calls trigger only 1 silent l
 
 it("A2: failed silent login falls back to reauth-required with draft awareness and stops looping", async () => {
   stubLocation();
-  let signedIn = true;
+  let account: ReturnType<typeof signedInPayload> | null = signedInPayload();
   const iframes = autoLoadIframes();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes("/account/summary")) {
-        return signedIn
-          ? jsonResponse(200, signedInPayload())
-          : jsonResponse(401, { guestMode: true });
+        return account ? jsonResponse(200, account) : jsonResponse(401, { guestMode: true });
       }
       return jsonResponse(404, {});
     }),
   );
 
   const { storage } = createMemoryStorage();
+  const previousDevice = "device-before-expiry";
+  storage.set("device-id", previousDevice);
   const events: SessionAccount[] = [];
   const session = createSession({
     product: "/product-service",
@@ -108,18 +109,67 @@ it("A2: failed silent login falls back to reauth-required with draft awareness a
     returnTo: "/alpha/explore",
     data: { instruction: "keep my prompt" },
   });
-  signedIn = false;
+  account = null;
 
   const first = await session.reportAuthFailure({ status: 401, code: "auth_required" });
   expect(first).toEqual({ handled: true, kind: "auth_required", sessionExpired: true });
   expect(session.snapshot().account).toEqual({ state: "reauth-required", guestMode: true });
   expect(session.snapshot().hasDraft).toBe(true);
   expect(iframes).toHaveLength(1);
+  const reauthDevice = storage.get("device-id");
+  expect(reauthDevice).toEqual(expect.any(String));
+  expect(reauthDevice).not.toBe(previousDevice);
 
   const second = await session.reportAuthFailure({ status: 401, code: "auth_required" });
   expect(second).toEqual({ handled: true, kind: "auth_required", sessionExpired: true });
   expect(iframes).toHaveLength(1);
   expect(events.map((e) => e.state)).toEqual(["signed-in", "reauth-required"]);
+  expect(storage.get("device-id")).toBe(reauthDevice);
+
+  account = signedInPayload({ user: { id: "user-2", appUserId: "app-user-2" } });
+  await expect(session.getAccount(true)).resolves.toMatchObject({
+    state: "signed-in",
+    user: { id: "user-2" },
+  });
+  expect(storage.get("device-id")).toBe(reauthDevice);
+});
+
+it("isolates a reported expiry in a fresh tab and preserves the new device across reload", async () => {
+  stubLocation();
+  autoLoadIframes();
+  const service = stubService();
+  const local = memoryStore();
+  const tab = memoryStore();
+  const first = setup({ storage: persistence(local) });
+  await first.session.getAccount();
+  const previousDevice = first.tracking.getDeviceId();
+
+  service.setAccount(null);
+  const fresh = setup({ storage: persistence(local, tab) });
+  await expect(
+    fresh.session.reportAuthFailure({ status: 401, code: "session_expired" }),
+  ).resolves.toMatchObject({ sessionExpired: true });
+  expect(fresh.session.snapshot().account.state).toBe("reauth-required");
+  const reauthDevice = fresh.tracking.getDeviceId();
+  expect(reauthDevice).not.toBe(previousDevice);
+
+  const reloaded = setup({ storage: persistence(local, tab) });
+  reloaded.session.start();
+  await expect(reloaded.session.getAccount()).resolves.toMatchObject({ state: "reauth-required" });
+  expect(reloaded.tracking.getDeviceId()).toBe(reauthDevice);
+
+  service.setAccount({ authenticated: true, user: { id: "user-b", appUserId: "app-b" } });
+  await expect(reloaded.session.getAccount(true)).resolves.toMatchObject({
+    state: "signed-in",
+    user: { id: "user-b" },
+  });
+  expect(reloaded.tracking.getDeviceId()).toBe(reauthDevice);
+
+  service.setAccount(null);
+  await expect(reloaded.session.reportAuthFailure({ status: 401 })).resolves.toMatchObject({
+    sessionExpired: true,
+  });
+  expect(reloaded.tracking.getDeviceId()).not.toBe(reauthDevice);
 });
 
 it.fails("A3 [M1]: 401 arriving during initial silent login should reuse the in-flight silent iframe", async () => {

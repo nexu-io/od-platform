@@ -202,7 +202,7 @@ it("C3 [I1]: logout clears pending intent so next user cannot read or restore pr
   expect(session.intents.read()).toBeNull();
 });
 
-it("C4 [I2]: signOut ui_click telemetry is delivered instead of wiped by tracking.setIdentity(logout)", async () => {
+it("C4 [I2]: signOut ui_click telemetry is delivered before the tracking identity resets", async () => {
   vi.useFakeTimers();
   stubLocation();
   const sentBatches: unknown[] = [];
