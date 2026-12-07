@@ -38,4 +38,12 @@ export const visualRegression = {
   legacyAuth: process.env.OD_VISUAL_LEGACY_AUTH,
   dpr: Number(process.env.OD_VISUAL_DPR ?? "1"),
   maxDiff: process.env.OD_VISUAL_MAX_DIFF,
+  laneProjects: {
+    empty: process.env.OD_VISUAL_LANE_EMPTY,
+    content: process.env.OD_VISUAL_LANE_CONTENT,
+  },
+  legacyProjects: {
+    empty: process.env.OD_VISUAL_LEGACY_EMPTY,
+    content: process.env.OD_VISUAL_LEGACY_CONTENT,
+  },
 };

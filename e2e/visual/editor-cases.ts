@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { visualRegression } from "../env.ts";
 import type { VisualScenario } from "./suite.ts";
 
 const exportTrigger = "header-export";
@@ -16,10 +17,8 @@ function editorPath(id: string | undefined) {
 }
 
 function editorScenario(id: string, state: EditorState, interact?: EditorAction): VisualScenario {
-  const laneId =
-    state === "empty" ? process.env.OD_VISUAL_LANE_EMPTY : process.env.OD_VISUAL_LANE_CONTENT;
-  const legacyId =
-    state === "empty" ? process.env.OD_VISUAL_LEGACY_EMPTY : process.env.OD_VISUAL_LEGACY_CONTENT;
+  const laneId = visualRegression.laneProjects[state];
+  const legacyId = visualRegression.legacyProjects[state];
   const lane = editorPath(laneId);
   const legacy = editorPath(legacyId);
   return {
@@ -41,12 +40,11 @@ function editorScenario(id: string, state: EditorState, interact?: EditorAction)
       const clips = page.locator(clip);
       if (state === "content") {
         await expect(clips.first()).toBeVisible({ timeout: 20_000 });
-        await expect(page.locator('[data-testid="composition-loading-backdrop"]')).toBeHidden({
+        await expect(page.locator('[data-studio-control="playback"]')).toBeEnabled({
           timeout: 20_000,
         });
-      } else {
-        await expect(clips).toHaveCount(0);
       }
+      await expect(page.getByRole("button", { name: "Retry preview", exact: true })).toBeHidden();
       await interact?.(page);
     },
   };
@@ -66,6 +64,17 @@ function menu(name: string) {
   };
 }
 
+async function openPanel(page: Page, name: string) {
+  const panel = page
+    .locator(".hf-dock-tab-label")
+    .filter({ hasText: new RegExp(`^${name}$`) })
+    .filter({ visible: true })
+    .first();
+  const railButton = page.getByRole("button", { name, exact: true }).filter({ visible: true });
+  if (await railButton.count()) await railButton.first().click();
+  await expect(panel).toBeVisible();
+}
+
 export function editorScenarios() {
   return [
     editorScenario("empty", "empty"),
@@ -75,6 +84,7 @@ export function editorScenarios() {
       await expect(page.locator('[data-studio-control="timeline-zoom"]')).toBeVisible();
     }),
     editorScenario("properties", "content", async (page) => {
+      await openPanel(page, "Design");
       await page.locator(clip).first().click();
       await expect(page.getByRole("button", { name: "Clear selection" })).toBeVisible();
     }),
@@ -99,7 +109,9 @@ export function editorScenarios() {
       await expect(page.getByRole("option", { name: "MP4", exact: true })).toBeVisible();
     }),
     editorScenario("layout-menu", "content", menu("Panels and layout")),
-    editorScenario("composition-menu", "content", menu("Compositions")),
+    editorScenario("composition-menu", "content", async (page) => {
+      await openPanel(page, "Compositions");
+    }),
     editorScenario("playback-menu", "content", menu("Playback speed")),
     editorScenario("clip-menu", "content", async (page) => {
       await page.locator(clip).first().click({ button: "right" });
