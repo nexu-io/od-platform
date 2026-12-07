@@ -5,5 +5,7 @@ import { applyInitialTheme } from "./theme.ts";
 const { shell } = createPersistence();
 const preferences: Pick<typeof shell, "get"> = { get: (key) => shell.get(key, "local", false) };
 applyInitialTheme(document, preferences, matchMedia("(prefers-color-scheme: dark)"));
-const locale = resolveShellLocale(preferences, navigator.languages);
-if (locale === "zh-CN") document.documentElement.dataset.odBootLocale = "zh";
+document.documentElement.dataset.odBootLocale = resolveShellLocale(
+  preferences,
+  navigator.languages,
+);
