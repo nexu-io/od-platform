@@ -6,7 +6,7 @@ import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
-import { acceptsHtml, serveShell, type ShellHeaders } from "./shell.ts";
+import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
@@ -62,6 +62,13 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
+  const isPageNavigation = (c: Context<GatewayEnv>) =>
+    !!options.shellDir &&
+    c.req.method === "GET" &&
+    c.req.header("Sec-Fetch-Dest") === "document" &&
+    acceptsHtml(c.req.header("Accept")) &&
+    !gatewayOwnsPath(c.req.path, prefixes) &&
+    !migration.paths.includes(c.req.path);
   app.get(HEALTH_PATH, (c) => c.json({ ok: true }));
   app.get(READY_PATH, (c) => {
     c.header("Cache-Control", "no-store");
@@ -74,6 +81,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   app.use(async (c, next) => {
     if (!options.isDraining?.()) return next();
     c.header("Connection", "close");
+    if (isPageNavigation(c)) return c.html(unavailablePage, 503, { "Cache-Control": "no-store" });
     return c.json({ error: "gateway_draining" }, 503);
   });
   app.get(REGISTRY_PATH, (c) =>
@@ -124,8 +132,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         },
       });
     } catch {
-      if (deadline.signal.aborted) return c.json({ error: "upstream_timeout", product }, 504);
-      return c.json({ error: "upstream_unavailable", product }, 502);
+      const status = deadline.signal.aborted ? 504 : 502;
+      if (isPageNavigation(c))
+        return c.html(unavailablePage, status, { "Cache-Control": "no-store" });
+      const error = status === 504 ? "upstream_timeout" : "upstream_unavailable";
+      return c.json({ error, product }, status);
     } finally {
       // Once headers arrive, the client signal alone governs the response stream.
       clearTimeout(timer);

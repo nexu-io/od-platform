@@ -12,11 +12,33 @@ const registry = {
   products: [{ name: "motion", serviceUrl: "http://motion.internal:3000" }, { name: "game" }],
 };
 
+const documentRequest = { headers: { Accept: "text/html", "Sec-Fetch-Dest": "document" } };
+
 describe("gateway", () => {
   it("reports health", async () => {
     const res = await createGateway({ registry }).request("/healthz");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("shows a reloadable 503 page when a browser opens a bookmark during drain", async () => {
+    const gateway = createGateway({ registry, shellDir: "unused", isDraining: () => true });
+    const res = await gateway.request("/motion/editor/project?source=bookmark", documentRequest);
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Connection")).toBe("close");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Content-Type")).toContain("text/html");
+    expect(await res.text()).toContain("Reload this page");
+
+    const api = await gateway.request("/api/motion/runtime-config", documentRequest);
+    expect(api.status).toBe(503);
+    expect(await api.json()).toEqual({ error: "gateway_draining" });
+
+    const asset = await gateway.request("/assets/app-12345678.js", {
+      headers: { Accept: "*/*", "Sec-Fetch-Dest": "script" },
+    });
+    expect(asset.status).toBe(503);
+    expect(await asset.json()).toEqual({ error: "gateway_draining" });
   });
 
   it("publishes only enabled products, without service URLs", async () => {
@@ -366,6 +388,31 @@ describe("gateway: forwarding headers", () => {
 
 describe("gateway: upstream failures and cancellation", () => {
   afterEach(() => vi.useRealTimers());
+
+  it.each([502, 504])(
+    "shows a reloadable %s page when a legacy Game bookmark cannot reach upstream",
+    async (status) => {
+      vi.useFakeTimers();
+      const gateway = createGateway({
+        registry,
+        shellDir: "unused",
+        upstreamTimeoutMs: 100,
+        fetch: async (request) => {
+          if (status === 502) throw new TypeError("upstream unavailable");
+          return new Promise((_, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason));
+          });
+        },
+      });
+      const pending = gateway.request("/game/play?source=bookmark", documentRequest);
+      await vi.advanceTimersByTimeAsync(100);
+      const res = await pending;
+      expect(res.status).toBe(status);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(res.headers.get("Content-Type")).toContain("text/html");
+      expect(await res.text()).toContain("Reload this page");
+    },
+  );
 
   it("does not call the upstream for a request already aborted", async () => {
     const fetch = vi.fn<(request: Request) => Promise<Response>>(
