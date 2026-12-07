@@ -221,6 +221,7 @@ test("splits and deletes timeline clips and undoes and redoes edits with the key
   await expect(editor.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
   await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), guardedStepPath);
   await expect(second).toBeVisible();
+  await expect(editor.getByRole("button", { name: "Redo", exact: true })).toBeEnabled();
   await editAndWait(page, () => page.keyboard.press("ControlOrMeta+Shift+z"), guardedStepPath);
   await expect(second).toHaveCount(0);
   await expect(page).toHaveURL((url) => url.pathname === editorPath);
