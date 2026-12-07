@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: compat-matrix-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   smoke:
     name: ${{ matrix.scenario }}
@@ -41,17 +45,17 @@ jobs:
         env:
           PREVIOUS_MOTION: ${{ matrix.previousMotion }}
         run: |
-          repo=$(jq -er '.repo | select(test("^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"))' compose/motion-pin.json)
+          jq -e '.repo == "nexu-io/openmotion"' compose/motion-pin.json > /dev/null
           if [[ "$PREVIOUS_MOTION" == "true" ]]; then
             motion=$(jq -er '.previousMotionCommit | select(test("^[0-9a-f]{40}$"))' compose/compat-matrix.json)
           else
             motion=$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
           fi
           shell=$(jq -er '.previousShellCommit | select(test("^[0-9a-f]{40}$"))' compose/compat-matrix.json)
-          printf 'repo=%s\nmotion=%s\nshell=%s\n' "$repo" "$motion" "$shell" >> "$GITHUB_OUTPUT"
+          printf 'motion=%s\nshell=%s\n' "$motion" "$shell" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ steps.pins.outputs.repo }}
+          repository: nexu-io/openmotion
           ref: ${{ steps.pins.outputs.motion }}
           path: .cache/openmotion
           persist-credentials: false
@@ -105,6 +109,9 @@ jobs:
           COPY . /compat-shell/
           ENV OD_SHELL_DIR=/compat-shell
           DOCKERFILE
+      - name: Build test dependencies
+        if: matrix.previousShell
+        run: pnpm --filter @opendesignai/contracts build
       - name: Install Chromium
         run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
       - name: Run Motion smoke
