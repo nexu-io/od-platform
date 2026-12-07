@@ -11,10 +11,11 @@ test("the shell sends the gateway's service routes to the gateway", async ({ req
       ({ method, path }) =>
         method === "ALL" && path !== "/*" && path.endsWith("/*") && !path.includes(":"),
     )
-    .map(({ path }) => path.slice(0, -2));
+    .map(({ path }) => path.slice(0, -2))
+    .filter((path) => path !== "/api");
   for (const path of [
     ...prefixes,
-    "/api?limit=5",
+    "/api/projects?limit=5",
     "/auth/callback",
     "/oauth/token",
     "/.well-known/oauth-protected-resource/mcp",
@@ -25,6 +26,11 @@ test("the shell sends the gateway's service routes to the gateway", async ({ req
     const response = await request.get(path);
     expect.soft(response.status(), path).toBe(502);
     expect.soft(await response.text(), path).toContain('"error":"upstream_unavailable"');
+  }
+  for (const path of ["/api", "/api?limit=5", "/api/unknown"]) {
+    const response = await request.get(path);
+    expect.soft(response.status(), path).toBe(404);
+    expect.soft(await response.text(), path).toContain('"error":"product_disabled"');
   }
 
   const page = await request.get("/mcp-other/sse", { headers: { accept: "text/html" } });
