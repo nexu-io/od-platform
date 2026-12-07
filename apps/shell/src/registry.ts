@@ -32,6 +32,17 @@ const REGISTRY_RETRY_DELAY_MS = 500;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+export function readInlineRegistry(doc: Document): ShellRegistry | undefined {
+  const node = doc.querySelector('script#od-public-registry[type="application/json"]');
+  if (!node?.textContent) return;
+  try {
+    return parsePublicRegistry(JSON.parse(node.textContent));
+  } catch {
+    // fail-open: A malformed inline registry falls back to the endpoint.
+    return undefined;
+  }
+}
+
 export async function loadRegistry(
   fetchImpl: Fetch = fetch,
   timeoutMs: number = REGISTRY_TIMEOUT_MS,

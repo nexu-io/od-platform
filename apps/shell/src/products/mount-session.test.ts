@@ -90,6 +90,38 @@ describe("startMount", () => {
     expect(unmount).toHaveBeenCalledOnce();
   });
 
+  it("reports a stalled mount and disposes its eventual handle exactly once", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const pending = Promise.withResolvers<MountHandle>();
+    const unmount = vi.fn<() => void>();
+    const opts = options({
+      mount(element, { bridge }) {
+        element.append("starting");
+        bridge.subscribe("chrome@1", "leaveRequested", () => {});
+        return pending.promise;
+      },
+    });
+    const session = startMount(document.body, { ...opts, boundMount: true });
+    expect(opts.bridge.activeSubscriptions()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(SETTLE_TIMEOUT_MS);
+    expect(opts.onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: expect.stringContaining("mount() timed out"),
+      }),
+    );
+    expect(session.element.isConnected).toBe(false);
+    expect(opts.bridge.activeSubscriptions()).toBe(0);
+
+    await session.dispose();
+    expect(unmount).not.toHaveBeenCalled();
+    pending.resolve({ unmount });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unmount).toHaveBeenCalledOnce();
+    expect(opts.onMounted).not.toHaveBeenCalled();
+  });
+
   it("unmounts, once, a mount that settles after the shell stopped waiting for it", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const pending = Promise.withResolvers<MountHandle>();

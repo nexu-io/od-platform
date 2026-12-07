@@ -30,6 +30,7 @@ export interface MountSessionOptions {
   onMounted?(): void;
   onError(error: unknown): void;
   settleTimeoutMs?: number;
+  boundMount?: boolean;
 }
 
 export interface MountSession {
@@ -55,13 +56,23 @@ export function startMount(container: HTMLElement, options: MountSessionOptions)
     }
     return result as MountHandle;
   })();
+  const mountDeadline = options.boundMount
+    ? setTimeout(() => {
+        const error = new Error(`mount() timed out after ${timeoutMs} ms`);
+        disposed ??= dispose(true);
+        record({ type: "mount-failed", product, detail: String(error) });
+        options.onError(error);
+      }, timeoutMs)
+    : undefined;
   handle.then(
     () => {
+      clearTimeout(mountDeadline);
       if (disposed) return;
       record({ type: "mounted", product });
       options.onMounted?.();
     },
     (error: unknown) => {
+      clearTimeout(mountDeadline);
       // A failed mount has no unmount(): take down what it rendered and what it subscribed to.
       element.remove();
       element.replaceChildren();
@@ -91,9 +102,10 @@ export function startMount(container: HTMLElement, options: MountSessionOptions)
     record({ type: "unmounted-late", product, leftoverNodes });
   };
 
-  const dispose = async () => {
+  const dispose = async (mountTimedOut = false) => {
+    clearTimeout(mountDeadline);
     element.remove();
-    const mounted = await settle(handle, timeoutMs);
+    const mounted = mountTimedOut ? "timeout" : await settle(handle, timeoutMs);
     if (mounted === "timeout") {
       console.error(
         `[od-shell] ${product}: mount() did not settle within ${timeoutMs} ms; it is unmounted when it does`,

@@ -1,14 +1,18 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { useOutletContext } from "react-router";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Navigate, useOutletContext } from "react-router";
 import { createPortal } from "react-dom";
 import { createProductBridge } from "../bridge/product-bridge.ts";
 import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { startMount } from "../products/mount-session.ts";
 import type { ProductModule } from "@opendesignai/contracts";
-import { useShell, useShellLanguage } from "./context.ts";
+import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
+import { restoreProductScroll } from "./product-scroll.ts";
+import { finishProductStartup, hasInjectedStartup } from "./product-startup.ts";
+
+const PRODUCT_IMPORT_TIMEOUT_MS = 30_000;
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
@@ -17,7 +21,13 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
   const load = useProductLoad(product);
   useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
   if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
-  if (!load) return <ProductNotice product={product} title="Loading…" />;
+  if (!load) {
+    return usesProductStartup(product) ? (
+      <ProductStartup product={product.name} />
+    ) : (
+      <ProductNotice product={product} title="Loading…" />
+    );
+  }
   if (load.status === "failed") {
     const notice = (
       <ProductNotice
@@ -37,18 +47,32 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
     }
     return notice;
   }
-  return <ProductHost product={product} module={load.module} />;
+  return <ProductHost key={product.name} product={product} module={load.module} />;
 }
 
 function useProductLoad(product: ShellProduct): ProductLoad | null {
   const [load, setLoad] = useState<{ product: string; result: ProductLoad } | null>(null);
   useEffect(() => {
     let live = true;
-    void loadProductModule(product).then((result) => {
-      if (live) setLoad({ product: product.name, result });
-    });
+    const importDeadline = usesProductStartup(product)
+      ? window.setTimeout(() => {
+          complete({
+            status: "failed",
+            reason: "import",
+            detail: "The product module did not finish downloading.",
+          });
+        }, PRODUCT_IMPORT_TIMEOUT_MS)
+      : undefined;
+    function complete(result: ProductLoad) {
+      if (!live) return;
+      live = false;
+      clearTimeout(importDeadline);
+      setLoad({ product: product.name, result });
+    }
+    void loadProductModule(product).then(complete);
     return () => {
       live = false;
+      clearTimeout(importDeadline);
     };
   }, [product]);
   return load?.product === product.name ? load.result : null;
@@ -58,14 +82,62 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const shell = useShell();
   const frame = useOutletContext<ProductHeaderContext | null>();
   const setHeader = frame?.setHeader;
+  const setMain = frame?.setMain;
+  const setPresentedOwner = frame?.setPresentedOwner;
+  const scrollPositions = frame?.scrollPositions;
   const owner = useId();
   const header = frame?.header?.owner === owner ? frame.header : null;
+  const mountedMain = frame?.main?.owner === owner ? frame.main.element : undefined;
   const container = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [presented, setPresented] = useState(false);
+  const [startup] = useState(() => usesProductStartup(product));
+  const requireHeader = product.manifest?.od.app?.loading?.providesHeader === true;
+  const activeRoute = useBrowserPathname().split("/")[1] === product.name;
+  useLayoutEffect(() => {
+    if (!ready || presented) return;
+    let frameId = 0;
+    let active = true;
+    let fontTimeout: number | undefined;
+    function schedulePresentation() {
+      if (!active || frameId) return;
+      clearTimeout(fontTimeout);
+      frameId = requestAnimationFrame(() => {
+        // Let the product's responsive layout measure the populated slots before the first visible frame.
+        frameId = requestAnimationFrame(() => {
+          finishProductStartup(product.name, mountedMain, () => {
+            if (!active) return false;
+            setPresentedOwner?.(owner);
+            setPresented(true);
+            return true;
+          });
+        });
+      });
+    }
+    const font = '12px "Albert Sans"';
+    if (document.fonts?.check(font) === false) {
+      fontTimeout = window.setTimeout(schedulePresentation, 1200);
+      void document.fonts.load(font).then(schedulePresentation, schedulePresentation);
+    } else {
+      schedulePresentation();
+    }
+    return () => {
+      active = false;
+      clearTimeout(fontTimeout);
+      cancelAnimationFrame(frameId);
+    };
+  }, [header, mountedMain, owner, presented, product.name, ready, setPresentedOwner]);
   useEffect(() => {
     const element = container.current;
-    if (!element || shell.history.href().split(/[/?#]/)[1] !== product.name) return;
+    if (!element || !activeRoute || failure !== null) return;
     const name = product.name;
+    let headerTimeout: number | undefined;
+    const markReady = () => {
+      clearTimeout(headerTimeout);
+      if (startup) setReady(true);
+      else setPresentedOwner?.(owner);
+    };
     let guardActive = true;
     const bridge = createProductBridge(
       name,
@@ -75,12 +147,34 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     const disposed = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const unregister = shell.sessions.register(name, { emit: bridge.emit, disposed });
+    let scrollTarget: HTMLElement | null = null;
+    const scrollKey = () => `${name}:${shell.history.entryKey()}`;
+    const entryKey = scrollKey();
+    let restoreTop = scrollPositions?.get(entryKey) ?? 0;
+    let stopRestoring: (() => void) | undefined;
+    const disconnectScroll = restoreTop
+      ? shell.history.subscribe(() => {
+          if (scrollKey() === entryKey) return;
+          restoreTop = 0;
+          stopRestoring?.();
+        })
+      : undefined;
+    const unregister = shell.sessions.register(name, {
+      emit: bridge.emit,
+      disposed,
+      captureScroll() {
+        if (!guardActive || !scrollPositions || !scrollTarget) return;
+        const key = scrollKey();
+        if (scrollTarget.scrollTop > 0) scrollPositions.set(key, scrollTarget.scrollTop);
+        else scrollPositions.delete(key);
+      },
+    });
     let disconnectHeader: (() => void) | undefined;
     const session = startMount(element, {
       product: name,
       module,
       bridge,
+      boundMount: startup,
       context: {
         bridge: bridge.bridge,
         basePath: product.basePath,
@@ -88,13 +182,38 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         env: { mode: "web", features: { ...product.features } },
       },
       onMounted() {
-        if (setHeader)
-          disconnectHeader = connectProductHeader(session.element, name, owner, setHeader);
+        if (!setHeader) {
+          markReady();
+          return;
+        }
+        if (startup) {
+          headerTimeout = window.setTimeout(markReady, 5000);
+        }
+        disconnectHeader = connectProductHeader(session.element, name, owner, setHeader, {
+          requireHeader,
+          onReady: markReady,
+          onMainChange(main) {
+            setMain?.((current) => {
+              if (main) return { element: main, owner, product: name };
+              return current?.owner === owner ? null : current;
+            });
+            if (scrollTarget === main) return;
+            stopRestoring?.();
+            scrollTarget = main;
+            if (!main || !restoreTop) return;
+            stopRestoring = restoreProductScroll(main, restoreTop, () => {
+              restoreTop = 0;
+            });
+          },
+        });
       },
       onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
     });
     return () => {
+      clearTimeout(headerTimeout);
       disconnectHeader?.();
+      disconnectScroll?.();
+      stopRestoring?.();
       guardActive = false;
       shell.guards.clear(name);
       shell.projects.clear(name);
@@ -104,12 +223,32 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         finish();
       });
     };
-  }, [shell, product, module, owner, setHeader]);
+  }, [
+    shell,
+    product,
+    module,
+    owner,
+    setHeader,
+    setMain,
+    setPresentedOwner,
+    scrollPositions,
+    startup,
+    requireHeader,
+    activeRoute,
+    failure,
+  ]);
+  const preparing = startup && !presented && failure === null;
   return (
     <>
-      <div ref={container} className="od-product-host" hidden={failure !== null} />
-      {header && frame && createPortal(frame.brand, header.brand)}
-      {header && frame && createPortal(frame.actions, header.actions)}
+      <div
+        ref={container}
+        className="od-product-host"
+        data-od-preparing={preparing ? "" : undefined}
+        hidden={failure !== null}
+      />
+      {preparing && <ProductStartup product={product.name} />}
+      {header && !header.fallback && frame && createPortal(frame.brand, header.brand)}
+      {header && !header.fallback && frame && createPortal(frame.actions, header.actions)}
       {failure !== null && (
         <ProductNotice
           product={product}
@@ -118,6 +257,33 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
           reason="mount"
         />
       )}
+    </>
+  );
+}
+
+function usesProductStartup(product: ShellProduct) {
+  return Boolean(
+    product.manifest?.od.app?.loading?.providesHeader || hasInjectedStartup(product.name),
+  );
+}
+
+function ProductStartup({ product }: { product: string }) {
+  return (
+    <div
+      className="od-product-loading"
+      data-od-header-startup=""
+      data-od-product-pending={product}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function ProductRedirect({ to }: { to: string }) {
+  const product = to.split(/[/?#]/)[1];
+  return (
+    <>
+      {product && hasInjectedStartup(product) && <ProductStartup product={product} />}
+      <Navigate to={to} replace />
     </>
   );
 }

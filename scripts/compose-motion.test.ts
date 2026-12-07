@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createGateway } from "../apps/gateway/src/app.ts";
+import { STARTUP_ASSET } from "../registry/document-startup.ts";
 import { composeMotion } from "./compose-motion.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
@@ -32,7 +33,7 @@ it("requires a separate output directory for a test capability override", () => 
   expect(result.stderr).toContain("test-only and needs a separate --out-dir");
 });
 
-function fixtureTarball(dir: string) {
+function fixtureTarball(dir: string, withStartup = false) {
   const pkg = join(dir, "package");
   const dist = join(pkg, "dist");
   mkdirSync(dist, { recursive: true });
@@ -42,10 +43,31 @@ function fixtureTarball(dir: string) {
       name: "@opendesignai/motion",
       private: true,
       type: "module",
-      exports: { "./App": "./dist/App.js", "./open-design.json": "./open-design.json" },
+      exports: {
+        "./App": "./dist/App.js",
+        "./BootHelper": "./dist/boot.browser.js",
+        "./VersionedHelper": "./dist/boot@2.browser.js",
+        "./open-design.json": "./dist/open-design.json",
+      },
     }),
   );
-  copyFileSync(fixtureManifest, join(pkg, "open-design.json"));
+  const manifest = readFileSync(fixtureManifest, "utf8");
+  writeFileSync(join(pkg, "open-design.json"), manifest);
+  const builtManifest = JSON.parse(manifest);
+  if (withStartup) {
+    builtManifest.name = "motion";
+    builtManifest.od.capabilities.push("models@1");
+    builtManifest.od.app.loading = {
+      version: "1",
+      html: '<div class="motion-fixture-loading" role="status">Opening fixture…</div>',
+      css: "[data-od-startup] .motion-fixture-loading{position:fixed}",
+      providesHeader: true,
+    };
+    builtManifest.od.app.preload = ["./App", "./BootHelper", "./VersionedHelper"];
+  }
+  writeFileSync(join(dist, "open-design.json"), JSON.stringify(builtManifest));
+  writeFileSync(join(dist, "boot.browser.js"), 'export const boot = "startup helper";');
+  writeFileSync(join(dist, "boot@2.browser.js"), 'export const boot = "versioned startup helper";');
   writeFileSync(
     join(dist, "App.js"),
     `
@@ -70,12 +92,19 @@ function fixtureTarball(dir: string) {
 
 it("serves the composed shell metadata and preserves packed worker and WASM resources", async () => {
   using dir = tempDirectory("compose-motion-");
-  const { tarball, wasm } = fixtureTarball(dir.path);
+  const { tarball, wasm } = fixtureTarball(dir.path, true);
   const output = join(dir.path, "shell");
   composeMotion({ tarball, outDir: output, buildDependencies: false });
 
   const gateway = createGateway({
-    registry: { products: [{ name: "motion", serviceUrl: "http://motion.example" }] },
+    registry: {
+      services: { product: "/product-service" },
+      products: [
+        { name: "motion", serviceUrl: "http://motion.example" },
+        { name: "explore", serviceUrl: "http://explore.example" },
+      ],
+      links: { test: "https://example.com/?q=</script><p>" },
+    },
     shellDir: output,
   });
   const home = await gateway.request("/");
@@ -104,6 +133,47 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   expect(html).toContain('href="/design-system/brand/favicon-32.png"');
   expect(html).toContain('href="/design-system/brand/favicon.svg?v=2"');
   expect(html).toContain('href="/design-system/brand/apple-touch-icon.png"');
+  expect(html).toContain(
+    '<div id="root"><div data-od-startup="motion"><div class="motion-fixture-loading" role="status">',
+  );
+  expect(html).toContain(".motion-fixture-loading{position:fixed}");
+  const registry = html.match(/<script type="application\/json" id="od-public-registry">([^<]*)/);
+  expect(JSON.parse(registry?.[1] ?? "")).toEqual(
+    await (await gateway.request("/__od/registry")).json(),
+  );
+  expect(html).not.toContain("http://motion.example");
+  expect(html).not.toContain("q=</script>");
+  const settings = await gateway.request("/settings/account");
+  expect(settings.headers.has("link")).toBe(false);
+  expect(await settings.text()).not.toContain("data-od-startup=");
+  for (const location of ["/?page=settings&section=account", "/explore"]) {
+    const response = await gateway.request(location);
+    expect(response.headers.has("link")).toBe(false);
+    expect(await response.text()).not.toContain("data-od-startup=");
+  }
+  const games = createGateway({
+    registry: {
+      services: { product: "/product-service" },
+      products: [
+        { name: "motion", serviceUrl: "http://motion.example" },
+        { name: "game", serviceUrl: "http://game.example" },
+      ],
+    },
+    shellDir: output,
+  });
+  const oldGame = await games.request("/motion/studios/game/42");
+  expect(oldGame.headers.has("link")).toBe(false);
+  expect(await oldGame.text()).not.toContain("data-od-startup=");
+  const disconnected = createGateway({
+    registry: { products: [{ name: "motion", serviceUrl: "http://motion.example" }] },
+    shellDir: output,
+  });
+  const unavailable = await disconnected.request("/motion/explore");
+  expect(unavailable.headers.has("link")).toBe(false);
+  expect(await unavailable.text()).not.toContain("data-od-startup=");
+  const head = await gateway.request("/", { method: "HEAD" });
+  expect(head.headers.get("content-length")).toBe(String(Buffer.byteLength(html)));
+  expect(await head.text()).toBe("");
 
   const assets = join(output, "assets");
   const files = readdirSync(assets);
@@ -112,7 +182,22 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   expect(worker).toBeDefined();
   expect(kernel).toBeDefined();
   const app = files.find((file) => /^App-.*\.js$/.test(file));
+  const helper = files.find((file) => /^boot\.browser-.*\.js$/.test(file));
+  const versioned = files.find((file) => /^boot@2\.browser-.*\.js$/.test(file));
   expect(app).toBeDefined();
+  expect(helper).toBeDefined();
+  expect(versioned).toBeDefined();
+  const preload = [app, helper, versioned].map((file) => `/assets/${file}`);
+  for (const href of preload) {
+    expect(html).toContain(`<link rel="modulepreload" href="${href}" crossorigin>`);
+    expect((await gateway.request(href)).status).toBe(200);
+  }
+  expect(home.headers.get("link")).toBe(
+    preload.map((href) => `<${href}>; rel="modulepreload"; crossorigin`).join(", "),
+  );
+  expect(await (await gateway.request(`/${STARTUP_ASSET}`)).text()).not.toContain(
+    "motion-fixture-loading",
+  );
   const appPath = join(assets, app!);
   const appCode = readFileSync(appPath, "utf8");
   const startup = spawnSync(process.execPath, [appPath], { encoding: "utf8" });
@@ -122,13 +207,20 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   expect(readFileSync(join(assets, kernel!))).toEqual(wasm);
   expect(readFileSync(join(assets, worker!), "utf8")).toContain("compose worker");
   expect(JSON.parse(readFileSync(join(output, ".vite/first-load.json"), "utf8"))).toMatchObject({
+    firstLoad: {
+      files: expect.arrayContaining([expect.objectContaining({ file: `assets/${helper}` })]),
+    },
     violations: [],
   });
+  rmSync(join(output, ".vite"), { recursive: true });
+  const stripped = await gateway.request("/motion/explore");
+  expect(stripped.headers.get("link")).toBe(home.headers.get("link"));
+  expect(await stripped.text()).toBe(html);
 }, 30_000);
 
-it("adds the required capability to the test build and preserves the packed manifest", () => {
+it("preserves the packed manifest and skips startup hints for a refused capability", async () => {
   using dir = tempDirectory("compose-motion-capability-");
-  const { tarball } = fixtureTarball(dir.path);
+  const { tarball } = fixtureTarball(dir.path, true);
   const outDir = join(dir.path, "shell");
   const requireCapability = "fixture.future@17";
   composeMotion({ tarball, outDir, requireCapability, buildDependencies: false });
@@ -137,8 +229,15 @@ it("adds the required capability to the test build and preserves the packed mani
     readFileSync(join(outDir, ".vite/manifest.json"), "utf8"),
   ) as { "index.html": { file: string } };
   expect(readFileSync(join(outDir, entry.file), "utf8").includes(requireCapability)).toBe(true);
-  const packed = execFileSync("tar", ["-xOzf", tarball, "package/open-design.json"], {
+  const packed = execFileSync("tar", ["-xOzf", tarball, "package/dist/open-design.json"], {
     encoding: "utf8",
   });
-  expect(packed).toBe(readFileSync(fixtureManifest, "utf8"));
+  expect(JSON.parse(packed).od.capabilities).not.toContain(requireCapability);
+  const gateway = createGateway({
+    registry: { products: [{ name: "motion", serviceUrl: "http://motion.example" }] },
+    shellDir: outDir,
+  });
+  const refused = await gateway.request("/motion/explore");
+  expect(refused.headers.has("link")).toBe(false);
+  expect(await refused.text()).not.toContain("data-od-startup=");
 }, 30_000);

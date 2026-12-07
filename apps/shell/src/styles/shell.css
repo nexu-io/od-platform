@@ -15,7 +15,18 @@
 @import "tailwindcss/preflight.css" layer(od.base);
 @import "tailwindcss/utilities.css" layer(od.utilities);
 @import "./campaigns.css";
+@import "./motion-header.css";
 @source "../";
+
+@layer od.base {
+  @font-face {
+    font-family: "Albert Sans";
+    src: url("./AlbertSans-VariableFont_wght.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: fallback;
+  }
+}
 
 @layer od.components {
   .od-frame {
@@ -46,7 +57,11 @@
     @apply od:sr-only;
   }
 
-  .od-frame:has(> .od-frame__main > .od-product-host:not([hidden])) {
+  .od-product-root header[data-od-header-fallback] {
+    display: none !important;
+  }
+
+  .od-frame:has(> .od-frame__main > :is(.od-product-host:not([hidden]), .od-product-loading)) {
     height: 100dvh;
 
     > .od-frame__main {
@@ -56,6 +71,47 @@
       min-height: 0;
       padding: 0;
     }
+  }
+
+  .od-frame:has(> .od-frame__main > .od-product-loading) {
+    > :is(.od-frame__header, .od-breadcrumb) {
+      display: none;
+    }
+
+    > .od-frame__main {
+      position: relative;
+    }
+  }
+
+  body:has(> [data-od-startup]) .od-product-loading,
+  .od-frame:has([data-od-product-pending]) > .od-skip-link {
+    visibility: hidden;
+  }
+
+  html[data-od-startup-transition]::view-transition-old(root) {
+    display: none;
+  }
+
+  html[data-od-startup-transition]::view-transition-new(root) {
+    animation: none;
+  }
+
+  body [data-od-startup-transition] {
+    view-transition-name: od-startup-content;
+  }
+
+  ::view-transition-group(od-startup-content) {
+    animation-duration: 150ms;
+  }
+
+  .od-product-host[data-od-preparing] {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+
+  [data-od-restored-scroll] {
+    overflow-anchor: none;
   }
 
   .od-product-host:not([hidden]) {
@@ -99,8 +155,8 @@
     @apply od:ml-auto od:flex od:flex-wrap od:items-center od:gap-3 od:text-sm;
   }
 
-  [data-od-header-slot="actions"] {
-    .od-frame__actions,
+  [data-od-header-slot="actions"] > .od-frame__actions {
+    &,
     .od-session-controls {
       flex-wrap: nowrap;
       align-items: center;
@@ -116,11 +172,13 @@
   }
 
   @container (max-width: 720px) {
-    [data-od-header-slot="actions"] .od-session-controls select {
+    [data-od-header-slot="actions"] > .od-frame__actions .od-session-controls select {
       max-width: 3.5rem;
     }
 
-    [data-od-header-slot="actions"] :is(.od-account-name, .od-session-controls [role="status"]) {
+    [data-od-header-slot="actions"]
+      > .od-frame__actions
+      :is(.od-account-name, .od-session-controls [role="status"]) {
       @apply od:sr-only;
     }
   }
@@ -301,9 +359,16 @@
     gap: 0.25rem;
   }
 
-  .od-settings__nav a {
+  .od-settings__nav :is(a, .od-settings__back) {
     padding: 0.55rem 0.75rem;
     border-radius: 0.5rem;
+  }
+
+  .od-settings__back {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    text-align: start;
   }
 
   .od-settings__nav a:hover,
@@ -321,6 +386,46 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
     min-width: 0;
+  }
+
+  .od-settings-loading {
+    display: grid;
+    align-content: start;
+    gap: var(--od-space-24);
+    width: 100%;
+    padding: var(--od-space-40);
+  }
+
+  .od-settings-loading > span {
+    height: 120px;
+    border-radius: var(--od-radius-md);
+    background: linear-gradient(
+      110deg,
+      var(--od-skeleton-base),
+      var(--od-skeleton-highlight) 48%,
+      var(--od-skeleton-base)
+    );
+  }
+
+  .od-settings-loading > span:first-child {
+    width: 40%;
+    height: 28px;
+  }
+
+  .od-settings-loading > span:last-child {
+    height: 180px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .od-settings-loading > span {
+      animation: od-settings-breathe 1.8s ease-in-out infinite;
+    }
+  }
+
+  @keyframes od-settings-breathe {
+    50% {
+      opacity: 0.5;
+    }
   }
 
   .od-settings h1 {

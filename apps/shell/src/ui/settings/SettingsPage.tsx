@@ -1,6 +1,7 @@
 import { Navigate, useLocation, useParams } from "react-router";
 import { useShell, useShellLanguage } from "../context.ts";
 import { ShellLink } from "../ShellLink.tsx";
+import { ProductRedirect } from "../ProductRoute.tsx";
 import { AccountSettings } from "./AccountSettings.tsx";
 import { AppearanceSettings, PrivacySettings } from "./Preferences.tsx";
 import { ModelSettings, SubscriptionSettings } from "./ServiceSettings.tsx";
@@ -25,15 +26,25 @@ export function SettingsPage() {
   const section = resolveSettingsSection(requested);
   const { t } = useShellLanguage();
   if (requested !== section) {
-    const target = section
-      ? { pathname: `/settings/${section}`, search, hash }
-      : (shell.redirect(location) ?? "/settings");
-    return <Navigate to={target} replace />;
+    if (section)
+      return <Navigate to={{ pathname: `/settings/${section}`, search, hash }} replace />;
+    const redirect = shell.redirect(location);
+    return redirect ? <ProductRedirect to={redirect} /> : <Navigate to="/settings" replace />;
   }
 
   return (
     <div className="od-settings">
       <nav className="od-settings__nav" aria-label={t("Settings sections")}>
+        <button
+          type="button"
+          className="od-settings__back"
+          onClick={() => shell.navigation.back(shell.home ?? "/")}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M19 12H5m7-7-7 7 7 7" stroke="currentColor" strokeWidth="2" />
+          </svg>
+          {t("Go back")}
+        </button>
         {Object.entries(settingsSections).map(([id, title]) => (
           <ShellLink key={id} to={`/settings/${id}`} current={id === section}>
             {t(title)}

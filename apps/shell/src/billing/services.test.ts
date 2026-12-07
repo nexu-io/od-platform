@@ -10,6 +10,7 @@ function providers(product: string | undefined) {
       href: () => "/",
       subscribe: () => () => {},
       index: () => null,
+      entryKey: () => "default",
       syncRouters() {},
       setPopHandler() {},
       whenRestored: () => Promise.resolve(true),

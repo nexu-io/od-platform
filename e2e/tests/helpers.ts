@@ -49,6 +49,15 @@ export function shellNav(page: Page): Locator {
   return page.locator(".od-frame__header").getByRole("navigation");
 }
 
+export async function openHeaderSettings(page: Page): Promise<void> {
+  const header = page.getByRole("banner");
+  const settings = header.getByRole("link", { name: "Settings", exact: true });
+  if (!(await settings.isVisible())) {
+    await header.getByRole("button", { name: "Account", exact: true }).click();
+  }
+  await settings.click();
+}
+
 export function productRoot(page: Page, name?: string): Locator {
   return page.locator(name ? `[data-od-product="${name}"]` : "[data-od-product]");
 }
@@ -112,4 +121,51 @@ export async function storeValues(page: Page, area: StorageArea, values: Record<
   await storage.evaluate((store, entries) => {
     for (const [key, value] of Object.entries(entries)) store.setItem(key, value);
   }, values);
+}
+
+export async function measureLayoutShifts(page: Page) {
+  const shifts = await page.evaluate(async () => {
+    if (!PerformanceObserver.supportedEntryTypes.includes("layout-shift")) {
+      throw new Error("The browser does not report layout shifts");
+    }
+    const values: { value: number; header: boolean; sources: string[] }[] = [];
+    function collect(entries: PerformanceEntry[]) {
+      for (const entry of entries) {
+        const shift = entry as PerformanceEntry & {
+          value: number;
+          hadRecentInput: boolean;
+          sources: { node: Node | null }[];
+        };
+        if (shift.hadRecentInput) continue;
+        const nodes = shift.sources
+          .map(({ node }) => node)
+          .filter((node) => node instanceof Element);
+        values.push({
+          value: shift.value,
+          header: nodes.some((node) =>
+            Boolean(
+              node.matches(".od-frame__main") ||
+              node.closest(".om-app-header, .od-frame__header, .od-breadcrumb, [data-od-startup]"),
+            ),
+          ),
+          sources: nodes.map((node) => node.getAttribute("class") ?? node.nodeName),
+        });
+      }
+    }
+    const observer = new PerformanceObserver((list) => collect(list.getEntries()));
+    observer.observe({ type: "layout-shift", buffered: true });
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    collect(observer.takeRecords());
+    observer.disconnect();
+    return values;
+  });
+  return {
+    shifts,
+    cls: shifts.reduce((total, shift) => total + shift.value, 0),
+    headerCls: shifts
+      .filter((shift) => shift.header)
+      .reduce((total, shift) => total + shift.value, 0),
+  };
 }

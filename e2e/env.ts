@@ -28,6 +28,8 @@ export const motionSmoke = {
   projectId: process.env.OD_SMOKE_PROJECT_ID,
   /** `OD_SMOKE_REQUIRE_CAPABILITY`: selects the refusal smoke for an artifact built with this requirement. */
   requiredCapability: process.env.OD_SMOKE_REQUIRE_CAPABILITY,
+  /** `OD_SMOKE_COMPATIBILITY`: the matrix combines artifacts with different manifest support. */
+  compatibility: process.env.OD_SMOKE_COMPATIBILITY === "1",
   storageState: process.env.OD_SMOKE_STORAGE_STATE,
   mockProjectId: "00000000-0000-4000-8000-000000000001",
 };

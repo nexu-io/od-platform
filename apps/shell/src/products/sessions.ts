@@ -3,6 +3,7 @@ import type { CapabilityId } from "@opendesignai/contracts";
 /** @internal Exported for its tests; knip --production ignores it. */
 export interface SessionEntry {
   emit(capability: CapabilityId, event: string, payload: unknown): number;
+  captureScroll?(): void;
   /** Settles when the product has unmounted and its bridge is closed. */
   disposed: Promise<void>;
 }
@@ -14,6 +15,7 @@ export interface Sessions {
   subscribe(listener: () => void): () => void;
   emit(product: string, capability: CapabilityId, event: string, payload: unknown): void;
   broadcast(capability: CapabilityId, event: string, payload: unknown): number;
+  captureScroll(product: string): void;
   whenUnmounted(product: string): Promise<void>;
 }
 
@@ -48,6 +50,9 @@ export function createSessions(): Sessions {
     broadcast(capability, event, payload) {
       const entries = [...live.values()].flatMap((set) => [...set]);
       return entries.reduce((total, entry) => total + entry.emit(capability, event, payload), 0);
+    },
+    captureScroll(product) {
+      for (const entry of live.get(product) ?? []) entry.captureScroll?.();
     },
     async whenUnmounted(product) {
       await Promise.all([...(live.get(product) ?? [])].map((entry) => entry.disposed));

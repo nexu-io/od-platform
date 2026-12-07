@@ -2,6 +2,7 @@ import { existsSync, globSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
+import { STARTUP_ASSET, type DocumentStartup } from "../registry/document-startup.ts";
 
 type AssetKind = "js" | "css";
 type Size = { rawBytes: number; gzipBytes: number };
@@ -32,7 +33,10 @@ try {
   if (values.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(`Shell first load (${report.locale}, ${report.firstLoad.files.length} files)`);
+    const page = report.firstLoadProduct ? `, /${report.firstLoadProduct}` : "";
+    console.log(
+      `Shell first load (${report.locale}${page}, ${report.firstLoad.files.length} files)`,
+    );
     const rows = [
       ["First load JS", report.firstLoad.js],
       ["First load CSS", report.firstLoad.css],
@@ -76,34 +80,27 @@ function check(dir: string, locale: string, maxRaw: number, maxGzip: number, for
   const entry = htmlAssets(html);
   const firstLoadFiles = new Map(entry);
   addCatalogAssets(catalog, manifest, firstLoadFiles);
+  const startupPath = join(dir, STARTUP_ASSET);
+  const startup: DocumentStartup = existsSync(startupPath)
+    ? JSON.parse(readFileSync(startupPath, "utf8"))
+    : {};
+  const pages = [{ product: "", entry, files: firstLoadFiles }];
+  for (const [product, { preload }] of Object.entries(startup)) {
+    if (preload.length === 0) continue;
+    const modules = preload.map((href) => [htmlAssetPath(href), "js"] as const);
+    pages.push({
+      product,
+      entry: new Map([...entry, ...modules]),
+      files: new Map([...firstLoadFiles, ...modules]),
+    });
+  }
   const violations: string[] = [];
-
-  for (const [file, kind] of entry) {
-    if (kind !== "js" || !forbidden) continue;
-    const sources = Object.keys(manifest).filter((id) => manifest[id]?.file === file);
-    if ([file, ...sources].some((name) => forbidden.test(name))) {
-      violations.push(`${file} matches forbidden entry pattern ${forbidden}`);
-    }
-  }
-
-  for (const [id, chunk] of Object.entries(manifest)) {
-    if (
-      id !== catalog &&
-      id.startsWith(`${CATALOG_PATH}/`) &&
-      id.endsWith(".json") &&
-      firstLoadFiles.has(chunk.file)
-    ) {
-      violations.push(`${id} is in the first load alongside ${locale}`);
-    }
-  }
-
-  const files = new Map(firstLoadFiles);
+  const files = new Map(pages.flatMap((page) => [...page.files]));
   for (const path of globSync("assets/**/*.{js,mjs,css}", { cwd: dir }).toSorted()) {
     const file = path.replaceAll(sep, "/");
     if (!files.has(file)) files.set(file, file.endsWith(".css") ? "css" : "js");
   }
-  const firstLoad: Asset[] = [];
-  const lazy: Asset[] = [];
+  const assets = new Map<string, Asset>();
   for (const [file, kind] of files) {
     const contents = readAsset(dir, file);
     if (kind === "css") {
@@ -111,8 +108,7 @@ function check(dir: string, locale: string, maxRaw: number, maxGzip: number, for
       if (occurrences > 0)
         violations.push(`${file} contains ${occurrences} --lightningcss- occurrences`);
     }
-    const group = firstLoadFiles.has(file) ? firstLoad : lazy;
-    group.push({
+    assets.set(file, {
       file,
       kind,
       rawBytes: contents.length,
@@ -120,17 +116,44 @@ function check(dir: string, locale: string, maxRaw: number, maxGzip: number, for
     });
   }
 
-  const initial = summarize(firstLoad);
-  if (initial.total.rawBytes > maxRaw) {
-    violations.push(`First load raw size is ${initial.total.rawBytes} B, exceeding ${maxRaw} B`);
-  }
-  if (initial.total.gzipBytes > maxGzip) {
-    violations.push(`First load gzip size is ${initial.total.gzipBytes} B, exceeding ${maxGzip} B`);
-  }
+  const measured = pages.map((page) => {
+    const onPage = page.product ? ` on /${page.product}` : "";
+    for (const [file, kind] of page.entry) {
+      if (kind !== "js" || !forbidden) continue;
+      const sources = Object.keys(manifest).filter((id) => manifest[id]?.file === file);
+      if ([file, ...sources].some((name) => forbidden.test(name))) {
+        violations.push(`${file} matches forbidden entry pattern ${forbidden}${onPage}`);
+      }
+    }
+    for (const [id, chunk] of Object.entries(manifest)) {
+      if (
+        id !== catalog &&
+        id.startsWith(`${CATALOG_PATH}/`) &&
+        id.endsWith(".json") &&
+        page.files.has(chunk.file)
+      ) {
+        violations.push(`${id} is in the first load alongside ${locale}${onPage}`);
+      }
+    }
+    const firstLoad = summarize([...page.files.keys()].map((file) => assets.get(file)!));
+    const { rawBytes, gzipBytes } = firstLoad.total;
+    if (rawBytes > maxRaw) {
+      violations.push(`First load raw size${onPage} is ${rawBytes} B, exceeding ${maxRaw} B`);
+    }
+    if (gzipBytes > maxGzip) {
+      violations.push(`First load gzip size${onPage} is ${gzipBytes} B, exceeding ${maxGzip} B`);
+    }
+    return { ...page, firstLoad };
+  });
+  const largest = measured.reduce((previous, page) =>
+    page.firstLoad.total.gzipBytes > previous.firstLoad.total.gzipBytes ? page : previous,
+  );
+  const lazy = [...assets.values()].filter(({ file }) => !largest.files.has(file));
   return {
     locale,
     limits: { rawBytes: maxRaw, gzipBytes: maxGzip },
-    firstLoad: initial,
+    ...(largest.product && { firstLoadProduct: largest.product }),
+    firstLoad: largest.firstLoad,
     lazy: summarize(lazy),
     violations,
   };

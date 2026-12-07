@@ -1,9 +1,11 @@
+import { resolveShellLocale } from "../i18n/locale.ts";
 import { createPersistence } from "../storage/persistence.ts";
 import { applyInitialTheme } from "./theme.ts";
 
 const { shell } = createPersistence();
-applyInitialTheme(
-  document,
-  { get: (key) => shell.get(key, "local", false) },
-  matchMedia("(prefers-color-scheme: dark)"),
+const preferences: Pick<typeof shell, "get"> = { get: (key) => shell.get(key, "local", false) };
+applyInitialTheme(document, preferences, matchMedia("(prefers-color-scheme: dark)"));
+document.documentElement.dataset.odBootLocale = resolveShellLocale(
+  preferences,
+  navigator.languages.length > 0 ? navigator.languages : [navigator.language],
 );
