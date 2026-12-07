@@ -4,6 +4,7 @@ import { registerVisualScenarios, type VisualScenario } from "./suite.ts";
 
 const game = "/studios/game";
 const fable = "/models/hub/fable-5-2";
+const fableReady = '[aria-label^="Curated Fable"], [data-game-id]';
 const superAgent = "/super-agent";
 const gameMarket = '[aria-label="Game market"]';
 const officialGame = '[data-game-id="screw-puzzle"] button';
@@ -55,9 +56,9 @@ const scenarios: VisualScenario[] = [
       await waitForGame(page);
     },
   },
-  studio("fable", fable, '[aria-label^="Curated Fable"]'),
+  studio("fable", fable, fableReady),
   {
-    ...studio("fable-preview", fable, '[aria-label^="Curated Fable"]'),
+    ...studio("fable-preview", fable, fableReady),
     interact: async (page) => {
       await page
         .getByRole("button", { name: /^Try game:/ })

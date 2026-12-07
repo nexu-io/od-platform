@@ -65,11 +65,7 @@ function menu(name: string) {
 }
 
 async function openPanel(page: Page, name: string) {
-  const panel = page
-    .locator(".hf-dock-tab-label")
-    .filter({ hasText: new RegExp(`^${name}$`) })
-    .filter({ visible: true })
-    .first();
+  const panel = page.getByRole("tab", { name, exact: true }).filter({ visible: true }).first();
   const railButton = page.getByRole("button", { name, exact: true }).filter({ visible: true });
   if (await railButton.count()) await railButton.first().click();
   await expect(panel).toBeVisible();
@@ -86,7 +82,7 @@ export function editorScenarios() {
     editorScenario("properties", "content", async (page) => {
       await openPanel(page, "Design");
       await page.locator(clip).first().click();
-      await expect(page.getByRole("button", { name: "Clear selection" })).toBeVisible();
+      await expect(page.locator(".motion-inspector-surface:visible").first()).toBeVisible();
     }),
     editorScenario("export", "content", async (page) => {
       await exportDialog(page);
@@ -105,7 +101,11 @@ export function editorScenarios() {
     ),
     editorScenario("export-format", "content", async (page) => {
       const dialog = await exportDialog(page);
-      await dialog.getByRole("combobox", { name: "Format" }).click();
+      const format = dialog.getByRole("combobox", { name: "Format" });
+      if (!(await format.isVisible())) {
+        await dialog.getByText("Export settings", { exact: true }).click();
+      }
+      await format.click();
       await expect(page.getByRole("option", { name: "MP4", exact: true })).toBeVisible();
     }),
     editorScenario("layout-menu", "content", menu("Panels and layout")),
