@@ -53,17 +53,20 @@ function renderRow(row: Row) {
 }
 
 export default class VisualReporter implements Reporter {
-  private readonly rows = new Map<string, Row>();
+  private readonly rows = new Map<string, Promise<Row>>();
 
-  async onTestEnd(test: TestCase, result: TestResult) {
+  onTestEnd(test: TestCase, result: TestResult) {
+    this.rows.set(test.id, this.readRow(test, result));
+  }
+
+  private async readRow(test: TestCase, result: TestResult): Promise<Row> {
     const attachment = result.attachments.find(({ name }) => name === "visual-row");
     if (attachment?.path) {
-      this.rows.set(test.id, JSON.parse(await readFile(attachment.path, "utf8")) as Row);
-      return;
+      return JSON.parse(await readFile(attachment.path, "utf8")) as Row;
     }
     const project = test.parent.project()?.name ?? "unknown";
     const { dpr } = visualRegression;
-    this.rows.set(test.id, {
+    return {
       page: test.title,
       profile: dpr === 1 ? project : `${project}-dpr${dpr}`,
       pixels: null,
@@ -71,11 +74,11 @@ export default class VisualReporter implements Reporter {
       missing: [`Capture ${result.status}`],
       captures: [],
       deltas: { anonymous: null, signedInAgainstPublic: null, signedInAgainstLegacy: null },
-    });
+    };
   }
 
   async onEnd() {
-    const rows = [...this.rows.values()].toSorted((left, right) =>
+    const rows = (await Promise.all(this.rows.values())).toSorted((left, right) =>
       (left.page + left.profile).localeCompare(right.page + right.profile),
     );
     await mkdir(visualOutput, { recursive: true });

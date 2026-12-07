@@ -6,6 +6,12 @@ const allowed = (url: URL) =>
   (url.protocol === "https:" || url.protocol === "http:") &&
   !/\/(?:logout|sign[-_]?out|callback)(?:\/|$)/i.test(decodeURIComponent(url.pathname));
 
+function publicRedirectHeaders(route: Route) {
+  const headers = route.request().headers();
+  const publicHeaders = new Set(["accept", "accept-language", "origin", "range"]);
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => publicHeaders.has(name)));
+}
+
 async function readPublic(
   route: Route,
   url: URL,
@@ -14,7 +20,13 @@ async function readPublic(
 ) {
   let current = url;
   for (let count = 0; count < 10 && allowed(current); count += 1) {
-    const response = await route.fetch({ url: current.href, maxRedirects: 0, timeout: 12_000 });
+    const headers = current.origin === url.origin ? undefined : publicRedirectHeaders(route);
+    const response = await route.fetch({
+      url: current.href,
+      maxRedirects: 0,
+      timeout: 12_000,
+      ...(headers ? { headers } : {}),
+    });
     const status = response.status();
     const { location } = response.headers();
     if (!redirectCodes.has(status) || !location) return route.fulfill({ response });
