@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import campaignFile from "../../registry/campaigns.json" with { type: "json" };
 import { motionSmoke } from "../env.ts";
 import { motionPaths } from "./motion-api.ts";
@@ -11,34 +11,38 @@ test.skip(
   "Requires the current composed shell build",
 );
 
+async function installCampaign(page: Page, context: BrowserContext, signedIn: boolean) {
+  await page.clock.install({ time: ends - 60_000 });
+  await context.route("**/__od/campaigns", (route) =>
+    route.fulfill({
+      headers: { date: "" },
+      json: campaignFile,
+    }),
+  );
+  await context.route(`**${motionPaths.account}*`, (route) =>
+    route.fulfill({
+      status: signedIn ? 200 : 401,
+      json: {
+        authenticated: signedIn,
+        authMode: "oidc",
+        upgradeHandoffEnabled: true,
+        ...(signedIn && {
+          user: { id: "test-user", appUserId: "test-app-user" },
+          billing: { plan: "free" },
+        }),
+      },
+    }),
+  );
+}
+
 for (const signedIn of [false, true]) {
   test(`Black Friday Pricing uses the same handoff and expires in place (signed in: ${signedIn})`, async ({
     page,
     context,
   }) => {
-    await page.clock.install({ time: ends - 60_000 });
+    await installCampaign(page, context, signedIn);
     await context.route("https://open-design.ai/cloud/dashboard?*", (route) =>
       route.fulfill({ contentType: "text/html", body: "<title>Billing console</title>" }),
-    );
-    await context.route("**/__od/campaigns", (route) =>
-      route.fulfill({
-        headers: { date: "" },
-        json: campaignFile,
-      }),
-    );
-    await context.route(`**${motionPaths.account}*`, (route) =>
-      route.fulfill({
-        status: signedIn ? 200 : 401,
-        json: {
-          authenticated: signedIn,
-          authMode: "oidc",
-          upgradeHandoffEnabled: true,
-          ...(signedIn && {
-            user: { id: "test-user", appUserId: "test-app-user" },
-            billing: { plan: "free" },
-          }),
-        },
-      }),
     );
     await page.goto("/motion/explore");
     const header = page.getByRole("banner");
@@ -105,3 +109,12 @@ for (const signedIn of [false, true]) {
     await expect(accountOffer).toHaveCount(0);
   });
 }
+
+test("localizes the Black Friday account plan label", async ({ page, context }) => {
+  await installCampaign(page, context, false);
+  await page.goto("/settings/appearance");
+  await page.locator("#od-settings-language").selectOption("de");
+  await page.goto("/settings/account");
+  const offer = page.getByRole("region", { name: /7 Tage unbegrenzt nutzen/u });
+  await expect(offer.getByText("Jahres-Pro & Max", { exact: true })).toBeVisible();
+});
