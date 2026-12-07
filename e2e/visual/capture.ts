@@ -35,7 +35,7 @@ interface Target {
 }
 
 const masks = [
-  "time",
+  "time, [role='timer']",
   ".od-frame select[aria-label=Workspace]",
   ".om-gallery-avatar",
   ".om-gallery-card img",
@@ -46,7 +46,7 @@ const masks = [
   "[data-amr-name]",
   "[data-amr-email]",
   "[data-amr-menu] img",
-  "[aria-label='Account menu'] .om-avatar",
+  ".om-account-trigger .om-avatar",
   ".od-settings__card:has(>strong) > :is(strong,span,p)",
 ];
 const freeze = `
