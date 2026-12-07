@@ -26,8 +26,7 @@ const READY_PATH = "/readyz";
 const REGISTRY_PATH = "/__od/registry";
 const API_PATH = "/api";
 const INSTALL_PATH = "/install.md";
-const OAUTH_METADATA_PATH = "/.well-known/:metadata{oauth-[^/]+}/*";
-const SERVICE_PREFIXES = ["/auth", "/mcp", "/oauth", "/connect", "/mcp-ui"];
+const SERVICE_PREFIXES = ["/auth", "/mcp", "/oauth", "/connect", "/mcp-ui", "/.well-known"];
 const LEGACY_API_SEGMENTS = new Set(migration.legacyApiSegments);
 const GATEWAY_RESOURCES = new Set([
   HEALTH_PATH,
@@ -42,8 +41,7 @@ export function gatewayOwnsPath(path: string, prefixes: readonly string[]): bool
     GATEWAY_RESOURCES.has(path) ||
     [API_PATH, ...SERVICE_PREFIXES, ...prefixes].some(
       (prefix) => path === prefix || path.startsWith(`${prefix}/`),
-    ) ||
-    /^\/\.well-known\/oauth-[^/]+(?:\/|$)/.test(path)
+    )
   );
 }
 
@@ -143,7 +141,6 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   app.all(`${API_PATH}/*`, (c) => forward(c, undefined));
   for (const prefix of new Set([...SERVICE_PREFIXES, ...prefixes]))
     app.all(`${prefix}/*`, (c) => forward(c, fallback));
-  app.all(OAUTH_METADATA_PATH, (c) => forward(c, fallback));
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
   if (!options.localRouting) {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));

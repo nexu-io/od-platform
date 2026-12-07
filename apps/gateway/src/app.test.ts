@@ -659,7 +659,7 @@ describe("gateway: Motion migration paths", () => {
     expect(await disabled.json()).toEqual({ error: "product_disabled", product: "game" });
     for (const path of [
       "/oauth2/token",
-      "/.well-known/other",
+      "/.well-known-other/metadata",
       "/install.md/extra",
       "/mcp-other/sse",
       "/favicon.svg/extra",

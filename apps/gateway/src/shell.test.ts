@@ -97,6 +97,14 @@ describe("gateway shell", () => {
     ["/web/inline-video.js", "http://motion.example/web/inline-video.js"],
     ["/web/inline-video.css", "http://motion.example/web/inline-video.css"],
     ["/design-system/brand/favicon.svg", "http://motion.example/design-system/brand/favicon.svg"],
+    [
+      "/design-system/brand/favicon-32.png",
+      "http://motion.example/design-system/brand/favicon-32.png",
+    ],
+    [
+      "/design-system/brand/apple-touch-icon.png",
+      "http://motion.example/design-system/brand/apple-touch-icon.png",
+    ],
     ["/guide-assets/viewer.css", "http://motion.example/guide-assets/viewer.css"],
     ["/web/catalog/covers.json", "http://motion.example/web/catalog/covers.json"],
     ["/web/inline-video.html", "http://motion.example/web/inline-video.html"],
@@ -112,6 +120,25 @@ describe("gateway shell", () => {
       expect(await response.text()).toBe(upstream);
     },
   );
+
+  it.each([
+    ["/.well-known", "text/html; charset=utf-8"],
+    ["/.well-known/missing", "application/json"],
+  ])("preserves the upstream 404 and content type for %s", async (path, contentType) => {
+    const app = createGateway({
+      registry,
+      shellDir,
+      fetch: async (request) =>
+        new Response(new URL(request.url).pathname, {
+          status: 404,
+          headers: { "Content-Type": contentType },
+        }),
+    });
+    const response = await app.request(path, { headers: accept });
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toBe(contentType);
+    expect(await response.text()).toBe(path);
+  });
 
   it.each([
     ["/healthz", { ok: true }],
@@ -421,7 +448,10 @@ describe("gateway shell", () => {
     ["/assets/missing.js", "GET", "text/html"],
     ["/assets/missing.js/", "GET", "text/html"],
     ["/assets/subdir/missing", "GET", "text/html"],
-    ["/.well-known/missing", "GET", "*/*"],
+    ["/motion/.well-known/missing", "GET", "*/*"],
+    ["/favicon.ico", "GET", "*/*"],
+    ["/sitemap.xml", "GET", "*/*"],
+    ["/motion/apple-touch-icon.png", "GET", "*/*"],
     ["/__od/missing", "GET", "*/*"],
     ["/__od/registry", "POST", "text/html"],
   ])("leaves %s (%s, Accept %s) as a 404", async (path, method, header) => {
