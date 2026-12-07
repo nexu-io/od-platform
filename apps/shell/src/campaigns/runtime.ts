@@ -10,9 +10,8 @@ import { billingEvent } from "../billing/telemetry.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { createCampaignFatigue } from "./fatigue.ts";
 import { projectPlacement, selectPlacements, type CampaignAudience } from "./selection.ts";
-import type { createCampaignSource } from "./source.ts";
+import { CAMPAIGNS_ID, type createCampaignSource } from "./source.ts";
 
-export const CAMPAIGNS_ID = "campaigns@1";
 const shellSlots = ["shell.banner", "shell.modal", "shell.pricingBadge"] as const;
 
 type ShellSlot = (typeof shellSlots)[number];

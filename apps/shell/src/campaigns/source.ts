@@ -7,6 +7,8 @@ import {
 } from "../../../../registry/campaign-schema.ts";
 import { readResponse, requestService } from "../service.ts";
 
+export const CAMPAIGNS_ID = "campaigns@1";
+
 export function createCampaignSource() {
   let campaigns: Campaign[] = [];
   let skew = 0;

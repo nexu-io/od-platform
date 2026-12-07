@@ -28,6 +28,7 @@ interface Ownership {
 export function hostStyles(shellSourceDir: string): Plugin[] {
   const root = shellSourceDir.endsWith(sep) ? shellSourceDir : `${shellSourceDir}${sep}`;
   const isShellCss = (id: string): boolean => CSS_ID.test(id) && id.startsWith(root);
+  let base = "/";
   return [
     {
       name: "od:host-styles:serve",
@@ -43,6 +44,9 @@ export function hostStyles(shellSourceDir: string): Plugin[] {
     {
       name: "od:host-styles:build",
       apply: "build",
+      configResolved(config) {
+        base = config.base;
+      },
       transformIndexHtml: {
         order: "post",
         handler(html, context) {
@@ -75,7 +79,7 @@ export function hostStyles(shellSourceDir: string): Plugin[] {
           }
           return html.replace(/<link\b[^>]*\brel="stylesheet"[^>]*>/g, (tag) => {
             const href = /\bhref="([^"]+)"/.exec(tag)?.[1] ?? "";
-            const file = href.replace(/^\//, "");
+            const file = href.startsWith(base) ? href.slice(base.length) : href;
             return owners.get(file)?.shell
               ? tag.replace(/^<link\b/, `<link ${HOST_ATTRIBUTE}`)
               : tag;

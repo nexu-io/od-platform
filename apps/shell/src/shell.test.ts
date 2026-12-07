@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { createProductBridge } from "./bridge/product-bridge.ts";
+import { createProductBridge, offerOf } from "./bridge/product-bridge.ts";
 import type { ShellProduct } from "./products/catalog.ts";
 import type { ShellRegistry } from "./registry.ts";
 import type { HistoryCoordinator } from "./routing/history.ts";
@@ -56,6 +57,24 @@ describe("resolveHome", () => {
 });
 
 describe("shellOffer", () => {
+  it("can generate the capability snapshot in native Node", () => {
+    const entry = new URL("./shell-offer.ts", import.meta.url).href;
+    const script = `
+      import { shellOffer } from ${JSON.stringify(entry)};
+      if (typeof window !== "undefined" || typeof document !== "undefined") process.exit(1);
+      console.log(JSON.stringify([shellOffer(), shellOffer("/product-service")]));
+    `;
+    const output = execFileSync(process.execPath, ["--input-type=module", "--eval", script], {
+      encoding: "utf8",
+    });
+    const registry = { products: [{ name: "alpha" }] };
+    const local = shellFor(registry).shell;
+    const configured = shellFor({ ...registry, services: { product: "/product-service" } }).shell;
+    expect(JSON.parse(output)).toEqual(
+      [local, configured].map((shell) => offerOf(shell.providersFor("alpha"))),
+    );
+  });
+
   it("offers the implemented and degraded capabilities at spec version 1", () => {
     const offer = shellOffer();
     expect(offer.specVersion).toBe("1");

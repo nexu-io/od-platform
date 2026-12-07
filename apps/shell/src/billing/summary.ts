@@ -1,5 +1,11 @@
 import { isPlainObject, type BillingSummary } from "@opendesignai/contracts";
 
+export function billingStatus(configured: boolean) {
+  return configured
+    ? {}
+    : ({ status: "degraded", reason: "The billing service is not configured" } as const);
+}
+
 export function billingSummary(raw: unknown): BillingSummary {
   if (!isPlainObject(raw) || raw.unavailable === true) return { available: false };
   const plan = typeof raw.plan === "string" ? raw.plan.trim().toLowerCase() : "";
