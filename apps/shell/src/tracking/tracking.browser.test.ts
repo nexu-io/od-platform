@@ -52,8 +52,8 @@ function setup(posthogEnabled: boolean) {
     }),
   );
   const persistence = createPersistence({ open: () => storage, dualWrite: false });
-  const tracking = createTracking("/fixture", persistence.shell);
-  return { tracking, entries, storage, batches, collected };
+  const openTracking = () => createTracking("/fixture", persistence.shell);
+  return { tracking: openTracking(), openTracking, entries, storage, batches, collected };
 }
 
 afterEach(() => {
@@ -128,6 +128,42 @@ it("links anonymous Tracert events to the signed-in user with the browser device
     ]);
   } finally {
     tracking.setConsent(false);
+  }
+});
+
+it("does not link a shared browser device to a second user after opening a new page", async () => {
+  const { tracking, openTracking, entries, collected } = setup(false);
+  entries.set(deviceKey, "first-device");
+  tracking.setIdentity("user-1");
+  await tracking.track("fixture", event);
+  await tracking.flush();
+  tracking.setIdentity(null, "peer");
+
+  const fresh = openTracking();
+  try {
+    fresh.setIdentity("user-2");
+    await fresh.track("fixture", event);
+    await fresh.flush();
+    fresh.expireIdentity();
+    const nextDevice = fresh.getDeviceId();
+    expect(nextDevice).not.toBe("first-device");
+    fresh.setIdentity("user-2");
+    await fresh.track("fixture", event);
+    await fresh.flush();
+
+    const links = collected.filter((item) => (item as { type: string }).type === "identify");
+    expect(links).toEqual([
+      expect.objectContaining({
+        identity: expect.objectContaining({ user_id: "user-1", device_id: "first-device" }),
+        previous_identity: expect.objectContaining({ anonymous_id: "first-device" }),
+      }),
+      expect.objectContaining({
+        identity: expect.objectContaining({ user_id: "user-2", device_id: nextDevice }),
+        previous_identity: expect.objectContaining({ anonymous_id: nextDevice }),
+      }),
+    ]);
+  } finally {
+    fresh.setConsent(false);
   }
 });
 

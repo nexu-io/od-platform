@@ -115,8 +115,8 @@ export function createSession(options: SessionOptions) {
     } else if (account.state === "signed-out" || account.state === "reauth-required") {
       const expired =
         account.state === "reauth-required" && previous.state !== "reauth-required" && hadSession;
-      const resetDevice = change === "logout" || expired;
-      tracking.setIdentity(null, fromPeer ? "peer" : resetDevice ? "reset" : "local");
+      if (expired && !fromPeer) tracking.expireIdentity();
+      else tracking.setIdentity(null, fromPeer ? "peer" : change === "logout" ? "reset" : "local");
     }
     update({
       account,
@@ -268,12 +268,13 @@ export function createSession(options: SessionOptions) {
       return Promise.resolve({ handled: true, kind: "auth_unavailable" });
     }
     if (failure.status !== 401 || !api.configured) return Promise.resolve({ handled: false });
+    if (!hadSession && failure.code?.toLowerCase() === "session_expired") {
+      hadSession = true;
+      optional(() => storage.set(hadSessionKey, "1", "session"));
+    }
     if (recovery) return recovery;
     if (failure.returnTo !== undefined) recoveryReturnTo = failure.returnTo;
-    const sessionExpired =
-      hadSession ||
-      view.account.state === "signed-in" ||
-      failure.code?.toLowerCase() === "session_expired";
+    const sessionExpired = hadSession || view.account.state === "signed-in";
     const outcome = { handled: true, kind: "auth_required", sessionExpired } as const;
     if (view.account.state === "reauth-required" || view.busy) return Promise.resolve(outcome);
     cancelRead();

@@ -10,6 +10,7 @@ import { captureTracert, initializeTracert } from "./tracert.ts";
 
 export const CONSENT_KEY = "tracking-consent";
 const DEVICE_KEY = "device-id";
+const DEVICE_SCOPE_KEY = "device-scope";
 const deviceFormat = /^[A-Za-z0-9._-]{8,128}$/;
 const deviceEncoder = new TextEncoder();
 
@@ -107,6 +108,34 @@ export function createTracking(
     userId = next;
   }
 
+  function expireIdentity() {
+    setIdentity(null, "peer");
+    try {
+      if (storage.get(DEVICE_SCOPE_KEY) === `${getDeviceId()}:reauth`) return;
+    } catch {
+      // fail-open: storage failure needs a fresh in-memory device.
+    }
+    setIdentity(null, "reset");
+    try {
+      storage.set(DEVICE_SCOPE_KEY, `${getDeviceId()}:reauth`);
+    } catch {
+      // fail-open: the reauthentication flow can still use the rotated in-memory ID.
+    }
+  }
+
+  function linkDevice() {
+    const id = getDeviceId();
+    const linked = `${id}:linked`;
+    try {
+      if (storage.get(DEVICE_KEY) !== id || storage.get(DEVICE_SCOPE_KEY) === linked) return false;
+      storage.set(DEVICE_SCOPE_KEY, linked);
+      return true;
+    } catch {
+      // fail-open: activity capture remains available with an unverified link state.
+      return false;
+    }
+  }
+
   async function readConfig(signal: AbortSignal) {
     try {
       const parsed = await api.configuration(signal);
@@ -191,7 +220,7 @@ export function createTracking(
       if (queued === "full") return hostErr("BUSY", "Tracking queue is full");
       if (queued === "disabled") return hostOk({ accepted: false });
     }
-    const captured = tracert ? captureTracert(tracert, product, userId, item) : null;
+    const captured = tracert ? captureTracert(tracert, product, userId, linkDevice, item) : null;
     if (
       !config.posthogEnabled &&
       captured?.status === "dropped" &&
@@ -229,6 +258,7 @@ export function createTracking(
     setConsent,
     syncConsent,
     setIdentity,
+    expireIdentity,
     getDeviceId,
     diagnostics,
   };

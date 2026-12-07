@@ -42,6 +42,7 @@ export function captureTracert(
   client: Tracert,
   product: string,
   userId: string | null,
+  linkDevice: () => boolean,
   event: StudioEvent,
 ) {
   // Reserve space for identify because the SDK changes identity even if enqueue fails.
@@ -59,7 +60,7 @@ export function captureTracert(
     device_timezone: event.device_timezone,
     utc_offset_minutes: event.utc_offset_minutes,
   });
-  if (userId) client.identify(userId);
+  if (userId && linkDevice()) client.identify(userId);
   return client.capture(event.event, event.properties, {
     uuid: event.event_id,
     timestamp: new Date(event.occurred_at),
