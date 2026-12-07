@@ -67,17 +67,30 @@ test("old provider settings URLs open the shell's Models section", async ({ page
   }
 });
 
-test("old Game bookmarks open the enabled Game product", async ({ page, baseURL }) => {
-  for (const [from, to] of [
-    ["/motion/studios/game", "/game"],
-    ["/studios/game/arcade", "/game/arcade"],
-    ["/motion/studios/game/arcade/level", "/game/arcade/level"],
-  ]) {
-    await page.goto(`${from}?source=old#play`);
-    await expect(page).toHaveURL(new URL(`${to}?source=old#play`, baseURL).href);
-    await expect(page.getByTestId("product-notice")).toHaveAttribute(
-      "data-od-notice",
-      "unavailable",
-    );
-  }
-});
+for (const enabled of [true, false]) {
+  test(`old Game bookmarks open ${enabled ? "Game" : "Motion"}`, async ({ page, baseURL }) => {
+    if (!enabled) {
+      await page.route("**/__od/registry", (route) =>
+        route.fulfill({ json: { products: [{ name: "motion" }] } }),
+      );
+    }
+
+    for (const [from, suffix] of [
+      ["/game", ""],
+      ["/game/arcade/level", "/arcade/level"],
+      ["/studios/game", ""],
+      ["/studios/game/arcade", "/arcade"],
+      ["/motion/studios/game", ""],
+      ["/motion/studios/game/arcade/level", "/arcade/level"],
+    ]) {
+      const query = "?game=arcade&source=old#play";
+      const target = enabled ? "/game" : "/motion/studios/game";
+      await page.goto(`${from}${query}`);
+      await expect(page, from).toHaveURL(new URL(`${target}${suffix}${query}`, baseURL).href);
+      await expect(page.getByTestId("product-notice")).toHaveAttribute(
+        "data-od-notice",
+        "unavailable",
+      );
+    }
+  });
+}

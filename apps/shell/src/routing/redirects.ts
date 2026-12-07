@@ -16,7 +16,12 @@ export interface RedirectRule {
 }
 
 export interface RedirectTable {
-  sections: { product: string; rules: RedirectRule[] }[];
+  sections: {
+    product: string;
+    unlessEnabled?: string;
+    productBookmarks?: Record<string, string>;
+    rules: RedirectRule[];
+  }[];
 }
 
 export interface Redirect {
@@ -49,10 +54,16 @@ const STATIC = /^[A-Za-z0-9._~-]+$/;
 /** @internal Exported for its tests; knip --production ignores it. */
 export class RedirectTableError extends Error {}
 
-/** Checks the table and prepares it for matching; throws on a malformed rule. */
-export function compileRedirects(table: RedirectTable): CompiledRule[] {
-  return table.sections.flatMap(({ product, rules }) =>
-    rules.map((rule) => {
+export function compileRedirects(table: RedirectTable, enabled: (product: string) => boolean) {
+  const sections = table.sections.filter(
+    ({ product, unlessEnabled }) =>
+      enabled(product) && (unlessEnabled === undefined || !enabled(unlessEnabled)),
+  );
+  const productBookmarks = sections.flatMap((section) =>
+    Object.entries(section.productBookmarks ?? {}),
+  );
+  const rules = sections.flatMap(({ product, rules: sectionRules }) =>
+    sectionRules.map((rule) => {
       const pattern = parsePattern(rule.from, rule);
       const target = parsePattern(rule.to, rule);
       const params = new Set(pattern.flatMap((s) => (s.kind === "param" ? [s.name] : [])));
@@ -72,6 +83,7 @@ export function compileRedirects(table: RedirectTable): CompiledRule[] {
       return { product, rule, pattern, target, trailingSlash: rule.to.endsWith("/") };
     }),
   );
+  return { rules, productBookmarks };
 }
 
 /** The redirect for a location, or null when no rule matches it. */

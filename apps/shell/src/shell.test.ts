@@ -501,6 +501,27 @@ describe("createShell", () => {
     ).toBeNull();
   });
 
+  it.each([
+    ["/game", "/motion/studios/game", null],
+    ["/game/arcade/level", "/motion/studios/game/arcade/level", null],
+    ["/studios/game", "/motion/studios/game", "/game"],
+    ["/studios/game/arcade/level", "/motion/studios/game/arcade/level", "/game/arcade/level"],
+  ])("routes %s according to whether Game is enabled", (pathname, motionTarget, gameTarget) => {
+    const motion = { name: "motion" };
+    const game = { name: "game" };
+    const search = "?game=arcade&source=old";
+    const hash = "#play";
+    const location = { pathname, search, hash };
+    const target = gameTarget ? `${gameTarget}${search}${hash}` : null;
+
+    expect(shellFor({ products: [motion] }).shell.redirect(location)).toBe(
+      `${motionTarget}${search}${hash}`,
+    );
+    expect(shellFor({ products: [motion, game] }).shell.redirect(location)).toBe(target);
+    expect(shellFor({ products: [game] }).shell.redirect(location)).toBe(target);
+    expect(shellFor({ products: [] }).shell.redirect(location)).toBeNull();
+  });
+
   it("keeps the registry's links and has no navigation until connected", () => {
     const { shell } = shellFor({ products: [], links: { mcpSetup: "/motion/mcp-setup" } });
     expect(shell.links).toEqual({ mcpSetup: "/motion/mcp-setup" });
