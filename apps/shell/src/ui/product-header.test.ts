@@ -71,25 +71,38 @@ it("uses one visible header and follows changes to the product's main landmark",
   expect(state.header).toBeNull();
 });
 
-it("waits for content when the product has no integrated header", async () => {
-  const root = document.createElement("div");
-  document.body.append(root);
-  const onReady = vi.fn<() => void>();
-  const disconnect = connectProductHeader(root, "fixture", "mount", vi.fn<SetProductHeader>(), {
-    onReady,
-    onMainChange: vi.fn<(main: HTMLElement | null) => void>(),
-  });
-  try {
-    expect(onReady).not.toHaveBeenCalled();
-    const main = document.createElement("main");
-    root.append(document.createElement("div"), document.createElement("section"), main);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(onReady).not.toHaveBeenCalled();
+it.each([false, true])(
+  "waits for content before reporting ready (integrated header: %s)",
+  async (withHeader) => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    if (withHeader) {
+      root.innerHTML = `<header>
+      <div data-od-header-slot="brand"></div><nav>Product tools</nav>
+      <div data-od-header-slot="actions"></div>
+    </header>`;
+    }
+    const onReady = vi.fn<() => void>();
+    const disconnect = connectProductHeader(root, "fixture", "mount", vi.fn<SetProductHeader>(), {
+      requireHeader: withHeader,
+      onReady,
+      onMainChange: vi.fn<(main: HTMLElement | null) => void>(),
+    });
+    try {
+      expect(onReady).not.toHaveBeenCalled();
+      const main = document.createElement("main");
+      root.append(document.createElement("div"), document.createElement("section"), main);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(onReady).not.toHaveBeenCalled();
 
-    main.textContent = "Workspace content";
-    await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
-  } finally {
-    disconnect();
-    root.remove();
-  }
-});
+      main.textContent = "Workspace content";
+      await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+      main.append("More content");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(onReady).toHaveBeenCalledOnce();
+    } finally {
+      disconnect();
+      root.remove();
+    }
+  },
+);

@@ -63,7 +63,7 @@ export function connectProductHeader(
   function reportReady() {
     if (!pending) return;
     if (callbacks?.requireHeader && !current) return;
-    if (![...root.childNodes].some(hasContent)) return;
+    if (![...(currentMain ?? root).childNodes].some(hasContent)) return;
     pending = false;
     callbacks?.onReady();
   }
@@ -158,8 +158,10 @@ export function connectProductHeader(
       current.main === main &&
       current.variant === variant &&
       current.fallback === fallbackChrome
-    )
+    ) {
+      reportReady();
       return;
+    }
     current = { product, owner, brand, actions, main, variant, fallback: fallbackChrome };
     setHeader(current);
     updateMain(main);

@@ -21,10 +21,6 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   const delay = mountDelay();
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
   const params = new URLSearchParams(location.search);
-  if (params.has("emptyMain")) {
-    const main = el.appendChild(el.ownerDocument.createElement("main"));
-    return { unmount: () => main.remove() };
-  }
   const bridge: MountContext["bridge"] = {
     ...ctx.bridge,
     invoke: async <T,>(...args: Parameters<MountContext["bridge"]["invoke"]>) => {
@@ -43,7 +39,8 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   const stopWatching = reportForeignUrls(router, ctx.basePath);
   const root = createRoot(el);
   const headerVariant = params.get("productHeader");
-  const content = <RouterProvider router={router} />;
+  const emptyMain = params.has("emptyMain");
+  const content = emptyMain ? null : <RouterProvider router={router} />;
   root.render(
     <ShellProvider context={context} sdk={sdk}>
       <AlphaContext value={{ sdk, ctx }}>
@@ -60,6 +57,8 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
             </header>
             <main>{content}</main>
           </>
+        ) : emptyMain ? (
+          <main />
         ) : (
           content
         )}
