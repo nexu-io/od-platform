@@ -272,10 +272,11 @@ of the legacy API during the migration.
 
 When the production Motion revision, the composed pin or the pilot revision changes, compare
 their server routes, client requests and external callback URLs. Keep every first segment
-still used on any of those revisions in the list. The `compose-motion` CI job checks the
-pinned server's quoted and regex path prefixes in the API entry point and route sources,
-including path constants and catalog routes mounted at `/api`. Review new dynamic route
-expressions and external callback configuration when updating the list.
+still used on any of those revisions in the list. The `compose-motion` CI job checks quoted
+and anchored regex path prefixes in the pinned API entry point, route sources and shared
+TypeScript files. It checks literal and `${base}`-prefixed catalog paths under `/api`, skips
+the registered `/api/motion` segment and excludes the CLI integration guide. Review new
+dynamic route expressions and external callback configuration when updating the list.
 
 Once Motion's deployed routes, clients and external callbacks all use `/api/motion/*`, remove
 the legacy list, the forwarding rule, the temporary registry reservation and their tests.
