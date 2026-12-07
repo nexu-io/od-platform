@@ -148,7 +148,7 @@ gateway uses) is dropped.
 ### Where a product's code and manifest come from
 
 The production composition resolves the manifest's optional preload exposures to the emitted
-module URLs and writes those URLs and optional loading markup to `.vite/od-startup.json`. The
+module URLs and writes those URLs and optional loading markup to `.od-startup.json`. The
 gateway reads that build artifact for the enabled product selected by the page URL or a legacy
 redirect. It inserts the loading markup into `#root` and publishes module preloads in the document
 and in its `Link` header. The registry and the build artifact contain public data. The gateway

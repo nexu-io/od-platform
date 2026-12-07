@@ -88,7 +88,7 @@ export function serveShell<E extends Env>(
   headers?: ShellHeaders,
 ): MiddlewareHandler<E> {
   const products = new Set(registry.products.map(({ name }) => name));
-  const { rules } = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
+  const redirects = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
   return async (c, next) => {
     const path = c.req.path;
     if (RESERVED_PATH.test(path) || path.includes("/.")) return next();
@@ -111,7 +111,7 @@ export function serveShell<E extends Env>(
     const indexPath = join(rootDir, "index.html");
     const location = !file || file.filename === indexPath ? new URL(c.req.url) : undefined;
     const documentPath = location?.pathname ?? path;
-    const redirect = location ? matchRedirect(rules, location, isInAppPath) : undefined;
+    const redirect = location ? matchRedirect(redirects.rules, location, isInAppPath) : undefined;
     let notFound = false;
     if (!file) {
       if (extname(path) || (ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))) return next();
@@ -124,14 +124,17 @@ export function serveShell<E extends Env>(
     }
 
     const isIndex = file.filename === indexPath;
-    const routeProduct =
-      redirect?.product ??
-      (documentPath === "/" ? registry.home : documentPath)?.split(/[/?#]/, 2)[1];
-    const product = routeProduct && products.has(routeProduct) ? routeProduct : undefined;
-    const startup = product ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
-    const rendered = isIndex
-      ? await renderDocument(await readFile(file.real, "utf8"), registry, product, startup?.real)
-      : undefined;
+    const startup = isIndex && !notFound ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
+    const rendered =
+      isIndex && location
+        ? await renderDocument(
+            await readFile(file.real, "utf8"),
+            registry,
+            location,
+            redirects,
+            startup?.real,
+          )
+        : undefined;
     let response: Response | void;
     if (rendered) {
       response = c.newResponse(

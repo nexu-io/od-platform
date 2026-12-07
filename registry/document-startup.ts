@@ -1,5 +1,8 @@
 import type { ProductLoadingEntry } from "../packages/contracts/src/manifest.ts";
 
-export const STARTUP_ASSET = ".vite/od-startup.json";
+export const STARTUP_ASSET = ".od-startup.json";
 
-export type DocumentStartup = Record<string, { loading?: ProductLoadingEntry; preload: string[] }>;
+export type DocumentStartup = Record<
+  string,
+  { loading?: ProductLoadingEntry; preload: string[]; needsProductService?: true }
+>;

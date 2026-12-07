@@ -17,3 +17,18 @@ export function resolveSettingsSection(section: unknown): SettingsSection | unde
   if (typeof section === "string" && Object.hasOwn(settingsSections, section))
     return section as SettingsSection;
 }
+
+export function legacySettingsLocation({ search, hash }: { search: string; hash: string }) {
+  const query = new URLSearchParams(search);
+  if (query.get("page") !== "settings") return;
+  const requested = query.get("section");
+  const section = resolveSettingsSection(requested);
+  if (requested && !section) return;
+  query.delete("page");
+  query.delete("section");
+  return {
+    pathname: section ? `/settings/${section}` : "/settings",
+    search: query.toString(),
+    hash,
+  };
+}

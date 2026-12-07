@@ -1,5 +1,11 @@
 import { readFile } from "node:fs/promises";
+import { isInAppPath } from "@opendesignai/contracts";
+import {
+  legacySettingsLocation,
+  resolveSettingsSection,
+} from "../../shell/src/ui/settings/sections.ts";
 import type { DocumentStartup } from "../../../registry/document-startup.ts";
+import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
 import type { PublishedRegistry } from "./registry.ts";
 
 const ROOT = '<div id="root"></div>';
@@ -15,16 +21,46 @@ async function readDocumentStartup(asset: string | undefined) {
   }
 }
 
+function selectProduct(
+  location: URL,
+  registry: PublishedRegistry,
+  redirects: ReturnType<typeof compileRedirects>,
+  startup: DocumentStartup,
+) {
+  const enabled = new Set(registry.products.map(({ name }) => name));
+  const canLoad = (product: string) => {
+    const entry = startup[product];
+    return entry && (!entry.needsProductService || registry.services?.product);
+  };
+  const { pathname } = location;
+  const atHome = /^\/+$/u.test(pathname);
+  if (atHome && legacySettingsLocation(location)) return;
+  const [, direct, section, ...rest] = pathname.split("/");
+  if (direct?.toLowerCase() === "settings" && rest.every((part) => !part)) {
+    if (!section || resolveSettingsSection(section)) return;
+  }
+  const productRoute = direct !== undefined && enabled.has(direct);
+  const redirect = matchShellRedirect(redirects, location, isInAppPath, productRoute);
+  const home = registry.home?.split(/[/?#]/, 2)[1];
+  const homeProduct =
+    home && enabled.has(home) ? home : registry.products.find(({ name }) => canLoad(name))?.name;
+  const product = redirect?.product ?? (productRoute ? direct : atHome ? homeProduct : undefined);
+  if (product && enabled.has(product) && canLoad(product)) return product;
+}
+
 export async function renderDocument(
   html: string,
   registry: PublishedRegistry,
-  product: string | undefined,
+  location: URL,
+  redirects: ReturnType<typeof compileRedirects>,
   asset: string | undefined,
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;
   const payload = JSON.stringify(registry).replaceAll("<", "\\u003c");
   const settings = `<script type="application/json" id="od-public-registry">${payload}</script>`;
-  const start = product ? (await readDocumentStartup(asset))?.[product] : undefined;
+  const startup = await readDocumentStartup(asset);
+  const product = startup ? selectProduct(location, registry, redirects, startup) : undefined;
+  const start = product ? startup?.[product] : undefined;
   const preload = Array.isArray(start?.preload)
     ? start.preload.filter((path) => typeof path === "string" && PRELOAD_PATH.test(path))
     : [];

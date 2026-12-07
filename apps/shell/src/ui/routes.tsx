@@ -7,7 +7,7 @@ import { Frame } from "./Frame.tsx";
 import { ProductStartup, ProductRoute } from "./ProductRoute.tsx";
 import { hasInjectedStartup } from "./product-startup.ts";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
-import { resolveSettingsSection } from "./settings/sections.ts";
+import { legacySettingsLocation } from "./settings/sections.ts";
 import { SettingsPage } from "./settings/SettingsPage.tsx";
 
 /**
@@ -48,15 +48,8 @@ function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
   const shell = useShell();
   const location = useLocation();
   const { t } = useShellLanguage();
-  const query = new URLSearchParams(location.search);
-  const requested = query.get("section");
-  const section = resolveSettingsSection(requested);
-  if (query.get("page") === "settings" && (!requested || section)) {
-    query.delete("page");
-    query.delete("section");
-    const pathname = section ? `/settings/${section}` : "/settings";
-    return <Navigate to={{ pathname, search: query.toString(), hash: location.hash }} replace />;
-  }
+  const settings = legacySettingsLocation(location);
+  if (settings) return <Navigate to={settings} replace />;
   const target = shell.redirect(location) ?? shell.home;
   if (target) return <ProductRedirect to={target} />;
   if (!registryAvailable) return <RegistryUnavailable />;

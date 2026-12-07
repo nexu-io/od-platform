@@ -52,6 +52,10 @@ const corpus: [string, unknown][] = [
   ["static app load", app({ loading, preload: ["./App", "./worker/Entry"] })],
   ["non-string markup", app({ loading: { ...loading, html: [] } })],
   ["non-string CSS", app({ loading: { ...loading, css: 1 } })],
+  [
+    "Unicode loading limits",
+    app({ loading: { ...loading, html: "😀".repeat(16384), css: "😀".repeat(8192) } }),
+  ],
   ["unversioned static load", app({ loading: { html: "<div></div>", css: "" } })],
   ["invalid header flag", app({ loading: { ...loading, providesHeader: "true" } })],
   ["duplicate preloads", app({ preload: ["./App", "./App"] })],

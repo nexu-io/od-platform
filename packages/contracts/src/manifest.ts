@@ -324,10 +324,10 @@ function validateLoading(entry: unknown): ManifestProblem[] {
   if (!isPlainObject(entry)) return [problem(path, "must be an object", entry)];
   const problems = validateString(entry.version, `${path}.version`, ENTRY_VERSION);
   const { html, css, providesHeader } = entry;
-  if (typeof html !== "string" || html.length === 0 || html.length > 16384) {
+  if (typeof html !== "string" || html === "" || [...html].length > 16384) {
     problems.push(problem(`${path}.html`, "must be a string of 1 to 16384 characters", html));
   }
-  if (typeof css !== "string" || css.length > 8192) {
+  if (typeof css !== "string" || [...css].length > 8192) {
     problems.push(problem(`${path}.css`, "must be a string of up to 8192 characters", css));
   }
   if ("providesHeader" in entry && typeof providesHeader !== "boolean") {

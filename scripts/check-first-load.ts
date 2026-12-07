@@ -2,6 +2,7 @@ import { existsSync, globSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
+import { STARTUP_ASSET, type DocumentStartup } from "../registry/document-startup.ts";
 
 type AssetKind = "js" | "css";
 type Size = { rawBytes: number; gzipBytes: number };
@@ -74,6 +75,13 @@ function check(dir: string, locale: string, maxRaw: number, maxGzip: number, for
   const manifest: Manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const catalog = `${CATALOG_PATH}/${locale}.json`;
   const entry = htmlAssets(html);
+  const startupPath = join(dir, STARTUP_ASSET);
+  if (existsSync(startupPath)) {
+    const startup = JSON.parse(readFileSync(startupPath, "utf8")) as DocumentStartup;
+    for (const { preload } of Object.values(startup)) {
+      for (const href of preload) entry.set(htmlAssetPath(href), "js");
+    }
+  }
   const firstLoadFiles = new Map(entry);
   addCatalogAssets(catalog, manifest, firstLoadFiles);
   const violations: string[] = [];

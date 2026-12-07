@@ -10,7 +10,7 @@ import {
 } from "@opendesignai/contracts";
 import {
   compileRedirects,
-  matchRedirect,
+  matchShellRedirect,
   type RedirectTable,
 } from "../../../registry/shell-routes.ts";
 import { createBilling } from "./billing/billing.ts";
@@ -113,7 +113,7 @@ export function createShell(options: ShellOptions): Shell {
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
   const productsByName = new Map(products.map((product) => [product.name, product]));
-  const { rules, productBookmarks } = compileRedirects(redirectTable as RedirectTable, (product) =>
+  const redirects = compileRedirects(redirectTable as RedirectTable, (product) =>
     productsByName.has(product),
   );
   const storageSettings = new Map(
@@ -324,16 +324,7 @@ export function createShell(options: ShellOptions): Shell {
     },
     navigation: unconnected,
     redirect(location, { productRoute } = { productRoute: false }) {
-      const { pathname } = location;
-      const bookmark = productBookmarks.find(
-        ([from]) => pathname === from || pathname.startsWith(`${from}/`),
-      );
-      if (productRoute && !bookmark) return null;
-      let targetPath = pathname;
-      if (bookmark) targetPath = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
-      else if (pathname === "/" && isAttributedHome(location.search, location.hash))
-        targetPath = "/explore";
-      return matchRedirect(rules, { ...location, pathname: targetPath }, isInAppPath)?.to ?? null;
+      return matchShellRedirect(redirects, location, isInAppPath, productRoute)?.to ?? null;
     },
     providersFor(product, guardActive = () => true) {
       const host: ChromeHost = {
@@ -385,20 +376,6 @@ export function createShell(options: ShellOptions): Shell {
 
 /** @internal Re-exported for existing shell callers. */
 export { shellOffer };
-
-function isAttributedHome(search: string, hash: string): boolean {
-  const query = new URLSearchParams(search);
-  const checkout = query.get("checkout");
-  return (
-    (checkout === "success" ||
-      checkout === "cancel" ||
-      [...query.keys()].some((key) => key.startsWith("utm_") || key.startsWith("od_entry_"))) &&
-    !["page", "project", "session"].some((key) => query.has(key)) &&
-    query.get("templates") !== "1" &&
-    query.get("hostChrome") !== "1" &&
-    !hash.startsWith("#project/")
-  );
-}
 
 /**
  * `home` from the registry when it leads into an enabled product (B2 decision 4); otherwise
