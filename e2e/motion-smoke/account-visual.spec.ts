@@ -100,7 +100,10 @@ for (const width of [390, 1440]) {
         await expect(panel).toHaveCSS("width", "258px");
         await expect(panel).toHaveCSS("border-radius", "10px");
         await expect(panel).toHaveCSS("background-color", palettes[theme].menu);
-        await expect(panel.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+        const settings = panel.getByRole("link", { name: "Settings", exact: true });
+        await expect(settings).toBeVisible();
+        await expect(settings).toHaveCSS("display", "flex");
+        await expect(settings).toHaveCSS("justify-content", "space-between");
         await expect(panel.getByRole("button", { name: /Language.*English/u })).toBeVisible();
         await expect(panel.getByRole("link", { name: /What's new/u })).toBeVisible();
         if (state === "guest") {
