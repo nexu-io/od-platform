@@ -47,6 +47,14 @@ it("queues complete main gateway publications so adjacent releases can share his
   expect(concurrency).toMatch(/^ {2}queue: max$/m);
 });
 
+it("registers gr-a releases only when a predecessor was supplied", () => {
+  const publish = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
+  const register = publish.split(/^  register:$/m)[1]?.split(/^  register-production:$/m)[0];
+  expect(register).toMatch(
+    /name: Register the gateway image with Orbit\n\s+if: inputs\.gra_predecessor_digest != ''/,
+  );
+});
+
 describe.each(workflows)("%s", (name) => {
   const text = readFileSync(join(WORKFLOWS, name), "utf8");
   const uses = [...text.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)(.*)$/gm)].map((match) => ({

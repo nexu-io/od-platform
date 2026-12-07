@@ -7,6 +7,12 @@ on:
         description: Compose the pinned Motion package into the gateway image
         type: boolean
         default: true
+      gra_predecessor_digest:
+        description: Digest currently deployed in gr-a. Required for gr-a registration.
+        type: string
+      gra_recovery_digests:
+        description: Additional deployed gateway digests to recover for gr-a, one per line
+        type: string
   push:
     branches: [main]
 
@@ -85,6 +91,8 @@ jobs:
         shell: bash
     env:
       IMAGE: ghcr.io/nexu-io/od-platform-gateway
+      OD_GATEWAY_GRA_PREDECESSOR: ${{ inputs.gra_predecessor_digest }}
+      OD_GATEWAY_GRA_RECOVERY: ${{ inputs.gra_recovery_digests }}
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       motion: ${{ steps.build.outputs.motion }}
@@ -92,6 +100,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate gr-a publication inputs
+        env:
+          COMPOSE_MOTION: ${{ needs.build-motion.result == 'success' }}
+        run: |
+          if [[ -n "$OD_GATEWAY_GRA_PREDECESSOR" || -n "$OD_GATEWAY_GRA_RECOVERY" ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main || "$COMPOSE_MOTION" != true ||
+                  ! "$OD_GATEWAY_GRA_PREDECESSOR" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "A gr-a publication requires a composed main build and an observed predecessor digest." >&2
+              exit 1
+            fi
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.build-motion.result == 'success'
         with:
@@ -125,6 +144,7 @@ jobs:
             --label org.opencontainers.image.source=https://github.com/nexu-io/od-platform \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "ai.opendesign.motion.revision=$motion" \
+            --label "ai.opendesign.gateway.gra-predecessor=$OD_GATEWAY_GRA_PREDECESSOR" \
             --tag "$IMAGE:sha-$GITHUB_SHA$suffix" \
             --tag "$IMAGE:sha-${GITHUB_SHA:0:12}$suffix" \
             --tag "$IMAGE:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT$suffix" \
@@ -181,6 +201,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Register the gateway image with Orbit
+        if: inputs.gra_predecessor_digest != ''
         env:
           ORBIT_APP_ID: ${{ vars.ORBIT_OD_GRA_APP_ID }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_GRA_BUILD_TOKEN }}
@@ -190,7 +211,7 @@ jobs:
   register-production:
     name: Register production Orbit release
     needs: [publish, register]
-    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != ''
+    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != '' && inputs.gra_predecessor_digest == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: orbit-production

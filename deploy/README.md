@@ -89,3 +89,29 @@ variable, one per line, before building the replacement image. Rollbacks to an
 earlier image also restore its own retention set. Tabs loaded from a newer release
 can fail to load its chunks after rollback. Check asset coverage against the
 active image before a cutover or rollback.
+
+### gr-a gateway registration
+
+Use the Orbit observation to pin the currently deployed gateway, even when that image
+falls outside the publication window. Resolve the healthy digest and pass it to the
+manual publication on main.
+
+```sh
+predecessor=$(bash scripts/check-gra-gateway-assets.sh "$GRA_LANE_ID" "$GRA_GATEWAY_APP_ID") &&
+  gh workflow run publish-gateway-image.yml --ref main \
+    -f gra_predecessor_digest="$predecessor"
+```
+
+The workflow registers a gr-a release only when the build includes the required
+predecessor. It records that digest on the candidate image. Use
+`gra_recovery_digests` for any earlier deployments whose assets also need recovery.
+Supply full digests, one per line.
+
+After smoke and registration, compare the candidate against the current Orbit
+observation before syncing its exact release ID. If the preflight fails, rebuild
+against the newly observed digest. Run gr-a gateway syncs sequentially and perform
+the check after the prior sync is healthy.
+
+```sh
+bash scripts/check-gra-gateway-assets.sh "$GRA_LANE_ID" "$GRA_GATEWAY_APP_ID" "$CANDIDATE_DIGEST"
+```
