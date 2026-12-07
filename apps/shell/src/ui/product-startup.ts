@@ -24,15 +24,14 @@ export function preserveInjectedStartup(root: HTMLElement) {
   observer.observe(root, { childList: true, subtree: true });
 }
 
-export function finishProductStartup(product: string, present: () => void) {
+export function finishProductStartup(product: string, present: () => boolean) {
   const startup = injectedStartup();
   if (startup?.getAttribute(startupMarker) !== product) {
     present();
     return;
   }
   const update = () => {
-    flushSync(present);
-    startup.remove();
+    if (flushSync(present)) startup.remove();
   };
   if (
     typeof document.startViewTransition === "function" &&

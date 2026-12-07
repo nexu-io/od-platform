@@ -78,9 +78,10 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         // Let the product's responsive layout measure the populated slots before the first visible frame.
         frameId = requestAnimationFrame(() => {
           finishProductStartup(product.name, () => {
-            if (!active) return;
+            if (!active) return false;
             setPresentedOwner?.(owner);
             setPresented(true);
+            return true;
           });
         });
       });
