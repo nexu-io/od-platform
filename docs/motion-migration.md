@@ -182,9 +182,9 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
   keep working. The table is data, `registry/redirects.json`, run by the shell's generic
   matcher ([the shell](shell.md#redirects)); its tests cover every row below. Motion does not
   keep the old paths.
-- **Old links on `/` are Motion's to read.** Links to `/` with a query string or a hash (the
-  links `resolveLegacyQueryRedirect` handles today, and links from embeds) go to `/motion/` as
-  they are; Motion reads them under its new base path (B3).
+- **Old links on `/`.** The shell opens its settings for `page=settings` bookmarks that name a
+  shell section or omit the section. Other links to `/` with a query string or a hash go to
+  `/motion/`, where Motion reads them under its base path (B3).
   [Old links on `/`](#old-links-on-) has the rule.
 - **Owners are decided for the pilot.** Every page in the first table is Motion's: Explore,
   Assets, Models (model hub and model overview), Design, the Agent placeholder, Templates,
@@ -227,29 +227,37 @@ URLs that are not Motion's:
 | `/404` (87), `*` (88)                       | unchanged                                                                     | shell |
 | `/` (47, redirects to `/explore` today)     | `/`, redirecting to the registry's `home`, `/motion/explore` during the pilot | shell |
 | `/game` (66), `/studios/game` (61)          | `/game`                                                                       | Game  |
+| `/studios/game/*`, `/motion/studios/game/*` | `/game/*`                                                                     | Game  |
 
 `/studios/game` goes to `/game`, ahead of Motion's `/studios/:studioId`: the shell's matcher
 prefers a static segment to a parameter, whatever the order of the rules. After the move the
 two products no longer share `/studios`.
 
+When Game is enabled, the shell also redirects `/motion/studios/game` and preserves subpaths,
+query strings and fragments from both bookmark forms. When Motion is enabled and Game is
+disabled, `/game` and its subpaths retain Motion's cached redirects. With `OD_SHELL_DIR` set,
+GET and HEAD navigation accepting HTML at their `/studios/game` destinations loads the shell.
+The gateway still forwards other GET and HEAD requests at those destinations to Motion.
+
+Old `/settings/providers` links and root bookmarks with `page=settings&section=providers` both
+open the shell's Models section. Other supported settings sections retain their shell URLs.
+
 ### Old links on `/`
 
 Today Motion's index route reads old links on `/` itself (`LegacyQueryRedirect`,
 `studio/src/router/LegacyQueryRedirect.tsx`): `/?page=<page>` bookmarks, links that open a
-project, and the links of DSH embeds. The shell does not read them; it forwards them.
+project, and the links of DSH embeds.
 
-- **The rule.** A URL whose path is `/` and that has a query string or a hash goes to
-  `/motion/` with both as they are (`{ "from": "/", "when": "query-or-hash" }` in
-  `registry/redirects.json`). The matcher's tests cover these (`redirects.test.ts`), the
-  browser tests two of the kinds (`redirects.spec.ts`):
+- **The rule.** After handling shell settings bookmarks, the shell sends root URLs with a query
+  or hash to `/motion/` and preserves both. The `query-or-hash` rule in `registry/redirects.json`
+  is covered by `redirects.test.ts` and `redirects.spec.ts`.
   - `/?page=skills` → `/motion/?page=skills`
   - `/?project=p_1#project/p_1` → `/motion/?project=p_1#project/p_1`
   - `/#project/p_1` → `/motion/#project/p_1`
   - `/?session=s_1` → `/motion/?session=s_1`
   - `/?embed=1&hostChrome=1#project/p_1` → `/motion/?embed=1&hostChrome=1#project/p_1`
-- **Ahead of `home`.** The shell tries the rule first. Only `/` with neither a query string
-  nor a hash (`/?` counts as neither) goes to `home`. While Motion is not enabled the rule does
-  not apply, and every `/` goes to `home` without its query string and hash.
+- **Ahead of `home`.** The shell falls back to `home` for a bare `/` or `/?`. When Motion is
+  disabled, root URLs outside the settings bookmarks also go to `home`.
 - **B3 keeps the reading.** Under the basename Motion's router sees `/motion/?page=skills` as
   `/?page=skills`, exactly what `LegacyQueryRedirect` reads today, so it keeps working there
   and must stay: without it, old bookmarks, links in sent emails and DSH embeds would land on

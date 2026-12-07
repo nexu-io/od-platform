@@ -9,6 +9,8 @@ export const settingsSections = {
 
 export type SettingsSection = keyof typeof settingsSections;
 
-export function isSettingsSection(section: unknown): section is SettingsSection {
-  return typeof section === "string" && Object.hasOwn(settingsSections, section);
+export function resolveSettingsSection(section: unknown): SettingsSection | undefined {
+  if (section === "providers") return "models";
+  if (typeof section === "string" && Object.hasOwn(settingsSections, section))
+    return section as SettingsSection;
 }

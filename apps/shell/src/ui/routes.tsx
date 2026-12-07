@@ -5,6 +5,7 @@ import { useShell, useShellLanguage } from "./context.ts";
 import { Frame } from "./Frame.tsx";
 import { ProductRoute } from "./ProductRoute.tsx";
 import { NotFound, RouteError } from "./RouteNotice.tsx";
+import { resolveSettingsSection } from "./settings/sections.ts";
 import { SettingsPage } from "./settings/SettingsPage.tsx";
 
 /**
@@ -39,8 +40,18 @@ export function createShellRouter(shell: Shell) {
 
 function HomeRoute() {
   const shell = useShell();
-  const target = shell.redirect(useLocation()) ?? shell.home;
+  const location = useLocation();
   const { t } = useShellLanguage();
+  const query = new URLSearchParams(location.search);
+  const requested = query.get("section");
+  const section = resolveSettingsSection(requested);
+  if (query.get("page") === "settings" && (!requested || section)) {
+    query.delete("page");
+    query.delete("section");
+    const pathname = section ? `/settings/${section}` : "/settings";
+    return <Navigate to={{ pathname, search: query.toString(), hash: location.hash }} replace />;
+  }
+  const target = shell.redirect(location) ?? shell.home;
   if (target) return <Navigate to={target} replace />;
   return <p data-testid="empty-registry">{t("No products are enabled in this environment.")}</p>;
 }
@@ -52,8 +63,12 @@ function HomeRoute() {
  * the exact name renders the product's route, and nothing of the product loads otherwise.
  */
 function ExactProductRoute({ product }: { product: ShellProduct }) {
-  const segment = useLocation().pathname.split("/")[1];
+  const shell = useShell();
+  const location = useLocation();
+  const segment = location.pathname.split("/")[1];
   if (segment !== product.name) return <NotFound />;
+  const target = shell.redirect(location, { productRoute: true });
+  if (target) return <Navigate to={target} replace />;
   return <ProductRoute product={product} />;
 }
 

@@ -30,6 +30,7 @@ describe("gateway shell", () => {
       "assets/app-aB2_cD3-.js": "fixture script",
       "assets/icon.svg": "<svg/>",
       "assets/help.html": "<!doctype html><title>Help</title>",
+      "favicon.svg": "static collision",
       ".vite/manifest.json": "{}",
       "assets/.internal.json": "{}",
       "api/other/projects": "static collision",
@@ -83,6 +84,26 @@ describe("gateway shell", () => {
     ["/install.md", "http://motion.example/install.md"],
     ["/connect/config", "http://motion.example/connect/config"],
     ["/mcp-ui/example.html", "http://motion.example/mcp-ui/example.html"],
+    [
+      "/design-system/fonts/example.woff2",
+      "http://motion.example/design-system/fonts/example.woff2",
+    ],
+    ["/editor-assets/entry.js", "http://motion.example/editor-assets/entry.js"],
+    [
+      "/editor-assets/openmotion-edit-0123456789abcdef.cjs",
+      "http://motion.example/editor-assets/openmotion-edit-0123456789abcdef.cjs",
+    ],
+    ["/guide-assets/viewer.js", "http://motion.example/guide-assets/viewer.js"],
+    ["/web/inline-video.js", "http://motion.example/web/inline-video.js"],
+    ["/web/inline-video.css", "http://motion.example/web/inline-video.css"],
+    ["/design-system/brand/favicon.svg", "http://motion.example/design-system/brand/favicon.svg"],
+    ["/guide-assets/viewer.css", "http://motion.example/guide-assets/viewer.css"],
+    ["/web/catalog/covers.json", "http://motion.example/web/catalog/covers.json"],
+    ["/web/inline-video.html", "http://motion.example/web/inline-video.html"],
+    ["/icons/timeline/audio.svg", "http://motion.example/icons/timeline/audio.svg"],
+    ["/preview-browser-export.js", "http://motion.example/preview-browser-export.js"],
+    ["/favicon.svg", "http://motion.example/favicon.svg"],
+    ["/__hyperframes_config", "http://motion.example/__hyperframes_config"],
   ])(
     "keeps the upstream response for %s ahead of static files and HTML fallback",
     async (path, upstream) => {
@@ -131,6 +152,17 @@ describe("gateway shell", () => {
     "/MCP-UI/example.html",
     "/install.md/",
     "/install.md/extra",
+    "/DESIGN-SYSTEM/fonts/example.woff2",
+    "/EDITOR-ASSETS/entry.js",
+    "/GUIDE-ASSETS/viewer.css",
+    "/WEB/catalog/covers.json",
+    "/ICONS/timeline/audio.svg",
+    "/favicon.svg/",
+    "/favicon.svg/extra",
+    "/FAVICON.SVG",
+    "/__hyperframes_config/",
+    "/__hyperframes_config/extra",
+    "/preview-browser-export.js/extra",
   ])("keeps an unmatched gateway or asset path %s out of the shell", async (path) => {
     const response = await gateway().request(path, { headers: accept });
     expect.soft(response.status).toBe(404);
@@ -138,6 +170,42 @@ describe("gateway shell", () => {
     expect(body).not.toContain(page);
     expect(body).not.toContain("static collision");
   });
+
+  it.each(["/game?cut=1", "/game/arcade/level?cut=1"])(
+    "keeps HTML navigation in the shell after the legacy redirect from %s",
+    async (path) => {
+      const location = `/studios${path}`;
+      const app = createGateway({
+        registry,
+        shellDir,
+        fetch: async (request) =>
+          new URL(request.url).pathname.startsWith("/game")
+            ? new Response(null, { status: 301, headers: { location } })
+            : new Response("Motion standalone page", {
+                status: 404,
+                headers: { "content-type": "text/html", vary: "Accept-Encoding" },
+              }),
+      });
+      const shortcut = await app.request(path, { headers: accept });
+      expect(shortcut.status).toBe(301);
+      expect(shortcut.headers.get("location")).toBe(location);
+
+      const response = await app.request(location, { headers: accept });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("vary")).toBe("Accept");
+      expect(await response.text()).toBe(page);
+
+      const head = await app.request(location, { method: "HEAD", headers: accept });
+      expect(head.status).toBe(200);
+      expect(await head.text()).toBe("");
+
+      const upstream = await app.request(location, { headers: { accept: "text/html;q=0" } });
+      expect(upstream.status).toBe(404);
+      expect(upstream.headers.get("vary")).toBe("Accept-Encoding, Accept");
+      expect(await upstream.text()).toBe("Motion standalone page");
+    },
+  );
 
   it.each([
     "/external.txt",
@@ -178,6 +246,9 @@ describe("gateway shell", () => {
     ["/", "GET"],
     ["/motion/projects/draft.v2?tab=mine", "GET"],
     ["/motion/projects/draft.v2", "HEAD"],
+    ["/assets", "GET"],
+    ["/assets/00000000-0000-4000-8000-000000000001?tab=mine", "GET"],
+    ["/assets/album-1/", "HEAD"],
   ])("serves non-cacheable HTML for %s (%s)", async (path, method) => {
     const response = await gateway().request(path, { method, headers: accept });
     expect(response.status).toBe(200);
@@ -312,6 +383,9 @@ describe("gateway shell", () => {
     ["/motion/projects", "GET", "text/html;q=0, */*"],
     ["/motion/projects", "POST", "text/html"],
     ["/assets/missing.js", "GET", "text/html"],
+    ["/assets/missing.js/", "GET", "text/html"],
+    ["/assets/subdir/missing", "GET", "text/html"],
+    ["/assets/album-1", "GET", "*/*"],
     ["/.well-known/missing", "GET", "text/html"],
     ["/__od/missing", "GET", "text/html"],
     ["/__od/registry", "POST", "text/html"],

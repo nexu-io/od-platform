@@ -109,6 +109,15 @@ describe("shellOffer", () => {
 });
 
 describe("chrome@1 settings", () => {
+  it("opens Models when a product asks for the legacy Providers section", async () => {
+    const { shell } = shellFor({ products: [{ name: "alpha" }] });
+    const navigate = vi.fn<typeof shell.navigation.navigate>();
+    shell.navigation = { ...shell.navigation, navigate };
+    const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
+    await bridge.invoke("chrome@1", "openSettings", { section: "providers" });
+    expect(navigate).toHaveBeenCalledWith("/settings/models");
+  });
+
   it("acknowledges known sections and sends unknown sections to settings home", async () => {
     const { shell } = shellFor({ products: [{ name: "alpha" }] });
     const navigate = vi.fn<typeof shell.navigation.navigate>();
@@ -446,6 +455,27 @@ describe("createShell", () => {
       "/motion/editor/p_1?from=mail#top",
     );
     expect(shellFor({ products: [{ name: "alpha" }] }).shell.redirect(location)).toBeNull();
+  });
+
+  it("redirects Motion Game subpaths only at the Game bookmark prefix and with Game enabled", () => {
+    const motion = { name: "motion" };
+    const game = { name: "game" };
+    const location = {
+      pathname: "/motion/studios/game/arcade/level",
+      search: "?cut=1",
+      hash: "#play",
+    };
+    const productRoute = { productRoute: true };
+    expect(shellFor({ products: [motion, game] }).shell.redirect(location, productRoute)).toBe(
+      "/game/arcade/level?cut=1#play",
+    );
+    expect(shellFor({ products: [motion] }).shell.redirect(location, productRoute)).toBeNull();
+    expect(
+      shellFor({ products: [motion, game] }).shell.redirect(
+        { ...location, pathname: "/motion/studios/gamepad/arcade/level" },
+        productRoute,
+      ),
+    ).toBeNull();
   });
 
   it("keeps the registry's links and has no navigation until connected", () => {

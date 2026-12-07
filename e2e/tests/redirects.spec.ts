@@ -13,6 +13,10 @@ test("old URLs move under their product, with the query string and the hash", as
     ["/studios/game", "/game"],
     ["/studios/shorts", "/motion/studios/shorts"],
     ["/?page=skills&embed=1#project/p_2", "/motion/?page=skills&embed=1#project/p_2"],
+    [
+      "/?page=settings&section=brand-kit&kit=kit_1#details",
+      "/motion/?page=settings&section=brand-kit&kit=kit_1#details",
+    ],
     ["/#project/p_3", "/motion/#project/p_3"],
     // A backslash in the query or the hash does not stop the redirect.
     ["/editor/p_4?next=a\\b#project/\\x", "/motion/editor/p_4?next=a\\b#project/\\x"],
@@ -41,5 +45,31 @@ test("unknown and hostile URLs stay in the app and show not found", async ({ pag
     await expect(page.getByTestId("not-found"), path).toBeVisible();
     expect(new URL(page.url()).origin, path).toBe(origin);
     expect(page.url(), path).not.toContain("/motion");
+  }
+});
+
+test("old provider settings URLs open the shell's Models section", async ({ page, baseURL }) => {
+  for (const from of [
+    "/settings/providers?embed=1#settings",
+    "/?page=settings&section=providers&embed=1#settings",
+  ]) {
+    await page.goto(from);
+    await expect(page).toHaveURL(new URL("/settings/models?embed=1#settings", baseURL).href);
+    await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
+  }
+});
+
+test("old Game bookmarks open the enabled Game product", async ({ page, baseURL }) => {
+  for (const [from, to] of [
+    ["/motion/studios/game", "/game"],
+    ["/studios/game/arcade", "/game/arcade"],
+    ["/motion/studios/game/arcade/level", "/game/arcade/level"],
+  ]) {
+    await page.goto(`${from}?source=old#play`);
+    await expect(page).toHaveURL(new URL(`${to}?source=old#play`, baseURL).href);
+    await expect(page.getByTestId("product-notice")).toHaveAttribute(
+      "data-od-notice",
+      "unavailable",
+    );
   }
 });

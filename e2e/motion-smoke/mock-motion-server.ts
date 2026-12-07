@@ -185,6 +185,7 @@ ${clip}
   const history = [snapshot(files, 0, "Create project", createdAt)];
   let currentIndex = 0;
   let nextSeq = 1;
+  let editorConnected = false;
   const currentSnapshot = () => history[currentIndex]!;
   const projectRevision = () => (editor ? currentSnapshot().entry.revision : "smoke-revision");
   const navigation = () => {
@@ -329,9 +330,17 @@ ${clip}
       pathname === motionPaths.events &&
       searchParams.get("projectId") === projectId
     ) {
+      // The editor fixture buffers responses, so stop reconnecting after the handshake.
+      if (editorConnected) {
+        response.writeHead(204).end();
+        return;
+      }
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       event(response, "connected", { projectId, revision: projectRevision(), ts: createdAt });
-      if (editor) response.end();
+      if (editor) {
+        editorConnected = true;
+        response.end();
+      }
       return;
     }
 

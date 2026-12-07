@@ -32,7 +32,7 @@ import { createSession } from "./session/session.ts";
 import { campaignPricingHref, pricingMode } from "./session/pricing.ts";
 import { shellOffer } from "./shell-offer.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
-import { isSettingsSection } from "./ui/settings/sections.ts";
+import { resolveSettingsSection } from "./ui/settings/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
 export interface Shell {
@@ -71,7 +71,10 @@ export interface Shell {
   /** Set by `connectNavigation` once the router exists. */
   navigation: ShellNavigation;
   /** The new URL for an old one, while the product that owns it is enabled. */
-  redirect(location: { pathname: string; search: string; hash: string }): string | null;
+  redirect(
+    location: { pathname: string; search: string; hash: string },
+    options?: { productRoute: boolean },
+  ): string | null;
   /** Capability providers bound to one product; a new set for each mount. */
   providersFor(product: string, guardActive?: () => boolean): HostCapabilityProvider[];
   /** Restores the default title if `product` set the current one. */
@@ -100,6 +103,7 @@ export function createShell(options: ShellOptions): Shell {
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
   const rules = compileRedirects(redirectTable as RedirectTable);
+  const productBookmarks = Object.entries(redirectTable.productBookmarks);
   const storageSettings = new Map(
     products.flatMap(({ name, manifest }) =>
       manifest?.od.storage ? [[name, manifest.od.storage]] : [],
@@ -282,8 +286,16 @@ export function createShell(options: ShellOptions): Shell {
         : Promise.resolve(hostOk({ accepted: false }));
     },
     navigation: unconnected,
-    redirect(location) {
-      const found = matchRedirect(rules, location);
+    redirect(location, { productRoute } = { productRoute: false }) {
+      const { pathname } = location;
+      const bookmark = productBookmarks.find(
+        ([from]) => pathname === from || pathname.startsWith(`${from}/`),
+      );
+      if (productRoute && !bookmark) return null;
+      const found = matchRedirect(rules, {
+        ...location,
+        pathname: bookmark ? `${bookmark[1]}${pathname.slice(bookmark[0].length)}` : pathname,
+      });
       return found && products.some((p) => p.name === found.product) ? found.to : null;
     },
     providersFor(product, guardActive = () => true) {
@@ -291,13 +303,13 @@ export function createShell(options: ShellOptions): Shell {
         navigate: (to, { replace }) => shell.navigation.navigate(to, { replace }),
         back: (fallback) => shell.navigation.back(fallback),
         openSettings(section) {
-          const known = isSettingsSection(section);
-          if (section !== undefined && !known) {
+          const target = resolveSettingsSection(section);
+          if (section !== undefined && !target) {
             const type = "unknown-settings-section";
             record({ type, product });
             tracking.diagnostics.record(type, "A product requested an unknown settings section");
           }
-          shell.navigation.navigate(known ? `/settings/${section}` : "/settings");
+          shell.navigation.navigate(target ? `/settings/${target}` : "/settings");
         },
         setTitle(title) {
           if (sessions.mounted() !== product) return;

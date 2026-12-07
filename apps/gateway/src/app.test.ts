@@ -333,6 +333,35 @@ describe("gateway: forwarding headers", () => {
       await closeServer(server);
     }
   });
+
+  it("sends the public Host to the MCP service over HTTP", async () => {
+    const upstream = createServer((request, response) => {
+      response.end(JSON.stringify([request.headers.host, request.headers["x-forwarded-host"]]));
+    });
+    upstream.listen(0, "127.0.0.1");
+    try {
+      await once(upstream, "listening");
+      const { port } = upstream.address() as AddressInfo;
+      const gateway = createGateway({
+        registry: { products: [{ name: "motion", serviceUrl: `http://127.0.0.1:${port}` }] },
+      });
+      const server = serve({ fetch: gateway.fetch, hostname: "127.0.0.1", port: 0 });
+      try {
+        await once(server, "listening");
+        const { port: gatewayPort } = server.address() as AddressInfo;
+        const request = get(`http://127.0.0.1:${gatewayPort}/mcp`, {
+          headers: { host: "shell.example:8443", "x-forwarded-host": "untrusted.example" },
+        });
+        const [response] = (await once(request, "response")) as [IncomingMessage];
+        expect(response.statusCode).toBe(200);
+        expect(await json(response)).toEqual(["shell.example:8443", "shell.example:8443"]);
+      } finally {
+        await closeServer(server);
+      }
+    } finally {
+      await closeServer(upstream);
+    }
+  });
 });
 
 describe("gateway: upstream failures and cancellation", () => {
@@ -433,6 +462,116 @@ describe("gateway: upstream failures and cancellation", () => {
 });
 
 describe("gateway: Motion migration paths", () => {
+  it.each(["/game?cut=1", "/game/arcade/level?cut=1"])(
+    "passes Motion's legacy redirect through at %s when Game is disabled",
+    async (path) => {
+      const location = `/studios${path}`;
+      const fetch = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
+        expect(new URL(request.url).pathname + new URL(request.url).search).toBe(path);
+        return new Response(null, {
+          status: 301,
+          headers: { location, "cache-control": "public, max-age=300" },
+        });
+      });
+      const gateway = createGateway({ registry, fetch });
+      const res = await gateway.request(path, { method: "HEAD" });
+      expect(res.status).toBe(301);
+      expect(res.headers.get("location")).toBe(location);
+      expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("forwards the canonical legacy Game paths only when Motion owns the fallback", async () => {
+    const fetch = vi.fn<(request: Request) => Promise<Response>>(
+      async (request) => new Response(request.url),
+    );
+    const paths = ["/studios/game", "/studios/game/arcade/level"];
+    const motion = createGateway({ registry, fetch });
+    for (const path of paths)
+      expect(await (await motion.request(path)).text()).toBe(`http://motion.internal:3000${path}`);
+    const composed = createGateway({
+      registry: {
+        products: [registry.products[0]!, { name: "game", serviceUrl: "https://game.example" }],
+      },
+      fetch,
+    });
+    for (const path of [...paths, "/game", "/game/level"])
+      expect((await composed.request(path)).status).toBe(404);
+    expect(fetch).toHaveBeenCalledTimes(paths.length);
+  });
+
+  it("preserves the public Host on MCP transport only", async () => {
+    const gateway = createGateway({
+      registry,
+      fetch: async (request) =>
+        Response.json([request.headers.get("host"), request.headers.get("x-forwarded-host")]),
+    });
+    const origin = "https://shell.example:8443";
+    const headers = { "x-forwarded-host": "untrusted.example" };
+    for (const [path, host] of [
+      ["/mcp", "shell.example:8443"],
+      ["/oauth/authorize", null],
+      ["/.well-known/oauth-authorization-server", null],
+    ]) {
+      expect(await (await gateway.request(origin + path, { headers })).json()).toEqual([
+        host,
+        "shell.example:8443",
+      ]);
+    }
+  });
+
+  it("preserves the public MCP Host over HTTP and streams the request and response", async () => {
+    const server = createServer(async (request, response) => {
+      if (request.headers.host !== "shell.example:8443") {
+        response.writeHead(403).end();
+        return;
+      }
+      response.setHeader("content-type", "text/event-stream");
+      const body: unknown = await json(request);
+      response.end(`data: ${JSON.stringify(body)}\n\n`);
+    }).listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const gateway = createGateway({
+        registry: { products: [{ name: "motion", serviceUrl: `http://127.0.0.1:${port}` }] },
+      });
+      const body = '{"jsonrpc":"2.0","method":"initialize","id":1}';
+      const response = await gateway.request("https://shell.example:8443/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("text/event-stream");
+      expect(await response.text()).toBe(`data: ${body}\n\n`);
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  it("preserves the method and upstream headers on a HEAD request for a legacy asset", async () => {
+    const headers = {
+      "content-type": "font/woff2",
+      "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
+      etag: '"fixture"',
+    };
+    const gateway = createGateway({
+      registry,
+      fetch: async (request) => {
+        expect(request.method).toBe("HEAD");
+        return new Response(null, { headers });
+      },
+    });
+    const response = await gateway.request("/design-system/fonts/example.woff2", {
+      method: "HEAD",
+    });
+    expect(response.status).toBe(200);
+    expect(Object.fromEntries(response.headers)).toMatchObject(headers);
+    expect(await response.text()).toBe("");
+  });
+
   it.each([
     ["/motion-api/projects/p%2F1?limit=5", "POST"],
     ["/api/integration", "GET"],
@@ -523,6 +662,8 @@ describe("gateway: Motion migration paths", () => {
       "/.well-known/other",
       "/install.md/extra",
       "/mcp-other/sse",
+      "/favicon.svg/extra",
+      "/__hyperframes_config/extra",
     ]) {
       expect((await gateway.request(path)).status).toBe(404);
     }

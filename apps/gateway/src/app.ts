@@ -3,9 +3,10 @@ import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
 import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-schema.ts";
 import { campaignSource } from "./campaigns.ts";
+import { fetchWithHost } from "./fetch-with-host.ts";
 import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
-import { serveShell, type ShellHeaders } from "./shell.ts";
+import { acceptsHtml, serveShell, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
@@ -55,11 +56,12 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const sharedSessionCookies = new Map(Object.entries(options.registry.sharedSessionCookies ?? {}));
   const sharedCookieNames = new Set(sharedSessionCookies.values());
   const fetchUpstream = options.fetch ?? fetch;
+  const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
-  const prefixes = options.localRouting?.prefixes ?? ["/motion-api"];
+  const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   app.get(HEALTH_PATH, (c) => c.json({ ok: true }));
   app.get(READY_PATH, (c) => {
     c.header("Cache-Control", "no-store");
@@ -118,7 +120,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         customFetch(request) {
           setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
           filterSharedCookies(request.headers, sharedCookieNames, allowedSharedCookie);
-          return fetchUpstream(request);
+          return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },
       });
     } catch {
@@ -144,6 +146,18 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     app.all(`${prefix}/*`, (c) => forward(c, fallback));
   app.all(OAUTH_METADATA_PATH, (c) => forward(c, fallback));
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
+  if (!options.localRouting) {
+    for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
+    if (services.get(migration.product) && !services.get("game")) {
+      app.get("/game/*", (c) => forward(c, fallback));
+      app.get("/studios/game/*", async (c, next) => {
+        if (options.shellDir && acceptsHtml(c.req.header("Accept"))) return next();
+        const response = await forward(c, fallback);
+        if (options.shellDir) response.headers.append("Vary", "Accept");
+        return response;
+      });
+    }
+  }
   if (options.shellDir)
     app.get("*", serveShell<GatewayEnv>(options.shellDir, options.shellHeaders));
 
@@ -154,7 +168,8 @@ function setForwardedHeaders(headers: Headers, incoming: URL, remoteAddress: str
   const forwardedNames = [...headers.keys()].filter((name) => name.startsWith("x-forwarded-"));
   for (const name of forwardedNames) headers.delete(name);
   headers.delete("forwarded");
-  headers.delete("host");
+  if (incoming.pathname === "/mcp") headers.set("host", incoming.host);
+  else headers.delete("host");
   if (remoteAddress) headers.set("x-forwarded-for", remoteAddress);
   headers.set("x-forwarded-host", incoming.host);
   headers.set("x-forwarded-proto", incoming.protocol.slice(0, -1));
