@@ -25,8 +25,9 @@ The same responses carry the document security headers `Content-Security-Policy-
 (`OD_CSP_REPORT_ONLY`), `Permissions-Policy` (`OD_PERMISSIONS_POLICY`),
 `Cross-Origin-Opener-Policy` (`OD_CROSS_ORIGIN_OPENER_POLICY`), `Referrer-Policy`
 (`OD_REFERRER_POLICY`) and `X-Content-Type-Options` (`OD_CONTENT_TYPE_OPTIONS`). Each variable
-replaces its header's default value and a blank value leaves the header out. The defaults are
-in [the shell guide](../../docs/shell.md#gateway-response-headers).
+replaces its header's default value and a blank value leaves the header out. Values must be
+printable ASCII on one line for the gateway to start. The defaults are in
+[the shell guide](../../docs/shell.md#gateway-response-headers).
 
 ## Routing and cache behavior
 

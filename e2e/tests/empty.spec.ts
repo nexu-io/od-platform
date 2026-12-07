@@ -28,15 +28,16 @@ test("the gateway serves a deep link, its assets and reserved paths", async ({ p
   const navigation = await page.goto("/motion/explore?from=deep-link");
   expect(navigation?.status()).toBe(200);
   expect(navigation?.headers()["cache-control"]).toBe("no-store");
-  expect(navigation?.headers()).toMatchObject({
-    "content-security-policy-report-only": expect.stringMatching(
-      /^default-src 'self'; .*; form-action 'self'$/,
-    ),
+  const documentHeaders = {
+    "content-security-policy-report-only":
+      "default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src 'self' blob: https://accounts.google.com/gsi/ https://preview.open-design.ai https://play.open-design.app; connect-src 'self' https://accounts.google.com/gsi/ http://127.0.0.1:* http://localhost:* https: wss: https://preview.open-design.ai; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: https:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'",
     "permissions-policy": 'identity-credentials-get=(self "https://accounts.google.com")',
     "cross-origin-opener-policy": "same-origin-allow-popups",
     "referrer-policy": "strict-origin-when-cross-origin",
     "x-content-type-options": "nosniff",
-  });
+  };
+  expect(navigation?.headers()).toMatchObject(documentHeaders);
+  expect(navigation?.headers()["origin-agent-cluster"]).toBeUndefined();
   await expect(page.getByTestId("not-found")).toBeVisible();
 
   const script = await page.locator('script[type="module"][src]').getAttribute("src");
@@ -51,6 +52,13 @@ test("the gateway serves a deep link, its assets and reserved paths", async ({ p
   const mcp = await request.get("/mcp", { headers });
   expect(mcp.status()).toBe(404);
   expect(await mcp.json()).toEqual({ error: "product_disabled", product: "motion" });
+  for (const response of [asset, registry, mcp]) {
+    const responseHeaders = Object.keys(response.headers());
+    expect(
+      responseHeaders.filter((name) => name in documentHeaders),
+      response.url(),
+    ).toEqual([]);
+  }
   expect((await request.get("/assets/missing.js", { headers })).status()).toBe(404);
   expect((await request.get("/motion/explore")).status()).toBe(404);
 });

@@ -121,28 +121,43 @@ describe("gateway startup: shell headers", () => {
     },
   );
 
-  it("defaults the document security headers", () => {
-    expect(readShellHeaders().documentHeaders).toEqual({
-      "Content-Security-Policy-Report-Only":
-        "default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src 'self' blob: https://accounts.google.com/gsi/ https://preview.open-design.ai https://play.open-design.app; connect-src 'self' https://accounts.google.com/gsi/ http://127.0.0.1:* http://localhost:* https: wss: https://preview.open-design.ai; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: https:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'",
-      "Permissions-Policy": 'identity-credentials-get=(self "https://accounts.google.com")',
-      "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
-      "Referrer-Policy": "strict-origin-when-cross-origin",
-      "X-Content-Type-Options": "nosniff",
+  it("serves customized document headers from the running gateway", async () => {
+    const port = await freePort();
+    const dir = await mkdtemp(join(tmpdir(), "od-document-headers-"));
+    const page = "<!doctype html><title>Shell</title>";
+    await writeFile(join(dir, "index.html"), page);
+    const child = spawn(process.execPath, [main], {
+      env: {
+        PORT: String(port),
+        OD_SHELL_DIR: dir,
+        OD_CSP_REPORT_ONLY: " default-src 'self' ",
+        OD_PERMISSIONS_POLICY: "",
+        OD_CROSS_ORIGIN_OPENER_POLICY: "same-origin",
+        OD_REFERRER_POLICY: "  ",
+        OD_ORIGIN_AGENT_CLUSTER: "1",
+      },
+      stdio: ["ignore", "pipe", "inherit"],
     });
-  });
-
-  it("replaces a document header's value and leaves a blank one out", () => {
-    vi.stubEnv("OD_CSP_REPORT_ONLY", " default-src 'self' ");
-    vi.stubEnv("OD_PERMISSIONS_POLICY", "");
-    vi.stubEnv("OD_CROSS_ORIGIN_OPENER_POLICY", "same-origin");
-    vi.stubEnv("OD_REFERRER_POLICY", "  ");
-    vi.stubEnv("OD_CONTENT_TYPE_OPTIONS", "");
-
-    expect(readShellHeaders().documentHeaders).toEqual({
-      "Content-Security-Policy-Report-Only": "default-src 'self'",
-      "Cross-Origin-Opener-Policy": "same-origin",
-    });
+    const exited = once(child, "exit");
+    try {
+      await once(child.stdout, "data", { signal: AbortSignal.timeout(3_000) });
+      const request = get(`http://127.0.0.1:${port}/index.html`, {
+        signal: AbortSignal.timeout(1_000),
+      });
+      const [response] = (await once(request, "response")) as [IncomingMessage];
+      expect(response.statusCode).toBe(200);
+      expect(await text(response)).toBe(page);
+      expect(response.headers["content-security-policy-report-only"]).toBe("default-src 'self'");
+      expect(response.headers["cross-origin-opener-policy"]).toBe("same-origin");
+      expect(response.headers["permissions-policy"]).toBeUndefined();
+      expect(response.headers["referrer-policy"]).toBeUndefined();
+      expect(response.headers["x-content-type-options"]).toBe("nosniff");
+      expect(response.headers["origin-agent-cluster"]).toBe("?1");
+    } finally {
+      child.kill("SIGKILL");
+      await exited;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it.each([

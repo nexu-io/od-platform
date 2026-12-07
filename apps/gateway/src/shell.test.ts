@@ -199,8 +199,11 @@ describe("gateway shell", () => {
 
     it.each([
       ["/", "GET"],
+      ["/", "HEAD"],
+      ["/motion/explore", "GET"],
       ["/motion/explore", "HEAD"],
       ["/index.html", "GET"],
+      ["/index.html", "HEAD"],
     ])("adds configured headers to %s (%s)", async (path, method) => {
       const app = createGateway({ registry, shellDir, shellHeaders });
       const response = await app.request(path, { method, headers: accept });
@@ -235,11 +238,14 @@ describe("gateway shell", () => {
       expect(await response.text()).toBe(body);
     });
 
-    it("omits the headers by default", async () => {
+    it("omits the headers when the shell middleware has no header settings", async () => {
       const response = await gateway().request("/", { method: "HEAD", headers: accept });
       expect(response.status).toBe(200);
       expect(response.headers.has("link")).toBe(false);
       expect(response.headers.has("origin-agent-cluster")).toBe(false);
+      for (const name of Object.keys(shellHeaders.documentHeaders)) {
+        expect(response.headers.has(name)).toBe(false);
+      }
     });
   });
 
