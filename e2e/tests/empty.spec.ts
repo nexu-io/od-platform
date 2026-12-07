@@ -60,7 +60,16 @@ test("the gateway serves a deep link, its assets and reserved paths", async ({ p
     ).toEqual([]);
   }
   expect((await request.get("/assets/missing.js", { headers })).status()).toBe(404);
-  expect((await request.get("/motion/explore")).status()).toBe(404);
+  const wildcard = { accept: "*/*" };
+  const document = await request.get("/motion/explore", { headers: wildcard });
+  expect(document.status()).toBe(200);
+  expect(document.headers()["content-type"]).toMatch(/^text\/html/);
+  expect(document.headers()["cache-control"]).toBe("no-store");
+  const head = await request.head("/motion/explore", { headers: wildcard });
+  expect(head.status()).toBe(200);
+  expect(head.headers()["content-type"]).toMatch(/^text\/html/);
+  expect(await head.text()).toBe("");
+  expect((await request.get("/motion/missing.js", { headers: wildcard })).status()).toBe(404);
 });
 
 test("a production build says nothing about a back or forward it cannot place", async ({

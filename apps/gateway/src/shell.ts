@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Env, MiddlewareHandler } from "hono";
 import { getMimeType } from "hono/utils/mime";
@@ -79,9 +79,7 @@ export function serveShell<E extends Env>(
       path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
     if (file === null) return next();
     if (!file) {
-      if (ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path)) return next();
-      c.header("Vary", "Accept", { append: true });
-      if (!acceptsHtml(c.req.header("Accept"))) return next();
+      if (extname(path) || (ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))) return next();
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
     }

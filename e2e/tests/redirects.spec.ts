@@ -32,6 +32,14 @@ test("old URLs move under their product, with the query string and the hash", as
   }
 });
 
+for (const checkout of ["success", "cancel"]) {
+  test(`returns from checkout ${checkout} to Explore`, async ({ page, baseURL }) => {
+    const suffix = `?checkout=${checkout}&from=pricing#return`;
+    await page.goto(`/${suffix}`);
+    await expect(page).toHaveURL(new URL(`/motion/explore${suffix}`, baseURL).href);
+  });
+}
+
 test("unknown and hostile URLs stay in the app and show not found", async ({ page, baseURL }) => {
   const origin = new URL(baseURL ?? "").origin;
   for (const path of [
