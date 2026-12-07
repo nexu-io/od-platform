@@ -16,6 +16,8 @@ const projectId = motionSmoke.mockProjectId;
 const editorPath = `/motion/editor/${projectId}`;
 const projectPath = motionPaths.project(projectId);
 const savePath = "/text-edits/batch";
+const stepPath = "/history/step";
+const guardedStepPath = `${stepPath}-guarded`;
 const playback = "[data-studio-control=playback]";
 const clip = "[data-clip=true]";
 const timecode = ".motion-timeline-timecode";
@@ -34,10 +36,15 @@ const test = base.extend<{ editor: Locator }>({
         (url) => url.origin === origin && /^\/(?:api|motion-api)\//.test(url.pathname),
         async (route) => {
           const request = route.request();
+          const headers = request.headers();
           const url = new URL(request.url());
+          const writeToken = headers["x-hyperframes-write-token"];
           const response = await upstream.fetch(url.pathname + url.search, {
             method: request.method(),
-            headers: { "content-type": request.headers()["content-type"] ?? "text/plain" },
+            headers: {
+              "content-type": headers["content-type"] ?? "text/plain",
+              ...(writeToken && { "x-hyperframes-write-token": writeToken }),
+            },
             data: request.postDataBuffer() ?? undefined,
             maxRedirects: 0,
           });
@@ -179,11 +186,20 @@ function edits(url: URL) {
 
 async function editAndWait(page: Page, action: () => Promise<unknown>, path = savePath) {
   const [response] = await Promise.all([
-    page.waitForResponse((reply) => new URL(reply.url()).pathname === projectPath + path, {
-      timeout: 8_000,
-    }),
+    page.waitForResponse(
+      (reply) => {
+        const { pathname } = new URL(reply.url());
+        return (
+          reply.request().method() === "POST" &&
+          (pathname === projectPath + path ||
+            (path === guardedStepPath && pathname === projectPath + stepPath))
+        );
+      },
+      { timeout: 8_000 },
+    ),
     action(),
   ]);
+  expect(new URL(response.url()).pathname).toBe(projectPath + path);
   expect(response.ok()).toBe(true);
 }
 
@@ -203,9 +219,9 @@ test("splits and deletes timeline clips and undoes and redoes edits with the key
   await editAndWait(page, () => page.keyboard.press("Backspace"));
   await expect(second).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
-  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), "/history/step");
+  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), guardedStepPath);
   await expect(second).toBeVisible();
-  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+Shift+z"), "/history/step");
+  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+Shift+z"), guardedStepPath);
   await expect(second).toHaveCount(0);
   await expect(page).toHaveURL((url) => url.pathname === editorPath);
 });
@@ -250,7 +266,7 @@ test("forwards preview iframe hotkeys and leaves typed text in the editor input"
   await expect(button).toHaveAccessibleName("Pause");
   await page.keyboard.press("Space");
   await expect(button).toHaveAccessibleName("Play");
-  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), "/history/step");
+  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), guardedStepPath);
   await expect(original).toBeVisible();
 
   await original.click();
@@ -286,7 +302,7 @@ test("copies, pastes, cuts and duplicates a timeline clip", async ({ editor, pag
   await editAndWait(page, () => page.keyboard.press("ControlOrMeta+d"));
   await expect(tiles).toHaveCount(3);
   await expect(editor.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
-  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), "/history/step");
+  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), guardedStepPath);
   await expect(tiles).toHaveCount(2);
 });
 
@@ -397,7 +413,7 @@ test("moves a canvas clip along the locked axis and restores its position on und
   await expect(frame).toHaveCount(1);
   await expect.poll(position).toEqual(moved);
   await expect(editor.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
-  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), "/history/step");
+  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), guardedStepPath);
   await expect(frame).toHaveCount(1);
   await expect.poll(position).toEqual(before);
 });

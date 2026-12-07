@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { motionSmoke } from "../env.ts";
@@ -21,6 +21,19 @@ type FileEdit = {
   patch?: [offset: number, remove: number, insert: string][];
 };
 type Job = { jobId: string; filename: string; createdAt: number; status: "rendering" | "complete" };
+type FileChange = { path: string; status: "added" | "modified" | "deleted" };
+type EditReceipt = {
+  id: string;
+  versions: Record<string, string>;
+  changedPaths: string[];
+  versionId: string;
+  revision: string;
+  writeToken: string;
+  parentVersionId: string;
+  parentRevision: string;
+  historySeq: number;
+  coalesced: boolean;
+};
 
 function applyPatch(content: string, patch: NonNullable<FileEdit["patch"]>) {
   const source = Buffer.from(content);
@@ -60,8 +73,71 @@ window.__renderReady = true;
     .replace("</body>", `${timer}</body>`);
 }
 
+function sha256(content: string) {
+  return createHash("sha256").update(content).digest("hex");
+}
+
 function fileVersion(content: string) {
-  return `"sha256:${createHash("sha256").update(content).digest("hex")}"`;
+  return `"sha256:${sha256(content)}"`;
+}
+
+function fileChanges(before: Map<string, string>, after: Map<string, string>) {
+  const changes: FileChange[] = [];
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(path) === after.get(path)) continue;
+    const status = !before.has(path) ? "added" : after.has(path) ? "modified" : "deleted";
+    changes.push({ path, status });
+  }
+  return changes;
+}
+
+function snapshot(
+  files: Map<string, string>,
+  seq: number,
+  label: string,
+  endedAt: number,
+  previous = new Map<string, string>(),
+) {
+  const versionId = randomUUID();
+  const sources = [...files]
+    .map(([path, content]) => ({ path, size: Buffer.byteLength(content), hash: sha256(content) }))
+    .toSorted((a, b) => a.path.localeCompare(b.path));
+  const timestamp = new Date(endedAt).toISOString();
+  return {
+    files: new Map(files),
+    endedAt,
+    entry: {
+      id: randomUUID(),
+      seq,
+      point: versionId,
+      versionId,
+      versionNumber: seq + 1,
+      revision: sha256(JSON.stringify(sources)),
+      label,
+      summary: label,
+      who: { kind: "person", name: "Smoke user" },
+      startedAt: timestamp,
+      endedAt: timestamp,
+      pinned: false,
+      windowId: null,
+      files: fileChanges(previous, files),
+    },
+  };
+}
+
+function historyPoint(step: ReturnType<typeof snapshot>, target: ReturnType<typeof snapshot>) {
+  const { id, seq, point, versionId, label, files } = step.entry;
+  return {
+    id,
+    seq,
+    point,
+    versionId,
+    label,
+    endedAt: step.endedAt,
+    paths: files.map(({ path }) => path),
+    targetVersionId: target.entry.versionId,
+    targetRevision: target.entry.revision,
+  };
 }
 
 async function requestBody(request: IncomingMessage) {
@@ -81,9 +157,10 @@ function event(response: ServerResponse, name: string, value: unknown) {
 
 export function createMotionMock(projectId: string, editor = false) {
   const projectPath = motionPaths.project(projectId);
+  const stepPath = `${projectPath}/history/step`;
+  const guardedStepPath = `${stepPath}-guarded`;
   const sessionId = "00000000-0000-4000-8000-000000000002";
   const title = "Smoke composition";
-  const revision = "smoke-revision";
   const version = "smoke-index";
   const createdAt = Date.UTC(2026, 0, 1);
   const dimensions = { width: 320, height: 180, duration: editor ? 12 : 1, fps: 30 };
@@ -105,6 +182,24 @@ ${clip}
   }
   const versions = () =>
     Object.fromEntries([...files].map(([path, content]) => [path, fileVersion(content)]));
+  const history = [snapshot(files, 0, "Create project", createdAt)];
+  let currentIndex = 0;
+  let nextSeq = 1;
+  const currentSnapshot = () => history[currentIndex]!;
+  const projectRevision = () => (editor ? currentSnapshot().entry.revision : "smoke-revision");
+  const navigation = () => {
+    const current = currentSnapshot();
+    const previous = history[currentIndex - 1];
+    const next = history[currentIndex + 1];
+    return {
+      currentSeq: current.entry.seq,
+      currentVersionId: current.entry.versionId,
+      revision: current.entry.revision,
+      supportsGuardedSteps: true,
+      back: previous ? historyPoint(current, previous) : null,
+      forward: next ? historyPoint(next, next) : null,
+    };
+  };
   const workspace = {
     id: "smoke-workspace",
     slug: "smoke",
@@ -124,25 +219,27 @@ ${clip}
   const status = {
     projectId,
     projectTitle: title,
-    revision,
+    get revision() {
+      return projectRevision();
+    },
     exportJob: null,
     activeId: projectId,
     sessionId,
   };
-  const opened = {
+  const opened = () => ({
     ...status,
     ok: true,
     artifact: { id: projectId, kind: "motion-project", projectId, title },
-  };
+  });
   const models = { provider: "opendesign", mode: "opendesign", models: [], defaults: {} };
   const tree = () => ({
     id: projectId,
     name: title,
     title,
     dir: `/virtual/${projectId}`,
-    revision,
+    revision: projectRevision(),
     entryVersion: editor ? fileVersion(files.get(entry)!) : version,
-    compositionRevisions: editor ? versions() : { [entry]: revision },
+    compositionRevisions: editor ? versions() : { [entry]: projectRevision() },
     files: [...files.keys()],
     compositions: editor ? [entry, scene] : [],
     assetMetadata: {},
@@ -150,19 +247,6 @@ ${clip}
     ...dimensions,
   });
   const jobs = new Map<string, Job>();
-  const history = [new Map(files)];
-  let currentSeq = 0;
-  const historyPoint = (seq: number) => ({
-    id: String(seq),
-    label: "Edit composition",
-    paths: [entry],
-  });
-  const navigation = () => ({
-    entries: [],
-    currentSeq,
-    back: currentSeq > 0 ? historyPoint(currentSeq - 1) : null,
-    forward: currentSeq + 1 < history.length ? historyPoint(currentSeq + 1) : null,
-  });
 
   const reads = new Map<string, unknown>([
     ["/healthz", { ok: true }],
@@ -186,8 +270,20 @@ ${clip}
     const { pathname, searchParams } = new URL(request.url ?? "/", mockOrigin);
     const method = request.method;
     if (method === "GET" && pathname === projectPath) return json(response, tree());
-    if (method === "GET" && pathname === `${projectPath}/history`)
-      return json(response, navigation());
+    if (method === "GET" && pathname === `${projectPath}/history`) {
+      const cursor = navigation();
+      const entries = history.map(({ entry: item }, index) => ({
+        ...item,
+        undone: index > currentIndex,
+      }));
+      return json(response, {
+        projectId,
+        ...cursor,
+        canUndo: cursor.back !== null,
+        canRedo: cursor.forward !== null,
+        entries: entries.toReversed(),
+      });
+    }
     if (method === "GET" && reads.has(pathname)) {
       return json(response, reads.get(pathname));
     }
@@ -198,7 +294,7 @@ ${clip}
         (pathname === motionPaths.previewOpen && searchParams.get("projectId") === projectId))
     ) {
       request.resume();
-      return json(response, opened);
+      return json(response, opened());
     }
 
     if (method === "GET") {
@@ -234,7 +330,7 @@ ${clip}
       searchParams.get("projectId") === projectId
     ) {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
-      event(response, "connected", { projectId, revision, ts: createdAt });
+      event(response, "connected", { projectId, revision: projectRevision(), ts: createdAt });
       if (editor) response.end();
       return;
     }
@@ -259,29 +355,121 @@ ${clip}
       return json(response, { jobId, filename, createdAt });
     }
 
-    if (editor && method === "POST" && pathname === `${projectPath}/history/step`) {
-      const { direction } = JSON.parse(await requestBody(request)) as {
-        direction: "back" | "forward";
-      };
-      const target = history[currentSeq + (direction === "back" ? -1 : 1)];
-      if (!target) return json(response, { ok: false, conflict: { files: [entry] } });
-      const changed = [...new Set([...files.keys(), ...target.keys()])].filter(
-        (path) => files.get(path) !== target.get(path),
-      );
+    if (editor && method === "POST" && (pathname === stepPath || pathname === guardedStepPath)) {
+      let body: {
+        direction?: unknown;
+        expectedVersionId?: unknown;
+        expectedRevision?: unknown;
+        expectedTargetVersionId?: unknown;
+        expectedTargetRevision?: unknown;
+      } | null;
+      const rawBody = await requestBody(request);
+      try {
+        body = JSON.parse(rawBody) as typeof body;
+      } catch {
+        body = null;
+      }
+      const direction = typeof body?.direction === "string" ? body.direction.toLowerCase() : null;
+      const back = direction === "back" || direction === "undo";
+      const forward = direction === "forward" || direction === "redo";
+      if (!body || (!back && !forward)) {
+        return json(
+          response,
+          { code: "INVALID_ARGUMENT", error: "Invalid direction", applied: false },
+          400,
+        );
+      }
+      const {
+        expectedVersionId,
+        expectedRevision,
+        expectedTargetVersionId,
+        expectedTargetRevision,
+      } = body;
+      const guarded =
+        pathname === guardedStepPath ||
+        [expectedVersionId, expectedRevision, expectedTargetVersionId, expectedTargetRevision].some(
+          (value) => value !== undefined,
+        );
+      if (
+        guarded &&
+        (![expectedVersionId, expectedTargetVersionId].every(
+          (id) => typeof id === "string" && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id),
+        ) ||
+          ![expectedRevision, expectedTargetRevision].every(
+            (revision) => typeof revision === "string" && /^[a-f\d]{64}$/.test(revision),
+          ))
+      ) {
+        return json(
+          response,
+          {
+            code: "INVALID_ARGUMENT",
+            error:
+              "Supply valid current and target version IDs and revisions for a guarded history step.",
+            applied: false,
+          },
+          400,
+        );
+      }
+      const targetIndex = currentIndex + (back ? -1 : 1);
+      const current = currentSnapshot().entry;
+      const target = history[targetIndex];
+      if (
+        guarded &&
+        (current.versionId !== expectedVersionId ||
+          current.revision !== expectedRevision ||
+          target?.entry.versionId !== expectedTargetVersionId ||
+          target?.entry.revision !== expectedTargetRevision)
+      ) {
+        return json(
+          response,
+          {
+            code: "VERSION_CONFLICT",
+            error: "The project history changed before this step.",
+            applied: false,
+            details: { currentVersionId: current.versionId, currentRevision: current.revision },
+          },
+          409,
+        );
+      }
+      if (!target) {
+        return json(
+          response,
+          {
+            code: "INVALID_ARGUMENT",
+            error: back ? "Nothing to undo." : "Nothing to redo.",
+            applied: false,
+          },
+          400,
+        );
+      }
+      const { revision, versionId, versionNumber, seq } = target.entry;
+      const appliedFiles = fileChanges(files, target.files).map(({ path }) => path);
       files.clear();
-      for (const [path, content] of target) files.set(path, content);
-      currentSeq += direction === "back" ? -1 : 1;
-      return json(response, { ok: true, appliedFiles: changed, navigation: navigation() });
+      for (const [path, content] of target.files) files.set(path, content);
+      currentIndex = targetIndex;
+      const cursor = navigation();
+      return json(response, {
+        ok: true,
+        projectId,
+        revision,
+        versionId,
+        versionNumber,
+        seq,
+        canUndo: cursor.back !== null,
+        canRedo: cursor.forward !== null,
+        appliedFiles,
+        stepLabel: back ? current.label : target.entry.label,
+        navigation: cursor,
+        writeToken: request.headers["x-hyperframes-write-token"] || randomUUID(),
+        entry: { ...target.entry, undone: false },
+      });
     }
 
     if (editor && method === "POST" && pathname === `${projectPath}/text-edits/batch`) {
       const { operations } = JSON.parse(await requestBody(request)) as {
-        operations: { id: string; files: FileEdit[] }[];
+        operations: { id: string; files: FileEdit[]; label?: string }[];
       };
-      const committed = new Map<
-        string,
-        { id: string; versions: Record<string, string>; changedPaths: string[] }
-      >();
+      const committed = new Map<string, EditReceipt>();
       for (const operation of operations) {
         for (const edit of operation.files) {
           const before = files.get(edit.path);
@@ -298,21 +486,40 @@ ${clip}
                 id: operation.id,
                 status: 409,
                 code: "VERSION_CONFLICT",
+                message: `File version changed for ${edit.path}.`,
                 path: edit.path,
                 currentVersion,
               },
             });
           }
         }
-        for (const edit of operation.files) {
-          files.set(edit.path, edit.content ?? applyPatch(files.get(edit.path) ?? "", edit.patch!));
-        }
-        currentSeq++;
-        history.splice(currentSeq, history.length, new Map(files));
+        const parent = currentSnapshot();
+        const writtenVersions = Object.fromEntries(
+          operation.files.map(({ path, content, patch }) => {
+            const updated = content ?? applyPatch(files.get(path) ?? "", patch!);
+            files.set(path, updated);
+            return [path, fileVersion(updated)];
+          }),
+        );
+        const saved = snapshot(
+          files,
+          nextSeq++,
+          operation.label ?? "Edit composition",
+          Date.now(),
+          parent.files,
+        );
+        history.splice(++currentIndex, history.length, saved);
         committed.set(operation.id, {
           id: operation.id,
-          versions: versions(),
-          changedPaths: operation.files.map(({ path }) => path),
+          versions: writtenVersions,
+          changedPaths: saved.entry.files.map(({ path }) => path),
+          versionId: saved.entry.versionId,
+          revision: saved.entry.revision,
+          writeToken: operation.id,
+          parentVersionId: parent.entry.versionId,
+          parentRevision: parent.entry.revision,
+          historySeq: saved.entry.seq,
+          coalesced: false,
         });
       }
       return json(response, { committed: [...committed.values()] });
