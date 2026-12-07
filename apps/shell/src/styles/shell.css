@@ -95,6 +95,10 @@
     white-space: nowrap;
   }
 
+  .od-session-controls {
+    @apply od:ml-auto od:flex od:flex-wrap od:items-center od:gap-3 od:text-sm;
+  }
+
   [data-od-header-slot="actions"] {
     .od-frame__actions,
     .od-session-controls {

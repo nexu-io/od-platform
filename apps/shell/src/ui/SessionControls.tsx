@@ -12,7 +12,7 @@ export function SessionControls() {
   const statusMessage = message && t(message);
 
   return (
-    <div className="od-session-controls od:ml-auto od:flex od:flex-wrap od:items-center od:gap-3 od:text-sm">
+    <div className="od-session-controls">
       {account.state === "signed-in" && (
         <>
           {account.workspace && workspaces.length > 1 && (
