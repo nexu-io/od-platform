@@ -32,10 +32,32 @@ const settingsSections = [
   "help",
   "about",
 ] as const;
-const techniqueStudios = ["shorts", "marketing", "explainer", "3d"] as const;
+const techniqueStudios = ["shorts", "explainer", "3d"] as const;
 
 function studio(id: string, path: string, ready: string): VisualScenario {
   return { id: `v3-${id}`, path, lanePath: `/motion${path}`, ready };
+}
+
+function studioHeroReady(page: Page) {
+  return page
+    .locator(".om-discovery-hero > img")
+    .filter({ visible: true })
+    .evaluateAll((posters) =>
+      posters.some(
+        (poster) =>
+          poster instanceof HTMLImageElement && poster.complete && poster.naturalWidth > 0,
+      ),
+    );
+}
+
+function studioWithHero(id: string, path: string, ready: string): VisualScenario {
+  return {
+    ...studio(id, path, ready),
+    verifyReady: studioHeroReady,
+    interact: async (page) => {
+      await expect.poll(() => studioHeroReady(page), { timeout: 18_000 }).toBe(true);
+    },
+  };
 }
 
 async function waitForGame(page: Page) {
@@ -92,7 +114,7 @@ const scenarios: VisualScenario[] = [
       await expect(page.getByRole("dialog", { name: /MCP/i })).toBeVisible();
     },
   },
-  studio("cinema", "/cinema", ".om-cinema-home"),
+  studioWithHero("cinema", "/cinema", ".om-cinema-home"),
   studio("cinema-generation", "/cinema/text-to-video", "textarea"),
   {
     ...studio("motion", "/motion", '[aria-label="Motion templates"]'),
@@ -100,6 +122,7 @@ const scenarios: VisualScenario[] = [
   },
   studio("sound", "/sound", ".om-audio-landing h1"),
   studio("design-generation", "/design/text-to-image", "textarea"),
+  studioWithHero("studio-marketing", "/studios/marketing", "main h1, main h2"),
   ...techniqueStudios.map((id) => studio(`studio-${id}`, `/studios/${id}`, "main h1, main h2")),
   {
     ...studio("assets", "/assets", ".om-assets-page"),
