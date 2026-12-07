@@ -59,7 +59,7 @@ function fixtureTarball(dir: string, withStartup = false) {
     builtManifest.od.capabilities.push("models@1");
     builtManifest.od.app.loading = {
       version: "1",
-      html: '<div class="motion-fixture-loading">Opening fixture…</div>',
+      html: '<div class="motion-fixture-loading" role="status">Opening fixture…</div>',
       css: "[data-od-startup] .motion-fixture-loading{position:fixed}",
       providesHeader: true,
     };
@@ -133,7 +133,9 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   expect(html).toContain('href="/design-system/brand/favicon-32.png"');
   expect(html).toContain('href="/design-system/brand/favicon.svg?v=2"');
   expect(html).toContain('href="/design-system/brand/apple-touch-icon.png"');
-  expect(html).toContain('<div id="root"><div data-od-startup="motion" role="status">');
+  expect(html).toContain(
+    '<div id="root"><div data-od-startup="motion"><div class="motion-fixture-loading" role="status">',
+  );
   expect(html).toContain(".motion-fixture-loading{position:fixed}");
   const registry = html.match(/<script type="application\/json" id="od-public-registry">([^<]*)/);
   expect(JSON.parse(registry?.[1] ?? "")).toEqual(

@@ -79,7 +79,7 @@ export async function renderDocument(
   let css = "";
   if (product && isProductLoadingEntry(loading) && loading.version === "1") {
     css = `<style data-od-host data-od-startup-style>@layer od.startup {${loading.css}}</style>`;
-    const shell = `<div data-od-startup="${product}" role="status">${loading.html}</div>`;
+    const shell = `<div data-od-startup="${product}">${loading.html}</div>`;
     html = html.replace(ROOT, () => `<div id="root">${shell}</div>`);
   }
   return {

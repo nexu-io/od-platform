@@ -92,7 +92,8 @@ route for it.
 public, passive presentation markup and styles from the trusted product build. Format `"1"`
 accepts balanced layout and text tags, inline SVG shapes, and scoped styles without external
 resources. Script, links, embedded documents, forms, and event or URL attributes are outside
-this format. A product that sets `providesHeader: true`
+this format. Provide a `role="status"` element around the localized loading message. A product
+that sets `providesHeader: true`
 supplies the integrated header slots at mount. Hosts skip loading formats they do not support.
 Products can mark the changing region with `data-od-startup-content` to opt into a transition
 between the placeholder and the mounted content. The header changes in the same frame.
