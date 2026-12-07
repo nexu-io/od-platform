@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { createGateway } from "../apps/gateway/src/app.ts";
 import { composeMotion } from "./compose-motion.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
@@ -67,11 +68,43 @@ function fixtureTarball(dir: string) {
   return { tarball, wasm };
 }
 
-it("preserves relative worker and WASM resources from a packed product in the shell build", () => {
+it("serves the composed shell metadata and preserves packed worker and WASM resources", async () => {
   using dir = tempDirectory("compose-motion-");
   const { tarball, wasm } = fixtureTarball(dir.path);
   const output = join(dir.path, "shell");
   composeMotion({ tarball, outDir: output, buildDependencies: false });
+
+  const gateway = createGateway({
+    registry: { products: [{ name: "motion", serviceUrl: "http://motion.example" }] },
+    shellDir: output,
+  });
+  const home = await gateway.request("/");
+  expect(home.status).toBe(200);
+  const html = await home.text();
+  for (const path of [
+    "/motion/explore",
+    "/motion/templates?template=motion-e6ac921a-f56f-4170-a2be-938cec5d028b",
+    "/motion/studios/game",
+    "/model-hub/fable-5-2",
+  ]) {
+    const deepLink = await gateway.request(path, { headers: { Accept: "*/*" } });
+    expect(deepLink.status).toBe(200);
+    expect(await deepLink.text()).toBe(html);
+  }
+  expect(html).toContain("<title>OpenDesign Motion — AI Video &amp; Motion Design</title>");
+  expect(html).toContain('name="description"');
+  expect(html).toContain('name="application-name" content="OpenDesign Motion"');
+  expect(html).toContain('name="robots" content="noindex, nofollow"');
+  expect(html).toContain('name="twitter:card" content="summary_large_image"');
+  expect(html).toContain('property="og:image"');
+  expect(html).toContain('property="og:locale" content="zh_CN"');
+  expect(html).toContain("viewport-fit=cover");
+  expect(html).toContain('name="color-scheme" content="light dark"');
+  expect(html).toContain('data-light="#f4f4f4" data-dark="#0c0d0e"');
+  expect(html).toContain('href="/design-system/brand/favicon-32.png"');
+  expect(html).toContain('href="/design-system/brand/favicon.svg?v=2"');
+  expect(html).toContain('href="/design-system/brand/apple-touch-icon.png"');
+
   const assets = join(output, "assets");
   const files = readdirSync(assets);
   const worker = files.find((file) => /^task-.*\.js$/.test(file));
