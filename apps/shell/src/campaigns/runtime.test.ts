@@ -165,7 +165,9 @@ it.each([0, 59_000])(
         },
       },
     };
-    const fetch = vi.fn(async () => Response.json({ schemaVersion: 1, campaigns: [entry] }));
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ schemaVersion: 1, campaigns: [entry] }),
+    );
     vi.stubGlobal("fetch", fetch);
     const receivedAt = performance.now();
     await vi.advanceTimersByTimeAsync(inlineAge);
