@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { measurePage, profile } from "./browser.ts";
-import { gatewayProfile, measureGateway } from "./gateway.ts";
+import { gatewayProfile, measureGateway, readGatewayProbe } from "./gateway.ts";
 
 const usage = `Usage: node e2e/perf/compare.ts --target NAME=URL [--target NAME=URL ...]
   --rounds N             Visits per target (default 3)
@@ -81,6 +81,15 @@ function markdownCell(name: string) {
     .replace(/[\\`*_[\]]/g, "\\$&");
 }
 
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const details = error instanceof AggregateError ? (error.errors as unknown[]) : [error.cause];
+  return [
+    error.message || error.name,
+    ...details.filter((item) => item !== undefined).map(describeError),
+  ].join("\n");
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -101,17 +110,24 @@ async function main() {
   const rounds = positiveInteger(values.rounds, "--rounds");
   const observeMs = positiveInteger(values["observe-ms"], "--observe-ms");
   const readySelector = values["ready-selector"];
+  if (!values.out.trim()) throw new Error("--out requires a directory path");
   const urls = assignments(values.target ?? [], "--target");
   if (urls.size === 0) throw new Error("Provide at least one --target NAME=URL");
   const sockets = assignments(values.gateway ?? [], "--gateway");
-  for (const name of sockets.keys()) {
-    if (!urls.has(name)) throw new Error(`Gateway "${name}" has no matching target`);
-  }
   const targets: Target[] = Array.from(urls, ([name, value]) => ({
     name,
     url: targetUrl(name, value),
     samples: [],
   }));
+  for (const [name, socket] of sockets) {
+    if (!urls.has(name)) throw new Error(`Gateway "${name}" has no matching target`);
+    try {
+      await readGatewayProbe(socket);
+    } catch (error) {
+      throw new Error(`Gateway probe unavailable for "${name}"`, { cause: error });
+    }
+  }
+  await mkdir(values.out, { recursive: true });
 
   const startedAt = new Date().toISOString();
   const browser = await chromium.launch();
@@ -143,7 +159,14 @@ async function main() {
   const results = [];
   for (const target of targets) {
     const socket = sockets.get(target.name);
-    const gateway = socket ? await measureGateway(target.url, socket) : null;
+    let gateway = null;
+    if (socket) {
+      try {
+        gateway = await measureGateway(target.url, socket);
+      } catch (error) {
+        throw new Error(`Gateway sample failed for "${target.name}"`, { cause: error });
+      }
+    }
     const summary = summarize(target.samples);
     results.push({ ...target, summary, gateway });
     const cells = summary.map(({ key, median, count }) => {
@@ -182,7 +205,6 @@ Partial medians show the number of available samples. A dash indicates an unavai
 
 ${table}
 `;
-  await mkdir(values.out, { recursive: true });
   await Promise.all([
     writeFile(join(values.out, "comparison.json"), JSON.stringify(report, null, 2) + "\n"),
     writeFile(join(values.out, "comparison.md"), markdown),
@@ -193,11 +215,6 @@ ${table}
 try {
   await main();
 } catch (error) {
-  if (error instanceof Error) {
-    console.error(error.message);
-    if (error.cause instanceof Error) console.error(error.cause.message);
-  } else {
-    console.error(String(error));
-  }
+  console.error(describeError(error));
   process.exitCode = 1;
 }

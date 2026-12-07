@@ -23,7 +23,7 @@ function installObservers({ observeMs, readySelector }: Observation) {
   const collect = (type: string) => {
     const entries: PerformanceEntry[] = [];
     const observer = new PerformanceObserver((list) => entries.push(...list.getEntries()));
-    observer.observe({ type, buffered: true });
+    observer.observe({ type, buffered: type !== "longtask" });
     return () =>
       [...entries, ...observer.takeRecords()].filter((item) => item.startTime <= observeMs);
   };
@@ -47,7 +47,6 @@ function installObservers({ observeMs, readySelector }: Observation) {
   requestAnimationFrame(sampleReadiness);
 
   function read() {
-    document.querySelector(readySelector);
     let cls = 0;
     let session = 0;
     let firstShift = -Infinity;
@@ -106,7 +105,10 @@ export async function measurePage(browser: Browser, url: string, observation: Ob
     const response = await page.goto(url, { waitUntil: "commit", timeout: 30_000 });
     if (!response?.ok())
       throw new Error(`Navigation returned HTTP ${response?.status() ?? "unknown"}`);
-    const initialOrigin = await page.evaluate(() => performance.timeOrigin);
+    const initialOrigin = await page.evaluate((selector) => {
+      document.querySelector(selector);
+      return performance.timeOrigin;
+    }, observation.readySelector);
     await page.waitForFunction((ms) => performance.now() >= ms, observation.observeMs, {
       polling: 100,
       timeout: observation.observeMs + 10_000,

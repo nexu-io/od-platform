@@ -13,8 +13,8 @@ by the pages if they have a distinct content-ready marker. The default is `body`
 
 ```sh
 node e2e/perf/compare.ts \
-  --target 'Local=http://127.0.0.1:8080/explore' \
-  --target 'Lane=https://gr-a.powerformer.net/explore' \
+  --target 'Local=http://127.0.0.1:8787/motion/explore' \
+  --target 'Lane=https://gr-a.powerformer.net/motion/explore' \
   --ready-selector main \
   --rounds 3 \
   --out playwright-report/perf
@@ -22,7 +22,7 @@ node e2e/perf/compare.ts \
 
 Use the routes you want to compare. Each visit is anonymous and follows HTTP redirects. Use public
 pages that are available from the host, and keep credentials and tokens out of the input URLs.
-The reports contain the input URLs and the JSON includes the observed final URLs.
+The JSON report contains the input URLs and the observed final URLs.
 
 `comparison.md` shows medians per target. `comparison.json` contains the measurement profile,
 browser version, host platform, individual visits in their recorded round and position, medians
@@ -39,7 +39,7 @@ blocked. Requests to other origins are allowed so pages can load their dependenc
 
 The fixed profile is 1280 × 800, DPR 1, `en-US`, dark color scheme, 4× CPU slowdown, and
 150 ms network latency with 2.4 Mbps down and 0.8 Mbps up. For comparisons, run on the same host
-and Chromium version. A cold browser context does not reset operating-system or server caches.
+and Chromium version. Operating-system and server caches retain their own state across visits.
 
 The observation window is 20 seconds from navigation start by default. Set `--observe-ms` to
 the same longer window for all targets if pages need more time.
@@ -83,4 +83,5 @@ node e2e/perf/smoke.ts
 ```
 
 The smoke test runs the CLI against a local static fixture and checks the visit order, browser
-metrics, TTI proxy, and both reports. It is run on demand outside the default browser CI suite.
+metrics, TTI proxy, gateway request counts and process metrics, and both report formats. It is run
+on demand outside the default browser CI suite.
