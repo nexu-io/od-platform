@@ -68,12 +68,19 @@ function themeState(origin: string, theme: "dark" | "light", state: Target["stat
     const value = JSON.stringify({ ...readPreference(saved), theme, embeddedTheme: theme });
     return { name, value };
   });
+  preferences.push({
+    name: "openmotion.black-friday-banner.dismissed-on",
+    value: new Date().toISOString().slice(0, 10),
+  });
   return {
     cookies: state?.cookies ?? [],
     origins: [
       {
         origin,
-        localStorage: [...previous.filter(({ name }) => !keys.includes(name)), ...preferences],
+        localStorage: [
+          ...previous.filter(({ name }) => !preferences.some((entry) => entry.name === name)),
+          ...preferences,
+        ],
       },
     ],
   };

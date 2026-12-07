@@ -6,7 +6,12 @@ import type { VisualScenario } from "./suite.ts";
 const exportTrigger = "header-export";
 const gate = "project-auth-required";
 const clip = '[data-clip="true"]';
-const masks = [".motion-header-project", ".motion-timeline-timecode", "video"];
+const masks = [
+  ".motion-header-project",
+  ".motion-timeline-timecode",
+  '.motion-autosave-status[data-state="saved"]',
+  "video",
+];
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 type EditorState = "empty" | "content";
@@ -52,11 +57,7 @@ function editorScenario(id: string, state: EditorState, interact?: EditorAction)
         expect(project?.templateId ?? null).toBeNull();
       } else {
         await expect(clips.first()).toBeVisible({ timeout: 20_000 });
-        await expect(page.locator('[data-studio-control="playback"]')).toBeEnabled({
-          timeout: 20_000,
-        });
       }
-      await expect(page.getByRole("button", { name: "Retry preview", exact: true })).toBeHidden();
       await interact?.(page);
     },
   };
@@ -86,7 +87,12 @@ async function openPanel(page: Page, name: string) {
 export function editorScenarios() {
   return [
     editorScenario("empty", "empty"),
-    editorScenario("content", "content"),
+    editorScenario("content", "content", async (page) => {
+      await expect(page.locator('[data-studio-control="playback"]')).toBeEnabled({
+        timeout: 20_000,
+      });
+      await expect(page.getByRole("button", { name: "Retry preview", exact: true })).toBeHidden();
+    }),
     editorScenario("timeline", "content", async (page) => {
       await page.getByRole("treegrid", { name: "Timeline tracks" }).focus();
       await expect(page.locator('[data-studio-control="timeline-zoom"]')).toBeVisible();

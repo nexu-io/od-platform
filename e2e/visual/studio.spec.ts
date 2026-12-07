@@ -119,11 +119,13 @@ const scenarios: VisualScenario[] = [
       path,
       legacyPath: path,
       ready: section === "mcp" ? `${settingsPanel}, ${mcp}` : settingsPanel,
-      ...((section === "help" || section === "about") && {
-        interact: async (page: Page) => {
+      interact: async (page: Page) => {
+        if (section === "help" || section === "about") {
           await expect(page).toHaveURL((url) => url.pathname === path);
-        },
-      }),
+        }
+        const loading = page.locator(settingsPanel).getByText("Loading…", { exact: true });
+        await expect(loading).toHaveCount(0);
+      },
     };
   }),
   studio("mcp", "/mcp-setup", mcp),
