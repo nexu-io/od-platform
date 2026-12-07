@@ -32,6 +32,40 @@ headers to `index.html` responses, including page URLs that fall back to that fi
 
 See the [gateway configuration](../apps/gateway/README.md) for the accepted origin format.
 
+The same responses carry five document security headers. Each has a default and a variable
+that replaces its value. The gateway checks that the entire value is printable ASCII on one
+line before trimming spaces and stops at startup if the check fails. An empty value or one
+containing only spaces leaves the header out.
+
+| Header                                | Variable                        | Default                                                         |
+| ------------------------------------- | ------------------------------- | --------------------------------------------------------------- |
+| `Content-Security-Policy-Report-Only` | `OD_CSP_REPORT_ONLY`            | The policy below.                                               |
+| `Permissions-Policy`                  | `OD_PERMISSIONS_POLICY`         | `identity-credentials-get=(self "https://accounts.google.com")` |
+| `Cross-Origin-Opener-Policy`          | `OD_CROSS_ORIGIN_OPENER_POLICY` | `same-origin-allow-popups`                                      |
+| `Referrer-Policy`                     | `OD_REFERRER_POLICY`            | `strict-origin-when-cross-origin`                               |
+| `X-Content-Type-Options`              | `OD_CONTENT_TYPE_OPTIONS`       | `nosniff`                                                       |
+
+The default policy is report-only, so the browser logs a violation and blocks nothing:
+
+```text
+default-src 'self';
+script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client;
+style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style;
+frame-src 'self' blob: https://accounts.google.com/gsi/ https://preview.open-design.ai https://play.open-design.app;
+connect-src 'self' https://accounts.google.com/gsi/ http://127.0.0.1:* http://localhost:* https: wss: https://preview.open-design.ai;
+img-src 'self' data: blob: https:;
+media-src 'self' data: blob: https:;
+font-src 'self' data: https:;
+worker-src 'self' blob:;
+base-uri 'self';
+form-action 'self'
+```
+
+The defaults allow Google sign-in (One Tap and FedCM, which need the permissions policy and an
+opener policy that keeps popups) and the production preview and play origins. An environment
+whose previews or embedded frames live on other origins sets `OD_CSP_REPORT_ONLY` to its own
+policy.
+
 ## Registry
 
 One JSON file per environment, `registry/products.json` in this repository; the gateway reads

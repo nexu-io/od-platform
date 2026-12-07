@@ -99,7 +99,7 @@ describe("gateway startup: shell headers", () => {
     );
     vi.stubEnv("OD_ORIGIN_AGENT_CLUSTER", "1");
 
-    expect(readShellHeaders()).toEqual({
+    expect(readShellHeaders()).toMatchObject({
       preconnectOrigins: ["https://assets.example", "https://preview.example:8443"],
       originAgentCluster: true,
     });
@@ -114,9 +114,66 @@ describe("gateway startup: shell headers", () => {
       vi.stubEnv("OD_PRECONNECT_ORIGINS", origins);
       vi.stubEnv("OD_ORIGIN_AGENT_CLUSTER", cluster);
 
-      expect(readShellHeaders()).toEqual({ preconnectOrigins: [], originAgentCluster: false });
+      expect(readShellHeaders()).toMatchObject({
+        preconnectOrigins: [],
+        originAgentCluster: false,
+      });
     },
   );
+
+  it("serves customized document headers from the running gateway", async () => {
+    const port = await freePort();
+    const dir = await mkdtemp(join(tmpdir(), "od-document-headers-"));
+    const page = "<!doctype html><title>Shell</title>";
+    await writeFile(join(dir, "index.html"), page);
+    const child = spawn(process.execPath, [main], {
+      env: {
+        PORT: String(port),
+        OD_SHELL_DIR: dir,
+        OD_CSP_REPORT_ONLY: " default-src 'self' ",
+        OD_PERMISSIONS_POLICY: "",
+        OD_CROSS_ORIGIN_OPENER_POLICY: "same-origin",
+        OD_REFERRER_POLICY: "  ",
+        OD_ORIGIN_AGENT_CLUSTER: "1",
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = once(child, "exit");
+    try {
+      await once(child.stdout, "data", { signal: AbortSignal.timeout(3_000) });
+      const request = get(`http://127.0.0.1:${port}/index.html`, {
+        signal: AbortSignal.timeout(1_000),
+      });
+      const [response] = (await once(request, "response")) as [IncomingMessage];
+      expect(response.statusCode).toBe(200);
+      expect(await text(response)).toBe(page);
+      expect(response.headers["content-security-policy-report-only"]).toBe("default-src 'self'");
+      expect(response.headers["cross-origin-opener-policy"]).toBe("same-origin");
+      expect(response.headers["permissions-policy"]).toBeUndefined();
+      expect(response.headers["referrer-policy"]).toBeUndefined();
+      expect(response.headers["x-content-type-options"]).toBe("nosniff");
+      expect(response.headers["origin-agent-cluster"]).toBe("?1");
+    } finally {
+      child.kill("SIGKILL");
+      await exited;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    "no-referrer\r\nSet-Cookie: a=b",
+    "no-referrer\n",
+    "\t",
+    "\u00a0no-referrer",
+    "same\u00e9origin",
+  ])("rejects the document header value %j before listening", async (value) => {
+    const run = await startGateway({ OD_REFERRER_POLICY: value });
+    expect(run.code).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toBe(
+      "od-platform gateway: OD_REFERRER_POLICY must be printable ASCII on one line\n",
+    );
+  });
 
   it.each([
     "http://example.com",

@@ -21,6 +21,14 @@ fragments, and userinfo at startup. An unset or blank list disables preconnect.
 These settings apply only to responses serving the shell's `index.html` on GET or HEAD.
 Each configured origin gets a `Link` value of `<origin>; rel="preconnect"; crossorigin`.
 
+The same responses carry the document security headers `Content-Security-Policy-Report-Only`
+(`OD_CSP_REPORT_ONLY`), `Permissions-Policy` (`OD_PERMISSIONS_POLICY`),
+`Cross-Origin-Opener-Policy` (`OD_CROSS_ORIGIN_OPENER_POLICY`), `Referrer-Policy`
+(`OD_REFERRER_POLICY`) and `X-Content-Type-Options` (`OD_CONTENT_TYPE_OPTIONS`). Each variable
+replaces its header's default value and a blank value leaves the header out. Values must be
+printable ASCII on one line for the gateway to start. The defaults are in
+[the shell guide](../../docs/shell.md#gateway-response-headers).
+
 ## Routing and cache behavior
 
 | Request                                                                                                    | Result                                                                                                                                          |

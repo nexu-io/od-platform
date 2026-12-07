@@ -191,12 +191,19 @@ describe("gateway shell", () => {
     const shellHeaders = {
       preconnectOrigins: ["https://assets.example", "https://preview.example:8443"],
       originAgentCluster: true,
+      documentHeaders: {
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Content-Type-Options": "nosniff",
+      },
     };
 
     it.each([
       ["/", "GET"],
+      ["/", "HEAD"],
+      ["/motion/explore", "GET"],
       ["/motion/explore", "HEAD"],
       ["/index.html", "GET"],
+      ["/index.html", "HEAD"],
     ])("adds configured headers to %s (%s)", async (path, method) => {
       const app = createGateway({ registry, shellDir, shellHeaders });
       const response = await app.request(path, { method, headers: accept });
@@ -205,6 +212,8 @@ describe("gateway shell", () => {
         '<https://assets.example>; rel="preconnect"; crossorigin, <https://preview.example:8443>; rel="preconnect"; crossorigin',
       );
       expect(response.headers.get("origin-agent-cluster")).toBe("?1");
+      expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       expect(await response.text()).toBe(method === "HEAD" ? "" : page);
     });
 
@@ -224,14 +233,19 @@ describe("gateway shell", () => {
       expect(response.status).toBe(200);
       expect(response.headers.has("link")).toBe(false);
       expect(response.headers.has("origin-agent-cluster")).toBe(false);
+      expect(response.headers.has("referrer-policy")).toBe(false);
+      expect(response.headers.has("x-content-type-options")).toBe(false);
       expect(await response.text()).toBe(body);
     });
 
-    it("omits the headers by default", async () => {
+    it("omits the headers when the shell middleware has no header settings", async () => {
       const response = await gateway().request("/", { method: "HEAD", headers: accept });
       expect(response.status).toBe(200);
       expect(response.headers.has("link")).toBe(false);
       expect(response.headers.has("origin-agent-cluster")).toBe(false);
+      for (const name of Object.keys(shellHeaders.documentHeaders)) {
+        expect(response.headers.has(name)).toBe(false);
+      }
     });
   });
 

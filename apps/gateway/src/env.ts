@@ -16,11 +16,53 @@ export const campaignsPath: string | URL =
 
 export const shellDir = process.env.OD_SHELL_DIR;
 
+const DOCUMENT_HEADERS = [
+  [
+    "Content-Security-Policy-Report-Only",
+    "OD_CSP_REPORT_ONLY",
+    [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client",
+      "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
+      "frame-src 'self' blob: https://accounts.google.com/gsi/ https://preview.open-design.ai https://play.open-design.app",
+      "connect-src 'self' https://accounts.google.com/gsi/ http://127.0.0.1:* http://localhost:* https: wss: https://preview.open-design.ai",
+      "img-src 'self' data: blob: https:",
+      "media-src 'self' data: blob: https:",
+      "font-src 'self' data: https:",
+      "worker-src 'self' blob:",
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join("; "),
+  ],
+  [
+    "Permissions-Policy",
+    "OD_PERMISSIONS_POLICY",
+    'identity-credentials-get=(self "https://accounts.google.com")',
+  ],
+  ["Cross-Origin-Opener-Policy", "OD_CROSS_ORIGIN_OPENER_POLICY", "same-origin-allow-popups"],
+  ["Referrer-Policy", "OD_REFERRER_POLICY", "strict-origin-when-cross-origin"],
+  ["X-Content-Type-Options", "OD_CONTENT_TYPE_OPTIONS", "nosniff"],
+] as const;
+
 export function readShellHeaders() {
   return {
     preconnectOrigins: readPreconnectOrigins(),
     originAgentCluster: process.env.OD_ORIGIN_AGENT_CLUSTER === "1",
+    documentHeaders: readDocumentHeaders(),
   };
+}
+
+function readDocumentHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, variable, fallback] of DOCUMENT_HEADERS) {
+    const configuredValue = process.env[variable] ?? fallback;
+    if (/[^\x20-\x7e]/.test(configuredValue)) {
+      throw new Error(`${variable} must be printable ASCII on one line`);
+    }
+    const value = configuredValue.trim();
+    if (value) headers[name] = value;
+  }
+  return headers;
 }
 
 function readPreconnectOrigins(): string[] {
