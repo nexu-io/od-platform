@@ -84,7 +84,7 @@
   }
 
   @media (max-width: 640px) {
-    .od-motion-pricing {
+    .od-motion-pricing.od-campaign-pricing {
       padding: 0 8px;
       gap: 4px;
 
@@ -97,11 +97,11 @@
         transform: skewX(-8deg);
         padding-inline: 5px;
       }
+    }
 
-      .od-motion-pricing__corner {
-        inset-inline-end: -2px;
-        padding-inline: 5px;
-      }
+    .od-motion-pricing .od-motion-pricing__corner {
+      inset-inline-end: -2px;
+      padding-inline: 5px;
     }
   }
 
