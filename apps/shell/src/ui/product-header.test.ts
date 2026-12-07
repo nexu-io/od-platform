@@ -33,8 +33,9 @@ it("uses one visible header and follows changes to the product's main landmark",
     await expectMain(fallback);
     expect(fallback.getAttribute("role")).toBe("main");
 
-    main.setAttribute("aria-hidden", "true");
     main.removeAttribute("role");
+    await expectMain(main);
+    main.setAttribute("aria-hidden", "true");
     await expectMain(fallback);
     main.removeAttribute("aria-hidden");
     await expectMain(main);
