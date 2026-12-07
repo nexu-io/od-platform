@@ -182,9 +182,9 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
   keep working. The table is data, `registry/redirects.json`, run by the shell's generic
   matcher ([the shell](shell.md#redirects)); its tests cover every row below. Motion does not
   keep the old paths.
-- **Old links on `/`.** The shell opens its settings for `page=settings` bookmarks. Other links
-  to `/` with a query string or a hash go to `/motion/`, where Motion reads them under its base
-  path (B3).
+- **Old links on `/`.** The shell opens its settings for `page=settings` bookmarks that name a
+  shell section or omit the section. Other links to `/` with a query string or a hash go to
+  `/motion/`, where Motion reads them under its base path (B3).
   [Old links on `/`](#old-links-on-) has the rule.
 - **Owners are decided for the pilot.** Every page in the first table is Motion's: Explore,
   Assets, Models (model hub and model overview), Design, the Agent placeholder, Templates,
@@ -248,10 +248,9 @@ Today Motion's index route reads old links on `/` itself (`LegacyQueryRedirect`,
 `studio/src/router/LegacyQueryRedirect.tsx`): `/?page=<page>` bookmarks, links that open a
 project, and the links of DSH embeds.
 
-- **The rule.** After handling `page=settings`, the shell sends root URLs with a query or hash to
-  `/motion/` with both as they are (`{ "from": "/", "when": "query-or-hash" }` in
-  `registry/redirects.json`). The matcher's tests cover these (`redirects.test.ts`), the
-  browser tests two of the kinds (`redirects.spec.ts`):
+- **The rule.** After handling shell settings bookmarks, the shell sends root URLs with a query
+  or hash to `/motion/` and preserves both. The `query-or-hash` rule in `registry/redirects.json`
+  is covered by `redirects.test.ts` and `redirects.spec.ts`.
   - `/?page=skills` → `/motion/?page=skills`
   - `/?project=p_1#project/p_1` → `/motion/?project=p_1#project/p_1`
   - `/#project/p_1` → `/motion/#project/p_1`

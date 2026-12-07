@@ -13,6 +13,10 @@ test("old URLs move under their product, with the query string and the hash", as
     ["/studios/game", "/game"],
     ["/studios/shorts", "/motion/studios/shorts"],
     ["/?page=skills&embed=1#project/p_2", "/motion/?page=skills&embed=1#project/p_2"],
+    [
+      "/?page=settings&section=brand-kit&kit=kit_1#details",
+      "/motion/?page=settings&section=brand-kit&kit=kit_1#details",
+    ],
     ["/#project/p_3", "/motion/#project/p_3"],
     // A backslash in the query or the hash does not stop the redirect.
     ["/editor/p_4?next=a\\b#project/\\x", "/motion/editor/p_4?next=a\\b#project/\\x"],

@@ -43,8 +43,9 @@ function HomeRoute() {
   const location = useLocation();
   const { t } = useShellLanguage();
   const query = new URLSearchParams(location.search);
-  if (query.get("page") === "settings") {
-    const section = resolveSettingsSection(query.get("section"));
+  const requested = query.get("section");
+  const section = resolveSettingsSection(requested);
+  if (query.get("page") === "settings" && (!requested || section)) {
     query.delete("page");
     query.delete("section");
     const pathname = section ? `/settings/${section}` : "/settings";
