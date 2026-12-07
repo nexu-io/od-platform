@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { CAMPAIGNS_TTL_MS } from "../../../../registry/campaign-schema.ts";
 import { createCampaignSource } from "./source.ts";
 
 const at = "2026-12-05T09:00:00Z";
@@ -14,6 +15,43 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+it("starts with the inline campaigns without waiting for a fetch and still refreshes at the TTL", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-04T09:00:00Z"));
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ schemaVersion: 1, campaigns: [] }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const source = createCampaignSource(
+    JSON.stringify({ schemaVersion: 1, serverTime: at, campaigns: [campaign] }),
+  );
+  const notify = vi.fn<() => void>();
+  source.subscribe(notify);
+  expect(new Date(source.now()).toISOString()).toBe("2026-12-05T09:00:00.000Z");
+  expect(source.read()).toMatchObject([campaign]);
+  await source.refresh();
+  expect(fetch).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(CAMPAIGNS_TTL_MS);
+  await source.refresh();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(source.read()).toEqual([]);
+});
+
+it.each(["{", '{"schemaVersion":2,"campaigns":[]}'])(
+  "fetches campaigns when the inline document is invalid (%s)",
+  async (inline) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ schemaVersion: 1, campaigns: [campaign] }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const source = createCampaignSource(inline);
+    await source.refresh();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(source.read()).toMatchObject([campaign]);
+  },
+);
 
 it("keeps the last validated document and clock if a refresh is invalid", async () => {
   vi.useFakeTimers();

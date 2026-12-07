@@ -94,6 +94,7 @@ export interface Shell {
 
 export interface ShellOptions {
   registry: ShellRegistry;
+  initialCampaigns?: string;
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
   languages?: I18nOptions["languages"];
@@ -145,7 +146,7 @@ export function createShell(options: ShellOptions): Shell {
     },
   });
   options.setDocumentLocale?.(i18n.getSnapshot().locale);
-  const campaignSource = createCampaignSource();
+  const campaignSource = createCampaignSource(options.initialCampaigns);
   const campaigns = createCampaignAttribution(campaignSource);
   const models = createModels(registry.services?.product, () =>
     sessions.broadcast("models@1", "catalogChanged", null),

@@ -1,6 +1,7 @@
 import type { CampaignCta, CampaignMedia, CampaignSeen } from "./campaign-types.ts";
 
 export const CAMPAIGNS_PATH = "/__od/campaigns";
+export const CAMPAIGNS_SCRIPT_ID = "od-public-campaigns";
 export const CAMPAIGNS_TTL_MS = 60_000;
 
 type ObjectValue = Record<string, unknown>;
