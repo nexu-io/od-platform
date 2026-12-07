@@ -1,4 +1,5 @@
 import type { BrowserContext, Route } from "@playwright/test";
+import { motionPaths } from "../motion-smoke/motion-api.ts";
 
 const redirectCodes = new Set([301, 302, 303, 307, 308]);
 
@@ -50,15 +51,30 @@ export async function configureReadOnly(
   context: BrowserContext,
   production: boolean,
   redirect: (from: URL, status: number, to: URL) => void,
+  project?: { id: string; origin: string },
 ) {
   const followed = new Set<string>();
   if (production) await context.routeWebSocket("**/*", (route) => route.close());
   await context.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (request.method() !== "GET" || !allowed(url)) return route.abort();
-    if (!production) return route.continue();
     try {
+      if (
+        !production &&
+        project &&
+        request.method() === "POST" &&
+        url.origin === project.origin &&
+        ((url.pathname === motionPaths.previewOpen &&
+          url.searchParams.getAll("projectId").length === 1 &&
+          url.searchParams.get("projectId") === project.id) ||
+          url.pathname === motionPaths.previewToken(project.id))
+      ) {
+        const response = await route.fetch({ maxRedirects: 0, timeout: 12_000 });
+        if (redirectCodes.has(response.status())) return route.abort();
+        return route.fulfill({ response });
+      }
+      if (request.method() !== "GET" || !allowed(url)) return route.abort();
+      if (!production) return route.continue();
       await readPublic(route, url, request.isNavigationRequest(), (from, status, to) => {
         if (followed.has(from.href) || followed.size >= 12) return false;
         followed.add(from.href);

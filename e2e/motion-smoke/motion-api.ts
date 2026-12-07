@@ -20,5 +20,6 @@ export const motionPaths = {
   ffmpeg: studioPath("environment/ffmpeg"),
   events: studioPath("events"),
   project: (id: string) => studioPath(`projects/${encodeURIComponent(id)}`),
+  previewToken: (id: string) => studioPath(`projects/${encodeURIComponent(id)}/preview-token`),
   render: (id: string) => studioPath(`render/${encodeURIComponent(id)}`),
 };
