@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${ORBIT_BUILD_TOKEN:?Configure the Orbit build token in the GitHub environment}"
+[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid gateway image digest" >&2; exit 1; }
+
+build_id="$GITHUB_REPOSITORY:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+idempotency_key="$build_id${ORBIT_IDEMPOTENCY_SCOPE:+:$ORBIT_IDEMPOTENCY_SCOPE}"
+payload="$RUNNER_TEMP/release.json"
+response="$RUNNER_TEMP/release-response.json"
+jq -n --arg appId "$ORBIT_APP_ID" --arg sourceRef "$GITHUB_REF" --arg sourceSha "$GITHUB_SHA" \
+  --arg buildId "$build_id" --arg buildUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+  --arg uri "ghcr.io/nexu-io/od-platform-gateway@$DIGEST" --arg digest "$DIGEST" \
+  '{$appId, $sourceRef, $sourceSha, $buildId, $buildUrl, artifact: {kind: "container", $uri, $digest}}' > "$payload"
+status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
+  curl --config - --silent --show-error --max-time 30 --retry 5 --retry-delay 20 --retry-max-time 150 \
+  --retry-connrefused --header "Idempotency-Key: $idempotency_key" \
+  --header 'Content-Type: application/json' --output "$response" --write-out '%{http_code}' \
+  --data-binary "@$payload" "${ORBIT_RELEASE_URL:-https://orbit.powerformer.com/api/automation/v1/releases}")
+[[ "$status" == 2?? ]] || { echo "Orbit release registration returned HTTP $status" >&2; exit 1; }
+release=$(jq -ers 'select(length == 1) | .[0].id | strings | select(test("\\Arel_[A-Za-z0-9_-]+\\z"))' "$response")
+printf "### Orbit release\n\n\`%s\` for \`%s\`.\n" "$release" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
