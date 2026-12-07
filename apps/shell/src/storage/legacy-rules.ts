@@ -58,8 +58,9 @@ function ownedRules(owner: string, keys: readonly LegacyStorageKey[]): Rule[] {
 
 function conflict(a: Rule, b: Rule): boolean {
   if (a.owner === b.owner || a.area !== b.area) return false;
-  if (!a.prefix && !b.prefix && a.source === LEGACY_THEME_KEY && b.source === LEGACY_THEME_KEY) {
-    if (a.owner === "shell" || b.owner === "shell") return false;
+  if (!a.prefix && !b.prefix && a.source === b.source && a.owner === "shell") {
+    if (a.source === LEGACY_THEME_KEY) return false;
+    if (legacyValue(a.owner, a.source, a.area).readOnly) return false;
   }
   return (
     a.source === b.source ||

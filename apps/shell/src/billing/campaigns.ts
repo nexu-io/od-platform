@@ -14,7 +14,9 @@ export function createCampaignAttribution(source = createCampaignSource()) {
     product: string | undefined,
     attribution?: Pick<UpgradeAttribution, "campaignId" | "placement">,
     context?: Omit<CampaignAudience, "product">,
-  ): (PricingAttribution & { campaignId: string; placement?: string }) | undefined {
+  ):
+    | (PricingAttribution & { campaignId: string; placement?: string; destination?: string })
+    | undefined {
     const now = source.now(at.getTime());
     const { campaignId, placement } = attribution ?? {};
     const audience = context && { ...context, product };
@@ -39,6 +41,7 @@ export function createCampaignAttribution(source = createCampaignSource()) {
     if (!selected) return;
     const { campaign, slot } = selected;
     return {
+      ...(slot?.cta && "kind" in slot.cta && { destination: slot.cta.kind }),
       campaignId: campaign.id,
       ...campaign.attribution,
       ...(slot?.cta && { medium: slot.cta.medium }),

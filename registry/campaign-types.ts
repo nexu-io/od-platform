@@ -14,4 +14,5 @@ export interface CampaignPlacement {
   countdownEndsAt?: string;
   media?: CampaignMedia[];
   cta?: CampaignCta;
+  href?: string;
 }

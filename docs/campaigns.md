@@ -106,3 +106,37 @@ if (campaigns) {
   // Use initial.data on success and call unsubscribe when the product unmounts.
 }
 ```
+
+## Motion Black Friday 2026
+
+The campaign registry owns the hosted window, placement selection, and checkout attribution.
+The last active instant precedes December 12 at 00:00 in Beijing (December 11 at 16:00 UTC).
+The 12-hour countdown uses the campaign start as its anchor and stops at that deadline.
+Motion uses its existing Studio components for the following placements.
+
+| Placement               | Behavior                                                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `motion:banner`         | Studio announcement. Explore hides it while the hero takes over. Closing it suppresses it for the local calendar day. |
+| `motion:explore.hero`   | Explore hero and spotlight on the unfiltered Explore page. The template collection remains available separately.      |
+| `motion:launchModal`    | Studio launch popup, with its existing seen cookie and session storage. The CTA opens the configured billing console. |
+| `motion:modelHub.promo` | Offer pill on eligible Model Hubs.                                                                                    |
+| `motion:studio.upgrade` | Campaign copy and checkout attribution for the Free/Go media generation gate.                                         |
+| `shell.accountOffer`    | Account sign-in offer and annual-plan offer for signed-in Free/Go accounts.                                           |
+| `shell.upgradeOffer`    | Annual promo price and call to action in the upgrade dialog.                                                          |
+| `shell.pricingBadge`    | Studio header Pricing badge. The link retains the normal account-bound handoff.                                       |
+
+For product placements with a pricing or console CTA, `campaigns@1.list` includes an optional
+`href` resolved from the environment's registry links. The link provides a native destination
+for browser link actions. The shell localizes the default Pricing path and preserves configured
+custom paths, query parameters and fragments. Primary CTA clicks use `billing@1.openCheckout` with the campaign and
+placement so the shell resolves the destination, account handoff, and UTM fields together.
+The Motion launch modal opens the configured console directly, following standalone Motion and
+preserving `od_bf_source_origin`, `od_bf_source_path`, and `od_bf_placement` at the destination.
+For native browser link opens, the optional `campaigns@1.rememberCheckout` method accepts
+`{ hookId, entryId, campaignId, placement }` and records an active product placement for checkout
+return. It leaves the browser in control of the native navigation.
+
+A deployed environment needs the campaign document and both `links.pricing` and
+`links.billingConsole`. If the gateway mounts `OD_CAMPAIGNS_PATH`, the mounted document needs
+the Black Friday placements as well. The Pricing site and billing service own eligible plans,
+first-year amounts, subscriptions, and coupons.

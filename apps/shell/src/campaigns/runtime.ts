@@ -7,12 +7,19 @@ import {
 import { CAMPAIGNS_TTL_MS } from "../../../../registry/campaign-schema.ts";
 import type { CampaignPlacement, CampaignSeen } from "../../../../registry/campaign-types.ts";
 import { billingEvent } from "../billing/telemetry.ts";
+import { billingUrl, productCampaignPricingUrl } from "../session/pricing.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { createCampaignFatigue } from "./fatigue.ts";
 import { projectPlacement, selectPlacements, type CampaignAudience } from "./selection.ts";
 import { CAMPAIGNS_ID, type createCampaignSource } from "./source.ts";
 
-const shellSlots = ["shell.banner", "shell.modal", "shell.pricingBadge"] as const;
+const shellSlots = [
+  "shell.banner",
+  "shell.modal",
+  "shell.pricingBadge",
+  "shell.accountOffer",
+  "shell.upgradeOffer",
+] as const;
 
 type ShellSlot = (typeof shellSlots)[number];
 type Interaction = "pointer" | "keyboard";
@@ -66,7 +73,10 @@ function nextCountdownTick(view: CampaignView): number {
   const text =
     view.placement === "shell.pricingBadge"
       ? [copy[view.text ?? "pricing.badge"]]
-      : [campaignCountdownCopy(copy), ...campaignTextKeys[view.placement].map((key) => copy[key])];
+      : view.placement === "shell.modal" || view.placement === "shell.banner"
+        ? [campaignCountdownCopy(copy), ...campaignTextKeys[view.placement].map((key) => copy[key])]
+        : [];
+  if (!text.length) return Infinity;
   const unit = text.some((value) => value?.includes("{seconds}")) ? 1000 : 60_000;
   return remaining % unit || unit;
 }
@@ -225,17 +235,35 @@ export function createCampaignRuntime(options: Options) {
         for (const stop of disposers) stop();
       };
     },
-    provider(product: string): HostCapabilityProvider {
+    provider(
+      product: string,
+      links: Readonly<Record<string, string>> = {},
+      rememberCheckout?: HostCapabilityProvider["methods"][string],
+    ): HostCapabilityProvider {
       return {
         id: CAMPAIGNS_ID,
         events: ["changed"],
         methods: {
+          ...(rememberCheckout && { rememberCheckout }),
           list({ placement }) {
             if (placement !== undefined && (typeof placement !== "string" || !placement.trim()))
               return hostErr("INVALID_PARAMS", "placement must be a non-empty string");
             const { context, configured, now } = current();
             const { chosen } = selectPlacements(configured, { ...context, product }, now);
-            const slots = productPlacements(product, chosen, context.locale, now);
+            const slots = productPlacements(product, chosen, context.locale, now).map((slot) => {
+              const kind = slot.cta?.kind;
+              const destination =
+                kind === "console"
+                  ? links.billingConsole
+                  : kind === "pricing"
+                    ? links.pricing
+                    : undefined;
+              const url = destination ? billingUrl(destination, location.origin) : undefined;
+              if (!url) return slot;
+              const href =
+                kind === "pricing" ? productCampaignPricingUrl(url, context.locale) : url;
+              return { ...slot, href: href.href };
+            });
             return hostOk({
               serverTime: new Date(now).toISOString(),
               placements:

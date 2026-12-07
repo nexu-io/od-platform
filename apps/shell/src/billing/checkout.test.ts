@@ -1,3 +1,4 @@
+import campaignFile from "../../../../registry/campaigns.json" with { type: "json" };
 import type { SessionAccount, TrackEvent } from "@opendesignai/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { createSession } from "../session/session.ts";
@@ -230,6 +231,151 @@ it.each(["/pricing-preview", "/pricing/annual?plan=plus", "/pricing/annual#plans
     expect(href.searchParams.get("plan")).toBe(target.searchParams.get("plan"));
   },
 );
+
+it.each(["signed-out", "signed-in"] as const)(
+  "routes the Motion launch offer to the console for a %s visitor",
+  async (state) => {
+    const campaigns = createCampaignAttribution();
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ ...campaignFile, serverTime: "2026-12-10T12:00:00Z" }),
+    );
+    const { options, url } = fixture({ state, campaigns });
+    const placement = "motion:launchModal";
+    options.links = {
+      ...options.links,
+      billingConsole: "https://console.invalid/cloud/dashboard?billing=plan",
+    };
+    vi.stubGlobal("location", {
+      ...location,
+      href: `${shellOrigin}/motion/explore?utm_content=launch`,
+      pathname: "/motion/explore",
+    });
+    const host = createBilling(options);
+    const result = await host.openCheckout(
+      {
+        hookId: "bf_modal_image",
+        entryId,
+        attribution: { campaignId: "black_friday_2026", placement },
+      },
+      { name: "motion", trackingProduct: "openmotion" },
+    );
+    expect(result).toEqual({ ok: true, data: { opened: true } });
+    const destination = url();
+    expect(destination.origin + destination.pathname).toBe(
+      "https://console.invalid/cloud/dashboard",
+    );
+    expect(Object.fromEntries(destination.searchParams)).toMatchObject({
+      billing: "plan",
+      od_entry_id: entryId,
+      od_entry_source: "openmotion_manage_subscription",
+      utm_campaign: "black_friday_2026",
+      utm_medium: "modal",
+      utm_content: "launch",
+      od_bf_source_origin: shellOrigin,
+      od_bf_source_path: "/motion/explore",
+      od_bf_placement: "black_friday_modal",
+    });
+    expect(destination.searchParams.has("expectedAppUserId")).toBe(false);
+  },
+);
+
+it("remembers native Motion campaign links without opening another page", async () => {
+  const campaigns = createCampaignAttribution();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ...campaignFile, serverTime: "2026-12-10T12:00:00Z" }),
+  );
+  await campaigns.refresh();
+  const { billing, options, assign, open } = fixture({ campaigns });
+  const product = { name: "motion", trackingProduct: "openmotion" };
+  expect(
+    billing.rememberCampaignCheckout(
+      {
+        hookId: "bf_hero",
+        entryId,
+        campaignId: "black_friday_2026",
+        placement: "motion:explore.hero",
+      },
+      product,
+    ),
+  ).toEqual({ ok: true, data: null });
+  expect(JSON.parse(options.storage.get("billing.pending-checkout", "session")!)).toMatchObject({
+    fields: {
+      entry_id: entryId,
+      campaign_id: "black_friday_2026",
+      placement: "motion:explore.hero",
+    },
+    scope: { accountId: "one", workspaceId: "A" },
+  });
+  expect(assign).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it.each([
+  { id: entryId, placement: "sample:explore.hero", code: "INVALID_PARAMS" },
+  { id: "invalid-entry", placement: "motion:explore.hero", code: "INVALID_PARAMS" },
+  { id: entryId, placement: "motion:explore.hero", code: undefined },
+])(
+  "ignores invalid or expired native campaign entries ($placement, $id)",
+  async ({ id, placement, code }) => {
+    const campaigns = createCampaignAttribution();
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ ...campaignFile, serverTime: "2026-12-12T00:00:00Z" }),
+    );
+    await campaigns.refresh();
+    const { billing, options } = fixture({ campaigns });
+    const result = billing.rememberCampaignCheckout(
+      { hookId: "bf_hero", entryId: id, campaignId: "black_friday_2026", placement },
+      { name: "motion", trackingProduct: "openmotion" },
+    );
+    expect(result).toMatchObject(code ? { ok: false, error: { code } } : { ok: true, data: null });
+    expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+  },
+);
+
+it("uses the active Motion studio offer for the existing Free gate", async () => {
+  const campaigns = createCampaignAttribution();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ...campaignFile, serverTime: "2026-12-10T12:00:00Z" }),
+  );
+  const { billing, url } = fixture({ campaigns });
+  await billing.openCheckout(
+    { hookId: "studio_free_gate", entryId, attribution: { placement: "studio_free_gate" } },
+    { name: "motion", trackingProduct: "openmotion" },
+  );
+  expect(Object.fromEntries(url().searchParams)).toMatchObject({
+    targetPath: "/zh/pricing",
+    od_entry_id: entryId,
+    utm_campaign: "black_friday_2026",
+  });
+});
+
+it("keeps the path, query and fragment from the registry for a product campaign click", async () => {
+  const campaigns = createCampaignAttribution();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ...campaignFile, serverTime: "2026-12-10T12:00:00Z" }),
+  );
+  const { billing, url } = fixture({
+    campaigns,
+    pricing: `${pricingOrigin}/plans/annual?offer=annual&source=studio#plans`,
+  });
+  await billing.openCheckout(
+    {
+      hookId: "bf_hero",
+      entryId,
+      attribution: { campaignId: "black_friday_2026", placement: "motion:explore.hero" },
+    },
+    { name: "motion", trackingProduct: "openmotion" },
+  );
+  const target = url();
+  expect(target.origin + target.pathname + target.hash).toBe(`${pricingOrigin}/plans/annual#plans`);
+  expect(Object.fromEntries(target.searchParams)).toMatchObject({
+    offer: "annual",
+    source: "studio",
+    od_entry_id: entryId,
+    utm_campaign: "black_friday_2026",
+    utm_medium: "hero",
+  });
+});
 
 const active = {
   id: "black_friday_2026",

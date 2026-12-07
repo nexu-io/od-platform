@@ -5,6 +5,7 @@
   "home": "/motion/explore",
   "links": {
     "pricing": "https://open-design.ai/pricing/",
+    "billingConsole": "https://open-design.ai/cloud/dashboard?billing=plan",
     "mcpSetup": "/motion/mcp-setup"
   }
 }

@@ -365,6 +365,34 @@ describe("persistence", () => {
     }
   });
 
+  it("migrates Motion campaign dismissal while the shell retains its read-only legacy alias", () => {
+    const { local, session, open } = stores();
+    const banner = "openmotion.black-friday-banner.dismissed-on";
+    const modal = "od_bf_magi2_modal_seen";
+    local.setItem(banner, "2026-12-10");
+    session.setItem(modal, "1");
+    const persistence = createPersistence({
+      open,
+      dualWrite: true,
+      legacyKeys: new Map([
+        [
+          "motion",
+          [
+            { key: banner, legacy: banner },
+            { key: modal, legacy: modal, area: "session" },
+          ],
+        ],
+      ]),
+    });
+    const motion = persistence.forProduct("motion");
+    expect(persistence.shell.get("campaign.black_friday_2026.dismissedOn")).toBe("2026-12-10");
+    expect(persistence.shell.get("campaign.black_friday_2026.modalSeen", "session")).toBe("1");
+    expect(motion.get(banner)).toBe("2026-12-10");
+    expect(motion.get(modal, "session")).toBe("1");
+    motion.set(banner, "2026-12-11");
+    expect(local.getItem(banner)).toBe("2026-12-11");
+  });
+
   it("rules out exact duplicate claims and aliases into the platform namespace", () => {
     const { local, open } = stores();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

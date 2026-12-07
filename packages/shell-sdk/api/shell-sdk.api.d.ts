@@ -57,6 +57,7 @@ interface CampaignPlacement {
   countdownEndsAt?: string;
   media?: CampaignMedia[];
   cta?: CampaignCta;
+  href?: string;
 }
 type Params<S extends CapabilitySpec, M extends keyof S["methods"]> = S["methods"][M]["params"];
 type Result<S extends CapabilitySpec, M extends keyof S["methods"]> = Promise<

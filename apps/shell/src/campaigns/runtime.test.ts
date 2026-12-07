@@ -77,7 +77,8 @@ it("lists active product placements and reports the Hero boundary, locale and ex
     },
     track() {},
   });
-  const mounted = createProductBridge("alpha", [runtime.provider("alpha")]);
+  const pricing = "https://pricing.example.test/plans/annual?source=studio";
+  const mounted = createProductBridge("alpha", [runtime.provider("alpha", { pricing })]);
   host = mounted;
   const changed = vi.fn<(payload: unknown) => void>();
   const unsubscribe = mounted.bridge.subscribe("campaigns@1", "changed", changed);
@@ -108,6 +109,7 @@ it("lists active product placements and reports the Hero boundary, locale and ex
             countdownEndsAt: "2026-12-05T08:00:09.000Z",
             copy: { "hero.title": "Winter", "hero.cta": "Explore" },
             cta: { kind: "pricing", medium: "hero" },
+            href: pricing,
           },
         ],
       },

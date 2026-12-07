@@ -75,6 +75,24 @@
     object-fit: contain;
   }
 
+  .od-account-campaign__heading,
+  .od-account-campaign__offers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .od-settings__card.od-account-campaign {
+    background: color-mix(in oklab, var(--od-color-accent) 8%, var(--od-color-surface));
+  }
+
+  .od-account-campaign__tag {
+    padding: 0.25rem 0.5rem;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--od-color-accent) 12%, var(--od-color-surface));
+  }
+
   .od-campaign-pricing {
     display: inline-flex;
     align-items: center;

@@ -15,6 +15,7 @@ import {
   billingUrl,
   campaignPricingHref,
   isConsoleHandoffPath,
+  isDefaultPricingUrl,
   isPublicPricingPath,
   pricingMode,
   reservePricingWindow,
@@ -80,7 +81,12 @@ function selection(request: CheckoutRequest, product: Product) {
       : request.hookId === "bf_hub"
         ? `${product.name}:modelHub.promo`
         : placements.get(request.hookId ?? "");
-  const placement = request.attribution?.placement ?? placementByHook;
+  const requestedPlacement = request.attribution?.placement;
+  const placement =
+    request.hookId === "studio_free_gate" &&
+    (requestedPlacement === undefined || requestedPlacement === request.hookId)
+      ? `${product.name}:studio.upgrade`
+      : (requestedPlacement ?? placementByHook);
   const campaignId = request.attribution?.campaignId;
   return { ...(campaignId && { campaignId }), ...(placement && { placement }) };
 }
@@ -134,18 +140,30 @@ export function createBilling(options: Options) {
     });
   }
 
-  function headerPricingLink(product: Product, entryId: string) {
+  function headerPricingLink(
+    product: Product,
+    entryId: string,
+    badge?: { campaignId: string; placement: string },
+  ) {
     const target = billingUrl(links.pricing, location.origin);
     if (!target) return;
     const publicPricing = isPublicPricingPath(target.pathname);
     if (links.pricing?.startsWith("/") && !publicPricing) return;
     const at = new Date();
     const account = session.snapshot();
+    const attribution =
+      badge &&
+      campaigns.resolve(at, product.name, badge, {
+        path: location.pathname,
+        mode: pricingMode(),
+        state: account.account.state,
+      });
     const href = pricingHref(target, account, session.billingHandoff(), {
       source: "openmotion_header_pricing",
       trackingProduct: product.trackingProduct,
       entryId,
       at,
+      attribution,
       explicit: !publicPricing || Boolean(target.search || target.hash),
     });
     if (!href) return;
@@ -158,7 +176,12 @@ export function createBilling(options: Options) {
           event: billingEvent(
             "ui_click",
             { page_name: page, area: "header", element: "open_pricing" },
-            { hook_id: hookId, entry_id: entryId, interaction_method: method },
+            {
+              hook_id: hookId,
+              entry_id: entryId,
+              interaction_method: method,
+              campaign_id: attribution?.campaignId,
+            },
           ),
           remember() {
             checkout.remember({
@@ -168,6 +191,8 @@ export function createBilling(options: Options) {
                 hookId,
                 entryId,
                 billing.available && billing.plan ? { userPlan: billing.plan } : undefined,
+                attribution?.campaignId,
+                attribution?.placement,
               ),
               scope: checkoutScope(account.account),
             });
@@ -189,22 +214,18 @@ export function createBilling(options: Options) {
     const { origin } = location;
     const pricing = billingUrl(links.pricing, origin);
     const consoleUrl = billingUrl(links.billingConsole, origin);
-    const explicit = request.url !== undefined || !pricing;
-    const url =
-      request.url === undefined
-        ? (pricing ?? consoleUrl)
-        : typeof request.url === "string" && billingUrl(request.url, origin);
+    const requestedUrl =
+      typeof request.url === "string" ? billingUrl(request.url, origin) : undefined;
     if (
       request.url !== undefined &&
-      (!url || ![pricing?.origin, consoleUrl?.origin].includes(url.origin))
+      (!requestedUrl || ![pricing?.origin, consoleUrl?.origin].includes(requestedUrl.origin))
     ) {
       return hostErr(
         "POLICY_DENIED",
         "The checkout URL does not belong to a configured billing origin",
       );
     }
-    if (!url) return hostOk({ opened: false });
-    const target = url;
+    if (!pricing && !consoleUrl) return hostOk({ opened: false });
     const at = new Date();
     const path = location.pathname;
     const mode = pricingMode();
@@ -220,31 +241,44 @@ export function createBilling(options: Options) {
       ...request.attribution,
       ...(billing.available && billing.plan && { userPlan: billing.plan }),
     };
-    const detached = !openLink && mode !== "web";
+    const detached =
+      !openLink && (mode !== "web" || campaignSelection.placement === "shell.accountOffer");
     const popup = detached ? reservePricingWindow() : undefined;
     if (detached && !popup) return hostOk({ opened: false });
 
     function navigate() {
-      const handoffOrigin = isConsoleHandoffPath(target.pathname)
-        ? consoleUrl?.origin
-        : pricing?.origin;
       const campaign = campaigns.resolve(at, product.name, campaignSelection, {
         path,
         mode,
         state,
       });
+      const useConsole = campaign?.destination === "console";
+      const hostedModal = useConsole && campaign.placement === "motion:launchModal";
+      const target = requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl));
+      if (!target) {
+        popup?.close();
+        return hostOk({ opened: false });
+      }
+      const handoffOrigin = isConsoleHandoffPath(target.pathname)
+        ? consoleUrl?.origin
+        : pricing?.origin;
+      const customProductPricing =
+        campaign?.placement?.startsWith(`${product.name}:`) && !isDefaultPricingUrl(target);
       const href = pricingHref(
         target,
         snapshot,
-        !openLink && target.origin === handoffOrigin ? session.billingHandoff() : undefined,
+        !openLink && !hostedModal && target.origin === handoffOrigin
+          ? session.billingHandoff()
+          : undefined,
         {
           source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
           trackingProduct: product.trackingProduct,
           entryId,
           at,
           attribution: campaign,
-          explicit,
-          modalSource,
+          explicit:
+            Boolean(requestedUrl) || useConsole || !pricing || Boolean(customProductPricing),
+          modalSource: modalSource ?? (hostedModal ? new URL(location.href) : undefined),
         },
       );
       if (!href || popup?.closed()) {
@@ -313,6 +347,46 @@ export function createBilling(options: Options) {
     return launch(request, product, entryId, false, active, modalSource, openLink);
   }
 
+  function rememberCampaignCheckout(params: Record<string, unknown>, product: Product) {
+    const { hookId, entryId, campaignId, placement } = params;
+    if (
+      typeof hookId !== "string" ||
+      typeof entryId !== "string" ||
+      !uuid.test(entryId) ||
+      typeof campaignId !== "string" ||
+      typeof placement !== "string" ||
+      !placement.startsWith(`${product.name}:`)
+    )
+      return hostErr("INVALID_PARAMS", "Expected a product campaign placement and entry ID");
+    const { account, billing } = session.snapshot();
+    const at = new Date();
+    const campaign = campaigns.resolve(
+      at,
+      product.name,
+      { campaignId, placement },
+      {
+        path: location.pathname,
+        mode: pricingMode(),
+        state: account.state,
+      },
+    );
+    if (campaign) {
+      checkout.remember({
+        at: at.getTime(),
+        product: product.trackingProduct,
+        fields: entitlementFields(
+          hookId,
+          entryId,
+          billing.available && billing.plan ? { userPlan: billing.plan } : undefined,
+          campaign.campaignId,
+          campaign.placement,
+        ),
+        scope: checkoutScope(account),
+      });
+    }
+    return hostOk(null);
+  }
+
   function setUpgrade(next: Upgrade | null) {
     upgrade = next;
     for (const listener of listeners) listener();
@@ -365,6 +439,7 @@ export function createBilling(options: Options) {
     start: checkout.start,
     getSummary: summary,
     headerPricingLink,
+    rememberCampaignCheckout,
     openCheckout,
     openUpgrade,
     subscribe(listener: () => void) {
