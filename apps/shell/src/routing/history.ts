@@ -71,12 +71,15 @@ export function installHistoryCoordinator(
     return typeof idx === "number" ? idx : null;
   };
   const navigation = win.navigation;
-  const currentEntry = () => ({
-    href: currentHref(),
-    index: readIndex(),
-    key: navigation?.currentEntry?.key,
-    routerKey: (history.state as { key?: string } | null)?.key ?? "default",
-  });
+  const currentEntry = () => {
+    const routerKey = (history.state as { key?: unknown } | null)?.key;
+    return {
+      href: currentHref(),
+      index: readIndex(),
+      key: navigation?.currentEntry?.key,
+      routerKey: typeof routerKey === "string" ? routerKey : "default",
+    };
+  };
   type Entry = ReturnType<typeof currentEntry>;
   type Traversal = {
     target: Entry;

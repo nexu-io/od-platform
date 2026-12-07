@@ -245,7 +245,7 @@ function usesProductStartup(product: ShellProduct) {
   );
 }
 
-export function ProductStartup({ product }: { product: string }) {
+function ProductStartup({ product }: { product: string }) {
   return (
     <div
       className="od-product-loading"
