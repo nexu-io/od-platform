@@ -7,12 +7,12 @@ import { mockOrigin } from "./motion-smoke/motion-api.ts";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const gatewayPort = 18861;
 const localBaseURL = `http://127.0.0.1:${gatewayPort}`;
-const { baseURL, exportTimeoutMs, image, shellDir, storageState } = motionSmoke;
+const { baseURL, image, shellDir, storageState } = motionSmoke;
 
 export default defineConfig({
   testDir: "motion-smoke",
   outputDir: "test-results/motion",
-  timeout: Math.max(baseURL ? 180_000 : 30_000, (exportTimeoutMs ?? 0) + 60_000),
+  timeout: baseURL ? 180_000 : 30_000,
   expect: { timeout: 10_000 },
   workers: 1,
   forbidOnly: ci,

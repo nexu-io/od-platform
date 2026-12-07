@@ -25,7 +25,5 @@ export const motionSmoke = {
   image: process.env.OD_SMOKE_IMAGE,
   projectId: process.env.OD_SMOKE_PROJECT_ID,
   storageState: process.env.OD_SMOKE_STORAGE_STATE,
-  /** `OD_SMOKE_EXPORT_TIMEOUT_MS`: how long to wait for the server render. Unset, 120 s against `OD_SMOKE_BASE_URL` and 10 s locally. */
-  exportTimeoutMs: Number(process.env.OD_SMOKE_EXPORT_TIMEOUT_MS) || undefined,
   mockProjectId: "00000000-0000-4000-8000-000000000001",
 };

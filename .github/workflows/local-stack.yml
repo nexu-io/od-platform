@@ -28,7 +28,7 @@ concurrency:
 jobs:
   local-stack-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -75,8 +75,7 @@ jobs:
               test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))')
           storage_state="$RUNNER_TEMP/motion-storage-state.json"
           printf '%s\n' '{"cookies":[],"origins":[]}' > "$storage_state"
-          OD_SMOKE_EXPORT_TIMEOUT_MS=600000 OD_SMOKE_PROJECT_ID="$project_id" OD_SMOKE_STORAGE_STATE="$storage_state" \
-            pnpm e2e:motion
+          OD_SMOKE_PROJECT_ID="$project_id" OD_SMOKE_STORAGE_STATE="$storage_state" pnpm e2e:motion
       - name: Collect stack logs
         if: failure()
         run: |
