@@ -71,7 +71,7 @@ describe("gateway shell", () => {
 
   it.each([
     ["/api/other/projects", "http://other.example/api/other/projects"],
-    ["/api/legacy", "http://motion.example/api/legacy"],
+    ["/api/integration", "http://motion.example/api/integration"],
     ["/motion-api/projects", "http://motion.example/motion-api/projects"],
     ["/mcp", "http://motion.example/mcp"],
     ["/oauth/authorize", "http://motion.example/oauth/authorize"],
@@ -106,6 +106,12 @@ describe("gateway shell", () => {
     const response = await gateway().request("/api/game/projects", { headers: accept });
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "product_disabled", product: "game" });
+  });
+
+  it("returns JSON 404 for an unknown API segment on HTML navigation", async () => {
+    const response = await gateway().request("/api/unregistered", { headers: accept });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "product_disabled", product: "unregistered" });
   });
 
   it.each([

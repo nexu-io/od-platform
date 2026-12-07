@@ -5,6 +5,7 @@ import { json } from "node:stream/consumers";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGateway } from "./app.ts";
+import migration from "./migration.json" with { type: "json" };
 import { parseRegistry, type GatewayRegistry } from "./registry.ts";
 
 const registry = {
@@ -276,9 +277,11 @@ describe("gateway: forwarding headers", () => {
     expect(await res.json()).toBe(expected);
   });
 
-  it("escapes cookie attribute delimiters in a legacy API path", async () => {
+  it("escapes cookie attribute delimiters when a service is supplied directly", async () => {
     const gateway = createGateway({
-      registry,
+      registry: {
+        products: [{ name: "legacy;Domain=od.local", serviceUrl: "http://motion.example" }],
+      },
       fetch: async () => new Response(null, { headers: { "set-cookie": "theme=dark; Path=/" } }),
     });
     const res = await gateway.request("https://od.local/api/legacy;Domain=od.local");
@@ -432,8 +435,6 @@ describe("gateway: upstream failures and cancellation", () => {
 describe("gateway: Motion migration paths", () => {
   it.each([
     ["/motion-api/projects/p%2F1?limit=5", "POST"],
-    ["/api", "GET"],
-    ["/api/", "GET"],
     ["/api/integration", "GET"],
     ["/api/onboarding/prepare?lang=en", "GET"],
     ["/auth/callback", "GET"],
@@ -465,6 +466,43 @@ describe("gateway: Motion migration paths", () => {
     expect(res.headers.get("www-authenticate")).toBe(challenge);
     expect(fetch).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ["/api", undefined],
+    ["/api/", undefined],
+    ["/api//projects", undefined],
+    ["/api/unregistered", "unregistered"],
+    ["/api/unregistered/projects", "unregistered"],
+    ["/api/projects-extra/list", "projects-extra"],
+    ["/api/legacy;Domain=od.local", "legacy;Domain=od.local"],
+  ])("returns 404 for %s without contacting an upstream", async (path, product) => {
+    const fetch = vi.fn<() => Promise<Response>>(async () => new Response("wrong upstream"));
+    const gateway = createGateway({ registry, fetch });
+    const res = await gateway.request(path);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "product_disabled", ...(product && { product }) });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(migration.legacyApiSegments)(
+    "forwards legacy API segment %s to Motion",
+    async (segment) => {
+      const serviceUrl = "http://motion.example";
+      const fetch = vi.fn<(request: Request) => Promise<Response>>(
+        async (request) => new Response(request.url),
+      );
+      const gateway = createGateway({
+        registry: { products: [{ name: "motion", serviceUrl }] },
+        fetch,
+      });
+      for (const path of [`/api/${segment}`, `/api/${segment}/child?limit=5`]) {
+        const res = await gateway.request(path);
+        expect(res.status).toBe(200);
+        expect(await res.text()).toBe(`${serviceUrl}${path}`);
+      }
+      expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("preserves registered product precedence and limits the migration prefixes", async () => {
     const fetch = vi.fn<(request: Request) => Promise<Response>>(

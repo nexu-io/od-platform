@@ -257,6 +257,30 @@ project, and the links of DSH embeds. The shell does not read them; it forwards 
   `/motion` basename. Only `/mcp-setup?host=…`, which the resolver never read, is the shell's:
   the path rules move it to `/motion/mcp-setup?host=…`.
 
+### Legacy API
+
+The gateway routes `/api/<product>/*` through the product registry. A registered product without
+a service URL returns 404. For unregistered names, the gateway forwards to Motion only when
+the first segment after `/api/` appears in
+[`migration.json`](../apps/gateway/src/migration.json). The path and query reach Motion as
+received. Unknown segments return `{"error":"product_disabled","product":"<segment>"}` with
+status 404. Bare `/api` and `/api/` return the same error without a `product` field.
+
+The gateway rejects registry entries named after legacy API segments. The contract also
+reserves `assets` for shell files at `/assets/*`. Motion's `/api/assets/global` remains part
+of the legacy API during the migration.
+
+When the production Motion revision, the composed pin or the pilot revision changes, compare
+their server routes, client requests and external callback URLs. Keep every first segment
+still used on any of those revisions in the list. The `compose-motion` CI job checks quoted
+and anchored regex path prefixes in the pinned API entry point, route sources and shared
+TypeScript files. It checks literal and `${base}`-prefixed catalog paths under `/api`, skips
+the registered `/api/motion` segment and excludes the CLI integration guide. Review new
+dynamic route expressions and external callback configuration when updating the list.
+
+Once Motion's deployed routes, clients and external callbacks all use `/api/motion/*`, remove
+the legacy list, the forwarding rule, the temporary registry reservation and their tests.
+
 ## 3. B3 theme migration
 
 The contract's theme rules ([contract §4](contract.md#theme-and-tokens)) change how Motion

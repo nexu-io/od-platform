@@ -120,6 +120,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Compose shell and check first load
         run: pnpm compose:motion --tarball .compose/motion.tgz
+      - name: Check Motion legacy API segments
+        run: |
+          test -f .cache/openmotion/src/entrypoints/api.ts
+          pnpm test apps/gateway/src/migration.test.ts
       - name: Upload first-load report
         if: ${{ !cancelled() && hashFiles('.compose/dist/.vite/first-load.json') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

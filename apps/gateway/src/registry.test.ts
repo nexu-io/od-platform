@@ -173,6 +173,15 @@ describe("validateRegistry", () => {
     );
   });
 
+  it.each([{ name: "projects" }, { name: "projects", serviceUrl: "https://projects.example" }])(
+    "reserves legacy API segments in the registry for %j",
+    (product) => {
+      expect(validateRegistry({ products: [product] })).toEqual([
+        "products[0].name projects is reserved for Motion's legacy API",
+      ]);
+    },
+  );
+
   it("refuses a home or link that leads to a product's service", () => {
     expect(
       validateRegistry({

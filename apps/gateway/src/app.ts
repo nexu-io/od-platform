@@ -27,6 +27,7 @@ const API_PATH = "/api";
 const INSTALL_PATH = "/install.md";
 const OAUTH_METADATA_PATH = "/.well-known/:metadata{oauth-[^/]+}/*";
 const SERVICE_PREFIXES = ["/auth", "/mcp", "/oauth", "/connect", "/mcp-ui"];
+const LEGACY_API_SEGMENTS = new Set(migration.legacyApiSegments);
 const GATEWAY_RESOURCES = new Set([
   HEALTH_PATH,
   READY_PATH,
@@ -135,9 +136,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
   app.all(`${API_PATH}/:product/*`, (c) => {
     const product = c.req.param("product");
-    return forward(c, services.has(product) ? product : fallback);
+    if (!services.has(product) && LEGACY_API_SEGMENTS.has(product)) return forward(c, fallback);
+    return forward(c, product);
   });
-  for (const prefix of new Set([API_PATH, ...SERVICE_PREFIXES, ...prefixes]))
+  app.all(`${API_PATH}/*`, (c) => forward(c, undefined));
+  for (const prefix of new Set([...SERVICE_PREFIXES, ...prefixes]))
     app.all(`${prefix}/*`, (c) => forward(c, fallback));
   app.all(OAUTH_METADATA_PATH, (c) => forward(c, fallback));
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
