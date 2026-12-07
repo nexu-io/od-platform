@@ -433,6 +433,45 @@ describe("gateway: upstream failures and cancellation", () => {
 });
 
 describe("gateway: Motion migration paths", () => {
+  it.each(["/game?cut=1", "/game/arcade/level?cut=1"])(
+    "passes Motion's legacy redirect through at %s when Game is disabled",
+    async (path) => {
+      const location = `/studios${path}`;
+      const fetch = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
+        expect(new URL(request.url).pathname + new URL(request.url).search).toBe(path);
+        return new Response(null, {
+          status: 301,
+          headers: { location, "cache-control": "public, max-age=300" },
+        });
+      });
+      const gateway = createGateway({ registry, fetch });
+      const res = await gateway.request(path, { method: "HEAD" });
+      expect(res.status).toBe(301);
+      expect(res.headers.get("location")).toBe(location);
+      expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("forwards the canonical legacy Game paths only when Motion owns the fallback", async () => {
+    const fetch = vi.fn<(request: Request) => Promise<Response>>(
+      async (request) => new Response(request.url),
+    );
+    const paths = ["/studios/game", "/studios/game/arcade/level"];
+    const motion = createGateway({ registry, fetch });
+    for (const path of paths)
+      expect(await (await motion.request(path)).text()).toBe(`http://motion.internal:3000${path}`);
+    const composed = createGateway({
+      registry: {
+        products: [registry.products[0]!, { name: "game", serviceUrl: "https://game.example" }],
+      },
+      fetch,
+    });
+    for (const path of [...paths, "/game", "/game/level"])
+      expect((await composed.request(path)).status).toBe(404);
+    expect(fetch).toHaveBeenCalledTimes(paths.length);
+  });
+
   it("preserves the method and upstream headers on a HEAD request for a legacy asset", async () => {
     const headers = {
       "content-type": "font/woff2",

@@ -1,27 +1,30 @@
-import { Navigate, useParams } from "react-router";
+import { Navigate, useLocation, useParams } from "react-router";
 import { useShell, useShellLanguage } from "../context.ts";
 import { ShellLink } from "../ShellLink.tsx";
 import { AccountSettings } from "./AccountSettings.tsx";
 import { AppearanceSettings, PrivacySettings } from "./Preferences.tsx";
 import { ModelSettings, SubscriptionSettings } from "./ServiceSettings.tsx";
-import { isSettingsSection, settingsSections } from "./sections.ts";
+import { resolveSettingsSection, settingsSections } from "./sections.ts";
 
 const panels = {
-  account: AccountSettings,
-  subscription: SubscriptionSettings,
-  models: ModelSettings,
-  appearance: AppearanceSettings,
-  privacy: PrivacySettings,
-  mcp: McpSettings,
+  account: <AccountSettings />,
+  subscription: <SubscriptionSettings />,
+  models: <ModelSettings />,
+  appearance: <AppearanceSettings />,
+  privacy: <PrivacySettings />,
+  mcp: <McpSettings />,
 };
 
 export function SettingsPage() {
-  const { section } = useParams();
+  const { section: requested } = useParams();
+  const { search, hash } = useLocation();
+  const section = resolveSettingsSection(requested);
   const { t } = useShellLanguage();
-  if (section !== undefined && !isSettingsSection(section))
-    return <Navigate to="/settings" replace />;
+  if (requested !== section) {
+    const target = section ? { pathname: `/settings/${section}`, search, hash } : "/settings";
+    return <Navigate to={target} replace />;
+  }
 
-  const Panel = section && panels[section];
   return (
     <div className="od-settings">
       <nav className="od-settings__nav" aria-label={t("Settings sections")}>
@@ -33,7 +36,7 @@ export function SettingsPage() {
       </nav>
       <div className="od-settings__body">
         <h1>{t(section ? settingsSections[section] : "Settings")}</h1>
-        {Panel && <Panel />}
+        {section && panels[section]}
       </div>
     </div>
   );

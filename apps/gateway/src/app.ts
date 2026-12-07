@@ -146,6 +146,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
   if (!options.localRouting) {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
+    if (services.get(migration.product) && !services.get("game")) {
+      for (const path of ["/game/*", "/studios/game/*"]) app.get(path, (c) => forward(c, fallback));
+    }
   }
   if (options.shellDir)
     app.get("*", serveShell<GatewayEnv>(options.shellDir, options.shellHeaders));

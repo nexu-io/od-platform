@@ -232,6 +232,13 @@ URLs that are not Motion's:
 prefers a static segment to a parameter, whatever the order of the rules. After the move the
 two products no longer share `/studios`.
 
+The shell also applies that redirect to `/motion/studios/game` when Game is enabled. When only
+Motion is enabled, the gateway forwards GET and HEAD for `/game` and `/studios/game` and their
+subpaths to Motion so the standalone server handles the legacy URLs.
+
+Old `/settings/providers` links and root bookmarks with `page=settings&section=providers` both
+open the shell's Models section. Other supported settings sections retain their shell URLs.
+
 ### Old links on `/`
 
 Today Motion's index route reads old links on `/` itself (`LegacyQueryRedirect`,

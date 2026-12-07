@@ -109,6 +109,15 @@ describe("shellOffer", () => {
 });
 
 describe("chrome@1 settings", () => {
+  it("opens Models when a product asks for the legacy Providers section", async () => {
+    const { shell } = shellFor({ products: [{ name: "alpha" }] });
+    const navigate = vi.fn<typeof shell.navigation.navigate>();
+    shell.navigation = { ...shell.navigation, navigate };
+    const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));
+    await bridge.invoke("chrome@1", "openSettings", { section: "providers" });
+    expect(navigate).toHaveBeenCalledWith("/settings/models");
+  });
+
   it("acknowledges known sections and sends unknown sections to settings home", async () => {
     const { shell } = shellFor({ products: [{ name: "alpha" }] });
     const navigate = vi.fn<typeof shell.navigation.navigate>();

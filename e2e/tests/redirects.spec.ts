@@ -43,3 +43,20 @@ test("unknown and hostile URLs stay in the app and show not found", async ({ pag
     expect(page.url(), path).not.toContain("/motion");
   }
 });
+
+test("old provider settings URLs open the shell's Models section", async ({ page, baseURL }) => {
+  for (const from of [
+    "/settings/providers?embed=1#settings",
+    "/?page=settings&section=providers&embed=1#settings",
+  ]) {
+    await page.goto(from);
+    await expect(page).toHaveURL(new URL("/settings/models?embed=1#settings", baseURL).href);
+    await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
+  }
+});
+
+test("the old Motion Game bookmark opens the enabled Game product", async ({ page, baseURL }) => {
+  await page.goto("/motion/studios/game?source=old#play");
+  await expect(page).toHaveURL(new URL("/game?source=old#play", baseURL).href);
+  await expect(page.getByTestId("product-notice")).toHaveAttribute("data-od-notice", "unavailable");
+});
