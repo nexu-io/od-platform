@@ -153,14 +153,14 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 3.5rem 1.25rem 5rem;
+    padding: clamp(3.5rem, 10vh, 8rem) 2rem clamp(5.5rem, 16vh, 11.25rem);
     border-radius: 0.75rem;
     background: var(--od-workspace);
     text-align: center;
   }
 
   .od-not-found__code {
-    color: var(--od-color-accent);
+    color: var(--od-brand);
     font-size: clamp(4rem, 7.5vw, 5.25rem);
     font-weight: 700;
     line-height: 1;
