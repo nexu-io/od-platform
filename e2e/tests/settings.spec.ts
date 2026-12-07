@@ -44,6 +44,26 @@ test("opens the settings home and records one diagnostic for an unknown section"
   ).toHaveAttribute("href", "/motion/mcp-setup");
 });
 
+test("preserves Help and About settings bookmarks", async ({ page, upstream: _upstream }) => {
+  await page.goto("/settings/help?from=bookmark#resources");
+  await expect(page.getByRole("heading", { name: "Help", exact: true })).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main.getByRole("link", { name: "Documentation" })).toHaveAttribute(
+    "href",
+    "https://github.com/nexu-io/openmotion/tree/main/docs",
+  );
+  await expect(main.getByRole("link", { name: "Feedback" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Set up connection" })).toHaveAttribute(
+    "href",
+    "/motion/mcp-setup",
+  );
+
+  await page.goto("/?page=settings&section=about&from=bookmark#resources");
+  await expect(page).toHaveURL(/\/settings\/about\?from=bookmark#resources$/);
+  await expect(main.getByRole("heading", { name: "About OpenDesign" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "What's new" })).toBeVisible();
+});
+
 test("applies the privacy setting to the tracking provider and the stored consent", async ({
   page,
   context,

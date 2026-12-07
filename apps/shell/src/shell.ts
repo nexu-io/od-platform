@@ -1,12 +1,18 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
 import {
   hostOk,
+  isInAppPath,
   productBinding,
   type BillingSummary,
   type CheckoutRequest,
   type HostCapabilityProvider,
   type TrackEvent,
 } from "@opendesignai/contracts";
+import {
+  compileRedirects,
+  matchRedirect,
+  type RedirectTable,
+} from "../../../registry/shell-routes.ts";
 import { createBilling } from "./billing/billing.ts";
 import { createCampaignAttribution } from "./billing/campaigns.ts";
 import { createCampaignRuntime, type CampaignView } from "./campaigns/runtime.ts";
@@ -24,7 +30,6 @@ import type { ProductLoader } from "./products/sources.ts";
 import type { HistoryCoordinator } from "./routing/history.ts";
 import { createLeaveGuards, type LeaveGuards } from "./routing/leave.ts";
 import type { ShellNavigation } from "./routing/navigation.ts";
-import { compileRedirects, matchRedirect, type RedirectTable } from "./routing/redirects.ts";
 import { createPersistence, type PersistenceOptions } from "./storage/persistence.ts";
 import type { ShellRegistry } from "./registry.ts";
 import { sessionProvider } from "./session/provider.ts";
@@ -297,7 +302,7 @@ export function createShell(options: ShellOptions): Shell {
       if (bookmark) targetPath = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
       else if (pathname === "/" && isCheckoutHome(location.search, location.hash))
         targetPath = "/explore";
-      return matchRedirect(rules, { ...location, pathname: targetPath })?.to ?? null;
+      return matchRedirect(rules, { ...location, pathname: targetPath }, isInAppPath)?.to ?? null;
     },
     providersFor(product, guardActive = () => true) {
       const host: ChromeHost = {

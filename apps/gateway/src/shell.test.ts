@@ -244,10 +244,16 @@ describe("gateway shell", () => {
 
   it.each([
     ["/", "GET", "*/*"],
+    ["/?page=explore&checkout=success&source=pricing", "GET", "text/html"],
     ["/motion/explore", "HEAD", "*/*"],
     ["/settings/appearance", "GET", undefined],
+    ["/%73ettings/Account/", "GET", "*/*"],
+    ["/settings/old-bookmark", "GET", "text/html"],
     ["/motion/projects/draft?tab=mine", "GET", "application/json"],
     ["/motion/projects/draft", "HEAD", "text/html;q=0, */*"],
+    ["/other/deep/link", "GET", "*/*"],
+    ["/EDITOR/project_1", "GET", "*/*"],
+    ["/models/provider/model", "GET", "text/html"],
     ["/assets", "GET", "text/html"],
     ["/assets/00000000-0000-4000-8000-000000000001?tab=mine", "GET", "*/*"],
     ["/assets/album-1/", "HEAD", "*/*"],
@@ -259,6 +265,34 @@ describe("gateway shell", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("vary")).toBeNull();
     expect(await response.text()).toBe(method === "HEAD" ? "" : page);
+  });
+
+  it.each([
+    ["/r2-unknown", "GET", "text/html"],
+    ["/share/r2-unknown", "GET", "text/html"],
+    ["/sessions/r2-unknown", "GET", "text/html"],
+    ["/design-api/r2-unknown", "GET", "text/html"],
+    ["/404", "HEAD", "*/*"],
+    ["/r2-unknown", "GET", "application/json"],
+    ["/motion-extra/explore", "GET", "*/*"],
+    ["/%6Dotion/explore", "GET", "text/html"],
+    ["/MOTION/explore", "GET", "text/html"],
+    ["/settings/account/extra", "GET", "text/html"],
+    ["/editor/p_1/extra", "GET", "text/html"],
+  ])("serves the 404 document for %s (%s, Accept %s)", async (path, method, header) => {
+    const response = await gateway().request(path, { method, headers: { accept: header } });
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toMatch(/^text\/html/);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("content-length")).toBe(String(page.length));
+    expect(await response.text()).toBe(method === "HEAD" ? "" : page);
+  });
+
+  it("returns the full 404 document for a range request to an unknown page", async () => {
+    const response = await gateway().request("/404", { headers: { range: "bytes=0-9" } });
+    expect(response.status).toBe(404);
+    expect(response.headers.has("content-range")).toBe(false);
+    expect(await response.text()).toBe(page);
   });
 
   describe("optional shell headers", () => {

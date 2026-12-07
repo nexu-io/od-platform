@@ -96,7 +96,7 @@ for (const medium of ["banner", "modal"] as const) {
     const params = new URLSearchParams(upstream.handoffs[0]);
     const entryId = params.get("od_entry_id");
     expect(Object.fromEntries(params)).toMatchObject({
-      targetPath: medium === "banner" ? "/pricing" : "/cloud/dashboard?billing=plan",
+      targetPath: medium === "banner" ? "/pricing" : "/dashboard?billing=plan",
       od_origin: "fixture-alpha",
       od_entry_source: "openmotion_manage_subscription",
       od_entry_id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
@@ -164,7 +164,7 @@ test("forwards console modal source attribution and filters landing control para
     if (handoff) {
       expect(upstream.handoffs).toHaveLength(1);
       expect(Object.fromEntries(params)).toMatchObject({
-        targetPath: "/cloud/dashboard?billing=plan",
+        targetPath: "/dashboard?billing=plan",
         requireAuth: "1",
         expectedAppUserId: "billing-user",
       });

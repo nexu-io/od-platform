@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { isInAppPath } from "@opendesignai/contracts";
 import { describe, expect, it } from "vitest";
 import table from "../../../../registry/redirects.json" with { type: "json" };
 import {
@@ -7,7 +8,7 @@ import {
   matchRedirect,
   type RedirectRule,
   type RedirectTable,
-} from "./redirects.ts";
+} from "../../../../registry/shell-routes.ts";
 
 function compile(source: RedirectTable, gameEnabled = true) {
   const enabled = gameEnabled ? ["motion", "game"] : ["motion"];
@@ -19,7 +20,7 @@ const rules = compile(redirectTable);
 const motionRules = compile(redirectTable, false);
 
 const at = (compiled: typeof rules, pathname: string) =>
-  matchRedirect(compiled, { pathname, search: "", hash: "" })?.to;
+  matchRedirect(compiled, { pathname, search: "", hash: "" }, isInAppPath)?.to;
 
 const bad = (rule: RedirectRule) => compile({ sections: [{ product: "motion", rules: [rule] }] });
 
@@ -55,7 +56,7 @@ const paths = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map((match) => 
 
 function redirect(url: string, compiled = rules) {
   const { pathname, search, hash } = new URL(url, "https://od.test");
-  return matchRedirect(compiled, { pathname, search, hash });
+  return matchRedirect(compiled, { pathname, search, hash }, isInAppPath);
 }
 
 /**
@@ -231,7 +232,9 @@ describe("the redirect table (registry/redirects.json)", () => {
     "/studios/game//evil.example",
   ])("never leads outside the app: %s", (pathname) => {
     for (const compiled of [rules, motionRules]) {
-      expect(matchRedirect(compiled, { pathname, search: "?a=1", hash: "#b" })).toBeNull();
+      expect(
+        matchRedirect(compiled, { pathname, search: "?a=1", hash: "#b" }, isInAppPath),
+      ).toBeNull();
     }
   });
 
@@ -243,7 +246,11 @@ describe("the redirect table (registry/redirects.json)", () => {
     expect(redirect("/#project/p_1\\t")?.to).toBe("/motion/#project/p_1\\t");
     // Only a real query string and hash are kept: nothing can be appended to the path.
     expect(
-      matchRedirect(rules, { pathname: "/editor", search: "x//evil.example", hash: "y" })?.to,
+      matchRedirect(
+        rules,
+        { pathname: "/editor", search: "x//evil.example", hash: "y" },
+        isInAppPath,
+      )?.to,
     ).toBe("/motion/editor");
   });
 

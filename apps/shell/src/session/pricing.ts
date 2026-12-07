@@ -123,6 +123,7 @@ export function campaignPricingHref(options: {
     !url.hash &&
     [...url.searchParams.keys()].every((key) => key === "billing" || forwardedUtmKeys.includes(key))
   ) {
+    const targetPath = path.replace(/^\/cloud(?=\/dashboard(?:\/|$))/u, "");
     const forwardedUtm = new URLSearchParams();
     for (const key of forwardedUtmKeys) {
       const value = url.searchParams.get(key);
@@ -131,7 +132,7 @@ export function campaignPricingHref(options: {
     }
     return `${authHandoff}?${new URLSearchParams([
       ...Object.entries({
-        targetPath: `${path}${url.search}`,
+        targetPath: `${targetPath}${url.search}`,
         ...(options.requireAuth && {
           requireAuth: "1",
           ...(expectedAppUserId && { expectedAppUserId }),

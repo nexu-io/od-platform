@@ -1,4 +1,5 @@
 import { createBrowserRouter, Navigate, useLocation } from "react-router";
+import { SETTINGS_PATH } from "../../../../registry/shell-routes.ts";
 import type { ShellProduct } from "../products/catalog.ts";
 import type { Shell } from "../shell.ts";
 import { useShell, useShellLanguage } from "./context.ts";
@@ -25,7 +26,7 @@ export function createShellRouter(shell: Shell, registryAvailable = true) {
       errorElement,
       children: [
         { index: true, element: <HomeRoute registryAvailable={registryAvailable} />, errorElement },
-        { path: "/settings/:section?", element: <SettingsPage />, errorElement },
+        { path: `${SETTINGS_PATH}/:section?`, element: <SettingsPage />, errorElement },
         ...shell.products.map((product) => ({
           path: `${product.basePath}/*`,
           caseSensitive: true,
