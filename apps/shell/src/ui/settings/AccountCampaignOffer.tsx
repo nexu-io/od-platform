@@ -3,11 +3,12 @@ import type { CampaignView } from "../../campaigns/runtime.ts";
 import { CampaignText } from "../Campaigns.tsx";
 import { useShell, useShellLanguage } from "../context.ts";
 
+const seedreamArtwork = new URL("../../campaigns/assets/bytedance-color.svg", import.meta.url).href;
 const modelArtwork = new Map([
-  ["GPT Image 2.0", "openai.svg"],
-  ["Nano Banana 2", "models/nano-banana-color.svg"],
-  ["Seedream 5.0", "models/bytedance-color.svg"],
-  ["Seedream 5.5", "models/bytedance-color.svg"],
+  ["GPT Image 2.0", new URL("../../campaigns/assets/openai.svg", import.meta.url).href],
+  ["Nano Banana 2", new URL("../../campaigns/assets/nano-banana-color.svg", import.meta.url).href],
+  ["Seedream 5.0", seedreamArtwork],
+  ["Seedream 5.5", seedreamArtwork],
 ]);
 
 export function AccountCampaignOffer({
@@ -56,9 +57,7 @@ export function AccountCampaignOffer({
             const icon = modelArtwork.get(model);
             return (
               <span key={model}>
-                {icon && (
-                  <img src={`/design-system/providers/${icon}`} alt="" width={14} height={14} />
-                )}
+                {icon && <img src={icon} alt="" width={14} height={14} />}
                 {model}
               </span>
             );
