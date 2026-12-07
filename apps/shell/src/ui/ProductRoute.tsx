@@ -12,6 +12,8 @@ import { connectProductHeader, type ProductHeaderContext } from "./product-heade
 import { restoreProductScroll } from "./product-scroll.ts";
 import { finishProductStartup, hasInjectedStartup } from "./product-startup.ts";
 
+const PRODUCT_IMPORT_TIMEOUT_MS = 30_000;
+
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
   const { navigation } = useShell();
@@ -52,11 +54,25 @@ function useProductLoad(product: ShellProduct): ProductLoad | null {
   const [load, setLoad] = useState<{ product: string; result: ProductLoad } | null>(null);
   useEffect(() => {
     let live = true;
-    void loadProductModule(product).then((result) => {
-      if (live) setLoad({ product: product.name, result });
-    });
+    const importDeadline = usesProductStartup(product)
+      ? window.setTimeout(() => {
+          complete({
+            status: "failed",
+            reason: "import",
+            detail: "The product module did not finish downloading.",
+          });
+        }, PRODUCT_IMPORT_TIMEOUT_MS)
+      : undefined;
+    function complete(result: ProductLoad) {
+      if (!live) return;
+      live = false;
+      clearTimeout(importDeadline);
+      setLoad({ product: product.name, result });
+    }
+    void loadProductModule(product).then(complete);
     return () => {
       live = false;
+      clearTimeout(importDeadline);
     };
   }, [product]);
   return load?.product === product.name ? load.result : null;

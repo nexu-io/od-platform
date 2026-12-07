@@ -16,6 +16,43 @@ test("uses the signed-in shell account in the Motion header", async ({ page }) =
   await expect(header.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
 });
 
+test("recovers shell navigation when the Motion entry never finishes downloading", async ({
+  page,
+}) => {
+  const entry = Promise.withResolvers<void>();
+  const requestedEntry = Promise.withResolvers<string>();
+  await page.clock.install();
+  await page.route("**/assets/App-*.js", async (route) => {
+    requestedEntry.resolve(route.request().url());
+    await entry.promise;
+    await route.continue();
+  });
+
+  try {
+    await page.goto("/motion/explore", { waitUntil: "commit" });
+    await expect(page.locator('[data-od-product-pending="motion"]')).toBeAttached();
+    await expect(page.locator('[data-od-startup="motion"]')).toBeVisible();
+    await page.clock.runFor(30_500);
+    await expect(page.getByTestId("product-notice")).toHaveAttribute("data-od-notice", "import");
+    await expect(page.locator("[data-od-startup], [data-od-startup-style]")).toHaveCount(0);
+    const settings = page.getByRole("banner").getByRole("link", { name: "Settings", exact: true });
+    await expect(settings).toBeVisible();
+    entry.resolve();
+    await page.evaluate(
+      async (url) => {
+        await import(url);
+      },
+      await requestedEntry.promise,
+    );
+    await expect(page.getByTestId("product-notice")).toBeVisible();
+    await expect(page.locator('[data-od-product="motion"]')).toHaveCount(0);
+    await settings.press("Enter");
+    await expect(page).toHaveURL(/\/settings$/);
+  } finally {
+    entry.resolve();
+  }
+});
+
 for (const width of [390, 1440, 2000]) {
   test(`Motion keeps a single 46px header through cold startup at ${width}px`, async ({
     page,
