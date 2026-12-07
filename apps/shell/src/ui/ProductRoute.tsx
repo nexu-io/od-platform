@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useOutletContext } from "react-router";
+import { createPortal } from "react-dom";
 import { createProductBridge } from "../bridge/product-bridge.ts";
 import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
@@ -7,7 +8,7 @@ import { startMount } from "../products/mount-session.ts";
 import type { ProductModule } from "@opendesignai/contracts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
-import { connectProductHeader, type ProductHeader } from "./product-header.ts";
+import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
@@ -55,7 +56,10 @@ function useProductLoad(product: ShellProduct): ProductLoad | null {
 
 function ProductHost({ product, module }: { product: ShellProduct; module: ProductModule }) {
   const shell = useShell();
-  const publishHeader = useOutletContext<((header: ProductHeader | null) => void) | null>();
+  const frame = useOutletContext<ProductHeaderContext | null>();
+  const setHeader = frame?.setHeader;
+  const owner = useId();
+  const header = frame?.header?.owner === owner ? frame.header : null;
   const container = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
@@ -72,6 +76,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       finish = resolve;
     });
     const unregister = shell.sessions.register(name, { emit: bridge.emit, disposed });
+    let disconnectHeader: (() => void) | undefined;
     const session = startMount(element, {
       product: name,
       module,
@@ -82,11 +87,12 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         locale: shell.locale,
         env: { mode: "web", features: { ...product.features } },
       },
+      onMounted() {
+        if (setHeader)
+          disconnectHeader = connectProductHeader(session.element, name, owner, setHeader);
+      },
       onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
     });
-    const disconnectHeader = publishHeader
-      ? connectProductHeader(session.element, name, publishHeader)
-      : undefined;
     return () => {
       disconnectHeader?.();
       guardActive = false;
@@ -98,10 +104,12 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         finish();
       });
     };
-  }, [shell, product, module, publishHeader]);
+  }, [shell, product, module, owner, setHeader]);
   return (
     <>
       <div ref={container} className="od-product-host" hidden={failure !== null} />
+      {header && frame && createPortal(frame.brand, header.brand)}
+      {header && frame && createPortal(frame.actions, header.actions)}
       {failure !== null && (
         <ProductNotice
           product={product}

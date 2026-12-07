@@ -455,9 +455,10 @@ the first slot and its Settings, Pricing and account controls in the second. On 
 product's route the combined header replaces the shell's separate header and breadcrumb.
 Keep the slots visible and in flow, and let the shell own their contents. Hosts that do
 not support the slots leave them empty, and products should collapse empty slots.
-The shell's skip link focuses the product's visible main landmark when present.
-Products can mark the beginning of their content with `data-od-content` as a
-focus target for routes that use the shell's main landmark.
+The shell's skip link focuses the product's visible main landmark when present. Routes without
+one can provide a neutral content container with `data-od-content` after the header. The shell
+supplies that container's main role while the route has no visible main landmark. Products own
+the slots and the container, and the shell owns the styling of the inserted controls.
 
 | Method / event            | Params → data                                                                                                          |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |

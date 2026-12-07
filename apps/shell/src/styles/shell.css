@@ -90,6 +90,33 @@
     font-size: 0.875rem;
   }
 
+  [data-od-header-slot="brand"] {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  [data-od-header-slot="actions"] {
+    .od-frame__actions,
+    .od-session-controls {
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 0.5rem;
+      white-space: nowrap;
+    }
+
+    :is(.od-account-name, .od-session-controls select, .od-session-controls [role="status"]) {
+      max-width: 9rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  @container (max-width: 720px) {
+    [data-od-header-slot="actions"] :is(.od-account-name, .od-session-controls [role="status"]) {
+      @apply od:sr-only;
+    }
+  }
+
   .od-product-switch {
     max-width: 100%;
     padding: 0.35rem 0.5rem;

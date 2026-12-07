@@ -106,11 +106,16 @@ test("keeps the Explore heading below creative navigation at desktop widths", as
   const heading = root.getByRole("heading", { name: "Explore", exact: true });
   for (const width of [1440, 2000]) {
     await page.setViewportSize({ width, height: 1000 });
-    await expect(heading).toBeInViewport();
+    await expect(heading).toBeInViewport({ ratio: 1 });
     const bounds = await header.boundingBox();
     expect((await heading.boundingBox())?.y).toBeGreaterThanOrEqual(
       bounds ? bounds.y + bounds.height : Infinity,
     );
+    if (await header.locator("[data-od-header-slot=brand] .od-brand").isVisible()) {
+      await expect(page.getByRole("banner")).toHaveCount(1);
+      await expect(page.getByRole("combobox", { name: "Switch product" })).toHaveCount(0);
+      await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
+    }
     await testInfo.attach(`motion-explore-${width}`, {
       body: await page.screenshot({
         animations: "disabled",
@@ -139,7 +144,7 @@ test("redirects the old editor link and downloads a completed server render", as
   expect(
     await root.evaluate((element) => {
       const { left, right, top, bottom } = element.getBoundingClientRect();
-      const main = element.closest("main");
+      const main = element.closest(".od-frame__main");
       return (
         main !== null &&
         Math.abs(top - main.getBoundingClientRect().top) < 1 &&

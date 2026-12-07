@@ -1,5 +1,4 @@
 import { useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
@@ -8,11 +7,11 @@ import { CampaignBanner, CampaignModal, PricingEntry } from "./Campaigns.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 import { UpgradeDialog } from "./UpgradeDialog.tsx";
-import type { ProductHeader } from "./product-header.ts";
+import type { ProductHeaderContext } from "./product-header.ts";
 
 export function Frame() {
   const { products, links, navigation, session, campaigns } = useShell();
-  const [header, setHeader] = useState<ProductHeader | null>(null);
+  const [header, setHeader] = useState<ProductHeaderContext["header"]>(null);
   const content = useRef<HTMLDivElement>(null);
   const views = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot);
   const banner = views["shell.banner"];
@@ -20,7 +19,14 @@ export function Frame() {
   const { locale, t } = useShellLanguage();
   const pathname = useBrowserPathname();
   const current = products.find((product) => includesPath(product.basePath, pathname));
-  const integratedHeader = current?.name === header?.product ? header : null;
+  const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
+  const integratedHeader =
+    header?.product === current?.name &&
+    header?.product !== leaving &&
+    header?.brand.isConnected &&
+    header.actions.isConnected
+      ? header
+      : null;
   const pricing = links.pricing;
   const brand = (
     <ShellLink to="/" className="od-brand">
@@ -59,13 +65,24 @@ export function Frame() {
       )}
     </div>
   );
+  const productHeader: ProductHeaderContext = {
+    header: integratedHeader,
+    setHeader,
+    brand: (
+      <div className="od-frame__brand">
+        {brand}
+        {switcher}
+      </div>
+    ),
+    actions,
+  };
   return (
     <div className="od-frame">
       <a
         className="od-skip-link"
         href="#od-main-content"
         onClick={(event) => {
-          const target = integratedHeader?.focusTarget ?? content.current;
+          const target = integratedHeader?.main ?? content.current;
           if (!target) return;
           event.preventDefault();
           if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
@@ -75,18 +92,7 @@ export function Frame() {
         {t("Skip to main content")}
       </a>
       {banner && <CampaignBanner view={banner} />}
-      {integratedHeader ? (
-        <>
-          {createPortal(
-            <div className="od-frame__brand">
-              {brand}
-              {switcher}
-            </div>,
-            integratedHeader.brand,
-          )}
-          {createPortal(actions, integratedHeader.actions)}
-        </>
-      ) : (
+      {!integratedHeader && (
         <header className="od-frame__header">
           {brand}
           {switcher}
@@ -126,11 +132,11 @@ export function Frame() {
       <div
         className="od-frame__main"
         id="od-main-content"
-        role={integratedHeader?.main ? undefined : "main"}
+        role={integratedHeader ? undefined : "main"}
         tabIndex={-1}
         ref={content}
       >
-        <Outlet context={setHeader} />
+        <Outlet context={productHeader} />
       </div>
       <UpgradeDialog />
       {modal && <CampaignModal key={modal.campaignId} view={modal} />}

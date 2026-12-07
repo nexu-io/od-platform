@@ -44,7 +44,7 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
       <AlphaContext value={{ sdk, ctx }}>
         {withHeader ? (
           <>
-            <header role="banner" aria-label="Alpha header" className="alpha-header">
+            <header aria-label="Alpha header" className="alpha-header">
               <div data-od-header-slot="brand" />
               <nav aria-label="Alpha creative navigation">Alpha tools</nav>
               <div data-od-header-slot="actions" />

@@ -19,7 +19,7 @@ for (const width of [1440, 2000]) {
     await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
     await expect(header.getByRole("combobox", { name: "Switch product" })).toHaveValue("/alpha");
     const heading = page.getByRole("heading", { name: "Alpha explore" });
-    await expect(heading).toBeInViewport();
+    await expect(heading).toBeInViewport({ ratio: 1 });
     const main = page.getByRole("main");
     await expect(main).toHaveCount(1);
     await page.keyboard.press("Tab");
@@ -29,7 +29,9 @@ for (const width of [1440, 2000]) {
     const headerBounds = await header.boundingBox();
     const headingBounds = await heading.boundingBox();
     expect(headerBounds?.y).toBe(0);
-    expect(headingBounds?.y).toBeGreaterThanOrEqual(headerBounds?.height ?? Infinity);
+    expect(headingBounds?.y).toBeGreaterThanOrEqual(
+      headerBounds ? headerBounds.y + headerBounds.height : Infinity,
+    );
     await testInfo.attach(`combined-header-${width}`, {
       body: await header.screenshot({ animations: "disabled" }),
       contentType: "image/png",
@@ -44,6 +46,33 @@ for (const width of [1440, 2000]) {
     await expectNotReloaded(page);
   });
 }
+
+test("restores the fallback header on browser Back from a combined header", async ({ page }) => {
+  await page.route("**/__od/registry", async (route) => {
+    const response = await route.fetch();
+    const registry: Record<string, unknown> = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...registry, home: "/alpha/explore?productHeader" },
+    });
+  });
+  const errors: Error[] = [];
+  page.on("pageerror", (error) => errors.push(error));
+  await page.goto("/settings");
+  await markPage(page);
+  const brand = page.getByRole("banner").getByRole("link", { name: "OpenDesign" });
+  await brand.click();
+  const productHeader = page.getByRole("banner", { name: "Alpha header" });
+  await expect(productHeader.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(productHeader).toHaveCount(0);
+  await expect(brand).toBeVisible();
+  await page.goForward();
+  await expect(productHeader.getByRole("link", { name: "OpenDesign" })).toBeVisible();
+  await expectNotReloaded(page);
+  expect(errors).toEqual([]);
+});
 
 test("the shell switches products and follows the configured Pricing link", async ({ page }) => {
   await page.route("**/__od/registry", async (route) => {
