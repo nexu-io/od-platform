@@ -28,37 +28,137 @@
         "messages": {
           "en": {
             "pricing.badge": "50% OFF",
-            "pricing.label": "Pricing · Black Friday up to 50% off"
+            "pricing.label": "Pricing · Black Friday up to 50% off",
+            "account.signedOutTitle": "Sign in for **7 days of unlimited use** on select models",
+            "account.upgradeTitle": "**7 days of unlimited use** on select models",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max annual from **$100/mo**",
+            "account.modelOffer": "Claude / GPT **up to 20% off**",
+            "account.signIn": "Sign in now",
+            "account.upgrade": "Upgrade to Plus",
+            "upgrade.price": "**$14** /mo · annual promo",
+            "account.models": "GPT Image 2.0 ｜ Nano Banana 2 ｜ Seedream 5.0 ｜ Seedream 5.5",
+            "upgrade.cta": "Upgrade now"
           },
           "zh-CN": {
-            "pricing.label": "Pricing · 黑五特惠年付低至 5 折"
+            "pricing.label": "Pricing · 黑五特惠年付低至 5 折",
+            "account.signedOutTitle": "登录后精选模型**7天无限用**",
+            "account.upgradeTitle": "精选模型**7天无限用**",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max 年付低至 **$100/月**",
+            "account.modelOffer": "Claude / GPT **低至 8 折**",
+            "account.signIn": "立即登录",
+            "account.upgrade": "升级到 Plus",
+            "upgrade.price": "**$14** /月 · 年付黑五价",
+            "upgrade.cta": "立即升级"
           },
           "ja": {
-            "pricing.label": "Pricing · ブラックフライデー 年払い最大50%オフ"
+            "pricing.label": "Pricing · ブラックフライデー 年払い最大50%オフ",
+            "account.signedOutTitle": "ログインして厳選モデルを**7日間使い放題**",
+            "account.upgradeTitle": "厳選モデルを**7日間使い放題**",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max 年払いで **月額100ドルから**",
+            "account.modelOffer": "Claude / GPT **最大20%オフ**",
+            "account.signIn": "今すぐサインイン",
+            "account.upgrade": "Plus にアップグレード",
+            "upgrade.price": "**$14** /月・年払いセール",
+            "upgrade.cta": "今すぐアップグレード"
           },
           "ko": {
-            "pricing.label": "Pricing · 블랙프라이데이 연간 결제 최대 50% 할인"
+            "pricing.label": "Pricing · 블랙프라이데이 연간 결제 최대 50% 할인",
+            "account.signedOutTitle": "로그인하고 엄선한 모델을 **7일간 무제한으로** 이용하세요",
+            "account.upgradeTitle": "엄선한 모델을 **7일간 무제한으로**",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max 연간 결제 시 **월 $100부터**",
+            "account.modelOffer": "Claude / GPT **최대 20% 할인**",
+            "account.signIn": "지금 로그인",
+            "account.upgrade": "Plus로 업그레이드",
+            "upgrade.price": "**$14** /월 · 연간 특가",
+            "upgrade.cta": "지금 업그레이드"
           },
           "de": {
-            "pricing.label": "Pricing · Black Friday: bis zu 50 % Rabatt"
+            "pricing.label": "Pricing · Black Friday: bis zu 50 % Rabatt",
+            "account.signedOutTitle": "Anmelden und ausgewählte Modelle **7 Tage unbegrenzt nutzen**",
+            "account.upgradeTitle": "Ausgewählte Modelle **7 Tage unbegrenzt nutzen**",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max im Jahresabo ab **100 $/Monat**",
+            "account.modelOffer": "Claude / GPT **bis zu 20 % Rabatt**",
+            "account.signIn": "Jetzt anmelden",
+            "account.upgrade": "Auf Plus upgraden",
+            "upgrade.price": "**$14** /Monat · Jahresaktion",
+            "upgrade.cta": "Jetzt upgraden"
           },
           "fr": {
-            "pricing.label": "Pricing · Black Friday : jusqu’à -50 %"
+            "pricing.label": "Pricing · Black Friday : jusqu’à -50 %",
+            "account.signedOutTitle": "Connectez-vous pour profiter de **7 jours en illimité** sur une sélection de modèles",
+            "account.upgradeTitle": "**7 jours en illimité** sur une sélection de modèles",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max annuel dès **100 $/mois**",
+            "account.modelOffer": "Claude / GPT **jusqu’à −20 %**",
+            "account.signIn": "Se connecter",
+            "account.upgrade": "Passer à Plus",
+            "upgrade.price": "**$14** /mois · offre annuelle",
+            "upgrade.cta": "Passer à Plus"
           },
           "ru": {
-            "pricing.label": "Pricing · Чёрная пятница: скидка до 50%"
+            "pricing.label": "Pricing · Чёрная пятница: скидка до 50%",
+            "account.signedOutTitle": "Войдите, чтобы получить **7 дней безлимита** на избранные модели",
+            "account.upgradeTitle": "**7 дней безлимита** на избранные модели",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max на год от **100 $/мес.**",
+            "account.modelOffer": "Claude / GPT **скидка до 20%**",
+            "account.signIn": "Войти сейчас",
+            "account.upgrade": "Перейти на Plus",
+            "upgrade.price": "**$14** /мес · годовая акция",
+            "upgrade.cta": "Перейти на Plus"
           },
           "es": {
-            "pricing.label": "Pricing · Black Friday: hasta un 50 % de descuento"
+            "pricing.label": "Pricing · Black Friday: hasta un 50 % de descuento",
+            "account.signedOutTitle": "Inicia sesión para disfrutar de **7 días de uso ilimitado** de modelos seleccionados",
+            "account.upgradeTitle": "**7 días de uso ilimitado** de modelos seleccionados",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max anual desde **100 $/mes**",
+            "account.modelOffer": "Claude / GPT **hasta un 20 % de descuento**",
+            "account.signIn": "Iniciar sesión",
+            "account.upgrade": "Mejorar a Plus",
+            "upgrade.price": "**$14** /mes · oferta anual",
+            "upgrade.cta": "Mejorar ahora"
           },
           "pt-BR": {
-            "pricing.label": "Pricing · Black Friday: até 50% de desconto"
+            "pricing.label": "Pricing · Black Friday: até 50% de desconto",
+            "account.signedOutTitle": "Entre para ter **7 dias de uso ilimitado** de modelos selecionados",
+            "account.upgradeTitle": "**7 dias de uso ilimitado** de modelos selecionados",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max anual a partir de **US$ 100/mês**",
+            "account.modelOffer": "Claude / GPT **até 20% de desconto**",
+            "account.signIn": "Entrar agora",
+            "account.upgrade": "Fazer upgrade para o Plus",
+            "upgrade.price": "**$14** /mês · oferta anual",
+            "upgrade.cta": "Fazer upgrade"
           },
           "it": {
-            "pricing.label": "Pricing · Black Friday: fino al 50% di sconto"
+            "pricing.label": "Pricing · Black Friday: fino al 50% di sconto",
+            "account.signedOutTitle": "Accedi per ottenere **7 giorni di uso illimitato** dei modelli selezionati",
+            "account.upgradeTitle": "**7 giorni di uso illimitato** dei modelli selezionati",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Go Max annuale da **100 $/mese**",
+            "account.modelOffer": "Claude / GPT **fino al 20% di sconto**",
+            "account.signIn": "Accedi ora",
+            "account.upgrade": "Passa a Plus",
+            "upgrade.price": "**$14** /mese · promo annuale",
+            "upgrade.cta": "Passa a Plus"
           },
           "tr": {
-            "pricing.label": "Pricing · Black Friday: %50'ye varan indirim"
+            "pricing.label": "Pricing · Black Friday: %50'ye varan indirim",
+            "account.signedOutTitle": "Seçili modellerde **7 gün sınırsız kullanım** için oturum açın",
+            "account.upgradeTitle": "Seçili modellerde **7 gün sınırsız kullanım**",
+            "account.planTag": "Annual Pro & Max",
+            "account.maxOffer": "Yıllık Go Max **ayda 100 $’dan başlayan fiyatlarla**",
+            "account.modelOffer": "Claude / GPT **%20’ye varan indirim**",
+            "account.signIn": "Hemen giriş yap",
+            "account.upgrade": "Plus'a yükselt",
+            "upgrade.price": "**$14** /ay · yıllık fırsat",
+            "upgrade.cta": "Hemen yükselt"
           }
         }
       },
@@ -93,6 +193,19 @@
           "cta": {
             "kind": "pricing",
             "medium": "model_hub"
+          }
+        },
+        "shell.accountOffer": {
+          "cta": {
+            "kind": "console",
+            "medium": "settings_subscription"
+          }
+        },
+        "shell.upgradeOffer": {},
+        "motion:studio.upgrade": {
+          "cta": {
+            "kind": "pricing",
+            "medium": "header"
           }
         }
       }

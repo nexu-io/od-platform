@@ -80,7 +80,12 @@ function selection(request: CheckoutRequest, product: Product) {
       : request.hookId === "bf_hub"
         ? `${product.name}:modelHub.promo`
         : placements.get(request.hookId ?? "");
-  const placement = request.attribution?.placement ?? placementByHook;
+  const requestedPlacement = request.attribution?.placement;
+  const placement =
+    request.hookId === "studio_free_gate" &&
+    (requestedPlacement === undefined || requestedPlacement === request.hookId)
+      ? `${product.name}:studio.upgrade`
+      : (requestedPlacement ?? placementByHook);
   const campaignId = request.attribution?.campaignId;
   return { ...(campaignId && { campaignId }), ...(placement && { placement }) };
 }
@@ -235,7 +240,8 @@ export function createBilling(options: Options) {
       ...request.attribution,
       ...(billing.available && billing.plan && { userPlan: billing.plan }),
     };
-    const detached = !openLink && mode !== "web";
+    const detached =
+      !openLink && (mode !== "web" || campaignSelection.placement === "shell.accountOffer");
     const popup = detached ? reservePricingWindow() : undefined;
     if (detached && !popup) return hostOk({ opened: false });
 
@@ -265,7 +271,11 @@ export function createBilling(options: Options) {
           at,
           attribution: campaign,
           explicit: Boolean(requestedUrl) || useConsole || !pricing,
-          modalSource: modalSource ?? (useConsole ? new URL(location.href) : undefined),
+          modalSource:
+            modalSource ??
+            (campaign?.placement === "motion:launchModal" && useConsole
+              ? new URL(location.href)
+              : undefined),
         },
       );
       if (!href || popup?.closed()) {

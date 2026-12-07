@@ -120,6 +120,9 @@ Motion uses its existing Studio components for the following placements.
 | `motion:explore.hero`   | Explore hero and spotlight on the unfiltered Explore page. The template collection remains available separately.      |
 | `motion:launchModal`    | Studio launch popup, with its existing seen cookie and session storage. The CTA opens the configured billing console. |
 | `motion:modelHub.promo` | Offer pill on eligible Model Hubs.                                                                                    |
+| `motion:studio.upgrade` | Campaign copy and checkout attribution for the Free/Go media generation gate.                                         |
+| `shell.accountOffer`    | Account sign-in offer and annual-plan offer for signed-in Free/Go accounts.                                           |
+| `shell.upgradeOffer`    | Annual promo price and call to action in the upgrade dialog.                                                          |
 | `shell.pricingBadge`    | Studio header Pricing badge. The link retains the normal account-bound handoff.                                       |
 
 For product placements with a pricing or console CTA, `campaigns@1.list` includes an optional

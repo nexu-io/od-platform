@@ -234,10 +234,11 @@ export function createShell(options: ShellOptions): Shell {
       previewEnabled: import.meta.env.DEV,
       context() {
         const href = options.history.href();
+        const path = new URL(href, "https://shell.invalid").pathname;
         return {
           href,
-          product: routeProduct(href)?.name,
-          path: new URL(href, "https://shell.invalid").pathname,
+          product: (path.startsWith("/settings/") ? currentProduct() : routeProduct(href))?.name,
+          path,
           mode: pricingMode(),
           state: session.snapshot().account.state,
           locale: i18n.getSnapshot().locale,

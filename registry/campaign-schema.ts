@@ -5,7 +5,13 @@ export const CAMPAIGNS_TTL_MS = 60_000;
 
 type ObjectValue = Record<string, unknown>;
 type PathCheck = (value: unknown) => value is string;
-const shellPlacements = new Set(["shell.banner", "shell.modal", "shell.pricingBadge"]);
+const shellPlacements = new Set([
+  "shell.banner",
+  "shell.modal",
+  "shell.pricingBadge",
+  "shell.accountOffer",
+  "shell.upgradeOffer",
+]);
 const placementName = /^[a-z][a-z0-9-]*:[A-Za-z0-9_.-]+$/u;
 const identifier = /^[A-Za-z0-9_.:-]{1,128}$/u;
 const campaignId = /^[A-Za-z0-9_-]{1,128}$/u;

@@ -13,7 +13,13 @@ import { createCampaignFatigue } from "./fatigue.ts";
 import { projectPlacement, selectPlacements, type CampaignAudience } from "./selection.ts";
 import { CAMPAIGNS_ID, type createCampaignSource } from "./source.ts";
 
-const shellSlots = ["shell.banner", "shell.modal", "shell.pricingBadge"] as const;
+const shellSlots = [
+  "shell.banner",
+  "shell.modal",
+  "shell.pricingBadge",
+  "shell.accountOffer",
+  "shell.upgradeOffer",
+] as const;
 
 type ShellSlot = (typeof shellSlots)[number];
 type Interaction = "pointer" | "keyboard";
@@ -67,7 +73,10 @@ function nextCountdownTick(view: CampaignView): number {
   const text =
     view.placement === "shell.pricingBadge"
       ? [copy[view.text ?? "pricing.badge"]]
-      : [campaignCountdownCopy(copy), ...campaignTextKeys[view.placement].map((key) => copy[key])];
+      : view.placement === "shell.modal" || view.placement === "shell.banner"
+        ? [campaignCountdownCopy(copy), ...campaignTextKeys[view.placement].map((key) => copy[key])]
+        : [];
+  if (!text.length) return Infinity;
   const unit = text.some((value) => value?.includes("{seconds}")) ? 1000 : 60_000;
   return remaining % unit || unit;
 }

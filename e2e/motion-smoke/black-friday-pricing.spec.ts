@@ -32,7 +32,10 @@ for (const signedIn of [false, true]) {
           authenticated: signedIn,
           authMode: "oidc",
           upgradeHandoffEnabled: true,
-          ...(signedIn && { user: { id: "test-user", appUserId: "test-app-user" } }),
+          ...(signedIn && {
+            user: { id: "test-user", appUserId: "test-app-user" },
+            billing: { plan: "free" },
+          }),
         },
       }),
     );
@@ -61,11 +64,26 @@ for (const signedIn of [false, true]) {
         source: "openmotion_manage_subscription",
       });
 
+    await page.goto("/settings/account");
+    const accountOffer = page.getByRole("region", { name: /7 days of unlimited use/u });
+    await expect(accountOffer).toBeVisible();
+    await expect(
+      accountOffer.getByRole("button", {
+        name: signedIn ? "Upgrade to Plus" : "Sign in now",
+      }),
+    ).toBeVisible();
+    await page.goto("/motion/explore");
+    await expect(pricing).toHaveText(/50% OFF/u);
+
     await page.clock.pauseAt(ends - 1);
     await expect(pricing).toHaveText(/50% OFF/u);
     await page.clock.runFor(1);
     await expect(pricing).toHaveText(/Free credits/u);
     await expect(pricing).not.toHaveAttribute("href", /utm_campaign/u);
     await expect(page).toHaveURL(/\/motion\/explore$/u);
+    await page.clock.resume();
+    await page.goto("/settings/account");
+    await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+    await expect(accountOffer).toHaveCount(0);
   });
 }

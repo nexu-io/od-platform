@@ -1,16 +1,24 @@
 import { useSyncExternalStore } from "react";
 import { useShell, useShellLanguage } from "../context.ts";
+import { AccountCampaignOffer } from "./AccountCampaignOffer.tsx";
 import { AccessSettings } from "./AccessSettings.tsx";
 import { SettingsLoading } from "./SettingsLoading.tsx";
 
 export function AccountSettings() {
-  const { session } = useShell();
+  const { session, campaigns } = useShell();
   const { t } = useShellLanguage();
-  const { account, loading, busy } = useSyncExternalStore(session.subscribe, session.snapshot);
+  const { account, billing, loading, busy } = useSyncExternalStore(
+    session.subscribe,
+    session.snapshot,
+  );
+
+  const offer = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot)["shell.accountOffer"];
 
   if (loading) return <SettingsLoading />;
   if (account.state === "unavailable") return <p role="status">{t("Account is unavailable.")}</p>;
   if (account.state !== "signed-in") {
+    if (account.state === "signed-out" && offer && session.canSignIn)
+      return <AccountCampaignOffer offer={offer} busy={busy} signedIn={false} />;
     return (
       <div className="od-settings__card">
         <p>
@@ -44,6 +52,9 @@ export function AccountSettings() {
           </p>
         )}
       </div>
+      {offer && billing.available && (billing.plan === "free" || billing.plan === "go") && (
+        <AccountCampaignOffer offer={offer} busy={busy} signedIn />
+      )}
       {account.workspace && (
         <AccessSettings
           key={JSON.stringify([account.user?.id, account.workspace.id])}

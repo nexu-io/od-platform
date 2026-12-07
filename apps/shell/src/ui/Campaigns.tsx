@@ -35,7 +35,7 @@ function viewText(view: CampaignView, text: string) {
   );
 }
 
-function CampaignText({ view, text }: { view: CampaignView; text: string }) {
+export function CampaignText({ view, text }: { view: CampaignView; text: string }) {
   return viewText(view, text)
     .split(/\*\*([^*]+)\*\*/gu)
     .map((part, index) => (index % 2 ? <strong key={index}>{part}</strong> : part));
