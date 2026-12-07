@@ -12,6 +12,8 @@ import type { ProductHeaderContext } from "./product-header.ts";
 export function Frame() {
   const { products, links, navigation, session, campaigns } = useShell();
   const [header, setHeader] = useState<ProductHeaderContext["header"]>(null);
+  const [presentedOwner, setPresentedOwner] = useState<string | null>(null);
+  const [scrollPositions] = useState(() => new Map<string, number>());
   const content = useRef<HTMLDivElement>(null);
   const views = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot);
   const banner = views["shell.banner"];
@@ -20,13 +22,14 @@ export function Frame() {
   const pathname = useBrowserPathname();
   const current = products.find((product) => includesPath(product.basePath, pathname));
   const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
-  const integratedHeader =
+  const availableHeader =
     header?.product === current?.name &&
     header?.product !== leaving &&
     header?.brand.isConnected &&
     header.actions.isConnected
       ? header
       : null;
+  const integratedHeader = availableHeader?.owner === presentedOwner ? availableHeader : null;
   const pricing = links.pricing;
   const brand = (
     <ShellLink to="/" className="od-brand">
@@ -66,8 +69,10 @@ export function Frame() {
     </div>
   );
   const productHeader: ProductHeaderContext = {
-    header: integratedHeader,
+    header: availableHeader,
     setHeader,
+    setPresentedOwner,
+    scrollPositions,
     brand: (
       <div className="od-frame__brand">
         {brand}

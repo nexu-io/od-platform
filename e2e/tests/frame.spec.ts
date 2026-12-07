@@ -3,6 +3,80 @@ import { expect, test } from "@playwright/test";
 import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
 
 for (const width of [1440, 2000]) {
+  test(`keeps the loading header in place during a cold product mount at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/alpha/explore?productHeader&mountDelay=1000", { waitUntil: "commit" });
+    const placeholder = page.getByRole("banner");
+    await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+    await expect(placeholder.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+    const before = await placeholder.boundingBox();
+    expect(before?.height).toBe(46);
+
+    const mounted = page.getByRole("banner", { name: "Alpha header" });
+    await expect(mounted.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+    await expect(placeholder).toHaveCount(1);
+    expect(await mounted.boundingBox()).toEqual(before);
+
+    const shifts = await page.evaluate(async () => {
+      if (!PerformanceObserver.supportedEntryTypes.includes("layout-shift")) {
+        throw new Error("The browser does not report layout shifts");
+      }
+      const values: number[] = [];
+      function collect(entries: PerformanceEntry[]) {
+        for (const entry of entries) {
+          const shift = entry as PerformanceEntry & { value: number; hadRecentInput: boolean };
+          if (!shift.hadRecentInput) values.push(shift.value);
+        }
+      }
+      const observer = new PerformanceObserver((list) => collect(list.getEntries()));
+      observer.observe({ type: "layout-shift", buffered: true });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      collect(observer.takeRecords());
+      observer.disconnect();
+      return values;
+    });
+    const cls = shifts.reduce((total, value) => total + value, 0);
+    await testInfo.attach("layout-shifts", {
+      body: JSON.stringify({ cls, shifts }),
+      contentType: "application/json",
+    });
+    expect(cls).toBeLessThan(0.02);
+  });
+}
+
+test("restores a product's scroll position when Back returns from Settings", async ({ page }) => {
+  await page.goto("/alpha/explore?productHeader");
+  await page.addStyleTag({
+    content:
+      '[data-od-product="alpha"] > main { height: 50vh; overflow: auto; } [data-od-product="alpha"] > main::after { content: ""; display: block; height: 1600px; }',
+  });
+  const root = productRoot(page, "alpha");
+  const main = root.getByRole("main");
+  const settings = page.getByRole("banner").getByRole("link", { name: "Settings", exact: true });
+  await expect(settings).toBeVisible();
+  await main.evaluate((element) => {
+    element.scrollTop = 720;
+  });
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(720);
+  await markPage(page);
+  await settings.click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(root).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/alpha\/explore\?productHeader$/);
+  await expect(settings).toBeVisible();
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(720);
+  await expect(main).toHaveCSS("overflow-anchor", "none");
+  await main.dispatchEvent("wheel");
+  await expect(main).toHaveCSS("overflow-anchor", "auto");
+  await expectNotReloaded(page);
+});
+
+for (const width of [1440, 2000]) {
   test(`uses a single product header at ${width}px and restores the shell header on leave`, async ({
     page,
   }, testInfo) => {

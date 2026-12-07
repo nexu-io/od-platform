@@ -45,6 +45,7 @@ export interface HistoryCoordinator {
   href(): string;
   /** The current entry's position as react-router records it (`history.state.idx`), if any. */
   index(): number | null;
+  entryKey(): string;
   /** Makes every router read the URL again, as after a traversal. */
   syncRouters(): void;
   setPopHandler(handler: PopHandler | null, blocked?: () => boolean): void;
@@ -74,6 +75,7 @@ export function installHistoryCoordinator(
     href: currentHref(),
     index: readIndex(),
     key: navigation?.currentEntry?.key,
+    routerKey: (history.state as { key?: string } | null)?.key ?? "default",
   });
   type Entry = ReturnType<typeof currentEntry>;
   type Traversal = {
@@ -236,6 +238,7 @@ export function installHistoryCoordinator(
     },
     href: () => entry.href,
     index: () => entry.index,
+    entryKey: () => entry.routerKey,
     syncRouters() {
       const event = new PopStateEvent("popstate", { state: history.state as unknown });
       SYNTHETIC.add(event);

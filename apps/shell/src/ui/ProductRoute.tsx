@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useOutletContext } from "react-router";
 import { createPortal } from "react-dom";
 import { createProductBridge } from "../bridge/product-bridge.ts";
@@ -9,6 +9,7 @@ import type { ProductModule } from "@opendesignai/contracts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
+import { restoreProductScroll } from "./product-scroll.ts";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
@@ -17,7 +18,7 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
   const load = useProductLoad(product);
   useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
   if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
-  if (!load) return <ProductNotice product={product} title="Loading…" />;
+  if (!load) return <ProductLoading product={product} />;
   if (load.status === "failed") {
     const notice = (
       <ProductNotice
@@ -37,7 +38,7 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
     }
     return notice;
   }
-  return <ProductHost product={product} module={load.module} />;
+  return <ProductHost key={product.name} product={product} module={load.module} />;
 }
 
 function useProductLoad(product: ShellProduct): ProductLoad | null {
@@ -58,10 +59,25 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const shell = useShell();
   const frame = useOutletContext<ProductHeaderContext | null>();
   const setHeader = frame?.setHeader;
+  const setPresentedOwner = frame?.setPresentedOwner;
+  const scrollPositions = frame?.scrollPositions;
   const owner = useId();
   const header = frame?.header?.owner === owner ? frame.header : null;
   const container = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [presented, setPresented] = useState(false);
+  useLayoutEffect(() => {
+    if (!ready || presented) return;
+    let frameId = requestAnimationFrame(() => {
+      // Let the product's responsive layout measure the populated slots before the first visible frame.
+      frameId = requestAnimationFrame(() => {
+        setPresentedOwner?.(owner);
+        setPresented(true);
+      });
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [header, owner, presented, ready, setPresentedOwner]);
   useEffect(() => {
     const element = container.current;
     if (!element || shell.history.href().split(/[/?#]/)[1] !== product.name) return;
@@ -75,7 +91,27 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     const disposed = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const unregister = shell.sessions.register(name, { emit: bridge.emit, disposed });
+    let scrollTarget: HTMLElement | null = null;
+    const entryKey = shell.history.entryKey();
+    let restoreTop = scrollPositions?.get(entryKey) ?? 0;
+    let stopRestoring: (() => void) | undefined;
+    const disconnectScroll = restoreTop
+      ? shell.history.subscribe(() => {
+          if (shell.history.entryKey() === entryKey) return;
+          restoreTop = 0;
+          stopRestoring?.();
+        })
+      : undefined;
+    const unregister = shell.sessions.register(name, {
+      emit: bridge.emit,
+      disposed,
+      captureScroll() {
+        if (!guardActive || !scrollPositions || !scrollTarget) return;
+        const key = shell.history.entryKey();
+        if (scrollTarget.scrollTop > 0) scrollPositions.set(key, scrollTarget.scrollTop);
+        else scrollPositions.delete(key);
+      },
+    });
     let disconnectHeader: (() => void) | undefined;
     const session = startMount(element, {
       product: name,
@@ -88,13 +124,29 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         env: { mode: "web", features: { ...product.features } },
       },
       onMounted() {
-        if (setHeader)
-          disconnectHeader = connectProductHeader(session.element, name, owner, setHeader);
+        if (!setHeader) {
+          setReady(true);
+          return;
+        }
+        disconnectHeader = connectProductHeader(session.element, name, owner, setHeader, {
+          onReady: () => setReady(true),
+          onMainChange(main) {
+            if (scrollTarget === main) return;
+            stopRestoring?.();
+            scrollTarget = main;
+            if (!main || !restoreTop) return;
+            stopRestoring = restoreProductScroll(main, restoreTop, () => {
+              restoreTop = 0;
+            });
+          },
+        });
       },
       onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
     });
     return () => {
       disconnectHeader?.();
+      disconnectScroll?.();
+      stopRestoring?.();
       guardActive = false;
       shell.guards.clear(name);
       shell.projects.clear(name);
@@ -104,10 +156,17 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         finish();
       });
     };
-  }, [shell, product, module, owner, setHeader]);
+  }, [shell, product, module, owner, setHeader, scrollPositions]);
+  const preparing = !presented && failure === null;
   return (
     <>
-      <div ref={container} className="od-product-host" hidden={failure !== null} />
+      <div
+        ref={container}
+        className="od-product-host"
+        data-od-preparing={preparing ? "" : undefined}
+        hidden={failure !== null}
+      />
+      {preparing && <ProductLoading product={product} />}
       {header && frame && createPortal(frame.brand, header.brand)}
       {header && frame && createPortal(frame.actions, header.actions)}
       {failure !== null && (
@@ -119,6 +178,24 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         />
       )}
     </>
+  );
+}
+
+function ProductLoading({ product }: { product: ShellProduct }) {
+  const frame = useOutletContext<ProductHeaderContext | null>();
+  return (
+    <div className="od-product-loading">
+      <header className="od-product-loading__header">
+        <div data-od-header-slot="brand">{frame?.brand}</div>
+        <div className="od-product-loading__nav" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+        <div data-od-header-slot="actions">{frame?.actions}</div>
+      </header>
+      <ProductNotice product={product} title="Loading…" />
+    </div>
   );
 }
 

@@ -13,6 +13,8 @@ export type SetProductHeader = Dispatch<SetStateAction<ProductHeader | null>>;
 export type ProductHeaderContext = {
   header: ProductHeader | null;
   setHeader: SetProductHeader;
+  setPresentedOwner(owner: string): void;
+  scrollPositions: Map<string, number>;
   brand: ReactNode;
   actions: ReactNode;
 };
@@ -31,10 +33,18 @@ export function connectProductHeader(
   product: string,
   owner: string,
   setHeader: SetProductHeader,
+  callbacks?: { onReady(): void; onMainChange(main: HTMLElement | null): void },
 ) {
   let current: ProductHeader | null = null;
   let shellLandmark: HTMLElement | undefined;
   let hasSlots = false;
+  let pending = Boolean(callbacks);
+  function reportReady() {
+    if (!pending) return;
+    if (root.firstElementChild && !root.querySelector(":not(div:empty, style, link)")) return;
+    pending = false;
+    callbacks?.onReady();
+  }
   function setLandmark(target: HTMLElement | undefined) {
     if (shellLandmark === target) return;
     shellLandmark?.removeAttribute("role");
@@ -46,7 +56,10 @@ export function connectProductHeader(
     const previous = current;
     current = null;
     setLandmark(undefined);
-    if (previous) setHeader((header) => (header === previous ? null : header));
+    if (previous) {
+      setHeader((header) => (header === previous ? null : header));
+      callbacks?.onMainChange(null);
+    }
   }
 
   function read() {
@@ -64,6 +77,7 @@ export function connectProductHeader(
       actions.closest(hidden)
     ) {
       clear();
+      reportReady();
       return;
     }
     const fallback = root.querySelector<HTMLElement>(contentMarker);
@@ -73,17 +87,21 @@ export function connectProductHeader(
     const main = landmark ?? fallback;
     if (!main || main.closest(hidden)) {
       clear();
+      reportReady();
       return;
     }
     setLandmark(landmark ? undefined : (fallback ?? undefined));
     if (current?.brand === brand && current.actions === actions && current.main === main) return;
     current = { product, owner, brand, actions, main };
     setHeader(current);
+    callbacks?.onMainChange(main);
+    reportReady();
   }
 
   const observer = new MutationObserver((changes) => {
     const selector = hasSlots ? `${slotMarker}, ${mainMarker}, ${contentMarker}` : slotMarker;
     if (
+      pending ||
       changes.some((change) =>
         change.type === "attributes"
           ? change.attributeName === "data-od-header-slot" ||
