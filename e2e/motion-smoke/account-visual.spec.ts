@@ -104,6 +104,7 @@ for (const width of [390, 1440]) {
         await expect(settings).toBeVisible();
         await expect(settings).toHaveCSS("display", "flex");
         await expect(settings).toHaveCSS("justify-content", "space-between");
+        await expect(settings).toHaveCSS("padding-inline-start", "10px");
         await expect(panel.getByRole("button", { name: /Language.*English/u })).toBeVisible();
         await expect(panel.getByRole("link", { name: /What's new/u })).toBeVisible();
         if (state === "guest") {
@@ -112,7 +113,9 @@ for (const width of [390, 1440]) {
           ).toBeVisible();
         } else {
           await expect(panel.getByRole("link", { name: /North Star.*Free plan/u })).toBeVisible();
-          await expect(panel.getByRole("link", { name: /Remaining 40%/u })).toContainText("$24.50");
+          const balance = panel.getByRole("link", { name: /Remaining 40%/u });
+          await expect(balance).toContainText("$24.50");
+          await expect(balance).toHaveCSS("display", "grid");
         }
         await info.attach(`${state}-account-menu`, {
           body: await panel.screenshot(),
