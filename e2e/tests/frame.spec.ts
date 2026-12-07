@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { expectNotReloaded, markPage, shellNav } from "./helpers.ts";
 
@@ -47,4 +48,32 @@ test("an unknown shell URL shows a 404 with a link back to the registry home", a
   await expect(page).toHaveURL(/\/alpha\/explore$/);
   await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
   await expectNotReloaded(page);
+});
+
+test("retries a slow registry before routing a product deep link", async ({ page }) => {
+  await page.route(
+    "**/__od/registry",
+    async (route) => {
+      await delay(5_500);
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.goto("/alpha/explore");
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.getByTestId("not-found")).toHaveCount(0);
+});
+
+test("reloads the same deep link after the registry becomes available", async ({ page }) => {
+  const deepLink = "/alpha/explore?from=bookmark#saved";
+  await page.route("**/__od/registry", (route) => route.fulfill({ status: 503 }), { times: 2 });
+  await page.goto(deepLink);
+  const unavailable = page.getByTestId("registry-unavailable");
+  await expect(unavailable).toBeVisible();
+  await expect(page.getByTestId("not-found")).toHaveCount(0);
+  await unavailable.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
+  await expect(page).toHaveURL((url) => url.pathname + url.search + url.hash === deepLink);
 });

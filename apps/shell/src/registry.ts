@@ -22,57 +22,59 @@ export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   links?: Record<string, string>;
 }
 
-/** What the shell starts with when the registry cannot be read: no products. */
-const EMPTY_REGISTRY: ShellRegistry = { products: [] };
-
 /**
- * How long the shell waits for `/__od/registry` before it starts with no products.
+ * How long the shell waits for each registry attempt, including the response body.
  *
  * @internal Exported for its tests; knip --production ignores it.
  */
 export const REGISTRY_TIMEOUT_MS = 5_000;
+const REGISTRY_RETRY_DELAY_MS = 500;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-/**
- * Loads the enabled products and the shell settings from the gateway. The shell must still
- * start when the gateway is slow, unreachable or returns garbage, so every failure, a timeout
- * included, falls back to an empty registry (no product navigation, shell pages still work).
- */
 export async function loadRegistry(
   fetchImpl: Fetch = fetch,
   timeoutMs: number = REGISTRY_TIMEOUT_MS,
-): Promise<ShellRegistry> {
+): Promise<ShellRegistry | undefined> {
+  const registry = await readWithDeadline(fetchImpl, timeoutMs);
+  if (registry) return registry;
+  await new Promise((resolve) => setTimeout(resolve, REGISTRY_RETRY_DELAY_MS));
+  const retried = await readWithDeadline(fetchImpl, timeoutMs);
+  if (!retried) console.warn("[od-shell] /__od/registry unavailable after retry");
+  return retried;
+}
+
+async function readWithDeadline(fetchImpl: Fetch, timeoutMs: number) {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(undefined);
+      controller.abort();
+    }, timeoutMs);
   });
   try {
     // The race covers the body too, and a fetch that ignores the abort signal.
-    const result = await Promise.race([read(fetchImpl, controller.signal), timeout]);
-    if (result !== "timeout") return result;
-    controller.abort();
-    console.warn(`[od-shell] /__od/registry took over ${timeoutMs} ms; starting without products`);
-    return EMPTY_REGISTRY;
+    return await Promise.race([read(fetchImpl, controller.signal), timeout]);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistry> {
+async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistry | undefined> {
   try {
-    const res = await fetchImpl("/__od/registry", { signal });
-    if (!res.ok) return EMPTY_REGISTRY;
+    const res = await fetchImpl("/__od/registry", { signal, cache: "no-store" });
+    if (!res.ok) return;
     return parsePublicRegistry(await res.json());
   } catch {
-    return EMPTY_REGISTRY;
+    // fail-open: The caller retries an unavailable registry.
+    return undefined;
   }
 }
 
 /**
  * Reads the gateway's payload defensively. A payload without a `products` list of named
- * entries is unusable and gives the empty registry. Otherwise each part is checked on its
+ * entries is unusable. Otherwise each part is checked on its
  * own: entries whose name is not a product name (so not a safe path segment), is reserved
  * (`RESERVED_PRODUCT_NAMES`: the gateway refuses those, so one here is not from it) or repeats
  * an earlier one are dropped, as are feature values other than booleans, a `home` that is not
@@ -80,11 +82,11 @@ async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistr
  *
  * @internal Exported for its tests; knip --production ignores it.
  */
-export function parsePublicRegistry(value: unknown): ShellRegistry {
-  if (!isObject(value) || !Array.isArray(value.products)) return EMPTY_REGISTRY;
+export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
+  if (!isObject(value) || !Array.isArray(value.products)) return;
   const entries = value.products;
   if (!entries.every((entry) => isObject(entry) && typeof entry.name === "string")) {
-    return EMPTY_REGISTRY;
+    return undefined;
   }
   const registry: ShellRegistry = { products: [] };
   const names = new Set<string>();

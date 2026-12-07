@@ -38,7 +38,7 @@ const registry = await loadRegistry();
 
 const leavePrompt = createLeavePrompt();
 const shell = createShell({
-  registry,
+  registry: registry ?? { products: [] },
   loaders:
     import.meta.env.VITE_OD_DEV_RUNTIME === "1"
       ? [
@@ -62,7 +62,7 @@ telemetry = installShellTelemetry(shell);
 await shell.i18n.loadMessages();
 if (shell.session.configured) shell.session.start();
 shell.startBilling();
-const router = createShellRouter(shell);
+const router = createShellRouter(shell, registry !== undefined);
 shell.navigation = createNavigation({
   router,
   history,

@@ -13,6 +13,18 @@ export function NotFound() {
   );
 }
 
+export function RegistryUnavailable() {
+  const { t } = useShellLanguage();
+  return (
+    <section className="od-route-notice" role="alert" data-testid="registry-unavailable">
+      <h1>{t("Product configuration could not be loaded")}</h1>
+      <button type="button" onClick={() => window.location.reload()}>
+        {t("Refresh")}
+      </button>
+    </section>
+  );
+}
+
 export function RouteError() {
   const error = useRouteError();
   if (isRouteErrorResponse(error) && error.status === 404) return <NotFound />;
