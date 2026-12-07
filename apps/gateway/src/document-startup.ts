@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { isInAppPath } from "@opendesignai/contracts";
+import { isInAppPath, isProductLoadingEntry } from "@opendesignai/contracts";
 import {
   legacySettingsLocation,
   resolveSettingsSection,
@@ -9,7 +9,16 @@ import { matchShellRedirect, type compileRedirects } from "../../../registry/she
 import type { PublishedRegistry } from "./registry.ts";
 
 const ROOT = '<div id="root"></div>';
-const PRELOAD_PATH = /^\/assets\/(?:[\w~-][\w.~-]*\/)*[\w~-][\w.~-]*\.m?js$/;
+
+function isPreloadPath(path: unknown): path is string {
+  return (
+    typeof path === "string" &&
+    path.startsWith("/assets/") &&
+    /\.m?js$/.test(path) &&
+    !/[%\\]|\/\/|\/\./.test(path) &&
+    new URL(path, "https://shell.invalid").pathname === path
+  );
+}
 
 async function readDocumentStartup(asset: string | undefined) {
   if (!asset) return;
@@ -29,6 +38,7 @@ function selectProduct(
 ) {
   const enabled = new Set(registry.products.map(({ name }) => name));
   const canLoad = (product: string) => {
+    if (!Object.hasOwn(startup, product)) return false;
     const entry = startup[product];
     return entry && (!entry.needsProductService || registry.services?.product);
   };
@@ -61,19 +71,14 @@ export async function renderDocument(
   const startup = await readDocumentStartup(asset);
   const product = startup ? selectProduct(location, registry, redirects, startup) : undefined;
   const start = product ? startup?.[product] : undefined;
-  const preload = Array.isArray(start?.preload)
-    ? start.preload.filter((path) => typeof path === "string" && PRELOAD_PATH.test(path))
-    : [];
-  const links = preload.map((href) => `<link rel="modulepreload" href="${href}" crossorigin>`);
+  const preload = Array.isArray(start?.preload) ? start.preload.filter(isPreloadPath) : [];
+  const links = preload.map(
+    (href) => `<link rel="modulepreload" href="${href.replaceAll("&", "&amp;")}" crossorigin>`,
+  );
   const loading = start?.loading;
   let css = "";
-  if (
-    product &&
-    loading?.version === "1" &&
-    typeof loading.html === "string" &&
-    typeof loading.css === "string"
-  ) {
-    css = `<style data-od-host data-od-startup-style>${loading.css}</style>`;
+  if (product && isProductLoadingEntry(loading) && loading.version === "1") {
+    css = `<style data-od-host data-od-startup-style>@layer od.startup {${loading.css}}</style>`;
     const shell = `<div data-od-startup="${product}" role="status">${loading.html}</div>`;
     html = html.replace(ROOT, () => `<div id="root">${shell}</div>`);
   }

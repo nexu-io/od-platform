@@ -46,6 +46,7 @@ function fixtureTarball(dir: string, withStartup = false) {
       exports: {
         "./App": "./dist/App.js",
         "./BootHelper": "./dist/boot.browser.js",
+        "./VersionedHelper": "./dist/boot@2.browser.js",
         "./open-design.json": "./dist/open-design.json",
       },
     }),
@@ -62,10 +63,11 @@ function fixtureTarball(dir: string, withStartup = false) {
       css: ".motion-fixture-loading{position:fixed}",
       providesHeader: true,
     };
-    builtManifest.od.app.preload = ["./App", "./BootHelper"];
+    builtManifest.od.app.preload = ["./App", "./BootHelper", "./VersionedHelper"];
   }
   writeFileSync(join(dist, "open-design.json"), JSON.stringify(builtManifest));
   writeFileSync(join(dist, "boot.browser.js"), 'export const boot = "startup helper";');
+  writeFileSync(join(dist, "boot@2.browser.js"), 'export const boot = "versioned startup helper";');
   writeFileSync(
     join(dist, "App.js"),
     `
@@ -179,11 +181,17 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   expect(kernel).toBeDefined();
   const app = files.find((file) => /^App-.*\.js$/.test(file));
   const helper = files.find((file) => /^boot\.browser-.*\.js$/.test(file));
+  const versioned = files.find((file) => /^boot@2\.browser-.*\.js$/.test(file));
   expect(app).toBeDefined();
   expect(helper).toBeDefined();
-  expect(html).toContain(`<link rel="modulepreload" href="/assets/${app}" crossorigin>`);
+  expect(versioned).toBeDefined();
+  const preload = [app, helper, versioned].map((file) => `/assets/${file}`);
+  for (const href of preload) {
+    expect(html).toContain(`<link rel="modulepreload" href="${href}" crossorigin>`);
+    expect((await gateway.request(href)).status).toBe(200);
+  }
   expect(home.headers.get("link")).toBe(
-    `</assets/${app}>; rel="modulepreload"; crossorigin, </assets/${helper}>; rel="modulepreload"; crossorigin`,
+    preload.map((href) => `<${href}>; rel="modulepreload"; crossorigin`).join(", "),
   );
   expect(await (await gateway.request(`/${STARTUP_ASSET}`)).text()).not.toContain(
     "motion-fixture-loading",

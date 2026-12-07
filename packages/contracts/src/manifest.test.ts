@@ -18,6 +18,7 @@ import {
   SPEC_VERSION_PATTERN,
   STORAGE_SCHEMA_VERSION_MAX,
   compareSpecVersions,
+  isProductLoadingEntry,
   isProductManifest,
   unknownManifestFields,
   validateManifest,
@@ -45,6 +46,39 @@ const loading = { version: "1", html: "<div></div>", css: "", providesHeader: tr
 const mount = (fields: Record<string, unknown>) => app({ mount: { ...mountEntry, ...fields } });
 const nav = (fields: Record<string, unknown>) =>
   app({ nav: [{ path: "/brand-kit", label: "Brand Kit", ...fields }] });
+
+describe("version one startup markup", () => {
+  it("accepts a scoped surface with local SVG shapes and an accessible label", () => {
+    const entry = {
+      ...loading,
+      html: `<div data-od-startup-content><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" viewBox="0 0 16 16"><defs><clipPath id="clip"><rect width="16" height="16"/></clipPath></defs><g clip-path="url(#clip)"><path d="M0 0L16 16" stroke="currentColor"/></g></svg><span lang="en">Opening…</span></div>`,
+      css: `[data-od-startup="alpha"] span { color: currentColor; } @media (max-width: 600px) { [data-od-startup="alpha"] { margin: 0; } }`,
+    };
+    expect(isProductLoadingEntry(entry)).toBe(true);
+    expect(validateManifest(app({ loading: entry }))).toEqual([]);
+  });
+
+  it.each([
+    ["html", "<div></div></div>"],
+    ["html", "<div/>"],
+    ["html", "<form></form>"],
+    ["html", '<script type="application/json">{}</script>'],
+    ["html", '<span onclick="">Opening</span>'],
+    ["html", "<svg><foreignObject/></svg>"],
+    ["html", '<svg><path fill="url(#other)"/></svg>'],
+    ["css", ".box { color: red; }</STYLE>"],
+    ["css", "} .box { color: red; }"],
+    ["css", '@import "theme.css";'],
+    ["css", '.box { background: image-set("cover.png" 1x); }'],
+    ["css", '.box { background: u\\72l("cover.png"); }'],
+  ])("refuses invalid %s in the loading surface", (field, value) => {
+    const entry = { ...loading, [field]: value };
+    expect(isProductLoadingEntry(entry)).toBe(false);
+    expect(validateManifest(app({ loading: entry }))).toEqual([
+      expect.objectContaining({ path: `od.app.loading.${field}` }),
+    ]);
+  });
+});
 
 /** Manifests on both sides of every rule; each must get the same verdict from TS and schema. */
 const corpus: [string, unknown][] = [

@@ -20,6 +20,7 @@ import {
 } from "./capabilities/storage.ts";
 import { isPlainObject } from "./json.ts";
 import { RESERVED_PRODUCT_NAMES } from "./registry.ts";
+import { isStaticStartupCss, isStaticStartupHtml } from "./startup-markup.ts";
 
 /** Highest manifest `specVersion` this package understands. */
 export const SPEC_VERSION = "1";
@@ -326,14 +327,28 @@ function validateLoading(entry: unknown): ManifestProblem[] {
   const { html, css, providesHeader } = entry;
   if (typeof html !== "string" || html === "" || [...html].length > 16384) {
     problems.push(problem(`${path}.html`, "must be a string of 1 to 16384 characters", html));
+  } else if (entry.version === "1" && !isStaticStartupHtml(html)) {
+    problems.push({
+      path: `${path}.html`,
+      message: "must contain balanced, passive startup markup",
+    });
   }
   if (typeof css !== "string" || [...css].length > 8192) {
     problems.push(problem(`${path}.css`, "must be a string of up to 8192 characters", css));
+  } else if (entry.version === "1" && !isStaticStartupCss(css)) {
+    problems.push({
+      path: `${path}.css`,
+      message: "must contain balanced startup styling without external resources",
+    });
   }
   if ("providesHeader" in entry && typeof providesHeader !== "boolean") {
     problems.push(problem(`${path}.providesHeader`, "must be a boolean", providesHeader));
   }
   return problems;
+}
+
+export function isProductLoadingEntry(value: unknown): value is ProductLoadingEntry {
+  return validateLoading(value).length === 0;
 }
 
 function validateStorage(storage: unknown): ManifestProblem[] {

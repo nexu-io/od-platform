@@ -378,6 +378,7 @@ export declare function isProductName(name: string): boolean;
  * `schema/product-manifest.v1.json` encodes the same rules and a test keeps the two in agreement.
  */
 export declare function validateManifest(value: unknown): ManifestProblem[];
+export declare function isProductLoadingEntry(value: unknown): value is ProductLoadingEntry;
 export declare function isProductManifest(value: unknown): value is ProductManifest;
 /**
  * Fields the contract does not define, as dotted paths (`author`, `od.superAgentModes`,
