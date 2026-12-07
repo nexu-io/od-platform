@@ -127,3 +127,42 @@ for (const width of [390, 1440]) {
     });
   }
 }
+
+for (const viewport of [
+  { width: 390, height: 667 },
+  { width: 844, height: 390 },
+]) {
+  test(`keeps account preferences usable at ${viewport.width}×${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/motion/explore");
+    const trigger = page.getByRole("button", { name: "Account menu", exact: true });
+    const panel = page.getByRole("group", { name: "Account menu" });
+    await trigger.click();
+    await expect(panel.locator(".od-motion-account-submenu:visible")).toHaveCount(0);
+
+    const settings = panel.getByRole("link", { name: "Settings", exact: true });
+    const identity = panel.locator('a[href="/settings/account"]');
+    const subscription = panel.getByRole("link", { name: "Subscription & usage" });
+    await settings.press("Home");
+    await expect(identity).toBeFocused();
+    await identity.press("ArrowDown");
+    await expect(subscription).toBeFocused();
+
+    await panel.getByRole("button", { name: /^Appearance/u }).click();
+    await expect(page.getByRole("dialog", { name: "Appearance" })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(panel.locator(".od-motion-account-submenu:visible")).toHaveCount(0);
+
+    await panel.getByRole("button", { name: /^Language/u }).click();
+    const language = page.getByRole("dialog", { name: "Language" });
+    await expect(language).toBeInViewport({ ratio: 1 });
+    const turkish = language.getByRole("button", { name: "Türkçe" });
+    await turkish.scrollIntoViewIfNeeded();
+    await expect(turkish).toBeInViewport({ ratio: 1 });
+    await turkish.click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+    await expect(panel).toBeHidden();
+  });
+}

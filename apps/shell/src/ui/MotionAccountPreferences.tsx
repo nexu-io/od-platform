@@ -35,7 +35,13 @@ export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
     <>
       {currentTheme && (
         <>
-          <button type="button" data-menu-row aria-controls={appearance} popoverTarget={appearance}>
+          <button
+            type="button"
+            data-menu-row
+            aria-haspopup="dialog"
+            aria-controls={appearance}
+            popoverTarget={appearance}
+          >
             <span className="om-menu-label">
               <MotionHeaderIcon icon="appearance" />
               {t("Appearance")}
@@ -48,7 +54,7 @@ export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
           <div
             id={appearance}
             popover="auto"
-            role="group"
+            role="dialog"
             data-menu-panel
             className="od-motion-account-submenu"
             aria-label={t("Appearance")}
@@ -67,7 +73,13 @@ export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
           </div>
         </>
       )}
-      <button type="button" data-menu-row aria-controls={language} popoverTarget={language}>
+      <button
+        type="button"
+        data-menu-row
+        aria-haspopup="dialog"
+        aria-controls={language}
+        popoverTarget={language}
+      >
         <span className="om-menu-label">
           <MotionHeaderIcon icon="language" />
           {t("Language")}
@@ -80,7 +92,7 @@ export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
       <div
         id={language}
         popover="auto"
-        role="group"
+        role="dialog"
         data-menu-panel
         className="od-motion-account-submenu"
         aria-label={t("Language")}

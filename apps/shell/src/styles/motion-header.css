@@ -254,9 +254,10 @@
 
   .od-motion-account-submenu {
     inset: auto 274px auto auto;
-    inset-block-start: anchor(top, 150px);
+    inset-block-start: clamp(8px, anchor(top, 150px), max(8px, 100dvh - 328px));
     inset-inline-end: anchor(left, 274px);
     width: min(160px, calc(100vw - 24px));
+    max-height: min(320px, calc(100dvh - 16px));
     margin: 0 4px 0 0;
     overflow: auto;
 
