@@ -22,9 +22,13 @@ export async function initializeTracert(
     beforeSend(draft) {
       if (!allowed()) return null;
       const { deviceId, userId } = identity();
+      const previous = draft.previousIdentity;
       return {
         ...draft,
         identity: { ...draft.identity, anonymousId: deviceId, deviceId, userId },
+        ...(previous && {
+          previousIdentity: { ...previous, anonymousId: deviceId, deviceId },
+        }),
       };
     },
   });
@@ -32,7 +36,12 @@ export async function initializeTracert(
   return client;
 }
 
-export function captureTracert(client: Tracert, product: string, event: StudioEvent) {
+export function captureTracert(
+  client: Tracert,
+  product: string,
+  userId: string | null,
+  event: StudioEvent,
+) {
   client.setContext("runtime", {
     product,
     entrypoint: event.entrypoint,
@@ -43,6 +52,7 @@ export function captureTracert(client: Tracert, product: string, event: StudioEv
     device_timezone: event.device_timezone,
     utc_offset_minutes: event.utc_offset_minutes,
   });
+  if (userId) client.identify(userId);
   return client.capture(event.event, event.properties, {
     uuid: event.event_id,
     timestamp: new Date(event.occurred_at),

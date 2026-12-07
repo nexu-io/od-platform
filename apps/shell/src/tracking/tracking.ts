@@ -191,7 +191,7 @@ export function createTracking(
       if (queued === "full") return hostErr("BUSY", "Tracking queue is full");
       if (queued === "disabled") return hostOk({ accepted: false });
     }
-    const captured = tracert ? captureTracert(tracert, product, item) : null;
+    const captured = tracert ? captureTracert(tracert, product, userId, item) : null;
     if (
       !config.posthogEnabled &&
       captured?.status === "dropped" &&

@@ -88,6 +88,49 @@ it("B5 restores Tracert delivery after consent is granted again", async () => {
   }
 });
 
+it("links anonymous Tracert events to the signed-in user with the browser device id", async () => {
+  const { tracking, entries, batches, collected } = setup(true);
+  entries.set(deviceKey, "anonymous-device");
+  try {
+    await tracking.track("fixture", { event: "session_start" });
+    await tracking.flush();
+    tracking.setIdentity("user-1");
+    await tracking.track("fixture", event);
+    await tracking.track("fixture", event);
+    await tracking.flush();
+
+    const anonymous = { anonymous_id: "anonymous-device", device_id: "anonymous-device" };
+    const guest = { ...anonymous, user_id: null };
+    const signedIn = { ...anonymous, user_id: "user-1" };
+    const signedInEvent = expect.objectContaining({
+      event: event.event,
+      identity: expect.objectContaining(signedIn),
+    });
+    expect(collected).toEqual([
+      expect.objectContaining({ event: "session_start", identity: expect.objectContaining(guest) }),
+      expect.objectContaining({
+        type: "identify",
+        identity: expect.objectContaining(signedIn),
+        previous_identity: expect.objectContaining(guest),
+      }),
+      signedInEvent,
+      signedInEvent,
+    ]);
+    expect(batches).toEqual([
+      {
+        device_id: "anonymous-device",
+        events: [expect.objectContaining({ event: "session_start" })],
+      },
+      {
+        device_id: "anonymous-device",
+        events: [expect.objectContaining(event), expect.objectContaining(event)],
+      },
+    ]);
+  } finally {
+    tracking.setConsent(false);
+  }
+});
+
 it("C7 discards the old user queue and sends both transports the rotated device id", async () => {
   const { tracking, entries, storage, batches, collected } = setup(true);
   entries.set(deviceKey, "signed-in-device");
