@@ -20,6 +20,8 @@ it("uses one visible header and follows changes to the product's main landmark",
   const actions = header.querySelector<HTMLElement>('[data-od-header-slot="actions"]')!;
   const fallback = root.querySelector<HTMLElement>("[data-od-content]")!;
   const main = fallback.querySelector("main")!;
+  root.inert = true;
+  header.setAttribute("aria-hidden", "true");
   const state: { header: ProductHeaderContext["header"] } = { header: null };
   const setHeader: SetProductHeader = (change) => {
     state.header = typeof change === "function" ? change(state.header) : change;
@@ -29,6 +31,8 @@ it("uses one visible header and follows changes to the product's main landmark",
     vi.waitFor(() => expect(state.header?.main).toBe(expected));
   try {
     expect(state.header?.main).toBe(main);
+    root.inert = false;
+    header.removeAttribute("aria-hidden");
     main.setAttribute("role", "none");
     await expectMain(fallback);
     expect(fallback.getAttribute("role")).toBe("main");

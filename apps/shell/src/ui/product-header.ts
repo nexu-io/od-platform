@@ -82,20 +82,14 @@ export function connectProductHeader(
       reportReady();
       return;
     }
-    if (brand.closest(inaccessible) || actions.closest(inaccessible)) {
-      if (current?.brand === brand && current.actions === actions && root.contains(current.main)) {
-        return;
-      }
-      clear();
-      reportReady();
-      return;
-    }
+    const covered = brand.closest(inaccessible) || actions.closest(inaccessible);
+    const unavailable = covered ? "[hidden]" : hidden;
     const fallback = root.querySelector<HTMLElement>(contentMarker);
     const landmark = Array.from(root.querySelectorAll<HTMLElement>(mainMarker)).find(
-      (element) => element !== fallback && !element.closest(hidden),
+      (element) => element !== fallback && !element.closest(unavailable),
     );
     const main = landmark ?? fallback;
-    if (!main || main.closest(hidden)) {
+    if (!main || main.closest(unavailable)) {
       if (
         current?.brand === brand &&
         current.actions === actions &&
