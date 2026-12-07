@@ -202,6 +202,7 @@ export function PricingEntry({
 }) {
   const { navigation, openCampaignCheckout, campaignPricingLink, headerPricingLink, session } =
     useShell();
+  const gradient = useId();
   const [entryId, setEntryId] = useState(() => crypto.randomUUID());
   const opening = useRef(false);
   useSyncExternalStore(session.subscribe, session.snapshot);
@@ -240,11 +241,21 @@ export function PricingEntry({
   const label = (
     <>
       {motion && (
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-          <path d="M3 2h9.6l9 9a1 1 0 0 1 0 1.4l-9.2 9.2a1 1 0 0 1-1.4 0l-9-9V3a1 1 0 0 1 1-1Zm4.5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z" />
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+          <defs>
+            <linearGradient id={gradient}>
+              <stop stopColor="var(--od-black-friday-flame)" />
+              <stop offset="100%" stopColor="var(--od-black-friday-amber)" />
+            </linearGradient>
+          </defs>
+          <path
+            fill={`url(#${gradient})`}
+            fillRule="evenodd"
+            d="M3.5 5.25c0-.966.784-1.75 1.75-1.75h5.275c.597 0 1.169.237 1.591.659l7.725 7.725a2.25 2.25 0 0 1 0 3.182l-4.775 4.775a2.25 2.25 0 0 1-3.182 0L4.159 12.116a2.25 2.25 0 0 1-.659-1.591V5.25Zm4.5 4a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z"
+          />
         </svg>
       )}
-      Pricing
+      <span className={motion ? "od-motion-pricing__label" : undefined}>Pricing</span>
       {badge && (
         <span className="od-campaign-pricing__badge">
           <CampaignText view={badge} text={badge.copy[badge.text ?? "pricing.badge"] ?? ""} />

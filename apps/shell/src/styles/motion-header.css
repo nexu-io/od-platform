@@ -37,7 +37,9 @@
 
   .od-motion-pricing:hover {
     border-color: var(--motion-black-friday-focus, currentColor);
-    box-shadow: 0 0 0 1px var(--motion-black-friday-focus, currentColor);
+    box-shadow:
+      0 0 0 1px var(--motion-black-friday-focus, currentColor),
+      0 6px 18px color-mix(in srgb, var(--od-black-friday-glow) 24%, transparent);
   }
 
   .od-motion-pricing:focus-visible {
@@ -46,8 +48,36 @@
   }
 
   .od-motion-pricing .od-campaign-pricing__badge {
+    position: absolute;
     inset: auto auto -10px 50%;
     transform: translateX(-50%) skewX(-8deg);
+    display: inline-flex;
+    align-items: center;
+    height: 15px;
+    padding: 0 7px;
+    border-radius: 4px;
+    background: linear-gradient(135deg, var(--od-black-friday-peach), var(--od-black-friday-amber));
+    color: var(--od-black-friday-ember);
+    font-size: 9.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+  }
+
+  @media (max-width: 640px) {
+    .od-motion-pricing:has(.od-campaign-pricing__badge) {
+      padding: 0 8px;
+      gap: 4px;
+
+      .od-motion-pricing__label {
+        @apply od:sr-only;
+      }
+
+      .od-campaign-pricing__badge {
+        position: static;
+        transform: skewX(-8deg);
+        padding-inline: 5px;
+      }
+    }
   }
 
   .od-motion-avatar {
