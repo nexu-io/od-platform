@@ -73,21 +73,20 @@ it("A1: 10 concurrent 401s + concurrent getAccount calls trigger only 1 silent l
 
 it("A2: failed silent login falls back to reauth-required with draft awareness and stops looping", async () => {
   stubLocation();
-  let signedIn = true;
+  let account: ReturnType<typeof signedInPayload> | null = signedInPayload();
   const iframes = autoLoadIframes();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes("/account/summary")) {
-        return signedIn
-          ? jsonResponse(200, signedInPayload())
-          : jsonResponse(401, { guestMode: true });
+        return account ? jsonResponse(200, account) : jsonResponse(401, { guestMode: true });
       }
       return jsonResponse(404, {});
     }),
   );
 
   const { storage } = createMemoryStorage();
+  const tracking = createTracking("/product-service", storage);
   const events: SessionAccount[] = [];
   const session = createSession({
     product: "/product-service",
@@ -95,7 +94,7 @@ it("A2: failed silent login falls back to reauth-required with draft awareness a
     pricing: undefined,
     locale: "en",
     storage,
-    tracking: createTracking("/product-service", storage),
+    tracking,
     trackingProduct: () => "openmotion",
     track: async () => ({ ok: true, data: { accepted: true } }),
     href: () => "/alpha/explore",
@@ -103,23 +102,34 @@ it("A2: failed silent login falls back to reauth-required with draft awareness a
   });
 
   await session.getAccount();
+  const previousDevice = tracking.getDeviceId();
   session.intents.save({
     action: "create_project",
     returnTo: "/alpha/explore",
     data: { instruction: "keep my prompt" },
   });
-  signedIn = false;
+  account = null;
 
   const first = await session.reportAuthFailure({ status: 401, code: "auth_required" });
   expect(first).toEqual({ handled: true, kind: "auth_required", sessionExpired: true });
   expect(session.snapshot().account).toEqual({ state: "reauth-required", guestMode: true });
   expect(session.snapshot().hasDraft).toBe(true);
   expect(iframes).toHaveLength(1);
+  const reauthDevice = tracking.getDeviceId();
+  expect(reauthDevice).not.toBe(previousDevice);
 
   const second = await session.reportAuthFailure({ status: 401, code: "auth_required" });
   expect(second).toEqual({ handled: true, kind: "auth_required", sessionExpired: true });
   expect(iframes).toHaveLength(1);
   expect(events.map((e) => e.state)).toEqual(["signed-in", "reauth-required"]);
+  expect(tracking.getDeviceId()).toBe(reauthDevice);
+
+  account = signedInPayload({ user: { id: "user-2", appUserId: "app-user-2" } });
+  await expect(session.getAccount(true)).resolves.toMatchObject({
+    state: "signed-in",
+    user: { id: "user-2" },
+  });
+  expect(tracking.getDeviceId()).toBe(reauthDevice);
 });
 
 it.fails("A3 [M1]: 401 arriving during initial silent login should reuse the in-flight silent iframe", async () => {

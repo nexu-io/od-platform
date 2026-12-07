@@ -3,6 +3,8 @@ import type { createPersistence } from "../storage/persistence.ts";
 import type { TracertConfig } from "./config.ts";
 import type { StudioEvent } from "./posthog.ts";
 
+const maxQueueSize = 64;
+
 export async function initializeTracert(
   config: TracertConfig,
   identity: () => { deviceId: string; userId: string | null },
@@ -18,7 +20,7 @@ export async function initializeTracert(
     identity: { storage: "memory" },
     queueStorage: "memory",
     consent: { initial: "granted" },
-    transport: { batchSize: 16, maxQueueSize: 64, timeoutMs: 1_000 },
+    transport: { batchSize: 16, maxQueueSize, timeoutMs: 1_000 },
     beforeSend(draft) {
       if (!allowed()) return null;
       const { deviceId, userId } = identity();
@@ -42,6 +44,11 @@ export function captureTracert(
   userId: string | null,
   event: StudioEvent,
 ) {
+  // Reserve space for identify because the SDK changes identity even if enqueue fails.
+  const capacity = userId ? maxQueueSize : maxQueueSize - 1;
+  if (client.getDiagnostics().queue.size >= capacity)
+    return { status: "dropped" as const, reason: "QUEUE_FULL" };
+
   client.setContext("runtime", {
     product,
     entrypoint: event.entrypoint,

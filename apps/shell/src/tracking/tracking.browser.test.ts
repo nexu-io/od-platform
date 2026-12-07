@@ -131,6 +131,39 @@ it("links anonymous Tracert events to the signed-in user with the browser device
   }
 });
 
+it("reserves room to link the first signed-in user when guest tracking fills the queue", async () => {
+  const { tracking, entries, collected } = setup(false);
+  entries.set(deviceKey, "anonymous-device");
+  try {
+    const guest = { event: "session_start" };
+    const attempts = await Promise.all(
+      Array.from({ length: 64 }, () => tracking.track("fixture", guest)),
+    );
+    expect(attempts.at(-1)).toMatchObject({ error: { code: "BUSY" } });
+
+    tracking.setIdentity("user-1");
+    await tracking.track("fixture", event);
+    await tracking.flush();
+    await tracking.track("fixture", event);
+    await tracking.flush();
+
+    const anonymous = { anonymous_id: "anonymous-device", device_id: "anonymous-device" };
+    expect(collected.slice(63)).toEqual([
+      expect.objectContaining({
+        type: "identify",
+        identity: expect.objectContaining({ ...anonymous, user_id: "user-1" }),
+        previous_identity: expect.objectContaining({ ...anonymous, user_id: null }),
+      }),
+      expect.objectContaining({
+        event: event.event,
+        identity: expect.objectContaining({ ...anonymous, user_id: "user-1" }),
+      }),
+    ]);
+  } finally {
+    tracking.setConsent(false);
+  }
+});
+
 it("C7 discards the old user queue and sends both transports the rotated device id", async () => {
   const { tracking, entries, storage, batches, collected } = setup(true);
   entries.set(deviceKey, "signed-in-device");

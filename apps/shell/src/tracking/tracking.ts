@@ -85,7 +85,7 @@ export function createTracking(
     syncConsent();
   }
 
-  function setIdentity(nextUserId: string | null, source: "local" | "peer" | "logout" = "local") {
+  function setIdentity(nextUserId: string | null, source: "local" | "peer" | "reset" = "local") {
     const next = nextUserId?.trim() || null;
     if (source === "peer") {
       const previousDevice = device;
@@ -93,8 +93,8 @@ export function createTracking(
       if (next === userId && (!previousDevice || getDeviceId() === previousDevice)) return;
       discard();
     } else {
-      if (next === userId && source !== "logout") return;
-      if (userId !== null || source === "logout") {
+      if (next === userId && source !== "reset") return;
+      if (userId !== null || source === "reset") {
         discard();
         device = crypto.randomUUID();
         try {

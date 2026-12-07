@@ -113,14 +113,10 @@ export function createSession(options: SessionOptions) {
       recoveryReturnTo = undefined;
       tracking.setIdentity(appUserId ?? account.user?.id ?? null, fromPeer ? "peer" : "local");
     } else if (account.state === "signed-out" || account.state === "reauth-required") {
-      tracking.setIdentity(
-        null,
-        fromPeer || account.state === "reauth-required"
-          ? "peer"
-          : change === "logout"
-            ? "logout"
-            : "local",
-      );
+      const expired =
+        account.state === "reauth-required" && previous.state !== "reauth-required" && hadSession;
+      const resetDevice = change === "logout" || expired;
+      tracking.setIdentity(null, fromPeer ? "peer" : resetDevice ? "reset" : "local");
     }
     update({
       account,
