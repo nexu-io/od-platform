@@ -169,8 +169,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     }
   }
   if (options.shellDir) {
-    const products = new Set(publicRegistry.products.map(({ name }) => name));
-    app.get("*", serveShell<GatewayEnv>(options.shellDir, products, options.shellHeaders));
+    app.get("*", serveShell<GatewayEnv>(options.shellDir, publicRegistry, options.shellHeaders));
   }
 
   return app;

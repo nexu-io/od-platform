@@ -307,6 +307,20 @@ export interface ProductApp {
   mount: ProductMountEntry;
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
+  /** Optional first-paint placeholder from the trusted product build. */
+  loading?: ProductLoadingEntry;
+  /** Modules to preload, named as expose subpaths and resolved by the host's build. */
+  preload?: string[];
+}
+export interface ProductLoadingEntry {
+  /** Version of the static loading entry format. */
+  version: string;
+  /** Static HTML fragment for the loading surface. */
+  html: string;
+  /** Critical CSS, scoped to the product's loading surface. */
+  css: string;
+  /** The mounted product supplies header slots and does not use the shell header during startup. */
+  providesHeader?: boolean;
 }
 export interface LegacyStorageKey {
   key: string;

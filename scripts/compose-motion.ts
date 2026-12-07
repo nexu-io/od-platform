@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { compositionEnv } from "./lib/env.ts";
@@ -89,14 +90,14 @@ export function composeMotion({
     rmSync(packageDir, { recursive: true, force: true });
     mkdirSync(packageDir, { recursive: true });
     stageMotion(dir, tarball);
+    writeFileSync(composition, JSON.stringify({ products: [packageName] }));
     if (requireCapability !== undefined) {
-      const path = join(packageDir, "open-design.json");
+      const path = createRequire(composition).resolve(`${packageName}/open-design.json`);
       const manifest = JSON.parse(readFileSync(path, "utf8")) as { od: { capabilities: string[] } };
       manifest.od.capabilities.push(requireCapability);
       rmSync(path);
       writeFileSync(path, JSON.stringify(manifest));
     }
-    writeFileSync(composition, JSON.stringify({ products: [packageName] }));
     if (buildDependencies) {
       pnpm(["--filter", "@opendesignai/shell^...", "-r", "run", "build"], root);
     }

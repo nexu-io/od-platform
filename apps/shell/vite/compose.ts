@@ -19,6 +19,7 @@ import {
   type ProductManifest,
 } from "@opendesignai/contracts";
 import { searchForWorkspaceRoot, type Plugin } from "vite";
+import { STARTUP_ASSET, type DocumentStartup } from "../../../registry/document-startup.ts";
 
 const VIRTUAL_ID = "virtual:od-products";
 const RESOLVED_ID = `\0${VIRTUAL_ID}`;
@@ -64,6 +65,29 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
           `load: () => import(${JSON.stringify(specifier)}) },`,
       );
       return `export const packageProducts = [\n${entries.join("\n")}\n];\n`;
+    },
+    async generateBundle(_options, bundle) {
+      if (!file) return;
+      const startup: DocumentStartup = {};
+      for (const { manifest, packageName } of products) {
+        const app = manifest.od.app;
+        const loading = app?.loading?.version === "1" ? app.loading : undefined;
+        const preload: string[] = [];
+        for (const expose of app?.preload ?? []) {
+          const path = await this.resolve(`${packageName}/${expose.slice(2)}`, file);
+          const chunk = Object.values(bundle).find(
+            (output) => output.type === "chunk" && output.facadeModuleId === path?.id,
+          );
+          if (chunk) preload.push(`/${chunk.fileName}`);
+          else this.warn(`${packageName}: no emitted chunk for preload ${expose}`);
+        }
+        if (loading || preload.length > 0) {
+          startup[manifest.name] = loading ? { loading, preload } : { preload };
+        }
+      }
+      if (Object.keys(startup).length > 0) {
+        this.emitFile({ type: "asset", fileName: STARTUP_ASSET, source: JSON.stringify(startup) });
+      }
     },
   };
 }

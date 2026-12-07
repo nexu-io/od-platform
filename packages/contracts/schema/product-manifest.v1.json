@@ -89,6 +89,27 @@
               "items": {
                 "$ref": "#/$defs/NavItem"
               }
+            },
+            "loading": {
+              "description": "Static product loading surface from the trusted product build.",
+              "type": "object",
+              "required": ["version", "html", "css"],
+              "properties": {
+                "version": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+                "html": { "type": "string", "minLength": 1, "maxLength": 16384 },
+                "css": { "type": "string", "maxLength": 8192 },
+                "providesHeader": { "type": "boolean" }
+              }
+            },
+            "preload": {
+              "description": "Exposed module subpaths to preload, resolved by the host's build.",
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^\\./[A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*$"
+              }
             }
           }
         },

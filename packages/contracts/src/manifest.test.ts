@@ -41,6 +41,7 @@ function withOd(od: Record<string, unknown>) {
 
 const mountEntry = { expose: "./App", version: "1" };
 const app = (fields: Record<string, unknown>) => withOd({ app: { mount: mountEntry, ...fields } });
+const loading = { version: "1", html: "<div></div>", css: "", providesHeader: true };
 const mount = (fields: Record<string, unknown>) => app({ mount: { ...mountEntry, ...fields } });
 const nav = (fields: Record<string, unknown>) =>
   app({ nav: [{ path: "/brand-kit", label: "Brand Kit", ...fields }] });
@@ -48,6 +49,13 @@ const nav = (fields: Record<string, unknown>) =>
 /** Manifests on both sides of every rule; each must get the same verdict from TS and schema. */
 const corpus: [string, unknown][] = [
   ["minimal valid", valid],
+  ["static app load", app({ loading, preload: ["./App", "./worker/Entry"] })],
+  ["non-string markup", app({ loading: { ...loading, html: [] } })],
+  ["non-string CSS", app({ loading: { ...loading, css: 1 } })],
+  ["unversioned static load", app({ loading: { html: "<div></div>", css: "" } })],
+  ["invalid header flag", app({ loading: { ...loading, providesHeader: "true" } })],
+  ["duplicate preloads", app({ preload: ["./App", "./App"] })],
+  ["URL instead of expose", app({ preload: ["/assets/main.js"] })],
   ["no optional capabilities", withOd({ optionalCapabilities: undefined })],
   ["empty capabilities", withOd({ capabilities: [] })],
   ["dotted camelCase capability", withOd({ capabilities: ["atom.installComponent@1"] })],

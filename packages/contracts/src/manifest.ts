@@ -86,6 +86,21 @@ export interface ProductApp {
   mount: ProductMountEntry;
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
+  /** Optional first-paint placeholder from the trusted product build. */
+  loading?: ProductLoadingEntry;
+  /** Modules to preload, named as expose subpaths and resolved by the host's build. */
+  preload?: string[];
+}
+
+export interface ProductLoadingEntry {
+  /** Version of the static loading entry format. */
+  version: string;
+  /** Static HTML fragment for the loading surface. */
+  html: string;
+  /** Critical CSS, scoped to the product's loading surface. */
+  css: string;
+  /** The mounted product supplies header slots and does not use the shell header during startup. */
+  providesHeader?: boolean;
 }
 
 export interface LegacyStorageKey {
@@ -156,8 +171,9 @@ const LEGACY_PATTERN = stringRule(`${LEGACY_EXACT.pattern.slice(0, -1)}\\*$`);
 const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "": ["$schema", "specVersion", "name", "title", "title_i18n", "version", "od"],
   od: ["kind", "capabilities", "optionalCapabilities", "app", "tracking", "storage"],
-  "od.app": ["mount", "nav"],
+  "od.app": ["mount", "nav", "loading", "preload"],
   "od.app.mount": ["expose", "version"],
+  "od.app.loading": ["version", "html", "css", "providesHeader"],
   "od.app.nav[]": ["path", "label", "label_i18n"],
   "od.tracking": ["product"],
   "od.storage": ["schemaVersion", "legacyKeys"],
@@ -283,6 +299,39 @@ function validateApp(app: unknown): ManifestProblem[] {
     } else {
       problems.push(problem("od.app.nav", "must be an array of navigation entries", app.nav));
     }
+  }
+  if ("loading" in app) problems.push(...validateLoading(app.loading));
+  if ("preload" in app) {
+    if (!Array.isArray(app.preload) || app.preload.length > 8) {
+      problems.push(
+        problem("od.app.preload", "must be an array of up to 8 module exposes", app.preload),
+      );
+    } else {
+      const unique = new Set(app.preload);
+      if (unique.size !== app.preload.length) {
+        problems.push(problem("od.app.preload", "must not contain duplicates", app.preload));
+      }
+      app.preload.forEach((expose: unknown, index) => {
+        problems.push(...validateString(expose, `od.app.preload[${index}]`, EXPOSE));
+      });
+    }
+  }
+  return problems;
+}
+
+function validateLoading(entry: unknown): ManifestProblem[] {
+  const path = "od.app.loading";
+  if (!isPlainObject(entry)) return [problem(path, "must be an object", entry)];
+  const problems = validateString(entry.version, `${path}.version`, ENTRY_VERSION);
+  const { html, css, providesHeader } = entry;
+  if (typeof html !== "string" || html.length === 0 || html.length > 16384) {
+    problems.push(problem(`${path}.html`, "must be a string of 1 to 16384 characters", html));
+  }
+  if (typeof css !== "string" || css.length > 8192) {
+    problems.push(problem(`${path}.css`, "must be a string of up to 8192 characters", css));
+  }
+  if ("providesHeader" in entry && typeof providesHeader !== "boolean") {
+    problems.push(problem(`${path}.providesHeader`, "must be a boolean", providesHeader));
   }
   return problems;
 }
@@ -421,6 +470,7 @@ export function unknownManifestFields(value: unknown): string[] {
   }
   if (isPlainObject(od.app)) {
     visit(od.app.mount, "od.app.mount", "od.app.mount");
+    visit(od.app.loading, "od.app.loading", "od.app.loading");
     if (Array.isArray(od.app.nav)) {
       od.app.nav.forEach((item: unknown, index) => {
         visit(item, `od.app.nav[${index}]`, "od.app.nav[]");
