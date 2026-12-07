@@ -5,7 +5,19 @@
  * `/studios/game` wins over `/studios/:studioId`. The query string and the hash are kept as
  * they are.
  */
-import { isInAppPath } from "@opendesignai/contracts";
+export const SETTINGS_PATH = "/settings";
+
+const SETTINGS_PAGE = new RegExp(`^${SETTINGS_PATH}(?:/[^/]+)?/*$`, "i");
+
+export function isShellPage(pathname: string): boolean {
+  let decoded = pathname;
+  try {
+    decoded = decodeURI(pathname);
+  } catch {
+    // fail-open: React Router matches the original path when decoding fails.
+  }
+  return /^\/+$/u.test(decoded) || SETTINGS_PAGE.test(decoded);
+}
 
 /** @internal Exported for its tests; knip --production ignores it. */
 export interface RedirectRule {
@@ -90,6 +102,7 @@ export function compileRedirects(table: RedirectTable, enabled: (product: string
 export function matchRedirect(
   rules: readonly CompiledRule[],
   location: { pathname: string; search: string; hash: string },
+  isInAppPath: (path: string) => boolean,
 ): Redirect | null {
   const segments = splitPath(location.pathname);
   if (!segments) return null;
