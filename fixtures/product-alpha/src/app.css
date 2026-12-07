@@ -6,7 +6,7 @@
  */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme) theme(reference);
-@import "tailwindcss/utilities.css" layer(utilities);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
 @source "./";
 
 [data-od-product="alpha"] .alpha-header {

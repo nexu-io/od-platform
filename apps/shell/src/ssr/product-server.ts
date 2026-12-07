@@ -56,6 +56,7 @@ export function prepareProductStream(
   const plan: StreamPlan = { slots, ...(alphaRemote && { alphaRemote: alphaRemote.client }) };
   const context: NonNullable<ComponentProps<typeof StreamContext.Provider>["value"]> = {
     href: pathname,
+    active: true,
     locale,
     slots: slots.map((slot) => ({
       ...slot,

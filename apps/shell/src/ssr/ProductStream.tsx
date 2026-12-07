@@ -2,9 +2,9 @@ import {
   Component,
   memo,
   Suspense,
-  useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -31,7 +31,11 @@ export function ProductStream({ product }: { product: ShellProduct }) {
   const { pathname, search, hash } = useLocation();
   const { products } = useShell();
   const label = useShellLanguage().t("Loading…");
-  if (stream?.href !== pathname + search + hash || stream.slots[0]?.name !== product.name)
+  if (
+    !stream?.active ||
+    stream.href !== pathname + search + hash ||
+    stream.slots[0]?.name !== product.name
+  )
     return <ProductRoute product={product} />;
   return stream.slots.map((slot, index) => {
     const item = products.find(({ name }) => name === slot.name);
@@ -109,7 +113,7 @@ function SlotContent({
           {json}
         </script>
       )}
-      <Handoff enabled={content.handoff === true} product={product}>
+      <Handoff selector={content.handoff} product={product}>
         <View data={data} locale={locale} path={slot.path} />
       </Handoff>
     </div>
@@ -117,26 +121,44 @@ function SlotContent({
 }
 
 function Handoff({
-  enabled,
+  selector,
   product,
   children,
 }: {
-  enabled: boolean;
+  selector: string | undefined;
   product: ShellProduct;
   children: ReactNode;
 }) {
   const [mounted, setMounted] = useState(false);
-  const onSettled = useCallback(() => setMounted(true), []);
-  const start = useSyncExternalStore(subscribe, afterHydration, duringHydration) && enabled;
+  const container = useRef<HTMLDivElement>(null);
+  const start =
+    useSyncExternalStore(subscribe, afterHydration, duringHydration) && selector !== undefined;
+  useEffect(() => {
+    const element = container.current;
+    if (!element || mounted || !selector) return;
+    const reveal = () => setMounted(true);
+    const ready = `${selector}, [data-od-notice]:not([data-od-notice="loading"])`;
+    const observer = new MutationObserver(() => {
+      if (element.querySelector(ready)) reveal();
+    });
+    observer.observe(element, { childList: true, subtree: true });
+    const deadline = setTimeout(reveal, 20_000);
+    if (element.querySelector(ready)) queueMicrotask(reveal);
+    return () => {
+      clearTimeout(deadline);
+      observer.disconnect();
+    };
+  }, [start, mounted, selector]);
   return (
     <div className="od-stream-handoff">
       {!mounted && children}
       {start && (
         <div
+          ref={container}
           className={mounted ? "od-stream-handoff__mounted" : "od-stream-handoff__pending"}
           inert={!mounted}
         >
-          <ProductRoute product={product} onSettled={onSettled} />
+          <ProductRoute product={product} />
         </div>
       )}
     </div>
@@ -160,7 +182,9 @@ function MountAfterHydration({
   if (!preview) return <ProductRoute product={product} />;
   return (
     <Suspense fallback={placeholder}>
-      <ClientPreview slot={preview.slot} locale={preview.locale} product={product} />
+      <SlotError fallback={<ProductLink product={product} />}>
+        <ClientPreview slot={preview.slot} locale={preview.locale} product={product} />
+      </SlotError>
     </Suspense>
   );
 }
@@ -175,8 +199,12 @@ function ClientPreview({
   product: ShellProduct;
 }) {
   const content = slot.read(true);
-  if (!content) return <a href={product.basePath}>{product.manifest?.title ?? product.name}</a>;
+  if (!content) return <ProductLink product={product} />;
   return <content.View data={content.data} path={slot.path} locale={locale} />;
+}
+
+function ProductLink({ product }: { product: ShellProduct }) {
+  return <a href={product.basePath}>{product.manifest?.title ?? product.name}</a>;
 }
 
 class SlotError extends Component<

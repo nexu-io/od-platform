@@ -21,6 +21,6 @@ export interface ProductServerModule<View> {
 
 export interface ProductHydrateModule<View> {
   View: View;
-  /** Mount the existing product after hydration and retire the first view once it is ready. */
-  handoff?: boolean;
+  /** Selector inside the existing product mount whose presence signals that the first view can retire. */
+  handoff?: string;
 }

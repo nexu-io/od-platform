@@ -12,7 +12,7 @@ export type StreamView = ComponentType<ProductViewProps>;
 export type StreamContent = {
   View: StreamView;
   data: JsonValue;
-  handoff?: boolean;
+  handoff?: string;
   json?: string;
 };
 type SlotReader = (clientOnly?: boolean) => StreamContent | null;
@@ -21,10 +21,12 @@ export type StreamHydration = {
   pending: () => boolean;
   subscribe: (notify: () => void) => () => void;
   complete: (name: string) => void;
+  finish: () => void;
 };
 
 export const StreamContext = createContext<{
   href: string;
+  active: boolean;
   locale: string;
   hydration?: StreamHydration;
   slots: (StreamSlot & { read: SlotReader })[];

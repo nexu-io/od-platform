@@ -142,6 +142,15 @@ async function start(container: HTMLElement) {
     hydrating && initial.stream
       ? createClientStream(initial.stream, initial.href, initial.locale, shell.products)
       : null;
+  if (stream) {
+    const initialKey = router.state.location.key;
+    const unsubscribe = router.subscribe(({ location }) => {
+      if (location.key === initialKey) return;
+      stream.active = false;
+      stream.hydration?.finish();
+      unsubscribe();
+    });
+  }
   const app = (
     <ShellApp
       shell={shell}

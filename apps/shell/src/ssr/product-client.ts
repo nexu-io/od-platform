@@ -16,9 +16,10 @@ export function createClientStream(
   href: string,
   locale: string,
   products: ShellProduct[],
-): ComponentProps<typeof StreamContext.Provider>["value"] {
+): NonNullable<ComponentProps<typeof StreamContext.Provider>["value"]> {
   return {
     href,
+    active: true,
     locale,
     hydration: trackHydration(plan),
     slots: plan.slots.map((slot, index) => ({
@@ -44,6 +45,7 @@ function trackHydration(plan: StreamPlan): StreamHydration {
   }
   return {
     pending: () => awaiting.size > 0,
+    finish,
     subscribe(notify) {
       listeners.add(notify);
       return () => {
@@ -62,24 +64,12 @@ function clientSlot(
   remote: string | undefined,
   preview: boolean,
 ) {
-  let pending: Promise<void> | undefined;
-  let result: StreamContent | null = null;
-  let settled = false;
+  const hydrate = readContent(slot.name, load);
+  const mountPreview = readContent(slot.name, () => load(null));
   return (clientOnly = false) => {
-    if (settled) return result;
+    if (clientOnly) return mountPreview(null);
     const seed = document.getElementById(stateId(slot.name))?.textContent;
-    if (!seed && !clientOnly) return null;
-    pending ??= load(seed).then(
-      (value) => {
-        result = value;
-        settled = true;
-      },
-      () => {
-        console.warn("od-platform shell: product hydration entry unavailable", slot.name);
-        settled = true;
-      },
-    );
-    throw pending;
+    return seed ? hydrate(seed) : null;
   };
 
   async function load(seed: string | null | undefined): Promise<StreamContent> {
@@ -108,7 +98,27 @@ function clientSlot(
       View,
       data: seed ? (JSON.parse(seed) as StreamContent["data"]) : null,
       ...(seed && { json: seed }),
-      ...(handoff && { handoff }),
+      ...(typeof handoff === "string" && CSS.supports(`selector(${handoff})`) && { handoff }),
     };
   }
+}
+
+function readContent(name: string, load: (seed: string | null) => Promise<StreamContent>) {
+  let pending: Promise<void> | undefined;
+  let result: StreamContent | null = null;
+  let settled = false;
+  return (seed: string | null) => {
+    if (settled) return result;
+    pending ??= load(seed).then(
+      (value) => {
+        result = value;
+        settled = true;
+      },
+      () => {
+        console.warn("od-platform shell: product hydration entry unavailable", name);
+        settled = true;
+      },
+    );
+    throw pending;
+  };
 }
