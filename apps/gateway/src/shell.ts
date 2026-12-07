@@ -28,6 +28,21 @@ const LEGACY_ASSETS_PAGE = /^\/assets(?:\/[a-z0-9_~-]+)?\/?$/i;
 const HASHED_ASSET = /^\/assets\/[^/]+-[\w-]{8}\.[^/]+$/;
 const INVALID_STATIC_PATH = /[%\\]|\/\//;
 
+export const unavailablePage = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenDesign is temporarily unavailable</title>
+</head>
+<body>
+  <main>
+    <h1>OpenDesign is temporarily unavailable</h1>
+    <p>Reload this page in a few moments to try again.</p>
+  </main>
+</body>
+</html>`;
+
 export function acceptsHtml(accept: string | undefined): boolean {
   return (
     accept?.split(",").some((entry) => {
