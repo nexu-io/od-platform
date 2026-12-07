@@ -27,6 +27,19 @@ describe("ci.yml", () => {
   });
 });
 
+describe("release-dev-runtime.yml", () => {
+  const release = readFileSync(join(WORKFLOWS, "release-dev-runtime.yml"), "utf8");
+
+  it("limits permissions to contents read in verify and npm OIDC in publish", () => {
+    const [, verify, publish] = release.split(/^ {2}(?:verify|publish):$/m);
+    const permissions = /^ {4}permissions:\n(?: {6}.*\n)+/gm;
+    expect(release).toMatch(/^permissions: \{\}$/m);
+    expect(verify?.match(permissions)).toEqual(["    permissions:\n      contents: read\n"]);
+    expect(publish?.match(permissions)).toEqual(["    permissions:\n      id-token: write\n"]);
+    expect(publish).toMatch(/^ {4}environment: npm$/m);
+  });
+});
+
 describe.each(workflows)("%s", (name) => {
   const text = readFileSync(join(WORKFLOWS, name), "utf8");
   const uses = [...text.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)(.*)$/gm)].map((match) => ({
