@@ -80,6 +80,7 @@ const MIGRATION: [route: string, from: string, to: string][] = [
   ["skills", "/skills/s_9", "/motion/skills/s_9"],
   ["brand-kit", "/brand-kit", "/motion/brand-kit"],
   ["brand-kit", "/brand-kit/mine", "/motion/brand-kit/mine"],
+  ["brand-kit", "/settings/brand-kit", "/motion/brand-kit"],
   ["templates", "/templates", "/motion/templates"],
   ["explore", "/explore", "/motion/explore"],
   ["explore", "/explore/creators", "/motion/explore/creators"],

@@ -10,7 +10,8 @@ export const settingsSections = {
 export type SettingsSection = keyof typeof settingsSections;
 
 export function resolveSettingsSection(section: unknown): SettingsSection | undefined {
-  if (section === "providers") return "models";
+  if (section === "providers" || section === "local") return "models";
+  if (section === "general") return "appearance";
   if (typeof section === "string" && Object.hasOwn(settingsSections, section))
     return section as SettingsSection;
 }
