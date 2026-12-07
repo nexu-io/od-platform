@@ -192,6 +192,7 @@ function Item() {
  * blocker, as Motion's editor does.
  */
 function Editor() {
+  const { sdk } = useAlpha();
   useTitle("Alpha · Editor");
   const [saved, setSaved] = useState("");
   const [draft, setDraft] = useState("");
@@ -234,6 +235,9 @@ function Editor() {
         Save when the shell asks to leave
       </label>
       <p data-testid="alpha-dirty">{dirty ? "unsaved · guarded" : "saved · unguarded"}</p>
+      <button type="button" onClick={() => void sdk.i18n.setLocale({ locale: "zh-CN" })}>
+        Switch editor language
+      </button>
       {blocker.state === "blocked" && (
         <div
           role="dialog"

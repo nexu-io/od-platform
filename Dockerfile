@@ -14,6 +14,7 @@ RUN if [ -n "$OD_MOTION_TARBALL" ]; then \
       pnpm --filter '@opendesignai/gateway...' --filter '@opendesignai/shell...' -r run build; \
     fi
 RUN pnpm --filter @opendesignai/gateway deploy --prod --legacy /runtime
+RUN mkdir -p .compose/asset-history && node scripts/retain-shell-assets.ts apps/shell/dist .compose/asset-history
 
 FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
 WORKDIR /app

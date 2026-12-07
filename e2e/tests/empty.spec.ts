@@ -62,7 +62,11 @@ test("the gateway serves a 404 document, its assets and reserved paths", async (
       response.url(),
     ).toEqual([]);
   }
-  expect((await request.get("/assets/missing.js", { headers })).status()).toBe(404);
+  for (const method of ["GET", "HEAD"]) {
+    const missing = await request.fetch("/assets/missing-12345678.js", { method, headers });
+    expect(missing.status()).toBe(404);
+    expect(missing.headers()["cache-control"]).toBe("no-store");
+  }
   const wildcard = { accept: "*/*" };
   const document = await request.get("/motion/explore", { headers: wildcard });
   expect(document.status()).toBe(404);
@@ -89,6 +93,25 @@ test("a production build says nothing about a back or forward it cannot place", 
   await expect(page).toHaveURL(/\/plain$/);
   expect(await page.evaluate(() => "odShellDiagnostics" in window)).toBe(false);
   expect(log.filter((line) => line.includes("[od-shell]"))).toEqual([]);
+});
+
+test("preload failure after an automatic reload is visible and does not reload again", async ({
+  page,
+}) => {
+  let documents = 0;
+  let missing = 0;
+  page.on("request", (request) => {
+    if (request.resourceType() === "document") documents += 1;
+  });
+  await page.route(/\/assets\/en-[\w-]+\.js$/, (route) => {
+    missing += 1;
+    return route.fulfill({ status: 404, headers: { "Cache-Control": "max-age=14400" } });
+  });
+  await page.goto("/", { waitUntil: "commit" });
+  await expect.poll(() => missing).toBe(2);
+  await expect(page.getByTestId("empty-registry")).toBeVisible();
+  await expect(page.getByRole("alert").getByRole("button", { name: "Refresh" })).toBeVisible();
+  expect(documents).toBe(2);
 });
 
 test.describe("registry language fallback", () => {

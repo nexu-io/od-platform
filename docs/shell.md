@@ -642,10 +642,11 @@ remain in their own lazily loaded files.
 
 ## Reloads
 
-Only the shell reloads the page (contract §4). On `vite:preloadError` (a lazily loaded chunk
-missing after a deploy) it reloads once; within 15 s of that reload it lets the error through,
-and the product's route shows its notice. Without `sessionStorage` it never reloads, so it
-cannot loop.
+Only the shell reloads the page (contract §4). On `vite:preloadError` it shows a refresh
+notice and attempts one automatic reload per tab using `sessionStorage`. Further errors
+surface to the caller, even when the first attempt takes a long time. If session storage
+is unavailable, the refresh notice remains available. Automatic and manual refreshes
+both use the browser's leave prompt when an editor has unsaved changes.
 
 ## First load
 

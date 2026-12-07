@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CHUNK_RELOAD_COOLDOWN_MS, CHUNK_RELOAD_KEY, installChunkReload } from "./chunk-reload.ts";
+import { CHUNK_RELOAD_KEY, installChunkReload } from "./chunk-reload.ts";
 
 function fakeWindow(storage: Pick<Storage, "getItem" | "setItem">) {
   const target = new EventTarget();
@@ -25,23 +25,21 @@ function preloadError(win: EventTarget): Event {
 }
 
 describe("installChunkReload", () => {
-  it("reloads once for a missing chunk, then lets errors through during the cooldown", () => {
-    let now = 1_000_000;
+  it("reloads once per tab, then shows the failure and lets the error through", () => {
     const storage = memoryStorage();
     const win = fakeWindow(storage);
-    installChunkReload(win, () => now);
+    const showFailure = vi.fn<() => void>();
+    installChunkReload(showFailure, win);
 
     expect(preloadError(win).defaultPrevented).toBe(true);
     expect(win.location.reload).toHaveBeenCalledOnce();
-    expect(storage.values.get(CHUNK_RELOAD_KEY)).toBe("1000000");
+    expect(storage.values.get(CHUNK_RELOAD_KEY)).toBe("1");
 
-    now += CHUNK_RELOAD_COOLDOWN_MS - 1;
-    expect(preloadError(win).defaultPrevented).toBe(false);
-    expect(win.location.reload).toHaveBeenCalledOnce();
-
-    now += 1;
-    expect(preloadError(win).defaultPrevented).toBe(true);
-    expect(win.location.reload).toHaveBeenCalledTimes(2);
+    const reloaded = fakeWindow(storage);
+    installChunkReload(showFailure, reloaded);
+    expect(preloadError(reloaded).defaultPrevented).toBe(false);
+    expect(reloaded.location.reload).not.toHaveBeenCalled();
+    expect(showFailure).toHaveBeenCalledTimes(2);
   });
 
   it("never reloads when it cannot remember that it did", () => {
@@ -51,12 +49,12 @@ describe("installChunkReload", () => {
         throw new Error("storage is disabled");
       },
     });
-    installChunkReload(win);
+    installChunkReload(vi.fn(), win);
     expect(preloadError(win).defaultPrevented).toBe(false);
     expect(win.location.reload).not.toHaveBeenCalled();
   });
 
-  it("can reload after a failed cooldown read if it can still write the guard", () => {
+  it("lets the failure surface when it cannot read the guard", () => {
     const setItem = vi.fn<Storage["setItem"]>();
     const win = fakeWindow({
       getItem: () => {
@@ -64,15 +62,15 @@ describe("installChunkReload", () => {
       },
       setItem,
     });
-    installChunkReload(win, () => 1_000_000);
-    expect(preloadError(win).defaultPrevented).toBe(true);
-    expect(setItem).toHaveBeenCalledExactlyOnceWith(CHUNK_RELOAD_KEY, "1000000");
-    expect(win.location.reload).toHaveBeenCalledOnce();
+    installChunkReload(vi.fn(), win);
+    expect(preloadError(win).defaultPrevented).toBe(false);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(win.location.reload).not.toHaveBeenCalled();
   });
 
   it("stops listening when uninstalled", () => {
     const win = fakeWindow(memoryStorage());
-    installChunkReload(win)();
+    installChunkReload(vi.fn(), win)();
     preloadError(win);
     expect(win.location.reload).not.toHaveBeenCalled();
   });

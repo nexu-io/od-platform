@@ -24,6 +24,24 @@ async function dirtyEditor(page: Page, { flushOnLeave }: { flushOnLeave: boolean
   await markPage(page);
 }
 
+test("a failed chunk reload prompts before leaving a draft and offers a manual refresh", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "preview", "Vite emits preload errors in the built shell");
+  await page.route(/\/assets\/zh-CN-[\w-]+\.js$/, (route) => route.fulfill({ status: 404 }));
+  await dirtyEditor(page, { flushOnLeave: false });
+  const dialog = page.waitForEvent("dialog").then(async (prompt) => {
+    const type = prompt.type();
+    await prompt.dismiss();
+    return type;
+  });
+  await page.getByRole("button", { name: "Switch editor language" }).click();
+  expect(await dialog).toBe("beforeunload");
+  await expectNotReloaded(page);
+  await expect(page.getByLabel("Draft")).toHaveValue("unsaved words");
+  await expect(page.getByRole("alert").getByRole("button", { name: "Refresh" })).toBeVisible();
+});
+
 test("a product that saves when asked to leave is left without a question", async ({ page }) => {
   forbidDialogs(page);
   const log = consoleLog(page);

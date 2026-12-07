@@ -21,6 +21,7 @@ export interface GatewayOptions {
 }
 
 const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
+const NO_STORE = { "Cache-Control": "no-store" };
 const HEALTH_PATH = "/healthz";
 const READY_PATH = "/readyz";
 const REGISTRY_PATH = "/__od/registry";
@@ -57,6 +58,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
+  app.use(async (c, next) => {
+    await next();
+    if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
+  });
+  app.notFound((c) => c.text("404 Not Found", 404, NO_STORE));
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
@@ -80,10 +86,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   app.use(async (c, next) => {
     if (!options.isDraining?.()) return next();
     c.header("Connection", "close");
-    if (isPageNavigation(c)) return c.html(unavailablePage, 503, { "Cache-Control": "no-store" });
-    return c.json({ error: "gateway_draining" }, 503);
+    if (isPageNavigation(c)) return c.html(unavailablePage, 503, NO_STORE);
+    return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
-  app.get(REGISTRY_PATH, (c) => c.json(publicRegistry));
+  app.get(REGISTRY_PATH, (c) => c.json(publicRegistry, 200, NO_STORE));
   app.get(CAMPAIGNS_PATH, async (c) => {
     const { document, etag, serverTime } = await campaigns();
     c.header("Cache-Control", `public, max-age=${CAMPAIGNS_TTL_MS / 1000}`);
@@ -101,9 +107,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   });
 
   async function forward(c: Context<GatewayEnv>, product: string | undefined): Promise<Response> {
-    if (!product) return c.json({ error: "product_disabled" }, 404);
+    if (!product) return c.json({ error: "product_disabled" }, 404, NO_STORE);
     const serviceUrl = services.get(product);
-    if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404);
+    if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404, NO_STORE);
     const allowedSharedCookie = sharedSessionCookies.get(product);
 
     const incoming = new URL(c.req.url);
@@ -130,10 +136,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       });
     } catch {
       const status = deadline.signal.aborted ? 504 : 502;
-      if (isPageNavigation(c))
-        return c.html(unavailablePage, status, { "Cache-Control": "no-store" });
+      if (isPageNavigation(c)) return c.html(unavailablePage, status, NO_STORE);
       const error = status === 504 ? "upstream_timeout" : "upstream_unavailable";
-      return c.json({ error, product }, status);
+      return c.json({ error, product }, status, NO_STORE);
     } finally {
       // Once headers arrive, the client signal alone governs the response stream.
       clearTimeout(timer);

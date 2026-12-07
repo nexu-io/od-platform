@@ -4,12 +4,14 @@ import { RouterProvider } from "react-router";
 import { packageProducts } from "virtual:od-products";
 import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import { installChunkReload } from "./chunk-reload.ts";
+import { formatShellMessage, type ShellMessages } from "./i18n/messages.ts";
 import { packageLoader } from "./products/sources.ts";
 import { loadRegistry, readInlineRegistry } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { createShell } from "./shell.ts";
 import { installShellTelemetry } from "./tracking/shell-events.ts";
+import { chunkReloadNotice } from "./ui/chunk-reload-notice.ts";
 import { ShellContext, ThemeContext } from "./ui/context.ts";
 import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
@@ -21,7 +23,8 @@ import "./styles/shell.css";
 const container = document.getElementById("root");
 if (!container) throw new Error("#root is missing from index.html");
 
-installChunkReload();
+let currentMessages: (() => ShellMessages | undefined) | undefined;
+installChunkReload(chunkReloadNotice((key) => formatShellMessage(currentMessages?.(), key)));
 const storage = { dualWrite: import.meta.env.VITE_OD_STORAGE_DUAL_WRITE !== "0" };
 const themeStorage = createPersistence(storage).shell;
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
@@ -73,6 +76,7 @@ const shell = createShell({
   storage,
 });
 telemetry = installShellTelemetry(shell);
+currentMessages = () => shell.i18n.getSnapshot().messages;
 await shell.i18n.loadMessages();
 if (shell.session.configured) shell.session.start();
 shell.startBilling();
