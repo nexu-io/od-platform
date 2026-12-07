@@ -7,6 +7,7 @@ import { composeMotion } from "./compose-motion.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const root = join(import.meta.dirname, "..");
+const fixtureManifest = join(root, "fixtures/product-alpha/open-design.json");
 
 function compose(...args: string[]) {
   return spawnSync(process.execPath, [join(root, "scripts/compose-motion.ts"), ...args], {
@@ -24,9 +25,14 @@ it.each([[], ["--tarball", "motion.tgz", "--motion-dir", "motion"]])(
   },
 );
 
-it("preserves relative worker and WASM resources from a packed product in the shell build", () => {
-  using dir = tempDirectory("compose-motion-");
-  const pkg = join(dir.path, "package");
+it("requires a separate output directory for a test capability override", () => {
+  const result = compose("--tarball", "motion.tgz", "--require-capability", "fixture.future@17");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("test-only and needs a separate --out-dir");
+});
+
+function fixtureTarball(dir: string) {
+  const pkg = join(dir, "package");
   const dist = join(pkg, "dist");
   mkdirSync(dist, { recursive: true });
   writeFileSync(
@@ -38,10 +44,7 @@ it("preserves relative worker and WASM resources from a packed product in the sh
       exports: { "./App": "./dist/App.js", "./open-design.json": "./open-design.json" },
     }),
   );
-  copyFileSync(
-    join(root, "fixtures/product-alpha/open-design.json"),
-    join(pkg, "open-design.json"),
-  );
+  copyFileSync(fixtureManifest, join(pkg, "open-design.json"));
   writeFileSync(
     join(dist, "App.js"),
     `
@@ -59,8 +62,14 @@ it("preserves relative worker and WASM resources from a packed product in the sh
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
   writeFileSync(join(dist, "kernel.wasm"), wasm);
   writeFileSync(join(dist, "task.js"), 'self.postMessage("compose worker");');
-  const tarball = join(dir.path, "motion.tgz");
-  execFileSync("tar", ["-czf", tarball, "-C", dir.path, "package"]);
+  const tarball = join(dir, "motion.tgz");
+  execFileSync("tar", ["-czf", tarball, "-C", dir, "package"]);
+  return { tarball, wasm };
+}
+
+it("preserves relative worker and WASM resources from a packed product in the shell build", () => {
+  using dir = tempDirectory("compose-motion-");
+  const { tarball, wasm } = fixtureTarball(dir.path);
   const output = join(dir.path, "shell");
   composeMotion({ tarball, outDir: output, buildDependencies: false });
   const assets = join(output, "assets");
@@ -82,4 +91,21 @@ it("preserves relative worker and WASM resources from a packed product in the sh
   expect(JSON.parse(readFileSync(join(output, ".vite/first-load.json"), "utf8"))).toMatchObject({
     violations: [],
   });
+}, 30_000);
+
+it("adds the required capability to the test build and preserves the packed manifest", () => {
+  using dir = tempDirectory("compose-motion-capability-");
+  const { tarball } = fixtureTarball(dir.path);
+  const outDir = join(dir.path, "shell");
+  const requireCapability = "fixture.future@17";
+  composeMotion({ tarball, outDir, requireCapability, buildDependencies: false });
+
+  const { "index.html": entry } = JSON.parse(
+    readFileSync(join(outDir, ".vite/manifest.json"), "utf8"),
+  ) as { "index.html": { file: string } };
+  expect(readFileSync(join(outDir, entry.file), "utf8").includes(requireCapability)).toBe(true);
+  const packed = execFileSync("tar", ["-xOzf", tarball, "package/open-design.json"], {
+    encoding: "utf8",
+  });
+  expect(packed).toBe(readFileSync(fixtureManifest, "utf8"));
 }, 30_000);
