@@ -20,13 +20,16 @@ test("the shell starts with an empty registry", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("the gateway serves a deep link, its assets and reserved paths", async ({ page, request }) => {
+test("the gateway serves a 404 document, its assets and reserved paths", async ({
+  page,
+  request,
+}) => {
   const ready = await request.get("/readyz");
   expect(ready.status()).toBe(200);
   expect(await ready.json()).toEqual({ ok: true });
 
   const navigation = await page.goto("/motion/explore?from=deep-link");
-  expect(navigation?.status()).toBe(200);
+  expect(navigation?.status()).toBe(404);
   expect(navigation?.headers()["cache-control"]).toBe("no-store");
   const documentHeaders = {
     "content-security-policy-report-only":
@@ -62,11 +65,11 @@ test("the gateway serves a deep link, its assets and reserved paths", async ({ p
   expect((await request.get("/assets/missing.js", { headers })).status()).toBe(404);
   const wildcard = { accept: "*/*" };
   const document = await request.get("/motion/explore", { headers: wildcard });
-  expect(document.status()).toBe(200);
+  expect(document.status()).toBe(404);
   expect(document.headers()["content-type"]).toMatch(/^text\/html/);
   expect(document.headers()["cache-control"]).toBe("no-store");
   const head = await request.head("/motion/explore", { headers: wildcard });
-  expect(head.status()).toBe(200);
+  expect(head.status()).toBe(404);
   expect(head.headers()["content-type"]).toMatch(/^text\/html/);
   expect(await head.text()).toBe("");
   expect((await request.get("/motion/missing.js", { headers: wildcard })).status()).toBe(404);

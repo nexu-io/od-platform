@@ -62,6 +62,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
+  const publicRegistry = publishRegistry(options.registry, options.localRouting?.product);
   app.get(HEALTH_PATH, (c) => c.json({ ok: true }));
   app.get(READY_PATH, (c) => {
     c.header("Cache-Control", "no-store");
@@ -76,9 +77,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     c.header("Connection", "close");
     return c.json({ error: "gateway_draining" }, 503);
   });
-  app.get(REGISTRY_PATH, (c) =>
-    c.json(publishRegistry(options.registry, options.localRouting?.product)),
-  );
+  app.get(REGISTRY_PATH, (c) => c.json(publicRegistry));
   app.get(CAMPAIGNS_PATH, async (c) => {
     const { document, etag, serverTime } = await campaigns();
     c.header("Cache-Control", `public, max-age=${CAMPAIGNS_TTL_MS / 1000}`);
@@ -161,8 +160,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       });
     }
   }
-  if (options.shellDir)
-    app.get("*", serveShell<GatewayEnv>(options.shellDir, options.shellHeaders));
+  if (options.shellDir) {
+    const products = new Set(publicRegistry.products.map(({ name }) => name));
+    app.get("*", serveShell<GatewayEnv>(options.shellDir, products, options.shellHeaders));
+  }
 
   return app;
 }

@@ -1,8 +1,17 @@
 import { realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { isInAppPath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
 import { getMimeType } from "hono/utils/mime";
+import redirectTable from "../../../registry/redirects.json" with { type: "json" };
+import {
+  compileRedirects,
+  isShellPage,
+  matchRedirect,
+  type RedirectTable,
+} from "../../../registry/shell-routes.ts";
 import migration from "./migration.json" with { type: "json" };
 
 export interface ShellHeaders {
@@ -48,7 +57,7 @@ function resolveShellFile(root: string, path: string) {
       if (!isWithinRoot(root, real)) return null;
       stats = statSync(real);
     }
-    if (stats.isFile()) return { filename, real };
+    if (stats.isFile()) return { filename, real, stats };
   } catch {
     // fail-open: a missing static file can fall through to the shell index.
     return undefined;
@@ -57,8 +66,10 @@ function resolveShellFile(root: string, path: string) {
 
 export function serveShell<E extends Env>(
   root: string,
+  products: ReadonlySet<string>,
   headers?: ShellHeaders,
 ): MiddlewareHandler<E> {
+  const { rules } = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
   return async (c, next) => {
     const path = c.req.path;
     if (RESERVED_PATH.test(path) || path.includes("/.")) return next();
@@ -78,20 +89,35 @@ export function serveShell<E extends Env>(
     let file =
       path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
     if (file === null) return next();
+    let notFound = false;
     if (!file) {
       if (extname(path) || (ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))) return next();
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
+      const location = new URL(c.req.url);
+      notFound =
+        !isShellPage(location.pathname) &&
+        !products.has(location.pathname.split("/", 2)[1] ?? "") &&
+        !matchRedirect(rules, location, isInAppPath);
     }
 
-    const response = await serveStatic<E>({ path: file.real })(c, next);
+    let response: Response | void;
+    if (notFound) {
+      const document = c.req.method === "HEAD" ? null : await readFile(file.real);
+      response = c.newResponse(document, 404, {
+        "Content-Length": String(document?.byteLength ?? file.stats.size),
+        "Last-Modified": file.stats.mtime.toUTCString(),
+      });
+    } else {
+      response = await serveStatic<E>({ path: file.real })(c, next);
+    }
     if (response) {
       const mime = getMimeType(file.filename) || "application/octet-stream";
       response.headers.set("Content-Type", mime);
       let cache = "no-cache";
       if (mime.startsWith("text/html")) {
         cache = "no-store";
-        if (headers && response.ok && file.filename === join(rootDir, "index.html")) {
+        if (headers && (response.ok || notFound) && file.filename === join(rootDir, "index.html")) {
           for (const origin of headers.preconnectOrigins) {
             response.headers.append("Link", `<${origin}>; rel="preconnect"; crossorigin`);
           }
