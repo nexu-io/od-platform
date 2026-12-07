@@ -16,7 +16,7 @@
     gap: 6px;
     height: 30px;
     padding: 0 12px 1px;
-    border-radius: var(--motion-radius-step-9, 6px);
+    border-radius: var(--motion-radius-step-9, 9px) !important;
     border: 1px solid
       color-mix(in srgb, var(--motion-black-friday-ink-light, currentColor) 18%, transparent);
     background: var(--motion-black-friday-night, var(--od-color-surface));
@@ -219,14 +219,18 @@
 
   .od-motion-account-panel {
     --available-height: calc(100dvh - 58px);
-    inset: 46px 8px auto auto;
+    inset: 38px 8px auto auto;
     inset-block-start: anchor(bottom, 38px);
     inset-inline-end: anchor(right, 8px);
     width: min(258px, calc(100vw - 24px));
-    margin: 8px 0 0;
+    margin: 6px 0 0;
+
+    &:popover-open {
+      gap: 0;
+    }
 
     hr {
-      margin: 2px 0;
+      margin-block: 4px !important;
       border: 0;
       border-block-start: 1px solid var(--motion-editor-menu-border, var(--motion-border));
     }
@@ -274,8 +278,13 @@
 
   .od-motion-account-panel .od-motion-account-balance {
     display: grid !important;
-    gap: 6px;
-    padding-block: 8px !important;
+    justify-content: stretch;
+    row-gap: 0 !important;
+
+    small {
+      margin-block-start: 6px;
+      font-variant-numeric: tabular-nums;
+    }
   }
 
   .od-motion-account-panel small {
@@ -283,27 +292,35 @@
     color: var(--motion-muted);
   }
 
-  .od-motion-balance-line,
-  .od-motion-balance-line > span {
+  .od-motion-balance-line {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 2px;
+    gap: 12px;
   }
 
   .od-motion-balance-line > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
     color: var(--motion-muted);
     font-variant-numeric: tabular-nums;
   }
 
   .od-motion-quota-meter {
     height: 4px;
+    margin-block-start: 8px;
     border-radius: 999px;
-    background: linear-gradient(
-      90deg,
-      var(--motion-brand) var(--od-quota),
-      var(--motion-border) var(--od-quota)
-    );
+    background: var(--motion-border);
+
+    &::before {
+      content: "";
+      display: block;
+      width: var(--od-quota);
+      height: 100%;
+      border-radius: inherit;
+      background: var(--motion-brand);
+    }
   }
 
   .od-motion-signout-icon {

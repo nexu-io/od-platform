@@ -69,6 +69,10 @@ for (const width of [390, 1440]) {
         await page.goto("/motion/explore", { waitUntil: "domcontentloaded" });
         await expect(avatar).toHaveCSS("width", "30px");
         await expect(avatar).toHaveCSS("height", "30px");
+        await expect(header.getByRole("link", { name: "Pricing", exact: true })).toHaveCSS(
+          "border-radius",
+          "9px",
+        );
         if (state === "guest") {
           await expect(outline).toBeVisible();
           await expect(outline.locator("path")).toHaveAttribute("d", /^M20 22H18V20/u);
@@ -98,6 +102,7 @@ for (const width of [390, 1440]) {
         await expect(panel).toBeVisible();
         await expect(panel).toBeInViewport({ ratio: 1 });
         await expect(panel).toHaveCSS("width", "258px");
+        await expect(panel).toHaveCSS("height", state === "guest" ? "334px" : "418px");
         await expect(panel).toHaveCSS("border-radius", "10px");
         await expect(panel).toHaveCSS("background-color", palettes[theme].menu);
         const settings = panel.getByRole("link", { name: "Settings", exact: true });
@@ -116,6 +121,7 @@ for (const width of [390, 1440]) {
           const balance = panel.getByRole("link", { name: /Remaining 40%/u });
           await expect(balance).toContainText("$24.50");
           await expect(balance).toHaveCSS("display", "grid");
+          await expect(balance.locator(".od-motion-quota-meter")).toHaveCSS("width", "228px");
         }
         await info.attach(`${state}-account-menu`, {
           body: await panel.screenshot(),
