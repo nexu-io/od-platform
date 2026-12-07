@@ -1,3 +1,25 @@
 {
-  "product": "motion"
+  "product": "motion",
+  "legacyApiSegments": [
+    "assets",
+    "environment",
+    "events",
+    "fonts",
+    "games",
+    "health",
+    "integration",
+    "media-jobs",
+    "onboarding",
+    "open-in-desktop",
+    "preview-bridge",
+    "preview-bridge.js",
+    "projects",
+    "registry",
+    "render",
+    "runtime.js",
+    "template-catalog",
+    "template-source",
+    "templates",
+    "vendor"
+  ]
 }

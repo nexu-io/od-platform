@@ -37,6 +37,17 @@ the listener. A readiness request that still reaches it returns 503. In-flight H
 and SSE can finish during the drain. At the deadline the gateway closes remaining connections
 and exits.
 
+### Legacy Motion API
+
+A registered product owns its `/api/<product>/*` paths. During the Motion migration, the gateway
+forwards unregistered `/api/<segment>` paths to Motion only when the first segment appears in
+[`migration.json`](src/migration.json). Other paths under `/api` return a JSON 404 with
+`error: "product_disabled"`. The gateway rejects registry entries that claim a listed segment.
+
+Delete the list and its forwarding rule after Motion's clients and callbacks move to
+`/api/motion/*`. See [the migration guide](../../docs/motion-migration.md#legacy-api) for how
+to update the list.
+
 ## Run the container locally
 
 Run from the repository root.

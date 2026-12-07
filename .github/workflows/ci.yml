@@ -118,6 +118,10 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Check Motion legacy API segments
+        run: |
+          test -f .cache/openmotion/src/entrypoints/api.ts
+          pnpm test apps/gateway/src/migration.test.ts
       - name: Compose shell and check first load
         run: pnpm compose:motion --tarball .compose/motion.tgz
       - name: Upload first-load report

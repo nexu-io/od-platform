@@ -10,6 +10,7 @@ import {
   readShellRuntimeSettings,
   type ShellRuntimeSettings,
 } from "../../../registry/shell-settings.ts";
+import migration from "./migration.json" with { type: "json" };
 
 /**
  * The shell's own settings for an environment, kept in the registry file next to `products`
@@ -97,6 +98,8 @@ export function validateRegistry(value: unknown): string[] {
       problems.push(`${at}.name must be a product name (a manifest \`name\`)`);
     } else if (reserved) {
       problems.push(`${at}.name ${entry.name} is reserved: ${reserved}`);
+    } else if (migration.legacyApiSegments.includes(entry.name)) {
+      problems.push(`${at}.name ${entry.name} is reserved for Motion's legacy API`);
     } else if (names.has(entry.name)) {
       problems.push(`${at}.name ${entry.name} is listed more than once`);
     } else {
