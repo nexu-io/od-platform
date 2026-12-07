@@ -9,10 +9,106 @@
     <!-- Declares the shell's cascade layer before any stylesheet, products' included. -->
     <style data-od-host>
       @layer od;
+
+      @layer od {
+        .od-boot {
+          --od-boot-bg: #191a1b;
+          --od-boot-shell: #0c0d0e;
+          --od-boot-muted: #c0c4bd;
+          --od-boot-accent: #00ff08;
+          position: fixed;
+          inset: 0;
+          isolation: isolate;
+          display: grid;
+          place-items: center;
+          align-content: center;
+          gap: 16px;
+          background: var(--od-shell, var(--od-boot-shell));
+          color: var(--od-muted, var(--od-boot-muted));
+          font: 12px/1.5
+            var(
+              --od-font-sans,
+              "Albert Sans",
+              "PingFang SC",
+              "Microsoft YaHei",
+              system-ui,
+              sans-serif
+            );
+        }
+
+        .od-boot::before {
+          content: "";
+          position: absolute;
+          inset: 4px;
+          z-index: -1;
+          border-radius: 10px;
+          background: var(--od-bg, var(--od-boot-bg));
+        }
+
+        [data-theme="light"] .od-boot {
+          --od-boot-bg: #fff;
+          --od-boot-shell: #f4f4f4;
+          --od-boot-muted: #5c5c5c;
+          --od-boot-accent: #007106;
+        }
+
+        #root:not(:empty) + .od-boot,
+        .od-boot [lang="zh-CN"],
+        [data-od-boot-locale="zh"] .od-boot [lang="en"] {
+          display: none;
+        }
+
+        [data-od-boot-locale="zh"] .od-boot [lang="zh-CN"] {
+          display: block;
+        }
+
+        .od-boot__mark {
+          color: var(--od-accent, var(--od-boot-accent));
+          animation: od-boot-breathe 1043ms cubic-bezier(0.33, 0, 0.67, 1) infinite alternate;
+        }
+
+        @keyframes od-boot-breathe {
+          from {
+            opacity: 0.92;
+            transform: scale(1);
+          }
+          to {
+            opacity: 0.42;
+            transform: scale(0.92);
+          }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .od-boot__mark {
+            opacity: 0.9;
+            animation: none;
+          }
+        }
+      }
     </style>
   </head>
   <body>
     <div id="root"></div>
+    <div class="od-boot" role="status">
+      <svg
+        class="od-boot__mark"
+        aria-hidden="true"
+        width="40"
+        height="40"
+        viewBox="0 0 291 291"
+        fill="currentColor"
+      >
+        <path
+          fill-rule="evenodd"
+          d="M145.5 0C225.857 0 291 65.1426 291 145.5C291 225.857 225.857 291 145.5 291H19.3581C8.64385 291 0.000681982 282.358 0.000616442 271.644C0.000417939 239.193 1.50624e-09 174.523 0 145.5C0 65.1426 5.2069e-06 145.5 0ZM145.501 29.1004C81.2147 29.1004 29.1004 81.2147 29.1004 145.501C29.1004 209.786 81.2147 261.9 145.501 261.9C209.786 261.9 261.9 209.786 261.9 145.501C261.9 81.2147 209.786 29.1004 145.501 29.1004Z"
+        />
+        <path
+          d="M137.934 215.04L94.3119 100.247C92.9002 96.5317 96.5286 92.8895 100.219 94.3172L215.067 138.749C219.793 140.578 218.491 147.633 213.427 147.633H146.769V213.4C146.769 218.499 139.744 219.804 137.934 215.04Z"
+        />
+      </svg>
+      <span lang="en">Opening OpenDesign…</span>
+      <span lang="zh-CN">正在进入 OpenDesign…</span>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

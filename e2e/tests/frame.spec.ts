@@ -218,22 +218,37 @@ test("retries a slow registry before routing a product deep link", async ({ page
 test("hands a delayed registry startup over to the product in the same document", async ({
   page,
 }) => {
+  const scripts = Promise.withResolvers<void>();
   const registry = Promise.withResolvers<void>();
   let intercepted = false;
+  await page.route("**/*", async (route) => {
+    if (route.request().resourceType() === "script") await scripts.promise;
+    await route.continue();
+  });
   await page.route("**/__od/registry", async (route) => {
     intercepted = true;
     await registry.promise;
     await route.continue();
   });
   const deepLink = "/alpha/explore?from=bookmark#saved";
+  const boot = page.getByRole("status").filter({ hasText: "Opening OpenDesign…" });
+  const mark = boot.locator(".od-boot__mark");
   try {
     await page.goto(deepLink, { waitUntil: "commit" });
+    await expect(boot).toBeVisible();
+    await expect(mark).toBeVisible();
+    await expect(mark).toHaveCSS("animation-name", "od-boot-breathe");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(mark).toHaveCSS("animation-name", "none");
+
+    scripts.resolve();
     await expect.poll(() => intercepted).toBe(true);
-    await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+    await expect(boot).toBeVisible();
     await expect(page.locator(".od-frame")).toHaveCount(0);
     await expect(productRoot(page)).toHaveCount(0);
     await markPage(page);
   } finally {
+    scripts.resolve();
     registry.resolve();
   }
 
@@ -241,7 +256,7 @@ test("hands a delayed registry startup over to the product in the same document"
   await expect(
     productRoot(page, "alpha").getByRole("heading", { name: "Alpha explore" }),
   ).toBeVisible();
-  await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".od-boot")).toBeHidden();
   await expect(page.getByTestId("registry-unavailable")).toHaveCount(0);
   await expect(page.getByTestId("not-found")).toHaveCount(0);
   await expect(page).toHaveURL((url) => url.pathname + url.search + url.hash === deepLink);

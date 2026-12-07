@@ -32,7 +32,6 @@ const history = installHistoryCoordinator(window, (traversal) =>
   telemetry?.uncheckedTraversal(traversal),
 );
 const root = createRoot(container);
-root.render(<p className="od-boot od:p-5">Loading…</p>);
 
 const registry = await loadRegistry();
 
