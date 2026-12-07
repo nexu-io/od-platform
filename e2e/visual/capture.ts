@@ -24,6 +24,7 @@ export interface VisualScenario {
   timeout?: number;
   masks?: readonly string[];
   interact?: (page: Page, target: VisualTarget) => Promise<void>;
+  verifyReady?: (page: Page) => Promise<boolean>;
 }
 
 interface Target {
@@ -34,7 +35,7 @@ interface Target {
 }
 
 const masks = [
-  "time",
+  "time, [role='timer']",
   ".od-frame select[aria-label=Workspace]",
   ".od-account-name",
   ".om-gallery-avatar",
@@ -46,7 +47,7 @@ const masks = [
   "[data-amr-name]",
   "[data-amr-email]",
   "[data-amr-menu] img",
-  "[aria-label='Account menu'] .om-avatar",
+  ".om-account-trigger .om-avatar",
   ".od-settings__card:has(>strong) > :is(strong,span,p)",
 ];
 const freeze = `
@@ -240,6 +241,15 @@ export async function capture(
     );
     if (signedIn) await concealIdentity(page);
     const structure = await pageStructure(page, !signedIn, activeMasks);
+    if (reachedExpectedState && scenario.verifyReady) {
+      try {
+        reachedExpectedState = await scenario.verifyReady(page);
+        if (!reachedExpectedState) notes.push("Expected UI changed before the screenshot");
+      } catch {
+        reachedExpectedState = false;
+        notes.push("Expected UI could not be verified before the screenshot");
+      }
+    }
     const image = await page.screenshot({
       path: join(directory, target.name + ".png"),
       animations: "disabled",

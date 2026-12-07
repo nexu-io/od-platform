@@ -1,8 +1,9 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { registerVisualScenarios, type VisualScenario } from "./suite.ts";
 
 const chrome = ".om-creative-navigation button";
 const explore = ".om-explore-features";
+const moreStudioPanel = ".om-nav-more-panel";
 const templateSearch = "[aria-label='Search templates']";
 
 async function chooseNavigation(page: Page, name: string) {
@@ -22,32 +23,58 @@ async function chooseNavigation(page: Page, name: string) {
     }
   }
   await item.click({ timeout: 6_000 });
-  if (name === "More Studio") {
-    await page.locator(".om-nav-more-panel").waitFor({ timeout: 8_000 });
-  }
 }
 
 const exploreEntries = [
-  ["image", "Image"],
-  ["video", "Video"],
-  ["audio", "Audio"],
-  ["mcp", "MCP"],
-  ["super-agent", "Super Agent"],
-  ["game", "Game Studio"],
-  ["motion", "Motion Studio"],
-  ["cinema", "Cinema Studio"],
-  ["more-studio", "More Studio"],
+  ["image", "Image", "/create/text-to-image", "h1:text-is('Create image')"],
+  ["video", "Video", "/create/text-to-video", "h1:text-is('Create video')"],
+  ["audio", "Audio", "/audio/music", "h1:text-is('Audio')"],
+  ["mcp", "MCP", "/mcp-setup", ".om-mcp-page"],
+  ["super-agent", "Super Agent", "/agent", '[data-testid="superagent-client-chip-workbuddy"]'],
+  ["game", "Game Studio", "/studios/game", '[aria-label="Game market"]'],
+  ["motion", "Motion Studio", "/motion", '[aria-label="Motion templates"]'],
+  ["cinema", "Cinema Studio", "/cinema", ".om-cinema-home"],
 ] as const;
 
 const scenarios: VisualScenario[] = [
   { id: "home", path: "/", ready: explore },
   { id: "explore", path: "/explore", ready: explore },
-  ...exploreEntries.map(([id, name]) => ({
-    id: "explore-" + id,
+  ...exploreEntries.map(([id, name, path, content]): VisualScenario => {
+    const verifyReady = (page: Page) =>
+      page
+        .locator("body")
+        .filter({ hasNot: page.locator(explore).filter({ visible: true }) })
+        .locator(content)
+        .filter({ visible: true })
+        .evaluateAll(
+          (matches, expected) =>
+            matches.some((element) => element.isConnected) &&
+            (location.pathname === expected || location.pathname === `/motion${expected}`),
+          path,
+        );
+    return {
+      id: "explore-" + id,
+      path: "/explore",
+      ready: chrome,
+      requireReady: true,
+      verifyReady,
+      interact: async (page) => {
+        await chooseNavigation(page, name);
+        await expect.poll(() => verifyReady(page), { timeout: 28_000 }).toBe(true);
+      },
+    };
+  }),
+  {
+    id: "explore-more-studio",
     path: "/explore",
     ready: chrome,
-    interact: (page: Page) => chooseNavigation(page, name),
-  })),
+    requireReady: true,
+    verifyReady: (page) => page.locator(moreStudioPanel).isVisible(),
+    interact: async (page) => {
+      await chooseNavigation(page, "More Studio");
+      await page.locator(moreStudioPanel).waitFor({ timeout: 8_000 });
+    },
+  },
   { id: "templates", path: "/templates", ready: templateSearch },
   {
     id: "template-detail",
