@@ -274,9 +274,33 @@ export function createTracking(
     await Promise.all([flushOnHide(signal), client?.flush({ timeoutMs: 2_000 })]);
   }
 
+  async function flushBeforeLeaving(trackEvent: (signal: AbortSignal) => Promise<unknown>) {
+    const delivery = new AbortController();
+    const { signal } = delivery;
+    const timeout = Promise.withResolvers<void>();
+    const timer = setTimeout(timeout.resolve, 1_000);
+    const send = async () => {
+      await trackEvent(signal);
+      if (!signal.aborted) await flush(signal);
+    };
+    try {
+      await Promise.race([
+        send().catch(() => {
+          // fail-open: tracking failures must not prevent navigation.
+          return undefined;
+        }),
+        timeout.promise,
+      ]);
+    } finally {
+      clearTimeout(timer);
+      delivery.abort();
+    }
+  }
+
   return {
     track,
     flush,
+    flushBeforeLeaving,
     flushOnHide,
     allowed,
     consent,

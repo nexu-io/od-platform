@@ -365,42 +365,21 @@ export function createSession(options: SessionOptions) {
     return true;
   }
 
-  async function trackSignOut() {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const timeout = Promise.withResolvers<void>();
-    const timer = setTimeout(timeout.resolve, 1_000);
-    const send = async () => {
-      await options.track(
-        {
-          event: "ui_click",
-          properties: { page_name: "settings", area: "account", element: "sign_out" },
-        },
-        signal,
-      );
-      if (!signal.aborted) await tracking.flush(signal);
-    };
-    try {
-      await Promise.race([
-        send().catch(() => {
-          // fail-open: tracking failures must not prevent sign-out.
-          return undefined;
-        }),
-        timeout.promise,
-      ]);
-    } finally {
-      clearTimeout(timer);
-      controller.abort();
-    }
-  }
-
   async function signOut() {
     if (!api.canSignIn || view.busy) return;
     update({ busy: true, message: "" });
     cancelRead();
     google.cancel();
     try {
-      await trackSignOut();
+      await tracking.flushBeforeLeaving((signal) =>
+        options.track(
+          {
+            event: "ui_click",
+            properties: { page_name: "settings", area: "account", element: "sign_out" },
+          },
+          signal,
+        ),
+      );
       const response = await api.logout();
       if (!response?.ok) {
         update({ message: "Could not sign out. Please try again." });

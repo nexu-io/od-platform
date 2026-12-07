@@ -467,6 +467,16 @@ describe("createShell", () => {
     expect(shellFor({ products: [{ name: "alpha" }] }).shell.redirect(location)).toBeNull();
   });
 
+  it.each(["?utm_source=partner&utm_content=a%20b", "?od_entry_source=partner"])(
+    "opens Explore with the original attribution in /%s",
+    (search) => {
+      const { shell } = shellFor({ products: [{ name: "motion" }] });
+      expect(shell.redirect({ pathname: "/", search, hash: "#landing" })).toBe(
+        `/motion/explore${search}#landing`,
+      );
+    },
+  );
+
   it.each([
     ["?page=skills", ""],
     ["?project=p_1", ""],
@@ -474,10 +484,12 @@ describe("createShell", () => {
     ["?templates=1", ""],
     ["?hostChrome=1", ""],
     ["", "#project/p_1"],
-  ])("preserves the legacy root bookmark /%s%s during a checkout return", (query, hash) => {
-    const search = query ? `${query}&checkout=success` : "?checkout=success";
+  ])("preserves the legacy root bookmark /%s%s with attribution", (query, hash) => {
     const { shell } = shellFor({ products: [{ name: "motion" }] });
-    expect(shell.redirect({ pathname: "/", search, hash })).toBe(`/motion/${search}${hash}`);
+    for (const parameter of ["checkout=success", "utm_source=partner"]) {
+      const search = query ? `${query}&${parameter}` : `?${parameter}`;
+      expect(shell.redirect({ pathname: "/", search, hash })).toBe(`/motion/${search}${hash}`);
+    }
   });
 
   it("redirects Motion Game subpaths only at the Game bookmark prefix and with Game enabled", () => {

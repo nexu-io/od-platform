@@ -15,6 +15,7 @@ import {
   billingUrl,
   campaignPricingHref,
   isConsoleHandoffPath,
+  isPublicPricingPath,
   pricingMode,
   reservePricingWindow,
 } from "../session/pricing.ts";
@@ -112,6 +113,61 @@ export function createBilling(options: Options) {
     track: options.track,
   });
 
+  function pricingHref(
+    target: URL,
+    account: ReturnType<typeof session.snapshot>,
+    handoff: string | undefined,
+    attribution: Omit<
+      Parameters<typeof campaignPricingHref>[0],
+      "pricing" | "authHandoff" | "locale"
+    >,
+  ) {
+    const requireAuth =
+      account.account.state === "signed-in" || account.account.state === "reauth-required";
+    return campaignPricingHref({
+      ...attribution,
+      pricing: target,
+      authHandoff: handoff,
+      locale,
+      requireAuth,
+      ...(requireAuth && account.appUserId && { expectedAppUserId: account.appUserId }),
+    });
+  }
+
+  function headerPricingLink(product: Product, entryId: string) {
+    const target = billingUrl(links.pricing, location.origin);
+    if (!target) return;
+    const publicPricing = isPublicPricingPath(target.pathname);
+    if (links.pricing?.startsWith("/") && !publicPricing) return;
+    const at = new Date();
+    const account = session.snapshot();
+    const href = pricingHref(target, account, session.billingHandoff(), {
+      source: "openmotion_header_pricing",
+      trackingProduct: product.trackingProduct,
+      entryId,
+      at,
+      explicit: !publicPricing,
+    });
+    if (!href) return;
+    return {
+      href,
+      click(page: "explore" | "studio", method: "keyboard" | "pointer") {
+        const fields = entitlementFields("header_pricing", entryId, undefined);
+        checkout.remember({
+          at: at.getTime(),
+          product: product.trackingProduct,
+          fields,
+          scope: checkoutScope(account.account),
+        });
+        return billingEvent(
+          "ui_click",
+          { page_name: page, area: "header", element: "open_pricing" },
+          { ...fields, interaction_method: method },
+        );
+      },
+    };
+  }
+
   function launch(
     request: CheckoutRequest,
     product: Product,
@@ -145,7 +201,8 @@ export function createBilling(options: Options) {
     const mode = pricingMode();
     const campaignSelection = selection(request, product);
 
-    const { account, appUserId, billing } = session.snapshot();
+    const snapshot = session.snapshot();
+    const { account, appUserId, billing } = snapshot;
     const { state } = account;
     const accountId = account.user?.id;
     const workspaceId = account.workspace?.id;
@@ -159,7 +216,6 @@ export function createBilling(options: Options) {
     if (detached && !popup) return hostOk({ opened: false });
 
     function navigate() {
-      const requireAuth = state === "signed-in" || state === "reauth-required";
       const handoffOrigin = isConsoleHandoffPath(target.pathname)
         ? consoleUrl?.origin
         : pricing?.origin;
@@ -168,21 +224,20 @@ export function createBilling(options: Options) {
         mode,
         state,
       });
-      const href = campaignPricingHref({
-        pricing: target,
-        authHandoff:
-          !openLink && target.origin === handoffOrigin ? session.billingHandoff() : undefined,
-        locale,
-        source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
-        trackingProduct: product.trackingProduct,
-        requireAuth,
-        ...(requireAuth && appUserId && { expectedAppUserId: appUserId }),
-        entryId,
-        at,
-        attribution: campaign,
-        explicit,
-        modalSource,
-      });
+      const href = pricingHref(
+        target,
+        snapshot,
+        !openLink && target.origin === handoffOrigin ? session.billingHandoff() : undefined,
+        {
+          source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
+          trackingProduct: product.trackingProduct,
+          entryId,
+          at,
+          attribution: campaign,
+          explicit,
+          modalSource,
+        },
+      );
       if (!href || popup?.closed()) {
         popup?.close();
         return hostOk({ opened: false });
@@ -300,6 +355,7 @@ export function createBilling(options: Options) {
   return {
     start: checkout.start,
     getSummary: summary,
+    headerPricingLink,
     openCheckout,
     openUpgrade,
     subscribe(listener: () => void) {

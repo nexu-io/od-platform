@@ -1,6 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, type MouseEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent,
+} from "react";
 import type { CampaignCta } from "../../../../registry/campaign-types.ts";
 import { campaignCountdownCopy, type CampaignView } from "../campaigns/runtime.ts";
+import { pricingMode } from "../session/pricing.ts";
 import { useShell } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
 
@@ -189,7 +198,11 @@ export function PricingEntry({
   pricing: string;
   badge: CampaignView | undefined;
 }) {
-  const { navigation, openCampaignCheckout, campaignPricingLink } = useShell();
+  const { navigation, openCampaignCheckout, campaignPricingLink, headerPricingLink, session } =
+    useShell();
+  const [entryId, setEntryId] = useState(() => crypto.randomUUID());
+  const opening = useRef(false);
+  useSyncExternalStore(session.subscribe, session.snapshot);
   const local = pricing.startsWith("/");
   const activeBadge = badge?.preview ? undefined : badge;
   const attributed = () => (activeBadge ? campaignPricingLink(pricing, activeBadge) : pricing);
@@ -228,6 +241,39 @@ export function PricingEntry({
       )}
     </>
   );
+  const headerLink = !activeBadge && headerPricingLink(entryId);
+  if (headerLink) {
+    const detached = pricingMode() !== "web";
+    const open = (event: MouseEvent<HTMLAnchorElement>) => {
+      const { button, altKey, ctrlKey, metaKey, shiftKey } = event;
+      if (button !== 0 && button !== 1) return;
+      const link = headerPricingLink(entryId);
+      if (!link) return;
+      const sameTab = !detached && button === 0 && !altKey && !ctrlKey && !metaKey && !shiftKey;
+      if (sameTab) {
+        event.preventDefault();
+        if (opening.current) return;
+        opening.current = true;
+      }
+      event.currentTarget.href = link.href;
+      void link.open(interaction(event), sameTab).finally(() => {
+        if (sameTab) opening.current = false;
+      });
+      window.setTimeout(() => setEntryId(crypto.randomUUID()), 0);
+    };
+    return (
+      <a
+        href={headerLink.href}
+        {...styling}
+        target={detached ? "_blank" : undefined}
+        rel={detached ? "noopener noreferrer" : undefined}
+        onClick={open}
+        onAuxClick={open}
+      >
+        {label}
+      </a>
+    );
+  }
   return local && !activeBadge ? (
     <ShellLink to={pricing} {...styling}>
       {label}
