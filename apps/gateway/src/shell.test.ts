@@ -144,6 +144,17 @@ describe("gateway shell", () => {
     "/MCP-UI/example.html",
     "/install.md/",
     "/install.md/extra",
+    "/DESIGN-SYSTEM/fonts/example.woff2",
+    "/EDITOR-ASSETS/entry.js",
+    "/GUIDE-ASSETS/viewer.css",
+    "/WEB/catalog/covers.json",
+    "/ICONS/timeline/audio.svg",
+    "/favicon.svg/",
+    "/favicon.svg/extra",
+    "/FAVICON.SVG",
+    "/__hyperframes_config/",
+    "/__hyperframes_config/extra",
+    "/preview-browser-export.js/extra",
   ])("keeps an unmatched gateway or asset path %s out of the shell", async (path) => {
     const response = await gateway().request(path, { headers: accept });
     expect.soft(response.status).toBe(404);
@@ -151,6 +162,42 @@ describe("gateway shell", () => {
     expect(body).not.toContain(page);
     expect(body).not.toContain("static collision");
   });
+
+  it.each(["/game?cut=1", "/game/arcade/level?cut=1"])(
+    "keeps HTML navigation in the shell after the legacy redirect from %s",
+    async (path) => {
+      const location = `/studios${path}`;
+      const app = createGateway({
+        registry,
+        shellDir,
+        fetch: async (request) =>
+          new URL(request.url).pathname.startsWith("/game")
+            ? new Response(null, { status: 301, headers: { location } })
+            : new Response("Motion standalone page", {
+                status: 404,
+                headers: { "content-type": "text/html", vary: "Accept-Encoding" },
+              }),
+      });
+      const shortcut = await app.request(path, { headers: accept });
+      expect(shortcut.status).toBe(301);
+      expect(shortcut.headers.get("location")).toBe(location);
+
+      const response = await app.request(location, { headers: accept });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("vary")).toBe("Accept");
+      expect(await response.text()).toBe(page);
+
+      const head = await app.request(location, { method: "HEAD", headers: accept });
+      expect(head.status).toBe(200);
+      expect(await head.text()).toBe("");
+
+      const upstream = await app.request(location, { headers: { accept: "text/html;q=0" } });
+      expect(upstream.status).toBe(404);
+      expect(upstream.headers.get("vary")).toBe("Accept-Encoding, Accept");
+      expect(await upstream.text()).toBe("Motion standalone page");
+    },
+  );
 
   it.each([
     "/external.txt",

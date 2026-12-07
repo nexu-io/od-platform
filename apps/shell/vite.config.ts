@@ -3,15 +3,25 @@ import tailwind from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { Features } from "lightningcss";
 import { defineConfig } from "vite";
+import migration from "../gateway/src/migration.json" with { type: "json" };
 import { compositionFile, gatewayUrl } from "./env.ts";
 import { composeProducts } from "./vite/compose.ts";
 import { hostStyles } from "./vite/host-styles.ts";
 import { tailwindPropertiesFallback } from "./vite/tailwind-polyfill.ts";
 
 const proxy = {
-  "^/(?:__od|api|motion-api|auth|mcp|oauth|connect|mcp-ui)(?:/|\\?|$)": gatewayUrl,
+  "^/(?:__od|api|auth|mcp|oauth|connect|mcp-ui)(?:/|\\?|$)": gatewayUrl,
   "^/\\.well-known/oauth-[^/?]+(?:/|\\?|$)": gatewayUrl,
   "^/install\\.md(?:\\?|$)": gatewayUrl,
+  ...Object.fromEntries(
+    [
+      ...migration.prefixes.map((path) => [path, "(?:/|\\?|$)"] as const),
+      ...migration.paths.map((path) => [path, "(?:\\?|$)"] as const),
+    ].map(([path, suffix]) => [
+      `^${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${suffix}`,
+      gatewayUrl,
+    ]),
+  ),
 };
 
 export default defineConfig({

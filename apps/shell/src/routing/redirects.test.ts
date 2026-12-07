@@ -138,7 +138,8 @@ describe("the redirect table (registry/redirects.json)", () => {
     for (const compiled of [rules, reversed]) {
       expect(at(compiled, "/studios/game")).toBe("/game");
       expect(at(compiled, "/studios/shorts")).toBe("/motion/studios/shorts");
-      expect(at(compiled, "/studios/game/hook")).toBe("/motion/studios/game/hook");
+      expect(at(compiled, "/studios/game/hook")).toBe("/game/hook");
+      expect(at(compiled, "/studios/game/arcade/level")).toBe("/game/arcade/level");
     }
   });
 
@@ -274,11 +275,11 @@ describe("the redirect table (registry/redirects.json)", () => {
       .flatMap(({ olds, news }) => olds.map((old, index) => [old, news[index]]));
     expect(Object.fromEntries(documented)).toEqual(
       Object.fromEntries(
-        Object.entries(fromRules).filter(([from]) => from !== "/" && from !== "/studios/game"),
+        Object.entries(fromRules).filter(([from]) => from !== "/" && from !== "/studios/game/*"),
       ),
     );
     // Each row has an example in MIGRATION; the second table: /studios/game is Game's.
     expect(rows.slice(1).every(({ id }) => MIGRATION.some(([route]) => route === id))).toBe(true);
-    expect(fromRules["/studios/game"]).toBe("/game");
+    expect(fromRules["/studios/game/*"]).toBe("/game/*");
   });
 });

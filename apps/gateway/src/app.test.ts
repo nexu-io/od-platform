@@ -335,7 +335,9 @@ describe("gateway: forwarding headers", () => {
   });
 
   it("sends the public Host to the MCP service over HTTP", async () => {
-    const upstream = createServer((request, response) => response.end(request.headers.host));
+    const upstream = createServer((request, response) => {
+      response.end(JSON.stringify([request.headers.host, request.headers["x-forwarded-host"]]));
+    });
     upstream.listen(0, "127.0.0.1");
     try {
       await once(upstream, "listening");
@@ -343,8 +345,19 @@ describe("gateway: forwarding headers", () => {
       const gateway = createGateway({
         registry: { products: [{ name: "motion", serviceUrl: `http://127.0.0.1:${port}` }] },
       });
-      const response = await gateway.request("https://shell.example:8443/mcp");
-      expect(await response.text()).toBe("shell.example:8443");
+      const server = serve({ fetch: gateway.fetch, hostname: "127.0.0.1", port: 0 });
+      try {
+        await once(server, "listening");
+        const { port: gatewayPort } = server.address() as AddressInfo;
+        const request = get(`http://127.0.0.1:${gatewayPort}/mcp`, {
+          headers: { host: "shell.example:8443", "x-forwarded-host": "untrusted.example" },
+        });
+        const [response] = (await once(request, "response")) as [IncomingMessage];
+        expect(response.statusCode).toBe(200);
+        expect(await json(response)).toEqual(["shell.example:8443", "shell.example:8443"]);
+      } finally {
+        await closeServer(server);
+      }
     } finally {
       await closeServer(upstream);
     }
@@ -495,7 +508,7 @@ describe("gateway: Motion migration paths", () => {
         Response.json([request.headers.get("host"), request.headers.get("x-forwarded-host")]),
     });
     const origin = "https://shell.example:8443";
-    const headers = { host: "untrusted.example", "x-forwarded-host": "untrusted.example" };
+    const headers = { "x-forwarded-host": "untrusted.example" };
     for (const [path, host] of [
       ["/mcp", "shell.example:8443"],
       ["/oauth/authorize", null],

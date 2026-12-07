@@ -6,7 +6,7 @@ import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
-import { serveShell, type ShellHeaders } from "./shell.ts";
+import { acceptsHtml, serveShell, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
@@ -149,7 +149,13 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (!options.localRouting) {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
     if (services.get(migration.product) && !services.get("game")) {
-      for (const path of ["/game/*", "/studios/game/*"]) app.get(path, (c) => forward(c, fallback));
+      app.get("/game/*", (c) => forward(c, fallback));
+      app.get("/studios/game/*", async (c, next) => {
+        if (options.shellDir && acceptsHtml(c.req.header("Accept"))) return next();
+        const response = await forward(c, fallback);
+        if (options.shellDir) response.headers.append("Vary", "Accept");
+        return response;
+      });
     }
   }
   if (options.shellDir)

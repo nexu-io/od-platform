@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Env, MiddlewareHandler } from "hono";
 import { getMimeType } from "hono/utils/mime";
+import migration from "./migration.json" with { type: "json" };
 
 export interface ShellHeaders {
   preconnectOrigins: readonly string[];
@@ -11,7 +12,8 @@ export interface ShellHeaders {
 }
 
 const RESERVED_PATH =
-  /^\/(?:__od|\.well-known|healthz|readyz|api|motion-api|auth|mcp|oauth|install\.md|connect|mcp-ui)(?:\/|$)/i;
+  /^\/(?:__od|\.well-known|healthz|readyz|api|auth|mcp|oauth|install\.md|connect|mcp-ui)(?:\/|$)/i;
+const RESERVED_MIGRATION_PATHS = [...migration.prefixes, ...migration.paths];
 const ASSET_PATH = /^\/assets(?:\/|$)/i;
 const LEGACY_ASSETS_PAGE = /^\/assets(?:\/[a-z0-9_~-]+)?\/?$/i;
 const HASHED_ASSET = /^\/assets\/[^/]+-[\w-]{8}\.[^/]+$/;
@@ -60,6 +62,13 @@ export function serveShell<E extends Env>(
   return async (c, next) => {
     const path = c.req.path;
     if (RESERVED_PATH.test(path) || path.includes("/.")) return next();
+    const lowerPath = path.toLowerCase();
+    if (
+      RESERVED_MIGRATION_PATHS.some(
+        (base) => lowerPath === base || lowerPath.startsWith(`${base}/`),
+      )
+    )
+      return next();
     let rootDir: string;
     try {
       rootDir = realpathSync(root);

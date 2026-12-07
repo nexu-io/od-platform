@@ -103,7 +103,7 @@ export function createShell(options: ShellOptions): Shell {
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
   const rules = compileRedirects(redirectTable as RedirectTable);
-  const productBookmarks = new Map(Object.entries(redirectTable.productBookmarks));
+  const productBookmarks = Object.entries(redirectTable.productBookmarks);
   const storageSettings = new Map(
     products.flatMap(({ name, manifest }) =>
       manifest?.od.storage ? [[name, manifest.od.storage]] : [],
@@ -287,9 +287,15 @@ export function createShell(options: ShellOptions): Shell {
     },
     navigation: unconnected,
     redirect(location, { productRoute } = { productRoute: false }) {
-      const bookmark = productBookmarks.get(location.pathname.replace(/\/$/, ""));
+      const { pathname } = location;
+      const bookmark = productBookmarks.find(
+        ([from]) => pathname === from || pathname.startsWith(`${from}/`),
+      );
       if (productRoute && !bookmark) return null;
-      const found = matchRedirect(rules, { ...location, pathname: bookmark ?? location.pathname });
+      const found = matchRedirect(rules, {
+        ...location,
+        pathname: bookmark ? `${bookmark[1]}${pathname.slice(bookmark[0].length)}` : pathname,
+      });
       return found && products.some((p) => p.name === found.product) ? found.to : null;
     },
     providersFor(product, guardActive = () => true) {

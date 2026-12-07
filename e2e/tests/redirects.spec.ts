@@ -55,8 +55,17 @@ test("old provider settings URLs open the shell's Models section", async ({ page
   }
 });
 
-test("the old Motion Game bookmark opens the enabled Game product", async ({ page, baseURL }) => {
-  await page.goto("/motion/studios/game?source=old#play");
-  await expect(page).toHaveURL(new URL("/game?source=old#play", baseURL).href);
-  await expect(page.getByTestId("product-notice")).toHaveAttribute("data-od-notice", "unavailable");
+test("old Game bookmarks open the enabled Game product", async ({ page, baseURL }) => {
+  for (const [from, to] of [
+    ["/motion/studios/game", "/game"],
+    ["/studios/game/arcade", "/game/arcade"],
+    ["/motion/studios/game/arcade/level", "/game/arcade/level"],
+  ]) {
+    await page.goto(`${from}?source=old#play`);
+    await expect(page).toHaveURL(new URL(`${to}?source=old#play`, baseURL).href);
+    await expect(page.getByTestId("product-notice")).toHaveAttribute(
+      "data-od-notice",
+      "unavailable",
+    );
+  }
 });

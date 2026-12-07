@@ -457,6 +457,27 @@ describe("createShell", () => {
     expect(shellFor({ products: [{ name: "alpha" }] }).shell.redirect(location)).toBeNull();
   });
 
+  it("redirects Motion Game subpaths only at the Game bookmark prefix and with Game enabled", () => {
+    const motion = { name: "motion" };
+    const game = { name: "game" };
+    const location = {
+      pathname: "/motion/studios/game/arcade/level",
+      search: "?cut=1",
+      hash: "#play",
+    };
+    const productRoute = { productRoute: true };
+    expect(shellFor({ products: [motion, game] }).shell.redirect(location, productRoute)).toBe(
+      "/game/arcade/level?cut=1#play",
+    );
+    expect(shellFor({ products: [motion] }).shell.redirect(location, productRoute)).toBeNull();
+    expect(
+      shellFor({ products: [motion, game] }).shell.redirect(
+        { ...location, pathname: "/motion/studios/gamepad/arcade/level" },
+        productRoute,
+      ),
+    ).toBeNull();
+  });
+
   it("keeps the registry's links and has no navigation until connected", () => {
     const { shell } = shellFor({ products: [], links: { mcpSetup: "/motion/mcp-setup" } });
     expect(shell.links).toEqual({ mcpSetup: "/motion/mcp-setup" });

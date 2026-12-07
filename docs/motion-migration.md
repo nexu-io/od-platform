@@ -227,14 +227,17 @@ URLs that are not Motion's:
 | `/404` (87), `*` (88)                       | unchanged                                                                     | shell |
 | `/` (47, redirects to `/explore` today)     | `/`, redirecting to the registry's `home`, `/motion/explore` during the pilot | shell |
 | `/game` (66), `/studios/game` (61)          | `/game`                                                                       | Game  |
+| `/studios/game/*`, `/motion/studios/game/*` | `/game/*`                                                                     | Game  |
 
 `/studios/game` goes to `/game`, ahead of Motion's `/studios/:studioId`: the shell's matcher
 prefers a static segment to a parameter, whatever the order of the rules. After the move the
 two products no longer share `/studios`.
 
-The shell also applies that redirect to `/motion/studios/game` when Game is enabled. When only
-Motion is enabled, the gateway forwards GET and HEAD for `/game` and `/studios/game` and their
-subpaths to Motion so the standalone server handles the legacy URLs.
+When Game is enabled, the shell also redirects `/motion/studios/game` and preserves subpaths,
+query strings and fragments from both bookmark forms. When Motion is enabled and Game is
+disabled, `/game` and its subpaths retain Motion's cached redirects. With `OD_SHELL_DIR` set,
+GET and HEAD navigation accepting HTML at their `/studios/game` destinations loads the shell.
+The gateway still forwards other GET and HEAD requests at those destinations to Motion.
 
 Old `/settings/providers` links and root bookmarks with `page=settings&section=providers` both
 open the shell's Models section. Other supported settings sections retain their shell URLs.

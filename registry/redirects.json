@@ -1,5 +1,5 @@
 {
-  "$comment": "Old URLs the shell redirects, by the product that owns the new URL (docs/motion-migration.md §2). The query string and hash are kept. Rules are matched by specificity, so their order does not matter: a static segment beats a :param, which beats *. A rule applies only while its product is enabled. Product routes (/<name>/*) take precedence except for explicit productBookmarks, which use an existing rule. `when: query-or-hash` limits a rule to URLs that have a query string or a hash.",
+  "$comment": "Old URLs the shell redirects, by the product that owns the new URL (docs/motion-migration.md §2). The query string and hash are kept. Rules are matched by specificity, so their order does not matter: a static segment beats a :param, which beats *. A rule applies only while its product is enabled. Product routes (/<name>/*) take precedence except for explicit productBookmarks, which map a path and its subpaths to existing rules. `when: query-or-hash` limits a rule to URLs that have a query string or a hash.",
   "productBookmarks": { "/motion/studios/game": "/studios/game" },
   "sections": [
     {
@@ -44,7 +44,7 @@
     },
     {
       "product": "game",
-      "rules": [{ "from": "/studios/game", "to": "/game" }]
+      "rules": [{ "from": "/studios/game/*", "to": "/game/*" }]
     }
   ]
 }

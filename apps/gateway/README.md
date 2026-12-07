@@ -48,8 +48,11 @@ The migration routing table in `src/migration.json` forwards Motion's static and
 paths before serving shell files. The root favicon belongs to Motion during migration. A
 shell-specific icon can use a dedicated asset URL.
 
-The gateway preserves the public `Host` on `/mcp` for Motion's transport validation.
-Set Motion's `APP_PUBLIC_ORIGIN` to the public gateway origin in each environment.
+When `/mcp` goes through the gateway, the edge or Ingress must allow only configured public
+hosts and pass the public `Host` through unchanged. The gateway forwards that authority to
+Motion and rebuilds `X-Forwarded-Host` from it. Set Motion's `APP_PUBLIC_ORIGIN` to the matching
+public origin. With production API-direct routing, the Ingress sends `/mcp` straight to Motion,
+bypassing the gateway's Host forwarding.
 
 `/healthz` is the liveness probe. `/readyz` returns 200 after the gateway validates the
 registry and begins listening. On SIGTERM the gateway marks itself unready before closing
