@@ -15,10 +15,11 @@ for (const signedIn of [false, true]) {
   test(`Black Friday Pricing uses the same handoff and expires in place (signed in: ${signedIn})`, async ({
     page,
     context,
-    baseURL,
   }) => {
     await page.clock.install({ time: ends - 60_000 });
-    await context.addCookies([{ name: "od_bf_magi2_modal_seen", value: "1", url: baseURL! }]);
+    await context.route("https://open-design.ai/cloud/dashboard?*", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Billing console</title>" }),
+    );
     await context.route("**/__od/campaigns", (route) =>
       route.fulfill({
         headers: { date: "" },
@@ -64,6 +65,23 @@ for (const signedIn of [false, true]) {
         source: "openmotion_manage_subscription",
       });
 
+    const source = new URL(page.url());
+    const consoleOffer = page.getByRole("dialog").getByRole("link", { name: "Start Unlimited" });
+    const consoleHref = new URL((await consoleOffer.getAttribute("href"))!);
+    await consoleOffer.click();
+    await expect(page).toHaveTitle("Billing console");
+    const target = new URL(page.url());
+    expect(target.origin + target.pathname).toBe("https://open-design.ai/cloud/dashboard");
+    expect(Object.fromEntries(target.searchParams)).toMatchObject({
+      billing: "plan",
+      od_entry_id: consoleHref.searchParams.get("od_entry_id"),
+      od_bf_placement: "black_friday_modal",
+      od_bf_source_origin: source.origin,
+      od_bf_source_path: source.pathname,
+      utm_campaign: campaign.id,
+      utm_medium: "modal",
+    });
+
     await page.goto("/settings/account");
     const accountOffer = page.getByRole("region", { name: /7 days of unlimited use/u });
     await expect(accountOffer).toBeVisible();
@@ -77,7 +95,7 @@ for (const signedIn of [false, true]) {
 
     await page.clock.pauseAt(ends - 1);
     await expect(pricing).toHaveText(/50% OFF/u);
-    await page.clock.runFor(1);
+    await page.clock.runFor(100);
     await expect(pricing).toHaveText(/Free credits/u);
     await expect(pricing).not.toHaveAttribute("href", /utm_campaign/u);
     await expect(page).toHaveURL(/\/motion\/explore$/u);

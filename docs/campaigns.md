@@ -129,6 +129,8 @@ For product placements with a pricing or console CTA, `campaigns@1.list` include
 `href` resolved from the environment's registry links. The link provides a native destination
 for browser link actions. Primary CTA clicks use `billing@1.openCheckout` with the campaign and
 placement so the shell resolves the destination, account handoff, and UTM fields together.
+The Motion launch modal opens the configured console directly, following standalone Motion and
+preserving `od_bf_source_origin`, `od_bf_source_path`, and `od_bf_placement` at the destination.
 For native browser link opens, the optional `campaigns@1.rememberCheckout` method accepts
 `{ hookId, entryId, campaignId, placement }` and records an active product placement for checkout
 return. It leaves the browser in control of the native navigation.

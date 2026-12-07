@@ -252,6 +252,7 @@ export function createBilling(options: Options) {
         state,
       });
       const useConsole = campaign?.destination === "console";
+      const hostedModal = useConsole && campaign.placement === "motion:launchModal";
       const target = requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl));
       if (!target) {
         popup?.close();
@@ -263,7 +264,9 @@ export function createBilling(options: Options) {
       const href = pricingHref(
         target,
         snapshot,
-        !openLink && target.origin === handoffOrigin ? session.billingHandoff() : undefined,
+        !openLink && !hostedModal && target.origin === handoffOrigin
+          ? session.billingHandoff()
+          : undefined,
         {
           source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
           trackingProduct: product.trackingProduct,
@@ -271,11 +274,7 @@ export function createBilling(options: Options) {
           at,
           attribution: campaign,
           explicit: Boolean(requestedUrl) || useConsole || !pricing,
-          modalSource:
-            modalSource ??
-            (campaign?.placement === "motion:launchModal" && useConsole
-              ? new URL(location.href)
-              : undefined),
+          modalSource: modalSource ?? (hostedModal ? new URL(location.href) : undefined),
         },
       );
       if (!href || popup?.closed()) {
