@@ -43,7 +43,8 @@ const test = base.extend<{ editor: Locator }>({
         await context.route("**/*", async (route) => {
           const request = route.request();
           if (!["GET", "HEAD"].includes(request.method())) return route.abort();
-          if (request.url() !== legacyOrigin + editorPath) return route.continue();
+          const url = new URL(request.url());
+          if (url.origin !== legacyOrigin || url.pathname !== editorPath) return route.continue();
           const response = await route.fetch({ maxRetries: 2, maxRedirects: 0 });
           // The fixture serves a same-origin preview without an isolated preview lease.
           const body = (await response.text()).replace(
