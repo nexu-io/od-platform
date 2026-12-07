@@ -100,7 +100,9 @@ export function editorScenarios() {
     editorScenario("properties", "content", async (page) => {
       const narrowViewport = (page.viewportSize()?.width ?? Infinity) <= 390;
       const designRail = page.getByRole("button", { name: "Design", exact: true });
-      if (narrowViewport && (await designRail.isVisible()) && (await designRail.isDisabled())) {
+      if (narrowViewport) {
+        await expect(designRail).toBeVisible();
+        await expect(designRail).toBeDisabled();
         await expect(designRail).toHaveAttribute("aria-expanded", "false");
         return;
       }
