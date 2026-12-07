@@ -21,6 +21,7 @@
     "react-router": "catalog:"
   },
   "devDependencies": {
+    "@opendesignai/dev-runtime": "workspace:*",
     "@tailwindcss/vite": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

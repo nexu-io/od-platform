@@ -11,3 +11,7 @@ export const keepSmoke = process.env.OD_KEEP_SMOKE === "1";
 export function compositionEnv(file: string): NodeJS.ProcessEnv {
   return { ...process.env, OD_COMPOSE: file };
 }
+
+export function devRuntimeShellEnv(): NodeJS.ProcessEnv {
+  return { ...compositionEnv(""), VITE_OD_DEV_RUNTIME: "1" };
+}

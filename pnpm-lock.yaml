@@ -410,6 +410,9 @@ importers:
         specifier: 'catalog:'
         version: 8.5.3(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
     devDependencies:
+      '@opendesignai/dev-runtime':
+        specifier: workspace:*
+        version: link:../../packages/dev-runtime
       '@tailwindcss/vite':
         specifier: 'catalog:'
         version: 4.3.5(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
@@ -488,19 +491,34 @@ importers:
 
   packages/dev-runtime:
     dependencies:
+      '@hono/node-server':
+        specifier: 'catalog:'
+        version: 2.1.11(hono@4.13.23)
       '@opendesignai/contracts':
         specifier: workspace:*
         version: link:../contracts
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.23
     devDependencies:
+      '@arethetypeswrong/core':
+        specifier: 'catalog:'
+        version: 0.18.5
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      publint:
+        specifier: 'catalog:'
+        version: 0.3.25
       tsdown:
         specifier: 'catalog:'
         version: 0.23.8(@arethetypeswrong/core@0.18.5)(oxc-resolver@11.24.2)(publint@0.3.25)(typescript@7.0.2)
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
 
   packages/shell-sdk:
     dependencies:

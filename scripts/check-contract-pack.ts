@@ -16,24 +16,16 @@
 //
 // Set OD_KEEP_SMOKE=1 to keep the temporary directory. It is kept on failure too.
 import { execFileSync } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { keepSmoke } from "./lib/env.ts";
+import { pack, readCatalog, type PackageToPack } from "./lib/packed-fixture.ts";
 import { pnpm } from "./lib/pnpm.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const contracts = join(root, "packages/contracts");
 const fixture = join(contracts, "smoke/external-product");
-type PackageToPack = { name: string; dir: string; files: [string, ...string[]] };
 
 /** Packages to pack, with the files their tarball must contain. */
 const PACKAGES: PackageToPack[] = [
@@ -89,7 +81,14 @@ function checkPack(work: string) {
   step(`create an external product in ${work}`);
   const product = join(work, "product");
   cpSync(fixture, product, { recursive: true });
-  const catalog = readCatalog();
+  const catalog = readCatalog([
+    "vitest",
+    "happy-dom",
+    "react",
+    "react-dom",
+    "typescript",
+    "@types/react",
+  ]);
   writeFileSync(
     join(product, "package.json"),
     `${JSON.stringify(
@@ -146,46 +145,6 @@ function checkPack(work: string) {
     execFileSync(tsc, ["--version"], { cwd: product, stdio: "inherit" });
     execFileSync(tsc, ["-p", "tsconfig.json", ...options], { cwd: product, stdio: "inherit" });
   }
-}
-
-/** Packs one package into `destination`, checks the tarball's files, returns its file name. */
-function pack({ name, dir, files }: PackageToPack, destination: string) {
-  if (!existsSync(join(dir, files[0]))) fail(`${name} is not built; run \`pnpm build\``);
-  step(`pack ${name}`);
-  const before = new Set(readdirSync(destination));
-  pnpm(["pack", "--pack-destination", destination], dir);
-  const [tarball] = readdirSync(destination).filter(
-    (file) => file.endsWith(".tgz") && !before.has(file),
-  );
-  if (!tarball) fail(`pnpm pack produced no tarball for ${name}`);
-  const contents = execFileSync("tar", ["-tzf", join(destination, tarball)], { encoding: "utf8" })
-    .split("\n")
-    .filter(Boolean)
-    .toSorted();
-  console.log(`${tarball}:\n${contents.map((file) => `  ${file}`).join("\n")}`);
-  for (const file of files) {
-    if (!contents.includes(`package/${file}`)) fail(`${tarball} is missing ${file}`);
-  }
-  if (contents.some((file) => file.startsWith("package/src/"))) {
-    fail(`${tarball} contains source files`);
-  }
-  return tarball;
-}
-
-/** Exact versions from the `catalog:` block of pnpm-workspace.yaml. */
-function readCatalog() {
-  const catalog: Record<string, string> = {};
-  let inside = false;
-  for (const line of readFileSync(join(root, "pnpm-workspace.yaml"), "utf8").split("\n")) {
-    if (/^catalog:\s*$/.test(line)) inside = true;
-    else if (/^\S/.test(line)) inside = false;
-    const match = inside ? /^\s+"?([^":#\s]+)"?:\s*([^\s#]+)/.exec(line) : null;
-    if (match?.[1] && match[2]) catalog[match[1]] = match[2];
-  }
-  for (const name of ["vitest", "happy-dom", "react", "react-dom", "typescript", "@types/react"]) {
-    if (!catalog[name]) fail(`no ${name} version in the pnpm-workspace.yaml catalog`);
-  }
-  return catalog;
 }
 
 function step(message: string) {

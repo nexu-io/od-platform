@@ -23,11 +23,16 @@
     "packages/*": {
       "project": ["src/**/*.{ts,tsx}!", "!src/**/*.fixture.ts!"]
     },
+    "packages/dev-runtime": {
+      "entry": ["src/{index,vite}.ts!"],
+      "project": ["src/**/*.ts!", "!scripts/**!"]
+    },
     "fixtures/*": {
       "entry": ["src/app.{js,tsx}!"],
       "project": ["**/*.{js,ts,tsx}!"]
     },
     "fixtures/product-alpha": {
+      "entry": ["vite.dev-runtime.config.ts!"],
       "project": ["**/*.{ts,tsx,css}!"]
     },
     "e2e": {
@@ -45,7 +50,6 @@
   },
   "ignore": ["packages/contracts/smoke/**"],
   "ignoreIssues": {
-    "fixtures/*/package.json": ["subpaths"],
-    "packages/dev-runtime/package.json": ["subpaths"]
+    "fixtures/*/package.json": ["subpaths"]
   }
 }

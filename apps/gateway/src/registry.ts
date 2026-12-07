@@ -49,8 +49,18 @@ export function isRegistryLink(value: unknown): value is string {
  * the contract's `toPublicRegistry()`, then a `home` that is an in-app path and the links
  * `isRegistryLink` accepts. Nothing else in the file reaches the browser.
  */
-export function publishRegistry(registry: GatewayRegistry): PublishedRegistry {
+export function publishRegistry(
+  registry: GatewayRegistry,
+  localProduct?: string,
+): PublishedRegistry {
   const result: PublishedRegistry = toPublicRegistry(registry);
+  const local = registry.products.find(
+    ({ name, serviceUrl }) => name === localProduct && !serviceUrl,
+  );
+  if (local) {
+    const { name, features } = local;
+    result.products.push(features ? { name, features } : { name });
+  }
   if (isInAppPath(registry.home)) result.home = registry.home;
   const links = isObject(registry.links)
     ? Object.fromEntries(
@@ -66,8 +76,6 @@ export function publishRegistry(registry: GatewayRegistry): PublishedRegistry {
 /**
  * Checks a registry file (`registry/products.json`) before the gateway serves it. The gateway
  * refuses to start on a bad file instead of publishing part of it; every problem is listed.
- *
- * @internal Exported for its tests; knip --production ignores it.
  */
 export function validateRegistry(value: unknown): string[] {
   if (!isObject(value) || !Array.isArray(value.products)) {

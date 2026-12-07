@@ -9,6 +9,7 @@ import { serveShell, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
+  localRouting?: { product?: string; prefixes: readonly string[] };
   shellDir?: string;
   shellHeaders?: ShellHeaders;
   campaignsPath?: string | URL;
@@ -19,17 +20,30 @@ export interface GatewayOptions {
 }
 
 const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
-const MIGRATION_ROUTES = [
-  "/api/*",
-  "/motion-api/*",
-  "/auth/*",
-  "/mcp/*",
-  "/oauth/*",
-  "/.well-known/:metadata{oauth-[^/]+}/*",
-  "/install.md",
-  "/connect/*",
-  "/mcp-ui/*",
-];
+const HEALTH_PATH = "/healthz";
+const READY_PATH = "/readyz";
+const REGISTRY_PATH = "/__od/registry";
+const API_PATH = "/api";
+const INSTALL_PATH = "/install.md";
+const OAUTH_METADATA_PATH = "/.well-known/:metadata{oauth-[^/]+}/*";
+const SERVICE_PREFIXES = ["/auth", "/mcp", "/oauth", "/connect", "/mcp-ui"];
+const GATEWAY_RESOURCES = new Set([
+  HEALTH_PATH,
+  READY_PATH,
+  REGISTRY_PATH,
+  CAMPAIGNS_PATH,
+  INSTALL_PATH,
+]);
+
+export function gatewayOwnsPath(path: string, prefixes: readonly string[]): boolean {
+  return (
+    GATEWAY_RESOURCES.has(path) ||
+    [API_PATH, ...SERVICE_PREFIXES, ...prefixes].some(
+      (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+    ) ||
+    /^\/\.well-known\/oauth-[^/]+(?:\/|$)/.test(path)
+  );
+}
 
 type GatewayEnv = { Bindings: HttpBindings };
 
@@ -43,8 +57,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
-  app.get("/healthz", (c) => c.json({ ok: true }));
-  app.get("/readyz", (c) => {
+  const fallback = options.localRouting ? options.localRouting.product : migration.product;
+  const prefixes = options.localRouting?.prefixes ?? ["/motion-api"];
+  app.get(HEALTH_PATH, (c) => c.json({ ok: true }));
+  app.get(READY_PATH, (c) => {
     c.header("Cache-Control", "no-store");
     if (options.isDraining?.()) {
       c.header("Connection", "close");
@@ -57,7 +73,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     c.header("Connection", "close");
     return c.json({ error: "gateway_draining" }, 503);
   });
-  app.get("/__od/registry", (c) => c.json(publishRegistry(options.registry)));
+  app.get(REGISTRY_PATH, (c) =>
+    c.json(publishRegistry(options.registry, options.localRouting?.product)),
+  );
   app.get(CAMPAIGNS_PATH, async (c) => {
     const { document, etag, serverTime } = await campaigns();
     c.header("Cache-Control", `public, max-age=${CAMPAIGNS_TTL_MS / 1000}`);
@@ -74,7 +92,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return c.json(document);
   });
 
-  async function forward(c: Context<GatewayEnv>, product: string): Promise<Response> {
+  async function forward(c: Context<GatewayEnv>, product: string | undefined): Promise<Response> {
+    if (!product) return c.json({ error: "product_disabled" }, 404);
     const serviceUrl = services.get(product);
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404);
     const allowedSharedCookie = sharedSessionCookies.get(product);
@@ -114,11 +133,14 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return response;
   }
 
-  app.all("/api/:product/*", (c) => {
+  app.all(`${API_PATH}/:product/*`, (c) => {
     const product = c.req.param("product");
-    return forward(c, services.has(product) ? product : migration.product);
+    return forward(c, services.has(product) ? product : fallback);
   });
-  for (const path of MIGRATION_ROUTES) app.all(path, (c) => forward(c, migration.product));
+  for (const prefix of new Set([API_PATH, ...SERVICE_PREFIXES, ...prefixes]))
+    app.all(`${prefix}/*`, (c) => forward(c, fallback));
+  app.all(OAUTH_METADATA_PATH, (c) => forward(c, fallback));
+  app.all(INSTALL_PATH, (c) => forward(c, fallback));
   if (options.shellDir)
     app.get("*", serveShell<GatewayEnv>(options.shellDir, options.shellHeaders));
 
