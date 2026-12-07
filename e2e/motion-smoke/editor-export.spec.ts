@@ -113,7 +113,8 @@ test("keeps Explore content below creative navigation at desktop widths", async 
     .filter({ visible: true });
   for (const width of [1440, 2000]) {
     await page.setViewportSize({ width, height: 1000 });
-    await expect(heading).toBeInViewport({ ratio: 1 });
+    // IntersectionObserver can report a ratio just below one for a fully visible fractional box.
+    await expect(heading).toBeInViewport({ ratio: 0.999999 });
     const bounds = await header.boundingBox();
     expect((await heading.boundingBox())?.y).toBeGreaterThanOrEqual(
       bounds ? bounds.y + bounds.height : Infinity,
