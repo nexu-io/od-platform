@@ -5,6 +5,8 @@ export const settingsSections = {
   appearance: "Appearance",
   privacy: "Privacy & data",
   mcp: "MCP",
+  help: "Help",
+  about: "About OpenDesign",
 } as const;
 
 export type SettingsSection = keyof typeof settingsSections;
