@@ -274,11 +274,15 @@ export function createShell(options: ShellOptions): Shell {
             explore && (pathname === explore || pathname.startsWith(`${explore}/`))
               ? "explore"
               : "studio";
-          const event = link.click(page, method);
+          const { event, remember } = link.click(page, method);
+          if (!sameTab) remember();
           await tracking.flushBeforeLeaving((signal) =>
             tracking.track(billingContext.trackingProduct, event, signal),
           );
-          if (sameTab && location.href === href) location.assign(link.href);
+          if (sameTab && location.href === href) {
+            location.assign(link.href);
+            remember();
+          }
         },
       };
     },

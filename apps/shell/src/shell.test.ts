@@ -486,7 +486,7 @@ describe("createShell", () => {
     ["", "#project/p_1"],
   ])("preserves the legacy root bookmark /%s%s with attribution", (query, hash) => {
     const { shell } = shellFor({ products: [{ name: "motion" }] });
-    for (const parameter of ["checkout=success", "utm_source=partner"]) {
+    for (const parameter of ["checkout=success", "utm_source=partner", "od_entry_source=partner"]) {
       const search = query ? `${query}&${parameter}` : `?${parameter}`;
       expect(shell.redirect({ pathname: "/", search, hash })).toBe(`/motion/${search}${hash}`);
     }

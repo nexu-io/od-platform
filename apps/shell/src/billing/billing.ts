@@ -90,7 +90,7 @@ function upgradeEvent(event: string, element: string, fields: Record<string, unk
 }
 
 export function createBilling(options: Options) {
-  const { session, links, campaigns, locale } = options;
+  const { session, links, campaigns } = options;
   const resolutionCap = serviceEndpoint(options.service, "account/resolution-cap");
   const listeners = new Set<() => void>();
   let upgrade: Upgrade | null = null;
@@ -128,7 +128,7 @@ export function createBilling(options: Options) {
       ...attribution,
       pricing: target,
       authHandoff: handoff,
-      locale,
+      locale: options.locale,
       requireAuth,
       ...(requireAuth && account.appUserId && { expectedAppUserId: account.appUserId }),
     });
@@ -152,18 +152,27 @@ export function createBilling(options: Options) {
     return {
       href,
       click(page: "explore" | "studio", method: "keyboard" | "pointer") {
-        const fields = entitlementFields("header_pricing", entryId, undefined);
-        checkout.remember({
-          at: at.getTime(),
-          product: product.trackingProduct,
-          fields,
-          scope: checkoutScope(account.account),
-        });
-        return billingEvent(
-          "ui_click",
-          { page_name: page, area: "header", element: "open_pricing" },
-          { ...fields, interaction_method: method },
-        );
+        const { billing } = account;
+        const hookId = "header_pricing";
+        return {
+          event: billingEvent(
+            "ui_click",
+            { page_name: page, area: "header", element: "open_pricing" },
+            { hook_id: hookId, entry_id: entryId, interaction_method: method },
+          ),
+          remember() {
+            checkout.remember({
+              at: at.getTime(),
+              product: product.trackingProduct,
+              fields: entitlementFields(
+                hookId,
+                entryId,
+                billing.available && billing.plan ? { userPlan: billing.plan } : undefined,
+              ),
+              scope: checkoutScope(account.account),
+            });
+          },
+        };
       },
     };
   }

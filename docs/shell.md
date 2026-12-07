@@ -559,9 +559,9 @@ at startup (`src/routing/redirects.ts`):
 - The most specific active rule wins segment by segment (static, then `:param`, then `*`).
   The `/studios/game/*` rule takes precedence over `/studios/:studioId`.
 - The query string and the hash are kept; `*` keeps the rest of the path.
-- Checkout returns on `/` with `checkout=success` or `checkout=cancel` use the `/explore`
-  rule after checking for legacy page, project and session bookmarks and the `templates=1`
-  and `hostChrome=1` overlays.
+- Root URLs with `utm_*` or `od_entry_*` attribution and checkout returns with `checkout=success`
+  or `checkout=cancel` use the `/explore` rule after checking for legacy page, project and session
+  bookmarks and the `templates=1` and `hostChrome=1` overlays.
 - `{ "from": "/", "when": "query-or-hash" }` sends old links on `/` that carry a query string
   or a hash to `/motion/` as they are; Motion reads them (B3). `/` without either goes to
   `home`.

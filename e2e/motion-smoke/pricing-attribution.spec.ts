@@ -3,10 +3,16 @@ import { motionSmoke } from "../env.ts";
 import { motionPaths } from "./motion-api.ts";
 
 type Event = { event: string; properties: Record<string, unknown> };
+type ProxyEvent = Event & { event_id: string };
+type TracertEvent = Event & { id: string };
 
 const collect = "/a1-tracking-collect";
 const handoff = "/auth/upgrade-handoff";
 const source = "openmotion_manage_subscription";
+const arrivalId = "00000000-0000-4000-8000-000000000001";
+const isPageView = ({ event }: Event) => event === "page_view";
+const isPricingClick = ({ event, properties }: Event) =>
+  event === "ui_click" && properties.element === "open_pricing";
 
 test.skip(
   Boolean(motionSmoke.baseURL) || motionSmoke.image === "od-platform-gateway:compat",
@@ -47,12 +53,12 @@ for (const interaction of ["pointer", "keyboard"] as const) {
         },
       }),
     );
-    const proxy: Event[] = [];
-    const tracert: Event[] = [];
+    const proxy: ProxyEvent[] = [];
+    const tracert: TracertEvent[] = [];
     await context.route(`**${motionPaths.tracking}`, (route) => {
       const request = route.request();
       if (request.method() === "POST") {
-        const { events } = request.postDataJSON() as { events: Event[] };
+        const { events } = request.postDataJSON() as { events: ProxyEvent[] };
         proxy.push(...events);
         return route.fulfill({ json: { accepted: true } });
       }
@@ -61,7 +67,7 @@ for (const interaction of ["pointer", "keyboard"] as const) {
       });
     });
     await context.route(`**${collect}`, (route) => {
-      const { batch } = route.request().postDataJSON() as { batch: (Event & { id: string })[] };
+      const { batch } = route.request().postDataJSON() as { batch: TracertEvent[] };
       tracert.push(...batch);
       return route.fulfill({
         json: {
@@ -71,14 +77,17 @@ for (const interaction of ["pointer", "keyboard"] as const) {
         },
       });
     });
-    await context.route(`**${handoff}?*`, (route) =>
-      route.fulfill({ contentType: "text/html", body: "<title>Pricing handoff</title>" }),
-    );
+    let proxyClicks: ProxyEvent[] = [];
+    let tracertClicks: TracertEvent[] = [];
+    await context.route(`**${handoff}?*`, (route) => {
+      proxyClicks = proxy.filter(isPricingClick);
+      tracertClicks = tracert.filter(isPricingClick);
+      return route.fulfill({ contentType: "text/html", body: "<title>Pricing handoff</title>" });
+    });
 
-    const suffix = `?utm_source=a1&utm_content=explore%20test&od_entry_source=${source}&od_entry_id=00000000-0000-4000-8000-000000000001`;
+    const suffix = `?utm_source=a1&utm_content=explore%20test&od_entry_source=arrival-test&od_entry_id=${arrivalId}`;
     await page.goto(`/${suffix}`);
     await expect(page).toHaveURL((url) => url.pathname + url.search === `/motion/explore${suffix}`);
-    const isPageView = ({ event }: Event) => event === "page_view";
     for (const events of [proxy, tracert]) {
       await expect.poll(() => events.find(isPageView)?.properties.page_name).toBe("explore");
     }
@@ -97,6 +106,7 @@ for (const interaction of ["pointer", "keyboard"] as const) {
     await expect(page).toHaveTitle("Pricing handoff");
     const params = Object.fromEntries(new URL(navigation.url()).searchParams);
     expect(params.od_entry_id).toBe(link.searchParams.get("od_entry_id"));
+    expect(params.od_entry_id).not.toBe(arrivalId);
     expect(params).toEqual({
       targetPath: "/pricing",
       ...(signedIn && { requireAuth: "1", expectedAppUserId: "test-app-user" }),
@@ -115,18 +125,16 @@ for (const interaction of ["pointer", "keyboard"] as const) {
       interaction_method: interaction,
       entry_id: params.od_entry_id,
     };
-    const isPricingClick = ({ event, properties }: Event) =>
-      event === "ui_click" && properties.element === "open_pricing";
-    for (const events of [proxy, tracert]) {
-      await expect
-        .poll(() => events.filter(isPricingClick))
-        .toEqual([
-          expect.objectContaining({
-            event: "ui_click",
-            properties: expect.objectContaining(expected),
-          }),
-        ]);
+    for (const events of [proxyClicks, tracertClicks]) {
+      expect(events).toEqual([
+        expect.objectContaining({
+          event: "ui_click",
+          properties: expect.objectContaining(expected),
+        }),
+      ]);
     }
+    expect(proxyClicks[0]?.event_id).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(tracertClicks[0]?.id).toBe(proxyClicks[0]?.event_id);
     await info.attach("attribution", {
       contentType: "application/json",
       body: JSON.stringify(
@@ -137,8 +145,9 @@ for (const interaction of ["pointer", "keyboard"] as const) {
           pageViews: [proxy.find(isPageView), tracert.find(isPageView)].map(
             (event) => event?.properties.page_name,
           ),
-          proxy: proxy.filter(isPricingClick).map(({ properties }) => properties),
-          tracert: tracert.filter(isPricingClick).map(({ properties }) => properties),
+          proxy: proxyClicks.map(({ properties }) => properties),
+          tracert: tracertClicks.map(({ properties }) => properties),
+          eventId: proxyClicks[0]?.event_id,
         },
         null,
         2,
