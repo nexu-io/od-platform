@@ -154,6 +154,11 @@ redirect. It inserts the loading markup into `#root` and publishes module preloa
 and in its `Link` header. The registry and the build artifact contain public data. The gateway
 keeps the artifact itself outside the public static route.
 
+The shell keeps the injected surface visible until the product and its header slots are ready. It
+switches to the mounted product with a view transition when supported and follows the user's
+reduced-motion preference. The shell serves Albert Sans, used for shared header text and responsive
+navigation measurements. The font is distributed under the [SIL Open Font License](../apps/shell/public/fonts/Albert-Sans-OFL.txt).
+
 The shell needs a product's manifest before it loads the product's code: the navigation, the
 display name and negotiation use it. A **source** pairs the two:
 

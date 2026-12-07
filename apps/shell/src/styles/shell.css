@@ -18,6 +18,16 @@
 @import "./motion-header.css";
 @source "../";
 
+@layer od.base {
+  @font-face {
+    font-family: "Albert Sans";
+    src: url("./AlbertSans-VariableFont_wght.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+  }
+}
+
 @layer od.components {
   .od-frame {
     display: flex;

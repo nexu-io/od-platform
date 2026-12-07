@@ -70,16 +70,25 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const [presented, setPresented] = useState(false);
   useLayoutEffect(() => {
     if (!ready || presented) return;
-    let frameId = requestAnimationFrame(() => {
-      // Let the product's responsive layout measure the populated slots before the first visible frame.
+    let frameId = 0;
+    let active = true;
+    void document.fonts.ready.then(() => {
+      if (!active) return;
       frameId = requestAnimationFrame(() => {
-        finishProductStartup(product.name, () => {
-          setPresentedOwner?.(owner);
-          setPresented(true);
+        // Let the product's responsive layout measure the populated slots before the first visible frame.
+        frameId = requestAnimationFrame(() => {
+          finishProductStartup(product.name, () => {
+            if (!active) return;
+            setPresentedOwner?.(owner);
+            setPresented(true);
+          });
         });
       });
     });
-    return () => cancelAnimationFrame(frameId);
+    return () => {
+      active = false;
+      cancelAnimationFrame(frameId);
+    };
   }, [header, owner, presented, product.name, ready, setPresentedOwner]);
   useEffect(() => {
     const element = container.current;
@@ -186,7 +195,9 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
 
 function ProductLoading({ product }: { product: ShellProduct }) {
   const frame = useOutletContext<ProductHeaderContext | null>();
-  if (hasInjectedStartup(product.name)) return <ProductStartup product={product.name} />;
+  if (product.manifest?.od.app?.loading?.providesHeader || hasInjectedStartup(product.name)) {
+    return <ProductStartup product={product.name} />;
+  }
   return (
     <div className="od-product-loading" data-od-product-pending={product.name}>
       <header className="od-product-loading__header">

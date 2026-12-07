@@ -25,7 +25,7 @@ export function MotionHeaderControls({
   const quota = signedIn && billing.available ? billing.quota?.remainingPercent : undefined;
 
   return (
-    <div className="od-frame__actions od-motion-header-controls">
+    <div className="od-motion-header-controls">
       {pricing && <PricingEntry pricing={pricing} badge={badge} motion />}
       <button
         type="button"

@@ -1,4 +1,12 @@
 @layer od.components {
+  .od-motion-header-controls {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+
   .od-motion-pricing {
     position: relative;
     display: inline-flex;
@@ -113,8 +121,8 @@
     }
   }
 
-  @container (max-width: 560px) {
-    [data-od-header-slot="actions"] .od-motion-header-controls {
+  @media (max-width: 560px) {
+    .od-motion-header-controls {
       gap: 2px;
     }
   }
