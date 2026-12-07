@@ -32,18 +32,37 @@ describe("gateway", () => {
 
     const api = await gateway.request("/api/motion/runtime-config", documentRequest);
     expect(api.status).toBe(503);
+    expect(api.headers.get("Cache-Control")).toBe("no-store");
     expect(await api.json()).toEqual({ error: "gateway_draining" });
 
     const asset = await gateway.request("/assets/app-12345678.js", {
       headers: { Accept: "*/*", "Sec-Fetch-Dest": "script" },
     });
     expect(asset.status).toBe(503);
+    expect(asset.headers.get("Cache-Control")).toBe("no-store");
     expect(await asset.json()).toEqual({ error: "gateway_draining" });
   });
 
   it("publishes only enabled products, without service URLs", async () => {
     const res = await createGateway({ registry }).request("/__od/registry");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(await res.json()).toEqual({ products: [{ name: "motion" }] });
+  });
+
+  it("does not cache unexpected gateway failures", async () => {
+    const error = new Error("campaign clock failed");
+    const log = vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    const gateway = createGateway({
+      registry,
+      campaignClock: () => {
+        throw error;
+      },
+    });
+    const response = await gateway.request("/__od/campaigns");
+    expect(response.status).toBe(500);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(log).toHaveBeenCalledWith(error);
+    log.mockRestore();
   });
 
   it("publishes each enabled product's features, and home and links", async () => {
@@ -433,6 +452,7 @@ describe("gateway: upstream failures and cancellation", () => {
     });
     const res = await gateway.request("/api/motion/projects");
     expect(res.status).toBe(502);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(await res.json()).toEqual({ error: "upstream_unavailable", product: "motion" });
   });
 
@@ -458,6 +478,7 @@ describe("gateway: upstream failures and cancellation", () => {
     await vi.advanceTimersByTimeAsync(500);
     const res = await pending;
     expect(res.status).toBe(504);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(signal?.aborted).toBe(true);
     expect(await res.json()).toEqual({ error: "upstream_timeout", product: "motion" });
   });

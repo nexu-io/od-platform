@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
+import { RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
 import { createGateway } from "./app.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
@@ -56,6 +57,8 @@ describe("gateway shell", () => {
       "assets/app-aB2_cD3-.js": "fixture script",
       "assets/icon.svg": "<svg/>",
       "assets/help.html": "<!doctype html><title>Help</title>",
+      [`${RETAINED_ASSETS}/assets/app-aB2_cD3-.js`]: "previous script",
+      [`${RETAINED_ASSETS}/assets/old-12345678.js`]: "old chunk",
       "favicon.svg": "static collision",
       ".vite/manifest.json": "{}",
       "assets/.internal.json": "{}",
@@ -268,7 +271,7 @@ describe("gateway shell", () => {
   ])("rejects a static request through an out-of-root link at %s", async (path) => {
     const response = await gateway().request(path, { headers: accept });
     expect.soft(response.status).toBe(404);
-    expect.soft(response.headers.get("cache-control")).toBeNull();
+    expect.soft(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.text()).not.toContain(outsideBody);
   });
 
@@ -458,6 +461,8 @@ describe("gateway shell", () => {
   it.each([
     ["/assets/app-aB2_cD3-.js", "GET", "public, max-age=31536000, immutable", "fixture script"],
     ["/assets/app-aB2_cD3-.js", "HEAD", "public, max-age=31536000, immutable", ""],
+    ["/assets/old-12345678.js", "GET", "public, max-age=31536000, immutable", "old chunk"],
+    ["/assets/old-12345678.js", "HEAD", "public, max-age=31536000, immutable", ""],
     ["/assets/icon.svg", "GET", "no-cache", "<svg/>"],
     ["/index.html", "GET", "no-store", page],
   ])("serves %s (%s) with cache policy %s", async (path, method, cache, body) => {
@@ -474,6 +479,8 @@ describe("gateway shell", () => {
     ["/assets/missing.js", "GET", "text/html"],
     ["/assets/missing.js/", "GET", "text/html"],
     ["/assets/subdir/missing", "GET", "text/html"],
+    ["/assets/expired-12345678.js", "HEAD", "*/*"],
+    [`/${RETAINED_ASSETS}/assets/old-12345678.js`, "GET", "*/*"],
     ["/motion/.well-known/missing", "GET", "*/*"],
     ["/favicon.ico", "GET", "*/*"],
     ["/sitemap.xml", "GET", "*/*"],
@@ -483,6 +490,7 @@ describe("gateway shell", () => {
   ])("leaves %s (%s, Accept %s) as a 404", async (path, method, header) => {
     const response = await gateway().request(path, { method, headers: { accept: header } });
     expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.text()).not.toContain(page);
   });
 

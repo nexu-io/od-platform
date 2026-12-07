@@ -72,3 +72,20 @@ repository root and open `http://localhost:8787/motion/explore`.
 OD_SHELL_DIR="$PWD/.compose/dist" OD_REGISTRY_PATH="$PWD/compose/registry.motion.json" \
   node apps/gateway/src/main.ts
 ```
+
+### Shell assets across releases
+
+Composed publications carry the hashed `/assets/` files from the last three successful
+composed main push publications in GHCR and up to three successful composed manual
+publications since the oldest of those pushes. Main publication runs queue through image
+smoke and registration. Each build attempt gets a separate tag for resolving its digest.
+When bootstrapping history from earlier main pushes, the build resolves their full SHA
+tags. The build copies only the source image's current assets and deduplicates them by
+filename and contents. Missing assets return `404` with `Cache-Control: no-store`.
+
+If a lane still serves a release outside that window, list its gateway digest
+(`sha256:…`) or full commit SHA in the `OD_GATEWAY_ASSET_SEEDS` Actions repository
+variable, one per line, before building the replacement image. Rollbacks to an
+earlier image also restore its own retention set. Tabs loaded from a newer release
+can fail to load its chunks after rollback. Check asset coverage against the
+active image before a cutover or rollback.

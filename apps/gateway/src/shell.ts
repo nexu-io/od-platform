@@ -7,6 +7,7 @@ import type { Env, MiddlewareHandler } from "hono";
 import { getMimeType } from "hono/utils/mime";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
+import { HASHED_ASSET, RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
 import {
   compileRedirects,
   isShellPage,
@@ -29,7 +30,6 @@ const RESERVED_PATH =
 const RESERVED_MIGRATION_PATHS = [...migration.prefixes, ...migration.paths];
 const ASSET_PATH = /^\/assets(?:\/|$)/i;
 const LEGACY_ASSETS_PAGE = /^\/assets(?:\/[a-z0-9_~-]+)?\/?$/i;
-const HASHED_ASSET = /^\/assets\/[^/]+-[\w-]{8}\.[^/]+$/;
 const INVALID_STATIC_PATH = /[%\\]|\/\//;
 
 export const unavailablePage = `<!doctype html>
@@ -109,6 +109,9 @@ export function serveShell<E extends Env>(
     }
     let file =
       path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
+    if (file === undefined && HASHED_ASSET.test(path) && !INVALID_STATIC_PATH.test(path)) {
+      file = resolveShellFile(rootDir, join(RETAINED_ASSETS, path));
+    }
     if (file === null) return next();
     const indexPath = join(rootDir, "index.html");
     const location = !file || file.filename === indexPath ? new URL(c.req.url) : undefined;
@@ -171,7 +174,8 @@ export function serveShell<E extends Env>(
             response.headers.set(name, value);
           }
         }
-      } else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
+      } else if (!response.ok) cache = "no-store";
+      else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
       response.headers.set("Cache-Control", cache);
     }
     return response;

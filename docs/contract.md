@@ -577,9 +577,9 @@ Products share one document with the shell and with each other. A product must n
    `i18n@1`. Do not let an i18n provider write `lang`, the title or `<meta>` tags.
 4. **The page itself.** Products must not reload the page: no `location.reload()`, no
    assignment to `location` to start over, and no listener for `vite:preloadError`. When a
-   lazily loaded chunk fails after a deploy, the shell reloads once and, within a cooldown,
-   lets later failures through so a chunk that is really gone cannot loop; the product's
-   route then shows a notice. A product that needs fresh code asks the user to reload.
+   lazily loaded chunk fails after a deploy, the shell shows a refresh notice and attempts
+   one automatic reload per tab. Later failures reach the caller. A product that needs
+   fresh code asks the user to reload.
 5. **`document.body`.** A product renders inside its mount element only. Portals (menus,
    dialogs, toasts, tooltips) go into a container inside `el`, not into `document.body`:
    outside `el` they lose the product's scope and theme markers (theme and tokens, below),

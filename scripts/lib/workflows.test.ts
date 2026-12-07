@@ -40,6 +40,13 @@ describe("release-dev-runtime.yml", () => {
   });
 });
 
+it("queues complete main gateway publications so adjacent releases can share history", () => {
+  const publish = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
+  const concurrency = /^concurrency:\n((?: {2}.*\n)*)/m.exec(publish)?.[1] ?? "";
+  expect(concurrency).toContain("github.ref == 'refs/heads/main' && 'main' || github.sha");
+  expect(concurrency).toMatch(/^ {2}queue: max$/m);
+});
+
 describe.each(workflows)("%s", (name) => {
   const text = readFileSync(join(WORKFLOWS, name), "utf8");
   const uses = [...text.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)(.*)$/gm)].map((match) => ({
