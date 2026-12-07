@@ -109,7 +109,11 @@ export function editorScenarios() {
       const layer = page.locator('[data-layer-index]:has([data-layer-kind="text"])').first();
       await layer.press("Enter", { timeout: 12_000 });
       await page.getByRole("tab", { name: "Design", exact: true }).click();
-      await expect(page.locator('[data-flat-panel-body="true"]:visible')).toBeVisible();
+      const content = page
+        .locator(".motion-inspector-surface")
+        .getByRole("textbox", { name: "Content", exact: true });
+      await expect(content).toBeVisible();
+      await expect(content).toHaveValue(/\S/);
     }),
     editorScenario("export", "content", async (page) => {
       await exportDialog(page);
