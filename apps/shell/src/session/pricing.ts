@@ -28,8 +28,12 @@ export function isConsoleHandoffPath(path: string) {
   return matchesPath(path, consolePaths);
 }
 
+export function isPublicPricingPath(path: string) {
+  return matchesPath(path, publicPricingPaths);
+}
+
 function isHandoffPath(path: string) {
-  return matchesPath(path, publicPricingPaths) || isConsoleHandoffPath(path);
+  return isPublicPricingPath(path) || isConsoleHandoffPath(path);
 }
 
 export type PricingAttribution = {

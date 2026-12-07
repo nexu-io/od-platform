@@ -62,6 +62,11 @@ export interface Shell {
   models: ReturnType<typeof createModels>;
   campaigns: ReturnType<typeof createCampaignRuntime>;
   startBilling(): void;
+  headerPricingLink(
+    entryId: string,
+  ):
+    | { href: string; open(method: "keyboard" | "pointer", sameTab: boolean): Promise<void> }
+    | undefined;
   campaignPricingLink(pricing: string, badge: CampaignView): string;
   openCampaignCheckout(
     request: CheckoutRequest,
@@ -255,6 +260,32 @@ export function createShell(options: ShellOptions): Shell {
         billing.start();
       }
     },
+    headerPricingLink(entryId) {
+      const product = currentProduct();
+      const billingContext = billingProduct(product);
+      const link = billing.headerPricingLink(billingContext, entryId);
+      if (!link) return;
+      return {
+        href: link.href,
+        async open(method, sameTab) {
+          const explore = product && `${product.basePath}/explore`;
+          const { href, pathname } = location;
+          const page =
+            explore && (pathname === explore || pathname.startsWith(`${explore}/`))
+              ? "explore"
+              : "studio";
+          const { event, remember } = link.click(page, method);
+          if (!sameTab) remember();
+          await tracking.flushBeforeLeaving((signal) =>
+            tracking.track(billingContext.trackingProduct, event, signal),
+          );
+          if (sameTab && location.href === href) {
+            location.assign(link.href);
+            remember();
+          }
+        },
+      };
+    },
     campaignPricingLink(pricing, badge) {
       const at = new Date();
       const product = billingProduct(currentProduct());
@@ -300,7 +331,7 @@ export function createShell(options: ShellOptions): Shell {
       if (productRoute && !bookmark) return null;
       let targetPath = pathname;
       if (bookmark) targetPath = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
-      else if (pathname === "/" && isCheckoutHome(location.search, location.hash))
+      else if (pathname === "/" && isAttributedHome(location.search, location.hash))
         targetPath = "/explore";
       return matchRedirect(rules, { ...location, pathname: targetPath }, isInAppPath)?.to ?? null;
     },
@@ -355,11 +386,13 @@ export function createShell(options: ShellOptions): Shell {
 /** @internal Re-exported for existing shell callers. */
 export { shellOffer };
 
-function isCheckoutHome(search: string, hash: string): boolean {
+function isAttributedHome(search: string, hash: string): boolean {
   const query = new URLSearchParams(search);
   const checkout = query.get("checkout");
   return (
-    (checkout === "success" || checkout === "cancel") &&
+    (checkout === "success" ||
+      checkout === "cancel" ||
+      [...query.keys()].some((key) => key.startsWith("utm_") || key.startsWith("od_entry_"))) &&
     !["page", "project", "session"].some((key) => query.has(key)) &&
     query.get("templates") !== "1" &&
     query.get("hostChrome") !== "1" &&

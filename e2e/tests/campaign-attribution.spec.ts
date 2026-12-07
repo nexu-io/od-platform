@@ -444,35 +444,20 @@ test.describe("Pricing badge entry", () => {
     expect(entries.size).toBe(clicks.length);
   });
 
-  test("leaves the Pricing entry as it was without an active campaign", async ({
+  test("keeps an internal Pricing alias as a shell link without an active campaign", async ({
     page,
     upstream,
   }) => {
     await page.route(campaignRoute, (route) =>
       route.fulfill({ json: { ...campaignDocument(campaign, at), campaigns: [] } }),
     );
-    for (const pricing of [https, internal]) {
-      upstream.pricing = pricing;
-      await visit(page);
-      const link = page.getByRole("link", { name: "Pricing", exact: true });
-      const local = pricing.startsWith("/");
-      expect(
-        await link.evaluate((element) =>
-          Object.fromEntries([...element.attributes].map(({ name, value }) => [name, value])),
-        ),
-      ).toEqual(
-        local ? { href: pricing } : { href: pricing, target: "_blank", rel: "noopener noreferrer" },
-      );
-      if (local) {
-        await link.click();
-        await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
-        expect(page.url()).toBe(new URL(pricing, page.url()).href);
-      } else {
-        const tab = await opened(page, () => link.click());
-        expect(tab.url()).toBe(pricing);
-        await tab.close();
-      }
-    }
+    upstream.pricing = internal;
+    await visit(page);
+    const link = page.getByRole("link", { name: "Pricing", exact: true });
+    await expect(link).toHaveAttribute("href", internal);
+    await link.click();
+    await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+    expect(page.url()).toBe(new URL(internal, page.url()).href);
     expect(
       upstream.telemetry.filter(({ properties }) => properties.element === "open_pricing"),
     ).toEqual([]);

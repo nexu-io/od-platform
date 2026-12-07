@@ -10,6 +10,8 @@ const shellOrigin = "https://shell.invalid";
 const pricingOrigin = "https://pay.invalid";
 const handoff = "/auth/upgrade-handoff";
 const entryId = "7d1c6f4e-6a1f-4c55-9a43-0c7a4a0a8f11";
+const targetPath = (href: string | undefined) =>
+  new URL(href!, shellOrigin).searchParams.get("targetPath");
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -110,6 +112,33 @@ function fixture({
     url: () => new URL(assign.mock.lastCall![0], shellOrigin),
   };
 }
+
+it("updates the header handoff locale and retains the prior plan for checkout return", () => {
+  const { billing, options } = fixture();
+  const product = options.homeProduct();
+  expect(targetPath(billing.headerPricingLink(product, entryId)?.href)).toBe("/zh/pricing");
+
+  options.locale = "en";
+  const link = billing.headerPricingLink(product, entryId)!;
+  expect(targetPath(link.href)).toBe("/pricing");
+  const { event, remember } = link.click("explore", "keyboard");
+  expect(event).toEqual({
+    event: "ui_click",
+    properties: {
+      page_name: "explore",
+      area: "header",
+      element: "open_pricing",
+      hook_id: "header_pricing",
+      entry_id: entryId,
+      interaction_method: "keyboard",
+    },
+  });
+  expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+  remember();
+  expect(JSON.parse(options.storage.get("billing.pending-checkout", "session")!)).toMatchObject({
+    fields: { entry_id: entryId, user_plan: "plus" },
+  });
+});
 
 it.each([
   ["case", "https://PAY.INVALID/pricing/", true],

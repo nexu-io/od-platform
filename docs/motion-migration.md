@@ -255,8 +255,10 @@ Today Motion's index route reads old links on `/` itself (`LegacyQueryRedirect`,
 `studio/src/router/LegacyQueryRedirect.tsx`): `/?page=<page>` bookmarks, links that open a
 project, and the links of DSH embeds.
 
-- **The rule.** After handling shell settings bookmarks and checkout returns, the shell sends root
-  URLs with a query or hash to `/motion/` and preserves both. The `query-or-hash` rule in
+- **The rule.** Checkout returns and root URLs with `utm_*` or `od_entry_*` parameters go to
+  `/motion/explore` when no legacy bookmark selects another destination. After handling these and
+  shell settings bookmarks, the shell sends root URLs with a query or hash to `/motion/` and
+  preserves both. The `query-or-hash` rule in
   `registry/redirects.json` is covered by `redirects.test.ts` and `redirects.spec.ts`.
   - `/?page=skills` → `/motion/?page=skills`
   - `/?project=p_1#project/p_1` → `/motion/?project=p_1#project/p_1`
