@@ -23,7 +23,11 @@ x-motion-models: &motion-models
   MODEL_GATEWAY_MODE: mock
   OPENDESIGN_BILLING_SYNC_ENABLED: "false"
 x-motion-worker-dependencies: &motion-worker-dependencies
+  postgres:
+    condition: service_healthy
   redis:
+    condition: service_healthy
+  s3:
     condition: service_healthy
   db-migrate:
     condition: service_completed_successfully
@@ -57,7 +61,11 @@ services:
     image: *motion-api-image
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
+        condition: service_healthy
+      s3:
         condition: service_healthy
       catalog-sync:
         condition: service_completed_successfully
@@ -121,6 +129,10 @@ services:
     image: ${OPENMOTION_CATALOG_SYNC_IMAGE:-ghcr.io/nexu-io/openmotion-catalog-sync@sha256:ed819b17e3f562ddea42c3ade9b12464e3255ec05a9187de8c3998e3aa167732}
     command: ["node", "--experimental-strip-types", "scripts/sync-catalog-cas.ts", "--builtin-only"]
     depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
       db-migrate:
         condition: service_completed_successfully
       s3-init:
