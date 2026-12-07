@@ -82,7 +82,7 @@ for (const interaction of ["pointer", "keyboard"] as const) {
 
     const header = page.getByRole("banner");
     const pricing = header.getByRole("link", { name: "Pricing", exact: true });
-    await header.getByRole("button", { name: "Account", exact: true }).click();
+    await header.getByRole("button", { name: "Account menu", exact: true }).click();
     await expect(
       header.getByRole("button", { name: signedIn ? "Sign out" : "Sign in" }),
     ).toBeVisible();

@@ -232,7 +232,7 @@ test("keeps the Motion editor header during and after lazy Export loading", asyn
   await expectMotionEditorChrome(page);
 });
 
-test("keeps the Motion editor header through layout menus and the connection dialog", async ({
+test("keeps the Motion editor header through layout, MCP and version history overlays", async ({
   page,
 }) => {
   test.skip(motionSmoke.compatibility || Boolean(motionSmoke.baseURL), "Uses the composed fixture");
@@ -250,12 +250,15 @@ test("keeps the Motion editor header through layout menus and the connection dia
   const popover = editor.getByRole("dialog", { name: "MCP", exact: true });
   await expect(popover).toBeVisible();
   await expectMotionEditorChrome(page);
-  await popover.getByRole("button", { name: "Connection help" }).click();
-  const settings = editor.getByRole("dialog", { name: "Connect Agent" });
-  await expect(settings.getByRole("combobox", { name: "Agent client" })).toBeVisible();
+  await popover.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(popover).toBeHidden();
+
+  await editor.getByRole("button", { name: "Version history", exact: true }).click();
+  const history = editor.getByTestId("history-popover");
+  await expect(history.getByText("Version history", { exact: true })).toBeVisible();
   await expectMotionEditorChrome(page);
-  await settings.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(settings).toBeHidden();
+  await history.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(history).toBeHidden();
   await expectMotionEditorChrome(page);
 });
 

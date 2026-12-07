@@ -58,7 +58,7 @@ for (const width of [390, 1440]) {
       );
 
       const header = page.locator(".om-app-header");
-      const button = header.getByRole("button", { name: "Account", exact: true });
+      const button = header.getByRole("button", { name: "Account menu", exact: true });
       const avatar = button.locator(".om-avatar");
       const outline = avatar.locator(".om-default-avatar-icon-outline");
       const solid = avatar.locator(".om-default-avatar-icon-solid");

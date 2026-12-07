@@ -85,7 +85,7 @@ export function MotionHeaderControls({
       <button
         type="button"
         className="od-motion-account-trigger om-nav-item om-account-trigger"
-        aria-label={t("Account")}
+        aria-label={t("Account menu")}
         title={t("Account menu")}
         aria-expanded={expanded}
         aria-controls={menu}

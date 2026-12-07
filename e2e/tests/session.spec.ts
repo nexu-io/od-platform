@@ -232,7 +232,7 @@ test("shows workspace, balance and expired-session actions in the product accoun
   upstream.signedIn = true;
   await page.goto("/alpha/explore?productHeader=account-menu");
   const header = page.getByRole("banner", { name: "Alpha header" });
-  const trigger = header.getByRole("button", { name: "Account", exact: true });
+  const trigger = header.getByRole("button", { name: "Account menu", exact: true });
   await expect(account(page)).toContainText('"state":"signed-in"');
   await trigger.click();
   const workspace = header.getByRole("combobox", { name: "Workspace", exact: true });
