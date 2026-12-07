@@ -13,6 +13,11 @@ const brandNavigation = 'nav[aria-label="Brand Kit"]';
 const brandKitReady = `${brandNavigation}, .om-explore-features`;
 const settingsPanel = ".om-settings-center, .od-settings";
 const mcp = ".om-mcp-page";
+const claudeMcp = "/mcp-setup/claude";
+
+async function expectClaudeMcp(page: Page) {
+  await expect(page.getByRole("tab", { name: "Claude Code", selected: true })).toBeVisible();
+}
 const settingsSections = [
   "",
   "account",
@@ -129,8 +134,17 @@ const scenarios: VisualScenario[] = [
     };
   }),
   studio("mcp", "/mcp-setup", mcp),
-  studio("mcp-claude-code", "/mcp-setup/claude-code", mcp),
-  studio("mcp-manual", "/mcp-setup/claude-code?setup=manual", mcp),
+  { ...studio("mcp-claude-code", claudeMcp, mcp), interact: expectClaudeMcp },
+  {
+    ...studio("mcp-manual", `${claudeMcp}?setup=manual`, mcp),
+    interact: async (page) => {
+      await expectClaudeMcp(page);
+      await expect(page.getByRole("button", { name: "Manual setup", exact: true })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    },
+  },
 ];
 
 registerVisualScenarios(
