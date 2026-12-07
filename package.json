@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "pnpm --filter @opendesignai/shell dev",
-    "build": "pnpm -r --filter '!@opendesignai/shell' --workspace-concurrency=1 run build && pnpm --filter @opendesignai/shell build --manifest",
+    "build": "pnpm -r --filter '!@opendesignai/shell' --filter '!@opendesignai/dev-runtime' --workspace-concurrency=1 run build && pnpm --filter @opendesignai/shell build --manifest && pnpm --filter @opendesignai/dev-runtime build",
     "typecheck": "tsc -p scripts && pnpm -r --workspace-concurrency=1 run typecheck",
     "test": "vitest run",
     "e2e": "pnpm --filter @opendesignai/e2e e2e",
@@ -18,12 +18,13 @@
     "size": "od-harness size",
     "ratchet": "od-harness ratchet --base origin/main",
     "verify": "od-harness verify",
-    "check": "pnpm verify --ci --base origin/main && pnpm format:check && pnpm build && pnpm size:first-load && pnpm campaigns:check && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm license:check && pnpm knip",
+    "check": "pnpm verify --ci --base origin/main && pnpm format:check && pnpm build && pnpm size:first-load && pnpm campaigns:check && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm dev-runtime:pack && pnpm license:check && pnpm knip",
     "size:first-load": "node scripts/check-first-load.ts",
     "campaigns:check": "node scripts/check-campaigns.ts",
     "api:check": "node scripts/check-api.ts --merge-base origin/main",
     "api:update": "pnpm --filter @opendesignai/contracts --filter @opendesignai/shell-sdk build && node scripts/check-api.ts --update --merge-base origin/main",
     "contract:pack": "node scripts/check-contract-pack.ts",
+    "dev-runtime:pack": "node scripts/check-dev-runtime-pack.ts",
     "license:check": "node scripts/check-license.ts",
     "compose:motion": "node scripts/compose-motion.ts"
   },

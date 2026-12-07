@@ -372,6 +372,50 @@ to the live product bridges.
 
 All four use the in-page bridge and browser state.
 
+## Develop a product in the shell
+
+Install the development runtime in a product repository and add its plugin to the
+product's Vite 8 config.
+
+```sh
+npm install -D @opendesignai/dev-runtime@alpha
+```
+
+```ts
+import { odDevShell } from "@opendesignai/dev-runtime/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    react(),
+    odDevShell({
+      entry: "/src/app.tsx",
+      home: "/alpha/explore",
+      serviceUrl: "http://127.0.0.1:4173",
+      services: { product: "/acme-api", auth: "/auth" },
+      sharedSessionCookies: { alpha: "alpha_session" },
+    }),
+  ],
+});
+```
+
+Start the product's Vite dev server and open its URL. The same origin serves the
+prebuilt shell, the gateway and the product's Vite modules. Vite applies the
+product's HTML transforms and handles refresh and hot updates. The `entry` points
+to the dev module exporting `mount` from the product's Vite root. Set
+`manifestPath` to override the default `open-design.json` in that root.
+
+Omit `serviceUrl` to mount the product with no backend. The gateway publishes the
+product and its `features` and reports its API as disabled. With a backend, the
+gateway forwards the product API and the prefixes configured in `services`.
+The shell uses `services.product` for its product-backed capabilities.
+
+Saving the manifest re-runs capability negotiation and reloads open pages.
+`/__od/dev/status` returns the current result, the shell and contracts versions
+and suggested fixes. Set `strictNegotiation: true` to stop the dev server when
+negotiation fails at startup or after a manifest edit.
+
 ## Frame
 
 The product switcher lists the enabled products and their localized titles. Primary links

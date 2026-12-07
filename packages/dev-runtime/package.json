@@ -1,8 +1,14 @@
 {
   "name": "@opendesignai/dev-runtime",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0-alpha.0",
+  "private": false,
+  "description": "Run a product inside the OpenDesign shell with a single Vite development server.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nexu-io/od-platform.git",
+    "directory": "packages/dev-runtime"
+  },
   "files": [
     "dist"
   ],
@@ -11,18 +17,41 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "default": "./dist/vite.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "tag": "alpha"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "node scripts/build.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@opendesignai/contracts": "workspace:*"
+    "@hono/node-server": "catalog:",
+    "@opendesignai/contracts": "workspace:*",
+    "hono": "catalog:"
   },
   "devDependencies": {
+    "@arethetypeswrong/core": "catalog:",
     "@types/node": "catalog:",
+    "publint": "catalog:",
     "tsdown": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  },
+  "peerDependencies": {
+    "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
   }
 }

@@ -1,8 +1,6 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "declaration": true,
-    "isolatedDeclarations": true,
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },

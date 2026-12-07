@@ -15,7 +15,7 @@ const ASSET_PATH = /^\/assets(?:\/|$)/i;
 const HASHED_ASSET = /^\/assets\/[^/]+-[\w-]{8}\.[^/]+$/;
 const INVALID_STATIC_PATH = /[%\\]|\/\//;
 
-function acceptsHtml(accept: string | undefined): boolean {
+export function acceptsHtml(accept: string | undefined): boolean {
   return (
     accept?.split(",").some((entry) => {
       const [mediaType, ...params] = entry.trim().toLowerCase().split(";");
@@ -27,7 +27,7 @@ function acceptsHtml(accept: string | undefined): boolean {
   );
 }
 
-function isWithinRoot(root: string, real: string): boolean {
+export function isWithinRoot(root: string, real: string): boolean {
   const fromRoot = relative(root, real);
   return fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot);
 }

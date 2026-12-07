@@ -1,18 +1,17 @@
-/**
- * Development runtime for product repositories.
- *
- * B0 placeholder. B6 turns this into a package that lets a product repository
- * (for example openmotion) start its app inside a published shell with one
- * command, without cloning od-platform.
- */
 import { isProductName } from "@opendesignai/contracts";
 
+export { createDevGatewayMiddleware, type DevGatewayOptions } from "./gateway.ts";
+export {
+  checkDevNegotiation,
+  formatNegotiationDiagnostics,
+  type DevNegotiationDiagnostics,
+  type DevNegotiationOptions,
+} from "./negotiation.ts";
+export { readShellMeta, type ShellMeta } from "./shell-meta.ts";
+
 export interface DevRuntimeOptions {
-  /** Product name from the product's `open-design.json`. */
   product: string;
-  /** Where the product's dev server runs, an `http:` or `https:` URL, e.g. `http://localhost:5173`. */
   appUrl: string;
-  /** Where the product's backend runs, an `http:` or `https:` URL; omit to point at a test lane. */
   serviceUrl?: string;
 }
 
@@ -28,7 +27,6 @@ export function validateDevRuntimeOptions(options: DevRuntimeOptions): string[] 
   return problems;
 }
 
-/** True for an `http:` or `https:` URL; `javascript:`, `file:`, `data:` and the rest are refused. */
 function isHttpUrl(value: string): boolean {
   if (!URL.canParse(value)) return false;
   const { protocol } = new URL(value);

@@ -56,6 +56,10 @@
       "rules": { "od/no-process-env": "off" }
     },
     {
+      "files": ["packages/dev-runtime/src/gateway.test.ts", "scripts/check-dev-runtime-pack.ts"],
+      "rules": { "od/no-raw-fetch": "off" }
+    },
+    {
       "files": [
         "packages/contracts/src/testing/fake-locales.ts",
         "packages/contracts/smoke/external-product/src/messages.js"

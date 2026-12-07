@@ -1,9 +1,14 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  entry: ["src/index.ts"],
+  entry: { index: "src/index.ts", vite: "src/vite.ts" },
   format: "esm",
-  platform: "neutral",
+  platform: "node",
+  fixedExtension: false,
+  clean: false,
   dts: { generator: "oxc" },
   exports: false,
+  publint: { level: "suggestion" },
+  attw: { profile: "esm-only", level: "error" },
+  failOnWarn: true,
 });
