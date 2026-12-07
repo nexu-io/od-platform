@@ -15,6 +15,7 @@ import { pnpm } from "./lib/pnpm.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const work = join(root, ".compose");
+const defaultOutDir = join(work, "dist");
 const packageName = "@opendesignai/motion";
 const modules = join(work, "node_modules");
 const packageDir = join(modules, packageName);
@@ -28,12 +29,18 @@ if (import.meta.main) {
       options: {
         "motion-dir": { type: "string" },
         tarball: { type: "string" },
-        "out-dir": { type: "string", default: join(work, "dist") },
+        "out-dir": { type: "string", default: defaultOutDir },
+        "require-capability": { type: "string" },
       },
     });
     const motionDir = values["motion-dir"] ? resolve(values["motion-dir"]) : undefined;
     const tarball = values.tarball ? resolve(values.tarball) : undefined;
-    composeMotion({ motionDir, tarball, outDir: resolve(values["out-dir"]) });
+    composeMotion({
+      motionDir,
+      tarball,
+      outDir: resolve(values["out-dir"]),
+      requireCapability: values["require-capability"],
+    });
   } catch (error) {
     console.error(`compose-motion: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
@@ -44,15 +51,20 @@ export function composeMotion({
   motionDir: dir,
   tarball,
   outDir,
+  requireCapability,
   buildDependencies = true,
 }: {
   motionDir?: string | undefined;
   tarball?: string | undefined;
   outDir: string;
+  requireCapability?: string | undefined;
   buildDependencies?: boolean;
 }) {
   if (Boolean(dir) === Boolean(tarball)) {
     throw new Error("Specify exactly one of --motion-dir <path> or --tarball <path>.");
+  }
+  if (requireCapability !== undefined && contains(defaultOutDir, outDir)) {
+    throw new Error("--require-capability is test-only and needs a separate --out-dir.");
   }
   if (
     contains(outDir, work) ||
@@ -77,6 +89,13 @@ export function composeMotion({
     rmSync(packageDir, { recursive: true, force: true });
     mkdirSync(packageDir, { recursive: true });
     stageMotion(dir, tarball);
+    if (requireCapability !== undefined) {
+      const path = join(packageDir, "open-design.json");
+      const manifest = JSON.parse(readFileSync(path, "utf8")) as { od: { capabilities: string[] } };
+      manifest.od.capabilities.push(requireCapability);
+      rmSync(path);
+      writeFileSync(path, JSON.stringify(manifest));
+    }
     writeFileSync(composition, JSON.stringify({ products: [packageName] }));
     if (buildDependencies) {
       pnpm(["--filter", "@opendesignai/shell^...", "-r", "run", "build"], root);

@@ -1,0 +1,118 @@
+name: Motion compatibility
+
+on:
+  pull_request:
+    paths:
+      - "apps/shell/**"
+      - "packages/contracts/**"
+      - "packages/shell-sdk/**"
+      - "compose/**"
+      - "scripts/compose-motion*"
+      - "e2e/motion-smoke/**"
+      - ".github/workflows/compat-matrix.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: old-motion-new-shell
+            previousMotion: true
+          - scenario: new-motion-old-shell
+            previousShell: true
+          - scenario: motion-missing-capability
+            requiredCapability: projects@2
+    env:
+      OD_SMOKE_REQUIRE_CAPABILITY: ${{ matrix.requiredCapability }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read compatibility pins
+        id: pins
+        env:
+          PREVIOUS_MOTION: ${{ matrix.previousMotion }}
+        run: |
+          repo=$(jq -er '.repo | select(test("^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$"))' compose/motion-pin.json)
+          if [[ "$PREVIOUS_MOTION" == "true" ]]; then
+            motion=$(jq -er '.previousMotionCommit | select(test("^[0-9a-f]{40}$"))' compose/compat-matrix.json)
+          else
+            motion=$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
+          fi
+          shell=$(jq -er '.previousShellCommit | select(test("^[0-9a-f]{40}$"))' compose/compat-matrix.json)
+          printf 'repo=%s\nmotion=%s\nshell=%s\n' "$repo" "$motion" "$shell" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.pins.outputs.repo }}
+          ref: ${{ steps.pins.outputs.motion }}
+          path: .cache/openmotion
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.previousShell
+        with:
+          ref: ${{ steps.pins.outputs.shell }}
+          path: .cache/previous-shell
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .cache/openmotion/.node-version
+          cache: npm
+          cache-dependency-path: .cache/openmotion/package-lock.json
+      - name: Build Motion package
+        working-directory: .cache/openmotion
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:motion
+          npm run test:motion
+      - name: Pack Motion
+        run: |
+          mkdir -p .compose
+          npm pack ./.cache/openmotion/packages/motion --ignore-scripts --pack-destination .compose --loglevel error
+          mv .compose/opendesignai-motion-*.tgz .compose/motion.tgz
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install previous shell dependencies
+        if: matrix.previousShell
+        working-directory: .cache/previous-shell
+        run: pnpm install --frozen-lockfile
+      - name: Compose compatibility shell
+        env:
+          SHELL_WORKSPACE: ${{ matrix.previousShell && '.cache/previous-shell' || '.' }}
+        run: |
+          args=(--tarball "$PWD/.compose/motion.tgz" --out-dir "$PWD/.compose/compat-shell")
+          if [[ -n "$OD_SMOKE_REQUIRE_CAPABILITY" ]]; then
+            args+=(--require-capability "$OD_SMOKE_REQUIRE_CAPABILITY")
+          fi
+          pnpm --dir "$SHELL_WORKSPACE" compose:motion "${args[@]}"
+      - name: Build smoke image with the composed shell
+        run: |
+          docker build --tag od-platform-gateway:compat-base .
+          rm -r .compose/compat-shell/.vite
+          docker build --tag od-platform-gateway:compat -f - .compose/compat-shell <<'DOCKERFILE'
+          FROM od-platform-gateway:compat-base
+          COPY . /compat-shell/
+          ENV OD_SHELL_DIR=/compat-shell
+          DOCKERFILE
+      - name: Install Chromium
+        run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
+      - name: Run Motion smoke
+        run: OD_SMOKE_IMAGE=od-platform-gateway:compat pnpm e2e:motion
+      - name: Keep traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.scenario }}-traces
+          path: e2e/test-results/
+          retention-days: 7

@@ -7,10 +7,12 @@ import { mockOrigin } from "./motion-smoke/motion-api.ts";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const gatewayPort = 18861;
 const localBaseURL = `http://127.0.0.1:${gatewayPort}`;
-const { baseURL, image, shellDir, storageState } = motionSmoke;
+const { baseURL, image, shellDir, storageState, requiredCapability } = motionSmoke;
+const capabilityRefusal = /@capability-refusal/;
 
 export default defineConfig({
   testDir: "motion-smoke",
+  ...(requiredCapability ? { grep: capabilityRefusal } : { grepInvert: capabilityRefusal }),
   outputDir: "test-results/motion",
   timeout: baseURL ? 180_000 : 30_000,
   expect: { timeout: 10_000 },
