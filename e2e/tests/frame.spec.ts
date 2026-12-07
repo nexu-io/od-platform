@@ -1,14 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
 
-test("uses the injected registry and keeps the first HTML until the product header is ready", async ({
-  page,
-}) => {
-  let registryRequests = 0;
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/__od/registry") registryRequests++;
-  });
+async function injectAlphaStartup(page: Page) {
   await page.route("**/alpha/explore?*", async (route) => {
     const response = await route.fetch();
     const registry = await route.fetch({ url: new URL("/__od/registry", response.url()).href });
@@ -20,8 +14,18 @@ test("uses the injected registry and keeps the first HTML until the product head
     );
     await route.fulfill({ response, body: html });
   });
+  return page.locator('[data-od-startup="alpha"]');
+}
+
+test("uses the injected registry and keeps the first HTML until the product header is ready", async ({
+  page,
+}) => {
+  let registryRequests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/__od/registry") registryRequests++;
+  });
+  const startup = await injectAlphaStartup(page);
   await page.goto("/alpha/explore?productHeader&mountDelay=1800", { waitUntil: "commit" });
-  const startup = page.locator('[data-od-startup="alpha"]');
   const mounted = page.getByRole("banner", { name: "Alpha header" });
   await expect(startup.getByText("Alpha startup")).toBeVisible();
   await expect(page.locator(".od-product-host[data-od-preparing]")).toBeAttached();
@@ -35,6 +39,24 @@ test("uses the injected registry and keeps the first HTML until the product head
   await expect(startup).toHaveCount(0);
   await expect(page.locator("style[data-od-startup-style]")).toHaveCount(0);
   expect(registryRequests).toBe(0);
+});
+
+test("restores usable shell navigation if the product mount times out", async ({ page }) => {
+  const startup = await injectAlphaStartup(page);
+  await page.clock.install();
+  await page.goto("/alpha/explore?productHeader&mountDelay=15000", { waitUntil: "commit" });
+  await expect(productRoot(page, "alpha")).toBeAttached();
+  await expect(startup).toBeVisible();
+
+  await page.clock.runFor(10_500);
+  await expect(startup).toHaveCount(0);
+  await expect(page.locator("style[data-od-startup-style]")).toHaveCount(0);
+  await expect(page.getByTestId("product-notice")).toHaveAttribute("data-od-notice", "mount");
+  const settings = page.getByRole("banner").getByRole("link", { name: "Settings", exact: true });
+  await expect(settings).toBeVisible();
+  await settings.focus();
+  await settings.press("Enter");
+  await expect(page).toHaveURL(/\/settings$/);
 });
 
 test("keeps product header ownership while a modal makes the workspace inaccessible", async ({
@@ -56,6 +78,34 @@ test("keeps product header ownership while a modal makes the workspace inaccessi
     element.removeAttribute("aria-hidden");
   });
   await expect(header.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+});
+
+test("restores the shell header when only the product banner is inaccessible", async ({ page }) => {
+  await page.goto("/alpha/explore?productHeader");
+  const header = page.locator(".alpha-header");
+  await expect(header.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  await header.evaluate((element) => {
+    element.setAttribute("inert", "");
+    element.setAttribute("aria-hidden", "true");
+  });
+
+  const main = page.getByRole("main");
+  await expect(header).toBeHidden();
+  await expect(
+    page.getByRole("banner").getByRole("link", { name: "Settings", exact: true }),
+  ).toBeVisible();
+  await expect(main).toHaveCount(1);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(main).toBeFocused();
+
+  await header.evaluate((element) => {
+    element.removeAttribute("inert");
+    element.removeAttribute("aria-hidden");
+  });
+  await expect(header.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.locator(".od-frame__header")).toHaveCount(0);
 });
 
 test("restores a product's scroll position when Back returns from Settings", async ({ page }) => {

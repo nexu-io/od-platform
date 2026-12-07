@@ -30,7 +30,8 @@ export function Frame() {
     header.actions.isConnected
       ? header
       : null;
-  const integratedHeader = availableHeader?.owner === presentedOwner ? availableHeader : null;
+  const presentedHeader = availableHeader?.owner === presentedOwner ? availableHeader : null;
+  const integratedHeader = presentedHeader?.fallback ? null : presentedHeader;
   const pricing = links.pricing;
   const brand = (
     <ShellLink to="/" className="od-brand">
@@ -96,7 +97,7 @@ export function Frame() {
         className="od-skip-link"
         href="#od-main-content"
         onClick={(event) => {
-          const target = integratedHeader?.main ?? content.current;
+          const target = presentedHeader?.main ?? content.current;
           if (!target) return;
           event.preventDefault();
           if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
@@ -146,7 +147,7 @@ export function Frame() {
       <div
         className="od-frame__main"
         id="od-main-content"
-        role={integratedHeader ? undefined : "main"}
+        role={presentedHeader ? undefined : "main"}
         tabIndex={-1}
         ref={content}
       >

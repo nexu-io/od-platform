@@ -5,7 +5,10 @@ import { useShell, useShellLanguage } from "./context.ts";
 import { SessionControls } from "./SessionControls.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
-const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const segmenter =
+  typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : undefined;
 
 export function MotionHeaderControls({
   pricing,
@@ -19,11 +22,13 @@ export function MotionHeaderControls({
   const { account, billing, loading } = useSyncExternalStore(session.subscribe, session.snapshot);
   const menu = useId();
   const panel = useRef<HTMLDivElement>(null);
-  const closeMenu = () => panel.current?.hidePopover();
+  const closeMenu = () => panel.current?.hidePopover?.();
   const signedIn = account.state === "signed-in";
   const needsSignIn = account.state === "reauth-required";
   const userName = account.user?.name?.trim() || account.user?.email?.trim() || t("Account");
-  const initial = segmenter.segment(userName.trim())[Symbol.iterator]().next().value?.segment;
+  const initial =
+    segmenter?.segment(userName)[Symbol.iterator]().next().value?.segment ??
+    Array.from(userName)[0];
   const balance = signedIn && billing.available ? billing.balance : null;
   const quota = signedIn && billing.available ? billing.quota?.remainingPercent : undefined;
 

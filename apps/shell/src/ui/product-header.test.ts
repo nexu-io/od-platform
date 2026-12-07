@@ -70,3 +70,25 @@ it("uses one visible header and follows changes to the product's main landmark",
   }
   expect(state.header).toBeNull();
 });
+
+it("waits for content when the product has no integrated header", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const onReady = vi.fn<() => void>();
+  const disconnect = connectProductHeader(root, "fixture", "mount", vi.fn<SetProductHeader>(), {
+    onReady,
+    onMainChange: vi.fn<(main: HTMLElement | null) => void>(),
+  });
+  try {
+    expect(onReady).not.toHaveBeenCalled();
+    root.append(document.createElement("div"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onReady).not.toHaveBeenCalled();
+
+    root.firstElementChild!.textContent = "Workspace content";
+    await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+  } finally {
+    disconnect();
+    root.remove();
+  }
+});

@@ -57,6 +57,10 @@
     @apply od:sr-only;
   }
 
+  .od-product-root header[data-od-header-fallback] {
+    display: none !important;
+  }
+
   .od-frame:has(> .od-frame__main > :is(.od-product-host:not([hidden]), .od-product-loading)) {
     height: 100dvh;
 

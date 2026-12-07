@@ -112,7 +112,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   }, [header, owner, presented, product.name, ready, setPresentedOwner]);
   useEffect(() => {
     const element = container.current;
-    if (!element || !activeRoute) return;
+    if (!element || !activeRoute || failure !== null) return;
     const name = product.name;
     let headerTimeout: number | undefined;
     const markReady = () => {
@@ -156,6 +156,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       product: name,
       module,
       bridge,
+      boundMount: startup,
       context: {
         bridge: bridge.bridge,
         basePath: product.basePath,
@@ -167,7 +168,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
           markReady();
           return;
         }
-        if (requireHeader) {
+        if (startup) {
           headerTimeout = window.setTimeout(markReady, 5000);
         }
         disconnectHeader = connectProductHeader(session.element, name, owner, setHeader, {
@@ -211,6 +212,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     startup,
     requireHeader,
     activeRoute,
+    failure,
   ]);
   const preparing = startup && !presented && failure === null;
   return (
@@ -222,8 +224,8 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         hidden={failure !== null}
       />
       {preparing && <ProductStartup product={product.name} />}
-      {header && frame && createPortal(frame.brand, header.brand)}
-      {header && frame && createPortal(frame.actions, header.actions)}
+      {header && !header.fallback && frame && createPortal(frame.brand, header.brand)}
+      {header && !header.fallback && frame && createPortal(frame.actions, header.actions)}
       {failure !== null && (
         <ProductNotice
           product={product}

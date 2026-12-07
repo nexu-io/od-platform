@@ -87,6 +87,7 @@ const test = base.extend<{
           user: { id: "motion-user", appUserId: "platform-user", displayName: "Alice" },
           activeWorkspace: workspaces[upstream.workspace],
           workspaces,
+          billing: { plan: "free", balanceUsd: "24.50" },
         });
       } else if (
         url.pathname === `${prefix}/account/workspaces/switch` &&
@@ -222,6 +223,36 @@ test("requires interactive login after failed silent recovery without looping", 
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Report 401" }).click();
   expect(upstream.silentCalls).toBe(1);
+});
+
+test("shows workspace, balance and expired-session actions in the product account menu", async ({
+  page,
+  upstream,
+}) => {
+  upstream.signedIn = true;
+  await page.goto("/alpha/explore?productHeader=account-menu");
+  const header = page.getByRole("banner", { name: "Alpha header" });
+  const trigger = header.getByRole("button", { name: "Account", exact: true });
+  await expect(account(page)).toContainText('"state":"signed-in"');
+  await trigger.click();
+  const workspace = header.getByRole("combobox", { name: "Workspace", exact: true });
+  await expect(workspace).toHaveValue("personal");
+  await expect(header.getByRole("link", { name: /Subscription & usage/u })).toContainText("24.50");
+  await workspace.selectOption("studio");
+  await expect(workspace).toHaveValue("studio");
+  await expect(account(page)).toContainText('"id":"studio"');
+
+  upstream.signedIn = false;
+  await page.getByRole("button", { name: "Report 401" }).click();
+  await expect(trigger).toHaveAttribute("data-reauth", "true");
+  await trigger.click();
+  await expect(header.getByRole("status")).toHaveText(
+    "Your session has expired. Sign in again to continue.",
+  );
+  await expect(header.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(header.getByRole("link", { name: /Subscription & usage/u })).not.toContainText(
+    "24.50",
+  );
 });
 
 test("synchronizes workspace, logout and sign-in across tabs and rotates the tracking device on logout", async ({

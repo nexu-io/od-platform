@@ -14,7 +14,7 @@ import { routes } from "./pages.tsx";
 /** Test hook: `?mountDelay=<ms>` on the URL alpha is opened with makes `mount()` that slow. */
 function mountDelay(): number {
   const value = Number(new URLSearchParams(window.location.search).get("mountDelay"));
-  return Number.isFinite(value) && value > 0 ? Math.min(value, 5_000) : 0;
+  return Number.isFinite(value) && value > 0 ? Math.min(value, 15_000) : 0;
 }
 
 export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHandle> {
@@ -37,14 +37,18 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   const router = createBrowserRouter(routes, { basename: ctx.basePath });
   const stopWatching = reportForeignUrls(router, ctx.basePath);
   const root = createRoot(el);
-  const withHeader = new URLSearchParams(location.search).has("productHeader");
+  const headerVariant = new URLSearchParams(location.search).get("productHeader");
   const content = <RouterProvider router={router} />;
   root.render(
     <ShellProvider context={context} sdk={sdk}>
       <AlphaContext value={{ sdk, ctx }}>
-        {withHeader ? (
+        {headerVariant !== null ? (
           <>
-            <header aria-label="Alpha header" className="alpha-header">
+            <header
+              aria-label="Alpha header"
+              className="alpha-header"
+              data-od-header-variant={headerVariant === "account-menu" ? headerVariant : undefined}
+            >
               <div data-od-header-slot="brand" />
               <nav aria-label="Alpha creative navigation">Alpha tools</nav>
               <div data-od-header-slot="actions" />

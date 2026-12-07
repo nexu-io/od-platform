@@ -7,6 +7,7 @@ type ProductHeader = {
   actions: HTMLElement;
   main: HTMLElement;
   variant: string | undefined;
+  fallback: boolean;
 };
 
 export type SetProductHeader = Dispatch<SetStateAction<ProductHeader | null>>;
@@ -29,6 +30,14 @@ function includesMarker(node: Node, selector: string) {
   return node instanceof Element && (node.matches(selector) || node.querySelector(selector));
 }
 
+function hasContent(node: Node): boolean {
+  if (node.nodeType === Node.TEXT_NODE) return Boolean(node.textContent?.trim());
+  if (!(node instanceof Element) || node.matches("[hidden], style, link, script, template")) {
+    return false;
+  }
+  return !node.matches("div, span") || [...node.childNodes].some(hasContent);
+}
+
 export function connectProductHeader(
   root: HTMLElement,
   product: string,
@@ -42,12 +51,13 @@ export function connectProductHeader(
 ) {
   let current: ProductHeader | null = null;
   let shellLandmark: HTMLElement | undefined;
+  let coveredHeader: HTMLElement | undefined;
   let hasSlots = false;
   let pending = Boolean(callbacks);
   function reportReady() {
     if (!pending) return;
     if (callbacks?.requireHeader && !current) return;
-    if (root.firstElementChild && !root.querySelector(":not(div:empty, style, link)")) return;
+    if (![...root.childNodes].some(hasContent)) return;
     pending = false;
     callbacks?.onReady();
   }
@@ -58,10 +68,18 @@ export function connectProductHeader(
     shellLandmark?.setAttribute("role", "main");
   }
 
+  function setCoveredHeader(target: HTMLElement | undefined) {
+    if (coveredHeader === target) return;
+    coveredHeader?.removeAttribute("data-od-header-fallback");
+    coveredHeader = target;
+    coveredHeader?.setAttribute("data-od-header-fallback", "");
+  }
+
   function clear() {
     const previous = current;
     current = null;
     setLandmark(undefined);
+    setCoveredHeader(undefined);
     if (previous) {
       setHeader((header) => (header === previous ? null : header));
       callbacks?.onMainChange(null);
@@ -102,7 +120,7 @@ export function connectProductHeader(
       covering && owned && root.contains(owned) && available(owned)
         ? owned
         : (landmark ?? fallback);
-    if (!main || !available(main) || (covering && !owned && !covering.contains(main))) {
+    if (!main || !available(main)) {
       if (
         current?.brand === brand &&
         current.actions === actions &&
@@ -117,17 +135,21 @@ export function connectProductHeader(
       return;
     }
     setLandmark(main === fallback ? main : undefined);
+    const fallbackChrome = Boolean(covering && !covering.contains(main));
+    setCoveredHeader(fallbackChrome ? header : undefined);
     const variant = header.dataset.odHeaderVariant;
     if (
       current?.brand === brand &&
       current.actions === actions &&
       current.main === main &&
-      current.variant === variant
+      current.variant === variant &&
+      current.fallback === fallbackChrome
     )
       return;
-    current = { product, owner, brand, actions, main, variant };
+    const previousMain = current?.main;
+    current = { product, owner, brand, actions, main, variant, fallback: fallbackChrome };
     setHeader(current);
-    callbacks?.onMainChange(main);
+    if (previousMain !== main) callbacks?.onMainChange(main);
     reportReady();
   }
 
