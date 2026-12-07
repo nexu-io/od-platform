@@ -211,8 +211,9 @@ it("retries an unconfirmed link for the same account after reload", async () => 
 });
 
 it("reserves room to link the first signed-in user when guest tracking fills the queue", async () => {
-  const { tracking, entries, collected } = setup(false);
+  const { tracking, openTracking, entries, collected } = setup(false);
   entries.set(deviceKey, "anonymous-device");
+  let active = tracking;
   try {
     const guest = { event: "session_start" };
     const attempts = await Promise.all(
@@ -221,10 +222,15 @@ it("reserves room to link the first signed-in user when guest tracking fills the
     expect(attempts.at(-1)).toMatchObject({ error: { code: "BUSY" } });
 
     tracking.setIdentity("user-1");
-    await tracking.track("fixture", event);
+    await expect(tracking.track("fixture", event)).resolves.toMatchObject({
+      error: { code: "BUSY" },
+    });
     await tracking.flush();
-    await tracking.track("fixture", event);
-    await tracking.flush();
+    tracking.setIdentity(null, "peer");
+    active = openTracking();
+    active.setIdentity("user-1");
+    await active.track("fixture", event);
+    await active.flush();
 
     const anonymous = { anonymous_id: "anonymous-device", device_id: "anonymous-device" };
     expect(collected.slice(63)).toEqual([
@@ -239,7 +245,7 @@ it("reserves room to link the first signed-in user when guest tracking fills the
       }),
     ]);
   } finally {
-    tracking.setConsent(false);
+    active.setConsent(false);
   }
 });
 
