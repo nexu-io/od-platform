@@ -90,7 +90,7 @@ describe("the leave dialog", () => {
 
 describe("the shell frame", () => {
   it("handles a thrown product route with its errorElement and keeps the frame usable", async () => {
-    const { container, render, router, dispose } = setup("/broken");
+    const { container, shell, render, router, dispose } = setup("/broken");
     const onError = vi.fn<(error: unknown) => void>();
     try {
       await render(onError);
@@ -101,11 +101,19 @@ describe("the shell frame", () => {
       expect(container.querySelector("[data-testid=route-error] h1")?.textContent).toBe(
         "This page could not be opened",
       );
+      await act(async () => {
+        await shell.i18n.setLocale({ locale: "de" });
+        await shell.i18n.loadMessages();
+      });
+      expect(container.querySelector("[data-testid=route-error] h1")?.textContent).toBe(
+        "Diese Seite konnte nicht geöffnet werden",
+      );
       expect(container.querySelector("header")).not.toBeNull();
       await act(() => router.navigate("/alpha"));
       expect(container.querySelector("[data-testid=route-error]")).toBeNull();
       expect(container.querySelector("main h1")?.textContent).toBe("Product");
     } finally {
+      await act(() => shell.i18n.setLocale({ locale: "en" }));
       await dispose();
     }
   });

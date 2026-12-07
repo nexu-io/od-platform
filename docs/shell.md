@@ -704,3 +704,15 @@ pnpm e2e                                              # or OD_E2E_CHROME=/path/t
 CI runs them in the `browser-tests` job. Diagnostics for the tests (`window.odShellDiagnostics`:
 mount and unmount events with leftover counts, late unmounts, traversals the coordinator could
 not place) exist only in builds with `VITE_OD_DIAGNOSTICS=1`.
+
+Run the public language and responsive comparison against a deployed Test lane with:
+
+```sh
+OD_PUBLIC_PARITY=1 OD_SMOKE_BASE_URL=https://gr-a.powerformer.net \
+  pnpm e2e:motion public-parity.spec.ts --reporter=html --trace off
+```
+
+The comparison opens fresh guest browser contexts for production and Test. The browser sends
+only GET requests and keeps language changes local to the test context. The HTML report includes
+screenshots and the measured layout at each viewport. The browser uses HTTP/1.1 for this
+comparison so edge transport stalls do not obscure the UI results.

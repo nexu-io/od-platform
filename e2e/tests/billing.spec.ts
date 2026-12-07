@@ -28,7 +28,7 @@ test("reads billing from the shared session, publishes workspace changes and cal
   await expect(label(page, "Resolution cap")).toHaveText('{"ok":true,"data":{"cap":"2K"}}');
   expect(upstream.resolutionCalls).toEqual(["vendor/model?x=1"]);
   const changes = Number(await label(page, "Catalog changes").textContent());
-  await page.getByRole("combobox", { name: "Workspace" }).selectOption("studio");
+  await page.getByRole("combobox", { name: "工作区" }).selectOption("studio");
   await expect(label(page, "Billing summary changed")).toContainText('"plan":"pro"');
   await expect(label(page, "Catalog changes")).toHaveText(String(changes + 1));
   await button(page, "Refresh summary").click();
@@ -184,9 +184,9 @@ test("opens the upgrade dialog and refreshes billing after returning to the shel
   upstream.campaignEndsAt = "2026-11-21T23:00:00Z";
   await visit(page);
   await button(page, "Open upgrade dialog").click();
-  const dialog = page.getByRole("dialog", { name: "Upgrade your plan" });
+  const dialog = page.getByRole("dialog", { name: "升级订阅方案" });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "View plans" }).click();
+  await dialog.getByRole("button", { name: "查看套餐" }).click();
   await expect(page).toHaveTitle("Pricing");
   const params = new URL(page.url()).searchParams;
   expect(params.has("utm_campaign")).toBe(false);
@@ -222,9 +222,9 @@ test("sends sign-in through the session provider with the upgrade return path", 
   upstream.signedIn = false;
   await visit(page, false);
   await button(page, "Open sign-in dialog").click();
-  const dialog = page.getByRole("dialog", { name: "Sign in to continue" });
+  const dialog = page.getByRole("dialog", { name: "登录后，继续" });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await dialog.getByRole("button", { name: "登录" }).click();
   await expect(page).toHaveURL(/\/alpha\/explore\?after=sign-in$/u);
   expect(upstream.login[0]?.get("hook_id")).toBe("private_link_gate");
   expect(upstream.login[0]?.get("entry_id")).toMatch(/^[0-9a-f-]{36}$/u);
@@ -346,7 +346,7 @@ test("opens an attributed checkout in a detached tab while the embedded shell lo
   await page.clock.setFixedTime(new Date(at));
   await page.goto("/fixture-embed");
   const frame = page.frameLocator("iframe");
-  await expect(frame.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(frame.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
   await requested.promise;
   const [popup] = await Promise.all([
     context.waitForEvent("page"),
