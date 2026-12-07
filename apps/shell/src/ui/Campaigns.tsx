@@ -235,6 +235,7 @@ export function PricingEntry({
     );
   };
   const styling = {
+    "aria-label": badge?.copy["pricing.label"],
     className:
       [badge && "od-campaign-pricing", motion && "od-motion-pricing"].filter(Boolean).join(" ") ||
       undefined,
@@ -258,7 +259,10 @@ export function PricingEntry({
       )}
       <span className={motion ? "od-motion-pricing__label" : undefined}>Pricing</span>
       {badge && (
-        <span className="od-campaign-pricing__badge">
+        <span
+          className="od-campaign-pricing__badge"
+          aria-hidden={Boolean(styling["aria-label"]) || undefined}
+        >
           <CampaignText view={badge} text={badge.copy[badge.text ?? "pricing.badge"] ?? ""} />
         </span>
       )}
@@ -269,13 +273,13 @@ export function PricingEntry({
       )}
     </>
   );
-  const headerLink = !activeBadge && headerPricingLink(entryId);
+  const headerLink = headerPricingLink(entryId, activeBadge);
   if (headerLink) {
     const detached = pricingMode() !== "web";
     const open = (event: MouseEvent<HTMLAnchorElement>) => {
       const { button, altKey, ctrlKey, metaKey, shiftKey } = event;
       if (button !== 0 && button !== 1) return;
-      const link = headerPricingLink(entryId);
+      const link = headerPricingLink(entryId, activeBadge);
       if (!link) return;
       const sameTab = !detached && button === 0 && !altKey && !ctrlKey && !metaKey && !shiftKey;
       if (sameTab) {

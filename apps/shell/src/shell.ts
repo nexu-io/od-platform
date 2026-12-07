@@ -64,6 +64,7 @@ export interface Shell {
   startBilling(): void;
   headerPricingLink(
     entryId: string,
+    badge?: CampaignView,
   ):
     | { href: string; open(method: "keyboard" | "pointer", sameTab: boolean): Promise<void> }
     | undefined;
@@ -260,10 +261,10 @@ export function createShell(options: ShellOptions): Shell {
         billing.start();
       }
     },
-    headerPricingLink(entryId) {
+    headerPricingLink(entryId, badge) {
       const product = currentProduct();
       const billingContext = billingProduct(product);
-      const link = billing.headerPricingLink(billingContext, entryId);
+      const link = billing.headerPricingLink(billingContext, entryId, badge);
       if (!link) return;
       return {
         href: link.href,
@@ -354,7 +355,7 @@ export function createShell(options: ShellOptions): Shell {
         sessionProvider(session),
         billing.provider({ name: product, trackingProduct: trackingProduct(product) }, guardActive),
         ...(models.configured ? [models.provider] : []),
-        shell.campaigns.provider(product),
+        shell.campaigns.provider(product, shell.links),
         trackingProvider(tracking, trackingProduct(product)),
         i18n.provider,
         shell.events.provider,

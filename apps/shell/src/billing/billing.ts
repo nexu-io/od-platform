@@ -134,18 +134,30 @@ export function createBilling(options: Options) {
     });
   }
 
-  function headerPricingLink(product: Product, entryId: string) {
+  function headerPricingLink(
+    product: Product,
+    entryId: string,
+    badge?: { campaignId: string; placement: string },
+  ) {
     const target = billingUrl(links.pricing, location.origin);
     if (!target) return;
     const publicPricing = isPublicPricingPath(target.pathname);
     if (links.pricing?.startsWith("/") && !publicPricing) return;
     const at = new Date();
     const account = session.snapshot();
+    const attribution =
+      badge &&
+      campaigns.resolve(at, product.name, badge, {
+        path: location.pathname,
+        mode: pricingMode(),
+        state: account.account.state,
+      });
     const href = pricingHref(target, account, session.billingHandoff(), {
       source: "openmotion_header_pricing",
       trackingProduct: product.trackingProduct,
       entryId,
       at,
+      attribution,
       explicit: !publicPricing || Boolean(target.search || target.hash),
     });
     if (!href) return;
@@ -158,7 +170,12 @@ export function createBilling(options: Options) {
           event: billingEvent(
             "ui_click",
             { page_name: page, area: "header", element: "open_pricing" },
-            { hook_id: hookId, entry_id: entryId, interaction_method: method },
+            {
+              hook_id: hookId,
+              entry_id: entryId,
+              interaction_method: method,
+              campaign_id: attribution?.campaignId,
+            },
           ),
           remember() {
             checkout.remember({
@@ -168,6 +185,8 @@ export function createBilling(options: Options) {
                 hookId,
                 entryId,
                 billing.available && billing.plan ? { userPlan: billing.plan } : undefined,
+                attribution?.campaignId,
+                attribution?.placement,
               ),
               scope: checkoutScope(account.account),
             });
@@ -189,22 +208,18 @@ export function createBilling(options: Options) {
     const { origin } = location;
     const pricing = billingUrl(links.pricing, origin);
     const consoleUrl = billingUrl(links.billingConsole, origin);
-    const explicit = request.url !== undefined || !pricing;
-    const url =
-      request.url === undefined
-        ? (pricing ?? consoleUrl)
-        : typeof request.url === "string" && billingUrl(request.url, origin);
+    const requestedUrl =
+      typeof request.url === "string" ? billingUrl(request.url, origin) : undefined;
     if (
       request.url !== undefined &&
-      (!url || ![pricing?.origin, consoleUrl?.origin].includes(url.origin))
+      (!requestedUrl || ![pricing?.origin, consoleUrl?.origin].includes(requestedUrl.origin))
     ) {
       return hostErr(
         "POLICY_DENIED",
         "The checkout URL does not belong to a configured billing origin",
       );
     }
-    if (!url) return hostOk({ opened: false });
-    const target = url;
+    if (!pricing && !consoleUrl) return hostOk({ opened: false });
     const at = new Date();
     const path = location.pathname;
     const mode = pricingMode();
@@ -225,14 +240,20 @@ export function createBilling(options: Options) {
     if (detached && !popup) return hostOk({ opened: false });
 
     function navigate() {
-      const handoffOrigin = isConsoleHandoffPath(target.pathname)
-        ? consoleUrl?.origin
-        : pricing?.origin;
       const campaign = campaigns.resolve(at, product.name, campaignSelection, {
         path,
         mode,
         state,
       });
+      const useConsole = campaign?.destination === "console";
+      const target = requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl));
+      if (!target) {
+        popup?.close();
+        return hostOk({ opened: false });
+      }
+      const handoffOrigin = isConsoleHandoffPath(target.pathname)
+        ? consoleUrl?.origin
+        : pricing?.origin;
       const href = pricingHref(
         target,
         snapshot,
@@ -243,8 +264,8 @@ export function createBilling(options: Options) {
           entryId,
           at,
           attribution: campaign,
-          explicit,
-          modalSource,
+          explicit: Boolean(requestedUrl) || useConsole || !pricing,
+          modalSource: modalSource ?? (useConsole ? new URL(location.href) : undefined),
         },
       );
       if (!href || popup?.closed()) {

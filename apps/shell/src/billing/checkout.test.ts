@@ -1,3 +1,4 @@
+import campaignFile from "../../../../registry/campaigns.json" with { type: "json" };
 import type { SessionAccount, TrackEvent } from "@opendesignai/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { createSession } from "../session/session.ts";
@@ -228,6 +229,53 @@ it.each(["/pricing-preview", "/pricing/annual?plan=plus", "/pricing/annual#plans
       target.origin + target.pathname + target.hash,
     );
     expect(href.searchParams.get("plan")).toBe(target.searchParams.get("plan"));
+  },
+);
+
+it.each(["signed-out", "signed-in"] as const)(
+  "routes the Motion launch offer to the console for a %s visitor",
+  async (state) => {
+    const campaigns = createCampaignAttribution();
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ ...campaignFile, serverTime: "2026-12-10T12:00:00Z" }),
+    );
+    const { options, url } = fixture({ state, campaigns });
+    const placement = "motion:launchModal";
+    options.links = {
+      ...options.links,
+      billingConsole: "https://console.invalid/cloud/dashboard?billing=plan",
+    };
+    vi.stubGlobal("location", {
+      ...location,
+      href: `${shellOrigin}/motion/explore?utm_content=launch`,
+      pathname: "/motion/explore",
+    });
+    const host = createBilling(options);
+    const result = await host.openCheckout(
+      {
+        hookId: "bf_modal_image",
+        entryId,
+        attribution: { campaignId: "black_friday_2026", placement },
+      },
+      { name: "motion", trackingProduct: "openmotion" },
+    );
+    expect(result).toEqual({ ok: true, data: { opened: true } });
+    const destination = url();
+    expect(destination.pathname).toBe(handoff);
+    expect(Object.fromEntries(destination.searchParams)).toMatchObject({
+      targetPath: "/dashboard?billing=plan",
+      od_entry_id: entryId,
+      od_entry_source: "openmotion_manage_subscription",
+      utm_campaign: "black_friday_2026",
+      utm_medium: "modal",
+      utm_content: "launch",
+      od_bf_source_origin: shellOrigin,
+      od_bf_source_path: "/motion/explore",
+      od_bf_placement: "black_friday_modal",
+    });
+    expect(destination.searchParams.get("expectedAppUserId")).toBe(
+      state === "signed-in" ? "fixture-user" : null,
+    );
   },
 );
 

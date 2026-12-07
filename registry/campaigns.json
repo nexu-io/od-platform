@@ -1,4 +1,101 @@
 {
   "schemaVersion": 1,
-  "campaigns": []
+  "campaigns": [
+    {
+      "id": "black_friday_2026",
+      "revision": 1,
+      "window": {
+        "startsAt": "2026-11-21T18:00:00+08:00",
+        "endsAt": "2026-12-12T00:00:00+08:00"
+      },
+      "audience": {
+        "products": ["motion"],
+        "modes": ["web"],
+        "signedIn": "any"
+      },
+      "attribution": {
+        "utmCampaign": "black_friday_2026",
+        "entrySource": "openmotion_manage_subscription"
+      },
+      "countdown": {
+        "mode": "rolling",
+        "cycle": "PT12H",
+        "anchor": "2026-11-21T18:00:00+08:00",
+        "capAtEnd": true
+      },
+      "copy": {
+        "default": "en",
+        "messages": {
+          "en": {
+            "pricing.badge": "50% OFF",
+            "pricing.label": "Pricing · Black Friday up to 50% off"
+          },
+          "zh-CN": {
+            "pricing.label": "Pricing · 黑五特惠年付低至 5 折"
+          },
+          "ja": {
+            "pricing.label": "Pricing · ブラックフライデー 年払い最大50%オフ"
+          },
+          "ko": {
+            "pricing.label": "Pricing · 블랙프라이데이 연간 결제 최대 50% 할인"
+          },
+          "de": {
+            "pricing.label": "Pricing · Black Friday: bis zu 50 % Rabatt"
+          },
+          "fr": {
+            "pricing.label": "Pricing · Black Friday : jusqu’à -50 %"
+          },
+          "ru": {
+            "pricing.label": "Pricing · Чёрная пятница: скидка до 50%"
+          },
+          "es": {
+            "pricing.label": "Pricing · Black Friday: hasta un 50 % de descuento"
+          },
+          "pt-BR": {
+            "pricing.label": "Pricing · Black Friday: até 50% de desconto"
+          },
+          "it": {
+            "pricing.label": "Pricing · Black Friday: fino al 50% di sconto"
+          },
+          "tr": {
+            "pricing.label": "Pricing · Black Friday: %50'ye varan indirim"
+          }
+        }
+      },
+      "placements": {
+        "shell.pricingBadge": {
+          "text": "pricing.badge",
+          "cta": {
+            "kind": "pricing",
+            "medium": "header"
+          }
+        },
+        "motion:banner": {
+          "cta": {
+            "kind": "pricing",
+            "medium": "banner"
+          }
+        },
+        "motion:launchModal": {
+          "cta": {
+            "kind": "console",
+            "medium": "modal"
+          }
+        },
+        "motion:explore.hero": {
+          "startsAt": "2026-11-25T20:00:00+08:00",
+          "cta": {
+            "kind": "pricing",
+            "medium": "hero"
+          }
+        },
+        "motion:modelHub.promo": {
+          "cta": {
+            "kind": "pricing",
+            "medium": "model_hub"
+          }
+        }
+      }
+    }
+  ]
 }

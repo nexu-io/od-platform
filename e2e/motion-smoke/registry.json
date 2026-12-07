@@ -3,7 +3,10 @@
     { "name": "motion", "serviceUrl": "http://127.0.0.1:18862", "features": { "diskless": true } }
   ],
   "home": "/motion/explore",
-  "links": { "pricing": "https://open-design.ai/pricing/" },
+  "links": {
+    "pricing": "https://open-design.ai/pricing/",
+    "billingConsole": "https://open-design.ai/cloud/dashboard?billing=plan"
+  },
   "services": { "product": "/motion-api", "auth": "/auth" },
   "sharedSessionCookies": { "motion": "om_session" }
 }

@@ -7,6 +7,7 @@ import {
 import { CAMPAIGNS_TTL_MS } from "../../../../registry/campaign-schema.ts";
 import type { CampaignPlacement, CampaignSeen } from "../../../../registry/campaign-types.ts";
 import { billingEvent } from "../billing/telemetry.ts";
+import { billingUrl } from "../session/pricing.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { createCampaignFatigue } from "./fatigue.ts";
 import { projectPlacement, selectPlacements, type CampaignAudience } from "./selection.ts";
@@ -225,7 +226,10 @@ export function createCampaignRuntime(options: Options) {
         for (const stop of disposers) stop();
       };
     },
-    provider(product: string): HostCapabilityProvider {
+    provider(
+      product: string,
+      links: Readonly<Record<string, string>> = {},
+    ): HostCapabilityProvider {
       return {
         id: CAMPAIGNS_ID,
         events: ["changed"],
@@ -235,7 +239,17 @@ export function createCampaignRuntime(options: Options) {
               return hostErr("INVALID_PARAMS", "placement must be a non-empty string");
             const { context, configured, now } = current();
             const { chosen } = selectPlacements(configured, { ...context, product }, now);
-            const slots = productPlacements(product, chosen, context.locale, now);
+            const slots = productPlacements(product, chosen, context.locale, now).map((slot) => {
+              const kind = slot.cta?.kind;
+              const destination =
+                kind === "console"
+                  ? links.billingConsole
+                  : kind === "pricing"
+                    ? links.pricing
+                    : undefined;
+              const href = destination && billingUrl(destination, location.origin)?.href;
+              return href ? { ...slot, href } : slot;
+            });
             return hostOk({
               serverTime: new Date(now).toISOString(),
               placements:

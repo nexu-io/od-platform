@@ -55,11 +55,16 @@
     align-items: center;
     height: 15px;
     padding: 0 7px;
-    border-radius: 4px;
+    border-radius: var(--motion-radius-sm, 4px);
     background: linear-gradient(135deg, var(--od-black-friday-peach), var(--od-black-friday-amber));
+    box-shadow:
+      0 4px 12px color-mix(in srgb, var(--od-black-friday-glow) 24%, transparent),
+      0 0 0 1.5px var(--motion-black-friday-night, var(--od-color-surface));
+    pointer-events: none;
     color: var(--od-black-friday-ember);
     font-size: 9.5px;
     font-weight: 800;
+    letter-spacing: 0.02em;
     text-transform: uppercase;
   }
 
