@@ -3,6 +3,7 @@ import { registerVisualScenarios, type VisualScenario } from "./suite.ts";
 
 const chrome = ".om-creative-navigation button";
 const explore = ".om-explore-features";
+const moreStudioPanel = ".om-nav-more-panel";
 const templateSearch = "[aria-label='Search templates']";
 
 async function chooseNavigation(page: Page, name: string) {
@@ -38,32 +39,40 @@ const exploreEntries = [
 const scenarios: VisualScenario[] = [
   { id: "home", path: "/", ready: explore },
   { id: "explore", path: "/explore", ready: explore },
-  ...exploreEntries.map(([id, name, path, content]) => ({
-    id: "explore-" + id,
-    path: "/explore",
-    ready: chrome,
-    requireReady: true,
-    interact: async (page: Page) => {
-      await chooseNavigation(page, name);
-      const arrival = { timeout: 28_000 };
-      await Promise.all([
-        expect(page).toHaveURL(
-          (url) => url.pathname === path || url.pathname === `/motion${path}`,
-          arrival,
-        ),
-        expect(page.locator(explore).filter({ visible: true })).toHaveCount(0, arrival),
-        page.locator(content).filter({ visible: true }).first().waitFor(arrival),
-      ]);
-    },
-  })),
+  ...exploreEntries.map(([id, name, path, content]): VisualScenario => {
+    const verifyReady = (page: Page) =>
+      page
+        .locator("body")
+        .filter({ hasNot: page.locator(explore).filter({ visible: true }) })
+        .locator(content)
+        .filter({ visible: true })
+        .evaluateAll(
+          (matches, expected) =>
+            matches.some((element) => element.isConnected) &&
+            (location.pathname === expected || location.pathname === `/motion${expected}`),
+          path,
+        );
+    return {
+      id: "explore-" + id,
+      path: "/explore",
+      ready: chrome,
+      requireReady: true,
+      verifyReady,
+      interact: async (page) => {
+        await chooseNavigation(page, name);
+        await expect.poll(() => verifyReady(page), { timeout: 28_000 }).toBe(true);
+      },
+    };
+  }),
   {
     id: "explore-more-studio",
     path: "/explore",
     ready: chrome,
     requireReady: true,
+    verifyReady: (page) => page.locator(moreStudioPanel).isVisible(),
     interact: async (page) => {
       await chooseNavigation(page, "More Studio");
-      await page.locator(".om-nav-more-panel").waitFor({ timeout: 8_000 });
+      await page.locator(moreStudioPanel).waitFor({ timeout: 8_000 });
     },
   },
   { id: "templates", path: "/templates", ready: templateSearch },

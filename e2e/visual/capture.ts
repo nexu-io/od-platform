@@ -24,6 +24,7 @@ export interface VisualScenario {
   timeout?: number;
   masks?: readonly string[];
   interact?: (page: Page, target: VisualTarget) => Promise<void>;
+  verifyReady?: (page: Page) => Promise<boolean>;
 }
 
 interface Target {
@@ -239,6 +240,15 @@ export async function capture(
     );
     if (signedIn) await concealIdentity(page);
     const structure = await pageStructure(page, !signedIn, activeMasks);
+    if (reachedExpectedState && scenario.verifyReady) {
+      try {
+        reachedExpectedState = await scenario.verifyReady(page);
+        if (!reachedExpectedState) notes.push("Expected UI changed before the screenshot");
+      } catch {
+        reachedExpectedState = false;
+        notes.push("Expected UI could not be verified before the screenshot");
+      }
+    }
     const image = await page.screenshot({
       path: join(directory, target.name + ".png"),
       animations: "disabled",
