@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from "react";
 import { useShell, useShellLanguage } from "../context.ts";
 import { AccessSettings } from "./AccessSettings.tsx";
+import { SettingsLoading } from "./SettingsLoading.tsx";
 
 export function AccountSettings() {
   const { session } = useShell();
   const { t } = useShellLanguage();
   const { account, loading, busy } = useSyncExternalStore(session.subscribe, session.snapshot);
 
-  if (loading) return <p role="status">{t("Loading…")}</p>;
+  if (loading) return <SettingsLoading />;
   if (account.state === "unavailable") return <p role="status">{t("Account is unavailable.")}</p>;
   if (account.state !== "signed-in") {
     return (

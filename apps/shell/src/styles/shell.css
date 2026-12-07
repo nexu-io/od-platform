@@ -390,6 +390,46 @@
     min-width: 0;
   }
 
+  .od-settings-loading {
+    display: grid;
+    align-content: start;
+    gap: var(--od-space-24);
+    width: 100%;
+    padding: var(--od-space-40);
+  }
+
+  .od-settings-loading > span {
+    height: 120px;
+    border-radius: var(--od-radius-md);
+    background: linear-gradient(
+      110deg,
+      var(--od-skeleton-base),
+      var(--od-skeleton-highlight) 48%,
+      var(--od-skeleton-base)
+    );
+  }
+
+  .od-settings-loading > span:first-child {
+    width: 40%;
+    height: 28px;
+  }
+
+  .od-settings-loading > span:last-child {
+    height: 180px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .od-settings-loading > span {
+      animation: od-settings-breathe 1.8s ease-in-out infinite;
+    }
+  }
+
+  @keyframes od-settings-breathe {
+    50% {
+      opacity: 0.5;
+    }
+  }
+
   .od-settings h1 {
     font-size: clamp(1.4rem, 4vw, 2rem);
     font-weight: 650;

@@ -5,6 +5,35 @@ import { shellEvents } from "./helpers.ts";
 
 test.use({ locale: "en-US" });
 
+for (const [section, endpoint, content] of [
+  ["account", "account/summary", "Alice"],
+  ["subscription", "account/summary", "Current plan"],
+  ["models", "models/catalog", "Image A"],
+] as const) {
+  test(`shows a skeleton while Settings ${section} loads`, async ({
+    page,
+    upstream: _upstream,
+  }) => {
+    const response = Promise.withResolvers<void>();
+    await page.route(`**/${endpoint}*`, async (route) => {
+      await response.promise;
+      await route.continue();
+    });
+    const main = page.getByRole("main");
+    const loading = main.getByRole("status", { name: "Loading…", exact: true });
+    try {
+      await page.goto(`/settings/${section}`, { waitUntil: "commit" });
+      await expect(loading).toBeVisible();
+      await expect(loading.locator("span")).toHaveCount(3);
+      await expect(loading).toHaveText("");
+    } finally {
+      response.resolve();
+    }
+    await expect(main.getByText(content, { exact: true })).toBeVisible();
+    await expect(loading).toHaveCount(0);
+  });
+}
+
 test("opens model and appearance sections from the product bridge", async ({ page, upstream }) => {
   await visit(page);
   await button(page, "Open models settings").click();
