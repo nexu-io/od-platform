@@ -64,16 +64,14 @@ const scenarios: VisualScenario[] = [
   studio("fable", fable, fableReady),
   {
     ...studio("fable-preview", fable, fableReady),
+    timeout: 115_000,
     interact: async (page) => {
-      await page
-        .getByRole("button", { name: /^Try game:/ })
+      await page.getByRole("button", { name: "Play featured game", exact: true }).click();
+      const intro = page
+        .frameLocator(".om-game-stage iframe")
         .first()
-        .click();
-      const frame = page.locator("iframe:visible").last();
-      await expect(frame).toBeVisible();
-      await expect(
-        frame.contentFrame().locator("canvas, svg, main, button").first(),
-      ).toBeAttached();
+        .getByLabel("your name", { exact: true });
+      await expect(intro).toBeVisible({ timeout: 30_000 });
     },
   },
   studio("super-agent", superAgent, '[data-testid="superagent-client-chip-workbuddy"]'),
