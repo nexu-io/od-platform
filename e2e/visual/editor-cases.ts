@@ -1,0 +1,109 @@
+import { expect, type Page } from "@playwright/test";
+import type { VisualScenario } from "./suite.ts";
+
+const exportTrigger = "header-export";
+const gate = "project-auth-required";
+const clip = '[data-clip="true"]';
+const masks = [".motion-header-project", ".motion-timeline-timecode", "video"];
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+type EditorState = "empty" | "content";
+type EditorAction = (page: Page) => Promise<void>;
+
+function editorPath(id: string | undefined) {
+  if (id && !uuid.test(id)) throw new Error("Visual fixture project ID must be a UUID");
+  return id ? `/editor/${id}` : "/editor";
+}
+
+function editorScenario(id: string, state: EditorState, interact?: EditorAction): VisualScenario {
+  const laneId =
+    state === "empty" ? process.env.OD_VISUAL_LANE_EMPTY : process.env.OD_VISUAL_LANE_CONTENT;
+  const legacyId =
+    state === "empty" ? process.env.OD_VISUAL_LEGACY_EMPTY : process.env.OD_VISUAL_LEGACY_CONTENT;
+  const lane = editorPath(laneId);
+  const legacy = editorPath(legacyId);
+  return {
+    id: `v3-editor-${id}`,
+    path: "/editor",
+    lanePath: "/motion/editor",
+    signedInPath: `/motion${lane}`,
+    legacyPath: legacy,
+    ready: `[data-testid="${exportTrigger}"], [data-testid="${gate}"]`,
+    masks,
+    interact: async (page, target) => {
+      if (!target.endsWith("signed-in")) {
+        await expect(page.getByTestId(gate)).toBeVisible();
+        return;
+      }
+      const fixture = target === "gr-a-signed-in" ? laneId : legacyId;
+      if (!fixture) throw new Error(`Missing ${state} editor fixture for ${target}`);
+      await expect(page.getByTestId(exportTrigger)).toBeVisible();
+      const clips = page.locator(clip);
+      if (state === "content") {
+        await expect(clips.first()).toBeVisible({ timeout: 20_000 });
+        await expect(page.locator('[data-testid="composition-loading-backdrop"]')).toBeHidden({
+          timeout: 20_000,
+        });
+      } else {
+        await expect(clips).toHaveCount(0);
+      }
+      await interact?.(page);
+    },
+  };
+}
+
+async function exportDialog(page: Page) {
+  await page.getByTestId(exportTrigger).click();
+  const dialog = page.getByTestId("export-dialog");
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+function menu(name: string) {
+  return async (page: Page) => {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByRole("menu").first()).toBeVisible();
+  };
+}
+
+export function editorScenarios() {
+  return [
+    editorScenario("empty", "empty"),
+    editorScenario("content", "content"),
+    editorScenario("timeline", "content", async (page) => {
+      await page.getByRole("treegrid", { name: "Timeline tracks" }).focus();
+      await expect(page.locator('[data-studio-control="timeline-zoom"]')).toBeVisible();
+    }),
+    editorScenario("properties", "content", async (page) => {
+      await page.locator(clip).first().click();
+      await expect(page.getByRole("button", { name: "Clear selection" })).toBeVisible();
+    }),
+    editorScenario("export", "content", async (page) => {
+      await exportDialog(page);
+    }),
+    ...["Captions", "Platform export"].map((name) =>
+      editorScenario(
+        `export-${name.toLowerCase().replaceAll(" ", "-")}`,
+        "content",
+        async (page) => {
+          const dialog = await exportDialog(page);
+          const tab = dialog.getByRole("tab", { name, exact: true });
+          await tab.click();
+          await expect(tab).toHaveAttribute("aria-selected", "true");
+        },
+      ),
+    ),
+    editorScenario("export-format", "content", async (page) => {
+      const dialog = await exportDialog(page);
+      await dialog.getByRole("combobox", { name: "Format" }).click();
+      await expect(page.getByRole("option", { name: "MP4", exact: true })).toBeVisible();
+    }),
+    editorScenario("layout-menu", "content", menu("Panels and layout")),
+    editorScenario("composition-menu", "content", menu("Compositions")),
+    editorScenario("playback-menu", "content", menu("Playback speed")),
+    editorScenario("clip-menu", "content", async (page) => {
+      await page.locator(clip).first().click({ button: "right" });
+      await expect(page.getByRole("menu").first()).toBeVisible();
+    }),
+  ];
+}

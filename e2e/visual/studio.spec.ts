@@ -1,0 +1,123 @@
+import { expect, type Page } from "@playwright/test";
+import { editorScenarios } from "./editor-cases.ts";
+import { registerVisualScenarios, type VisualScenario } from "./suite.ts";
+
+const game = "/studios/game";
+const fable = "/models/hub/fable-5-2";
+const superAgent = "/super-agent";
+const gameMarket = '[aria-label="Game market"]';
+const officialGame = '[data-game-id="screw-puzzle"] button';
+const player = 'iframe[src*="/games/screw-puzzle/"]';
+const brandNavigation = 'nav[aria-label="Brand Kit"]';
+const brandKitReady = `${brandNavigation}, .om-explore-features`;
+const settingsPanel = ".om-settings-center, .od-settings";
+const mcp = ".om-mcp-page";
+const settingsSections = [
+  "",
+  "account",
+  "subscription",
+  "models",
+  "appearance",
+  "privacy",
+  "mcp",
+  "providers",
+  "local",
+  "general",
+  "help",
+  "about",
+] as const;
+const techniqueStudios = ["shorts", "marketing", "explainer", "3d"] as const;
+
+function studio(id: string, path: string, ready: string): VisualScenario {
+  return { id: `v3-${id}`, path, lanePath: `/motion${path}`, ready };
+}
+
+async function waitForGame(page: Page) {
+  const frame = page.locator(player).first();
+  await expect(frame).toBeVisible();
+  await expect(frame.contentFrame().locator("canvas, svg, main, button").first()).toBeAttached();
+}
+
+const scenarios: VisualScenario[] = [
+  studio("game-studio", game, gameMarket),
+  {
+    ...studio("game-official-catalog", game, officialGame),
+    interact: async (page) => {
+      const card = page.locator(officialGame).first();
+      await expect(card).toBeVisible();
+      await card.scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    ...studio("game-official-preview", game, officialGame),
+    interact: async (page) => {
+      await page.locator(officialGame).first().click();
+      await waitForGame(page);
+    },
+  },
+  studio("fable", fable, '[aria-label^="Curated Fable"]'),
+  {
+    ...studio("fable-preview", fable, '[aria-label^="Curated Fable"]'),
+    interact: async (page) => {
+      await page
+        .getByRole("button", { name: /^Try game:/ })
+        .first()
+        .click();
+      const frame = page.locator("iframe:visible").last();
+      await expect(frame).toBeVisible();
+      await expect(
+        frame.contentFrame().locator("canvas, svg, main, button").first(),
+      ).toBeAttached();
+    },
+  },
+  studio("super-agent", superAgent, '[data-testid="superagent-client-chip-workbuddy"]'),
+  {
+    ...studio(
+      "super-agent-cloud-mcp-dialog",
+      superAgent,
+      '[data-testid="superagent-client-chip-workbuddy"]',
+    ),
+    interact: async (page) => {
+      await page.getByRole("button", { name: "Configure Cloud MCP", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: /MCP/i })).toBeVisible();
+    },
+  },
+  studio("cinema", "/cinema", ".om-cinema-home"),
+  studio("cinema-generation", "/cinema/text-to-video", "textarea"),
+  studio("motion", "/motion", '[aria-label="Motion templates"]'),
+  studio("sound", "/sound", 'main[aria-label="Sound Studio"], .om-sound-home'),
+  studio("design-generation", "/design/text-to-image", "textarea"),
+  ...techniqueStudios.map((id) => studio(`studio-${id}`, `/studios/${id}`, "main h1, main h2")),
+  {
+    ...studio("assets", "/assets", ".om-assets-page"),
+    legacyPath: "/assets",
+  },
+  {
+    ...studio("brand-kit", "/brand-kit", brandKitReady),
+    legacyPath: "/brand-kit",
+  },
+  {
+    ...studio("brand-kit-official", "/brand-kit", brandKitReady),
+    legacyPath: "/brand-kit",
+    interact: async (page) => {
+      if (new URL(page.url()).pathname.endsWith("/explore")) return;
+      const tabs = page.locator(brandNavigation);
+      await tabs.getByRole("button", { name: "Official collection", exact: true }).click();
+      await expect(page.getByRole("button", { name: /^Preview Brand Kit / }).first()).toBeVisible();
+    },
+  },
+  ...settingsSections.map((section) => {
+    const path = section ? `/settings/${section}` : "/settings";
+    return {
+      id: `v3-settings-${section || "index"}`,
+      path,
+      legacyPath: path,
+      ready: section === "mcp" ? `${settingsPanel}, ${mcp}` : settingsPanel,
+    };
+  }),
+  studio("mcp", "/mcp-setup", mcp),
+  studio("mcp-claude-code", "/mcp-setup/claude-code", mcp),
+  studio("mcp-manual", "/mcp-setup/claude-code?setup=manual", mcp),
+];
+
+registerVisualScenarios([...editorScenarios(), ...scenarios]);
