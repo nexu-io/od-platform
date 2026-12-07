@@ -12,6 +12,7 @@ import {
   matchRedirect,
   type RedirectTable,
 } from "../../../registry/shell-routes.ts";
+import type { ShellRenderer } from "./shell-ssr.ts";
 import migration from "./migration.json" with { type: "json" };
 
 export interface ShellHeaders {
@@ -83,6 +84,7 @@ export function serveShell<E extends Env>(
   root: string,
   products: ReadonlySet<string>,
   headers?: ShellHeaders,
+  render?: ShellRenderer,
 ): MiddlewareHandler<E> {
   const { rules } = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
   return async (c, next) => {
@@ -116,14 +118,24 @@ export function serveShell<E extends Env>(
         !matchRedirect(rules, location, isInAppPath);
     }
 
-    let response: Response | void;
-    if (notFound) {
+    const index = file.filename === join(rootDir, "index.html");
+    let response: Response | void = undefined;
+    if (render && index && c.req.method === "GET" && acceptsHtml(c.req.header("Accept"))) {
+      const document = await render(c.req.raw);
+      if (document) {
+        response = c.newResponse(document, notFound ? 404 : 200, {
+          Vary: "Accept, Accept-Language, Cookie",
+          "X-OD-Shell-SSR": "1",
+        });
+      }
+    }
+    if (!response && notFound) {
       const document = c.req.method === "HEAD" ? null : await readFile(file.real);
       response = c.newResponse(document, 404, {
         "Content-Length": String(document?.byteLength ?? file.stats.size),
         "Last-Modified": file.stats.mtime.toUTCString(),
       });
-    } else {
+    } else if (!response) {
       response = await serveStatic<E>({ path: file.real })(c, next);
     }
     if (response) {
@@ -132,7 +144,7 @@ export function serveShell<E extends Env>(
       let cache = "no-cache";
       if (mime.startsWith("text/html")) {
         cache = "no-store";
-        if (headers && (response.ok || notFound) && file.filename === join(rootDir, "index.html")) {
+        if (headers && (response.ok || notFound) && index) {
           for (const origin of headers.preconnectOrigins) {
             response.headers.append("Link", `<${origin}>; rel="preconnect"; crossorigin`);
           }

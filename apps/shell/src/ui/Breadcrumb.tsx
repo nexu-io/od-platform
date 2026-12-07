@@ -15,8 +15,8 @@ export function Breadcrumb({
   section?: { href: string; label: string } | undefined;
 }) {
   const { projects = noProject, sessions } = useShell();
-  const active = useSyncExternalStore(projects.subscribe, projects.getActive);
-  const mounted = useSyncExternalStore(sessions.subscribe, sessions.mounted);
+  const active = useSyncExternalStore(projects.subscribe, projects.getActive, projects.getActive);
+  const mounted = useSyncExternalStore(sessions.subscribe, sessions.mounted, sessions.mounted);
   const project = mounted === product.name ? active : null;
   const name = displayName(product, locale);
   const parent = section?.href !== product.basePath ? section : undefined;

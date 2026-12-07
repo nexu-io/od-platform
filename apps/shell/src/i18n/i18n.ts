@@ -15,6 +15,7 @@ export interface I18nOptions {
   };
   languages?: readonly string[] | undefined;
   defaultLocale?: ShellLocale | undefined;
+  initialLocale?: ShellLocale | undefined;
   onChange?(locale: ShellLocale): void;
 }
 
@@ -22,15 +23,18 @@ export function createI18n({
   storage,
   languages = [],
   defaultLocale = "en",
+  initialLocale,
   onChange,
 }: I18nOptions = {}) {
   const saved = readPreference(storage, "locale");
-  const initialLocale = isShellLocale(saved)
+  const preferredLocale = isShellLocale(saved)
     ? saved
     : (languages
         .map((tag) => negotiateLocale(tag.replaceAll("_", "-"), codes))
         .find(isShellLocale) ?? defaultLocale);
-  let snapshot: { locale: ShellLocale; messages?: ShellMessages } = { locale: initialLocale };
+  let snapshot: { locale: ShellLocale; messages?: ShellMessages } = {
+    locale: initialLocale ?? preferredLocale,
+  };
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();

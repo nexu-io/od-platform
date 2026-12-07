@@ -7,11 +7,11 @@
     },
     "apps/gateway": {},
     "apps/shell": {
-      "entry": ["src/styles/theme-before-paint.ts!"],
+      "entry": ["src/styles/theme-before-paint.ts!", "src/ssr/entry.tsx!"],
       "ignoreDependencies": ["@opendesignai/shell-sdk"],
       "vite": {
         "config": [],
-        "entry": ["vite.config.ts", "vite/compose-motion.config.ts"]
+        "entry": ["vite.config.ts", "vite/compose-motion.config.ts", "vite/ssr.config.ts"]
       },
       "project": [
         "**/*.{ts,tsx,css}!",

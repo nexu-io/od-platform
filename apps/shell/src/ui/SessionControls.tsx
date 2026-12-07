@@ -1,14 +1,22 @@
-import { useSyncExternalStore } from "react";
-import { useShell, useShellLanguage } from "./context.ts";
+import { useContext, useSyncExternalStore } from "react";
+import { DocumentContext, useShell, useShellLanguage } from "./context.ts";
 
 export function SessionControls() {
+  const prototype = useContext(DocumentContext) !== null;
   const { session } = useShell();
   const { t } = useShellLanguage();
   const { account, workspaces, loading, busy, message, hasDraft } = useSyncExternalStore(
     session.subscribe,
     session.snapshot,
+    session.snapshot,
   );
-  if (!session.configured || loading) return null;
+  if (!session.configured) return null;
+  if (loading)
+    return prototype ? (
+      <button type="button" disabled aria-busy="true">
+        {t("Account")}
+      </button>
+    ) : null;
   const statusMessage = message && t(message);
 
   return (

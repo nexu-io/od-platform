@@ -31,7 +31,7 @@ interface ComposedProduct {
   specifier: string;
 }
 
-export function composeProducts(compositionFile: string | undefined): Plugin {
+export function composeProducts(compositionFile: string | undefined, metadataOnly = false): Plugin {
   const file = compositionFile ? resolve(compositionFile) : undefined;
   const products = file ? readComposition(file) : [];
   const specifiers = new Set(products.map((product) => product.specifier));
@@ -61,7 +61,9 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
       const entries = products.map(
         ({ packageName, manifest, specifier }) =>
           `  { packageName: ${JSON.stringify(packageName)}, manifest: ${JSON.stringify(manifest)}, ` +
-          `load: () => import(${JSON.stringify(specifier)}) },`,
+          (metadataOnly
+            ? `load: () => Promise.reject(new Error("Product code is client-only")) },`
+            : `load: () => import(${JSON.stringify(specifier)}) },`),
       );
       return `export const packageProducts = [\n${entries.join("\n")}\n];\n`;
     },

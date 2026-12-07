@@ -4,7 +4,7 @@ import { useShell, useShellLanguage } from "./context.ts";
 export function UpgradeDialog() {
   const { billing } = useShell();
   const { t } = useShellLanguage();
-  const upgrade = useSyncExternalStore(billing.subscribe, billing.snapshot);
+  const upgrade = useSyncExternalStore(billing.subscribe, billing.snapshot, billing.snapshot);
   const dialog = useRef<HTMLDialogElement>(null);
   const open = upgrade !== null;
   useEffect(() => {

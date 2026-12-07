@@ -6,6 +6,7 @@ import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
+import type { ShellRendererFactory } from "./shell-ssr.ts";
 import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
@@ -13,6 +14,7 @@ export interface GatewayOptions {
   localRouting?: { product?: string; prefixes: readonly string[] };
   shellDir?: string;
   shellHeaders?: ShellHeaders;
+  shellSsr?: ShellRendererFactory;
   campaignsPath?: string | URL;
   campaignClock?: () => number;
   isDraining?: () => boolean;
@@ -170,7 +172,15 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   }
   if (options.shellDir) {
     const products = new Set(publicRegistry.products.map(({ name }) => name));
-    app.get("*", serveShell<GatewayEnv>(options.shellDir, products, options.shellHeaders));
+    app.get(
+      "*",
+      serveShell<GatewayEnv>(
+        options.shellDir,
+        products,
+        options.shellHeaders,
+        options.shellSsr?.(publicRegistry),
+      ),
+    );
   }
 
   return app;

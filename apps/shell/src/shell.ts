@@ -96,6 +96,8 @@ export interface ShellOptions {
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
   languages?: I18nOptions["languages"];
+  initialLocale?: I18nOptions["initialLocale"];
+  serverRender?: boolean;
   setDocumentLocale?(locale: string): void;
   ask(message: string): boolean | Promise<boolean>;
   setDocumentTitle(title: string): void;
@@ -123,9 +125,13 @@ export function createShell(options: ShellOptions): Shell {
   );
   const persistence = createPersistence({
     ...options.storage,
-    legacyKeys: new Map(
-      [...storageSettings].map(([name, storage]) => [name, storage.legacyKeys ?? []]),
-    ),
+    ...(options.serverRender
+      ? {}
+      : {
+          legacyKeys: new Map(
+            [...storageSettings].map(([name, storage]) => [name, storage.legacyKeys ?? []]),
+          ),
+        }),
   });
   const tracking = createTracking(registry.services?.product, persistence.shell);
   const home = resolveHome(registry.home, products);
@@ -137,6 +143,7 @@ export function createShell(options: ShellOptions): Shell {
   const i18n = createI18n({
     storage: persistence.shell,
     languages: options.languages,
+    initialLocale: options.initialLocale,
     defaultLocale: registry.defaultLocale,
     onChange(locale) {
       options.setDocumentLocale?.(locale);

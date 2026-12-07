@@ -10,7 +10,9 @@ import {
   readShutdownTimeout,
   registryPath,
   shellDir,
+  shellSsrEnabled,
 } from "./env.ts";
+import { loadShellSsr } from "./shell-ssr.ts";
 import { parseRegistry } from "./registry.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
@@ -30,11 +32,13 @@ try {
 const registry = parseRegistry(await readFile(registryPath, "utf8"));
 
 let draining = false;
+const shellSsr = shellSsrEnabled && shellDir ? await loadShellSsr(shellDir) : undefined;
 const app = createGateway({
   registry,
   campaignsPath,
   ...(shellDir ? { shellDir } : {}),
   shellHeaders,
+  ...(shellSsr ? { shellSsr } : {}),
   isDraining: () => draining,
 });
 const handleRequest = getRequestListener(app.fetch);

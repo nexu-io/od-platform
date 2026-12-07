@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import {
   Agent,
   createServer as createHttpServer,
@@ -86,6 +86,63 @@ it.each(["0", "100.5", "2147483648"])(
     expect(run.code).toBe(1);
     expect(run.stdout).toBe("");
     expect(run.stderr).toContain("OD_SHUTDOWN_TIMEOUT_MS must be an integer");
+  },
+);
+
+it.each([undefined, "0", "true", "1"])(
+  "uses the static document unless OD_SHELL_SSR is exactly 1 (%j)",
+  async (flag) => {
+    const port = await freePort();
+    const dir = await mkdtemp(join(tmpdir(), "od-shell-mode-"));
+    const shellDir = join(dir, "site");
+    const rendererDir = shellDir + "-ssr";
+    await mkdir(shellDir);
+    await mkdir(rendererDir);
+    const page = "<!doctype html><title>Static shell</title>";
+    await writeFile(join(shellDir, "index.html"), page);
+    await writeFile(
+      join(rendererDir, "entry.mjs"),
+      `
+    export function createShellRenderer() {
+      return async () => new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("<title>Streamed shell</title>"));
+          controller.close();
+        },
+      });
+    }
+  `,
+    );
+    const child = spawn(process.execPath, [main], {
+      env: {
+        PORT: String(port),
+        OD_SHELL_DIR: shellDir,
+        ...(flag !== undefined && { OD_SHELL_SSR: flag }),
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = once(child, "exit");
+    try {
+      await once(child.stdout, "data", { signal: AbortSignal.timeout(3_000) });
+      const origin = `http://127.0.0.1:${port}`;
+      const request = get(origin, {
+        headers: { Accept: "text/html" },
+        signal: AbortSignal.timeout(1_000),
+      });
+      const [reply] = (await once(request, "response")) as [IncomingMessage];
+      expect(reply.statusCode).toBe(200);
+      expect(reply.headers["cache-control"]).toBe("no-store");
+      expect(reply.headers["x-od-shell-ssr"]).toBe(flag === "1" ? "1" : undefined);
+      expect(await text(reply)).toBe(flag === "1" ? "<title>Streamed shell</title>" : page);
+      const asset = get(`${origin}/entry.mjs`, { signal: AbortSignal.timeout(1_000) });
+      const [response] = (await once(asset, "response")) as [IncomingMessage];
+      expect(response.statusCode).toBe(404);
+      await text(response);
+    } finally {
+      child.kill("SIGKILL");
+      await exited;
+      await rm(dir, { recursive: true, force: true });
+    }
   },
 );
 

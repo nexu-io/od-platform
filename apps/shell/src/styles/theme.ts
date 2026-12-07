@@ -19,16 +19,20 @@ function readPreferences(storage: Pick<ShellStorage, "get">): Record<string, unk
 
 const preferenceKey = (mode: RuntimeMode) => (mode === "embedded" ? "embeddedTheme" : "theme");
 
-function readTheme(storage: Pick<ShellStorage, "get">, mode: RuntimeMode): ThemePreference {
+function readTheme(
+  storage: Pick<ShellStorage, "get">,
+  mode: RuntimeMode,
+  fallback?: Theme,
+): ThemePreference {
   const saved = readPreferences(storage)[preferenceKey(mode)];
   if (saved === "dark" || saved === "light" || saved === "system") return saved;
-  return mode === "embedded" ? "system" : "dark";
+  return mode === "embedded" ? "system" : (fallback ?? "dark");
 }
 
-export function createTheme(storage: ShellStorage, bind: () => () => void) {
+export function createTheme(storage: ShellStorage, bind: () => () => void, fallback?: Theme) {
   let unbind = bind();
   return {
-    preference: () => readTheme(storage, "web"),
+    preference: () => readTheme(storage, "web", fallback),
     async setPreference(value: ThemePreference) {
       await storage.set("theme", JSON.stringify({ ...readPreferences(storage), theme: value }));
       unbind();
@@ -42,9 +46,13 @@ export function bindTheme(
   storage: Pick<ShellStorage, "get">,
   system: MediaQueryList,
   mode: RuntimeMode,
+  documentTheme?: { fallback: Theme; onApplied(theme: Theme): void },
 ): () => void {
-  const preference = readTheme(storage, mode);
-  const apply = () => applyTheme(doc, system, preference);
+  const preference = readTheme(storage, mode, documentTheme?.fallback);
+  const apply = () => {
+    const theme = applyTheme(doc, system, preference);
+    documentTheme?.onApplied(theme);
+  };
   apply();
   if (preference !== "system") return () => {};
   system.addEventListener("change", apply);
@@ -68,4 +76,5 @@ function applyTheme(doc: Document, system: MediaQueryList, preference: ThemePref
   if (themeColor) themeColor.content = themeColor.dataset[theme] ?? themeColors[theme];
   const colorScheme = doc.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
   if (colorScheme) colorScheme.content = theme;
+  return theme;
 }

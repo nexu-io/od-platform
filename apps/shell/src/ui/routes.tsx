@@ -1,8 +1,9 @@
-import { createBrowserRouter, Navigate, useLocation } from "react-router";
+import { useContext } from "react";
+import { createBrowserRouter, Navigate, type NavigateProps, useLocation } from "react-router";
 import { SETTINGS_PATH } from "../../../../registry/shell-routes.ts";
 import type { ShellProduct } from "../products/catalog.ts";
 import type { Shell } from "../shell.ts";
-import { useShell, useShellLanguage } from "./context.ts";
+import { DocumentContext, useShell, useShellLanguage } from "./context.ts";
 import { Frame } from "./Frame.tsx";
 import { ProductRoute } from "./ProductRoute.tsx";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
@@ -19,14 +20,18 @@ import { SettingsPage } from "./settings/SettingsPage.tsx";
  * they are not rewritten (B2 decision).
  */
 export function createShellRouter(shell: Shell, registryAvailable = true) {
+  return createBrowserRouter(shellRoutes(shell, registryAvailable));
+}
+
+export function shellRoutes(shell: Shell, registryAvailable: boolean) {
   const errorElement = <RouteError />;
-  return createBrowserRouter([
+  return [
     {
       element: <Frame />,
       errorElement,
       children: [
         { index: true, element: <HomeRoute registryAvailable={registryAvailable} />, errorElement },
-        { path: `${SETTINGS_PATH}/:section?`, element: <SettingsPage />, errorElement },
+        { path: `${SETTINGS_PATH}/:section?`, element: <SettingsRoute />, errorElement },
         ...shell.products.map((product) => ({
           path: `${product.basePath}/*`,
           caseSensitive: true,
@@ -40,7 +45,15 @@ export function createShellRouter(shell: Shell, registryAvailable = true) {
         },
       ],
     },
-  ]);
+  ];
+}
+
+function ClientRedirect(props: NavigateProps) {
+  return useContext(DocumentContext) === "initial" ? null : <Navigate {...props} />;
+}
+
+function SettingsRoute() {
+  return useContext(DocumentContext) === "initial" ? null : <SettingsPage />;
 }
 
 function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
@@ -54,10 +67,12 @@ function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
     query.delete("page");
     query.delete("section");
     const pathname = section ? `/settings/${section}` : "/settings";
-    return <Navigate to={{ pathname, search: query.toString(), hash: location.hash }} replace />;
+    return (
+      <ClientRedirect to={{ pathname, search: query.toString(), hash: location.hash }} replace />
+    );
   }
   const target = shell.redirect(location) ?? shell.home;
-  if (target) return <Navigate to={target} replace />;
+  if (target) return <ClientRedirect to={target} replace />;
   if (!registryAvailable) return <RegistryUnavailable />;
   return <p data-testid="empty-registry">{t("No products are enabled in this environment.")}</p>;
 }
@@ -74,13 +89,13 @@ function ExactProductRoute({ product }: { product: ShellProduct }) {
   const segment = location.pathname.split("/")[1];
   if (segment !== product.name) return <NotFound />;
   const target = shell.redirect(location, { productRoute: true });
-  if (target) return <Navigate to={target} replace />;
+  if (target) return <ClientRedirect to={target} replace />;
   return <ProductRoute product={product} />;
 }
 
 function FallbackRoute() {
   const shell = useShell();
   const target = shell.redirect(useLocation());
-  if (target) return <Navigate to={target} replace />;
+  if (target) return <ClientRedirect to={target} replace />;
   return <NotFound />;
 }

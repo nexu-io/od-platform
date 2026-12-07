@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useOutletContext } from "react-router";
 import { createPortal } from "react-dom";
 import { createProductBridge } from "../bridge/product-bridge.ts";
@@ -6,18 +6,32 @@ import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { startMount } from "../products/mount-session.ts";
 import type { ProductModule } from "@opendesignai/contracts";
-import { useShell, useShellLanguage } from "./context.ts";
+import { DocumentContext, useShell, useShellLanguage } from "./context.ts";
+import { LoadingSkeleton, manifestSkeleton } from "./LoadingSkeleton.tsx";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
   const { navigation } = useShell();
-  const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
+  const prototype = useContext(DocumentContext) !== null;
+  const { t } = useShellLanguage();
+  const leaving = useSyncExternalStore(
+    navigation.subscribe,
+    navigation.leaving,
+    navigation.leaving,
+  );
   const load = useProductLoad(product);
   useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
   if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
-  if (!load) return <ProductNotice product={product} title="Loading…" />;
+  if (!load) {
+    const skeleton = prototype && manifestSkeleton(product.manifest);
+    return skeleton ? (
+      <LoadingSkeleton kind={skeleton} label={t("Loading…")} />
+    ) : (
+      <ProductNotice product={product} title="Loading…" />
+    );
+  }
   if (load.status === "failed") {
     const notice = (
       <ProductNotice

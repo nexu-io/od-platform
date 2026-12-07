@@ -29,7 +29,7 @@ export function createLeavePrompt() {
 }
 
 export function LeaveDialog({ prompt }: { prompt: ReturnType<typeof createLeavePrompt> }) {
-  const request = useSyncExternalStore(prompt.subscribe, prompt.getSnapshot);
+  const request = useSyncExternalStore(prompt.subscribe, prompt.getSnapshot, prompt.getSnapshot);
   const open = request !== null;
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {

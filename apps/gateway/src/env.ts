@@ -15,6 +15,7 @@ export const campaignsPath: string | URL =
   process.env.OD_CAMPAIGNS_PATH ?? new URL("../../../registry/campaigns.json", import.meta.url);
 
 export const shellDir = process.env.OD_SHELL_DIR;
+export const shellSsrEnabled = process.env.OD_SHELL_SSR === "1";
 
 const DOCUMENT_HEADERS = [
   [

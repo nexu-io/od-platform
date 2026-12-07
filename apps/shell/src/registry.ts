@@ -79,8 +79,6 @@ async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistr
  * (`RESERVED_PRODUCT_NAMES`: the gateway refuses those, so one here is not from it) or repeats
  * an earlier one are dropped, as are feature values other than booleans, a `home` that is not
  * an in-app path and links `isRegistryLink` refuses.
- *
- * @internal Exported for its tests; knip --production ignores it.
  */
 export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   if (!isObject(value) || !Array.isArray(value.products)) return;

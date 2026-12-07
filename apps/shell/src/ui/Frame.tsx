@@ -1,7 +1,7 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useRef, useState, useSyncExternalStore } from "react";
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
-import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
+import { DocumentContext, useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { SessionControls } from "./SessionControls.tsx";
 import { CampaignBanner, CampaignModal, PricingEntry } from "./Campaigns.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
@@ -11,15 +11,20 @@ import type { ProductHeaderContext } from "./product-header.ts";
 
 export function Frame() {
   const { products, links, navigation, session, campaigns } = useShell();
+  const initial = useContext(DocumentContext) === "initial";
   const [header, setHeader] = useState<ProductHeaderContext["header"]>(null);
   const content = useRef<HTMLDivElement>(null);
-  const views = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot);
+  const views = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot, campaigns.snapshot);
   const banner = views["shell.banner"];
   const modal = views["shell.modal"];
   const { locale, t } = useShellLanguage();
   const pathname = useBrowserPathname();
   const current = products.find((product) => includesPath(product.basePath, pathname));
-  const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
+  const leaving = useSyncExternalStore(
+    navigation.subscribe,
+    navigation.leaving,
+    navigation.leaving,
+  );
   const integratedHeader =
     header?.product === current?.name &&
     header?.product !== leaving &&
@@ -55,7 +60,12 @@ export function Frame() {
       <ShellLink to="/settings" current={includesPath("/settings", pathname)}>
         {t("Settings")}
       </ShellLink>
-      {pricing && <PricingEntry pricing={pricing} badge={views["shell.pricingBadge"]} />}
+      {pricing &&
+        (initial ? (
+          <a href={pricing}>Pricing</a>
+        ) : (
+          <PricingEntry pricing={pricing} badge={views["shell.pricingBadge"]} />
+        ))}
       {session.configured ? (
         <SessionControls />
       ) : (
