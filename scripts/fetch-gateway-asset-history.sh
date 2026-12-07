@@ -47,6 +47,14 @@ copy_assets() {
   staging=
 }
 
+if [[ -n "${OD_GATEWAY_GRA_PREDECESSOR:-}" ]]; then
+  copy_assets "$OD_GATEWAY_GRA_PREDECESSOR"
+fi
+
+while read -r recovery; do
+  if [[ -n "$recovery" ]]; then copy_assets "$recovery"; fi
+done <<< "${OD_GATEWAY_GRA_RECOVERY:-}"
+
 runs=$(gh api --paginate --method GET \
   "repos/$GITHUB_REPOSITORY/actions/workflows/publish-gateway-image.yml/runs" \
   -f branch=main -f status=success -F per_page=100 \

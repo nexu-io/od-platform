@@ -6,7 +6,7 @@ import { tempDirectory } from "./lib/temp-directory.ts";
 
 const digest = (id: string) => `sha256:${id.repeat(64)}`;
 
-it("copies three completed push images by digest and retains later manual publications", () => {
+it("retains the deployed gr-a predecessor independently of the publication window", () => {
   using dir = tempDirectory("gateway-asset-history-");
   const image = "ghcr.io/example/gateway";
   const sha = "0".repeat(40);
@@ -55,15 +55,17 @@ esac
       IMAGE: image,
       GITHUB_REPOSITORY: "example/gateway",
       GITHUB_RUN_ID: "99",
+      OD_GATEWAY_GRA_PREDECESSOR: digest("f"),
+      OD_GATEWAY_GRA_RECOVERY: digest("1"),
       OD_GATEWAY_ASSET_SEEDS: `${digest("e")}\n${digest("a")}`,
     },
   });
 
-  const selected = ["a", "b", "c", "d", "e"];
+  const selected = ["f", "1", "a", "b", "c", "d", "e"];
   expect(readFileSync(join(dir.path, "pulls"), "utf8").trim().split("\n")).toEqual(
     selected.map((id) => `${image}@${digest(id)}`),
   );
   const history = join(dir.path, ".compose/asset-history");
-  expect(readdirSync(history).toSorted()).toEqual(selected.map((id) => id.repeat(64)));
+  expect(readdirSync(history).toSorted()).toEqual(selected.map((id) => id.repeat(64)).toSorted());
   expect(readFileSync(join(history, "a".repeat(64), "chunk-12345678.js"), "utf8")).toBe("snapshot");
 });
