@@ -11,6 +11,13 @@ export const settingsSections = {
 
 export type SettingsSection = keyof typeof settingsSections;
 
+export const motionRepository = "https://github.com/nexu-io/openmotion";
+export const motionResources = {
+  documentation: { label: "Documentation", href: `${motionRepository}/tree/main/docs` },
+  changelog: { label: "What's new", href: `${motionRepository}/releases` },
+  feedback: { label: "Feedback", href: `${motionRepository}/issues/new/choose` },
+} as const;
+
 export function resolveSettingsSection(section: unknown): SettingsSection | undefined {
   if (section === "providers" || section === "local") return "models";
   if (section === "general") return "appearance";

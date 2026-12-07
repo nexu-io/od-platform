@@ -10,10 +10,12 @@ test.skip(
 test("uses the signed-in shell account in the Motion header", async ({ page }) => {
   await page.goto("/motion/explore");
   const header = page.locator(".om-app-header");
-  await header.getByRole("button", { name: "Account", exact: true }).click();
+  await header.getByRole("button", { name: "Account menu", exact: true }).click();
   await expect(header.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
   await expect(header.getByRole("link", { name: /Subscription & usage/u })).toBeVisible();
-  await expect(header.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
+  await expect(
+    header.getByRole("button", { name: "Sign in with OpenDesign", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("recovers shell navigation when the Motion entry never finishes downloading", async ({

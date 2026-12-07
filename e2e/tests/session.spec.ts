@@ -232,12 +232,13 @@ test("shows workspace, balance and expired-session actions in the product accoun
   upstream.signedIn = true;
   await page.goto("/alpha/explore?productHeader=account-menu");
   const header = page.getByRole("banner", { name: "Alpha header" });
-  const trigger = header.getByRole("button", { name: "Account", exact: true });
+  const trigger = header.getByRole("button", { name: "Account menu", exact: true });
   await expect(account(page)).toContainText('"state":"signed-in"');
   await trigger.click();
   const workspace = header.getByRole("combobox", { name: "Workspace", exact: true });
   await expect(workspace).toHaveValue("personal");
-  await expect(header.getByRole("link", { name: /Subscription & usage/u })).toContainText("24.50");
+  const balance = header.getByRole("link", { name: /Available balance/u });
+  await expect(balance).toContainText("$24.50");
   await workspace.selectOption("studio");
   await expect(workspace).toHaveValue("studio");
   await expect(account(page)).toContainText('"id":"studio"');
@@ -249,10 +250,10 @@ test("shows workspace, balance and expired-session actions in the product accoun
   await expect(header.getByRole("status")).toHaveText(
     "Your session has expired. Sign in again to continue.",
   );
-  await expect(header.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
-  await expect(header.getByRole("link", { name: /Subscription & usage/u })).not.toContainText(
-    "24.50",
-  );
+  await expect(
+    header.getByRole("button", { name: "Sign in with OpenDesign", exact: true }),
+  ).toBeVisible();
+  await expect(balance).toHaveCount(0);
 });
 
 test("synchronizes workspace, logout and sign-in across tabs and rotates the tracking device on logout", async ({

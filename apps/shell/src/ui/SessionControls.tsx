@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { useShell, useShellLanguage } from "./context.ts";
+import { MotionHeaderIcon } from "./motion-header-icons.tsx";
 
-export function SessionControls() {
+export function SessionControls({ motion = false }: { motion?: boolean }) {
   const { session } = useShell();
   const { t } = useShellLanguage();
   const { account, workspaces, loading, busy, message, hasDraft } = useSyncExternalStore(
@@ -35,7 +36,13 @@ export function SessionControls() {
             </span>
           )}
           {session.canSignIn && (
-            <button type="button" disabled={busy} onClick={() => void session.signOut()}>
+            <button
+              type="button"
+              data-menu-row={motion || undefined}
+              disabled={busy}
+              onClick={() => void session.signOut()}
+            >
+              {motion && <MotionHeaderIcon icon="signIn" className="od-motion-signout-icon" />}
               {t("Sign out")}
             </button>
           )}
@@ -43,8 +50,14 @@ export function SessionControls() {
       )}
       {(account.state === "signed-out" || account.state === "reauth-required") &&
         session.canSignIn && (
-          <button type="button" disabled={busy} onClick={() => session.requestSignIn()}>
-            {t("Sign in")}
+          <button
+            type="button"
+            data-menu-row={motion || undefined}
+            disabled={busy}
+            onClick={() => session.requestSignIn()}
+          >
+            {motion && <MotionHeaderIcon icon="signIn" />}
+            {t(motion ? "Sign in with OpenDesign" : "Sign in")}
           </button>
         )}
       {account.state === "reauth-required" && (

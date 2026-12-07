@@ -53,7 +53,7 @@ export async function openHeaderSettings(page: Page): Promise<void> {
   const header = page.getByRole("banner");
   const settings = header.getByRole("link", { name: "Settings", exact: true });
   if (!(await settings.isVisible())) {
-    await header.getByRole("button", { name: "Account", exact: true }).click();
+    await header.getByRole("button", { name: "Account menu", exact: true }).click();
   }
   await settings.click();
 }

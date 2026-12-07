@@ -24,6 +24,11 @@ function motionRoot(page: Page) {
   return page.locator(`.od-product-root${mountSelector}`);
 }
 
+async function expectMotionEditorChrome(page: Page) {
+  await expect(motionRoot(page).locator(".om-app-header")).toBeVisible();
+  await expect(page.locator(".od-frame__header, .od-breadcrumb")).toHaveCount(0);
+}
+
 async function openMp4Export(root: Locator, local: boolean) {
   await root.getByTestId("header-export").click();
   const dialog = root.getByTestId("export-dialog");
@@ -187,6 +192,74 @@ test("redirects the old editor link and downloads a completed server render", as
   ]);
   expect(view.status()).toBe(200);
   await expectMp4(download, downloadButton);
+});
+
+test("keeps the Motion editor header during and after lazy Export loading", async ({
+  page,
+}, testInfo) => {
+  test.skip(motionSmoke.compatibility || Boolean(motionSmoke.baseURL), "Uses the composed fixture");
+  const queueModule = Promise.withResolvers<void>();
+  await page.route("**/assets/RenderQueuePanel-*.js", async (route) => {
+    await queueModule.promise;
+    await route.continue();
+  });
+  const editor = motionRoot(page);
+  const trigger = editor.getByTestId("header-export");
+  const dialog = editor.getByRole("dialog", { name: "Export", exact: true });
+  try {
+    await page.goto(editorPath, { waitUntil: "commit" });
+    await expect(trigger).toBeVisible();
+    await expectMotionEditorChrome(page);
+    await trigger.click();
+    await expect(dialog.getByRole("status")).toHaveText("Loading…");
+    await expectMotionEditorChrome(page);
+    await testInfo.attach("export-loading", {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+  } finally {
+    queueModule.resolve();
+  }
+  await expect(dialog.getByText("Export settings", { exact: true })).toBeVisible();
+  await expectMotionEditorChrome(page);
+  await testInfo.attach("export-ready", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expectMotionEditorChrome(page);
+});
+
+test("keeps the Motion editor header through layout, MCP and version history overlays", async ({
+  page,
+}) => {
+  test.skip(motionSmoke.compatibility || Boolean(motionSmoke.baseURL), "Uses the composed fixture");
+  await page.goto(editorPath, { waitUntil: "commit" });
+  const editor = motionRoot(page);
+  const layout = editor.getByRole("button", { name: "Panels and layout", exact: true });
+  await layout.click();
+  const menu = editor.getByRole("menu", { name: "Panels and layout" });
+  await expect(menu.getByRole("menuitemradio", { name: "Focus preview" })).toBeVisible();
+  await expectMotionEditorChrome(page);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+
+  await editor.locator(".motion-project-agent-trigger").click();
+  const popover = editor.getByRole("dialog", { name: "MCP", exact: true });
+  await expect(popover).toBeVisible();
+  await expectMotionEditorChrome(page);
+  await popover.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(popover).toBeHidden();
+
+  await editor.getByRole("button", { name: "Version history", exact: true }).click();
+  const history = editor.getByTestId("history-popover");
+  await expect(history.getByText("Version history", { exact: true })).toBeVisible();
+  await expectMotionEditorChrome(page);
+  await history.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(history).toBeHidden();
+  await expectMotionEditorChrome(page);
 });
 
 test("downloads an MP4 from the browser without creating a server render", async ({ page }) => {

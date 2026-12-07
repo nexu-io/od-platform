@@ -29,6 +29,7 @@ const slotMarker = "[data-od-header-slot]";
 const mainMarker = 'main:not([role]), [role="main"]';
 const contentMarker = "[data-od-content]";
 const inaccessible = '[inert], [aria-hidden="true"]';
+const overlayIsolation = "[data-base-ui-inert]";
 const visibleContent =
   "img, svg, audio, video, canvas, iframe, input, select, textarea, meter, progress";
 
@@ -120,6 +121,8 @@ export function connectProductHeader(
     }
     const covering =
       header.closest("[inert]") ?? brand.closest(inaccessible) ?? actions.closest(inaccessible);
+    // A portaled overlay can hide the header separately from the workspace it belongs to.
+    const coveredByOverlay = Boolean(covering?.closest(overlayIsolation));
     const owned = current?.brand === brand && current.actions === actions ? current.main : null;
     const available = (element: HTMLElement) => {
       if (element.closest("[hidden]")) return false;
@@ -130,11 +133,14 @@ export function connectProductHeader(
     const landmark = Array.from(root.querySelectorAll<HTMLElement>(mainMarker)).find(
       (element) => element !== fallback && available(element),
     );
-    const main =
-      covering && owned && root.contains(owned) && available(owned)
-        ? owned
-        : (landmark ?? fallback);
-    if (!main || !available(main)) {
+    const keepOwned =
+      covering &&
+      owned &&
+      root.contains(owned) &&
+      !owned.closest("[hidden]") &&
+      (coveredByOverlay || available(owned));
+    const main = keepOwned ? owned : (landmark ?? fallback);
+    if (!main || (!keepOwned && !available(main))) {
       if (
         current?.brand === brand &&
         current.actions === actions &&
@@ -149,7 +155,7 @@ export function connectProductHeader(
       return;
     }
     setLandmark(main === fallback ? main : undefined);
-    const fallbackChrome = Boolean(covering && !covering.contains(main));
+    const fallbackChrome = Boolean(covering && !coveredByOverlay && !covering.contains(main));
     setCoveredHeader(fallbackChrome ? header : undefined);
     const variant = header.dataset.odHeaderVariant;
     if (
@@ -193,6 +199,7 @@ export function connectProductHeader(
       "data-od-content",
       "hidden",
       "inert",
+      "data-base-ui-inert",
       "aria-hidden",
       "role",
     ],

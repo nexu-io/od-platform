@@ -7,6 +7,7 @@ export function ShellLink(props: {
   className?: string;
   current?: boolean;
   onNavigate?: () => void;
+  "data-menu-row"?: boolean;
   children: ReactNode;
 }) {
   const { navigation } = useShell();
@@ -23,6 +24,7 @@ export function ShellLink(props: {
       href={props.to}
       className={props.className}
       aria-current={props.current ? "page" : undefined}
+      data-menu-row={props["data-menu-row"]}
       onClick={onClick}
     >
       {props.children}

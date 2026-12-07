@@ -16,7 +16,7 @@
     gap: 6px;
     height: 30px;
     padding: 0 12px 1px;
-    border-radius: var(--motion-radius-step-9, 6px);
+    border-radius: var(--motion-radius-step-9, 9px) !important;
     border: 1px solid
       color-mix(in srgb, var(--motion-black-friday-ink-light, currentColor) 18%, transparent);
     background: var(--motion-black-friday-night, var(--od-color-surface));
@@ -63,8 +63,28 @@
     text-transform: uppercase;
   }
 
+  .od-motion-pricing__corner {
+    position: absolute;
+    inset: -8px -4px auto auto;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    height: 15px;
+    padding-inline: 6px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, var(--od-black-friday-peach), var(--od-black-friday-amber));
+    box-shadow:
+      0 2px 8px color-mix(in srgb, var(--od-black-friday-glow) 28%, transparent),
+      0 0 0 1.5px var(--motion-panel);
+    color: var(--od-black-friday-ember);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    pointer-events: none;
+  }
+
   @media (max-width: 640px) {
-    .od-motion-pricing:has(.od-campaign-pricing__badge) {
+    .od-motion-pricing {
       padding: 0 8px;
       gap: 4px;
 
@@ -77,28 +97,11 @@
         transform: skewX(-8deg);
         padding-inline: 5px;
       }
-    }
-  }
 
-  .od-motion-avatar {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    background: conic-gradient(
-      var(--od-color-accent) var(--od-quota),
-      var(--motion-border, currentColor) 0
-    );
-
-    > span {
-      display: grid;
-      place-items: center;
-      width: 26px;
-      height: 26px;
-      border-radius: 50%;
-      background: var(--motion-raised, var(--od-color-surface));
-      color: var(--motion-strong, var(--od-color-text));
+      .od-motion-pricing__corner {
+        inset-inline-end: -2px;
+        padding-inline: 5px;
+      }
     }
   }
 
@@ -123,6 +126,7 @@
 
   .od-motion-avatar-frame {
     display: grid;
+    position: relative;
     place-items: center;
     width: 100%;
     height: 100%;
@@ -134,67 +138,193 @@
     border-radius: 50%;
   }
 
-  .od-motion-account-icon--solid {
+  .od-motion-avatar-frame .om-default-avatar-icon-solid {
     display: none;
   }
 
-  .od-motion-account-trigger:is(:hover, :focus-visible, :has(+ :popover-open)) {
-    .od-motion-account-icon {
+  .od-motion-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+    .om-default-avatar-icon-outline {
       display: none;
     }
-
-    .od-motion-account-icon--solid {
+    .om-default-avatar-icon-solid {
       display: block;
     }
   }
 
-  .od-motion-account-panel {
+  .od-motion-avatar-ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    fill: none;
+    stroke: var(--motion-border);
+    stroke-width: 2;
+
+    path + path {
+      stroke: var(--motion-brand);
+      stroke-linecap: round;
+    }
+  }
+
+  .od-motion-avatar-face {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--motion-hover);
+    color: var(--motion-text);
+    font-size: var(--motion-text-xs);
+    font-weight: var(--motion-weight-semibold);
+    line-height: 1;
+  }
+
+  :is(.od-motion-account-panel, .od-motion-account-submenu) {
     position: fixed;
-    inset: 46px 8px auto auto;
-    inset-block-start: anchor(bottom, 46px);
-    inset-inline-end: anchor(right, 8px);
-    width: min(258px, calc(100vw - 24px));
-    margin: 4px 0 0;
-    padding: 6px;
-    border: 1px solid var(--motion-border, var(--od-color-muted));
-    border-radius: var(--motion-radius-md, 8px);
+    max-height: calc(100dvh - 58px);
+    padding: 4px;
+    border: 1px solid var(--motion-border-subtle, var(--od-color-muted));
+    border-radius: var(--motion-radius-lg, 10px);
     background: var(--motion-raised, var(--od-color-surface));
-    color: var(--motion-strong, var(--od-color-text));
-    font-size: 13px;
+    color: var(--motion-text, var(--od-color-text));
+    font: 13px/1.5 var(--motion-font-sans, var(--od-font-sans));
     white-space: normal;
-    box-shadow: var(--motion-shadow-md);
+    box-shadow: var(--motion-shadow-lg);
 
     &:popover-open {
       display: grid;
-      gap: 4px;
+      gap: 2px;
     }
 
-    :is(a, button, select) {
-      padding: 7px 9px;
-      border-radius: 4px;
+    [data-menu-row] {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      width: 100%;
+      min-height: var(--motion-control, 30px);
+      padding: 6px 10px !important;
+      border-radius: var(--motion-radius-md, 8px);
+      color: inherit;
+      text-align: start;
       text-decoration: none;
     }
 
-    :is(a, button):hover {
-      background: var(--color-hover, var(--od-color-surface));
+    [data-menu-row]:is(:hover, :focus-visible, [aria-pressed="true"]):not(:disabled) {
+      background: var(--motion-editor-menu-hover, var(--color-hover));
+    }
+  }
+
+  .od-motion-account-panel {
+    --available-height: calc(100dvh - 58px);
+    inset: 38px 8px auto auto;
+    inset-block-start: anchor(bottom, 38px);
+    inset-inline-end: anchor(right, 8px);
+    width: min(258px, calc(100vw - 24px));
+    margin: 6px 0 0;
+
+    &:popover-open {
+      gap: 0;
     }
 
-    a {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
+    hr {
+      margin-block: 4px !important;
+      border: 0;
+      border-block-start: 1px solid var(--motion-editor-menu-border, var(--motion-border));
     }
 
     .od-session-controls {
       display: grid;
-      justify-items: start;
+      justify-items: stretch;
       margin: 0;
       white-space: normal;
+
+      > [data-menu-row] {
+        justify-content: flex-start;
+        gap: 8px;
+      }
+
+      > :is(select, [role="status"]) {
+        margin: 4px 10px;
+      }
     }
 
     .od-account-name {
       display: none;
     }
+  }
+
+  .od-motion-account-submenu {
+    inset: auto 274px auto auto;
+    inset-block-start: clamp(8px, anchor(top, 150px), max(8px, 100dvh - 328px));
+    inset-inline-end: anchor(left, 274px);
+    width: min(160px, calc(100vw - 24px));
+    max-height: min(320px, calc(100dvh - 16px));
+    margin: 0 4px 0 0;
+    overflow: auto;
+
+    @media (max-width: 460px) {
+      inset-inline-end: anchor(right, 8px);
+      margin-inline-end: 12px;
+    }
+  }
+
+  .od-motion-account-identity {
+    display: grid;
+    gap: 2px;
+  }
+
+  .od-motion-account-panel .od-motion-account-balance {
+    display: grid !important;
+    justify-content: stretch;
+    row-gap: 0 !important;
+
+    small {
+      margin-block-start: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .od-motion-account-panel small {
+    font-size: var(--motion-text-xs, 11px);
+    color: var(--motion-muted);
+  }
+
+  .od-motion-balance-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .od-motion-balance-line > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: var(--motion-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .od-motion-quota-meter {
+    height: 4px;
+    margin-block-start: 8px;
+    border-radius: 999px;
+    background: var(--motion-border);
+
+    &::before {
+      content: "";
+      display: block;
+      width: var(--od-quota);
+      height: 100%;
+      border-radius: inherit;
+      background: var(--motion-brand);
+    }
+  }
+
+  .od-motion-signout-icon {
+    transform: scaleX(-1);
   }
 
   @media (max-width: 560px) {

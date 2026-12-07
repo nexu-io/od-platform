@@ -5,7 +5,12 @@ import { ProductRedirect } from "../ProductRoute.tsx";
 import { AccountSettings } from "./AccountSettings.tsx";
 import { AppearanceSettings, PrivacySettings } from "./Preferences.tsx";
 import { ModelSettings, SubscriptionSettings } from "./ServiceSettings.tsx";
-import { resolveSettingsSection, settingsSections } from "./sections.ts";
+import {
+  motionRepository,
+  motionResources,
+  resolveSettingsSection,
+  settingsSections,
+} from "./sections.ts";
 
 const panels = {
   account: <AccountSettings />,
@@ -72,13 +77,6 @@ function McpSettings() {
   );
 }
 
-const motionRepository = "https://github.com/nexu-io/openmotion";
-const resources = [
-  { label: "Documentation", href: `${motionRepository}/tree/main/docs` },
-  { label: "What's new", href: `${motionRepository}/releases` },
-  { label: "Feedback", href: `${motionRepository}/issues/new/choose` },
-];
-
 function Resources({ about = false }: { about?: boolean }) {
   const { t } = useShellLanguage();
   return (
@@ -88,7 +86,7 @@ function Resources({ about = false }: { about?: boolean }) {
           {t("View source code")}
         </a>
       )}
-      {resources.map(({ label, href }) => (
+      {Object.values(motionResources).map(({ label, href }) => (
         <a key={href} href={href} target="_blank" rel="noreferrer">
           {t(label)}
         </a>
