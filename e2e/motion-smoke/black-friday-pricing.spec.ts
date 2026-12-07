@@ -105,6 +105,22 @@ for (const signedIn of [false, true]) {
     await expect(offerAction).toBeVisible();
     await offerAction.hover();
     await expect(offerAction).toHaveCSS("background-color", "rgb(53, 53, 53)");
+    if (!signedIn) {
+      const originalViewport = page.viewportSize()!;
+      for (const { width, height, maxCardHeight, separators } of [
+        { width: 1440, height: 900, maxCardHeight: 200, separators: 3 },
+        { width: 390, height: 844, maxCardHeight: 310, separators: 0 },
+      ]) {
+        await page.setViewportSize({ width, height });
+        await expect
+          .poll(async () => (await accountOffer.boundingBox())?.height ?? Infinity)
+          .toBeLessThan(maxCardHeight);
+        await expect(accountOffer.locator(".od-account-campaign__separator:visible")).toHaveCount(
+          separators,
+        );
+      }
+      await page.setViewportSize(originalViewport);
+    }
     await page.goto("/motion/explore");
     await expect(pricing).toHaveText(/50% OFF/u);
 

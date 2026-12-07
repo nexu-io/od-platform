@@ -44,7 +44,7 @@ export function AccountCampaignOffer({
   };
 
   return (
-    <section className="od-account-campaign" aria-labelledby={titleId}>
+    <section className="od-account-campaign" aria-labelledby={titleId} data-signed-in={signedIn}>
       <div className="od-account-campaign__heading">
         <h2 id={titleId}>
           <CampaignText view={offer} text={title} />
@@ -53,12 +53,17 @@ export function AccountCampaignOffer({
       </div>
       <div className="od-account-campaign__benefits">
         <p className="od-account-campaign__models">
-          {models.map((model) => {
+          {models.map((model, index) => {
             const icon = modelArtwork.get(model);
             return (
               <span key={model}>
                 {icon && <img src={icon} alt="" width={14} height={14} />}
                 {model}
+                {index < models.length - 1 && (
+                  <span className="od-account-campaign__separator" aria-hidden="true">
+                    ｜
+                  </span>
+                )}
               </span>
             );
           })}
