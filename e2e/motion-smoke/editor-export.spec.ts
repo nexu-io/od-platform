@@ -8,7 +8,7 @@ const motion = "motion";
 const projectId = motionSmoke.projectId ?? motionSmoke.mockProjectId;
 const editorPath = `/${motion}/editor/${encodeURIComponent(projectId)}`;
 const mountSelector = `[data-od-product="${motion}"]`;
-const exportTimeout = motionSmoke.baseURL ? 120_000 : 10_000;
+const exportTimeout = motionSmoke.exportTimeoutMs ?? (motionSmoke.baseURL ? 120_000 : 10_000);
 const imageMode = !motionSmoke.baseURL && Boolean(motionSmoke.image);
 
 test.beforeAll(() => {
