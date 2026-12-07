@@ -48,6 +48,7 @@
       ],
       "entry": [
         "motion-smoke/mock-motion-server.ts",
+        "perf/{compare,gateway-probe,smoke}.ts",
         "playwright.visual.config.ts",
         "visual/report.ts"
       ]
