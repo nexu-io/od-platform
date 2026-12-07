@@ -69,6 +69,11 @@
     }
   }
 
+  body:has(> [data-od-startup]) .od-product-loading,
+  .od-frame:has([data-od-product-pending]) > .od-skip-link {
+    visibility: hidden;
+  }
+
   .od-product-host[data-od-preparing] {
     position: absolute;
     inset: 0;

@@ -74,14 +74,17 @@ export function Frame() {
     setHeader,
     setPresentedOwner,
     scrollPositions,
-    brand: (
-      <div className="od-frame__brand">
-        {availableHeader?.variant !== "motion" && brand}
-        {switcher}
-      </div>
-    ),
+    brand:
+      availableHeader?.variant === "account-menu" ? (
+        switcher || null
+      ) : (
+        <div className="od-frame__brand">
+          {brand}
+          {switcher}
+        </div>
+      ),
     actions:
-      availableHeader?.variant === "motion" ? (
+      availableHeader?.variant === "account-menu" ? (
         <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
       ) : (
         actions

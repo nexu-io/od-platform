@@ -10,6 +10,7 @@ import { useShell, useShellLanguage } from "./context.ts";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
 import { restoreProductScroll } from "./product-scroll.ts";
+import { finishProductStartup, hasInjectedStartup } from "./product-startup.ts";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
@@ -72,12 +73,14 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     let frameId = requestAnimationFrame(() => {
       // Let the product's responsive layout measure the populated slots before the first visible frame.
       frameId = requestAnimationFrame(() => {
-        setPresentedOwner?.(owner);
-        setPresented(true);
+        finishProductStartup(product.name, () => {
+          setPresentedOwner?.(owner);
+          setPresented(true);
+        });
       });
     });
     return () => cancelAnimationFrame(frameId);
-  }, [header, owner, presented, ready, setPresentedOwner]);
+  }, [header, owner, presented, product.name, ready, setPresentedOwner]);
   useEffect(() => {
     const element = container.current;
     if (!element || shell.history.href().split(/[/?#]/)[1] !== product.name) return;
@@ -183,9 +186,9 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
 
 function ProductLoading({ product }: { product: ShellProduct }) {
   const frame = useOutletContext<ProductHeaderContext | null>();
-  if (product.name === "motion") return <MotionStartup />;
+  if (hasInjectedStartup(product.name)) return <ProductStartup product={product.name} />;
   return (
-    <div className="od-product-loading">
+    <div className="od-product-loading" data-od-product-pending={product.name}>
       <header className="od-product-loading__header">
         <div data-od-header-slot="brand">{frame?.brand}</div>
         <div className="od-product-loading__nav" aria-hidden="true">
@@ -200,9 +203,14 @@ function ProductLoading({ product }: { product: ShellProduct }) {
   );
 }
 
-export function MotionStartup() {
+export function ProductStartup({ product }: { product: string }) {
   return (
-    <div className="od-product-loading" data-od-motion-loading="" aria-hidden="true">
+    <div
+      className="od-product-loading"
+      data-od-header-startup=""
+      data-od-product-pending={product}
+      aria-hidden="true"
+    >
       <div className="od-product-loading__header" />
     </div>
   );

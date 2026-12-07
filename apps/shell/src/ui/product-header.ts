@@ -23,7 +23,8 @@ export type ProductHeaderContext = {
 const slotMarker = "[data-od-header-slot]";
 const mainMarker = 'main:not([role]), [role="main"]';
 const contentMarker = "[data-od-content]";
-const hidden = '[hidden], [inert], [aria-hidden="true"]';
+const inaccessible = '[inert], [aria-hidden="true"]';
+const hidden = `[hidden], ${inaccessible}`;
 
 function includesMarker(node: Node, selector: string) {
   return node instanceof Element && (node.matches(selector) || node.querySelector(selector));
@@ -74,9 +75,17 @@ export function connectProductHeader(
       !header ||
       !root.contains(header) ||
       actions.closest("header") !== header ||
-      brand.closest(hidden) ||
-      actions.closest(hidden)
+      brand.closest("[hidden]") ||
+      actions.closest("[hidden]")
     ) {
+      clear();
+      reportReady();
+      return;
+    }
+    if (brand.closest(inaccessible) || actions.closest(inaccessible)) {
+      if (current?.brand === brand && current.actions === actions && root.contains(current.main)) {
+        return;
+      }
       clear();
       reportReady();
       return;
@@ -87,6 +96,15 @@ export function connectProductHeader(
     );
     const main = landmark ?? fallback;
     if (!main || main.closest(hidden)) {
+      if (
+        current?.brand === brand &&
+        current.actions === actions &&
+        root.contains(current.main) &&
+        current.main.closest(inaccessible) &&
+        !current.main.closest("[hidden]")
+      ) {
+        return;
+      }
       clear();
       reportReady();
       return;

@@ -41,16 +41,20 @@ it("uses one visible header and follows changes to the product's main landmark",
     await expectMain(main);
     expect(fallback.hasAttribute("role")).toBe(false);
 
-    for (const [attribute, value] of [
-      ["hidden", ""],
-      ["inert", ""],
-      ["aria-hidden", "true"],
-    ] as const) {
-      actions.setAttribute(attribute, value);
-      await expectMain(undefined);
-      actions.removeAttribute(attribute);
-      await expectMain(main);
-    }
+    actions.setAttribute("hidden", "");
+    await expectMain(undefined);
+    actions.removeAttribute("hidden");
+    await expectMain(main);
+
+    const integrated = state.header;
+    root.inert = true;
+    header.setAttribute("aria-hidden", "true");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.header).toBe(integrated);
+    root.inert = false;
+    header.removeAttribute("aria-hidden");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.header).toBe(integrated);
 
     actions.remove();
     await expectMain(undefined);

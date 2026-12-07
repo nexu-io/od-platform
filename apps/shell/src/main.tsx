@@ -4,7 +4,7 @@ import { RouterProvider } from "react-router";
 import { packageProducts } from "virtual:od-products";
 import { installChunkReload } from "./chunk-reload.ts";
 import { packageLoader } from "./products/sources.ts";
-import { loadRegistry } from "./registry.ts";
+import { loadRegistry, readInlineRegistry } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { createShell } from "./shell.ts";
@@ -12,6 +12,7 @@ import { installShellTelemetry } from "./tracking/shell-events.ts";
 import { ShellContext, ThemeContext } from "./ui/context.ts";
 import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
+import { preserveInjectedStartup } from "./ui/product-startup.ts";
 import { createPersistence } from "./storage/persistence.ts";
 import { bindTheme, createTheme } from "./styles/theme.ts";
 import "./styles/shell.css";
@@ -31,9 +32,10 @@ let telemetry: ReturnType<typeof installShellTelemetry> | undefined;
 const history = installHistoryCoordinator(window, (traversal) =>
   telemetry?.uncheckedTraversal(traversal),
 );
+preserveInjectedStartup(container);
 const root = createRoot(container);
 
-const registry = await loadRegistry();
+const registry = readInlineRegistry(document) ?? (await loadRegistry());
 
 const leavePrompt = createLeavePrompt();
 const shell = createShell({

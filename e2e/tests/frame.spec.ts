@@ -2,6 +2,60 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
 
+test("uses the injected registry and keeps the first HTML until the product header is ready", async ({
+  page,
+}) => {
+  let registryRequests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/__od/registry") registryRequests++;
+  });
+  await page.route("**/alpha/explore?*", async (route) => {
+    const response = await route.fetch();
+    const registry = await route.fetch({ url: new URL("/__od/registry", response.url()).href });
+    const html = (await response.text()).replace(
+      '<div id="root"></div>',
+      `<div id="root"><div data-od-startup="alpha" role="status"><header>Alpha startup</header></div></div>
+       <script type="application/json" id="od-public-registry">${await registry.text()}</script>`,
+    );
+    await route.fulfill({ response, body: html });
+  });
+  await page.goto("/alpha/explore?productHeader&mountDelay=1800", { waitUntil: "commit" });
+  const startup = page.locator('[data-od-startup="alpha"]');
+  const mounted = page.getByRole("banner", { name: "Alpha header" });
+  await expect(startup.getByText("Alpha startup")).toBeVisible();
+  await expect(page.locator(".od-product-host[data-od-preparing]")).toBeAttached();
+  await expect(startup).toBeVisible();
+  await expect(page.locator(".od-boot, .od-frame__header, .od-breadcrumb")).toHaveCount(3);
+  for (const selector of [".od-boot", ".od-frame__header", ".od-breadcrumb"]) {
+    await expect(page.locator(selector)).toBeHidden();
+  }
+  await expect(page.getByText("Loading…", { exact: true })).toBeHidden();
+  await expect(mounted).toBeVisible();
+  await expect(startup).toHaveCount(0);
+  expect(registryRequests).toBe(0);
+});
+
+test("keeps product header ownership while a modal makes the workspace inaccessible", async ({
+  page,
+}) => {
+  await page.goto("/alpha/explore?productHeader");
+  const header = page.getByRole("banner", { name: "Alpha header" });
+  await expect(header.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+  const content = productRoot(page, "alpha");
+  await content.evaluate((element) => {
+    element.setAttribute("inert", "");
+    element.setAttribute("aria-hidden", "true");
+  });
+  await expect(header).toHaveCount(0);
+  await expect(page.locator(".od-frame__header")).toHaveCount(0);
+  await expect(page.locator(".od-frame__main")).not.toHaveAttribute("role", "main");
+  await content.evaluate((element) => {
+    element.removeAttribute("inert");
+    element.removeAttribute("aria-hidden");
+  });
+  await expect(header.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+});
+
 for (const width of [1440, 2000]) {
   test(`keeps the loading header in place during a cold product mount at ${width}px`, async ({
     page,

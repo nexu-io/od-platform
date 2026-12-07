@@ -286,7 +286,7 @@ export function PricingEntry({
     );
   }
   return local && !activeBadge ? (
-    <ShellLink to={pricing} {...styling}>
+    <ShellLink to={pricing} className={styling.className ?? ""}>
       {label}
     </ShellLink>
   ) : (

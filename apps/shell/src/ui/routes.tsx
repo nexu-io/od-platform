@@ -4,7 +4,8 @@ import type { ShellProduct } from "../products/catalog.ts";
 import type { Shell } from "../shell.ts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { Frame } from "./Frame.tsx";
-import { MotionStartup, ProductRoute } from "./ProductRoute.tsx";
+import { ProductStartup, ProductRoute } from "./ProductRoute.tsx";
+import { hasInjectedStartup } from "./product-startup.ts";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
 import { resolveSettingsSection } from "./settings/sections.ts";
 import { SettingsPage } from "./settings/SettingsPage.tsx";
@@ -86,9 +87,10 @@ function FallbackRoute() {
 }
 
 function ProductRedirect({ to }: { to: string }) {
+  const product = to.split(/[/?#]/)[1];
   return (
     <>
-      {/^[\/]motion(?:[\/?#]|$)/u.test(to) && <MotionStartup />}
+      {product && hasInjectedStartup(product) && <ProductStartup product={product} />}
       <Navigate to={to} replace />
     </>
   );

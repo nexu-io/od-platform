@@ -58,8 +58,18 @@
           display: none;
         }
 
-        #root:has([data-od-motion-loading]) + .od-boot {
+        body:not(:has([data-od-startup])) #root:has([data-od-header-startup]) + .od-boot {
           display: grid;
+          z-index: 40;
+        }
+
+        body:has([data-od-startup]) > .od-boot {
+          display: none;
+        }
+
+        [data-od-startup] {
+          position: fixed;
+          inset: 0;
           z-index: 40;
         }
 
