@@ -18,14 +18,6 @@ test("old URLs move under their product, with the query string and the hash", as
       "/motion/?page=settings&section=brand-kit&kit=kit_1#details",
     ],
     ["/#project/p_3", "/motion/#project/p_3"],
-    [
-      "/?checkout=success&from=pricing#return",
-      "/motion/explore?checkout=success&from=pricing#return",
-    ],
-    [
-      "/?checkout=cancel&from=pricing#return",
-      "/motion/explore?checkout=cancel&from=pricing#return",
-    ],
     // A backslash in the query or the hash does not stop the redirect.
     ["/editor/p_4?next=a\\b#project/\\x", "/motion/editor/p_4?next=a\\b#project/\\x"],
   ];
@@ -39,6 +31,14 @@ test("old URLs move under their product, with the query string and the hash", as
     );
   }
 });
+
+for (const checkout of ["success", "cancel"]) {
+  test(`returns from checkout ${checkout} to Explore`, async ({ page, baseURL }) => {
+    const suffix = `?checkout=${checkout}&from=pricing#return`;
+    await page.goto(`/${suffix}`);
+    await expect(page).toHaveURL(new URL(`/motion/explore${suffix}`, baseURL).href);
+  });
+}
 
 test("unknown and hostile URLs stay in the app and show not found", async ({ page, baseURL }) => {
   const origin = new URL(baseURL ?? "").origin;

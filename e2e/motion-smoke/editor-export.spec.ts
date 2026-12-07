@@ -24,22 +24,12 @@ function motionRoot(page: Page) {
   return page.locator(`.od-product-root${mountSelector}`);
 }
 
-async function expectExplore(page: Page, suffix = "") {
-  await expect(page).toHaveURL(
-    (url) => `${url.pathname}${url.search}${url.hash}` === `/motion/explore${suffix}`,
-  );
+async function expectExplore(page: Page) {
+  await expect(page).toHaveURL(/\/motion\/explore$/);
   await expect(motionRoot(page)).toHaveCount(1);
   await expect(
     motionRoot(page).getByRole("navigation", { name: "Explore", exact: true }),
   ).toBeVisible();
-}
-
-for (const checkout of ["success", "cancel"]) {
-  test(`returns from checkout ${checkout} to Motion Explore`, async ({ page }) => {
-    const suffix = `?checkout=${checkout}&from=pricing#return`;
-    await page.goto(`/${suffix}`, { waitUntil: "domcontentloaded" });
-    await expectExplore(page, suffix);
-  });
 }
 
 test("redirects from the shell home and mounts Motion with isolated styles", async ({ page }) => {

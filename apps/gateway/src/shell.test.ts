@@ -245,13 +245,15 @@ describe("gateway shell", () => {
   it.each([
     ["/", "GET", "*/*"],
     ["/motion/explore", "HEAD", "*/*"],
+    ["/settings/appearance", "GET", undefined],
     ["/motion/projects/draft?tab=mine", "GET", "application/json"],
     ["/motion/projects/draft", "HEAD", "text/html;q=0, */*"],
     ["/assets", "GET", "text/html"],
     ["/assets/00000000-0000-4000-8000-000000000001?tab=mine", "GET", "*/*"],
     ["/assets/album-1/", "HEAD", "*/*"],
   ])("serves non-cacheable HTML for %s (%s, Accept %s)", async (path, method, header) => {
-    const response = await gateway().request(path, { method, headers: { accept: header } });
+    const headers = new Headers(header ? { accept: header } : {});
+    const response = await gateway().request(path, { method, headers });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toMatch(/^text\/html/);
     expect(response.headers.get("cache-control")).toBe("no-store");
