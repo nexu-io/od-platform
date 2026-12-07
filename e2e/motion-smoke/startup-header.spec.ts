@@ -59,7 +59,7 @@ for (const width of [390, 1440, 2000]) {
       body: JSON.stringify(result),
       contentType: "application/json",
     });
-    expect(result.cls).toBeLessThan(0.02);
+    expect(result.headerCls).toBeLessThan(0.02);
     await info.attach("motion-header", {
       body: await header.screenshot(),
       contentType: "image/png",

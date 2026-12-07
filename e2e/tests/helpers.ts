@@ -128,11 +128,28 @@ export async function measureLayoutShifts(page: Page) {
     if (!PerformanceObserver.supportedEntryTypes.includes("layout-shift")) {
       throw new Error("The browser does not report layout shifts");
     }
-    const values: number[] = [];
+    const values: { value: number; header: boolean; sources: string[] }[] = [];
     function collect(entries: PerformanceEntry[]) {
       for (const entry of entries) {
-        const shift = entry as PerformanceEntry & { value: number; hadRecentInput: boolean };
-        if (!shift.hadRecentInput) values.push(shift.value);
+        const shift = entry as PerformanceEntry & {
+          value: number;
+          hadRecentInput: boolean;
+          sources: { node: Node | null }[];
+        };
+        if (shift.hadRecentInput) continue;
+        const nodes = shift.sources
+          .map(({ node }) => node)
+          .filter((node) => node instanceof Element);
+        values.push({
+          value: shift.value,
+          header: nodes.some((node) =>
+            Boolean(
+              node.matches(".od-frame__main") ||
+              node.closest(".om-app-header, .od-frame__header, .od-breadcrumb, [data-od-startup]"),
+            ),
+          ),
+          sources: nodes.map((node) => node.getAttribute("class") ?? node.nodeName),
+        });
       }
     }
     const observer = new PerformanceObserver((list) => collect(list.getEntries()));
@@ -144,5 +161,11 @@ export async function measureLayoutShifts(page: Page) {
     observer.disconnect();
     return values;
   });
-  return { shifts, cls: shifts.reduce((total, value) => total + value, 0) };
+  return {
+    shifts,
+    cls: shifts.reduce((total, shift) => total + shift.value, 0),
+    headerCls: shifts
+      .filter((shift) => shift.header)
+      .reduce((total, shift) => total + shift.value, 0),
+  };
 }
