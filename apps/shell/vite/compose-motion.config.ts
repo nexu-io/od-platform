@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { basename, dirname, sep } from "node:path";
 import { defineConfig, mergeConfig, type Plugin } from "vite";
@@ -6,9 +6,24 @@ import shell from "../vite.config.ts";
 
 export default defineConfig(
   mergeConfig(shell, {
-    plugins: [checkComposition()],
+    plugins: [motionMetadata(), checkComposition()],
   }),
 );
+
+function motionMetadata(): Plugin {
+  const file = new URL("motion-metadata.html", import.meta.url);
+  return {
+    name: "od:motion-metadata",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        return html
+          .replace('<html lang="en"', '<html lang="zh-CN"')
+          .replace("<title>OpenDesign</title>", readFileSync(file, "utf8").trimEnd());
+      },
+    },
+  };
+}
 
 function checkComposition(): Plugin {
   const peers = new Map<string, string>();
