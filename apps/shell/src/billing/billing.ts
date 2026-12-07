@@ -344,6 +344,46 @@ export function createBilling(options: Options) {
     return launch(request, product, entryId, false, active, modalSource, openLink);
   }
 
+  function rememberCampaignCheckout(params: Record<string, unknown>, product: Product) {
+    const { hookId, entryId, campaignId, placement } = params;
+    if (
+      typeof hookId !== "string" ||
+      typeof entryId !== "string" ||
+      !uuid.test(entryId) ||
+      typeof campaignId !== "string" ||
+      typeof placement !== "string" ||
+      !placement.startsWith(`${product.name}:`)
+    )
+      return hostErr("INVALID_PARAMS", "Expected a product campaign placement and entry ID");
+    const { account, billing } = session.snapshot();
+    const at = new Date();
+    const campaign = campaigns.resolve(
+      at,
+      product.name,
+      { campaignId, placement },
+      {
+        path: location.pathname,
+        mode: pricingMode(),
+        state: account.state,
+      },
+    );
+    if (campaign) {
+      checkout.remember({
+        at: at.getTime(),
+        product: product.trackingProduct,
+        fields: entitlementFields(
+          hookId,
+          entryId,
+          billing.available && billing.plan ? { userPlan: billing.plan } : undefined,
+          campaign.campaignId,
+          campaign.placement,
+        ),
+        scope: checkoutScope(account),
+      });
+    }
+    return hostOk(null);
+  }
+
   function setUpgrade(next: Upgrade | null) {
     upgrade = next;
     for (const listener of listeners) listener();
@@ -396,6 +436,7 @@ export function createBilling(options: Options) {
     start: checkout.start,
     getSummary: summary,
     headerPricingLink,
+    rememberCampaignCheckout,
     openCheckout,
     openUpgrade,
     subscribe(listener: () => void) {

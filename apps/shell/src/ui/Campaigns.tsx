@@ -273,7 +273,7 @@ export function PricingEntry({
       )}
     </>
   );
-  const headerLink = headerPricingLink(entryId, activeBadge);
+  const headerLink = (!activeBadge || motion) && headerPricingLink(entryId, activeBadge);
   if (headerLink) {
     const detached = pricingMode() !== "web";
     const open = (event: MouseEvent<HTMLAnchorElement>) => {

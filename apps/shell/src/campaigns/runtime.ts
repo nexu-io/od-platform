@@ -238,11 +238,13 @@ export function createCampaignRuntime(options: Options) {
     provider(
       product: string,
       links: Readonly<Record<string, string>> = {},
+      rememberCheckout?: HostCapabilityProvider["methods"][string],
     ): HostCapabilityProvider {
       return {
         id: CAMPAIGNS_ID,
         events: ["changed"],
         methods: {
+          ...(rememberCheckout && { rememberCheckout }),
           list({ placement }) {
             if (placement !== undefined && (typeof placement !== "string" || !placement.trim()))
               return hostErr("INVALID_PARAMS", "placement must be a non-empty string");

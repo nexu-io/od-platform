@@ -279,6 +279,37 @@ it.each(["signed-out", "signed-in"] as const)(
   },
 );
 
+it("remembers native Motion campaign links without opening another page", async () => {
+  const campaigns = createCampaignAttribution();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ...campaignFile, serverTime: "2026-12-10T12:00:00Z" }),
+  );
+  await campaigns.refresh();
+  const { billing, options, assign, open } = fixture({ campaigns });
+  const product = { name: "motion", trackingProduct: "openmotion" };
+  expect(
+    billing.rememberCampaignCheckout(
+      {
+        hookId: "bf_hero",
+        entryId,
+        campaignId: "black_friday_2026",
+        placement: "motion:explore.hero",
+      },
+      product,
+    ),
+  ).toEqual({ ok: true, data: null });
+  expect(JSON.parse(options.storage.get("billing.pending-checkout", "session")!)).toMatchObject({
+    fields: {
+      entry_id: entryId,
+      campaign_id: "black_friday_2026",
+      placement: "motion:explore.hero",
+    },
+    scope: { accountId: "one", workspaceId: "A" },
+  });
+  expect(assign).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
 const active = {
   id: "black_friday_2026",
   window: { startsAt: "2020-01-01T00:00:00Z", endsAt: "2035-01-01T00:00:00Z" },

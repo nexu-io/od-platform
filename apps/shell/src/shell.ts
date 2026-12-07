@@ -237,7 +237,10 @@ export function createShell(options: ShellOptions): Shell {
         const path = new URL(href, "https://shell.invalid").pathname;
         return {
           href,
-          product: (path.startsWith("/settings/") ? currentProduct() : routeProduct(href))?.name,
+          product: (path === "/settings" || path.startsWith("/settings/")
+            ? currentProduct()
+            : routeProduct(href)
+          )?.name,
           path,
           mode: pricingMode(),
           state: session.snapshot().account.state,
@@ -356,7 +359,14 @@ export function createShell(options: ShellOptions): Shell {
         sessionProvider(session),
         billing.provider({ name: product, trackingProduct: trackingProduct(product) }, guardActive),
         ...(models.configured ? [models.provider] : []),
-        shell.campaigns.provider(product, shell.links),
+        shell.campaigns.provider(product, shell.links, (params) =>
+          guardActive()
+            ? billing.rememberCampaignCheckout(params, {
+                name: product,
+                trackingProduct: trackingProduct(product),
+              })
+            : hostOk(null),
+        ),
         trackingProvider(tracking, trackingProduct(product)),
         i18n.provider,
         shell.events.provider,

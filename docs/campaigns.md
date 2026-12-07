@@ -129,6 +129,9 @@ For product placements with a pricing or console CTA, `campaigns@1.list` include
 `href` resolved from the environment's registry links. The link provides a native destination
 for browser link actions. Primary CTA clicks use `billing@1.openCheckout` with the campaign and
 placement so the shell resolves the destination, account handoff, and UTM fields together.
+For native browser link opens, the optional `campaigns@1.rememberCheckout` method accepts
+`{ hookId, entryId, campaignId, placement }` and records an active product placement for checkout
+return. It leaves the browser in control of the native navigation.
 
 A deployed environment needs the campaign document and both `links.pricing` and
 `links.billingConsole`. If the gateway mounts `OD_CAMPAIGNS_PATH`, the mounted document needs

@@ -17,7 +17,12 @@ export function AccountSettings() {
   if (loading) return <SettingsLoading />;
   if (account.state === "unavailable") return <p role="status">{t("Account is unavailable.")}</p>;
   if (account.state !== "signed-in") {
-    if (account.state === "signed-out" && offer && session.canSignIn)
+    if (
+      account.state === "signed-out" &&
+      offer?.copy["account.signedOutTitle"] &&
+      offer.copy["account.signIn"] &&
+      session.canSignIn
+    )
       return <AccountCampaignOffer offer={offer} busy={busy} signedIn={false} />;
     return (
       <div className="od-settings__card">
