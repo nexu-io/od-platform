@@ -6,7 +6,10 @@ test("/ leads to the registry's home", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
 });
 
-test("old URLs move under their product, with the query string and the hash", async ({ page }) => {
+test("old URLs move under their product, with the query string and the hash", async ({
+  page,
+  baseURL,
+}) => {
   const cases: [string, string][] = [
     ["/editor/p_1?session=s_1#project/p_1?t=3", "/motion/editor/p_1?session=s_1#project/p_1?t=3"],
     ["/models/openai/gpt-image?tab=pricing", "/motion/models/openai/gpt-image?tab=pricing"],
@@ -17,19 +20,33 @@ test("old URLs move under their product, with the query string and the hash", as
       "/?page=settings&section=brand-kit&kit=kit_1#details",
       "/motion/?page=settings&section=brand-kit&kit=kit_1#details",
     ],
+    ["/settings/brand-kit?kit=kit_1#details", "/motion/brand-kit?kit=kit_1#details"],
     ["/#project/p_3", "/motion/#project/p_3"],
     // A backslash in the query or the hash does not stop the redirect.
     ["/editor/p_4?next=a\\b#project/\\x", "/motion/editor/p_4?next=a\\b#project/\\x"],
   ];
   for (const [from, to] of cases) {
     await page.goto(from);
-    await expect(page, from).toHaveURL(new RegExp(`${to.replace(/[?.*+^$()[\]{}|\\]/g, "\\$&")}$`));
+    await expect(page, from).toHaveURL(new URL(to, baseURL).href);
     // Motion and Game are enabled in the registry but not built into this shell.
     await expect(page.getByTestId("product-notice")).toHaveAttribute(
       "data-od-notice",
       "unavailable",
     );
   }
+});
+
+test("a Brand Kit path bookmark opens shell Settings when Motion is disabled", async ({
+  page,
+  baseURL,
+}) => {
+  await page.route("**/__od/registry", (route) =>
+    route.fulfill({ json: { products: [{ name: "alpha" }] } }),
+  );
+
+  await page.goto("/settings/brand-kit?kit=kit_1#details");
+  await expect(page).toHaveURL(new URL("/settings", baseURL).href);
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
 });
 
 for (const checkout of ["success", "cancel"]) {
@@ -56,16 +73,22 @@ test("unknown and hostile URLs stay in the app and show not found", async ({ pag
   }
 });
 
-test("old provider settings URLs open the shell's Models section", async ({ page, baseURL }) => {
-  for (const from of [
-    "/settings/providers?embed=1#settings",
-    "/?page=settings&section=providers&embed=1#settings",
-  ]) {
-    await page.goto(from);
-    await expect(page).toHaveURL(new URL("/settings/models?embed=1#settings", baseURL).href);
-    await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible();
-  }
-});
+for (const [section, target, heading] of [
+  ["providers", "models", "Models"],
+  ["local", "models", "Models"],
+  ["general", "appearance", "Appearance"],
+] as const) {
+  test(`old ${section} settings URLs open ${heading}`, async ({ page, baseURL }) => {
+    for (const from of [
+      `/settings/${section}?embed=1#settings`,
+      `/?page=settings&section=${section}&embed=1#settings`,
+    ]) {
+      await page.goto(from);
+      await expect(page).toHaveURL(new URL(`/settings/${target}?embed=1#settings`, baseURL).href);
+      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    }
+  });
+}
 
 for (const enabled of [true, false]) {
   test(`old Game bookmarks open ${enabled ? "Game" : "Motion"}`, async ({ page, baseURL }) => {

@@ -21,6 +21,7 @@
         { "from": "/skills", "to": "/motion/skills" },
         { "from": "/skills/:id", "to": "/motion/skills/:id" },
         { "from": "/brand-kit", "to": "/motion/brand-kit" },
+        { "from": "/settings/brand-kit", "to": "/motion/brand-kit" },
         { "from": "/brand-kit/:id", "to": "/motion/brand-kit/:id" },
         { "from": "/templates", "to": "/motion/templates" },
         { "from": "/explore", "to": "/motion/explore" },

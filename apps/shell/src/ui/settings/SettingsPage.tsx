@@ -17,11 +17,15 @@ const panels = {
 
 export function SettingsPage() {
   const { section: requested } = useParams();
-  const { search, hash } = useLocation();
+  const location = useLocation();
+  const { search, hash } = location;
+  const shell = useShell();
   const section = resolveSettingsSection(requested);
   const { t } = useShellLanguage();
   if (requested !== section) {
-    const target = section ? { pathname: `/settings/${section}`, search, hash } : "/settings";
+    const target = section
+      ? { pathname: `/settings/${section}`, search, hash }
+      : (shell.redirect(location) ?? "/settings");
     return <Navigate to={target} replace />;
   }
 

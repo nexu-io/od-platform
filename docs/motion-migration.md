@@ -210,7 +210,7 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
 | scenarios      | `/scenarios` (64)                                                                                                                                    | `/motion/scenarios`                                                                                                                                                | Motion                                               |
 | scenario       | `/scenarios/:id` (65)                                                                                                                                | `/motion/scenarios/:id`                                                                                                                                            | Motion                                               |
 | skills         | `/studios/:studioId` (62), `/skills` (69), `/skills/:id` (70)                                                                                        | `/motion/studios/:studioId`, `/motion/skills`, `/motion/skills/:id`                                                                                                | Motion                                               |
-| brand-kit      | `/brand-kit` (78), `/brand-kit/:id` (79)                                                                                                             | `/motion/brand-kit`, `/motion/brand-kit/:id`                                                                                                                       | Motion                                               |
+| brand-kit      | `/brand-kit` (78), `/brand-kit/:id` (79), `/settings/brand-kit` (81)                                                                                 | `/motion/brand-kit`, `/motion/brand-kit/:id`, `/motion/brand-kit`                                                                                                  | Motion                                               |
 | templates      | `/templates` (84), an overlay                                                                                                                        | `/motion/templates`                                                                                                                                                | Motion                                               |
 | explore        | `/explore` (48), `/explore/:community` (49)                                                                                                          | `/motion/explore`, `/motion/explore/:community`                                                                                                                    | Motion                                               |
 | assets         | `/assets` (76), `/assets/:id` (77)                                                                                                                   | `/motion/assets`, `/motion/assets/:id`                                                                                                                             | Motion                                               |
@@ -244,8 +244,10 @@ from `/game` and its subpaths to `/studios/game` and its subpaths. With `OD_SHEL
 HTML navigation to those destinations loads the shell and follows the Motion rule above.
 The gateway forwards other GET and HEAD requests at those destinations to Motion.
 
-Old `/settings/providers` links and root bookmarks with `page=settings&section=providers` both
-open the shell's Models section. Other supported settings sections retain their shell URLs.
+The old `providers` and `local` settings sections open Models. The `general` section opens
+Appearance, which now contains the language control. The shell recognizes both path and
+root-query bookmarks for these sections. `/settings/brand-kit` opens Motion’s Brand Kit
+with the original query and fragment. Other supported settings sections retain their shell URLs.
 
 ### Old links on `/`
 
