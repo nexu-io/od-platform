@@ -48,6 +48,9 @@ The migration routing table in `src/migration.json` forwards Motion's static and
 paths before serving shell files. The root favicon belongs to Motion during migration. A
 shell-specific icon can use a dedicated asset URL.
 
+The gateway preserves the public `Host` on `/mcp` for Motion's transport validation.
+Set Motion's `APP_PUBLIC_ORIGIN` to the public gateway origin in each environment.
+
 `/healthz` is the liveness probe. `/readyz` returns 200 after the gateway validates the
 registry and begins listening. On SIGTERM the gateway marks itself unready before closing
 the listener. A readiness request that still reaches it returns 503. In-flight HTTP responses

@@ -333,6 +333,22 @@ describe("gateway: forwarding headers", () => {
       await closeServer(server);
     }
   });
+
+  it("sends the public Host to the MCP service over HTTP", async () => {
+    const upstream = createServer((request, response) => response.end(request.headers.host));
+    upstream.listen(0, "127.0.0.1");
+    try {
+      await once(upstream, "listening");
+      const { port } = upstream.address() as AddressInfo;
+      const gateway = createGateway({
+        registry: { products: [{ name: "motion", serviceUrl: `http://127.0.0.1:${port}` }] },
+      });
+      const response = await gateway.request("https://shell.example:8443/mcp");
+      expect(await response.text()).toBe("shell.example:8443");
+    } finally {
+      await closeServer(upstream);
+    }
+  });
 });
 
 describe("gateway: upstream failures and cancellation", () => {
@@ -470,6 +486,56 @@ describe("gateway: Motion migration paths", () => {
     for (const path of [...paths, "/game", "/game/level"])
       expect((await composed.request(path)).status).toBe(404);
     expect(fetch).toHaveBeenCalledTimes(paths.length);
+  });
+
+  it("preserves the public Host on MCP transport only", async () => {
+    const gateway = createGateway({
+      registry,
+      fetch: async (request) =>
+        Response.json([request.headers.get("host"), request.headers.get("x-forwarded-host")]),
+    });
+    const origin = "https://shell.example:8443";
+    const headers = { host: "untrusted.example", "x-forwarded-host": "untrusted.example" };
+    for (const [path, host] of [
+      ["/mcp", "shell.example:8443"],
+      ["/oauth/authorize", null],
+      ["/.well-known/oauth-authorization-server", null],
+    ]) {
+      expect(await (await gateway.request(origin + path, { headers })).json()).toEqual([
+        host,
+        "shell.example:8443",
+      ]);
+    }
+  });
+
+  it("preserves the public MCP Host over HTTP and streams the request and response", async () => {
+    const server = createServer(async (request, response) => {
+      if (request.headers.host !== "shell.example:8443") {
+        response.writeHead(403).end();
+        return;
+      }
+      response.setHeader("content-type", "text/event-stream");
+      const body: unknown = await json(request);
+      response.end(`data: ${JSON.stringify(body)}\n\n`);
+    }).listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const gateway = createGateway({
+        registry: { products: [{ name: "motion", serviceUrl: `http://127.0.0.1:${port}` }] },
+      });
+      const body = '{"jsonrpc":"2.0","method":"initialize","id":1}';
+      const response = await gateway.request("https://shell.example:8443/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("text/event-stream");
+      expect(await response.text()).toBe(`data: ${body}\n\n`);
+    } finally {
+      await closeServer(server);
+    }
   });
 
   it("preserves the method and upstream headers on a HEAD request for a legacy asset", async () => {

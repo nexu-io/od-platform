@@ -3,6 +3,7 @@ import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
 import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-schema.ts";
 import { campaignSource } from "./campaigns.ts";
+import { fetchWithHost } from "./fetch-with-host.ts";
 import migration from "./migration.json" with { type: "json" };
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { serveShell, type ShellHeaders } from "./shell.ts";
@@ -55,6 +56,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const sharedSessionCookies = new Map(Object.entries(options.registry.sharedSessionCookies ?? {}));
   const sharedCookieNames = new Set(sharedSessionCookies.values());
   const fetchUpstream = options.fetch ?? fetch;
+  const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
@@ -118,7 +120,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         customFetch(request) {
           setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
           filterSharedCookies(request.headers, sharedCookieNames, allowedSharedCookie);
-          return fetchUpstream(request);
+          return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },
       });
     } catch {
@@ -160,7 +162,8 @@ function setForwardedHeaders(headers: Headers, incoming: URL, remoteAddress: str
   const forwardedNames = [...headers.keys()].filter((name) => name.startsWith("x-forwarded-"));
   for (const name of forwardedNames) headers.delete(name);
   headers.delete("forwarded");
-  headers.delete("host");
+  if (incoming.pathname === "/mcp") headers.set("host", incoming.host);
+  else headers.delete("host");
   if (remoteAddress) headers.set("x-forwarded-for", remoteAddress);
   headers.set("x-forwarded-host", incoming.host);
   headers.set("x-forwarded-proto", incoming.protocol.slice(0, -1));
