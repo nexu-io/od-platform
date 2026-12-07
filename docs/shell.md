@@ -663,9 +663,10 @@ if an emitted stylesheet contains `--lightningcss-` variables.
 | Shell alone       | `zh-CN` | 564,827 |  170,890 |
 | Shell alone       | `ru`    | 577,439 |  172,176 |
 | Shell with Alpha  | `zh-CN` | 566,596 |  172,525 |
-| Shell with Motion | `zh-CN` | 577,643 |  179,025 |
+| Shell with Motion | `zh-CN` | 577,980 |  179,113 |
 
 All four measurements passed both size limits and reported zero stylesheet violations.
+The Motion measurement includes the legacy Game bookmark redirects.
 
 Run `pnpm compose:motion --tarball /path/to/opendesignai-motion.tgz` with an npm-packed
 Motion package, or use `--motion-dir` with a built `packages/motion` directory or
