@@ -86,7 +86,8 @@ export function connectProductHeader(
       reportReady();
       return;
     }
-    const covering = brand.closest(inaccessible) ?? actions.closest(inaccessible);
+    const covering =
+      header.closest("[inert]") ?? brand.closest(inaccessible) ?? actions.closest(inaccessible);
     const owned = current?.brand === brand && current.actions === actions ? current.main : null;
     const available = (element: HTMLElement) => {
       if (element.closest("[hidden]")) return false;

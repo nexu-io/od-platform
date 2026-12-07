@@ -20,7 +20,7 @@ it("uses one visible header and follows changes to the product's main landmark",
   const actions = header.querySelector<HTMLElement>('[data-od-header-slot="actions"]')!;
   const fallback = root.querySelector<HTMLElement>("[data-od-content]")!;
   const main = fallback.querySelector<HTMLElement>("[data-test-main]")!;
-  root.inert = true;
+  root.setAttribute("inert", "");
   header.setAttribute("aria-hidden", "true");
   const state: { header: ProductHeaderContext["header"] } = { header: null };
   const setHeader: SetProductHeader = (change) => {
@@ -31,7 +31,7 @@ it("uses one visible header and follows changes to the product's main landmark",
     vi.waitFor(() => expect(state.header?.main).toBe(expected));
   try {
     expect(state.header?.main).toBe(main);
-    root.inert = false;
+    root.removeAttribute("inert");
     header.removeAttribute("aria-hidden");
     main.setAttribute("role", "none");
     await expectMain(fallback);
@@ -51,11 +51,11 @@ it("uses one visible header and follows changes to the product's main landmark",
     await expectMain(main);
 
     const integrated = state.header;
-    root.inert = true;
+    root.setAttribute("inert", "");
     header.setAttribute("aria-hidden", "true");
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(state.header).toBe(integrated);
-    root.inert = false;
+    root.removeAttribute("inert");
     header.removeAttribute("aria-hidden");
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(state.header).toBe(integrated);
