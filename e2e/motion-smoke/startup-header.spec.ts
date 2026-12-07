@@ -1,5 +1,20 @@
 import { expect, test } from "@playwright/test";
+import { motionSmoke } from "../env.ts";
 import { measureLayoutShifts } from "../tests/helpers.ts";
+
+test.skip(
+  motionSmoke.compatibility || Boolean(motionSmoke.baseURL),
+  "Requires the current composed assets and the deterministic Motion fixture",
+);
+
+test("uses the signed-in shell account in the Motion header", async ({ page }) => {
+  await page.goto("/motion/explore");
+  const header = page.locator(".om-app-header");
+  await header.getByRole("button", { name: "Account", exact: true }).click();
+  await expect(header.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(header.getByRole("link", { name: /Subscription & usage/u })).toBeVisible();
+  await expect(header.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+});
 
 for (const width of [390, 1440, 2000]) {
   test(`Motion keeps a single 46px header through cold startup at ${width}px`, async ({
