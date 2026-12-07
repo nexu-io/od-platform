@@ -1,13 +1,12 @@
-import { hostErr, hostOk, negotiateLocale, provideCapability } from "@opendesignai/contracts";
+import { hostErr, hostOk, provideCapability } from "@opendesignai/contracts";
 import {
   isShellLocale,
   shellLocales,
   type ShellLocale,
 } from "../../../../registry/shell-locales.ts";
-import { readPreference, type ShellStorage } from "../storage/preference.ts";
+import type { ShellStorage } from "../storage/preference.ts";
+import { resolveShellLocale } from "./locale.ts";
 import { loadShellMessages, type ShellMessages } from "./messages.ts";
-
-const codes = shellLocales.map(({ code }) => code);
 
 export interface I18nOptions {
   storage?: Pick<ShellStorage, "get"> & {
@@ -24,12 +23,7 @@ export function createI18n({
   defaultLocale = "en",
   onChange,
 }: I18nOptions = {}) {
-  const saved = readPreference(storage, "locale");
-  const initialLocale = isShellLocale(saved)
-    ? saved
-    : (languages
-        .map((tag) => negotiateLocale(tag.replaceAll("_", "-"), codes))
-        .find(isShellLocale) ?? defaultLocale);
+  const initialLocale = resolveShellLocale(storage, languages, defaultLocale);
   let snapshot: { locale: ShellLocale; messages?: ShellMessages } = { locale: initialLocale };
   const listeners = new Set<() => void>();
   const notify = () => {

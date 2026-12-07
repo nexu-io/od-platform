@@ -231,11 +231,12 @@ test("hands a delayed registry startup over to the product in the same document"
     await route.continue();
   });
   const deepLink = "/alpha/explore?from=bookmark#saved";
-  const boot = page.getByRole("status").filter({ hasText: "Opening OpenDesign…" });
+  const boot = page.locator(".od-boot[role='status']");
+  const label = boot.getByText("Opening OpenDesign…", { exact: true });
   const mark = boot.locator(".od-boot__mark");
   try {
     await page.goto(deepLink, { waitUntil: "commit" });
-    await expect(boot).toBeVisible();
+    await expect(label).toBeVisible();
     await expect(mark).toBeVisible();
     await expect(mark).toHaveCSS("animation-name", "od-boot-breathe");
     await page.emulateMedia({ reducedMotion: "reduce" });
