@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
-import { expectNotReloaded, markPage, shellNav } from "./helpers.ts";
+import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
 
 test("the shell switches products and follows the configured Pricing link", async ({ page }) => {
   await page.route("**/__od/registry", async (route) => {
@@ -71,6 +71,39 @@ test("retries a slow registry before routing a product deep link", async ({ page
   await expect(page.getByTestId("not-found")).toHaveCount(0);
 });
 
+test("hands a delayed registry startup over to the product in the same document", async ({
+  page,
+}) => {
+  const registry = Promise.withResolvers<void>();
+  let intercepted = false;
+  await page.route("**/__od/registry", async (route) => {
+    intercepted = true;
+    await registry.promise;
+    await route.continue();
+  });
+  const deepLink = "/alpha/explore?from=bookmark#saved";
+  try {
+    await page.goto(deepLink, { waitUntil: "commit" });
+    await expect.poll(() => intercepted).toBe(true);
+    await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+    await expect(page.locator(".od-frame")).toHaveCount(0);
+    await expect(productRoot(page)).toHaveCount(0);
+    await markPage(page);
+  } finally {
+    registry.resolve();
+  }
+
+  await expect(shellNav(page)).toBeVisible();
+  await expect(
+    productRoot(page, "alpha").getByRole("heading", { name: "Alpha explore" }),
+  ).toBeVisible();
+  await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("registry-unavailable")).toHaveCount(0);
+  await expect(page.getByTestId("not-found")).toHaveCount(0);
+  await expect(page).toHaveURL((url) => url.pathname + url.search + url.hash === deepLink);
+  await expectNotReloaded(page);
+});
+
 test("reloads the same deep link after the registry becomes available", async ({ page }) => {
   const deepLink = "/alpha/explore?from=bookmark#saved";
   await page.route("**/__od/registry", (route) => route.fulfill({ status: 503 }), { times: 2 });
@@ -81,4 +114,28 @@ test("reloads the same deep link after the registry becomes available", async ({
   await unavailable.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
   await expect(page).toHaveURL((url) => url.pathname + url.search + url.hash === deepLink);
+});
+
+test("back from shell settings remounts the original product route in the same document", async ({
+  page,
+}) => {
+  const deepLink = "/alpha/explore?from=bookmark#saved";
+  await page.goto(deepLink);
+  const explore = productRoot(page, "alpha").getByRole("heading", { name: "Alpha explore" });
+  await expect(explore).toBeVisible();
+  await markPage(page);
+
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await expect(productRoot(page)).toHaveCount(0);
+  await expect.poll(() => liveMounts(page)).toMatchObject({ alpha: 0 });
+  await expectNotReloaded(page);
+
+  await page.goBack();
+  await expect(page).toHaveURL((url) => url.pathname + url.search + url.hash === deepLink);
+  await expect(explore).toBeVisible();
+  await expect(productRoot(page)).toHaveCount(1);
+  await expect.poll(() => liveMounts(page)).toMatchObject({ alpha: 1 });
+  await expectNotReloaded(page);
 });
