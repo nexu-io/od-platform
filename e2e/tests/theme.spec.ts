@@ -11,6 +11,34 @@ test("the web shell defaults to dark even on a light system", async ({ page }) =
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0c0d0e");
 });
 
+for (const preference of [
+  { name: "od.shell.v1.theme", value: '{"theme":"light"}' },
+  { name: "hf-studio-ui-preferences", value: '{"theme":"system"}' },
+]) {
+  test(`uses ${preference.name} before the app scripts load`, async ({ browser, baseURL }) => {
+    if (!baseURL) throw new Error("missing shell base URL");
+    const context = await browser.newContext({
+      baseURL,
+      colorScheme: "light",
+      storageState: { cookies: [], origins: [{ origin: baseURL, localStorage: [preference] }] },
+    });
+    try {
+      const page = await context.newPage();
+      await page.route("**/*", async (route) => {
+        if (route.request().resourceType() === "script") await route.abort();
+        else await route.continue();
+      });
+      await page.goto("/alpha");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute("content", "light");
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#f4f4f4");
+      expect((await context.storageState()).origins[0]?.localStorage).toEqual([preference]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 test("the migrated system theme follows media changes and updates the inherited aliases", async ({
   browser,
   baseURL,

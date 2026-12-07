@@ -43,22 +43,29 @@ export function bindTheme(
   system: MediaQueryList,
   mode: RuntimeMode,
 ): () => void {
-  return applyTheme(doc, system, readTheme(storage, mode));
-}
-
-function applyTheme(doc: Document, system: MediaQueryList, preference: ThemePreference) {
-  const root = doc.documentElement;
-  const themeColor = doc.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  const colorScheme = doc.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-  const apply = () => {
-    const theme = preference === "system" ? (system.matches ? "dark" : "light") : preference;
-    root.dataset.theme = theme;
-    if (themeColor) themeColor.content = themeColors[theme];
-    if (colorScheme) colorScheme.content = theme;
-  };
-  root.setAttribute("data-od-ui", "");
+  const preference = readTheme(storage, mode);
+  const apply = () => applyTheme(doc, system, preference);
   apply();
   if (preference !== "system") return () => {};
   system.addEventListener("change", apply);
   return () => system.removeEventListener("change", apply);
+}
+
+export function applyInitialTheme(
+  doc: Document,
+  storage: Pick<ShellStorage, "get">,
+  system: MediaQueryList,
+) {
+  applyTheme(doc, system, readTheme(storage, "web"));
+}
+
+function applyTheme(doc: Document, system: MediaQueryList, preference: ThemePreference) {
+  const theme = preference === "system" ? (system.matches ? "dark" : "light") : preference;
+  const root = doc.documentElement;
+  root.setAttribute("data-od-ui", "");
+  root.dataset.theme = theme;
+  const themeColor = doc.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeColor) themeColor.content = themeColor.dataset[theme] ?? themeColors[theme];
+  const colorScheme = doc.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (colorScheme) colorScheme.content = theme;
 }

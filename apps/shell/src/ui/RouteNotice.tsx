@@ -1,14 +1,22 @@
 import { useRouteError, isRouteErrorResponse } from "react-router";
-import { useShellLanguage } from "./context.ts";
+import { useShell, useShellLanguage } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function NotFound() {
   const { t } = useShellLanguage();
+  const { home } = useShell();
+  const explore = home?.endsWith("/explore");
   return (
-    <section className="od-route-notice" data-testid="not-found">
-      <h1>{t("Page not found")}</h1>
-      <p>{t("Check the address or return to OpenDesign.")}</p>
-      <ShellLink to="/">{t("Back to OpenDesign")}</ShellLink>
+    <section className="od-not-found" data-testid="not-found" aria-labelledby="od-not-found-title">
+      <span className="od-not-found__code" aria-hidden="true">
+        404
+      </span>
+      <h1 id="od-not-found-title">{t("Page not found")}</h1>
+      <p>{t("The page you are looking for does not exist or is no longer available.")}</p>
+      <ShellLink to="/">
+        {t(explore ? "Back to Explore" : "Back to OpenDesign")}
+        <span aria-hidden="true">→</span>
+      </ShellLink>
     </section>
   );
 }

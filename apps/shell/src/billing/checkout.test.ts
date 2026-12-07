@@ -289,12 +289,12 @@ it.each([true, false])(
   },
 );
 
-for (const [path, destination, accepted] of [
+for (const [path, destination, accepted, handoffPath = path] of [
   ["/pricing/teams/", pricingOrigin, true],
   ["/zh/pricing", pricingOrigin, true],
   ["/plans/year", pricingOrigin, true],
   ["/dashboard/plan", "https://console.invalid", true],
-  ["/cloud/dashboard/teams", "https://console.invalid", true],
+  ["/cloud/dashboard/teams", "https://console.invalid", true, "/dashboard/teams"],
   ["/plans2", pricingOrigin, false],
   ["/dashboard2", "https://console.invalid", false],
   ["/dashboard/plan", pricingOrigin, false],
@@ -318,7 +318,7 @@ for (const [path, destination, accepted] of [
     expect(target.searchParams.get("expectedAppUserId")).toBe(bound ? "fixture-user" : null);
     expect(target.searchParams.get("requireAuth")).toBe(bound ? "1" : null);
     expect(target.searchParams.get("targetPath")).toBe(
-      bound ? path + (query.includes("billing=team") ? "?billing=team" : "") : null,
+      bound ? handoffPath + (query.includes("billing=team") ? "?billing=team" : "") : null,
     );
     expect(target.searchParams.get("utm_term")).toBe(direct.searchParams.get("utm_term"));
     expect(target.searchParams.get("utm_content")).toBe(direct.searchParams.get("utm_content"));

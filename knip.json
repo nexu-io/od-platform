@@ -7,6 +7,7 @@
     },
     "apps/gateway": {},
     "apps/shell": {
+      "entry": ["src/styles/theme-before-paint.ts!"],
       "ignoreDependencies": ["@opendesignai/shell-sdk"],
       "vite": {
         "config": [],
@@ -45,7 +46,11 @@
         "@opendesignai/fixture-product-hidden",
         "@opendesignai/fixture-product-stray"
       ],
-      "entry": ["motion-smoke/mock-motion-server.ts"]
+      "entry": [
+        "motion-smoke/mock-motion-server.ts",
+        "playwright.visual.config.ts",
+        "visual/report.ts"
+      ]
     }
   },
   "ignore": ["packages/contracts/smoke/**"],

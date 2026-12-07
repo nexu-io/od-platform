@@ -7,11 +7,11 @@ import migration from "../gateway/src/migration.json" with { type: "json" };
 import { compositionFile, gatewayUrl } from "./env.ts";
 import { composeProducts } from "./vite/compose.ts";
 import { hostStyles } from "./vite/host-styles.ts";
+import { initialTheme } from "./vite/initial-theme.ts";
 import { tailwindPropertiesFallback } from "./vite/tailwind-polyfill.ts";
 
 const proxy = {
-  "^/(?:__od|api|auth|mcp|oauth|connect|mcp-ui)(?:/|\\?|$)": gatewayUrl,
-  "^/\\.well-known/oauth-[^/?]+(?:/|\\?|$)": gatewayUrl,
+  "^/(?:__od|api|auth|mcp|oauth|connect|mcp-ui|\\.well-known)(?:/|\\?|$)": gatewayUrl,
   "^/install\\.md(?:\\?|$)": gatewayUrl,
   ...Object.fromEntries(
     [
@@ -29,6 +29,7 @@ export default defineConfig({
     react(),
     tailwind(),
     tailwindPropertiesFallback(),
+    initialTheme(),
     hostStyles(fileURLToPath(new URL("src", import.meta.url))),
     // Product packages built into the shell (B4); none unless OD_COMPOSE names a file.
     composeProducts(compositionFile),

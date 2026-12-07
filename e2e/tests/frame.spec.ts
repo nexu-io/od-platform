@@ -44,7 +44,7 @@ test("an unknown shell URL shows a 404 with a link back to the registry home", a
   await expect(notFound.getByRole("heading", { name: "Page not found" })).toBeVisible();
   await expect(page).toHaveURL(/\/missing-page$/);
   await markPage(page);
-  await notFound.getByRole("link", { name: "Back to OpenDesign" }).click();
+  await notFound.getByRole("link", { name: "Back to Explore" }).click();
   await expect(page).toHaveURL(/\/alpha\/explore$/);
   await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible();
   await expectNotReloaded(page);
