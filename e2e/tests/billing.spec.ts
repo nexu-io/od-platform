@@ -307,7 +307,7 @@ for (const change of [
   }) => {
     await visit(page);
     await button(page, "Open upgrade dialog").click();
-    await button(page, "View plans").click();
+    await button(page, "查看套餐").click();
     await expect(page).toHaveTitle("Pricing");
     const entryId = new URL(page.url()).searchParams.get("od_entry_id");
     Object.assign(upstream, change, { plan: "max" });

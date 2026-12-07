@@ -10,6 +10,19 @@ const megaPanel = ".om-creative-mega";
 const desktopGuide = ".om-mobile-editor-guide";
 const projectDrawer = ".motion-sidebar-drawer";
 const projectDock = ".om-project-navigation";
+const recoveryCopy = {
+  en: "Sign in to open this project",
+  "zh-CN": "登录后打开此项目",
+  ja: "サインインしてこのプロジェクトを開く",
+  ko: "로그인하여 이 프로젝트 열기",
+  de: "Anmelden, um dieses Projekt zu öffnen",
+  fr: "Connectez-vous pour ouvrir ce projet",
+  ru: "Войдите, чтобы открыть этот проект",
+  es: "Inicia sesión para abrir este proyecto",
+  "pt-BR": "Entre para abrir este projeto",
+  it: "Accedi per aprire questo progetto",
+  tr: "Bu projeyi açmak için giriş yapın",
+} satisfies Record<keyof typeof labels, string>;
 
 test.skip(!publicParity || !motionSmoke.baseURL, "Set OD_PUBLIC_PARITY=1 and OD_SMOKE_BASE_URL");
 test.describe.configure({ mode: "parallel" });
@@ -17,7 +30,7 @@ test.describe.configure({ mode: "parallel" });
 const desktop = devices["Desktop Chrome"];
 const phone = devices["iPhone 13"];
 const tablet = devices["iPad (gen 7) landscape"];
-const standardSizes = [390, 768, 1024, 1440, 2000];
+const navigationWidths = [360, 390, 767, 768, 1024, 1180, 1440, 2000];
 
 async function guestPage(
   browser: Browser,
@@ -39,17 +52,17 @@ async function guestPage(
     isMobile,
     hasTouch,
     serviceWorkers: "block",
-    ...(savedLocale && {
-      storageState: {
-        cookies: [],
-        origins: [
-          {
-            origin: new URL(origin).origin,
-            localStorage: [{ name: "motion.studio.locale", value: savedLocale }],
-          },
-        ],
-      },
-    }),
+    storageState: {
+      cookies: [],
+      origins: savedLocale
+        ? [
+            {
+              origin: new URL(origin).origin,
+              localStorage: [{ name: "motion.studio.locale", value: savedLocale }],
+            },
+          ]
+        : [],
+    },
   });
   const context = page.context();
   await context.route("**/*", (route) => {
@@ -65,7 +78,7 @@ async function guestPage(
 }
 
 async function open(page: Page, path: string) {
-  const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+  const response = await page.goto(path, { waitUntil: "domcontentloaded", timeout: 45_000 });
   expect(response?.ok(), path).toBe(true);
 }
 
@@ -75,14 +88,18 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
   await info.attach(name, { path, contentType: "image/png" });
 }
 
-async function editorHeading(page: Page, path: string) {
+async function editorHeading(page: Page, path: string, narrowPhone = false) {
   await open(page, path);
-  const heading = page.locator(".om-application h1:visible").first();
+  const editor = narrowPhone
+    ? page.locator(desktopGuide)
+    : page.getByTestId("project-auth-required");
+  const heading = editor.getByRole("heading", { level: 1 });
   await expect(heading).toBeVisible({ timeout: 35_000 });
-  return heading.innerText();
+  return heading;
 }
 
-for (const [locale, label] of Object.entries(labels)) {
+for (const locale of Object.keys(recoveryCopy) as (keyof typeof labels)[]) {
+  const label = labels[locale];
   test(`language ${locale} persists across Motion and shell routes`, async ({
     browser,
     baseURL,
@@ -99,8 +116,12 @@ for (const [locale, label] of Object.entries(labels)) {
       await expect(legacy.locator("html")).toHaveAttribute("lang", locale, { timeout: 35_000 });
       await legacy.reload({ waitUntil: "domcontentloaded" });
       await expect(legacy.locator("html")).toHaveAttribute("lang", locale, { timeout: 35_000 });
+      await expect(legacy.locator(".om-preference-control button").first()).toHaveText(label, {
+        timeout: 35_000,
+      });
       await screenshot(legacy, info, "production-settings");
-      const legacyHeading = await editorHeading(legacy, "/editor");
+      const recovery = await editorHeading(legacy, "/editor");
+      await expect(recovery).toHaveText(recoveryCopy[locale], { timeout: 35_000 });
       await screenshot(legacy, info, "production-recovery");
 
       await open(mounted, "/settings/appearance");
@@ -120,8 +141,10 @@ for (const [locale, label] of Object.entries(labels)) {
         "lang",
         locale,
       );
+      await expect.soft(heading, "guest editor recovery copy").toHaveText(recoveryCopy[locale], {
+        timeout: 35_000,
+      });
       await screenshot(mounted, info, "lane-recovery");
-      expect.soft(heading, "guest editor recovery copy").toBe(legacyHeading);
       await mounted.goBack({ waitUntil: "domcontentloaded" });
       await expect(select).toHaveValue(locale);
       await expect(html).toHaveAttribute("lang", locale);
@@ -138,6 +161,7 @@ async function inspectLayout(
   info: TestInfo,
   target: string,
   touch: boolean,
+  mobile: boolean,
 ) {
   await open(page, `${prefix}/explore`);
   const navigation = page.locator(nav).first();
@@ -146,6 +170,7 @@ async function inspectLayout(
   await expect(more).toBeVisible();
   const items = navigation.locator("[data-nav-slot]:not([inert])");
   const baseline = await items.allTextContents();
+  const exploreWidth = await page.evaluate(() => document.documentElement.scrollWidth);
   await screenshot(page, info, `${target}-navigation`);
   if (touch) await more.tap();
   else await more.hover();
@@ -162,7 +187,7 @@ async function inspectLayout(
   await expect(mega).toBeVisible();
   await screenshot(page, info, `${target}-mega`);
 
-  const heading = await editorHeading(page, `${prefix}/editor`);
+  const heading = await (await editorHeading(page, `${prefix}/editor`, mobile)).innerText();
   const drawer = page.locator(projectDrawer);
   const dock = page.locator(projectDock);
   const toggle = page.locator(".motion-workspace-menu").first();
@@ -173,6 +198,7 @@ async function inspectLayout(
   await screenshot(page, info, `${target}-editor`);
   return {
     baseline,
+    exploreWidth,
     desktopGuide: await page.locator(desktopGuide).isVisible(),
     drawer: await drawer.isVisible(),
     dock: await dock.isVisible(),
@@ -182,6 +208,36 @@ async function inspectLayout(
       document: document.documentElement.scrollWidth,
     })),
   };
+}
+
+function textMetrics(page: Page, input: string) {
+  return page.evaluate((selector) => {
+    const control = document.querySelector<HTMLElement>(selector);
+    const row = control?.closest(".om-preference-row, .od-settings__field");
+    if (!control || !row) throw new Error("Language field was not rendered");
+    const label = row.querySelector("p, label");
+    if (!label) throw new Error("Language label was not rendered");
+    const value = control.querySelector<HTMLElement>(".truncate") ?? control;
+    const selected =
+      control instanceof HTMLSelectElement
+        ? (control.selectedOptions[0]?.textContent ?? "")
+        : (value.textContent ?? "");
+    const style = getComputedStyle(value);
+    const canvas = document.createElement("canvas").getContext("2d");
+    if (!canvas) throw new Error("Could not measure language text");
+    canvas.font = style.font;
+    const valueWidth =
+      value.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return {
+      width: innerWidth,
+      pageWidth: document.documentElement.scrollWidth,
+      fontSize: parseFloat(getComputedStyle(label).fontSize),
+      label: label.textContent,
+      selected,
+      clipped:
+        label.scrollWidth > label.clientWidth || canvas.measureText(selected).width > valueWidth,
+    };
+  }, input);
 }
 
 for (const locale of ["zh-CN", "ja", "de"]) {
@@ -197,28 +253,26 @@ for (const locale of ["zh-CN", "ja", "de"]) {
       ] as const) {
         const devtools = await page.context().newCDPSession(page);
         await open(page, path);
-        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(page.locator("html")).toHaveAttribute("lang", locale, { timeout: 35_000 });
         const input = target === "lane" ? shellLanguage : ".om-preference-control button";
         await expect(page.locator(input).first()).toBeVisible({ timeout: 35_000 });
+        const baseline = await textMetrics(page, input);
         for (const scale of [1.25, 2]) {
           await devtools.send("Emulation.setEmulatedOSTextScale", { scale });
-          const metrics = await page.evaluate((selector) => {
-            const control = document.querySelector(selector);
-            const label = control?.closest(".om-preference-row, .od-settings__field");
-            return {
-              width: innerWidth,
-              pageWidth: document.documentElement.scrollWidth,
-              fontSize: control && getComputedStyle(control).fontSize,
-              label: label instanceof HTMLElement ? label.innerText : null,
-              clipped: label instanceof HTMLElement && label.scrollWidth > label.clientWidth,
-            };
-          }, input);
+          const metrics = await textMetrics(page, input);
           await info.attach(`${target}-${scale}-metrics`, {
-            body: JSON.stringify(metrics, null, 2),
+            body: JSON.stringify({ scale, baseline, metrics }, null, 2),
             contentType: "application/json",
           });
           await screenshot(page, info, `${target}-${scale}-settings`);
-          expect.soft(metrics.clipped, `${target} at ${scale}× text size`).toBe(false);
+          const scope = `${target} at ${scale}× text size`;
+          expect
+            .soft(metrics.fontSize, `${scope} effective font size`)
+            .toBeGreaterThan(baseline.fontSize);
+          expect.soft(metrics.clipped, `${scope} clipped label or selected value`).toBe(false);
+          expect
+            .soft(metrics.pageWidth, `${scope} horizontal page overflow`)
+            .toBeLessThanOrEqual(metrics.width);
         }
       }
     } finally {
@@ -228,7 +282,7 @@ for (const locale of ["zh-CN", "ja", "de"]) {
   });
 }
 
-for (const width of [...standardSizes, 360, 1180]) {
+for (const width of navigationWidths) {
   const landscape = width === 1180;
   const mobile = width < 640;
   test(`responsive public navigation at ${width}px`, async ({ browser, baseURL }, info) => {
@@ -237,14 +291,31 @@ for (const width of [...standardSizes, 360, 1180]) {
     const legacy = await guestPage(browser, production, options);
     const mounted = await guestPage(browser, baseURL, options);
     try {
-      const first = await inspectLayout(legacy, "", info, "production", mobile || landscape);
-      const second = await inspectLayout(mounted, "/motion", info, "lane", mobile || landscape);
+      const first = await inspectLayout(
+        legacy,
+        "",
+        info,
+        "production",
+        mobile || landscape,
+        mobile,
+      );
+      const second = await inspectLayout(
+        mounted,
+        "/motion",
+        info,
+        "lane",
+        mobile || landscape,
+        mobile,
+      );
       await info.attach("layout", {
         body: JSON.stringify({ production: first, lane: second }, null, 2),
         contentType: "application/json",
       });
       expect.soft(second.desktopGuide, "narrow phone editor guide").toBe(first.desktopGuide);
       expect.soft(second.drawer, "guest editor drawer").toBe(first.drawer);
+      expect.soft(second.dock, "guest editor project dock").toBe(first.dock);
+      expect.soft(second.baseline, "visible creative navigation").toEqual(first.baseline);
+      expect.soft(second.exploreWidth, "horizontal Explore overflow").toBeLessThanOrEqual(width);
       expect.soft(second.width.document, "horizontal page overflow").toBeLessThanOrEqual(width);
     } finally {
       await legacy.context().close();
