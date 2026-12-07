@@ -1,13 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
-import {
-  expectNotReloaded,
-  liveMounts,
-  markPage,
-  measureLayoutShifts,
-  productRoot,
-  shellNav,
-} from "./helpers.ts";
+import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
 
 test("uses the injected registry and keeps the first HTML until the product header is ready", async ({
   page,
@@ -62,32 +55,6 @@ test("keeps product header ownership while a modal makes the workspace inaccessi
   });
   await expect(header.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
 });
-
-for (const width of [1440, 2000]) {
-  test(`keeps the loading header in place during a cold product mount at ${width}px`, async ({
-    page,
-  }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto("/alpha/explore?productHeader&mountDelay=1000", { waitUntil: "commit" });
-    const placeholder = page.getByRole("banner");
-    await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
-    await expect(placeholder.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
-    const before = await placeholder.boundingBox();
-    expect(before?.height).toBe(46);
-
-    const mounted = page.getByRole("banner", { name: "Alpha header" });
-    await expect(mounted.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
-    await expect(placeholder).toHaveCount(1);
-    expect(await mounted.boundingBox()).toEqual(before);
-
-    const { cls, shifts } = await measureLayoutShifts(page);
-    await testInfo.attach("layout-shifts", {
-      body: JSON.stringify({ cls, shifts }),
-      contentType: "application/json",
-    });
-    expect(cls).toBeLessThan(0.02);
-  });
-}
 
 test("restores a product's scroll position when Back returns from Settings", async ({ page }) => {
   await page.goto("/alpha/explore?productHeader");

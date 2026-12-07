@@ -19,7 +19,13 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
   const load = useProductLoad(product);
   useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
   if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
-  if (!load) return <ProductLoading product={product} />;
+  if (!load) {
+    return usesProductStartup(product) ? (
+      <ProductStartup product={product.name} />
+    ) : (
+      <ProductNotice product={product} title="Loading…" />
+    );
+  }
   if (load.status === "failed") {
     const notice = (
       <ProductNotice
@@ -68,6 +74,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const [failure, setFailure] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [presented, setPresented] = useState(false);
+  const [startup] = useState(() => usesProductStartup(product));
   useLayoutEffect(() => {
     if (!ready || presented) return;
     let frameId = 0;
@@ -95,6 +102,10 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     const element = container.current;
     if (!element || shell.history.href().split(/[/?#]/)[1] !== product.name) return;
     const name = product.name;
+    const markReady = () => {
+      if (startup) setReady(true);
+      else setPresentedOwner?.(owner);
+    };
     let guardActive = true;
     const bridge = createProductBridge(
       name,
@@ -138,11 +149,11 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       },
       onMounted() {
         if (!setHeader) {
-          setReady(true);
+          markReady();
           return;
         }
         disconnectHeader = connectProductHeader(session.element, name, owner, setHeader, {
-          onReady: () => setReady(true),
+          onReady: markReady,
           onMainChange(main) {
             if (scrollTarget === main) return;
             stopRestoring?.();
@@ -169,8 +180,8 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         finish();
       });
     };
-  }, [shell, product, module, owner, setHeader, scrollPositions]);
-  const preparing = !presented && failure === null;
+  }, [shell, product, module, owner, setHeader, setPresentedOwner, scrollPositions, startup]);
+  const preparing = startup && !presented && failure === null;
   return (
     <>
       <div
@@ -179,7 +190,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         data-od-preparing={preparing ? "" : undefined}
         hidden={failure !== null}
       />
-      {preparing && <ProductLoading product={product} />}
+      {preparing && <ProductStartup product={product.name} />}
       {header && frame && createPortal(frame.brand, header.brand)}
       {header && frame && createPortal(frame.actions, header.actions)}
       {failure !== null && (
@@ -194,24 +205,9 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   );
 }
 
-function ProductLoading({ product }: { product: ShellProduct }) {
-  const frame = useOutletContext<ProductHeaderContext | null>();
-  if (product.manifest?.od.app?.loading?.providesHeader || hasInjectedStartup(product.name)) {
-    return <ProductStartup product={product.name} />;
-  }
-  return (
-    <div className="od-product-loading" data-od-product-pending={product.name}>
-      <header className="od-product-loading__header">
-        <div data-od-header-slot="brand">{frame?.brand}</div>
-        <div className="od-product-loading__nav" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </div>
-        <div data-od-header-slot="actions">{frame?.actions}</div>
-      </header>
-      <ProductNotice product={product} title="Loading…" />
-    </div>
+function usesProductStartup(product: ShellProduct) {
+  return Boolean(
+    product.manifest?.od.app?.loading?.providesHeader || hasInjectedStartup(product.name),
   );
 }
 
@@ -222,9 +218,7 @@ export function ProductStartup({ product }: { product: string }) {
       data-od-header-startup=""
       data-od-product-pending={product}
       aria-hidden="true"
-    >
-      <div className="od-product-loading__header" />
-    </div>
+    />
   );
 }
 

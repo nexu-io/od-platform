@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { measureLayoutShifts } from "../tests/helpers.ts";
 
-for (const width of [390, 1440]) {
+for (const width of [390, 1440, 2000]) {
   test(`Motion keeps a single 46px header through cold startup at ${width}px`, async ({
     page,
   }, info) => {
