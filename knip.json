@@ -45,7 +45,11 @@
         "@opendesignai/fixture-product-hidden",
         "@opendesignai/fixture-product-stray"
       ],
-      "entry": ["motion-smoke/mock-motion-server.ts"]
+      "entry": [
+        "motion-smoke/mock-motion-server.ts",
+        "playwright.visual.config.ts",
+        "visual/report.ts"
+      ]
     }
   },
   "ignore": ["packages/contracts/smoke/**"],

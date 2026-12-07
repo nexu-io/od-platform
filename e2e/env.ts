@@ -29,3 +29,13 @@ export const motionSmoke = {
   storageState: process.env.OD_SMOKE_STORAGE_STATE,
   mockProjectId: "00000000-0000-4000-8000-000000000001",
 };
+
+export const visualRegression = {
+  output: process.env.OD_VISUAL_OUT ?? "playwright-report/visual",
+  lane: process.env.OD_VISUAL_LANE ?? "https://gr-a.powerformer.net",
+  auth: process.env.OD_VISUAL_AUTH,
+  legacyOrigin: process.env.OD_VISUAL_LEGACY_ORIGIN,
+  legacyAuth: process.env.OD_VISUAL_LEGACY_AUTH,
+  dpr: Number(process.env.OD_VISUAL_DPR ?? "1"),
+  maxDiff: process.env.OD_VISUAL_MAX_DIFF,
+};
