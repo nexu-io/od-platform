@@ -194,9 +194,11 @@ export function CampaignModal({ view }: { view: CampaignView }) {
 export function PricingEntry({
   pricing,
   badge,
+  motion = false,
 }: {
   pricing: string;
   badge: CampaignView | undefined;
+  motion?: boolean;
 }) {
   const { navigation, openCampaignCheckout, campaignPricingLink, headerPricingLink, session } =
     useShell();
@@ -230,9 +232,18 @@ export function PricingEntry({
       },
     );
   };
-  const styling = badge ? { className: "od-campaign-pricing" } : {};
+  const styling = {
+    className:
+      [badge && "od-campaign-pricing", motion && "od-motion-pricing"].filter(Boolean).join(" ") ||
+      undefined,
+  };
   const label = (
     <>
+      {motion && (
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+          <path d="M3 2h9.6l9 9a1 1 0 0 1 0 1.4l-9.2 9.2a1 1 0 0 1-1.4 0l-9-9V3a1 1 0 0 1 1-1Zm4.5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z" />
+        </svg>
+      )}
       Pricing
       {badge && (
         <span className="od-campaign-pricing__badge">

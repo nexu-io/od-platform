@@ -7,6 +7,7 @@ import { CampaignBanner, CampaignModal, PricingEntry } from "./Campaigns.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 import { UpgradeDialog } from "./UpgradeDialog.tsx";
+import { MotionHeaderControls } from "./MotionHeaderControls.tsx";
 import type { ProductHeaderContext } from "./product-header.ts";
 
 export function Frame() {
@@ -75,11 +76,16 @@ export function Frame() {
     scrollPositions,
     brand: (
       <div className="od-frame__brand">
-        {brand}
+        {availableHeader?.variant !== "motion" && brand}
         {switcher}
       </div>
     ),
-    actions,
+    actions:
+      availableHeader?.variant === "motion" ? (
+        <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
+      ) : (
+        actions
+      ),
   };
   return (
     <div className="od-frame">

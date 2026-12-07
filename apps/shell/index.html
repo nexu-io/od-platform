@@ -58,6 +58,11 @@
           display: none;
         }
 
+        #root:has([data-od-motion-loading]) + .od-boot {
+          display: grid;
+          z-index: 40;
+        }
+
         [data-od-boot-locale="zh"] .od-boot [lang="zh-CN"] {
           display: block;
         }

@@ -6,6 +6,7 @@ type ProductHeader = {
   brand: HTMLElement;
   actions: HTMLElement;
   main: HTMLElement;
+  variant: string | undefined;
 };
 
 export type SetProductHeader = Dispatch<SetStateAction<ProductHeader | null>>;
@@ -91,8 +92,15 @@ export function connectProductHeader(
       return;
     }
     setLandmark(landmark ? undefined : (fallback ?? undefined));
-    if (current?.brand === brand && current.actions === actions && current.main === main) return;
-    current = { product, owner, brand, actions, main };
+    const variant = header.dataset.odHeaderVariant;
+    if (
+      current?.brand === brand &&
+      current.actions === actions &&
+      current.main === main &&
+      current.variant === variant
+    )
+      return;
+    current = { product, owner, brand, actions, main, variant };
     setHeader(current);
     callbacks?.onMainChange(main);
     reportReady();
@@ -119,6 +127,7 @@ export function connectProductHeader(
     subtree: true,
     attributeFilter: [
       "data-od-header-slot",
+      "data-od-header-variant",
       "data-od-content",
       "hidden",
       "inert",

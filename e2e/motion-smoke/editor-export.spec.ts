@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { expect, test, type Download, type Locator, type Page } from "@playwright/test";
 import { motionSmoke } from "../env.ts";
-import { markPage, expectNotReloaded, shellEvents } from "../tests/helpers.ts";
+import { markPage, expectNotReloaded, openHeaderSettings, shellEvents } from "../tests/helpers.ts";
 import { motionPaths } from "./motion-api.ts";
 
 const motion = "motion";
@@ -233,10 +233,7 @@ test("unmounts Motion cleanly in settings and remounts with the shell theme", as
   let expectedUnmounts = 0;
 
   for (const theme of initial === "dark" ? ["light", "dark"] : ["dark", "light"]) {
-    await page
-      .locator(".od-frame__actions")
-      .getByRole("link", { name: "Settings", exact: true })
-      .click();
+    await openHeaderSettings(page);
     await page.getByRole("link", { name: "Appearance", exact: true }).click();
     await expect(page).toHaveURL(/\/settings\/appearance$/);
     await expect(page.locator(mountSelector)).toHaveCount(0);

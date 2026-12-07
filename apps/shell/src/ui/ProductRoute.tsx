@@ -183,6 +183,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
 
 function ProductLoading({ product }: { product: ShellProduct }) {
   const frame = useOutletContext<ProductHeaderContext | null>();
+  if (product.name === "motion") return <MotionStartup />;
   return (
     <div className="od-product-loading">
       <header className="od-product-loading__header">
@@ -195,6 +196,14 @@ function ProductLoading({ product }: { product: ShellProduct }) {
         <div data-od-header-slot="actions">{frame?.actions}</div>
       </header>
       <ProductNotice product={product} title="Loading…" />
+    </div>
+  );
+}
+
+export function MotionStartup() {
+  return (
+    <div className="od-product-loading" data-od-motion-loading="" aria-hidden="true">
+      <div className="od-product-loading__header" />
     </div>
   );
 }
