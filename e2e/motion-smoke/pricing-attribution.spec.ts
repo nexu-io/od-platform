@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { motionSmoke } from "../env.ts";
 import { motionPaths } from "./motion-api.ts";
 
 type Event = { event: string; properties: Record<string, unknown> };
@@ -6,6 +7,8 @@ type Event = { event: string; properties: Record<string, unknown> };
 const collect = "/a1-tracking-collect";
 const handoff = "/auth/upgrade-handoff";
 const source = "openmotion_manage_subscription";
+
+test.skip(Boolean(motionSmoke.baseURL), "Requires the current composed shell build");
 
 for (const interaction of ["pointer", "keyboard"] as const) {
   test(`attributes header Pricing from an attributed Explore arrival via ${interaction}`, async ({
