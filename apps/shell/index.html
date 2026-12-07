@@ -18,6 +18,14 @@
       @layer od;
 
       @layer od {
+        @media (orientation: landscape) {
+          :root {
+            --od-safe-area-left: env(safe-area-inset-left, 0px);
+            --od-safe-area-right: env(safe-area-inset-right, 0px);
+            --od-safe-area-bottom: env(safe-area-inset-bottom, 0px);
+          }
+        }
+
         .od-boot {
           --od-boot-bg: #191a1b;
           --od-boot-shell: #0c0d0e;
@@ -78,6 +86,9 @@
           position: fixed;
           inset: 0;
           z-index: 40;
+          box-sizing: border-box;
+          padding: 0 var(--od-safe-area-right, 0px) var(--od-safe-area-bottom, 0px)
+            var(--od-safe-area-left, 0px);
         }
 
         [data-od-boot-locale="zh-CN"] .od-boot [lang="zh-CN"] {
