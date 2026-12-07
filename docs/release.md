@@ -59,3 +59,72 @@ provenance.
 If the publish job stops after publishing one package, rerun the failed job to reuse the
 verified artifacts. The job can continue past an existing package when its intended
 dist-tag points to a tarball with identical integrity.
+
+## Releasing `@opendesignai/dev-runtime`
+
+The dev runtime has its own version and uses `dev-runtime-v<version>` Git tags. Its first
+release is `0.1.0-alpha.0` on npm's `alpha` dist-tag. Publish it manually once so the package
+exists on npm and can be configured for trusted publishing.
+
+### First dev runtime release
+
+1. Get release owner approval. Use a clean checkout of the reviewed release commit on `main`
+   after the dev runtime package is ready to publish. Use the Node version in `.node-version`
+   and the pnpm version in `package.json`.
+
+   ```sh
+   pnpm install --frozen-lockfile
+   pnpm check
+   release_dir=$(mktemp -d)
+   tarball="$release_dir/dev-runtime.tgz"
+   pnpm --filter @opendesignai/dev-runtime pack --out "$tarball"
+   ```
+
+2. Check the packed manifest for `@opendesignai/dev-runtime` version `0.1.0-alpha.0`,
+   `publishConfig.tag: "alpha"`, and an exact `@opendesignai/contracts` dependency. Confirm npm
+   returns that exact contracts version and the tarball contains both shell files.
+
+   ```sh
+   tar -xzOf "$tarball" package/package.json
+   contracts_version=$(tar -xzOf "$tarball" package/package.json | jq -er '.dependencies["@opendesignai/contracts"]')
+   npm view "@opendesignai/contracts@$contracts_version" version --prefer-online --registry=https://registry.npmjs.org/
+   tar -tzf "$tarball" package/dist/shell/index.html package/dist/shell-meta.json
+   ```
+
+3. Sign in to the public npm registry with an account authorised to publish under
+   `@opendesignai`. The manual publish uses npm's interactive authentication. Provenance
+   requires a supported CI environment.
+
+   ```sh
+   npm login --registry=https://registry.npmjs.org/
+   npm publish "$tarball" --access public --tag alpha --provenance=false --ignore-scripts
+   npm view @opendesignai/dev-runtime@alpha version
+   ```
+
+   The query should return `0.1.0-alpha.0`.
+
+4. In the package settings on npmjs.com, add a GitHub Actions trusted publisher. Use this
+   repository's GitHub owner and repository name, workflow filename `release-dev-runtime.yml`,
+   and the existing `npm` environment. Enable direct `npm publish`.
+   [npm trusted publishing](https://docs.npmjs.com/trusted-publishers)
+
+### Later dev runtime releases
+
+Set the version and intended `publishConfig.tag` in `packages/dev-runtime/package.json`.
+Use a dist-tag such as `alpha` for a prerelease. Once the version change is on `main`, a
+release owner creates and pushes the matching Git tag from a clean checkout.
+
+```sh
+git switch main
+git pull --ff-only origin main
+version=$(jq -er .version packages/dev-runtime/package.json)
+tag="dev-runtime-v$version"
+git tag -a "$tag" -m "Release dev-runtime $version"
+git push origin "refs/tags/$tag"
+```
+
+Review the verify job before approving the publish job in the `npm` environment. The job
+checks the tarball hash and publishes with provenance. If a publish attempt fails, rerun
+the failed job to reuse the verified artifact. The job accepts an existing release when the
+intended dist-tag points to a tarball with identical integrity.
+[Dev runtime release workflow](../.github/workflows/release-dev-runtime.yml)
