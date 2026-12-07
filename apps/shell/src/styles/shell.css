@@ -423,32 +423,32 @@
       flex-wrap: wrap;
     }
   }
-}
 
-.od-loading-skeleton {
-  box-sizing: border-box;
-  margin: 0 auto;
-  max-width: 90rem;
-  padding: 3rem clamp(1rem, 5vw, 4rem);
-}
+  .od-loading-skeleton {
+    box-sizing: border-box;
+    margin: 0 auto;
+    max-width: 90rem;
+    padding: 3rem clamp(1rem, 5vw, 4rem);
+  }
 
-.od-loading-skeleton__intro,
-.od-loading-skeleton__grid > span {
-  background: var(--od-color-surface);
-  border-radius: 1rem;
-}
+  .od-loading-skeleton__intro,
+  .od-loading-skeleton__grid > span {
+    background: color-mix(in oklab, var(--od-color-surface), var(--od-color-text) 12%);
+    border-radius: 1rem;
+  }
 
-.od-loading-skeleton__intro {
-  height: clamp(8rem, 24vw, 19rem);
-}
+  .od-loading-skeleton__intro {
+    height: clamp(8rem, 24vw, 19rem);
+  }
 
-.od-loading-skeleton__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: 1rem;
-  margin-top: 2rem;
-}
+  .od-loading-skeleton__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 1rem;
+    margin-top: 2rem;
+  }
 
-.od-loading-skeleton__grid > span {
-  aspect-ratio: 16 / 10;
+  .od-loading-skeleton__grid > span {
+    aspect-ratio: 16 / 10;
+  }
 }
