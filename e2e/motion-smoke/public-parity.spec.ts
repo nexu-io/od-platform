@@ -302,7 +302,7 @@ for (const locale of ["zh-CN", "ja", "de"] as const) {
           expect.soft(metrics.clipped, `${scope} clipped label or selected value`).toBe(false);
           expect
             .soft(metrics.pageWidth, `${scope} horizontal page overflow`)
-            .toBeLessThanOrEqual(metrics.width);
+            .toBeLessThanOrEqual(options.width);
         }
       }
     } finally {

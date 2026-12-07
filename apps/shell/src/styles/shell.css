@@ -203,6 +203,7 @@
 
   .od-settings__body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
     min-width: 0;
   }
@@ -220,6 +221,7 @@
   .od-settings__card,
   .od-settings__secret {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: start;
     gap: 0.75rem;
     width: 100%;
@@ -270,6 +272,7 @@
   .od-settings__field,
   .od-settings form label {
     display: inline-grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.25rem;
     max-width: 100%;
   }

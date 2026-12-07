@@ -26,6 +26,23 @@ test("opens model and appearance sections from the product bridge", async ({ pag
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
+test("keeps the appearance settings inside a narrow viewport with enlarged text", async ({
+  page,
+}) => {
+  const width = 360;
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto("/settings/appearance");
+  await page.getByLabel("Language", { exact: true }).selectOption("de");
+  const theme = page.locator("#od-settings-theme");
+  await theme.selectOption("system");
+  await expect(theme.locator("option:checked")).toHaveText("Systemeinstellung verwenden");
+  await page.addStyleTag({ content: "#od-settings-theme { font-size: 32px; }" });
+  await expect(theme).toHaveCSS("font-size", "32px");
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(width);
+});
+
 test("opens the settings home and records one diagnostic for an unknown section", async ({
   page,
   upstream: _upstream,
