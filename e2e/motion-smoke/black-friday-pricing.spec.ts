@@ -85,6 +85,8 @@ for (const signedIn of [false, true]) {
     await page.goto("/settings/account");
     const accountOffer = page.getByRole("region", { name: /7 days of unlimited use/u });
     await expect(accountOffer).toBeVisible();
+    await expect(accountOffer).toHaveCSS("background-image", /url\(/u);
+    await expect(accountOffer.locator("img")).toHaveCount(4);
     await expect(
       accountOffer.getByRole("button", {
         name: signedIn ? "Upgrade to Plus" : "Sign in now",
