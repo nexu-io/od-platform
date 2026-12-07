@@ -1,4 +1,12 @@
-import { devices, expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
+import {
+  devices,
+  expect,
+  test,
+  type Browser,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from "@playwright/test";
 import labels from "../../registry/shell-locales.json" with { type: "json" };
 import { motionSmoke, publicParity } from "../env.ts";
 
@@ -98,6 +106,18 @@ async function editorHeading(page: Page, path: string, narrowPhone = false) {
   return heading;
 }
 
+async function visibleActions(panel: Locator) {
+  const actions = panel.getByRole("button").or(panel.getByRole("link"));
+  await expect(actions.first()).toBeVisible();
+  return actions.evaluateAll((elements) =>
+    elements.map((element) =>
+      (element.getAttribute("aria-label") ?? element.textContent ?? "")
+        .trim()
+        .replace(/\s+/gu, " "),
+    ),
+  );
+}
+
 for (const locale of Object.keys(recoveryCopy) as (keyof typeof labels)[]) {
   const label = labels[locale];
   test(`language ${locale} persists across Motion and shell routes`, async ({
@@ -176,6 +196,7 @@ async function inspectLayout(
   else await more.hover();
   const overflow = page.locator(morePanel);
   await expect(overflow).toBeVisible();
+  const overflowActions = await visibleActions(overflow);
   await screenshot(page, info, `${target}-overflow`);
   await page.keyboard.press("Escape");
   await expect(overflow).toBeHidden();
@@ -185,11 +206,13 @@ async function inspectLayout(
   await scene.press("Enter");
   const mega = page.locator(megaPanel).first();
   await expect(mega).toBeVisible();
+  const sceneActions = await visibleActions(mega);
   await screenshot(page, info, `${target}-mega`);
 
   const heading = await (await editorHeading(page, `${prefix}/editor`, mobile)).innerText();
   const drawer = page.locator(projectDrawer);
   const dock = page.locator(projectDock);
+  const dockVisible = await dock.isVisible();
   const toggle = page.locator(".motion-workspace-menu").first();
   if (await toggle.isVisible()) {
     await toggle.click();
@@ -199,9 +222,11 @@ async function inspectLayout(
   return {
     baseline,
     exploreWidth,
+    overflowActions,
+    sceneActions,
     desktopGuide: await page.locator(desktopGuide).isVisible(),
     drawer: await drawer.isVisible(),
-    dock: await dock.isVisible(),
+    dock: dockVisible,
     heading,
     width: await page.evaluate(() => ({
       viewport: innerWidth,
@@ -231,7 +256,8 @@ function textMetrics(page: Page, input: string) {
     return {
       width: innerWidth,
       pageWidth: document.documentElement.scrollWidth,
-      fontSize: parseFloat(getComputedStyle(label).fontSize),
+      labelFontSize: parseFloat(getComputedStyle(label).fontSize),
+      valueFontSize: parseFloat(style.fontSize),
       label: label.textContent,
       selected,
       clipped:
@@ -240,7 +266,7 @@ function textMetrics(page: Page, input: string) {
   }, input);
 }
 
-for (const locale of ["zh-CN", "ja", "de"]) {
+for (const locale of ["zh-CN", "ja", "de"] as const) {
   test(`settings text at 125% and 200% in ${locale}`, async ({ browser, baseURL }, info) => {
     if (!baseURL) throw new Error("Missing lane origin");
     const options = { width: 360, mobile: true, savedLocale: locale };
@@ -267,8 +293,12 @@ for (const locale of ["zh-CN", "ja", "de"]) {
           await screenshot(page, info, `${target}-${scale}-settings`);
           const scope = `${target} at ${scale}× text size`;
           expect
-            .soft(metrics.fontSize, `${scope} effective font size`)
-            .toBeGreaterThan(baseline.fontSize);
+            .soft(metrics.labelFontSize / baseline.labelFontSize, `${scope} label scale`)
+            .toBeCloseTo(scale, 1);
+          expect
+            .soft(metrics.valueFontSize / baseline.valueFontSize, `${scope} selected value scale`)
+            .toBeCloseTo(scale, 1);
+          expect.soft(metrics.selected, `${scope} selected label`).toBe(labels[locale]);
           expect.soft(metrics.clipped, `${scope} clipped label or selected value`).toBe(false);
           expect
             .soft(metrics.pageWidth, `${scope} horizontal page overflow`)
@@ -315,6 +345,8 @@ for (const width of navigationWidths) {
       expect.soft(second.drawer, "guest editor drawer").toBe(first.drawer);
       expect.soft(second.dock, "guest editor project dock").toBe(first.dock);
       expect.soft(second.baseline, "visible creative navigation").toEqual(first.baseline);
+      expect.soft(second.overflowActions, "More Studio actions").toEqual(first.overflowActions);
+      expect.soft(second.sceneActions, "scene menu actions").toEqual(first.sceneActions);
       expect.soft(second.exploreWidth, "horizontal Explore overflow").toBeLessThanOrEqual(width);
       expect.soft(second.width.document, "horizontal page overflow").toBeLessThanOrEqual(width);
     } finally {
