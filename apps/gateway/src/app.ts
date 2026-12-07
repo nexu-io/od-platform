@@ -59,7 +59,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const app = new Hono<GatewayEnv>();
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
-  const prefixes = options.localRouting?.prefixes ?? ["/motion-api"];
+  const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   app.get(HEALTH_PATH, (c) => c.json({ ok: true }));
   app.get(READY_PATH, (c) => {
     c.header("Cache-Control", "no-store");
@@ -144,6 +144,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     app.all(`${prefix}/*`, (c) => forward(c, fallback));
   app.all(OAUTH_METADATA_PATH, (c) => forward(c, fallback));
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
+  if (!options.localRouting) {
+    for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
+  }
   if (options.shellDir)
     app.get("*", serveShell<GatewayEnv>(options.shellDir, options.shellHeaders));
 

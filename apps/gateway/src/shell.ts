@@ -13,6 +13,7 @@ export interface ShellHeaders {
 const RESERVED_PATH =
   /^\/(?:__od|\.well-known|healthz|readyz|api|motion-api|auth|mcp|oauth|install\.md|connect|mcp-ui)(?:\/|$)/i;
 const ASSET_PATH = /^\/assets(?:\/|$)/i;
+const LEGACY_ASSETS_PAGE = /^\/assets(?:\/[a-z0-9_~-]+)?\/?$/i;
 const HASHED_ASSET = /^\/assets\/[^/]+-[\w-]{8}\.[^/]+$/;
 const INVALID_STATIC_PATH = /[%\\]|\/\//;
 
@@ -69,7 +70,7 @@ export function serveShell<E extends Env>(
       path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
     if (file === null) return next();
     if (!file) {
-      if (ASSET_PATH.test(path)) return next();
+      if (ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path)) return next();
       c.header("Vary", "Accept", { append: true });
       if (!acceptsHtml(c.req.header("Accept"))) return next();
       file = resolveShellFile(rootDir, "index.html");

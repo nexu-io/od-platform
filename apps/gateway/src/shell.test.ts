@@ -30,6 +30,7 @@ describe("gateway shell", () => {
       "assets/app-aB2_cD3-.js": "fixture script",
       "assets/icon.svg": "<svg/>",
       "assets/help.html": "<!doctype html><title>Help</title>",
+      "favicon.svg": "static collision",
       ".vite/manifest.json": "{}",
       "assets/.internal.json": "{}",
       "api/other/projects": "static collision",
@@ -83,6 +84,18 @@ describe("gateway shell", () => {
     ["/install.md", "http://motion.example/install.md"],
     ["/connect/config", "http://motion.example/connect/config"],
     ["/mcp-ui/example.html", "http://motion.example/mcp-ui/example.html"],
+    [
+      "/design-system/fonts/example.woff2",
+      "http://motion.example/design-system/fonts/example.woff2",
+    ],
+    ["/editor-assets/entry.js", "http://motion.example/editor-assets/entry.js"],
+    ["/guide-assets/viewer.css", "http://motion.example/guide-assets/viewer.css"],
+    ["/web/catalog/covers.json", "http://motion.example/web/catalog/covers.json"],
+    ["/web/inline-video.html", "http://motion.example/web/inline-video.html"],
+    ["/icons/timeline/audio.svg", "http://motion.example/icons/timeline/audio.svg"],
+    ["/preview-browser-export.js", "http://motion.example/preview-browser-export.js"],
+    ["/favicon.svg", "http://motion.example/favicon.svg"],
+    ["/__hyperframes_config", "http://motion.example/__hyperframes_config"],
   ])(
     "keeps the upstream response for %s ahead of static files and HTML fallback",
     async (path, upstream) => {
@@ -178,6 +191,9 @@ describe("gateway shell", () => {
     ["/", "GET"],
     ["/motion/projects/draft.v2?tab=mine", "GET"],
     ["/motion/projects/draft.v2", "HEAD"],
+    ["/assets", "GET"],
+    ["/assets/00000000-0000-4000-8000-000000000001?tab=mine", "GET"],
+    ["/assets/album-1/", "HEAD"],
   ])("serves non-cacheable HTML for %s (%s)", async (path, method) => {
     const response = await gateway().request(path, { method, headers: accept });
     expect(response.status).toBe(200);
@@ -312,6 +328,9 @@ describe("gateway shell", () => {
     ["/motion/projects", "GET", "text/html;q=0, */*"],
     ["/motion/projects", "POST", "text/html"],
     ["/assets/missing.js", "GET", "text/html"],
+    ["/assets/missing.js/", "GET", "text/html"],
+    ["/assets/subdir/missing", "GET", "text/html"],
+    ["/assets/album-1", "GET", "*/*"],
     ["/.well-known/missing", "GET", "text/html"],
     ["/__od/missing", "GET", "text/html"],
     ["/__od/registry", "POST", "text/html"],

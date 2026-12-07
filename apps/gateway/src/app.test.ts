@@ -433,6 +433,27 @@ describe("gateway: upstream failures and cancellation", () => {
 });
 
 describe("gateway: Motion migration paths", () => {
+  it("preserves the method and upstream headers on a HEAD request for a legacy asset", async () => {
+    const headers = {
+      "content-type": "font/woff2",
+      "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
+      etag: '"fixture"',
+    };
+    const gateway = createGateway({
+      registry,
+      fetch: async (request) => {
+        expect(request.method).toBe("HEAD");
+        return new Response(null, { headers });
+      },
+    });
+    const response = await gateway.request("/design-system/fonts/example.woff2", {
+      method: "HEAD",
+    });
+    expect(response.status).toBe(200);
+    expect(Object.fromEntries(response.headers)).toMatchObject(headers);
+    expect(await response.text()).toBe("");
+  });
+
   it.each([
     ["/motion-api/projects/p%2F1?limit=5", "POST"],
     ["/api/integration", "GET"],
@@ -523,6 +544,8 @@ describe("gateway: Motion migration paths", () => {
       "/.well-known/other",
       "/install.md/extra",
       "/mcp-other/sse",
+      "/favicon.svg/extra",
+      "/__hyperframes_config/extra",
     ]) {
       expect((await gateway.request(path)).status).toBe(404);
     }

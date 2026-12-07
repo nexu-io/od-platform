@@ -31,13 +31,22 @@ printable ASCII on one line for the gateway to start. The defaults are in
 
 ## Routing and cache behavior
 
-| Request                                                                                                    | Result                                                                                                                                          |
-| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Health, readiness and public registry                                                                      | Gateway JSON, including for HTML navigation requests.                                                                                           |
-| Product API or migration route, including MCP, OAuth and OAuth well-known metadata                         | Product response, or the existing JSON error for a disabled product.                                                                            |
-| Existing shell file on GET or HEAD                                                                         | Static file. Vite's hashed assets under `/assets/` use `public, max-age=31536000, immutable`. HTML uses `no-store`. Other files use `no-cache`. |
-| Unmatched page URL on GET or HEAD with an explicit, acceptable `text/html`                                 | `index.html` with `Cache-Control: no-store` and `Vary: Accept`.                                                                                 |
-| Missing assets under `/assets/`, unhandled `/__od/` or `/.well-known/` paths, and other unmatched requests | 404.                                                                                                                                            |
+| Request                                                                                                   | Result                                                                                                                                          |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Health, readiness and public registry                                                                     | Gateway JSON, including for HTML navigation requests.                                                                                           |
+| Product API or migration route, including MCP, OAuth and OAuth well-known metadata                        | Product response, or the existing JSON error for a disabled product.                                                                            |
+| Existing shell file on GET or HEAD                                                                        | Static file. Vite's hashed assets under `/assets/` use `public, max-age=31536000, immutable`. HTML uses `no-store`. Other files use `no-cache`. |
+| Unmatched page URL on GET or HEAD with an explicit, acceptable `text/html`                                | `index.html` with `Cache-Control: no-store` and `Vary: Accept`.                                                                                 |
+| Missing files under `/assets/`, unhandled `/__od/` or `/.well-known/` paths, and other unmatched requests | 404.                                                                                                                                            |
+
+After looking for a real shell file, the gateway treats `/assets` and single-segment asset
+bookmarks such as `/assets/<uuid>` as pages when the request accepts HTML. The bookmark segment
+uses letters, digits, underscores, tildes or hyphens. Build URLs and their cache policies are
+independent of this fallback.
+
+The migration routing table in `src/migration.json` forwards Motion's static and runtime
+paths before serving shell files. The root favicon belongs to Motion during migration. A
+shell-specific icon can use a dedicated asset URL.
 
 `/healthz` is the liveness probe. `/readyz` returns 200 after the gateway validates the
 registry and begins listening. On SIGTERM the gateway marks itself unready before closing
