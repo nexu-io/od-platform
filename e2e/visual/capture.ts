@@ -36,6 +36,7 @@ interface Target {
 const masks = [
   "time",
   ".od-frame select[aria-label=Workspace]",
+  ".od-account-name",
   ".om-gallery-avatar",
   ".om-gallery-card img",
   ".om-gallery-card video",
