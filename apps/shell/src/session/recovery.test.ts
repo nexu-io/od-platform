@@ -86,7 +86,8 @@ it("A2: failed silent login falls back to reauth-required with draft awareness a
   );
 
   const { storage } = createMemoryStorage();
-  const tracking = createTracking("/product-service", storage);
+  const previousDevice = "device-before-expiry";
+  storage.set("device-id", previousDevice);
   const events: SessionAccount[] = [];
   const session = createSession({
     product: "/product-service",
@@ -94,7 +95,7 @@ it("A2: failed silent login falls back to reauth-required with draft awareness a
     pricing: undefined,
     locale: "en",
     storage,
-    tracking,
+    tracking: createTracking("/product-service", storage),
     trackingProduct: () => "openmotion",
     track: async () => ({ ok: true, data: { accepted: true } }),
     href: () => "/alpha/explore",
@@ -102,7 +103,6 @@ it("A2: failed silent login falls back to reauth-required with draft awareness a
   });
 
   await session.getAccount();
-  const previousDevice = tracking.getDeviceId();
   session.intents.save({
     action: "create_project",
     returnTo: "/alpha/explore",
@@ -115,21 +115,22 @@ it("A2: failed silent login falls back to reauth-required with draft awareness a
   expect(session.snapshot().account).toEqual({ state: "reauth-required", guestMode: true });
   expect(session.snapshot().hasDraft).toBe(true);
   expect(iframes).toHaveLength(1);
-  const reauthDevice = tracking.getDeviceId();
+  const reauthDevice = storage.get("device-id");
+  expect(reauthDevice).toEqual(expect.any(String));
   expect(reauthDevice).not.toBe(previousDevice);
 
   const second = await session.reportAuthFailure({ status: 401, code: "auth_required" });
   expect(second).toEqual({ handled: true, kind: "auth_required", sessionExpired: true });
   expect(iframes).toHaveLength(1);
   expect(events.map((e) => e.state)).toEqual(["signed-in", "reauth-required"]);
-  expect(tracking.getDeviceId()).toBe(reauthDevice);
+  expect(storage.get("device-id")).toBe(reauthDevice);
 
   account = signedInPayload({ user: { id: "user-2", appUserId: "app-user-2" } });
   await expect(session.getAccount(true)).resolves.toMatchObject({
     state: "signed-in",
     user: { id: "user-2" },
   });
-  expect(tracking.getDeviceId()).toBe(reauthDevice);
+  expect(storage.get("device-id")).toBe(reauthDevice);
 });
 
 it.fails("A3 [M1]: 401 arriving during initial silent login should reuse the in-flight silent iframe", async () => {
