@@ -1,8 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { useShell } from "./context.ts";
+import { useShell, useShellLanguage } from "./context.ts";
 
 export function UpgradeDialog() {
   const { billing } = useShell();
+  const { t } = useShellLanguage();
   const upgrade = useSyncExternalStore(billing.subscribe, billing.snapshot);
   const dialog = useRef<HTMLDialogElement>(null);
   const open = upgrade !== null;
@@ -24,15 +25,15 @@ export function UpgradeDialog() {
       }}
     >
       <h2 id="od-upgrade-title" className="od:text-lg od:font-semibold">
-        {guest ? "Sign in to continue" : "Upgrade your plan"}
+        {t(guest ? "Sign in to continue" : "Upgrade your plan")}
       </h2>
       {upgrade?.request.triggerLabel && <p className="od:mt-2">{upgrade.request.triggerLabel}</p>}
       <div className="od:mt-5 od:flex od:justify-end od:gap-4">
         <button type="button" onClick={billing.dismiss}>
-          Cancel
+          {t("Cancel")}
         </button>
         <button type="button" onClick={billing.accept} className="od:font-semibold">
-          {guest ? "Sign in" : "View plans"}
+          {t(guest ? "Sign in" : "View plans")}
         </button>
       </div>
     </dialog>

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
-import { chromePath, ci, motionSmoke } from "./env.ts";
+import { chromePath, ci, motionSmoke, publicParity } from "./env.ts";
 import { mockOrigin } from "./motion-smoke/motion-api.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -26,7 +26,10 @@ export default defineConfig({
     acceptDownloads: true,
     trace: "retain-on-failure",
     ...(baseURL && storageState ? { storageState: resolve(root, storageState) } : {}),
-    ...(chromePath ? { launchOptions: { executablePath: chromePath } } : {}),
+    launchOptions: {
+      ...(chromePath ? { executablePath: chromePath } : {}),
+      ...(publicParity ? { args: ["--disable-http2", "--disable-quic"] } : {}),
+    },
   },
   webServer:
     !baseURL && (image || shellDir)

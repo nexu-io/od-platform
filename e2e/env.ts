@@ -16,6 +16,8 @@ export const ci = Boolean(process.env.CI);
  */
 export const chromePath = process.env.OD_E2E_CHROME;
 
+export const publicParity = process.env.OD_PUBLIC_PARITY === "1";
+
 export const tckOrigin = "http://127.0.0.1:15183";
 
 export const motionSmoke = {

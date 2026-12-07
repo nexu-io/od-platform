@@ -14,7 +14,7 @@ export function NotFound() {
       <h1 id="od-not-found-title">{t("Page not found")}</h1>
       <p>{t("The page you are looking for does not exist or is no longer available.")}</p>
       <ShellLink to="/">
-        {explore ? t("Back to Explore") : "Back to OpenDesign"}
+        {t(explore ? "Back to Explore" : "Back to OpenDesign")}
         <span aria-hidden="true">→</span>
       </ShellLink>
     </section>
@@ -35,11 +35,12 @@ export function RegistryUnavailable() {
 
 export function RouteError() {
   const error = useRouteError();
+  const { t } = useShellLanguage();
   if (isRouteErrorResponse(error) && error.status === 404) return <NotFound />;
   return (
     <section className="od-route-notice" role="alert" data-testid="route-error">
-      <h1>This page could not be opened</h1>
-      <ShellLink to="/">Back to OpenDesign</ShellLink>
+      <h1>{t("This page could not be opened")}</h1>
+      <ShellLink to="/">{t("Back to OpenDesign")}</ShellLink>
     </section>
   );
 }

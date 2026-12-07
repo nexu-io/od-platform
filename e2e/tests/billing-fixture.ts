@@ -262,5 +262,6 @@ export const label = (page: Page, name: string) => page.getByLabel(name, { exact
 export async function visit(page: Page, signedIn = true) {
   await page.clock.setFixedTime(new Date(at));
   await page.goto("/alpha/explore");
-  await expect(button(page, signedIn ? "Sign out" : "Sign in")).toBeVisible();
+  const name = signedIn ? /^(Sign out|退出登录)$/u : /^(Sign in|登录)$/u;
+  await expect(page.getByRole("button", { name })).toBeVisible();
 }
