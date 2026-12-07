@@ -13,6 +13,8 @@ const panels = {
   appearance: <AppearanceSettings />,
   privacy: <PrivacySettings />,
   mcp: <McpSettings />,
+  help: <Resources />,
+  about: <Resources about />,
 };
 
 export function SettingsPage() {
@@ -56,5 +58,31 @@ function McpSettings() {
     <ShellLink to={setup}>{label}</ShellLink>
   ) : (
     <a href={setup}>{label}</a>
+  );
+}
+
+const motionRepository = "https://github.com/nexu-io/openmotion";
+const resources = [
+  { label: "Documentation", href: `${motionRepository}/tree/main/docs` },
+  { label: "What's new", href: `${motionRepository}/releases` },
+  { label: "Feedback", href: `${motionRepository}/issues/new/choose` },
+];
+
+function Resources({ about = false }: { about?: boolean }) {
+  const { t } = useShellLanguage();
+  return (
+    <div className="od-settings__card">
+      {about && (
+        <a href={motionRepository} target="_blank" rel="noreferrer">
+          {t("View source code")}
+        </a>
+      )}
+      {resources.map(({ label, href }) => (
+        <a key={href} href={href} target="_blank" rel="noreferrer">
+          {t(label)}
+        </a>
+      ))}
+      <McpSettings />
+    </div>
   );
 }
