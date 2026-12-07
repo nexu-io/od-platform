@@ -1,5 +1,7 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Reporter, TestCase, TestResult } from "@playwright/test/reporter";
+import { visualRegression } from "../env.ts";
 import type { capture } from "./capture.ts";
 import { pixelTolerance, visualOutput } from "./profiles.ts";
 import type { compareStructure } from "./structure.ts";
@@ -40,7 +42,7 @@ function renderRow(row: Row) {
   const views = [
     ...(row.pixels !== null ? ["comparison.png", "heatmap.png"] : []),
     ...(row.legacyPixels !== null ? ["legacy-comparison.png", "legacy-heatmap.png"] : []),
-    "structure.json",
+    ...(row.captures.length ? ["structure.json"] : []),
   ].map((file) => `<a href="${html(dir + "/" + file)}">${file}</a>`);
   return `<details><summary>${html(row.page)} · ${html(row.profile)} · pixels ${percent(row.pixels)}
     · structural ${deltaSummary(row.deltas.anonymous)}</summary>
@@ -50,21 +52,39 @@ function renderRow(row: Row) {
     <div class="shots">${captures.join("")}</div></details>`;
 }
 
-export default async function renderVisualReport() {
-  const files = await readdir(visualOutput, { recursive: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    },
-  );
-  const rows = await Promise.all(
-    files
-      .filter((file) => file.endsWith("/structure.json"))
-      .toSorted()
-      .map(async (file) => JSON.parse(await readFile(join(visualOutput, file), "utf8")) as Row),
-  );
-  if (!rows.length) return;
-  const document = `<!doctype html>
+export default class VisualReporter implements Reporter {
+  private readonly rows = new Map<string, Row>();
+
+  async onTestEnd(test: TestCase, result: TestResult) {
+    const attachment = result.attachments.find(({ name }) => name === "visual-row");
+    if (attachment?.path) {
+      this.rows.set(test.id, JSON.parse(await readFile(attachment.path, "utf8")) as Row);
+      return;
+    }
+    const project = test.parent.project()?.name ?? "unknown";
+    const { dpr } = visualRegression;
+    this.rows.set(test.id, {
+      page: test.title,
+      profile: dpr === 1 ? project : `${project}-dpr${dpr}`,
+      pixels: null,
+      legacyPixels: null,
+      missing: [`Capture ${result.status}`],
+      captures: [],
+      deltas: { anonymous: null, signedInAgainstPublic: null, signedInAgainstLegacy: null },
+    });
+  }
+
+  async onEnd() {
+    const rows = [...this.rows.values()].toSorted((left, right) =>
+      (left.page + left.profile).localeCompare(right.page + right.profile),
+    );
+    await mkdir(visualOutput, { recursive: true });
+    await writeFile(join(visualOutput, "index.html"), renderDocument(rows));
+  }
+}
+
+function renderDocument(rows: Row[]) {
+  return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Motion visual comparison</title><style>
 :root{color-scheme:light dark;font:16px system-ui}body{margin:2rem auto;max-width:120rem;padding:0 1rem}
@@ -74,5 +94,4 @@ img{display:block;width:100%;height:auto}small{display:block}.shots{display:grid
 <h1>Motion visual comparison</h1><p>${rows.length} samples. RGB channel tolerance ${pixelTolerance}.
 Structural counts show additions, removals, movement and style changes.</p>
 ${rows.map(renderRow).join("\n")}</body></html>`;
-  await writeFile(join(visualOutput, "index.html"), document);
 }

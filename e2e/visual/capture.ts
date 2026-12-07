@@ -1,9 +1,10 @@
 import { join } from "node:path";
-import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
+import type { Browser, BrowserContext, BrowserContextOptions, Page } from "@playwright/test";
 import { appearanceEvidence, observeFirstPaint } from "./appearance.ts";
+import { configureReadOnly } from "./read-only.ts";
 import { pageStructure } from "./structure.ts";
 
-export type VisualTarget =
+type VisualTarget =
   | "production-public"
   | "gr-a-public"
   | "gr-a-signed-in"
@@ -15,6 +16,9 @@ export interface VisualScenario {
   lanePath?: string;
   signedInPath?: string;
   legacyPath?: string;
+  signedInReady?: string;
+  authOrigin?: string;
+  expectedStatus?: number;
   ready?: string;
   masks?: readonly string[];
   interact?: (page: Page, target: VisualTarget) => Promise<void>;
@@ -35,6 +39,10 @@ const masks = [
   ".om-gallery-card video",
   ".om-gallery-card iframe",
   ".om-gallery-card-bottom",
+  "[data-amr-avatar-fallback]",
+  "[data-amr-name]",
+  "[data-amr-email]",
+  "[data-amr-menu] img",
   "[aria-label='Account menu'] .om-avatar",
   ".od-settings__card:has(>strong) > :is(strong,span,p)",
 ];
@@ -100,6 +108,16 @@ async function concealIdentity(page: Page) {
   });
 }
 
+async function signedInSession(context: BrowserContext, origin: string) {
+  const response = await context.request.get(new URL("/auth/me", origin).href, {
+    maxRedirects: 0,
+    timeout: 10_000,
+  });
+  if (!response.ok()) return false;
+  const data = (await response.json()) as { authenticated?: boolean };
+  return data.authenticated === true;
+}
+
 export async function capture(
   browser: Browser,
   options: BrowserContextOptions,
@@ -121,26 +139,29 @@ export async function capture(
   });
   try {
     await context.addCookies([{ name: "od_bf_magi2_modal_seen", value: "1", url: initial.origin }]);
-    await context.route("**/*", (route) => {
-      const request = route.request();
-      const url = new URL(request.url());
-      if (
-        request.method() === "GET" &&
-        !/\/(?:auth|oauth)\/(?:logout|callback)(?:\/|$)/.test(url.pathname)
-      ) {
-        return route.continue();
-      }
-      return route.abort();
+    const redirects = new Set<string>();
+    const documents = new Set<string>();
+    const forwardedDocuments = new Set<string>();
+    await configureReadOnly(context, target.name === "production-public", (from, status, to) => {
+      forwardedDocuments.add(from.href);
+      documents.add(`${status} ${publicUrl(from.href)}`);
+      redirects.add(publicUrl(to.href));
     });
     const page = await context.newPage();
     await observeFirstPaint(page);
-    const redirects = new Set<string>();
-    const documents = new Set<string>();
+    let documentStatus: number | null = null;
     page.on("response", (response) => {
-      if (response.request().isNavigationRequest() && response.url().startsWith("http")) {
-        documents.add(`${response.status()} ${publicUrl(response.url())}`);
-      }
-      if (response.request().redirectedFrom()) redirects.add(publicUrl(response.url()));
+      const request = response.request();
+      if (
+        !request.isNavigationRequest() ||
+        !response.url().startsWith("http") ||
+        forwardedDocuments.has(response.url()) ||
+        request.frame() !== page.mainFrame()
+      )
+        return;
+      documentStatus = response.status();
+      documents.add(`${documentStatus} ${publicUrl(response.url())}`);
+      if (request.redirectedFrom()) redirects.add(publicUrl(response.url()));
     });
     const notes: string[] = [];
     try {
@@ -150,8 +171,12 @@ export async function capture(
     }
     const ready = scenario.ready ?? "body";
     try {
-      await page.locator(ready).filter({ visible: true }).first().waitFor({ timeout: 12_000 });
-      await scenario.interact?.(page, target.name);
+      await page.locator(ready).filter({ visible: true }).first().waitFor({ timeout: 16_000 });
+      try {
+        await scenario.interact?.(page, target.name);
+      } catch {
+        notes.push("Page interaction did not reach the expected state");
+      }
     } catch {
       notes.push("Expected UI did not become ready");
     }
@@ -159,6 +184,26 @@ export async function capture(
       await page.waitForLoadState("networkidle", { timeout: 4_000 });
     } catch {
       notes.push("Network did not settle within 4 seconds");
+    }
+    if (signedIn) {
+      try {
+        if (scenario.signedInReady) {
+          await page.locator(scenario.signedInReady).first().waitFor({ timeout: 10_000 });
+        } else if (!(await signedInSession(context, target.origin))) {
+          throw new Error("No active test session");
+        }
+      } catch {
+        throw new Error("Signed-in verification failed");
+      }
+    }
+    const expected = scenario.expectedStatus;
+    if (
+      documentStatus === null ||
+      (expected === undefined
+        ? documentStatus < 200 || documentStatus >= 300
+        : documentStatus !== expected)
+    ) {
+      notes.push("Unexpected main document HTTP status");
     }
     const activeMasks = [...masks, ...(scenario.masks ?? []), "[data-visual-identity]"];
     try {
@@ -188,6 +233,7 @@ export async function capture(
         target: target.name,
         url: publicUrl(page.url()),
         documents: [...documents],
+        documentStatus,
         redirects: [...redirects],
         notes,
         structure,

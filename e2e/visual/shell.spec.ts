@@ -3,7 +3,7 @@ import { registerVisualScenarios, type VisualScenario } from "./suite.ts";
 
 const chrome = ".om-creative-navigation button";
 const explore = ".om-explore-features";
-const templateSearch = "input[aria-label='Search templates']";
+const templateSearch = "[aria-label='Search templates']";
 
 async function chooseNavigation(page: Page, name: string) {
   const creative = page.getByRole("navigation", { name: "Creative studio" });
@@ -22,7 +22,9 @@ async function chooseNavigation(page: Page, name: string) {
     }
   }
   await item.click({ timeout: 6_000 });
-  await page.locator(".om-creative-navigation").waitFor({ timeout: 8_000 });
+  if (name === "More Studio") {
+    await page.locator(".om-nav-more-panel").waitFor({ timeout: 8_000 });
+  }
 }
 
 const exploreEntries = [
@@ -74,30 +76,33 @@ const scenarios: VisualScenario[] = [
     id: "pricing",
     path: "https://open-design.ai/pricing/",
     lanePath: "https://open-design.powerformer.net/pricing",
-    signedInPath: "/settings/subscription",
-    ready: "main h1, main h2, [role=main] h1, h1",
+    signedInPath: "https://open-design.powerformer.net/pricing",
+    ready: "[data-pricing-root][data-personal-pricing-context-resolved='true']",
+    signedInReady: "[data-pricing-root][data-personal-pricing-context-state='authenticated']",
+    authOrigin: "https://vela-api.powerformer.net",
   },
-  { id: "404", path: "/404", ready: "h1, [role=heading][aria-level='1']" },
+  { id: "404", path: "/404", ready: "h1, [role=heading][aria-level='1']", expectedStatus: 404 },
   {
     id: "login-redirect",
     path: "/settings/account",
-    ready: "main, .om-workspace",
+    ready: "h1, [role=heading][aria-level='1']",
     interact: async (page, target) => {
       if (target.endsWith("signed-in")) return;
+      const name = /^Sign in(?: now| with OpenDesign)?$/i;
       const signIn = page
-        .getByRole("button", { name: /^Sign in$/i })
-        .or(page.getByRole("link", { name: /^Sign in$/i }))
+        .getByRole("button", { name })
+        .or(page.getByRole("link", { name }))
         .filter({ visible: true })
         .first();
-      const origin = new URL(page.url()).origin;
-      const navigated = page.waitForURL(
-        (url) =>
-          url.pathname.includes("/auth/") ||
-          url.pathname.includes("/login") ||
-          url.origin !== origin,
-        { waitUntil: "commit", timeout: 8_000 },
-      );
+      await signIn.waitFor({ timeout: 12_000 });
+      const navigated = page.waitForURL((url) => /\/cloud\/login\/?$/.test(url.pathname), {
+        waitUntil: "commit",
+        timeout: 12_000,
+      });
       await Promise.all([navigated, signIn.click({ timeout: 7_000 })]);
+      await page
+        .getByRole("heading", { name: "Welcome to OpenDesign" })
+        .waitFor({ timeout: 8_000 });
     },
   },
 ];

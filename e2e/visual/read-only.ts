@@ -1,0 +1,60 @@
+import type { BrowserContext, Route } from "@playwright/test";
+
+const redirectCodes = new Set([301, 302, 303, 307, 308]);
+
+const allowed = (url: URL) =>
+  (url.protocol === "https:" || url.protocol === "http:") &&
+  !/\/(?:logout|sign[-_]?out|callback)(?:\/|$)/i.test(decodeURIComponent(url.pathname));
+
+async function readPublic(
+  route: Route,
+  url: URL,
+  navigation: boolean,
+  redirect: (from: URL, status: number, to: URL) => boolean,
+) {
+  let current = url;
+  for (let count = 0; count < 10 && allowed(current); count += 1) {
+    const response = await route.fetch({ url: current.href, maxRedirects: 0, timeout: 12_000 });
+    const status = response.status();
+    const { location } = response.headers();
+    if (!redirectCodes.has(status) || !location) return route.fulfill({ response });
+
+    const next = new URL(location, current);
+    if (navigation) {
+      if (!allowed(next) || !redirect(current, status, next)) break;
+      // Client navigation gives the next document its own validated Playwright request.
+      const destination = JSON.stringify(next.href).replaceAll("<", "\\u003c");
+      return route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><script>location.replace(${destination})</script>`,
+      });
+    }
+    current = next;
+  }
+  return route.abort();
+}
+
+export async function configureReadOnly(
+  context: BrowserContext,
+  production: boolean,
+  redirect: (from: URL, status: number, to: URL) => void,
+) {
+  const followed = new Set<string>();
+  if (production) await context.routeWebSocket("**/*", (route) => route.close());
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() !== "GET" || !allowed(url)) return route.abort();
+    if (!production) return route.continue();
+    try {
+      await readPublic(route, url, request.isNavigationRequest(), (from, status, to) => {
+        if (followed.has(from.href) || followed.size >= 12) return false;
+        followed.add(from.href);
+        redirect(from, status, to);
+        return true;
+      });
+    } catch {
+      await route.abort().catch(() => {});
+    }
+  });
+}

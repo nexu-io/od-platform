@@ -63,6 +63,7 @@ export async function pageStructure(
         return [
           {
             kind,
+            identity: element.getAttribute("data-testid") ?? "",
             text,
             box: [x, y, width, height].map(Math.round),
             position: css.position,
@@ -92,9 +93,21 @@ export function compareStructure(base: Structure, candidate: Structure, labels: 
   const moved = [];
   const restyled = [];
   for (const source of base.elements) {
-    const index = remaining.findIndex(
-      (target) => target.kind === source.kind && (!labels || target.text === source.text),
-    );
+    let index = -1;
+    let closest = Infinity;
+    for (const [candidateIndex, target] of remaining.entries()) {
+      if (target.kind !== source.kind || (labels && target.text !== source.text)) continue;
+      const distance = source.box.reduce(
+        (sum, value, axis) => sum + Math.abs(value - (target.box[axis] ?? 0)),
+        0,
+      );
+      const sameIdentity = source.identity && target.identity === source.identity;
+      const score = sameIdentity ? distance - 1_000_000 : distance;
+      if (score < closest) {
+        closest = score;
+        index = candidateIndex;
+      }
+    }
     const target = remaining[index];
     if (!target) {
       removed.push(source);

@@ -12,11 +12,15 @@ export type { VisualScenario } from "./capture.ts";
 
 type State = Exclude<BrowserContextOptions["storageState"], string | undefined>;
 
-async function restrictedState(path: string, origin: string): Promise<State> {
+async function restrictedState(path: string, ...origins: string[]): Promise<State> {
+  const hosts = origins.map((origin) => new URL(origin).hostname);
+  if (hosts.some((host) => host === "open-design.ai" || host.endsWith(".open-design.ai"))) {
+    throw new Error("Signed-in capture requires a test origin");
+  }
   const state = JSON.parse(await readFile(path, "utf8")) as State;
   return {
-    cookies: state.cookies.filter((cookie) => cookie.domain === new URL(origin).hostname),
-    origins: state.origins.filter((entry) => entry.origin === origin),
+    cookies: state.cookies.filter((cookie) => hosts.includes(cookie.domain)),
+    origins: state.origins.filter((entry) => origins.includes(entry.origin)),
   };
 }
 
@@ -24,26 +28,28 @@ async function visualTargets(scenario: VisualScenario) {
   const production = "https://apps.open-design.ai";
   const lane = new URL(visualRegression.lane).origin;
   const { auth, legacyOrigin, legacyAuth } = visualRegression;
-  const publicHosts = new Set(["apps.open-design.ai", "open-design.ai"]);
-  if (auth && publicHosts.has(new URL(lane).hostname))
-    throw new Error("Signed-in capture requires a test origin");
+
   const lanePath = scenario.lanePath ?? scenario.path;
   const targets: Parameters<typeof capture>[2][] = [
     { name: "production-public", origin: production, path: scenario.path },
     { name: "gr-a-public", origin: lane, path: lanePath },
   ];
   if (auth) {
+    const path = scenario.signedInPath ?? lanePath;
+    const origin = new URL(path, lane).origin;
     targets.push({
       name: "gr-a-signed-in",
-      origin: lane,
-      path: scenario.signedInPath ?? lanePath,
-      state: await restrictedState(auth, lane),
+      origin,
+      path,
+      state: await restrictedState(
+        auth,
+        origin,
+        ...(scenario.authOrigin ? [scenario.authOrigin] : []),
+      ),
     });
   }
   if (scenario.legacyPath && legacyOrigin && legacyAuth) {
     const origin = new URL(legacyOrigin).origin;
-    if (publicHosts.has(new URL(origin).hostname))
-      throw new Error("Legacy signed-in capture requires a test origin");
     targets.push({
       name: "legacy-test-signed-in",
       origin,
@@ -122,7 +128,9 @@ export function registerVisualScenarios(scenarios: readonly VisualScenario[]) {
         captures: available.map(({ evidence }) => evidence),
         deltas,
       };
-      await writeFile(join(directory, "structure.json"), JSON.stringify(summary, null, 2));
+      const structurePath = join(directory, "structure.json");
+      await writeFile(structurePath, JSON.stringify(summary, null, 2));
+      await info.attach("visual-row", { path: structurePath, contentType: "application/json" });
       expect(summary.missing, "Screenshots that could not be captured").toEqual([]);
       const max = visualRegression.maxDiff;
       if (max !== undefined) {
