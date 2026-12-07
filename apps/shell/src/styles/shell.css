@@ -112,6 +112,10 @@
   }
 
   @container (max-width: 720px) {
+    [data-od-header-slot="actions"] .od-session-controls select {
+      max-width: 3.5rem;
+    }
+
     [data-od-header-slot="actions"] :is(.od-account-name, .od-session-controls [role="status"]) {
       @apply od:sr-only;
     }
