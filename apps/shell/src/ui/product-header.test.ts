@@ -81,11 +81,12 @@ it("waits for content when the product has no integrated header", async () => {
   });
   try {
     expect(onReady).not.toHaveBeenCalled();
-    root.append(document.createElement("div"));
+    const main = document.createElement("main");
+    root.append(document.createElement("div"), document.createElement("section"), main);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onReady).not.toHaveBeenCalled();
 
-    root.firstElementChild!.textContent = "Workspace content";
+    main.textContent = "Workspace content";
     await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
   } finally {
     disconnect();

@@ -41,6 +41,24 @@ test("uses the injected registry and keeps the first HTML until the product head
   expect(registryRequests).toBe(0);
 });
 
+test("waits for content in a headerless product with an empty main", async ({ page }) => {
+  const startup = await injectAlphaStartup(page);
+  await page.goto("/alpha/explore?emptyMain", { waitUntil: "commit" });
+  const main = productRoot(page, "alpha").locator("main");
+  await expect(main).toBeAttached();
+  await expect(startup).toBeVisible();
+
+  await main.evaluate((element) => {
+    element.textContent = "Alpha workspace ready";
+  });
+  await expect(startup).toHaveCount(0);
+  await expect(page.getByRole("main")).toHaveCount(1);
+  await expect(page.getByRole("main")).toHaveText("Alpha workspace ready");
+  await expect(
+    page.getByRole("banner").getByRole("link", { name: "Settings", exact: true }),
+  ).toBeVisible();
+});
+
 test("restores usable shell navigation if the product mount times out", async ({ page }) => {
   const startup = await injectAlphaStartup(page);
   await page.clock.install();

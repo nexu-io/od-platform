@@ -12,9 +12,13 @@ type ProductHeader = {
 
 export type SetProductHeader = Dispatch<SetStateAction<ProductHeader | null>>;
 
+type ProductMain = { product: string; owner: string; element: HTMLElement };
+
 export type ProductHeaderContext = {
   header: ProductHeader | null;
   setHeader: SetProductHeader;
+  main: ProductMain | null;
+  setMain: Dispatch<SetStateAction<ProductMain | null>>;
   setPresentedOwner(owner: string): void;
   scrollPositions: Map<string, number>;
   brand: ReactNode;
@@ -25,6 +29,8 @@ const slotMarker = "[data-od-header-slot]";
 const mainMarker = 'main:not([role]), [role="main"]';
 const contentMarker = "[data-od-content]";
 const inaccessible = '[inert], [aria-hidden="true"]';
+const visibleContent =
+  "img, svg, audio, video, canvas, iframe, input, select, textarea, meter, progress";
 
 function includesMarker(node: Node, selector: string) {
   return node instanceof Element && (node.matches(selector) || node.querySelector(selector));
@@ -35,7 +41,7 @@ function hasContent(node: Node): boolean {
   if (!(node instanceof Element) || node.matches("[hidden], style, link, script, template")) {
     return false;
   }
-  return !node.matches("div, span") || [...node.childNodes].some(hasContent);
+  return node.matches(visibleContent) || [...node.childNodes].some(hasContent);
 }
 
 export function connectProductHeader(
@@ -50,9 +56,9 @@ export function connectProductHeader(
   },
 ) {
   let current: ProductHeader | null = null;
+  let currentMain: HTMLElement | null = null;
   let shellLandmark: HTMLElement | undefined;
   let coveredHeader: HTMLElement | undefined;
-  let hasSlots = false;
   let pending = Boolean(callbacks);
   function reportReady() {
     if (!pending) return;
@@ -75,21 +81,26 @@ export function connectProductHeader(
     coveredHeader?.setAttribute("data-od-header-fallback", "");
   }
 
-  function clear() {
+  function updateMain(main: HTMLElement | null) {
+    if (currentMain === main) return;
+    currentMain = main;
+    callbacks?.onMainChange(main);
+  }
+
+  function clear(main: HTMLElement | null = null) {
     const previous = current;
     current = null;
     setLandmark(undefined);
     setCoveredHeader(undefined);
     if (previous) {
       setHeader((header) => (header === previous ? null : header));
-      callbacks?.onMainChange(null);
     }
+    updateMain(main);
   }
 
   function read() {
     const brand = root.querySelector<HTMLElement>('[data-od-header-slot="brand"]');
     const actions = root.querySelector<HTMLElement>('[data-od-header-slot="actions"]');
-    hasSlots = Boolean(brand || actions);
     const header = brand?.closest("header");
     if (
       !brand ||
@@ -100,7 +111,10 @@ export function connectProductHeader(
       brand.closest("[hidden]") ||
       actions.closest("[hidden]")
     ) {
-      clear();
+      const main = Array.from(root.querySelectorAll<HTMLElement>(mainMarker)).find(
+        (element) => element !== shellLandmark && !element.closest(`[hidden], ${inaccessible}`),
+      );
+      clear(main ?? null);
       reportReady();
       return;
     }
@@ -146,21 +160,20 @@ export function connectProductHeader(
       current.fallback === fallbackChrome
     )
       return;
-    const previousMain = current?.main;
     current = { product, owner, brand, actions, main, variant, fallback: fallbackChrome };
     setHeader(current);
-    if (previousMain !== main) callbacks?.onMainChange(main);
+    updateMain(main);
     reportReady();
   }
 
+  const selector = `${slotMarker}, ${mainMarker}, ${contentMarker}`;
   const observer = new MutationObserver((changes) => {
-    const selector = hasSlots ? `${slotMarker}, ${mainMarker}, ${contentMarker}` : slotMarker;
     if (
       pending ||
       changes.some((change) =>
         change.type === "attributes"
           ? change.attributeName === "data-od-header-slot" ||
-            change.target === current?.main ||
+            change.target === currentMain ||
             includesMarker(change.target, selector)
           : [...change.addedNodes, ...change.removedNodes].some((node) =>
               includesMarker(node, selector),

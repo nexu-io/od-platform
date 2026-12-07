@@ -82,10 +82,12 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const shell = useShell();
   const frame = useOutletContext<ProductHeaderContext | null>();
   const setHeader = frame?.setHeader;
+  const setMain = frame?.setMain;
   const setPresentedOwner = frame?.setPresentedOwner;
   const scrollPositions = frame?.scrollPositions;
   const owner = useId();
   const header = frame?.header?.owner === owner ? frame.header : null;
+  const mountedMain = frame?.main?.owner === owner ? frame.main.element : undefined;
   const container = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -104,7 +106,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       frameId = requestAnimationFrame(() => {
         // Let the product's responsive layout measure the populated slots before the first visible frame.
         frameId = requestAnimationFrame(() => {
-          finishProductStartup(product.name, header?.main, () => {
+          finishProductStartup(product.name, mountedMain, () => {
             if (!active) return false;
             setPresentedOwner?.(owner);
             setPresented(true);
@@ -125,7 +127,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       clearTimeout(fontTimeout);
       cancelAnimationFrame(frameId);
     };
-  }, [header, owner, presented, product.name, ready, setPresentedOwner]);
+  }, [header, mountedMain, owner, presented, product.name, ready, setPresentedOwner]);
   useEffect(() => {
     const element = container.current;
     if (!element || !activeRoute || failure !== null) return;
@@ -191,6 +193,10 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
           requireHeader,
           onReady: markReady,
           onMainChange(main) {
+            setMain?.((current) => {
+              if (main) return { element: main, owner, product: name };
+              return current?.owner === owner ? null : current;
+            });
             if (scrollTarget === main) return;
             stopRestoring?.();
             scrollTarget = main;
@@ -223,6 +229,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     module,
     owner,
     setHeader,
+    setMain,
     setPresentedOwner,
     scrollPositions,
     startup,

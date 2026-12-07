@@ -13,6 +13,7 @@ import type { ProductHeaderContext } from "./product-header.ts";
 export function Frame() {
   const { products, links, navigation, session, campaigns } = useShell();
   const [header, setHeader] = useState<ProductHeaderContext["header"]>(null);
+  const [productMain, setMain] = useState<ProductHeaderContext["main"]>(null);
   const [presentedOwner, setPresentedOwner] = useState<string | null>(null);
   const [scrollPositions] = useState(() => new Map<string, number>());
   const content = useRef<HTMLDivElement>(null);
@@ -32,6 +33,13 @@ export function Frame() {
       : null;
   const presentedHeader = availableHeader?.owner === presentedOwner ? availableHeader : null;
   const integratedHeader = presentedHeader?.fallback ? null : presentedHeader;
+  const presentedMain =
+    productMain?.owner === presentedOwner &&
+    productMain?.product === current?.name &&
+    productMain?.product !== leaving &&
+    productMain?.element.isConnected
+      ? productMain.element
+      : null;
   const pricing = links.pricing;
   const brand = (
     <ShellLink to="/" className="od-brand">
@@ -73,6 +81,8 @@ export function Frame() {
   const productHeader: ProductHeaderContext = {
     header: availableHeader,
     setHeader,
+    main: productMain,
+    setMain,
     setPresentedOwner,
     scrollPositions,
     brand:
@@ -97,7 +107,7 @@ export function Frame() {
         className="od-skip-link"
         href="#od-main-content"
         onClick={(event) => {
-          const target = presentedHeader?.main ?? content.current;
+          const target = presentedMain ?? content.current;
           if (!target) return;
           event.preventDefault();
           if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
@@ -147,7 +157,7 @@ export function Frame() {
       <div
         className="od-frame__main"
         id="od-main-content"
-        role={presentedHeader ? undefined : "main"}
+        role={presentedMain ? undefined : "main"}
         tabIndex={-1}
         ref={content}
       >
