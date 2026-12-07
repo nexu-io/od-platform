@@ -559,6 +559,8 @@ at startup (`src/routing/redirects.ts`):
   order in the file does not matter: `/studios/game` → `/game` wins over
   `/studios/:studioId`.
 - The query string and the hash are kept; `*` keeps the rest of the path.
+- Checkout returns on `/` with `checkout=success` or `checkout=cancel` use the `/explore`
+  rule when the URL carries no legacy page, project, session or embed destination.
 - `{ "from": "/", "when": "query-or-hash" }` sends old links on `/` that carry a query string
   or a hash to `/motion/` as they are; Motion reads them (B3). `/` without either goes to
   `home`.

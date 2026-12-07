@@ -151,7 +151,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (services.get(migration.product) && !services.get("game")) {
       app.get("/game/*", (c) => forward(c, fallback));
       app.get("/studios/game/*", async (c, next) => {
-        if (options.shellDir && acceptsHtml(c.req.header("Accept"))) return next();
+        if (options.shellDir && acceptsHtml(c.req.header("Accept"))) {
+          c.header("Vary", "Accept", { append: true });
+          return next();
+        }
         const response = await forward(c, fallback);
         if (options.shellDir) response.headers.append("Vary", "Accept");
         return response;

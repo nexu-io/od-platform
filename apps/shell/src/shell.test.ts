@@ -457,6 +457,29 @@ describe("createShell", () => {
     expect(shellFor({ products: [{ name: "alpha" }] }).shell.redirect(location)).toBeNull();
   });
 
+  it.each(["success", "cancel"])("opens Explore for a %s checkout return", (checkout) => {
+    const search = `?checkout=${checkout}&source=pricing%20page`;
+    const hash = "#return";
+    const location = { pathname: "/", search, hash };
+    expect(shellFor({ products: [{ name: "motion" }] }).shell.redirect(location)).toBe(
+      `/motion/explore${search}${hash}`,
+    );
+    expect(shellFor({ products: [{ name: "alpha" }] }).shell.redirect(location)).toBeNull();
+  });
+
+  it.each([
+    ["?page=skills", ""],
+    ["?project=p_1", ""],
+    ["?session=s_1", ""],
+    ["?templates=1", ""],
+    ["?hostChrome=1", ""],
+    ["", "#project/p_1"],
+  ])("preserves the legacy root bookmark /%s%s during a checkout return", (query, hash) => {
+    const search = query ? `${query}&checkout=success` : "?checkout=success";
+    const { shell } = shellFor({ products: [{ name: "motion" }] });
+    expect(shell.redirect({ pathname: "/", search, hash })).toBe(`/motion/${search}${hash}`);
+  });
+
   it("redirects Motion Game subpaths only at the Game bookmark prefix and with Game enabled", () => {
     const motion = { name: "motion" };
     const game = { name: "game" };

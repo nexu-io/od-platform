@@ -243,18 +243,19 @@ describe("gateway shell", () => {
   });
 
   it.each([
-    ["/", "GET"],
-    ["/motion/projects/draft.v2?tab=mine", "GET"],
-    ["/motion/projects/draft.v2", "HEAD"],
-    ["/assets", "GET"],
-    ["/assets/00000000-0000-4000-8000-000000000001?tab=mine", "GET"],
-    ["/assets/album-1/", "HEAD"],
-  ])("serves non-cacheable HTML for %s (%s)", async (path, method) => {
-    const response = await gateway().request(path, { method, headers: accept });
+    ["/", "GET", "*/*"],
+    ["/motion/explore", "HEAD", "*/*"],
+    ["/motion/projects/draft?tab=mine", "GET", "application/json"],
+    ["/motion/projects/draft", "HEAD", "text/html;q=0, */*"],
+    ["/assets", "GET", "text/html"],
+    ["/assets/00000000-0000-4000-8000-000000000001?tab=mine", "GET", "*/*"],
+    ["/assets/album-1/", "HEAD", "*/*"],
+  ])("serves non-cacheable HTML for %s (%s, Accept %s)", async (path, method, header) => {
+    const response = await gateway().request(path, { method, headers: { accept: header } });
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toMatch(/^text\/html/);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(response.headers.get("vary")).toBe("Accept");
+    expect(response.headers.get("vary")).toBeNull();
     expect(await response.text()).toBe(method === "HEAD" ? "" : page);
   });
 
@@ -378,16 +379,14 @@ describe("gateway shell", () => {
   });
 
   it.each([
-    ["/", "GET", "*/*"],
-    ["/motion/projects", "GET", "application/json"],
-    ["/motion/projects", "GET", "text/html;q=0, */*"],
     ["/motion/projects", "POST", "text/html"],
+    ["/missing.js", "GET", "*/*"],
+    ["/motion/missing.css/", "HEAD", "text/html"],
     ["/assets/missing.js", "GET", "text/html"],
     ["/assets/missing.js/", "GET", "text/html"],
     ["/assets/subdir/missing", "GET", "text/html"],
-    ["/assets/album-1", "GET", "*/*"],
-    ["/.well-known/missing", "GET", "text/html"],
-    ["/__od/missing", "GET", "text/html"],
+    ["/.well-known/missing", "GET", "*/*"],
+    ["/__od/missing", "GET", "*/*"],
     ["/__od/registry", "POST", "text/html"],
   ])("leaves %s (%s, Accept %s) as a 404", async (path, method, header) => {
     const response = await gateway().request(path, { method, headers: { accept: header } });

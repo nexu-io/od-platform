@@ -292,10 +292,11 @@ export function createShell(options: ShellOptions): Shell {
         ([from]) => pathname === from || pathname.startsWith(`${from}/`),
       );
       if (productRoute && !bookmark) return null;
-      const found = matchRedirect(rules, {
-        ...location,
-        pathname: bookmark ? `${bookmark[1]}${pathname.slice(bookmark[0].length)}` : pathname,
-      });
+      let targetPath = pathname;
+      if (bookmark) targetPath = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
+      else if (pathname === "/" && isCheckoutHome(location.search, location.hash))
+        targetPath = "/explore";
+      const found = matchRedirect(rules, { ...location, pathname: targetPath });
       return found && products.some((p) => p.name === found.product) ? found.to : null;
     },
     providersFor(product, guardActive = () => true) {
@@ -348,6 +349,18 @@ export function createShell(options: ShellOptions): Shell {
 
 /** @internal Re-exported for existing shell callers. */
 export { shellOffer };
+
+function isCheckoutHome(search: string, hash: string): boolean {
+  const query = new URLSearchParams(search);
+  const checkout = query.get("checkout");
+  return (
+    (checkout === "success" || checkout === "cancel") &&
+    !["page", "project", "session"].some((key) => query.has(key)) &&
+    query.get("templates") !== "1" &&
+    query.get("hostChrome") !== "1" &&
+    !hash.startsWith("#project/")
+  );
+}
 
 /**
  * `home` from the registry when it leads into an enabled product (B2 decision 4); otherwise
