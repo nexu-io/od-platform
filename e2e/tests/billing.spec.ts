@@ -174,7 +174,7 @@ test("denies an unlisted checkout origin and hands off a configured billing cons
   expect(upstream.handoffs).toHaveLength(0);
   await button(page, "Open billing console").click();
   await expect(page).toHaveTitle("Pricing");
-  expect(new URL(page.url()).searchParams.get("targetPath")).toBe("/cloud/dashboard?billing=plan");
+  expect(new URL(page.url()).searchParams.get("targetPath")).toBe("/dashboard?billing=plan");
 });
 
 test("opens the upgrade dialog and refreshes billing after returning to the shell", async ({
