@@ -663,7 +663,7 @@ if an emitted stylesheet contains `--lightningcss-` variables.
 | Shell alone       | `zh-CN` | 564,827 |  170,890 |
 | Shell alone       | `ru`    | 577,439 |  172,176 |
 | Shell with Alpha  | `zh-CN` | 566,596 |  172,525 |
-| Shell with Motion | `zh-CN` | 576,339 |  178,540 |
+| Shell with Motion | `zh-CN` | 577,643 |  179,025 |
 
 All four measurements passed both size limits and reported zero stylesheet violations.
 
