@@ -92,6 +92,8 @@ route for it.
 public, passive presentation markup and styles from the trusted product build, with no script,
 event handlers, forms, or user-specific content. A product that sets `providesHeader: true`
 supplies the integrated header slots at mount. Hosts skip loading formats they do not support.
+Products can mark the changing region with `data-od-startup-content` to opt into a transition
+between the placeholder and the mounted content. The header changes in the same frame.
 
 `od.app.preload` lists up to eight unique exposed module subpaths such as `./App`. The host
 resolves them against the deployed build. The manifest contains logical module names, independent

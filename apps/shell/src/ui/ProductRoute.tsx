@@ -168,10 +168,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
           return;
         }
         if (requireHeader) {
-          headerTimeout = window.setTimeout(() => {
-            disconnectHeader?.();
-            setFailure("The product did not provide its startup header.");
-          }, 5000);
+          headerTimeout = window.setTimeout(markReady, 5000);
         }
         disconnectHeader = connectProductHeader(session.element, name, owner, setHeader, {
           requireHeader,

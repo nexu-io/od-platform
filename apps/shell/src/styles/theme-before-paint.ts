@@ -7,5 +7,5 @@ const preferences: Pick<typeof shell, "get"> = { get: (key) => shell.get(key, "l
 applyInitialTheme(document, preferences, matchMedia("(prefers-color-scheme: dark)"));
 document.documentElement.dataset.odBootLocale = resolveShellLocale(
   preferences,
-  navigator.languages,
+  navigator.languages.length > 0 ? navigator.languages : [navigator.language],
 );
