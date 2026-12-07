@@ -37,12 +37,20 @@ preserveInjectedStartup(container);
 const root = createRoot(container);
 
 const registry = readInlineRegistry(document) ?? (await loadRegistry());
-const initialCampaigns = document.getElementById(CAMPAIGNS_SCRIPT_ID)?.textContent;
+const campaignDocument = document.getElementById(CAMPAIGNS_SCRIPT_ID)?.textContent;
+const navigation = performance.getEntriesByType("navigation")[0] as
+  | PerformanceNavigationTiming
+  | undefined;
 
 const leavePrompt = createLeavePrompt();
 const shell = createShell({
   registry: registry ?? { products: [] },
-  ...(initialCampaigns && { initialCampaigns }),
+  ...(campaignDocument && {
+    initialCampaigns: {
+      document: campaignDocument,
+      receivedAt: navigation?.responseStart || performance.now(),
+    },
+  }),
   loaders:
     import.meta.env.VITE_OD_DEV_RUNTIME === "1"
       ? [

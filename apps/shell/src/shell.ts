@@ -16,7 +16,7 @@ import {
 import { createBilling } from "./billing/billing.ts";
 import { createCampaignAttribution } from "./billing/campaigns.ts";
 import { createCampaignRuntime, type CampaignView } from "./campaigns/runtime.ts";
-import { CAMPAIGNS_ID, createCampaignSource } from "./campaigns/source.ts";
+import { CAMPAIGNS_ID, createCampaignSource, type InlineCampaigns } from "./campaigns/source.ts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
@@ -94,7 +94,7 @@ export interface Shell {
 
 export interface ShellOptions {
   registry: ShellRegistry;
-  initialCampaigns?: string;
+  initialCampaigns?: InlineCampaigns;
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
   languages?: I18nOptions["languages"];

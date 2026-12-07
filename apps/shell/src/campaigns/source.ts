@@ -9,7 +9,12 @@ import { readResponse, requestService } from "../service.ts";
 
 export const CAMPAIGNS_ID = "campaigns@1";
 
-export function createCampaignSource(initialDocument?: string) {
+export interface InlineCampaigns {
+  document: string;
+  receivedAt: number;
+}
+
+export function createCampaignSource(initial?: InlineCampaigns) {
   let campaigns: Campaign[] = [];
   let skew = 0;
   let checkedAt = -Infinity;
@@ -17,7 +22,7 @@ export function createCampaignSource(initialDocument?: string) {
   let acceptAttributionOnly = true;
   const listeners = new Set<() => void>();
 
-  function apply(raw: unknown, headers?: Headers) {
+  function apply(raw: unknown, headers?: Headers, elapsed = 0) {
     let document: ReturnType<typeof readCampaignDocument>;
     try {
       document = readCampaignDocument(raw, isInAppPath, !!headers && acceptAttributionOnly);
@@ -29,20 +34,18 @@ export function createCampaignSource(initialDocument?: string) {
     const serverTime = Date.parse(document.serverTime ?? headers?.get("Date") ?? "");
     const age = Number(headers?.get("Age"));
     const cachedFor = Number.isSafeInteger(age) && age >= 0 ? age * 1000 : 0;
-    const observedAt = performance.now();
-    const navigation = headers ? undefined : performance.getEntriesByType("navigation")[0];
-    const receipt = (navigation as PerformanceNavigationTiming | undefined)?.responseStart;
-    const receivedAt = receipt && receipt <= observedAt ? receipt : observedAt;
-    const servedAt = serverTime + cachedFor + observedAt - receivedAt;
+    const servedAt = serverTime + cachedFor + elapsed;
     skew = Number.isFinite(new Date(servedAt).getTime()) ? servedAt - Date.now() : 0;
     campaigns = document.campaigns;
     if (campaigns.some(({ revision }) => revision !== undefined)) acceptAttributionOnly = false;
-    return receivedAt;
+    return true;
   }
 
-  if (initialDocument) {
+  if (initial) {
     try {
-      checkedAt = apply(JSON.parse(initialDocument)) ?? checkedAt;
+      const now = performance.now();
+      const receivedAt = Math.min(initial.receivedAt, now);
+      if (apply(JSON.parse(initial.document), undefined, now - receivedAt)) checkedAt = receivedAt;
     } catch {
       // fail-open: malformed inline data falls back to the campaigns endpoint.
     }
@@ -50,8 +53,7 @@ export function createCampaignSource(initialDocument?: string) {
 
   async function load() {
     const response = await requestService(CAMPAIGNS_PATH);
-    if (!response?.ok || apply(await readResponse(response), response.headers) === undefined)
-      return;
+    if (!response?.ok || !apply(await readResponse(response), response.headers)) return;
     for (const listener of listeners) listener();
   }
 
