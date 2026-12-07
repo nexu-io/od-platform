@@ -43,13 +43,14 @@ export default defineConfig({
           },
           {
             command: image
-              ? `exec docker run --rm --network host --env PORT --env OD_SHUTDOWN_TIMEOUT_MS=2000 --env OD_REGISTRY_PATH=/tmp/od-smoke-registry.json --volume "$OD_REGISTRY_PATH:/tmp/od-smoke-registry.json:ro" -- "$OD_SMOKE_IMAGE"`
+              ? `exec docker run --rm --network host --env PORT --env OD_SHUTDOWN_TIMEOUT_MS=2000 --env OD_REGISTRY_PATH=/tmp/od-smoke-registry.json --env OD_CAMPAIGNS_PATH=/tmp/od-smoke-campaigns.json --volume "$OD_REGISTRY_PATH:/tmp/od-smoke-registry.json:ro" --volume "$OD_CAMPAIGNS_PATH:/tmp/od-smoke-campaigns.json:ro" -- "$OD_SMOKE_IMAGE"`
               : "node apps/gateway/src/main.ts",
             cwd: root,
             url: `${localBaseURL}/healthz`,
             env: {
               PORT: String(gatewayPort),
               OD_REGISTRY_PATH: resolve(root, "e2e/motion-smoke/registry.json"),
+              OD_CAMPAIGNS_PATH: resolve(root, "e2e/motion-smoke/campaigns.json"),
               ...(!image && shellDir ? { OD_SHELL_DIR: resolve(root, shellDir) } : {}),
             },
             ...(image
