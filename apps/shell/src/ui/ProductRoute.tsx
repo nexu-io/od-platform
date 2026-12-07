@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useOutletContext } from "react-router";
 import { createProductBridge } from "../bridge/product-bridge.ts";
 import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
@@ -6,6 +7,7 @@ import { startMount } from "../products/mount-session.ts";
 import type { ProductModule } from "@opendesignai/contracts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
+import { connectProductHeader, type ProductHeader } from "./product-header.ts";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
@@ -53,6 +55,7 @@ function useProductLoad(product: ShellProduct): ProductLoad | null {
 
 function ProductHost({ product, module }: { product: ShellProduct; module: ProductModule }) {
   const shell = useShell();
+  const publishHeader = useOutletContext<((header: ProductHeader | null) => void) | null>();
   const container = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
@@ -81,7 +84,11 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       },
       onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
     });
+    const disconnectHeader = publishHeader
+      ? connectProductHeader(session.element, name, publishHeader)
+      : undefined;
     return () => {
+      disconnectHeader?.();
       guardActive = false;
       shell.guards.clear(name);
       shell.projects.clear(name);
@@ -91,7 +98,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         finish();
       });
     };
-  }, [shell, product, module]);
+  }, [shell, product, module, publishHeader]);
   return (
     <>
       <div ref={container} className="od-product-host" hidden={failure !== null} />

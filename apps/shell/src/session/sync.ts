@@ -58,6 +58,7 @@ export function sessionSync(
   storage: Storage,
   onChange: (type: SessionChange, generation?: string) => void,
   onReconcile?: () => void,
+  onVisible?: () => void,
 ) {
   let current: Notice | undefined;
   let legacyLogout: string | null | undefined;
@@ -126,6 +127,12 @@ export function sessionSync(
     onReconcile?.();
   }
 
+  function checkVisible() {
+    if (document.visibilityState !== "visible") return;
+    check();
+    onVisible?.();
+  }
+
   function start() {
     current = read();
     legacyLogout = readLegacyLogout();
@@ -144,9 +151,8 @@ export function sessionSync(
     } catch {
       broadcast = undefined;
     }
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") check();
-    });
+    document.addEventListener("visibilitychange", checkVisible);
+    window.addEventListener("focus", checkVisible);
   }
 
   return {

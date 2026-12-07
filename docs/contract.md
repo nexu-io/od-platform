@@ -448,6 +448,17 @@ the product's service. `href` is optional; when present it must be an in-app pat
 
 ### `chrome@1` — frame and navigation
 
+Products that render their own navigation bar can provide two empty elements in the same
+header inside the mount root, with `data-od-header-slot="brand"` and
+`data-od-header-slot="actions"`. The shell can render its brand and product switcher in
+the first slot and its Settings, Pricing and account controls in the second. On that
+product's route the combined header replaces the shell's separate header and breadcrumb.
+Keep the slots visible and in flow, and let the shell own their contents. Hosts that do
+not support the slots leave them empty, and products should collapse empty slots.
+The shell's skip link focuses the product's visible main landmark when present.
+Products can mark the beginning of their content with `data-od-content` as a
+focus target for routes that use the shell's main landmark.
+
 | Method / event            | Params → data                                                                                                          |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `navigate`                | `{ to, replace? }` → `null`. `to` is an absolute in-app path: another product or a shell page.                         |

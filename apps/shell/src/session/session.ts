@@ -202,12 +202,17 @@ export function createSession(options: SessionOptions) {
     failed: () => update({ message: "One Tap sign-in failed. Please try again." }),
   });
 
-  function load(force = false, change?: SessionChange, fromPeer = false): Promise<SessionAccount> {
+  function load(
+    refresh: boolean | "revalidate" = false,
+    change?: SessionChange,
+    fromPeer = false,
+  ): Promise<SessionAccount> {
+    const force = refresh === true;
     if (!change && read) {
       if (!force || read.forced) return read.promise;
       return read.promise.then(() => load(true));
     }
-    if (!change && !force && !view.loading && view.account.state !== "unavailable")
+    if (!change && !refresh && !view.loading && view.account.state !== "unavailable")
       return Promise.resolve(view.account);
     cancelRead();
     const controller = new AbortController();
@@ -264,6 +269,9 @@ export function createSession(options: SessionOptions) {
       void load(true, type, true);
     },
     () => optional(intents.reconcile),
+    () => {
+      if (!read && !view.busy) void load("revalidate");
+    },
   );
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {

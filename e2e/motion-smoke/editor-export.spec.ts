@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { expect, test, type Download, type Locator, type Page } from "@playwright/test";
 import { motionSmoke } from "../env.ts";
-import { markPage, expectNotReloaded, shellEvents, shellNav } from "../tests/helpers.ts";
+import { markPage, expectNotReloaded, shellEvents } from "../tests/helpers.ts";
 import { motionPaths } from "./motion-api.ts";
 
 const motion = "motion";
@@ -63,10 +63,7 @@ test("redirects from the shell home and mounts Motion with isolated styles", asy
     page.waitForResponse((response) => new URL(response.url()).pathname === motionPaths.account),
     page.goto("/", { waitUntil: "domcontentloaded" }).then(() => expectExplore(page)),
   ]);
-  await expect(shellNav(page).getByRole("link", { name: "Motion Studio" })).toHaveAttribute(
-    "href",
-    "/motion",
-  );
+  await expect(motionRoot(page).getByRole("navigation", { name: "Creative studio" })).toBeVisible();
   expect(runtime.status()).toBe(200);
   expect(account.status()).toBe(200);
   const summary: { authenticated?: boolean; billing?: { plan?: string; unavailable?: boolean } } =
@@ -97,6 +94,31 @@ test("redirects from the shell home and mounts Motion with isolated styles", asy
   expect(styles.unmarkedHost).toEqual([]);
   expect(styles.lightningFallback).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test("keeps the Explore heading below creative navigation at desktop widths", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/motion/explore", { waitUntil: "domcontentloaded" });
+  await expectExplore(page);
+  const root = motionRoot(page);
+  const header = root.locator(".om-app-header");
+  const heading = root.getByRole("heading", { name: "Explore", exact: true });
+  for (const width of [1440, 2000]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect(heading).toBeInViewport();
+    const bounds = await header.boundingBox();
+    expect((await heading.boundingBox())?.y).toBeGreaterThanOrEqual(
+      bounds ? bounds.y + bounds.height : Infinity,
+    );
+    await testInfo.attach(`motion-explore-${width}`, {
+      body: await page.screenshot({
+        animations: "disabled",
+        clip: { x: 0, y: 0, width, height: 180 },
+      }),
+      contentType: "image/png",
+    });
+  }
 });
 
 test("redirects the old editor link and downloads a completed server render", async ({ page }) => {
@@ -207,7 +229,7 @@ test("unmounts Motion cleanly in settings and remounts with the shell theme", as
 
   for (const theme of initial === "dark" ? ["light", "dark"] : ["dark", "light"]) {
     await page
-      .locator(".od-frame__header")
+      .locator(".od-frame__actions")
       .getByRole("link", { name: "Settings", exact: true })
       .click();
     await page.getByRole("link", { name: "Appearance", exact: true }).click();

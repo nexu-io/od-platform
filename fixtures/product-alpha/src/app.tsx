@@ -37,10 +37,23 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
   const router = createBrowserRouter(routes, { basename: ctx.basePath });
   const stopWatching = reportForeignUrls(router, ctx.basePath);
   const root = createRoot(el);
+  const withHeader = new URLSearchParams(location.search).has("productHeader");
+  const content = <RouterProvider router={router} />;
   root.render(
     <ShellProvider context={context} sdk={sdk}>
       <AlphaContext value={{ sdk, ctx }}>
-        <RouterProvider router={router} />
+        {withHeader ? (
+          <>
+            <header role="banner" aria-label="Alpha header" className="alpha-header">
+              <div data-od-header-slot="brand" />
+              <nav aria-label="Alpha creative navigation">Alpha tools</nav>
+              <div data-od-header-slot="actions" />
+            </header>
+            <main>{content}</main>
+          </>
+        ) : (
+          content
+        )}
       </AlphaContext>
     </ShellProvider>,
   );

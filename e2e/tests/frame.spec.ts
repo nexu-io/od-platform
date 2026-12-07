@@ -2,6 +2,49 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
 
+for (const width of [1440, 2000]) {
+  test(`uses a single product header at ${width}px and restores the shell header on leave`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/alpha/explore?productHeader");
+    const header = page.getByRole("banner", { name: "Alpha header" });
+    const settings = header.getByRole("link", { name: "Settings", exact: true });
+    await expect(settings).toBeVisible();
+    await expect(header.getByRole("link", { name: "OpenDesign" })).toBeVisible();
+    await expect(
+      header.getByRole("navigation", { name: "Alpha creative navigation" }),
+    ).toBeVisible();
+    await expect(page.getByRole("banner")).toHaveCount(1);
+    await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
+    await expect(header.getByRole("combobox", { name: "Switch product" })).toHaveValue("/alpha");
+    const heading = page.getByRole("heading", { name: "Alpha explore" });
+    await expect(heading).toBeInViewport();
+    const main = page.getByRole("main");
+    await expect(main).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(main).toBeFocused();
+    const headerBounds = await header.boundingBox();
+    const headingBounds = await heading.boundingBox();
+    expect(headerBounds?.y).toBe(0);
+    expect(headingBounds?.y).toBeGreaterThanOrEqual(headerBounds?.height ?? Infinity);
+    await testInfo.attach(`combined-header-${width}`, {
+      body: await header.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    });
+    await markPage(page);
+    await settings.click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(header).toHaveCount(0);
+    await expect(page.getByRole("banner").getByRole("link", { name: "OpenDesign" })).toBeVisible();
+    await page.goBack();
+    await expect(settings).toBeVisible();
+    await expectNotReloaded(page);
+  });
+}
+
 test("the shell switches products and follows the configured Pricing link", async ({ page }) => {
   await page.route("**/__od/registry", async (route) => {
     const response = await route.fetch();

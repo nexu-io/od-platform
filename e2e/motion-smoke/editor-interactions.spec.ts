@@ -586,7 +586,7 @@ shellTest(
   "stays in the editor on a pending save and leaves for Settings after it saves",
   async ({ editor, page }) => {
     const settings = page
-      .locator(".od-frame__header")
+      .locator(".od-frame__actions")
       .getByRole("link", { name: "Settings", exact: true });
     const release = Promise.withResolvers<void>();
     await page.route(edits, async (route) => {
@@ -665,7 +665,7 @@ shellTest(
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
       await page
-        .locator(".od-frame__header")
+        .locator(".od-frame__actions")
         .getByRole("link", { name: "Settings", exact: true })
         .click();
       await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
