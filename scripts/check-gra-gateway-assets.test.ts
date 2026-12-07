@@ -41,6 +41,7 @@ printf '%s\\n' '{"config":{"Labels":{"ai.opendesign.gateway.gra-predecessor":"${
   writeObservation(predecessor);
   expect(check()).toBe(predecessor);
   expect(check(candidate)).toBe(predecessor);
+  expect(() => check("")).toThrow("Invalid candidate digest");
 
   writeObservation(candidate);
   expect(() => check(candidate)).toThrow("gr-a now serves");

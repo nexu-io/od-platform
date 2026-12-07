@@ -139,12 +139,14 @@ jobs:
             suffix=
             motion=$(jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
           fi
+          if [[ -n "$OD_GATEWAY_GRA_PREDECESSOR" ]]; then
+            build_args+=(--label "ai.opendesign.gateway.gra-predecessor=$OD_GATEWAY_GRA_PREDECESSOR")
+          fi
           metadata="$RUNNER_TEMP/gateway-image.json"
           docker buildx build --platform linux/amd64 "${build_args[@]}" \
             --label org.opencontainers.image.source=https://github.com/nexu-io/od-platform \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "ai.opendesign.motion.revision=$motion" \
-            --label "ai.opendesign.gateway.gra-predecessor=$OD_GATEWAY_GRA_PREDECESSOR" \
             --tag "$IMAGE:sha-$GITHUB_SHA$suffix" \
             --tag "$IMAGE:sha-${GITHUB_SHA:0:12}$suffix" \
             --tag "$IMAGE:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT$suffix" \
@@ -190,7 +192,9 @@ jobs:
   register:
     name: Register Orbit release
     needs: [publish, smoke]
-    if: needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' && vars.ORBIT_OD_GRA_APP_ID != ''
+    if: >-
+      ${{ needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' &&
+          vars.ORBIT_OD_GRA_APP_ID != '' && inputs.gra_predecessor_digest != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: orbit-test
@@ -201,7 +205,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Register the gateway image with Orbit
-        if: inputs.gra_predecessor_digest != ''
         env:
           ORBIT_APP_ID: ${{ vars.ORBIT_OD_GRA_APP_ID }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_GRA_BUILD_TOKEN }}
@@ -211,7 +214,7 @@ jobs:
   register-production:
     name: Register production Orbit release
     needs: [publish, register]
-    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != '' && inputs.gra_predecessor_digest == ''
+    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: orbit-production

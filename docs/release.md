@@ -131,10 +131,12 @@ intended dist-tag points to a tarball with identical integrity.
 
 ## Registering gateway image releases
 
-On `main`, the gateway image workflow registers the composed image in Orbit after the
-published digest passes smoke tests. The test application is registered first. Production
-registration requires a successful test registration and uses the same source SHA and
-image digest. The workflow registers releases for later deployment requests.
+The gateway workflow builds and smokes composed images on `main`. To register a release
+in Orbit, manually dispatch a composed main build with the [current gr-a predecessor
+digest](../deploy/README.md#gr-a-gateway-registration). The test application is registered
+first after smoke. Production registration requires a successful test registration and
+uses the same source SHA and image digest. Orbit registration makes the release available
+for a later deployment request.
 
 | Orbit application | GitHub repository variable         | GitHub environment | Environment secret                      |
 | ----------------- | ---------------------------------- | ------------------ | --------------------------------------- |
