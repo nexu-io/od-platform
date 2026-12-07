@@ -17,6 +17,53 @@ async function injectAlphaStartup(page: Page) {
   return page.locator('[data-od-startup="alpha"]');
 }
 
+test("keeps startup, the mounted product and Settings inside the landscape safe area", async ({
+  context,
+  page,
+}) => {
+  const landscape = { width: 874, height: 402 };
+  await page.setViewportSize(landscape);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", {
+    insets: { left: 62, right: 24, bottom: 20 },
+  });
+  const startup = await injectAlphaStartup(page);
+  await page.goto("/alpha/explore?emptyMain&productHeader", { waitUntil: "commit" });
+  await expect(startup).toHaveCSS("padding", "0px 24px 20px 62px");
+  const root = productRoot(page, "alpha");
+  await root.locator("main").evaluate((element) => {
+    element.textContent = "Alpha workspace ready";
+  });
+  await expect(startup).toHaveCount(0);
+  await expect(root).toHaveCSS("width", "788px");
+  await expect(root).toHaveCSS("height", "382px");
+  await expect.poll(async () => (await root.boundingBox())?.x).toBe(62);
+
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", {
+    insets: { left: 24, right: 62, bottom: 20 },
+  });
+  await expect.poll(async () => (await root.boundingBox())?.x).toBe(24);
+  await page
+    .getByRole("banner", { name: "Alpha header" })
+    .getByRole("link", { name: "Settings", exact: true })
+    .press("Enter");
+  const back = page.getByRole("button", { name: "Go back", exact: true });
+  await expect(back).toBeVisible();
+  const frame = page.locator(".od-frame");
+  await expect(frame).toHaveCSS("padding", "0px 62px 20px 24px");
+  await expect.poll(async () => (await back.boundingBox())?.x).toBeGreaterThan(24);
+  await page.getByRole("link", { name: "Skip to main content" }).focus();
+  await expect(page.getByRole("link", { name: "Skip to main content" })).toHaveCSS("left", "32px");
+
+  await page.setViewportSize({ width: landscape.height, height: landscape.width });
+  await expect(frame).toHaveCSS("padding", "0px");
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", {
+    insets: { left: 0, right: 0, bottom: 0 },
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(frame).toHaveCSS("padding", "0px");
+});
+
 test("uses the injected registry and keeps the first HTML until the product header is ready", async ({
   page,
 }) => {
