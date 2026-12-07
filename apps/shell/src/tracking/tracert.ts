@@ -62,29 +62,30 @@ export function captureTracert(
     utc_offset_minutes: event.utc_offset_minutes,
   });
   const confirmLink = userId && !disabled ? claimLink(userId) : undefined;
-  if (userId && confirmLink) {
-    client.identify(userId);
-    const queued = client.getDiagnostics().queue.size;
-    if (queued > size) {
-      void client
-        .flush({ timeoutMs: 2_000 })
-        .then((result) => {
-          if (
-            result.status === "confirmed" &&
-            result.accepted + result.duplicate > 0 &&
-            !result.rejected &&
-            !result.dropped
-          )
-            confirmLink();
-        })
-        .catch(() => {
-          // fail-open: an interrupted flush leaves the link retryable.
+  if (userId && confirmLink) client.identify(userId);
+  const queued = confirmLink ? client.getDiagnostics().queue.size : size;
+  const captured =
+    queued >= maxQueueSize
+      ? queueFull
+      : client.capture(event.event, event.properties, {
+          uuid: event.event_id,
+          timestamp: new Date(event.occurred_at),
         });
-      if (queued >= maxQueueSize) return queueFull;
-    }
+  if (confirmLink && queued > size) {
+    void client
+      .flush({ timeoutMs: 2_000 })
+      .then((result) => {
+        if (
+          result.status === "confirmed" &&
+          result.accepted + result.duplicate > 0 &&
+          !result.rejected &&
+          !result.dropped
+        )
+          confirmLink();
+      })
+      .catch(() => {
+        // fail-open: an interrupted flush leaves the link retryable.
+      });
   }
-  return client.capture(event.event, event.properties, {
-    uuid: event.event_id,
-    timestamp: new Date(event.occurred_at),
-  });
+  return captured;
 }

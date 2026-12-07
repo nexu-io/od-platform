@@ -254,7 +254,10 @@ it("C7 discards the old user queue and sends both transports the rotated device 
   entries.set(deviceKey, "signed-in-device");
   try {
     tracking.setIdentity("user-1");
-    await tracking.track("fixture", { event: "session_start" });
+    const signedInEvent = { event: "session_start" };
+    await tracking.track("fixture", signedInEvent);
+    await tracking.flush();
+    await tracking.track("fixture", signedInEvent);
     storage.setItem.mockClear();
     tracking.setIdentity(null);
     const writesOnSignOut = storage.setItem.mock.calls.slice();
@@ -263,10 +266,17 @@ it("C7 discards the old user queue and sends both transports the rotated device 
 
     await tracking.track("fixture", event);
     await tracking.flush();
-    expect(batches).toEqual([{ device_id: rotated, events: [expect.objectContaining(event)] }]);
+    expect(batches).toEqual([
+      { device_id: "signed-in-device", events: [expect.objectContaining(signedInEvent)] },
+      { device_id: rotated, events: [expect.objectContaining(event)] },
+    ]);
     expect(collected).toEqual([
       expect.objectContaining({
         type: "identify",
+        identity: expect.objectContaining({ device_id: "signed-in-device", user_id: "user-1" }),
+      }),
+      expect.objectContaining({
+        event: signedInEvent.event,
         identity: expect.objectContaining({ device_id: "signed-in-device", user_id: "user-1" }),
       }),
       expect.objectContaining({
