@@ -146,7 +146,7 @@ export function createBilling(options: Options) {
       trackingProduct: product.trackingProduct,
       entryId,
       at,
-      explicit: !publicPricing,
+      explicit: !publicPricing || Boolean(target.search || target.hash),
     });
     if (!href) return;
     return {

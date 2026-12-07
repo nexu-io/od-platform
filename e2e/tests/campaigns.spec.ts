@@ -182,14 +182,19 @@ test("keeps both Pricing destinations and their navigation behavior with a campa
 
     pricing = "https://pricing.example.test/plans?from=header#plans";
     await page.goto("/alpha/editor");
-    const productUrl = page.url();
-    const opened = context.waitForEvent("page");
-    await link().click();
-    const popup = await opened;
-    await expect(popup).toHaveTitle("Pricing destination");
-    expectDestination(popup.url(), new URL(pricing));
-    await expect(page).toHaveURL(productUrl);
-    await popup.close();
+    if (showBadge) {
+      const productUrl = page.url();
+      const [popup] = await Promise.all([context.waitForEvent("page"), link().click()]);
+      await expect(popup).toHaveTitle("Pricing destination");
+      expectDestination(popup.url(), new URL(pricing));
+      await expect(page).toHaveURL(productUrl);
+      await popup.close();
+    } else {
+      await link().click();
+      await expect(page).toHaveTitle("Pricing destination");
+      expectDestination(page.url(), new URL(pricing));
+      expect(new URL(page.url()).searchParams.get("utm_medium")).toBe("header");
+    }
   }
 });
 
