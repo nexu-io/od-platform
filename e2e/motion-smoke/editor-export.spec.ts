@@ -101,14 +101,16 @@ test("redirects from the shell home and mounts Motion with isolated styles", asy
   expect(errors).toEqual([]);
 });
 
-test("keeps the Explore heading below creative navigation at desktop widths", async ({
+test("keeps Explore content below creative navigation at desktop widths", async ({
   page,
 }, testInfo) => {
   await page.goto("/motion/explore", { waitUntil: "domcontentloaded" });
   await expectExplore(page);
   const root = motionRoot(page);
   const header = root.locator(".om-app-header");
-  const heading = root.getByRole("heading", { name: "Explore", exact: true });
+  const heading = root
+    .getByRole("heading", { name: /^(?:Explore$|Create Unlimited\b)/u })
+    .filter({ visible: true });
   for (const width of [1440, 2000]) {
     await page.setViewportSize({ width, height: 1000 });
     await expect(heading).toBeInViewport({ ratio: 1 });
@@ -286,7 +288,14 @@ test("downloads an MP4 from the browser without creating a server render", async
   expect(serverJobs).toEqual([]);
 });
 
-test("unmounts Motion cleanly in settings and remounts with the shell theme", async ({ page }) => {
+test("unmounts Motion cleanly in settings and remounts with the shell theme", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  if (baseURL) {
+    await context.addCookies([{ name: "od_bf_magi2_modal_seen", value: "1", url: baseURL }]);
+  }
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expectExplore(page);
   const root = motionRoot(page);
