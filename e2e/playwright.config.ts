@@ -1,10 +1,11 @@
 /**
- * Browser tests of the shell (B2a). Three shells are served, each behind its own gateway:
+ * Browser tests of the shell (B2a).
  *
  * - `dev`: the Vite dev server (React StrictMode, styles injected as <style>), with the fake
  *   products in `e2e/composition.json` and the registry in `e2e/registry.json`.
  * - `preview`: the same, built for production and served by `vite preview`.
  * - `empty`: the built gateway serves the production shell with the repository's empty registry.
+ * - `game-gateway`: the gateway serves the built shell with a Motion-only registry.
  *
  * Browser: Playwright's Chromium (`pnpm exec playwright install chromium`), or a Chrome given
  * by `OD_E2E_CHROME=/path/to/chrome`.
@@ -12,17 +13,24 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 import { chromePath, ci, tckOrigin } from "./env.ts";
+import gameRegistry from "./game-redirect-registry.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shellDir = `${root}apps/shell`;
 const out = `${root}e2e/.output`;
-const port = { gateway: 18790, dev: 15180, preview: 15181, empty: 15182 };
+const port = { gateway: 18790, dev: 15180, preview: 15181, empty: 15182, game: 15184 };
+const gameUpstream = gameRegistry.products[0]!.serviceUrl;
+const gatewayTests = /(?:empty|game-gateway)\.spec/;
 
-const gateway = (listen: number, registry: string) => ({
+const gateway = (listen: number, registry: string, dist?: string) => ({
   command: `node apps/gateway/src/main.ts`,
   cwd: root,
   url: `http://127.0.0.1:${listen}/healthz`,
-  env: { PORT: String(listen), OD_REGISTRY_PATH: `${root}${registry}` },
+  env: {
+    PORT: String(listen),
+    OD_REGISTRY_PATH: `${root}${registry}`,
+    ...(dist ? { OD_SHELL_DIR: dist } : {}),
+  },
   reuseExistingServer: false,
 });
 const composed = {
@@ -50,16 +58,28 @@ export default defineConfig({
     ...(chromePath ? { launchOptions: { executablePath: chromePath } } : {}),
   },
   projects: [
-    { name: "dev", use: { baseURL: `http://127.0.0.1:${port.dev}` }, testIgnore: /empty\.spec/ },
+    { name: "dev", use: { baseURL: `http://127.0.0.1:${port.dev}` }, testIgnore: gatewayTests },
     {
       name: "preview",
       use: { baseURL: `http://127.0.0.1:${port.preview}` },
-      testIgnore: /(?:empty|storage)\.spec/,
+      testIgnore: [gatewayTests, /storage\.spec/],
     },
     { name: "empty", use: { baseURL: `http://127.0.0.1:${port.empty}` }, testMatch: /empty\.spec/ },
+    {
+      name: "game-gateway",
+      use: { baseURL: `http://127.0.0.1:${port.game}` },
+      testMatch: /game-gateway\.spec/,
+    },
   ],
   webServer: [
     gateway(port.gateway, "e2e/registry.json"),
+    {
+      command: "node e2e/game-redirect-upstream.ts",
+      cwd: root,
+      url: `${gameUpstream}/healthz`,
+      reuseExistingServer: false,
+    },
+    gateway(port.game, "e2e/game-redirect-registry.json", `${shellDir}/dist`),
     {
       command: `${vite} --host 127.0.0.1 --port ${new URL(tckOrigin).port} --strictPort`,
       cwd: `${root}e2e/tck`,
