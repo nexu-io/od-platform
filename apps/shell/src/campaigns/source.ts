@@ -51,6 +51,8 @@ export function createCampaignSource(initial?: InlineCampaigns) {
     }
   }
 
+  const refreshDelay = () => checkedAt + CAMPAIGNS_TTL_MS - performance.now();
+
   async function load() {
     const response = await requestService(CAMPAIGNS_PATH);
     if (!response?.ok || !apply(await readResponse(response), response.headers)) return;
@@ -59,13 +61,14 @@ export function createCampaignSource(initial?: InlineCampaigns) {
 
   return {
     refresh() {
-      if (pending || performance.now() - checkedAt < CAMPAIGNS_TTL_MS) return pending;
+      if (pending || refreshDelay() > 0) return pending;
       checkedAt = performance.now();
       pending = load().finally(() => {
         pending = undefined;
       });
       return pending;
     },
+    refreshDelay,
     read: () => campaigns,
     now: (at = Date.now()) => at + skew,
     subscribe(listener: () => void) {
