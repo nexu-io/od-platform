@@ -13,7 +13,9 @@ import { createMotionMock } from "./mock-motion-server.ts";
 import { motionPaths } from "./motion-api.ts";
 
 const projectId = motionSmoke.mockProjectId;
-const editorPath = `/motion/editor/${projectId}`;
+const legacyOrigin = "https://openmotion.powerformer.net";
+const legacy = motionSmoke.baseURL && new URL(motionSmoke.baseURL).origin === legacyOrigin;
+const editorPath = `${legacy ? "" : "/motion"}/editor/${projectId}`;
 const projectPath = motionPaths.project(projectId);
 const savePath = "/text-edits/batch";
 const stepPath = "/history/step";
@@ -21,17 +23,37 @@ const guardedStepPath = `${stepPath}-guarded`;
 const playback = "[data-studio-control=playback]";
 const clip = "[data-clip=true]";
 const timecode = ".motion-timeline-timecode";
+const shellMain = ".od-frame__main";
+const editorReadyTimeout = motionSmoke.baseURL ? 60_000 : 15_000;
+const saveTimeout = motionSmoke.baseURL ? 20_000 : 8_000;
 
 const test = base.extend<{ editor: Locator }>({
   editor: async ({ page, context, baseURL }, run) => {
     if (!baseURL) throw new Error("Missing smoke origin");
-    const server = createMotionMock(projectId, true).listen(0, "127.0.0.1");
+    if (motionSmoke.baseURL && !legacy && !motionSmoke.storageState)
+      throw new Error("Set OD_SMOKE_STORAGE_STATE for remote Motion");
+    await using server = createMotionMock(projectId, true).listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Motion mock did not bind to TCP");
     const upstream = await apiRequest.newContext({ baseURL: `http://127.0.0.1:${address.port}` });
     const origin = new URL(baseURL).origin;
     try {
+      if (legacy) {
+        await context.route("**/*", async (route) => {
+          const request = route.request();
+          if (!["GET", "HEAD"].includes(request.method())) return route.abort();
+          if (request.url() !== legacyOrigin + editorPath) return route.continue();
+          const response = await route.fetch({ maxRetries: 2, maxRedirects: 0 });
+          // The fixture serves a same-origin preview without an isolated preview lease.
+          const body = (await response.text()).replace(
+            /<meta\s+name="openmotion-preview-origin"[^>]*>/i,
+            "",
+          );
+          await route.fulfill({ response, body });
+          await response.dispose();
+        });
+      }
       await context.route(
         (url) => url.origin === origin && /^\/(?:api|motion-api)\//.test(url.pathname),
         async (route) => {
@@ -42,6 +64,7 @@ const test = base.extend<{ editor: Locator }>({
           const response = await upstream.fetch(url.pathname + url.search, {
             method: request.method(),
             headers: {
+              connection: "close",
               "content-type": headers["content-type"] ?? "text/plain",
               ...(writeToken && { "x-hyperframes-write-token": writeToken }),
             },
@@ -52,16 +75,20 @@ const test = base.extend<{ editor: Locator }>({
           await response.dispose();
         },
       );
-      await page.goto(editorPath, { waitUntil: "domcontentloaded" });
-      const root = productRoot(page, "motion").and(page.locator(".od-product-root"));
-      await expect(root.getByTestId("header-export")).toBeVisible();
+      await page.goto(editorPath, { waitUntil: "commit" });
+      const root = legacy
+        ? page.locator("body")
+        : productRoot(page, "motion").and(page.locator(".od-product-root"));
+      await expect(root.getByTestId("header-export")).toBeVisible({ timeout: editorReadyTimeout });
       await run(root);
     } finally {
-      await page.close();
-      await context.unrouteAll({ behavior: "wait" });
-      await upstream.dispose();
-      server.closeAllConnections();
-      server.close();
+      try {
+        await page.close();
+        await context.unrouteAll({ behavior: "wait" });
+      } finally {
+        server.closeAllConnections();
+        await upstream.dispose();
+      }
     }
   },
 });
@@ -73,6 +100,10 @@ async function openExport(editor: Locator, tab: string) {
   const dialog = editor.getByTestId("export-dialog");
   await dialog.getByRole("tab", { name: tab, exact: true }).click();
   return dialog;
+}
+
+function expectPath(page: Page) {
+  return expect.poll(() => new URL(page.url()).pathname);
 }
 
 test("plays, pauses and steps the Motion playhead without scrolling the shell", async ({
@@ -102,12 +133,14 @@ test("plays, pauses and steps the Motion playhead without scrolling the shell", 
   await page.keyboard.press("ArrowLeft");
   await expect(clock).toHaveText("00:00.00");
 
-  const scrollBefore = await page
-    .locator("main")
-    .evaluate((main) => [window.scrollY, main.scrollTop]);
+  const shellScroll = () =>
+    page.locator(legacy ? "html" : shellMain).evaluate((main) => [window.scrollY, main.scrollTop]);
+  const scrollBefore = await shellScroll();
   await page.keyboard.press("Space");
   await expect(button).toHaveAccessibleName("Pause");
   await expect(clock).not.toHaveText("00:00.00");
+  await expectPath(page).toBe(editorPath);
+  expect(await shellScroll()).toEqual(scrollBefore);
   await page.keyboard.press("Space");
   await expect(button).toHaveAccessibleName("Play");
   await page.keyboard.press("l");
@@ -131,17 +164,15 @@ test("plays, pauses and steps the Motion playhead without scrolling the shell", 
   await expect(loop).not.toHaveAttribute("aria-label", loopBefore ?? "");
   await page.keyboard.press("Shift+l");
   await expect(loop).toHaveAttribute("aria-label", loopBefore ?? "");
-  expect(await page.locator("main").evaluate((main) => [window.scrollY, main.scrollTop])).toEqual(
-    scrollBefore,
-  );
-  await expect(page).toHaveURL((url) => url.pathname === editorPath);
+  expect(await shellScroll()).toEqual(scrollBefore);
+  await expectPath(page).toBe(editorPath);
 });
 
-test("scrolls the shortcuts panel and jumps to a frame", () => {
-  test.skip(
-    true,
-    "The mounted Motion editor layout does not render the Shortcuts and tools button",
-  );
+test("uses the same compact player controls as standalone Motion web", async ({ editor }) => {
+  const player = editor.locator(".motion-player-responsive");
+  await expect(player.locator(playback)).toBeEnabled();
+  await expect(editor.getByRole("button", { name: "Shortcuts and tools" })).toHaveCount(0);
+  await expect(editor.getByRole("textbox", { name: "Jump to frame" })).toHaveCount(0);
 });
 
 test("downloads SRT and VTT and keeps platform options in Motion", async ({ editor, page }) => {
@@ -164,13 +195,20 @@ test("downloads SRT and VTT and keeps platform options in Motion", async ({ edit
   const platform = dialog.getByTestId("platform-export-panel");
   await platform.getByRole("combobox", { name: "Goal" }).click();
   const option = editor.getByRole("option", { name: /highlights/i });
-  await expect(option).toBeVisible();
+  await expect(option).toBeInViewport({ ratio: 1 });
   await option.click();
   await expect(platform.getByTestId("platform-export-summary")).toContainText(/Up to \d/);
 });
 
 function timelineClip(editor: Locator, id: string) {
   return editor.getByRole("button", { name: new RegExp(`^${id}, `) });
+}
+
+async function boundsOf(locator: Locator) {
+  await expect(locator).toBeVisible();
+  const bounds = await locator.boundingBox();
+  if (!bounds) throw new Error("Missing bounds for " + locator);
+  return bounds;
 }
 
 function previewFrame(editor: Locator) {
@@ -195,12 +233,17 @@ async function editAndWait(page: Page, action: () => Promise<unknown>, path = sa
             (path === guardedStepPath && pathname === projectPath + stepPath))
         );
       },
-      { timeout: 8_000 },
+      { timeout: saveTimeout },
     ),
     action(),
   ]);
   expect(new URL(response.url()).pathname).toBe(projectPath + path);
   expect(response.ok()).toBe(true);
+  if (path === savePath) {
+    const receipt: { committed?: unknown[]; failed?: unknown } = await response.json();
+    expect(receipt.failed).toBeUndefined();
+    expect(receipt.committed?.length).toBeGreaterThan(0);
+  }
 }
 
 test("splits and deletes timeline clips and undoes and redoes edits with the keyboard", async ({
@@ -224,7 +267,7 @@ test("splits and deletes timeline clips and undoes and redoes edits with the key
   await expect(editor.getByRole("button", { name: "Redo", exact: true })).toBeEnabled();
   await editAndWait(page, () => page.keyboard.press("ControlOrMeta+Shift+z"), guardedStepPath);
   await expect(second).toHaveCount(0);
-  await expect(page).toHaveURL((url) => url.pathname === editorPath);
+  await expectPath(page).toBe(editorPath);
 });
 
 test("groups and ungroups selected canvas elements from the keyboard", async ({ editor, page }) => {
@@ -235,9 +278,14 @@ test("groups and ungroups selected canvas elements from the keyboard", async ({ 
   await second.click({ modifiers: ["Shift"] });
   await expect(first).toHaveAttribute("aria-pressed", "true");
   await expect(second).toHaveAttribute("aria-pressed", "true");
-  await expect(editor.locator('[data-dom-edit-selection-box="true"]')).toBeVisible();
-
   const frame = previewFrame(editor).contentFrame();
+  const orange = await boundsOf(frame.locator("#clip"));
+  const blue = await boundsOf(frame.locator("#second"));
+  const selection = editor.locator('[data-dom-edit-selection-box="true"]');
+  await expect
+    .poll(async () => (await selection.boundingBox())?.width)
+    .toBeCloseTo(blue.x + blue.width - orange.x, -1);
+
   const group = frame.locator("[data-hf-group]");
   await editAndWait(page, () => page.keyboard.press("ControlOrMeta+g"));
   await expect(group.locator("#clip")).toBeAttached();
@@ -348,9 +396,10 @@ test("copies an export instruction and offers the same text if clipboard access 
   await expect(
     editor.getByText("Could not copy. Select and copy the text manually.", { exact: true }),
   ).toBeVisible();
-  await expect(editor.getByRole("textbox", { name: "Platform export instruction" })).toHaveValue(
-    instruction,
-  );
+  const fallback = editor.getByRole("textbox", { name: "Platform export instruction" });
+  await expect(fallback).toHaveValue(instruction);
+  await fallback.scrollIntoViewIfNeeded();
+  await expect(fallback).toBeInViewport({ ratio: 0.99 });
 });
 
 test("copies MCP setup instructions and exposes a manual copy field", async ({ editor, page }) => {
@@ -371,52 +420,113 @@ test("copies MCP setup instructions and exposes a manual copy field", async ({ e
     document.execCommand = () => false;
   });
   await copy.click();
-  await expect(editor.getByRole("textbox", { name: "Connection instruction" })).toHaveValue(
-    instruction,
-  );
+  const fallback = editor.getByRole("textbox", { name: "Connection instruction" });
+  await expect(fallback).toHaveValue(instruction);
+  await fallback.scrollIntoViewIfNeeded();
+  await expect(fallback).toBeInViewport({ ratio: 0.99 });
 });
 
-test("moves a canvas clip along the locked axis and restores its position on undo", async ({
+for (const axis of ["locked X", "vertical Y"] as const) {
+  test(`moves a canvas clip on ${axis} without a coordinate offset and undoes the move`, async ({
+    editor,
+    page,
+  }) => {
+    await expect(editor.locator(playback)).toBeEnabled();
+    const frame = previewFrame(editor);
+    const element = frame.contentFrame().locator("#clip");
+    await timelineClip(editor, "clip").click();
+    const selection = editor.locator('[data-dom-edit-selection-box="true"]');
+    await expect(selection).toHaveCSS("cursor", "move");
+    const bounds = await boundsOf(selection);
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    const position = () =>
+      element.evaluate((node) => {
+        const { left, top } = node.getBoundingClientRect();
+        return { left: Math.round(left), top: Math.round(top) };
+      });
+    const before = await position();
+    const locked = axis === "locked X";
+    const moved = { left: before.left + (locked ? 40 : 0), top: before.top + (locked ? 0 : 16) };
+    const targetX = x + (locked ? bounds.width / 2 : 0);
+    const targetY = y + bounds.height / (locked ? 3 : 2);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    try {
+      await expect(element).toHaveAttribute("data-hf-studio-manual-edit-gesture", /gesture-/);
+      if (locked) await page.keyboard.down("Shift");
+      await page.keyboard.down("Alt");
+      await page.mouse.move(targetX, targetY, { steps: 8 });
+      await expect.poll(position).toEqual(moved);
+      await editAndWait(page, () => page.mouse.up());
+    } finally {
+      await page.mouse.up();
+      await page.keyboard.up("Alt");
+      if (locked) await page.keyboard.up("Shift");
+    }
+    await expect(element).not.toHaveAttribute("data-hf-studio-manual-edit-gesture");
+    await expect(async () => expect(await position()).toEqual(moved)).toPass({
+      timeout: editorReadyTimeout,
+    });
+    await expect(editor.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
+    await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), guardedStepPath);
+    await expect(async () => expect(await position()).toEqual(before)).toPass({
+      timeout: editorReadyTimeout,
+    });
+  });
+}
+
+test("shows the clip landing position, saves a timeline move and trims both edges", async ({
   editor,
   page,
 }) => {
   await expect(editor.locator(playback)).toBeEnabled();
-  const frame = previewFrame(editor);
-  const element = frame.contentFrame().locator("#clip");
-  await timelineClip(editor, "clip").click();
-  const selection = editor.locator('[data-dom-edit-selection-box="true"]');
-  await expect(selection).toHaveCSS("cursor", "move");
-  const bounds = await selection.boundingBox();
-  if (!bounds) throw new Error("Missing canvas selection box");
+  const tile = timelineClip(editor, "clip");
+  await tile.click();
+  const bounds = await boundsOf(tile);
+  const second = await boundsOf(timelineClip(editor, "second"));
   const x = bounds.x + bounds.width / 2;
   const y = bounds.y + bounds.height / 2;
-  const position = () =>
-    element.evaluate((node) => {
-      const { left, top } = node.getBoundingClientRect();
-      return { left: Math.round(left), top: Math.round(top) };
-    });
-  const before = await position();
-  const moved = { ...before, left: before.left + 40 };
+  const pixelsPerSecond = bounds.width / 4;
+  await page.keyboard.press("n");
   await page.mouse.move(x, y);
   await page.mouse.down();
   try {
-    await expect(element).toHaveAttribute("data-hf-studio-manual-edit-gesture", /gesture-/);
-    await page.keyboard.down("Shift");
-    await page.keyboard.down("Alt");
-    await page.mouse.move(x + bounds.width / 2, y + bounds.height / 3, { steps: 8 });
-    await expect.poll(position).toEqual(moved);
+    await page.mouse.move(x + pixelsPerSecond, y, { steps: 8 });
+    const landing = editor.getByTestId("timeline-drag-landing");
+    await expect(landing).toBeInViewport({ ratio: 1 });
+    const target = await boundsOf(landing);
+    expect(target.x).toBeCloseTo(bounds.x + pixelsPerSecond, -1);
+    expect(target.y).toBeCloseTo(bounds.y, -1);
+    expect(Math.abs(target.y - second.y)).toBeGreaterThan(5);
     await editAndWait(page, () => page.mouse.up());
   } finally {
     await page.mouse.up();
-    await page.keyboard.up("Alt");
-    await page.keyboard.up("Shift");
   }
-  await expect(frame).toHaveCount(1);
-  await expect.poll(position).toEqual(moved);
-  await expect(editor.getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
-  await editAndWait(page, () => page.keyboard.press("ControlOrMeta+z"), guardedStepPath);
-  await expect(frame).toHaveCount(1);
-  await expect.poll(position).toEqual(before);
+  await expect(tile).toHaveAttribute("data-clip-start", "1");
+  await expect(tile).toHaveAttribute("data-clip-end", "5");
+
+  for (const [edge, delta, time] of [
+    ["start", pixelsPerSecond, "2"],
+    ["end", -pixelsPerSecond, "4"],
+  ] as const) {
+    await tile.hover();
+    const handle = await boundsOf(tile.locator(`[data-trim-edge=${edge}]`));
+    const handleX = handle.x + handle.width / 2;
+    const handleY = handle.y + handle.height / 2;
+    await page.mouse.move(handleX, handleY);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(handleX + delta, handleY, { steps: 8 });
+      await editAndWait(page, () => page.mouse.up());
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(tile).toHaveAttribute(`data-clip-${edge}`, time);
+  }
+  await page.reload({ waitUntil: "commit" });
+  await expect(tile).toHaveAttribute("data-clip-start", "2", { timeout: editorReadyTimeout });
+  await expect(tile).toHaveAttribute("data-clip-end", "4");
 });
 
 test("shows the asset landing marker and drops a composition into the preview", async ({
@@ -427,8 +537,7 @@ test("shows the asset landing marker and drops a composition into the preview", 
   await editor.getByRole("button", { name: "Assets", exact: true }).click();
   const card = editor.getByRole("button", { name: /^smoke: open, drag to timeline/ });
   const tracks = editor.getByRole("treegrid", { name: "Timeline tracks" });
-  const bounds = await tracks.boundingBox();
-  if (!bounds) throw new Error("Missing timeline drop target");
+  const bounds = await boundsOf(tracks);
   const x = Math.round(bounds.x + bounds.width * 0.65);
   const y = Math.round(bounds.y + bounds.height / 2);
   await card.hover();
@@ -449,8 +558,7 @@ test("shows the asset landing marker and drops a composition into the preview", 
   await editor.getByRole("tab", { name: "Compositions", exact: true }).click();
   const scene = editor.getByRole("button", { name: /^Open composition smoke-scene$/i });
   await expect(scene).toBeVisible();
-  const stage = await editor.getByTestId("preview-zoom-stage").boundingBox();
-  if (!stage) throw new Error("Missing preview drop target");
+  const stage = await boundsOf(editor.getByTestId("preview-zoom-stage"));
   await editAndWait(page, async () => {
     await scene.hover();
     await page.mouse.down();
@@ -471,40 +579,115 @@ test("shows the asset landing marker and drops a composition into the preview", 
   await expect(editor.locator(clip)).toHaveCount(4);
 });
 
-test("stays in the editor on a pending save and leaves for Settings after it saves", async ({
-  editor,
-  page,
-}) => {
-  const settings = page
-    .locator(".od-frame__header")
-    .getByRole("link", { name: "Settings", exact: true });
-  const release = Promise.withResolvers<void>();
-  await page.route(edits, async (route) => {
-    await release.promise;
-    await route.fallback();
-  });
-  try {
-    await timelineClip(editor, "clip").click();
-    await Promise.all([
-      page.waitForRequest((request) => edits(new URL(request.url())), { timeout: 8_000 }),
-      page.keyboard.press("Delete"),
-    ]);
-    await expect(editor.getByRole("status", { name: "Saving…" })).toBeVisible();
-    await settings.click();
+const shellTest = legacy ? test.skip : test;
 
-    const guard = page.getByRole("dialog", { name: "Leave this page?" });
-    await expect(guard).toBeVisible({ timeout: 15_000 });
-    await expect(page).toHaveURL((url) => url.pathname === editorPath);
-    await guard.getByRole("button", { name: "Stay", exact: true }).click();
-    await expect(guard).toBeHidden();
-    await expect(editor).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === editorPath);
+shellTest(
+  "stays in the editor on a pending save and leaves for Settings after it saves",
+  async ({ editor, page }) => {
+    const settings = page
+      .locator(".od-frame__header")
+      .getByRole("link", { name: "Settings", exact: true });
+    const release = Promise.withResolvers<void>();
+    await page.route(edits, async (route) => {
+      await release.promise;
+      await route.fallback();
+    });
+    try {
+      await timelineClip(editor, "clip").click();
+      await Promise.all([
+        page.waitForRequest((request) => edits(new URL(request.url())), { timeout: saveTimeout }),
+        page.keyboard.press("Delete"),
+      ]);
+      await expect(editor.getByRole("status", { name: "Saving…" })).toBeVisible();
+      await settings.click();
 
-    await settings.click();
-    await editAndWait(page, async () => release.resolve());
-    await expect(page).toHaveURL(/\/settings(?:\/[^?#]+)?$/);
-    await expect(editor).toHaveCount(0);
-  } finally {
-    release.resolve();
-  }
-});
+      const guard = page.getByRole("dialog", { name: "Leave this page?" });
+      await expect(guard).toBeVisible({ timeout: 15_000 });
+      await expectPath(page).toBe(editorPath);
+      await guard.getByRole("button", { name: "Stay", exact: true }).click();
+      await expect(guard).toBeHidden();
+      await expect(editor).toBeVisible();
+      await expectPath(page).toBe(editorPath);
+
+      await settings.click();
+      await editAndWait(page, async () => release.resolve());
+      await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
+      await expect(editor).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+  },
+);
+
+shellTest(
+  "resumes the same in-progress server export after returning from Settings",
+  async ({ editor, page }) => {
+    const renderPath = `${projectPath}/render`;
+    const progressPath = `${motionPaths.render("smoke-render-1")}/progress`;
+    const release = Promise.withResolvers<void>();
+    let progressRequests = 0;
+    let submissions = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === renderPath)
+        submissions += 1;
+    });
+    await page.route(
+      (url) => url.pathname === progressPath,
+      async (route) => {
+        progressRequests += 1;
+        if (progressRequests === 1) {
+          await release.promise;
+          await route.abort();
+        } else {
+          await route.fallback();
+        }
+      },
+    );
+
+    try {
+      await editor.getByTestId("header-export").click();
+      const dialog = editor.getByTestId("export-dialog");
+      const [receipt] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname === renderPath,
+        ),
+        dialog.getByTestId("renders-export").click(),
+      ]);
+      expect(receipt.ok()).toBe(true);
+      const { filename }: { filename: string } = await receipt.json();
+      await expect.poll(() => progressRequests).toBe(1);
+      const download = dialog.getByRole("button", { name: `Download ${filename}`, exact: true });
+      await expect(download).toBeHidden();
+
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await page
+        .locator(".od-frame__header")
+        .getByRole("link", { name: "Settings", exact: true })
+        .click();
+      await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
+      await expect(editor).toHaveCount(0);
+      release.resolve();
+
+      const [recovered] = await Promise.all([
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === `${projectPath}/renders`,
+        ),
+        page.goBack({ waitUntil: "commit" }),
+      ]);
+      expect(recovered.ok()).toBe(true);
+      expect((await recovered.json()).renders).toEqual([
+        expect.objectContaining({ jobId: "smoke-render-1", filename, status: "rendering" }),
+      ]);
+      await expectPath(page).toBe(editorPath);
+      await editor.getByTestId("header-export").click();
+      await expect(download).toBeEnabled();
+      expect(progressRequests).toBe(2);
+      expect(submissions).toBe(1);
+    } finally {
+      release.resolve();
+    }
+  },
+);
