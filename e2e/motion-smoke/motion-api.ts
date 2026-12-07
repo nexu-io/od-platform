@@ -7,6 +7,8 @@ const studioPath = (resource: string) => ["", "api", resource].join("/");
 
 export const motionPaths = {
   account: `${product}/account/summary`,
+  integration: `${product}/account/integration`,
+  phaseCall: `${product}/phase1/call`,
   tracking: `${product}/tracking`,
   projects: `${product}/projects`,
   previewOpen: `${product}/preview/open`,
