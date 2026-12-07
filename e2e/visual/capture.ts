@@ -20,6 +20,7 @@ export interface VisualScenario {
   authOrigin?: string;
   expectedStatus?: number;
   ready?: string;
+  requireReady?: boolean;
   masks?: readonly string[];
   interact?: (page: Page, target: VisualTarget) => Promise<void>;
 }
@@ -127,6 +128,7 @@ export async function capture(
 ) {
   const initial = new URL(target.path, target.origin);
   const signedIn = target.name.endsWith("signed-in");
+  const projectId = /\/editor\/([^/]+)$/.exec(initial.pathname)?.[1];
   if (signedIn && initial.origin !== target.origin)
     throw new Error("Signed-in cases require the test origin");
   const context = await browser.newContext({
@@ -142,12 +144,18 @@ export async function capture(
     const redirects = new Set<string>();
     const documents = new Set<string>();
     const forwardedDocuments = new Set<string>();
-    await configureReadOnly(context, target.name === "production-public", (from, status, to) => {
-      forwardedDocuments.add(from.href);
-      documents.add(`${status} ${publicUrl(from.href)}`);
-      redirects.add(publicUrl(to.href));
-    });
+    await configureReadOnly(
+      context,
+      target.name === "production-public",
+      (from, status, to) => {
+        forwardedDocuments.add(from.href);
+        documents.add(`${status} ${publicUrl(from.href)}`);
+        redirects.add(publicUrl(to.href));
+      },
+      signedIn && projectId ? { id: projectId, origin: initial.origin } : undefined,
+    );
     const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
     await observeFirstPaint(page);
     let documentStatus: number | null = null;
     page.on("response", (response) => {
@@ -170,10 +178,12 @@ export async function capture(
       notes.push("Navigation did not commit");
     }
     const ready = scenario.ready ?? "body";
+    let reachedExpectedState = false;
     try {
       await page.locator(ready).filter({ visible: true }).first().waitFor({ timeout: 16_000 });
       try {
         await scenario.interact?.(page, target.name);
+        reachedExpectedState = true;
       } catch {
         notes.push("Page interaction did not reach the expected state");
       }
@@ -203,6 +213,7 @@ export async function capture(
         ? documentStatus < 200 || documentStatus >= 300
         : documentStatus !== expected)
     ) {
+      reachedExpectedState = false;
       notes.push("Unexpected main document HTTP status");
     }
     const activeMasks = [...masks, ...(scenario.masks ?? []), "[data-visual-identity]"];
@@ -236,6 +247,7 @@ export async function capture(
         documentStatus,
         redirects: [...redirects],
         notes,
+        ready: reachedExpectedState,
         structure,
         appearance: await appearanceEvidence(page),
       },

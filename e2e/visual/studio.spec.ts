@@ -85,7 +85,10 @@ const scenarios: VisualScenario[] = [
   },
   studio("cinema", "/cinema", ".om-cinema-home"),
   studio("cinema-generation", "/cinema/text-to-video", "textarea"),
-  studio("motion", "/motion", '[aria-label="Motion templates"]'),
+  {
+    ...studio("motion", "/motion", '[aria-label="Motion templates"]'),
+    lanePath: "/motion",
+  },
   studio("sound", "/sound", 'main[aria-label="Sound Studio"], .om-sound-home'),
   studio("design-generation", "/design/text-to-image", "textarea"),
   ...techniqueStudios.map((id) => studio(`studio-${id}`, `/studios/${id}`, "main h1, main h2")),
@@ -101,7 +104,9 @@ const scenarios: VisualScenario[] = [
     ...studio("brand-kit-official", "/brand-kit", brandKitReady),
     legacyPath: "/brand-kit",
     interact: async (page) => {
-      if (new URL(page.url()).pathname.endsWith("/explore")) return;
+      if (new URL(page.url()).pathname.endsWith("/explore")) {
+        throw new Error("Official Brand Kit collection is unavailable");
+      }
       const tabs = page.locator(brandNavigation);
       await tabs.getByRole("button", { name: "Official collection", exact: true }).click();
       await expect(page.getByRole("button", { name: /^Preview Brand Kit / }).first()).toBeVisible();
@@ -114,6 +119,11 @@ const scenarios: VisualScenario[] = [
       path,
       legacyPath: path,
       ready: section === "mcp" ? `${settingsPanel}, ${mcp}` : settingsPanel,
+      ...((section === "help" || section === "about") && {
+        interact: async (page: Page) => {
+          await expect(page).toHaveURL((url) => url.pathname === path);
+        },
+      }),
     };
   }),
   studio("mcp", "/mcp-setup", mcp),
@@ -121,4 +131,6 @@ const scenarios: VisualScenario[] = [
   studio("mcp-manual", "/mcp-setup/claude-code?setup=manual", mcp),
 ];
 
-registerVisualScenarios([...editorScenarios(), ...scenarios]);
+registerVisualScenarios(
+  [...editorScenarios(), ...scenarios].map((scenario) => ({ ...scenario, requireReady: true })),
+);

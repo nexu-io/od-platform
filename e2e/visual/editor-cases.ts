@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { visualRegression } from "../env.ts";
+import { motionPaths } from "../motion-smoke/motion-api.ts";
 import type { VisualScenario } from "./suite.ts";
 
 const exportTrigger = "header-export";
@@ -28,6 +29,7 @@ function editorScenario(id: string, state: EditorState, interact?: EditorAction)
     signedInPath: `/motion${lane}`,
     legacyPath: legacy,
     ready: `[data-testid="${exportTrigger}"], [data-testid="${gate}"]`,
+    signedInReady: `[data-testid="${exportTrigger}"]`,
     masks,
     interact: async (page, target) => {
       if (!target.endsWith("signed-in")) {
@@ -38,7 +40,17 @@ function editorScenario(id: string, state: EditorState, interact?: EditorAction)
       if (!fixture) throw new Error(`Missing ${state} editor fixture for ${target}`);
       await expect(page.getByTestId(exportTrigger)).toBeVisible();
       const clips = page.locator(clip);
-      if (state === "content") {
+      if (state === "empty") {
+        const catalog = new URL(motionPaths.projects, page.url());
+        const response = await page.request.get(catalog.href, { timeout: 8_000, maxRedirects: 0 });
+        expect(response.ok()).toBe(true);
+        const { projects } = (await response.json()) as {
+          projects: { id: string; templateId?: string | null }[];
+        };
+        const project = projects.find(({ id: projectId }) => projectId === fixture);
+        expect(project).toBeDefined();
+        expect(project?.templateId ?? null).toBeNull();
+      } else {
         await expect(clips.first()).toBeVisible({ timeout: 20_000 });
         await expect(page.locator('[data-studio-control="playback"]')).toBeEnabled({
           timeout: 20_000,

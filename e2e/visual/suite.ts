@@ -132,6 +132,13 @@ export function registerVisualScenarios(scenarios: readonly VisualScenario[]) {
       await writeFile(structurePath, JSON.stringify(summary, null, 2));
       await info.attach("visual-row", { path: structurePath, contentType: "application/json" });
       expect(summary.missing, "Screenshots that could not be captured").toEqual([]);
+      if (scenario.requireReady) {
+        const unfinished = summary.captures.filter(({ ready }) => !ready);
+        expect(
+          unfinished.map(({ target }) => target),
+          "Captured pages missing expected UI",
+        ).toEqual([]);
+      }
       const max = visualRegression.maxDiff;
       if (max !== undefined) {
         const limit = Number(max);
