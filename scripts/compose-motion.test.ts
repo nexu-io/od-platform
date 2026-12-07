@@ -60,7 +60,7 @@ function fixtureTarball(dir: string, withStartup = false) {
     builtManifest.od.app.loading = {
       version: "1",
       html: '<div class="motion-fixture-loading">Opening fixture…</div>',
-      css: ".motion-fixture-loading{position:fixed}",
+      css: "[data-od-startup] .motion-fixture-loading{position:fixed}",
       providesHeader: true,
     };
     builtManifest.od.app.preload = ["./App", "./BootHelper", "./VersionedHelper"];

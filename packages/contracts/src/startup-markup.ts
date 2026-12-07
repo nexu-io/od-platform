@@ -53,8 +53,9 @@ function safeAttribute(name: string, value: string | undefined, svg: boolean) {
 
 export function isStaticStartupHtml(html: string): boolean {
   const tag = /<(\/?)([a-z][a-z0-9]*)/iy;
-  const delimiter = /\s*(\/?)>/y;
-  const attribute = /\s+([a-z][a-z0-9-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/iy;
+  const delimiter = /[\t\n\f\r ]*(\/?)>/y;
+  const attribute =
+    /[\t\n\f\r ]+([a-z][a-z0-9-]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'))?/iy;
   const stack: { name: string; svg: boolean }[] = [];
   let offset = 0;
 
@@ -96,8 +97,14 @@ export function isStaticStartupHtml(html: string): boolean {
 
 export function isStaticStartupCss(css: string): boolean {
   if (css.includes("\0") || /[<\\]/.test(css)) return false;
-  const rules = css.replace(/\/\*[\s\S]*?\*\/|"[^"\r\n]*"|'[^'\r\n]*'/g, "");
-  if (/["']|\/\*|\b(?:url|src|image|image-set|expression)\s*\(/i.test(rules)) return false;
+  let invalidToken = false;
+  const rules = css
+    .replace(/\r\n?|\f/g, "\n")
+    .replace(/\/\*[\s\S]*?\*\/|"[^"\n]*"|'[^'\n]*'|\/\*|["']/g, (token) => {
+      if (token === "/*" || token === '"' || token === "'") invalidToken = true;
+      return token.startsWith("/") ? "" : "''";
+    });
+  if (invalidToken || /\b(?:url|src|image|image-set|expression)\s*\(/i.test(rules)) return false;
   const allowed = new Set(["media", "supports", "container", "keyframes"]);
   const atRules = rules.matchAll(/@([a-z-]+)/gi);
   if ([...atRules].some(([, name]) => !allowed.has(name!.toLowerCase()))) return false;
@@ -113,5 +120,51 @@ export function isStaticStartupCss(css: string): boolean {
     if (end) stack.push(end);
     else if (stack.pop() !== bracket) return false;
   }
-  return stack.length === 0;
+  return stack.length === 0 && hasScopedRules(rules);
+}
+
+const STARTUP_SELECTOR =
+  /^(?:\[data-[a-z-]+=''][\t\n ]+)*(?:\[data-od-startup(?:='')?\]|:where\(\[data-od-startup(?:='')?\]\))(?=$|[\t\n .#:>[])/i;
+
+function isScopedSelector(selector: string) {
+  if (!STARTUP_SELECTOR.test(selector.trim())) return false;
+  let depth = 0;
+  for (const symbol of selector.match(/[()[\]+~]/g) ?? []) {
+    if (symbol === "(" || symbol === "[") depth += 1;
+    else if (symbol === ")" || symbol === "]") depth -= 1;
+    else if (depth === 0) return false;
+  }
+  return true;
+}
+
+function hasScopedRules(css: string) {
+  const blocks: ("group" | "keyframes" | "declarations")[] = [];
+  let start = 0;
+  for (const token of css.matchAll(/[{};]/g)) {
+    const active = blocks.at(-1);
+    const symbol = token[0];
+    if (symbol === ";") {
+      if (active !== "declarations") return false;
+      continue;
+    }
+    const rule = css.slice(start, token.index).trim();
+    start = token.index + 1;
+    if (symbol === "}") {
+      blocks.pop();
+      if (active !== "declarations" && rule) return false;
+      continue;
+    }
+    if (active === "declarations") return false;
+    if (active === "keyframes") {
+      if (!rule.split(",").every((step) => /^(?:from|to|\d+(?:\.\d+)?%)$/i.test(step.trim()))) {
+        return false;
+      }
+      blocks.push("declarations");
+    } else if (/^@keyframes[\t\n ]/i.test(rule)) blocks.push("keyframes");
+    else if (/^@(?:media|supports|container)[\t\n (]/i.test(rule)) blocks.push("group");
+    else if (rule.split(",").every(isScopedSelector)) {
+      blocks.push("declarations");
+    } else return false;
+  }
+  return !css.slice(start).trim();
 }

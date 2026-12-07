@@ -338,7 +338,7 @@ function validateLoading(entry: unknown): ManifestProblem[] {
   } else if (entry.version === "1" && !isStaticStartupCss(css)) {
     problems.push({
       path: `${path}.css`,
-      message: "must contain balanced startup styling without external resources",
+      message: "must contain balanced, scoped startup styling without external resources",
     });
   }
   if ("providesHeader" in entry && typeof providesHeader !== "boolean") {

@@ -51,8 +51,8 @@ describe("version one startup markup", () => {
   it("accepts a scoped surface with local SVG shapes and an accessible label", () => {
     const entry = {
       ...loading,
-      html: `<div data-od-startup-content><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" viewBox="0 0 16 16"><defs><clipPath id="clip"><rect width="16" height="16"/></clipPath></defs><g clip-path="url(#clip)"><path d="M0 0L16 16" stroke="currentColor"/></g></svg><span lang="en">Opening…</span></div>`,
-      css: `[data-od-startup="alpha"] span { color: currentColor; } @media (max-width: 600px) { [data-od-startup="alpha"] { margin: 0; } }`,
+      html: `<div data-od-startup-content><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" viewBox="0 0 16 16"><defs><clipPath id="clip"><rect width="16" height="16"/></clipPath></defs><g clip-path="url(#clip)"><path d="M0 0L16 16" stroke="currentColor"/></g></svg><span\tlang="en">Opening…</span></div>`,
+      css: `[data-od-startup="alpha"] span:nth-child(n + 2) { color: currentColor; } @media (max-width: 600px) { [data-od-startup="alpha"] { margin: 0; } }`,
     };
     expect(isProductLoadingEntry(entry)).toBe(true);
     expect(validateManifest(app({ loading: entry }))).toEqual([]);
@@ -64,6 +64,7 @@ describe("version one startup markup", () => {
     ["html", "<form></form>"],
     ["html", '<script type="application/json">{}</script>'],
     ["html", '<span onclick="">Opening</span>'],
+    ["html", '<span\u00a0class="label">Opening</span>'],
     ["html", "<svg><foreignObject/></svg>"],
     ["html", '<svg><path fill="url(#other)"/></svg>'],
     ["css", ".box { color: red; }</STYLE>"],
@@ -71,6 +72,9 @@ describe("version one startup markup", () => {
     ["css", '@import "theme.css";'],
     ["css", '.box { background: image-set("cover.png" 1x); }'],
     ["css", '.box { background: u\\72l("cover.png"); }'],
+    ["css", '[data-od-startup] .box { content: "first\fsecond"; }'],
+    ["css", "body { color: currentColor; }"],
+    ["css", "[data-od-startup] + .shell { color: currentColor; }"],
   ])("refuses invalid %s in the loading surface", (field, value) => {
     const entry = { ...loading, [field]: value };
     expect(isProductLoadingEntry(entry)).toBe(false);
@@ -88,7 +92,7 @@ const corpus: [string, unknown][] = [
   ["non-string CSS", app({ loading: { ...loading, css: 1 } })],
   [
     "Unicode loading limits",
-    app({ loading: { ...loading, html: "😀".repeat(16384), css: "😀".repeat(8192) } }),
+    app({ loading: { ...loading, html: "😀".repeat(16384), css: `/*${"😀".repeat(8188)}*/` } }),
   ],
   ["unversioned static load", app({ loading: { html: "<div></div>", css: "" } })],
   ["invalid header flag", app({ loading: { ...loading, providesHeader: "true" } })],
