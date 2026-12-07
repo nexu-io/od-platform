@@ -21,6 +21,7 @@ export interface VisualScenario {
   expectedStatus?: number;
   ready?: string;
   requireReady?: boolean;
+  timeout?: number;
   masks?: readonly string[];
   interact?: (page: Page, target: VisualTarget) => Promise<void>;
 }
