@@ -15,6 +15,7 @@ import {
   billingUrl,
   campaignPricingHref,
   isConsoleHandoffPath,
+  isDefaultPricingUrl,
   isPublicPricingPath,
   pricingMode,
   reservePricingWindow,
@@ -261,6 +262,8 @@ export function createBilling(options: Options) {
       const handoffOrigin = isConsoleHandoffPath(target.pathname)
         ? consoleUrl?.origin
         : pricing?.origin;
+      const customProductPricing =
+        campaign?.placement?.startsWith(`${product.name}:`) && !isDefaultPricingUrl(target);
       const href = pricingHref(
         target,
         snapshot,
@@ -273,7 +276,8 @@ export function createBilling(options: Options) {
           entryId,
           at,
           attribution: campaign,
-          explicit: Boolean(requestedUrl) || useConsole || !pricing,
+          explicit:
+            Boolean(requestedUrl) || useConsole || !pricing || Boolean(customProductPricing),
           modalSource: modalSource ?? (hostedModal ? new URL(location.href) : undefined),
         },
       );

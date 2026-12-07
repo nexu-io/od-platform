@@ -7,7 +7,7 @@ import {
 import { CAMPAIGNS_TTL_MS } from "../../../../registry/campaign-schema.ts";
 import type { CampaignPlacement, CampaignSeen } from "../../../../registry/campaign-types.ts";
 import { billingEvent } from "../billing/telemetry.ts";
-import { billingUrl } from "../session/pricing.ts";
+import { billingUrl, productCampaignPricingUrl } from "../session/pricing.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { createCampaignFatigue } from "./fatigue.ts";
 import { projectPlacement, selectPlacements, type CampaignAudience } from "./selection.ts";
@@ -258,8 +258,11 @@ export function createCampaignRuntime(options: Options) {
                   : kind === "pricing"
                     ? links.pricing
                     : undefined;
-              const href = destination && billingUrl(destination, location.origin)?.href;
-              return href ? { ...slot, href } : slot;
+              const url = destination ? billingUrl(destination, location.origin) : undefined;
+              if (!url) return slot;
+              const href =
+                kind === "pricing" ? productCampaignPricingUrl(url, context.locale) : url;
+              return { ...slot, href: href.href };
             });
             return hostOk({
               serverTime: new Date(now).toISOString(),

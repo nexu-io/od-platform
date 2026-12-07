@@ -32,6 +32,19 @@ export function isPublicPricingPath(path: string) {
   return matchesPath(path, publicPricingPaths);
 }
 
+function localizedPricingPath(locale: string) {
+  return pricingPaths.get(locale.toLowerCase().split(/[-_]/u)[0] ?? "") ?? "/pricing";
+}
+
+export function isDefaultPricingUrl(url: URL) {
+  return /^\/pricing\/?$/u.test(url.pathname) && !url.search && !url.hash;
+}
+
+export function productCampaignPricingUrl(url: URL, locale: string) {
+  if (isDefaultPricingUrl(url)) url.pathname = `${localizedPricingPath(locale)}/`;
+  return url;
+}
+
 function isHandoffPath(path: string) {
   return isPublicPricingPath(path) || isConsoleHandoffPath(path);
 }
@@ -84,8 +97,7 @@ export function campaignPricingHref(options: {
     options;
   const url = pricing instanceof URL ? new URL(pricing) : billingUrl(pricing, location.origin);
   if (!url) return;
-  const language = locale.toLowerCase().split(/[-_]/u)[0] ?? "";
-  const localizedPath = pricingPaths.get(language) ?? "/pricing";
+  const localizedPath = localizedPricingPath(locale);
   const localize = !options.explicit && /^\/pricing\/?$/u.test(url.pathname);
   const localAlias =
     !options.explicit && url.origin === location.origin && !isHandoffPath(url.pathname);

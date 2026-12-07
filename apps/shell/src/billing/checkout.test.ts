@@ -349,6 +349,34 @@ it("uses the active Motion studio offer for the existing Free gate", async () =>
   });
 });
 
+it("keeps the path, query and fragment from the registry for a product campaign click", async () => {
+  const campaigns = createCampaignAttribution();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ ...campaignFile, serverTime: "2026-12-10T12:00:00Z" }),
+  );
+  const { billing, url } = fixture({
+    campaigns,
+    pricing: `${pricingOrigin}/plans/annual?offer=annual&source=studio#plans`,
+  });
+  await billing.openCheckout(
+    {
+      hookId: "bf_hero",
+      entryId,
+      attribution: { campaignId: "black_friday_2026", placement: "motion:explore.hero" },
+    },
+    { name: "motion", trackingProduct: "openmotion" },
+  );
+  const target = url();
+  expect(target.origin + target.pathname + target.hash).toBe(`${pricingOrigin}/plans/annual#plans`);
+  expect(Object.fromEntries(target.searchParams)).toMatchObject({
+    offer: "annual",
+    source: "studio",
+    od_entry_id: entryId,
+    utm_campaign: "black_friday_2026",
+    utm_medium: "hero",
+  });
+});
+
 const active = {
   id: "black_friday_2026",
   window: { startsAt: "2020-01-01T00:00:00Z", endsAt: "2035-01-01T00:00:00Z" },
