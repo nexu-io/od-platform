@@ -7,10 +7,13 @@
   "type": "module",
   "exports": {
     "./App": "./dist/app.js",
+    "./Server": "./dist/Server.js",
+    "./Hydrate": "./dist/Hydrate.js",
     "./open-design.json": "./open-design.json"
   },
   "scripts": {
     "build": "vite build",
+    "build:remote": "node build-remote.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
@@ -21,7 +24,10 @@
     "react-router": "catalog:"
   },
   "devDependencies": {
+    "@module-federation/enhanced": "2.9.7",
+    "@module-federation/node": "2.7.57",
     "@opendesignai/dev-runtime": "workspace:*",
+    "@rspack/core": "2.3.6",
     "@tailwindcss/vite": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

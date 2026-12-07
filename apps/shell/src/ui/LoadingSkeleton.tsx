@@ -4,7 +4,13 @@ type SkeletonKind = "gallery";
 
 // SSR1 uses a provisional manifest field until the V2/W13 contract is available.
 export function manifestSkeleton(manifest: ProductManifest | undefined): SkeletonKind | undefined {
-  const kind = (manifest?.od as { loadingSkeleton?: unknown } | undefined)?.loadingSkeleton;
+  const app = manifest?.od.app as
+    | { loading?: { version?: string; skeleton?: unknown } }
+    | undefined;
+  const kind =
+    app?.loading?.version === "1"
+      ? app.loading.skeleton
+      : (manifest?.od as { loadingSkeleton?: unknown } | undefined)?.loadingSkeleton;
   return kind === "gallery" ? kind : undefined;
 }
 

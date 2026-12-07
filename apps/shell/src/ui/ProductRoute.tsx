@@ -12,7 +12,13 @@ import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
-export function ProductRoute({ product }: { product: ShellProduct }) {
+export function ProductRoute({
+  product,
+  onSettled,
+}: {
+  product: ShellProduct;
+  onSettled?: (() => void) | undefined;
+}) {
   const { navigation } = useShell();
   const prototype = useContext(DocumentContext) !== null;
   const { t } = useShellLanguage();
@@ -22,6 +28,9 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
     navigation.leaving,
   );
   const load = useProductLoad(product);
+  useEffect(() => {
+    if (load?.status === "failed") onSettled?.();
+  }, [load, onSettled]);
   useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
   if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
   if (!load) {
@@ -51,7 +60,7 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
     }
     return notice;
   }
-  return <ProductHost product={product} module={load.module} />;
+  return <ProductHost product={product} module={load.module} onSettled={onSettled} />;
 }
 
 function useProductLoad(product: ShellProduct): ProductLoad | null {
@@ -68,7 +77,15 @@ function useProductLoad(product: ShellProduct): ProductLoad | null {
   return load?.product === product.name ? load.result : null;
 }
 
-function ProductHost({ product, module }: { product: ShellProduct; module: ProductModule }) {
+function ProductHost({
+  product,
+  module,
+  onSettled,
+}: {
+  product: ShellProduct;
+  module: ProductModule;
+  onSettled?: (() => void) | undefined;
+}) {
   const shell = useShell();
   const frame = useOutletContext<ProductHeaderContext | null>();
   const setHeader = frame?.setHeader;
@@ -102,10 +119,14 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         env: { mode: "web", features: { ...product.features } },
       },
       onMounted() {
+        onSettled?.();
         if (setHeader)
           disconnectHeader = connectProductHeader(session.element, name, owner, setHeader);
       },
-      onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
+      onError(error) {
+        setFailure(error instanceof Error ? error.message : String(error));
+        onSettled?.();
+      },
     });
     return () => {
       disconnectHeader?.();
@@ -118,7 +139,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         finish();
       });
     };
-  }, [shell, product, module, owner, setHeader]);
+  }, [shell, product, module, owner, setHeader, onSettled]);
   return (
     <>
       <div ref={container} className="od-product-host" hidden={failure !== null} />

@@ -46,7 +46,10 @@
     @apply od:sr-only;
   }
 
-  .od-frame:has(> .od-frame__main > .od-product-host:not([hidden])) {
+  .od-frame:has(
+    > .od-frame__main > .od-product-host:not([hidden]),
+    > .od-frame__main > [data-od-stream-slot] .od-product-host:not([hidden], [inert] *)
+  ) {
     height: 100dvh;
 
     > .od-frame__main {
@@ -450,5 +453,22 @@
 
   .od-loading-skeleton__grid > span {
     aspect-ratio: 16 / 10;
+  }
+
+  [data-od-stream-slot]:has(.od-product-host:not([hidden], [inert] *)),
+  .od-stream-handoff:has(.od-product-host:not([hidden], [inert] *)),
+  [data-od-ssr-result],
+  .od-stream-handoff__mounted {
+    display: contents;
+  }
+
+  .od-stream-handoff {
+    position: relative;
+  }
+
+  .od-stream-handoff__pending {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
   }
 }

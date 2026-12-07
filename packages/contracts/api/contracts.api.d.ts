@@ -305,8 +305,20 @@ export interface ProductNavItem {
 /** The product's user interface: one mount point, under `/<name>`. */
 export interface ProductApp {
   mount: ProductMountEntry;
+  /** Paired React entry that hydrates the server view inside the host root. */
+  hydrate?: ProductMountEntry;
+  /** Optional public first render. The host matches exact product-relative paths. */
+  server?: ProductServerEntry;
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
+}
+export interface ProductServerEntry extends ProductMountEntry {
+  routes: {
+    path: string;
+    timeoutMs: number;
+    /** Named anonymous GETs relative to the registered product service. */
+    data?: Record<string, string>;
+  }[];
 }
 export interface LegacyStorageKey {
   key: string;
@@ -571,3 +583,24 @@ export declare function enabledProducts(registry: ProductRegistry): RegistryEntr
  * dropped.
  */
 export declare function toPublicRegistry(registry: ProductRegistry): PublicRegistry;
+export interface ProductServerContext {
+  path: string;
+  locale: string;
+  signal: AbortSignal;
+  /** Reads a declared public dependency without forwarding request credentials. */
+  fetchData(name: string, query?: URLSearchParams): Promise<unknown>;
+}
+export interface ProductViewProps {
+  data: JsonValue;
+  path: string;
+  locale: string;
+}
+export interface ProductServerModule<View> {
+  load(context: ProductServerContext): Promise<JsonValue>;
+  View: View;
+}
+export interface ProductHydrateModule<View> {
+  View: View;
+  /** Mount the existing product after hydration and retire the first view once it is ready. */
+  handoff?: boolean;
+}

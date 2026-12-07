@@ -11,6 +11,14 @@
     "tracking": { "product": "fixture-alpha" },
     "app": {
       "mount": { "expose": "./App", "version": "1" },
+      "hydrate": { "expose": "./Hydrate", "version": "1" },
+      "server": {
+        "expose": "./Server",
+        "version": "1",
+        "routes": [
+          { "path": "/explore", "timeoutMs": 1200, "data": { "preview": "/api/ssr-preview" } }
+        ]
+      },
       "nav": [
         { "path": "/", "label": "Alpha home", "label_i18n": { "zh-CN": "阿尔法首页" } },
         { "path": "/explore", "label": "Explore", "label_i18n": { "zh-CN": "探索" } },

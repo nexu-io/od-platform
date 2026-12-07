@@ -5,7 +5,7 @@ import type { ShellProduct } from "../products/catalog.ts";
 import type { Shell } from "../shell.ts";
 import { DocumentContext, useShell, useShellLanguage } from "./context.ts";
 import { Frame } from "./Frame.tsx";
-import { ProductRoute } from "./ProductRoute.tsx";
+import { ProductStream } from "../ssr/ProductStream.tsx";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
 import { resolveSettingsSection } from "./settings/sections.ts";
 import { SettingsPage } from "./settings/SettingsPage.tsx";
@@ -90,7 +90,7 @@ function ExactProductRoute({ product }: { product: ShellProduct }) {
   if (segment !== product.name) return <NotFound />;
   const target = shell.redirect(location, { productRoute: true });
   if (target) return <ClientRedirect to={target} replace />;
-  return <ProductRoute product={product} />;
+  return <ProductStream product={product} />;
 }
 
 function FallbackRoute() {

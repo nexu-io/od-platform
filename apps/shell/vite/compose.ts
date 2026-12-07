@@ -29,12 +29,20 @@ interface ComposedProduct {
   manifest: ProductManifest;
   /** `<package>/<expose without ./>`, the module the shell imports to mount the product. */
   specifier: string;
+  stream?: { expose: string; specifier: string };
 }
 
-export function composeProducts(compositionFile: string | undefined, metadataOnly = false): Plugin {
+export function composeProducts(
+  compositionFile: string | undefined,
+  { server = false, stream: streamEnabled = false } = {},
+): Plugin {
   const file = compositionFile ? resolve(compositionFile) : undefined;
-  const products = file ? readComposition(file) : [];
-  const specifiers = new Set(products.map((product) => product.specifier));
+  const products = file ? readComposition(file, server, streamEnabled) : [];
+  const specifiers = new Set(
+    products.flatMap(({ specifier, stream }) =>
+      stream ? [specifier, stream.specifier] : [specifier],
+    ),
+  );
   return {
     name: "od:compose-products",
     config(config, { command }) {
@@ -58,19 +66,21 @@ export function composeProducts(compositionFile: string | undefined, metadataOnl
     },
     load(id) {
       if (id !== RESOLVED_ID) return null;
-      const entries = products.map(
-        ({ packageName, manifest, specifier }) =>
-          `  { packageName: ${JSON.stringify(packageName)}, manifest: ${JSON.stringify(manifest)}, ` +
-          (metadataOnly
-            ? `load: () => Promise.reject(new Error("Product code is client-only")) },`
-            : `load: () => import(${JSON.stringify(specifier)}) },`),
-      );
+      const entries = products.map(({ packageName, manifest, specifier, stream }) => {
+        const mount = server
+          ? '() => Promise.reject(new Error("Product mount is client-only"))'
+          : `() => import(${JSON.stringify(specifier)})`;
+        const view = stream
+          ? `, stream: { expose: ${JSON.stringify(stream.expose)}, load: () => import(${JSON.stringify(stream.specifier)}) }`
+          : "";
+        return `  { packageName: ${JSON.stringify(packageName)}, manifest: ${JSON.stringify(manifest)}, load: ${mount}${view} },`;
+      });
       return `export const packageProducts = [\n${entries.join("\n")}\n];\n`;
     },
   };
 }
 
-function readComposition(file: string): ComposedProduct[] {
+function readComposition(file: string, server: boolean, streamEnabled: boolean): ComposedProduct[] {
   const composition: unknown = JSON.parse(readFileSync(file, "utf8"));
   const packages = (composition as { products?: unknown }).products;
   if (!Array.isArray(packages) || !packages.every((name) => typeof name === "string")) {
@@ -94,7 +104,17 @@ function readComposition(file: string): ComposedProduct[] {
     seen.set(valid.name, packageName);
     const packageFile = findPackageJSON(pathToFileURL(manifestPath).href) ?? manifestPath;
     const packageDir = dirname(realpathSync(packageFile));
+    const app = valid.od.app;
+    const entry = server ? app?.server : app?.hydrate;
+    const stream =
+      streamEnabled &&
+      entry?.version === "1" &&
+      app?.server?.version === "1" &&
+      app.hydrate?.version === "1"
+        ? { expose: entry.expose, specifier: `${packageName}/${entry.expose.slice(2)}` }
+        : undefined;
     return {
+      ...(stream && { stream }),
       packageName,
       packageDir,
       manifest: valid,

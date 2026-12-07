@@ -34,7 +34,7 @@
     },
     "fixtures/product-alpha": {
       "entry": ["vite.dev-runtime.config.ts!"],
-      "project": ["**/*.{ts,tsx,css}!"]
+      "project": ["**/*.{ts,tsx,css}!", "!build-remote.ts!"]
     },
     "e2e": {
       "project": ["**/*.ts", "!**!"],

@@ -10,6 +10,8 @@ import { LoadingSkeleton, manifestSkeleton } from "../ui/LoadingSkeleton.tsx";
 import { shellRoutes } from "../ui/routes.tsx";
 import { ShellApp } from "../ui/ShellApp.tsx";
 import { bootstrapId, type ShellBootstrap } from "./bootstrap.ts";
+import { prepareProductStream, type ProductStreamOptions } from "./product-server.ts";
+import { StreamContext } from "./slots.ts";
 import { requestPreferences } from "./preferences.ts";
 
 const root = '<div id="root"></div>';
@@ -32,7 +34,12 @@ function requestHistory(href: string): HistoryCoordinator {
   };
 }
 
-export function createShellRenderer(html: string, rawRegistry: unknown, hydrate = true) {
+export function createShellRenderer(
+  html: string,
+  rawRegistry: unknown,
+  hydrate = true,
+  productOptions?: ProductStreamOptions,
+) {
   const registry = parsePublicRegistry(rawRegistry);
   const rootStart = html.indexOf(root);
   const module = /<script type="module"[^>]* src="(\/assets\/[\w.-]+\.js)"/.exec(html)?.[1];
@@ -42,7 +49,12 @@ export function createShellRenderer(html: string, rawRegistry: unknown, hydrate 
   const head = html
     .slice(0, rootStart)
     .replace("</head>", `<link rel="modulepreload" href="${module}"></head>`);
-  const tail = encoder.encode("</div>" + html.slice(rootStart + root.length));
+  const ending = html.slice(rootStart + root.length);
+  const tail = encoder.encode("</div>" + ending);
+  const moduleTag = new RegExp(
+    `<script type="module"[^>]* src="${module.replaceAll(".", "\\.")}"[^>]*></script>\\s*`,
+  );
+  const streamTail = encoder.encode("</div>" + ending.replace(moduleTag, ""));
 
   return async (request: Request) => {
     const { pathname, search } = new URL(request.url);
@@ -62,9 +74,22 @@ export function createShellRenderer(html: string, rawRegistry: unknown, hydrate 
     });
     await shell.i18n.loadMessages();
 
-    const data: ShellBootstrap = { registry, document: { href, locale, theme, hydrate } };
+    const productStream =
+      hydrate && productOptions
+        ? prepareProductStream(shell.products, request, locale, productOptions)
+        : undefined;
+    const data: ShellBootstrap = {
+      registry,
+      document: {
+        href,
+        locale,
+        theme,
+        hydrate,
+        ...(productStream && { stream: productStream.plan }),
+      },
+    };
     const state = JSON.stringify(data).replaceAll("<", "\\u003c");
-    const prefix = head
+    const prefix = (productStream ? head.replace(moduleTag, "") : head)
       .replace(/<html lang="[^"]+"/, `<html lang="${locale}" data-od-ssr`)
       .replace('data-theme="dark"', `data-theme="${theme}"`)
       .replace(
@@ -84,22 +109,32 @@ export function createShellRenderer(html: string, rawRegistry: unknown, hydrate 
     const skeleton = manifestSkeleton(product?.manifest);
     const contents = hydrate ? (
       <ShellApp shell={shell} theme={null} leavePrompt={leavePrompt} prototype hydrating>
-        <StaticRouterProvider router={router} context={context} hydrate={false} />
+        <StreamContext value={productStream?.context ?? null}>
+          <StaticRouterProvider router={router} context={context} hydrate={false} />
+        </StreamContext>
       </ShellApp>
     ) : skeleton ? (
       <LoadingSkeleton kind={skeleton} label="Loading…" />
     ) : null;
-    const stream = await renderToReadableStream(contents, { signal: request.signal });
+    const stream = await renderToReadableStream(contents, {
+      signal: request.signal,
+      ...(productStream && { bootstrapModules: [module] }),
+      onError() {
+        if (!request.signal.aborted) console.warn("od-platform shell: SSR render error");
+      },
+    });
     return stream.pipeThrough(
       new TransformStream({
         start(controller) {
           controller.enqueue(opening);
         },
         transform(chunk, controller) {
+          productStream?.observe(chunk);
           controller.enqueue(chunk);
         },
         flush(controller) {
-          controller.enqueue(tail);
+          productStream?.finish();
+          controller.enqueue(productStream ? streamTail : tail);
         },
       }),
     );

@@ -11,7 +11,11 @@ export default defineConfig({
   plugins: [react(), tailwind(), stripPropertiesFallback(), importOwnCss()],
   build: {
     target: "es2024",
-    lib: { entry: { app: "src/app.tsx" }, formats: ["es"], cssFileName: "app" },
+    lib: {
+      entry: { app: "src/app.tsx", Server: "src/stream-server.ts", Hydrate: "src/stream-view.tsx" },
+      formats: ["es"],
+      cssFileName: "app",
+    },
     rolldownOptions: {
       external: [
         /^react(?:\/|$)/,
@@ -31,7 +35,7 @@ function importOwnCss(): Plugin {
     generateBundle(_options, bundle) {
       const css = Object.keys(bundle).filter((file) => file.endsWith(".css"));
       for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== "chunk" || !chunk.isEntry) continue;
+        if (chunk.type !== "chunk" || chunk.name !== "app") continue;
         chunk.code = `${css.map((file) => `import "./${file}";`).join("\n")}\n${chunk.code}`;
       }
     },

@@ -84,8 +84,21 @@ export interface ProductNavItem {
 /** The product's user interface: one mount point, under `/<name>`. */
 export interface ProductApp {
   mount: ProductMountEntry;
+  /** Paired React entry that hydrates the server view inside the host root. */
+  hydrate?: ProductMountEntry;
+  /** Optional public first render. The host matches exact product-relative paths. */
+  server?: ProductServerEntry;
   /** Optional navigation entries for the shell's frame. */
   nav?: ProductNavItem[];
+}
+
+export interface ProductServerEntry extends ProductMountEntry {
+  routes: {
+    path: string;
+    timeoutMs: number;
+    /** Named anonymous GETs relative to the registered product service. */
+    data?: Record<string, string>;
+  }[];
 }
 
 export interface LegacyStorageKey {
@@ -156,7 +169,10 @@ const LEGACY_PATTERN = stringRule(`${LEGACY_EXACT.pattern.slice(0, -1)}\\*$`);
 const KNOWN_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "": ["$schema", "specVersion", "name", "title", "title_i18n", "version", "od"],
   od: ["kind", "capabilities", "optionalCapabilities", "app", "tracking", "storage"],
-  "od.app": ["mount", "nav"],
+  "od.app": ["mount", "hydrate", "server", "nav"],
+  "od.app.hydrate": ["expose", "version"],
+  "od.app.server": ["expose", "version", "routes"],
+  "od.app.server.routes[]": ["path", "timeoutMs", "data"],
   "od.app.mount": ["expose", "version"],
   "od.app.nav[]": ["path", "label", "label_i18n"],
   "od.tracking": ["product"],
@@ -266,15 +282,9 @@ function validateLocalizedText(value: unknown, path: string): ManifestProblem[] 
 function validateApp(app: unknown): ManifestProblem[] {
   if (!isPlainObject(app)) return [problem("od.app", "must be an object", app)];
   const problems: ManifestProblem[] = [];
-  const mount = app.mount;
-  if (isPlainObject(mount)) {
-    problems.push(
-      ...validateString(mount.expose, "od.app.mount.expose", EXPOSE),
-      ...validateString(mount.version, "od.app.mount.version", ENTRY_VERSION),
-    );
-  } else {
-    problems.push(problem("od.app.mount", 'must be an object with "expose" and "version"', mount));
-  }
+  problems.push(...validateEntry(app.mount, "od.app.mount"));
+  if ("hydrate" in app) problems.push(...validateEntry(app.hydrate, "od.app.hydrate"));
+  if ("server" in app) problems.push(...validateServer(app.server));
   if ("nav" in app) {
     if (Array.isArray(app.nav)) {
       app.nav.forEach((item: unknown, index) => {
@@ -284,6 +294,54 @@ function validateApp(app: unknown): ManifestProblem[] {
       problems.push(problem("od.app.nav", "must be an array of navigation entries", app.nav));
     }
   }
+  return problems;
+}
+
+function validateEntry(entry: unknown, path: string): ManifestProblem[] {
+  if (!isPlainObject(entry))
+    return [problem(path, 'must be an object with "expose" and "version"', entry)];
+  return [
+    ...validateString(entry.expose, `${path}.expose`, EXPOSE),
+    ...validateString(entry.version, `${path}.version`, ENTRY_VERSION),
+  ];
+}
+
+function validateServer(entry: unknown): ManifestProblem[] {
+  const path = "od.app.server";
+  const problems = validateEntry(entry, path);
+  if (!isPlainObject(entry)) return problems;
+  if (!Array.isArray(entry.routes) || entry.routes.length === 0)
+    return [...problems, problem(`${path}.routes`, "must be a nonempty array", entry.routes)];
+  entry.routes.forEach((route: unknown, index) => {
+    const at = `${path}.routes[${index}]`;
+    if (!isPlainObject(route)) {
+      problems.push(problem(at, "must be an object", route));
+      return;
+    }
+    problems.push(...validateString(route.path, `${at}.path`, NAV_PATH));
+    if (
+      typeof route.timeoutMs !== "number" ||
+      !Number.isInteger(route.timeoutMs) ||
+      route.timeoutMs < 1 ||
+      route.timeoutMs > 10_000
+    )
+      problems.push(
+        problem(`${at}.timeoutMs`, "must be an integer from 1 to 10000", route.timeoutMs),
+      );
+    if (!("data" in route)) return;
+    if (!isPlainObject(route.data)) {
+      problems.push(problem(`${at}.data`, "must be an object", route.data));
+      return;
+    }
+    for (const [key, value] of Object.entries(route.data)) {
+      if (
+        !NAMESPACE.re.test(key) ||
+        typeof value !== "string" ||
+        !/^\/api\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/u.test(value)
+      )
+        problems.push(problem(`${at}.data.${key}`, "must name a static /api/ endpoint", value));
+    }
+  });
   return problems;
 }
 

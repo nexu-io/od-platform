@@ -30,6 +30,7 @@ export interface ProductSource {
   manifest: unknown;
   /** Loads the module `od.app.mount.expose` names (`./App`). */
   load(expose: string): Promise<unknown>;
+  stream?: { expose: string; load: () => Promise<unknown> };
 }
 
 export interface ProductLoader {
@@ -41,6 +42,7 @@ export interface PackageProduct {
   packageName: string;
   manifest: unknown;
   load: () => Promise<unknown>;
+  stream?: ProductSource["stream"];
 }
 
 /** Products built into the shell, by manifest `name`. */
@@ -55,6 +57,7 @@ export function packageLoader(products: readonly PackageProduct[]): ProductLoade
     const expose = manifest.od?.app?.mount?.expose;
     byName.set(manifest.name, {
       kind: "package",
+      ...(product.stream && { stream: product.stream }),
       manifest: product.manifest,
       load: (requested) =>
         requested === expose

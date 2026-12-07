@@ -17,6 +17,10 @@ export const campaignsPath: string | URL =
 export const shellDir = process.env.OD_SHELL_DIR;
 export const shellSsrEnabled = process.env.OD_SHELL_SSR === "1";
 
+export const productSsrEnabled = process.env.OD_PRODUCT_SSR === "1";
+export const alphaSsrServer = process.env.OD_SSR_ALPHA_SERVER;
+export const alphaSsrClient = process.env.OD_SSR_ALPHA_CLIENT;
+
 const DOCUMENT_HEADERS = [
   [
     "Content-Security-Policy-Report-Only",

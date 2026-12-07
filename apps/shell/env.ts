@@ -16,3 +16,5 @@ export const gatewayUrl = process.env.OD_GATEWAY_URL ?? "http://localhost:8787";
  * `vite/compose.ts`). Unset, the shell builds and starts with no product.
  */
 export const compositionFile = process.env.OD_COMPOSE;
+
+export const compositionSsr = process.env.OD_COMPOSE_SSR === "1";

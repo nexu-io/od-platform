@@ -3,6 +3,8 @@ import { isShellLocale, type ShellLocale } from "../../../../registry/shell-loca
 import { parsePublicRegistry, type ShellRegistry } from "../registry.ts";
 import { isDocumentTheme, type DocumentTheme } from "./preferences.ts";
 
+import { readStreamPlan, type StreamPlan } from "./slots.ts";
+
 export const bootstrapId = "od-shell-bootstrap";
 
 type InitialDocument = {
@@ -10,6 +12,7 @@ type InitialDocument = {
   locale: ShellLocale;
   theme: DocumentTheme;
   hydrate: boolean;
+  stream?: StreamPlan;
 };
 
 export type ShellBootstrap = {
@@ -34,7 +37,9 @@ export function readBootstrap(
     )
       return;
     const registry = parsePublicRegistry(raw.registry);
-    if (registry) return { registry, document: { href, locale, theme, hydrate } };
+    const stream = readStreamPlan(raw.document.stream);
+    if (registry)
+      return { registry, document: { href, locale, theme, hydrate, ...(stream && { stream }) } };
   } catch {
     // fail-open: an unreadable payload uses the regular registry request.
     return;

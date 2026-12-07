@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react";
 import { Features } from "lightningcss";
 import { defineConfig } from "vite";
 import migration from "../gateway/src/migration.json" with { type: "json" };
-import { compositionFile, gatewayUrl } from "./env.ts";
+import { compositionFile, compositionSsr, gatewayUrl } from "./env.ts";
 import { composeProducts } from "./vite/compose.ts";
 import { hostStyles } from "./vite/host-styles.ts";
 import { initialTheme } from "./vite/initial-theme.ts";
@@ -32,7 +32,7 @@ export default defineConfig({
     initialTheme(),
     hostStyles(fileURLToPath(new URL("src", import.meta.url))),
     // Product packages built into the shell (B4); none unless OD_COMPOSE names a file.
-    composeProducts(compositionFile),
+    composeProducts(compositionFile, { stream: compositionSsr }),
   ],
   // No build.target: Vite's default, `baseline-widely-available` (Chrome and Edge 111, Firefox
   // 114, Safari and iOS 16.4). The browsers the shell supports are decided in B3-1, not here.

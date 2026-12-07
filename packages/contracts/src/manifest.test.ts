@@ -42,6 +42,13 @@ function withOd(od: Record<string, unknown>) {
 const mountEntry = { expose: "./App", version: "1" };
 const app = (fields: Record<string, unknown>) => withOd({ app: { mount: mountEntry, ...fields } });
 const mount = (fields: Record<string, unknown>) => app({ mount: { ...mountEntry, ...fields } });
+const hydrate = { expose: "./Hydrate", version: "1" };
+const server = {
+  expose: "./Server",
+  version: "1",
+  routes: [{ path: "/explore", timeoutMs: 1200, data: { catalog: "/api/template-catalog" } }],
+};
+
 const nav = (fields: Record<string, unknown>) =>
   app({ nav: [{ path: "/brand-kit", label: "Brand Kit", ...fields }] });
 
@@ -106,6 +113,32 @@ const corpus: [string, unknown][] = [
   ["same id required and optional", withOd({ optionalCapabilities: ["session@1"] })],
   // Optional fields: checked only when present; unknown sub-fields are allowed.
   ["app with a mount entry", app({})],
+  ["paired streaming entries", app({ hydrate, server })],
+  ["server metadata without hydrate", app({ server })],
+  ["invalid hydrate module", app({ hydrate: { ...hydrate, expose: "../Server" }, server })],
+  [
+    "invalid streaming timeout",
+    app({ hydrate, server: { ...server, routes: [{ path: "/explore", timeoutMs: 0 }] } }),
+  ],
+  [
+    "invalid streaming path",
+    app({
+      hydrate,
+      server: { ...server, routes: [{ path: "/explore?detail=1", timeoutMs: 500 }] },
+    }),
+  ],
+  [
+    "invalid streaming dependency",
+    app({
+      hydrate,
+      server: {
+        ...server,
+        routes: [
+          { path: "/explore", timeoutMs: 500, data: { catalog: "https://example.invalid" } },
+        ],
+      },
+    }),
+  ],
   ["app without a mount entry", withOd({ app: {} })],
   ["app not object", withOd({ app: [] })],
   ["mount not object", app({ mount: "./App" })],

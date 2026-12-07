@@ -9,6 +9,8 @@ import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { createShell } from "./shell.ts";
 import { bootstrapId, readBootstrap } from "./ssr/bootstrap.ts";
+import { createClientStream } from "./ssr/product-client.ts";
+import { StreamContext } from "./ssr/slots.ts";
 import { localeCookie, themeCookie } from "./ssr/preferences.ts";
 import { installShellTelemetry } from "./tracking/shell-events.ts";
 import { createLeavePrompt } from "./ui/LeaveDialog.tsx";
@@ -136,6 +138,10 @@ async function start(container: HTMLElement) {
     startSession();
     shell.campaigns.start();
   };
+  const stream =
+    hydrating && initial.stream
+      ? createClientStream(initial.stream, initial.href, initial.locale, shell.products)
+      : null;
   const app = (
     <ShellApp
       shell={shell}
@@ -143,9 +149,12 @@ async function start(container: HTMLElement) {
       leavePrompt={leavePrompt}
       prototype={!!initial}
       hydrating={hydrating}
+      {...(stream?.hydration && { streamHydration: stream.hydration })}
       {...(hydrating && { onHydrated })}
     >
-      <RouterProvider router={router} />
+      <StreamContext value={stream}>
+        <RouterProvider router={router} />
+      </StreamContext>
     </ShellApp>
   );
   if (root) {

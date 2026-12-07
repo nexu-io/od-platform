@@ -4,7 +4,10 @@ import type { Socket } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { createGateway } from "./app.ts";
 import {
+  alphaSsrClient,
+  alphaSsrServer,
   campaignsPath,
+  productSsrEnabled,
   readPort,
   readShellHeaders,
   readShutdownTimeout,
@@ -32,7 +35,20 @@ try {
 const registry = parseRegistry(await readFile(registryPath, "utf8"));
 
 let draining = false;
-const shellSsr = shellSsrEnabled && shellDir ? await loadShellSsr(shellDir) : undefined;
+const productOptions = productSsrEnabled
+  ? {
+      fetchPublic: fetch,
+      services: new Map(
+        registry.products.flatMap(({ name, serviceUrl }) =>
+          serviceUrl ? [[name, serviceUrl] as const] : [],
+        ),
+      ),
+      ...(alphaSsrServer &&
+        alphaSsrClient && { alphaRemote: { server: alphaSsrServer, client: alphaSsrClient } }),
+    }
+  : undefined;
+const shellSsr =
+  shellSsrEnabled && shellDir ? await loadShellSsr(shellDir, productOptions) : undefined;
 const app = createGateway({
   registry,
   campaignsPath,

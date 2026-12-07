@@ -29,6 +29,25 @@ replaces its header's default value and a blank value leaves the header out. Val
 printable ASCII on one line for the gateway to start. The defaults are in
 [the shell guide](../../docs/shell.md#gateway-response-headers).
 
+## Local streaming SSR prototype
+
+Build matching client and SSR shell artifacts using the same `OD_COMPOSE` file and
+`OD_COMPOSE_SSR=1`. Build the SSR artifact with `apps/shell/vite/ssr.config.ts` into
+`${OD_SHELL_DIR}-ssr`. Start the gateway with `OD_SHELL_SSR=1` for the streamed shell or
+add `OD_PRODUCT_SSR=1` to enable manifest-declared product views. These switches default to off.
+
+When the local registry and composition include Motion and the Alpha fixture, a request to
+`/motion/explore` streams the two views in independent Suspense boundaries. Each product's
+manifest declares the anonymous dependencies and deadline for its eligible route. The gateway
+writes an `od_ssr_boundary` completion event with the product, outcome and elapsed milliseconds.
+
+To use Federation for Alpha, run `pnpm --filter @opendesignai/fixture-product-alpha build:remote`
+after building the fixture package. Serve `dist/remote/server` and `dist/remote/client` over HTTP
+on `127.0.0.1` and point `OD_SSR_ALPHA_SERVER` and `OD_SSR_ALPHA_CLIENT` at their respective
+`remoteEntry.js` URLs. Both flags default to unset. Keep React and React DOM on the identical
+version in the shell and fixture builds. The remote server entry executes with gateway process
+permissions and is limited to a trusted local fixture for this experiment.
+
 ## Routing and cache behavior
 
 | Request                                                                                         | Result                                                                                                                                          |
