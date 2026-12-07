@@ -83,3 +83,25 @@ it("accepts a successor from a modern peer while its storage write is still prop
   channel.dispatchEvent(new MessageEvent("message", { data: login }));
   expect(onChange).toHaveBeenCalledExactlyOnceWith("login");
 });
+
+it("applies a stored peer logout before revalidation on window focus", () => {
+  const storage = persistence();
+  const listen = vi.spyOn(window, "addEventListener");
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const received: string[] = [];
+  const sync = sessionSync(
+    storage,
+    (type) => received.push(type),
+    undefined,
+    () => received.push("visible"),
+  );
+  sync.start();
+  sessionSync(storage, () => {}).publish("logout");
+
+  const onFocus = listen.mock.calls.find(([type]) => type === "focus")?.[1];
+  if (typeof onFocus !== "function") throw new Error("Missing focus listener");
+  onFocus(new Event("focus"));
+
+  expect(received).toEqual(["logout", "visible"]);
+  vi.restoreAllMocks();
+});

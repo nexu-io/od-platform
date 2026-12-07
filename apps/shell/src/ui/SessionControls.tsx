@@ -9,9 +9,10 @@ export function SessionControls() {
     session.snapshot,
   );
   if (!session.configured || loading) return null;
+  const statusMessage = message && t(message);
 
   return (
-    <div className="od:ml-auto od:flex od:flex-wrap od:items-center od:gap-3 od:text-sm">
+    <div className="od-session-controls">
       {account.state === "signed-in" && (
         <>
           {account.workspace && workspaces.length > 1 && (
@@ -28,7 +29,11 @@ export function SessionControls() {
               ))}
             </select>
           )}
-          {account.user?.name ?? account.user?.email}
+          {account.user && (
+            <span className="od-account-name" title={account.user.name ?? account.user.email}>
+              {account.user.name ?? account.user.email}
+            </span>
+          )}
           {session.canSignIn && (
             <button type="button" disabled={busy} onClick={() => void session.signOut()}>
               {t("Sign out")}
@@ -51,7 +56,11 @@ export function SessionControls() {
           )}
         </span>
       )}
-      {message && <span role="status">{t(message)}</span>}
+      {statusMessage && (
+        <span role="status" title={statusMessage}>
+          {statusMessage}
+        </span>
+      )}
     </div>
   );
 }

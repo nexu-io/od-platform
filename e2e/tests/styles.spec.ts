@@ -75,7 +75,7 @@ test("a mounted product fills the viewport below shell chrome and shell pages ke
   expect(
     await product.evaluate((element) => {
       const box = element.getBoundingClientRect();
-      const mainBox = element.closest("main")!.getBoundingClientRect();
+      const mainBox = element.closest(".od-frame__main")!.getBoundingClientRect();
       return {
         startsAtMain: Math.abs(box.top - mainBox.top) < 1,
         fillsWidth: box.left === 0 && box.right === document.documentElement.clientWidth,

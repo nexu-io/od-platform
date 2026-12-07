@@ -111,7 +111,7 @@ describe("the shell frame", () => {
       expect(container.querySelector("header")).not.toBeNull();
       await act(() => router.navigate("/alpha"));
       expect(container.querySelector("[data-testid=route-error]")).toBeNull();
-      expect(container.querySelector("main h1")?.textContent).toBe("Product");
+      expect(container.querySelector('[role="main"] h1')?.textContent).toBe("Product");
     } finally {
       await act(() => shell.i18n.setLocale({ locale: "en" }));
       await dispose();

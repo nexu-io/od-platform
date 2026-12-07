@@ -63,6 +63,26 @@ it("deletes account-owned work when a refresh reaches the signed-out screen", as
   expect(session.intents.read()).toBeNull();
 });
 
+it("keeps the account during a transient resume failure and holds its draft on expiration", async () => {
+  const resume = observeVisibility();
+  const service = stubService();
+  const { session } = setup({ track: noTrack });
+  session.start();
+  await session.getAccount();
+  session.intents.save(intent);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+  service.setAccount(undefined);
+  resume();
+  expect((await session.getAccount()).state).toBe("signed-in");
+  expect(session.intents.read()?.intent).toEqual(intent);
+
+  service.setAccount(null);
+  resume();
+  expect((await session.getAccount()).state).toBe("reauth-required");
+  expect(session.snapshot().hasDraft).toBe(true);
+});
+
 it.each(["user-a", "user-b"])("holds draft contents until reauthentication as %s", async (id) => {
   const service = stubService();
   const storage = persistence();

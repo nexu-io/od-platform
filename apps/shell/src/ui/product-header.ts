@@ -1,0 +1,116 @@
+import type { Dispatch, ReactNode, SetStateAction } from "react";
+
+type ProductHeader = {
+  product: string;
+  owner: string;
+  brand: HTMLElement;
+  actions: HTMLElement;
+  main: HTMLElement;
+};
+
+export type SetProductHeader = Dispatch<SetStateAction<ProductHeader | null>>;
+
+export type ProductHeaderContext = {
+  header: ProductHeader | null;
+  setHeader: SetProductHeader;
+  brand: ReactNode;
+  actions: ReactNode;
+};
+
+const slotMarker = "[data-od-header-slot]";
+const mainMarker = 'main:not([role]), [role="main"]';
+const contentMarker = "[data-od-content]";
+const hidden = '[hidden], [inert], [aria-hidden="true"]';
+
+function includesMarker(node: Node, selector: string) {
+  return node instanceof Element && (node.matches(selector) || node.querySelector(selector));
+}
+
+export function connectProductHeader(
+  root: HTMLElement,
+  product: string,
+  owner: string,
+  setHeader: SetProductHeader,
+) {
+  let current: ProductHeader | null = null;
+  let shellLandmark: HTMLElement | undefined;
+  let hasSlots = false;
+  function setLandmark(target: HTMLElement | undefined) {
+    if (shellLandmark === target) return;
+    shellLandmark?.removeAttribute("role");
+    shellLandmark = target;
+    shellLandmark?.setAttribute("role", "main");
+  }
+
+  function clear() {
+    const previous = current;
+    current = null;
+    setLandmark(undefined);
+    if (previous) setHeader((header) => (header === previous ? null : header));
+  }
+
+  function read() {
+    const brand = root.querySelector<HTMLElement>('[data-od-header-slot="brand"]');
+    const actions = root.querySelector<HTMLElement>('[data-od-header-slot="actions"]');
+    hasSlots = Boolean(brand || actions);
+    const header = brand?.closest("header");
+    if (
+      !brand ||
+      !actions ||
+      !header ||
+      !root.contains(header) ||
+      actions.closest("header") !== header ||
+      brand.closest(hidden) ||
+      actions.closest(hidden)
+    ) {
+      clear();
+      return;
+    }
+    const fallback = root.querySelector<HTMLElement>(contentMarker);
+    const landmark = Array.from(root.querySelectorAll<HTMLElement>(mainMarker)).find(
+      (element) => element !== fallback && !element.closest(hidden),
+    );
+    const main = landmark ?? fallback;
+    if (!main || main.closest(hidden)) {
+      clear();
+      return;
+    }
+    setLandmark(landmark ? undefined : (fallback ?? undefined));
+    if (current?.brand === brand && current.actions === actions && current.main === main) return;
+    current = { product, owner, brand, actions, main };
+    setHeader(current);
+  }
+
+  const observer = new MutationObserver((changes) => {
+    const selector = hasSlots ? `${slotMarker}, ${mainMarker}, ${contentMarker}` : slotMarker;
+    if (
+      changes.some((change) =>
+        change.type === "attributes"
+          ? change.attributeName === "data-od-header-slot" ||
+            change.target === current?.main ||
+            includesMarker(change.target, selector)
+          : [...change.addedNodes, ...change.removedNodes].some((node) =>
+              includesMarker(node, selector),
+            ),
+      )
+    )
+      read();
+  });
+  observer.observe(root, {
+    childList: true,
+    subtree: true,
+    attributeFilter: [
+      "data-od-header-slot",
+      "data-od-content",
+      "hidden",
+      "inert",
+      "aria-hidden",
+      "role",
+    ],
+  });
+  read();
+  return () => {
+    observer.disconnect();
+    clear();
+  };
+}

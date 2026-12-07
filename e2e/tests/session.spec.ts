@@ -155,6 +155,28 @@ const test = base.extend<{
 const account = (page: Page) => page.getByLabel("Product account", { exact: true });
 const accountEvent = (page: Page) => page.getByLabel("Product account event");
 
+test("updates the combined header and product when a session starts outside the shell", async ({
+  page,
+  upstream,
+}) => {
+  await page.goto("/alpha/explore?productHeader");
+  const header = page.getByRole("banner", { name: "Alpha header" });
+  const signIn = header.getByRole("button", { name: "Sign in", exact: true });
+  await expect(signIn).toBeVisible();
+  await expect(account(page)).toContainText('"state":"signed-out"');
+
+  upstream.signedIn = true;
+  const summary = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === `${prefix}/account/summary` && url.search === "";
+  });
+  await page.locator("body").dispatchEvent("visibilitychange", { bubbles: true });
+  expect((await summary).status()).toBe(200);
+  await expect(header.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(signIn).toHaveCount(0);
+  await expect(accountEvent(page)).toContainText('"state":"signed-in"');
+});
+
 test("provides the session bridge and restores a pending intent after interactive login", async ({
   page,
   upstream,

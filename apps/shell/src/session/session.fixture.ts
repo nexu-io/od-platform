@@ -81,12 +81,17 @@ export function stubService() {
     authMode?: string;
     upgradeHandoffEnabled?: boolean;
   };
-  let account: Account | null = { authenticated: true, user: { id: "user-a", appUserId: "app-a" } };
+  let account: Account | null | undefined = {
+    authenticated: true,
+    user: { id: "user-a", appUserId: "app-a" },
+  };
   const batches: unknown[] = [];
   const request = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input), location.origin);
-    if (url.pathname === `${product}/account/summary`)
+    if (url.pathname === `${product}/account/summary`) {
+      if (account === undefined) return Response.json({}, { status: 503 });
       return account ? Response.json(account) : Response.json({}, { status: 401 });
+    }
     if (url.pathname === `${auth}/logout` && init?.method === "POST") {
       account = null;
       return Response.json({ ok: true });
@@ -104,7 +109,7 @@ export function stubService() {
   return {
     batches,
     request,
-    setAccount(value: Account | null) {
+    setAccount(value: Account | null | undefined) {
       account = value;
     },
   };
