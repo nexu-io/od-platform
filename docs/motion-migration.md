@@ -191,7 +191,8 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
   Skills, Scenarios and Brand kit included. The MCP setup page is Motion's during the pilot; its
   final owner is decided together with C6. Settings and the 404 page are the shell's; the
   settings page's MCP section (`/settings/mcp`) only links to `/motion/mcp-setup` during the
-  pilot. `/game` and `/studios/game` are Game's.
+  pilot. Game owns `/game` and `/studios/game` when enabled. Motion serves these bookmarks
+  when Game is disabled and Motion is enabled.
 - **`/` is the shell's.** It leads to the registry's `home`, which is `/motion/explore` during
   the pilot, as `/` leads to `/explore` today; without `home`, or when `home` leads into a
   product that is not enabled, to the first enabled product that can load, else the first
@@ -219,25 +220,28 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
 | agent          | `/agent` (67), `/super-agent` (68), a placeholder                                                                                                    | `/motion/agent`, `/motion/super-agent`                                                                                                                             | Motion                                               |
 | mcp            | `/mcp-setup` (82), `/mcp-setup/:client` (83)                                                                                                         | `/motion/mcp-setup`, `/motion/mcp-setup/:client`                                                                                                                   | Motion during the pilot; final owner decided with C6 |
 
-URLs that are not Motion's:
+Shell URLs:
 
 | Current URL                                 | New URL                                                                       | Owner |
 | ------------------------------------------- | ----------------------------------------------------------------------------- | ----- |
 | `/settings` (80), `/settings/:section` (81) | unchanged                                                                     | shell |
 | `/404` (87), `*` (88)                       | unchanged                                                                     | shell |
 | `/` (47, redirects to `/explore` today)     | `/`, redirecting to the registry's `home`, `/motion/explore` during the pilot | shell |
-| `/game` (66), `/studios/game` (61)          | `/game`                                                                       | Game  |
-| `/studios/game/*`, `/motion/studios/game/*` | `/game/*`                                                                     | Game  |
 
-`/studios/game` goes to `/game`, ahead of Motion's `/studios/:studioId`: the shell's matcher
-prefers a static segment to a parameter, whatever the order of the rules. After the move the
-two products no longer share `/studios`.
+Game bookmarks keep their query strings and fragments in both configurations.
 
-When Game is enabled, the shell also redirects `/motion/studios/game` and preserves subpaths,
-query strings and fragments from both bookmark forms. When Motion is enabled and Game is
-disabled, `/game` and its subpaths retain Motion's cached redirects. With `OD_SHELL_DIR` set,
-GET and HEAD navigation accepting HTML at their `/studios/game` destinations loads the shell.
-The gateway still forwards other GET and HEAD requests at those destinations to Motion.
+| Bookmark                 | Game enabled | Game disabled, Motion enabled |
+| ------------------------ | ------------ | ----------------------------- |
+| `/game`                  | `/game`      | `/motion/studios/game`        |
+| `/game/*`                | `/game/*`    | `/motion/studios/game/*`      |
+| `/studios/game`          | `/game`      | `/motion/studios/game`        |
+| `/studios/game/*`        | `/game/*`    | `/motion/studios/game/*`      |
+| `/motion/studios/game/*` | `/game/*`    | `/motion/studios/game/*`      |
+
+With Game disabled and Motion enabled, the gateway preserves Motion's cached redirects
+from `/game` and its subpaths to `/studios/game` and its subpaths. With `OD_SHELL_DIR` set,
+HTML navigation to those destinations loads the shell and follows the Motion rule above.
+The gateway forwards other GET and HEAD requests at those destinations to Motion.
 
 Old `/settings/providers` links and root bookmarks with `page=settings&section=providers` both
 open the shell's Models section. Other supported settings sections retain their shell URLs.

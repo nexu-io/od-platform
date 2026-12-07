@@ -16,7 +16,12 @@ export interface RedirectRule {
 }
 
 export interface RedirectTable {
-  sections: { product: string; rules: RedirectRule[] }[];
+  sections: {
+    product: string;
+    unlessEnabled?: string;
+    productBookmarks?: Record<string, string>;
+    rules: RedirectRule[];
+  }[];
 }
 
 export interface Redirect {

@@ -102,8 +102,16 @@ export function createShell(options: ShellOptions): Shell {
   );
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
-  const rules = compileRedirects(redirectTable as RedirectTable);
-  const productBookmarks = Object.entries(redirectTable.productBookmarks);
+  const productsByName = new Map(products.map((product) => [product.name, product]));
+  const sections = (redirectTable as RedirectTable).sections.filter(
+    ({ product, unlessEnabled }) =>
+      productsByName.has(product) &&
+      (unlessEnabled === undefined || !productsByName.has(unlessEnabled)),
+  );
+  const rules = compileRedirects({ sections });
+  const productBookmarks = sections.flatMap((section) =>
+    Object.entries(section.productBookmarks ?? {}),
+  );
   const storageSettings = new Map(
     products.flatMap(({ name, manifest }) =>
       manifest?.od.storage ? [[name, manifest.od.storage]] : [],
@@ -117,7 +125,6 @@ export function createShell(options: ShellOptions): Shell {
   });
   const tracking = createTracking(registry.services?.product, persistence.shell);
   const home = resolveHome(registry.home, products);
-  const productsByName = new Map(products.map((product) => [product.name, product]));
   const trackingProduct = (product: string) => {
     const manifest = productsByName.get(product)?.manifest;
     return manifest ? productBinding(manifest).trackingProduct : product;
@@ -296,8 +303,7 @@ export function createShell(options: ShellOptions): Shell {
       if (bookmark) targetPath = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
       else if (pathname === "/" && isCheckoutHome(location.search, location.hash))
         targetPath = "/explore";
-      const found = matchRedirect(rules, { ...location, pathname: targetPath });
-      return found && products.some((p) => p.name === found.product) ? found.to : null;
+      return matchRedirect(rules, { ...location, pathname: targetPath })?.to ?? null;
     },
     providersFor(product, guardActive = () => true) {
       const host: ChromeHost = {

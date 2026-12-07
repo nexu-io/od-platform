@@ -549,15 +549,14 @@ remains after event delivery and the product did not confirm synchronously.
 
 ## Redirects
 
-`registry/redirects.json` is the redirect table for old URLs, one section per product, built
+`registry/redirects.json` groups old URLs into sections by destination product, built
 from the URL table in [Motion's migration](motion-migration.md#2-urls). The shell compiles it
 at startup (`src/routing/redirects.ts`):
 
 - Patterns are segments: static, `:param` or a final `*`. A target uses only the parameters
   of its pattern and must lie under its section's product.
-- The most specific rule wins segment by segment (static, then `:param`, then `*`), so the
-  order in the file does not matter: `/studios/game` → `/game` wins over
-  `/studios/:studioId`.
+- The most specific active rule wins segment by segment (static, then `:param`, then `*`).
+  The `/studios/game/*` rule takes precedence over `/studios/:studioId`.
 - The query string and the hash are kept; `*` keeps the rest of the path.
 - Checkout returns on `/` with `checkout=success` or `checkout=cancel` use the `/explore`
   rule after checking for legacy page, project and session bookmarks and the `templates=1`
@@ -565,10 +564,11 @@ at startup (`src/routing/redirects.ts`):
 - `{ "from": "/", "when": "query-or-hash" }` sends old links on `/` that carry a query string
   or a hash to `/motion/` as they are; Motion reads them (B3). `/` without either goes to
   `home`.
-- A rule applies only while its product is enabled. A rule whose new path is not an in-app
-  path (a parameter carried a backslash or an empty segment over) is dropped. The query and
-  the hash cannot change where the path leads and are not checked, so an old link with a
-  backslash there still redirects.
+- A section is active when its destination product is enabled and the product named by its
+  optional `unlessEnabled` field is disabled. Existing product routes take precedence, with the
+  aliases in active sections' `productBookmarks` also eligible for redirects.
+- The matcher drops destinations outside the app. Query strings and hashes pass through
+  as-is because they cannot change the destination path.
 
 The tests run every row of the migration table and check that the table in the document and
 the file agree (`src/routing/redirects.test.ts`).

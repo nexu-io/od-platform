@@ -9,7 +9,8 @@ import {
   type RedirectTable,
 } from "./redirects.ts";
 
-const rules = compileRedirects(table as RedirectTable);
+const sections = (table as RedirectTable).sections.filter(({ unlessEnabled }) => !unlessEnabled);
+const rules = compileRedirects({ sections });
 
 const at = (compiled: typeof rules, pathname: string) =>
   matchRedirect(compiled, { pathname, search: "", hash: "" })?.to;
@@ -104,7 +105,7 @@ describe("the redirect table (registry/redirects.json)", () => {
     expect(redirect(`${from}/`)?.to).toBe(to);
   });
 
-  it("uses every rule of the file", () => {
+  it("uses every rule when both Motion and Game are enabled", () => {
     const used = new Set([
       ...MIGRATION.map(([, from]) => redirect(from)?.rule),
       redirect("/?a")?.rule,
@@ -130,7 +131,7 @@ describe("the redirect table (registry/redirects.json)", () => {
 
   it("matches /studios/game before /studios/:studioId, whatever the order of the file", () => {
     const reversed = compileRedirects({
-      sections: (table as RedirectTable).sections.toReversed().map((section) => ({
+      sections: sections.toReversed().map((section) => ({
         ...section,
         rules: section.rules.toReversed(),
       })),
