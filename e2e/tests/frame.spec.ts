@@ -51,6 +51,10 @@ test("an unknown shell URL shows a 404 with a link back to the registry home", a
 });
 
 test("retries a slow registry before routing a product deep link", async ({ page }) => {
+  let registryRequests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/__od/registry") registryRequests++;
+  });
   await page.route(
     "**/__od/registry",
     async (route) => {
@@ -63,6 +67,7 @@ test("retries a slow registry before routing a product deep link", async ({ page
   await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible({
     timeout: 10_000,
   });
+  expect(registryRequests).toBe(2);
   await expect(page.getByTestId("not-found")).toHaveCount(0);
 });
 
