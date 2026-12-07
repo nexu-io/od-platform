@@ -1,33 +1,83 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-revisions=$(gh api --paginate --method GET \
-  "repos/$GITHUB_REPOSITORY/actions/workflows/publish-gateway-image.yml/runs" \
-  -f branch=main -f event=push -f status=success -F per_page=100 \
-  --jq '.workflow_runs[].head_sha')
-revisions=$(printf '%s\n' "$revisions" | awk -v head="$GITHUB_SHA" '$0 != head && !seen[$0]++ && ++count <= 3')
-
+history=.compose/asset-history
 container=
-trap 'if [[ -n "$container" ]]; then docker rm "$container" >/dev/null; fi' EXIT
-mkdir -p .compose/asset-history
-while read -r revision; do
-  if [[ -z "$revision" ]]; then continue; fi
-  case "$revision" in
-    sha256:*)
-      [[ "$revision" =~ ^sha256:[0-9a-f]{64}$ ]]
-      source="$IMAGE@$revision"
-      ;;
-    *)
-      [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-      source="$IMAGE:sha-$revision"
-      ;;
-  esac
-  target=".compose/asset-history/${revision#sha256:}"
-  if [[ -d "$target" ]]; then continue; fi
-  mkdir "$target"
-  docker pull --platform linux/amd64 "$source"
-  container=$(docker create --platform linux/amd64 "$source")
-  docker cp "$container:/app/shell/assets/." "$target"
+staging=
+cleanup() {
+  if [[ -n "$container" ]]; then docker rm "$container" >/dev/null; fi
+  if [[ -n "$staging" ]]; then rm -rf "$staging"; fi
+}
+trap cleanup EXIT
+mkdir -p "$history"
+
+resolve_digest() {
+  docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
+}
+
+release_digest() {
+  local run=$1 attempt=$2 revision=$3 event=$4 source result
+  while (( attempt > 0 )); do
+    source="$IMAGE:run-$run-$attempt"
+    if result=$(resolve_digest "$source" 2>&1); then
+      printf '%s\n' "$result"
+      return
+    fi
+    if [[ "$result" != "ERROR: $source: not found" ]]; then
+      printf '%s\n' "$result" >&2
+      return 1
+    fi
+    attempt=$((attempt - 1))
+  done
+  if [[ "$event" == push ]]; then resolve_digest "$IMAGE:sha-$revision"; fi
+}
+
+copy_assets() {
+  local digest=$1 target
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+  target="$history/${digest#sha256:}"
+  if [[ -d "$target" ]]; then return; fi
+  staging=$(mktemp -d "$history/.extract.XXXXXX")
+  docker pull --platform linux/amd64 "$IMAGE@$digest"
+  container=$(docker create --platform linux/amd64 "$IMAGE@$digest")
+  docker cp "$container:/app/shell/assets/." "$staging"
   docker rm "$container" >/dev/null
   container=
-done <<< "$(printf '%s\n%s\n' "$revisions" "${OD_GATEWAY_ASSET_SEEDS:-}")"
+  mv "$staging" "$target"
+  staging=
+}
+
+runs=$(gh api --paginate --method GET \
+  "repos/$GITHUB_REPOSITORY/actions/workflows/publish-gateway-image.yml/runs" \
+  -f branch=main -f status=success -F per_page=100 \
+  --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") |
+    [.updated_at, .id, .run_attempt, .head_sha, .event] | @tsv' | LC_ALL=C sort -r)
+
+retained_pushes=0
+retained_dispatches=0
+push_digests=" "
+dispatch_digests=" "
+while read -r _ run attempt revision event; do
+  if [[ -z "$run" || "$run" == "$GITHUB_RUN_ID" ]]; then continue; fi
+  if [[ "$event" == workflow_dispatch ]] && (( retained_dispatches == 3 )); then continue; fi
+  [[ "$run" =~ ^[0-9]+$ && "$attempt" =~ ^[1-9][0-9]*$ && "$revision" =~ ^[0-9a-f]{40}$ ]]
+  digest=$(release_digest "$run" "$attempt" "$revision" "$event")
+  if [[ -z "$digest" ]]; then continue; fi
+  if [[ "$event" == push ]]; then
+    if [[ "$push_digests" == *" $digest "* ]]; then continue; fi
+    push_digests+="$digest "
+    retained_pushes=$((retained_pushes + 1))
+  else
+    if [[ "$dispatch_digests" == *" $digest "* ]]; then continue; fi
+    dispatch_digests+="$digest "
+    retained_dispatches=$((retained_dispatches + 1))
+  fi
+  copy_assets "$digest"
+  if (( retained_pushes == 3 )); then break; fi
+done <<< "$runs"
+
+while read -r seed; do
+  if [[ -z "$seed" ]]; then continue; fi
+  if [[ "$seed" =~ ^[0-9a-f]{40}$ ]]; then seed=$(resolve_digest "$IMAGE:sha-$seed"); fi
+  copy_assets "$seed"
+done <<< "${OD_GATEWAY_ASSET_SEEDS:-}"

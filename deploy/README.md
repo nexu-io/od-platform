@@ -76,9 +76,12 @@ OD_SHELL_DIR="$PWD/.compose/dist" OD_REGISTRY_PATH="$PWD/compose/registry.motion
 ### Shell assets across releases
 
 Composed publications carry the hashed `/assets/` files from the last three successful
-main push publications in GHCR. The build copies only the source image's current assets
-and deduplicates them by filename and contents. The current build and its HTML stay
-authoritative. Missing assets return `404` with `Cache-Control: no-store`.
+composed main push publications in GHCR and up to three successful composed manual
+publications since the oldest of those pushes. Main publication runs queue through image
+smoke and registration. Each build attempt gets a separate tag for resolving its digest.
+When bootstrapping history from earlier main pushes, the build resolves their full SHA
+tags. The build copies only the source image's current assets and deduplicates them by
+filename and contents. Missing assets return `404` with `Cache-Control: no-store`.
 
 If a lane still serves a release outside that window, list its gateway digest
 (`sha256:…`) or full commit SHA in the `OD_GATEWAY_ASSET_SEEDS` Actions repository

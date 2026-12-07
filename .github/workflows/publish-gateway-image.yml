@@ -13,8 +13,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: publish-gateway-image-${{ github.sha }}
-  cancel-in-progress: false
+  group: publish-gateway-image-${{ github.ref == 'refs/heads/main' && 'main' || github.sha }}
+  queue: max
 
 jobs:
   build-motion:
@@ -127,6 +127,7 @@ jobs:
             --label "ai.opendesign.motion.revision=$motion" \
             --tag "$IMAGE:sha-$GITHUB_SHA$suffix" \
             --tag "$IMAGE:sha-${GITHUB_SHA:0:12}$suffix" \
+            --tag "$IMAGE:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT$suffix" \
             --metadata-file "$metadata" --push .
           digest=$(jq -er '."containerimage.digest" | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
           printf '### Gateway image\n\n    %s@%s\n\nTag: `sha-%s%s`. Motion revision: `%s`.\n' "$IMAGE" "$digest" "$GITHUB_SHA" "$suffix" "$motion" >> "$GITHUB_STEP_SUMMARY"
