@@ -25,18 +25,6 @@ for (const interaction of ["pointer", "keyboard"] as const) {
     context,
   }, info) => {
     const signedIn = interaction === "keyboard";
-    await context.route("**/__od/registry", async (route) => {
-      const response = await route.fetch();
-      const registry = await response.json();
-      await route.fulfill({
-        response,
-        json: {
-          ...registry,
-          defaultLocale: "en",
-          links: { ...registry.links, pricing: "https://open-design.ai/pricing/" },
-        },
-      });
-    });
     await context.route("**/__od/campaigns", (route) =>
       route.fulfill({
         json: { schemaVersion: 1, serverTime: new Date().toISOString(), campaigns: [] },
@@ -92,10 +80,13 @@ for (const interaction of ["pointer", "keyboard"] as const) {
       await expect.poll(() => events.find(isPageView)?.properties.page_name).toBe("explore");
     }
 
-    const pricing = page.getByRole("banner").getByRole("link", { name: "Pricing", exact: true });
+    const header = page.getByRole("banner");
+    const pricing = header.getByRole("link", { name: "Pricing", exact: true });
+    await header.getByRole("button", { name: "Account", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: signedIn ? "Sign out" : "Sign in" }),
+      header.getByRole("button", { name: signedIn ? "Sign out" : "Sign in" }),
     ).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(pricing).toHaveAttribute("href", /^\/auth\/upgrade-handoff\?/u);
     const link = new URL((await pricing.getAttribute("href")) ?? "", page.url());
     expect(link.searchParams.get("expectedAppUserId")).toBe(signedIn ? "test-app-user" : null);

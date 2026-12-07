@@ -84,6 +84,22 @@
     visibility: hidden;
   }
 
+  html[data-od-startup-transition]::view-transition-old(root) {
+    display: none;
+  }
+
+  html[data-od-startup-transition]::view-transition-new(root) {
+    animation: none;
+  }
+
+  body [data-od-startup-transition] {
+    view-transition-name: od-startup-content;
+  }
+
+  ::view-transition-group(od-startup-content) {
+    animation-duration: 150ms;
+  }
+
   .od-product-host[data-od-preparing] {
     position: absolute;
     inset: 0;
