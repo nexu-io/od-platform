@@ -84,6 +84,15 @@ async function openPanel(page: Page, name: string) {
   await expect(panel).toBeVisible();
 }
 
+async function expectNarrowCollapsedRail(page: Page, name: string) {
+  if ((page.viewportSize()?.width ?? Infinity) > 390) return false;
+  const rail = page.getByRole("button", { name, exact: true });
+  await expect(rail).toBeVisible();
+  await expect(rail).toBeDisabled();
+  await expect(rail).toHaveAttribute("aria-expanded", "false");
+  return true;
+}
+
 export function editorScenarios() {
   return [
     editorScenario("empty", "empty"),
@@ -98,14 +107,7 @@ export function editorScenarios() {
       await expect(page.locator('[data-studio-control="timeline-zoom"]')).toBeVisible();
     }),
     editorScenario("properties", "content", async (page) => {
-      const narrowViewport = (page.viewportSize()?.width ?? Infinity) <= 390;
-      const designRail = page.getByRole("button", { name: "Design", exact: true });
-      if (narrowViewport) {
-        await expect(designRail).toBeVisible();
-        await expect(designRail).toBeDisabled();
-        await expect(designRail).toHaveAttribute("aria-expanded", "false");
-        return;
-      }
+      if (await expectNarrowCollapsedRail(page, "Design")) return;
       await openPanel(page, "Design");
       await page.getByRole("tab", { name: "Layers", exact: true }).click();
       const layer = page.locator('[data-layer-index]:has([data-layer-kind="text"])').first();
@@ -143,6 +145,7 @@ export function editorScenarios() {
     }),
     editorScenario("layout-menu", "content", menu("Panels and layout")),
     editorScenario("composition-menu", "content", async (page) => {
+      if (await expectNarrowCollapsedRail(page, "Compositions")) return;
       await openPanel(page, "Compositions");
     }),
     editorScenario("playback-menu", "content", menu("Playback speed")),
