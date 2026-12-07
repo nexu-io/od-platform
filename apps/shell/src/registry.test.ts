@@ -2,10 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RESERVED_PRODUCT_NAMES } from "@opendesignai/contracts";
 import { REGISTRY_TIMEOUT_MS, loadRegistry, parsePublicRegistry } from "./registry.ts";
 
-/** What `loadRegistry` returns when it cannot use the answer. */
-const EMPTY = { products: [] };
-
-type Fetch = Parameters<typeof loadRegistry>[0];
+type Fetch = NonNullable<Parameters<typeof loadRegistry>[0]>;
 
 const respond =
   (body: unknown, status = 200): Fetch =>
@@ -39,18 +36,27 @@ describe("loadRegistry", () => {
     expect(await loadRegistry(respond(body))).toEqual(body);
   });
 
-  it("falls back to an empty registry when the gateway fails", async () => {
-    expect(await loadRegistry(respond({}, 502))).toEqual(EMPTY);
-    expect(
-      await loadRegistry(async () => {
-        throw new Error("offline");
-      }),
-    ).toEqual(EMPTY);
+  it("retries a failed request and accepts an explicitly empty registry", async () => {
+    vi.useFakeTimers();
+    const request = vi
+      .fn<Fetch>(respond({ products: [] }))
+      .mockRejectedValueOnce(new Error("offline"));
+    const pending = loadRegistry(request);
+    await vi.runAllTimersAsync();
+    expect(await pending).toEqual({ products: [] });
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it("falls back to an empty registry when the payload has the wrong shape", async () => {
-    expect(await loadRegistry(respond({ products: [{ title: "motion" }] }))).toEqual(EMPTY);
-    expect(await loadRegistry(respond("motion"))).toEqual(EMPTY);
+  it("reports an unavailable registry when both responses are unusable", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const request = vi
+      .fn<Fetch>(respond({ products: [{ title: "motion" }] }))
+      .mockImplementationOnce(respond({}, 502));
+    const pending = loadRegistry(request);
+    await vi.runAllTimersAsync();
+    expect(await pending).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("waits for a gateway that answers within the timeout", async () => {
@@ -60,38 +66,34 @@ describe("loadRegistry", () => {
     expect(await pending).toEqual({ products: [{ name: "a" }] });
   });
 
-  it("starts without products when the gateway is slower than the timeout", async () => {
+  it("aborts a stalled response body and uses the retry", async () => {
     vi.useFakeTimers();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    let settled = false;
-    const pending = loadRegistry(slow(REGISTRY_TIMEOUT_MS + 1_000, { products: [{ name: "a" }] }));
-    void pending.then(() => (settled = true));
-    await vi.advanceTimersByTimeAsync(REGISTRY_TIMEOUT_MS - 1);
-    expect(settled).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await pending).toEqual(EMPTY);
-    expect(warn).toHaveBeenCalledOnce();
+    let firstSignal: AbortSignal | null | undefined;
+    const body = new ReadableStream<Uint8Array>();
+    const request = vi
+      .fn<Fetch>(respond({ products: [{ name: "motion" }] }))
+      .mockImplementationOnce(async (_input, init) => {
+        firstSignal = init?.signal;
+        return new Response(body);
+      });
+    const pending = loadRegistry(request);
+    await vi.runAllTimersAsync();
+    expect(await pending).toEqual({ products: [{ name: "motion" }] });
+    expect(firstSignal?.aborted).toBe(true);
+    expect(request.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
   });
 
   it("times out a gateway that never answers, even if fetch ignores the abort", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const pending = loadRegistry(slow("hang", {}), 250);
-    await vi.advanceTimersByTimeAsync(250);
-    expect(await pending).toEqual(EMPTY);
-  });
-
-  it("aborts the request when it times out", async () => {
-    vi.useFakeTimers();
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    let signal: AbortSignal | undefined;
-    const pending = loadRegistry(async (_input, init) => {
-      signal = init?.signal ?? undefined;
-      return new Promise<Response>(() => {});
-    }, 100);
-    await vi.advanceTimersByTimeAsync(100);
-    await pending;
-    expect(signal?.aborted).toBe(true);
+    const request = vi.fn<Fetch>(slow("hang", {}));
+    const pending = loadRegistry(request, 250);
+    await vi.runAllTimersAsync();
+    expect(await pending).toBeUndefined();
+    const signals = request.mock.calls.map(([, init]) => init?.signal);
+    expect(signals).toHaveLength(2);
+    expect(signals[0]).not.toBe(signals[1]);
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
   });
 });
 

@@ -4,7 +4,7 @@ import type { Shell } from "../shell.ts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { Frame } from "./Frame.tsx";
 import { ProductRoute } from "./ProductRoute.tsx";
-import { NotFound, RouteError } from "./RouteNotice.tsx";
+import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
 import { resolveSettingsSection } from "./settings/sections.ts";
 import { SettingsPage } from "./settings/SettingsPage.tsx";
 
@@ -17,14 +17,14 @@ import { SettingsPage } from "./settings/SettingsPage.tsx";
  * does not match; `ExactProductRoute` catches percent-encoded names. Such URLs are not found;
  * they are not rewritten (B2 decision).
  */
-export function createShellRouter(shell: Shell) {
+export function createShellRouter(shell: Shell, registryAvailable = true) {
   const errorElement = <RouteError />;
   return createBrowserRouter([
     {
       element: <Frame />,
       errorElement,
       children: [
-        { index: true, element: <HomeRoute />, errorElement },
+        { index: true, element: <HomeRoute registryAvailable={registryAvailable} />, errorElement },
         { path: "/settings/:section?", element: <SettingsPage />, errorElement },
         ...shell.products.map((product) => ({
           path: `${product.basePath}/*`,
@@ -32,13 +32,17 @@ export function createShellRouter(shell: Shell) {
           element: <ExactProductRoute key={product.name} product={product} />,
           errorElement,
         })),
-        { path: "*", element: <FallbackRoute />, errorElement },
+        {
+          path: "*",
+          element: registryAvailable ? <FallbackRoute /> : <RegistryUnavailable />,
+          errorElement,
+        },
       ],
     },
   ]);
 }
 
-function HomeRoute() {
+function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
   const shell = useShell();
   const location = useLocation();
   const { t } = useShellLanguage();
@@ -53,6 +57,7 @@ function HomeRoute() {
   }
   const target = shell.redirect(location) ?? shell.home;
   if (target) return <Navigate to={target} replace />;
+  if (!registryAvailable) return <RegistryUnavailable />;
   return <p data-testid="empty-registry">{t("No products are enabled in this environment.")}</p>;
 }
 

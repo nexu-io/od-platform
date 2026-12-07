@@ -125,9 +125,10 @@ for `defaultLocale`, `services` and `telemetry` in `registry/shell-settings.ts`.
 rejects a configured `defaultLocale` without a shell catalog. The shell drops invalid fields
 while keeping valid ones.
 
-The shell waits for the registry before it renders its routes, at most `REGISTRY_TIMEOUT_MS`
-(5 s). A slow, failing or malformed answer gives the empty registry: the shell starts with no
-products, and its own pages work. Each field is checked again in the browser
+The shell waits for the registry before it renders its routes. Each attempt has a 5 s
+deadline, including the response body. The shell retries once after 500 ms. If both attempts
+fail, the home page and unresolved URLs offer a reload. Shell settings remain accessible.
+A successfully loaded empty registry shows that no products are enabled. Each field is checked again in the browser
 (`parsePublicRegistry()`), with the gateway's rules where the public form has them: an entry
 under a reserved name (`RESERVED_PRODUCT_NAMES` from `@opendesignai/contracts`, the list the
 gateway uses) is dropped.
