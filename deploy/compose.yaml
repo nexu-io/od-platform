@@ -1,0 +1,229 @@
+name: od-platform-local
+
+x-motion-api-image: &motion-api-image ${OPENMOTION_API_IMAGE:-ghcr.io/nexu-io/openmotion-api@sha256:62ff361a311f284f289dde4b067553b041401aa76adf84ed78383896a0990965}
+x-motion-runtime: &motion-runtime
+  platform: ${OD_STACK_IMAGE_PLATFORM:-linux/amd64}
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+x-motion-db: &motion-db
+  DATABASE_URL: postgres://openmotion:${POSTGRES_PASSWORD:-local-postgres-password}@postgres:5432/openmotion
+x-motion-s3: &motion-s3
+  S3_ENDPOINT: http://s3:9000
+  S3_REGION: us-east-1
+  S3_BUCKET: openmotion
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-local-s3-access-key}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-local-s3-password}
+  S3_FORCE_PATH_STYLE: "true"
+x-motion-origin: &motion-origin
+  APP_PUBLIC_ORIGIN: http://127.0.0.1:${OD_STACK_PORT:-8787}
+x-motion-browser-s3: &motion-browser-s3
+  S3_PUBLIC_ENDPOINT: http://127.0.0.1:${OD_STACK_S3_PORT:-9000}
+x-motion-models: &motion-models
+  MODEL_GATEWAY_MODE: mock
+  OPENDESIGN_BILLING_SYNC_ENABLED: "false"
+x-motion-worker-dependencies: &motion-worker-dependencies
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  s3:
+    condition: service_healthy
+  db-migrate:
+    condition: service_completed_successfully
+  s3-init:
+    condition: service_completed_successfully
+
+services:
+  gateway:
+    image: ${OD_GATEWAY_IMAGE:-ghcr.io/nexu-io/od-platform-gateway@sha256:465ee263a527dcc53ba339fcc32f504dcc0dc6f4ad4ea3783cd64dfe2dc802e9}
+    platform: ${OD_STACK_IMAGE_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${OD_STACK_PORT:-8787}:8787"
+    volumes:
+      - ./registry.local.json:/app/registry/products.json:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8787/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    <<: *motion-runtime
+    image: *motion-api-image
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      catalog-sync:
+        condition: service_completed_successfully
+    environment:
+      <<: [*motion-db, *motion-s3, *motion-origin, *motion-browser-s3, *motion-models]
+      NODE_ENV: development
+      WORKER_ROLE: api
+      AUTH_MODE: dev
+      REDIS_URL: redis://redis:6379
+      OPENMOTION_TRACKING_ENABLED: "0"
+    tmpfs:
+      - /tmp:size=64m
+    mem_limit: 1g
+    pids_limit: 512
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4173/api/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  worker-media:
+    <<: *motion-runtime
+    image: ${OPENMOTION_WORKER_MEDIA_IMAGE:-ghcr.io/nexu-io/openmotion-worker-media@sha256:7bb682f88f3b2b508e23dcdb703e9bce632981b64eff6be5d33121f6780ce721}
+    restart: unless-stopped
+    depends_on: *motion-worker-dependencies
+    environment:
+      <<: [*motion-db, *motion-s3, *motion-origin, *motion-browser-s3, *motion-models]
+      WORKER_ROLE: media
+      PG_POOL_MAX: "10"
+      REDIS_URL: redis://redis:6379
+      OPENMOTION_TRACKING_ENABLED: "0"
+    tmpfs:
+      - /tmp:size=1g
+    mem_limit: 1g
+    pids_limit: 512
+
+  worker-render:
+    <<: *motion-runtime
+    image: ${OPENMOTION_WORKER_RENDER_IMAGE:-ghcr.io/nexu-io/openmotion-worker-render@sha256:8691aa012685f10eb58d58bcd2163f2d25b50947adf21d65a3074f15e7264c88}
+    restart: unless-stopped
+    depends_on: *motion-worker-dependencies
+    environment:
+      <<: [*motion-db, *motion-s3, *motion-origin]
+      WORKER_ROLE: render
+      PG_POOL_MAX: "10"
+      REDIS_URL: redis://redis:6379
+      OPENMOTION_TRACKING_ENABLED: "0"
+    tmpfs:
+      - /tmp:size=2g
+    shm_size: 512m
+    mem_limit: 2g
+    pids_limit: 1024
+    stop_grace_period: 120s
+
+  catalog-sync:
+    <<: *motion-runtime
+    image: ${OPENMOTION_CATALOG_SYNC_IMAGE:-ghcr.io/nexu-io/openmotion-catalog-sync@sha256:ed819b17e3f562ddea42c3ade9b12464e3255ec05a9187de8c3998e3aa167732}
+    command: ["node", "--experimental-strip-types", "scripts/sync-catalog-cas.ts", "--builtin-only"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+      s3-init:
+        condition: service_completed_successfully
+    environment:
+      <<: [*motion-db, *motion-s3]
+    tmpfs:
+      - /tmp:size=64m
+
+  db-migrate:
+    <<: *motion-runtime
+    image: *motion-api-image
+    command: ["node", "--experimental-strip-types", "src/db/migrate.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *motion-db
+    healthcheck:
+      disable: true
+    tmpfs:
+      - /tmp:size=32m
+
+  s3-init:
+    <<: *motion-runtime
+    image: *motion-api-image
+    command: ["node", "--experimental-strip-types", "scripts/init-s3.ts"]
+    depends_on:
+      s3:
+        condition: service_healthy
+    environment:
+      <<: [*motion-s3, *motion-origin, *motion-browser-s3]
+    healthcheck:
+      disable: true
+    tmpfs:
+      - /tmp:size=32m
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-docker.io/library/postgres@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: openmotion
+      POSTGRES_USER: openmotion
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-postgres-password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "openmotion", "-d", "openmotion"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: ${REDIS_IMAGE:-docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe}
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory",
+        "512mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  s3:
+    image: ${S3_IMAGE:-docker.io/rustfs/rustfs@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a}
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-local-s3-access-key}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-local-s3-password}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+    ports:
+      - "127.0.0.1:${OD_STACK_S3_PORT:-9000}:9000"
+    volumes:
+      - s3_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  pg_data:
+  redis_data:
+  s3_data:

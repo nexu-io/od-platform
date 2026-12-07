@@ -1,9 +1,48 @@
 # deploy
 
-Deployment config for the platform. Filled in by B8:
+## Run the shell and Motion locally
 
-- gateway image (serves the shell's static assets and routes `/api/<product>/*`)
-- self-hosting compose file that pulls each product service image by registry version
+With Docker Engine and Docker Compose v2, run this from the repository root.
+
+```sh
+docker compose -f deploy/compose.yaml up -d
+```
+
+Open <http://127.0.0.1:8787>. The shell opens Motion Explore. Open a built-in
+template to enter the editor. Motion uses dev authentication and the mock model
+gateway. The gateway and RustFS endpoint for browser uploads and downloads
+bind to loopback. Use `OD_STACK_PORT` (default `8787`) or `OD_STACK_S3_PORT`
+(default `9000`) if a port is occupied, then open the updated gateway URL.
+
+The shipped gateway and Motion images run on Linux AMD64. ARM64 hosts need
+AMD64 emulation. Allocate at least 8 GiB to the Docker VM for 1080p exports.
+
+```sh
+docker compose -f deploy/compose.yaml down
+```
+
+Add `-v` to delete the local database, queue, and object storage volumes.
+
+### Image versions and registry
+
+[`compose.yaml`](compose.yaml) pins every image by digest. Its defaults pair the
+Motion-enabled gateway from od-platform commit
+`6d6d192776d6ecb6f7c623f2e3863f076c7dbd96` with the OpenMotion service images
+from `f1f9c3e79289ce0c83101e0c10231e5e69ce23c5`. The default database, queue,
+and object store are PostgreSQL 17 Bookworm, Redis 7 Alpine, and RustFS 1.0.6.
+For a different release, set `OD_GATEWAY_IMAGE` and the `OPENMOTION_*_IMAGE`
+variables to compatible digest-qualified references. Set
+`OD_STACK_IMAGE_PLATFORM` if that release targets another architecture.
+[`registry.local.json`](registry.local.json) routes Motion requests from the
+gateway to the API on the Compose network.
+
+The Motion service definitions follow OpenMotion's
+[`deploy/docker-compose.yml`](https://github.com/nexu-io/openmotion/blob/f1f9c3e79289ce0c83101e0c10231e5e69ce23c5/deploy/docker-compose.yml).
+Compose `include` would import the upstream services with their source builds and
+host port mappings, and `extends` would require an upstream checkout and overrides
+for those fields. This file adapts those definitions to run from published digests,
+sets the gateway as Motion's public origin, and seeds the catalog from bundled
+templates. Review the upstream Compose file when updating the Motion image digests.
 
 ## Gateway image
 
