@@ -75,15 +75,18 @@ test("hands a delayed registry startup over to the product in the same document"
   page,
 }) => {
   const registry = Promise.withResolvers<void>();
+  let intercepted = false;
   await page.route("**/__od/registry", async (route) => {
+    intercepted = true;
     await registry.promise;
     await route.continue();
   });
   const deepLink = "/alpha/explore?from=bookmark#saved";
   try {
     await page.goto(deepLink, { waitUntil: "commit" });
+    await expect.poll(() => intercepted).toBe(true);
     await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
-    await expect(shellNav(page)).toHaveCount(0);
+    await expect(page.locator(".od-frame")).toHaveCount(0);
     await expect(productRoot(page)).toHaveCount(0);
     await markPage(page);
   } finally {
