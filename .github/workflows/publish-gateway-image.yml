@@ -166,31 +166,36 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: orbit-test
-    permissions: {}
-    defaults:
-      run:
-        shell: bash
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Register the gateway image with Orbit
         env:
           ORBIT_APP_ID: ${{ vars.ORBIT_OD_GRA_APP_ID }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_GRA_BUILD_TOKEN }}
           DIGEST: ${{ needs.publish.outputs.digest }}
-          BUILD_ID: ${{ github.repository }}:${{ github.run_id }}.${{ github.run_attempt }}
-        run: |
-          : "${ORBIT_BUILD_TOKEN:?Configure ORBIT_OD_GRA_BUILD_TOKEN in the orbit-test environment}"
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid gateway image digest" >&2; exit 1; }
-          payload="$RUNNER_TEMP/release.json"
-          response="$RUNNER_TEMP/release-response.json"
-          jq -n --arg appId "$ORBIT_APP_ID" --arg sourceRef "$GITHUB_REF" --arg sourceSha "$GITHUB_SHA" \
-            --arg buildId "$BUILD_ID" --arg buildUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --arg uri "ghcr.io/nexu-io/od-platform-gateway@$DIGEST" --arg digest "$DIGEST" \
-            '{$appId, $sourceRef, $sourceSha, $buildId, $buildUrl, artifact: {kind: "container", $uri, $digest}}' > "$payload"
-          status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
-            curl --config - --silent --show-error --max-time 30 --retry 5 --retry-delay 20 --retry-max-time 150 \
-            --retry-connrefused --header "Idempotency-Key: $BUILD_ID" \
-            --header 'Content-Type: application/json' --output "$response" --write-out '%{http_code}' \
-            --data-binary "@$payload" https://orbit.powerformer.com/api/automation/v1/releases)
-          [[ "$status" == 2?? ]] || { echo "Orbit release registration returned HTTP $status" >&2; exit 1; }
-          release=$(jq -ers 'select(length == 1) | .[0].id | strings | select(test("\\Arel_[A-Za-z0-9_-]+\\z"))' "$response")
-          printf '### Orbit release\n\n`%s` for `%s`.\n' "$release" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/register-gateway-release.sh
+
+  register-production:
+    name: Register production Orbit release
+    needs: [publish, register]
+    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: orbit-production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Register the gateway image with Orbit
+        env:
+          ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
+          ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: bash scripts/register-gateway-release.sh

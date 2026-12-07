@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { expect, it } from "vitest";
+import { tempDirectory } from "./lib/temp-directory.ts";
+
+const run = promisify(execFile);
+
+it("registers the same gateway digest with a distinct key per target", async () => {
+  using dir = tempDirectory("gateway-release-");
+  const requests: unknown[] = [];
+  await using server = createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk: string) => (body += chunk));
+    request.on("end", () => {
+      requests.push({
+        method: request.method,
+        url: request.url,
+        authorization: request.headers.authorization,
+        key: request.headers["idempotency-key"],
+        contentType: request.headers["content-type"],
+        body: JSON.parse(body) as unknown,
+      });
+      response.writeHead(201).end(JSON.stringify({ id: `rel_${requests.length}` }));
+    });
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+
+  const summary = join(dir.path, "summary.md");
+  const digest = `sha256:${"a".repeat(64)}`;
+  const sha = "b".repeat(40);
+  const script = join(import.meta.dirname, "register-gateway-release.sh");
+  const env = {
+    ALL_PROXY: origin,
+    NO_PROXY: "127.0.0.1",
+    ORBIT_RELEASE_URL: `${origin}/releases`,
+    DIGEST: digest,
+    RUNNER_TEMP: dir.path,
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_SHA: sha,
+    GITHUB_SERVER_URL: "https://github.com",
+    GITHUB_REPOSITORY: "example/gateway",
+    GITHUB_RUN_ID: "42",
+    GITHUB_RUN_ATTEMPT: "2",
+    GITHUB_STEP_SUMMARY: summary,
+  };
+
+  for (const [appId, scope] of [
+    ["test-app", ""],
+    ["production-app", "production-app"],
+  ] as const) {
+    await run("bash", [script], {
+      env: {
+        ...env,
+        ORBIT_APP_ID: appId,
+        ORBIT_BUILD_TOKEN: `${appId}-fixture`,
+        ...(scope && { ORBIT_IDEMPOTENCY_SCOPE: scope }),
+      },
+      timeout: 4_000,
+    });
+  }
+
+  const expected = {
+    method: "POST",
+    url: "/releases",
+    contentType: "application/json",
+    body: {
+      sourceRef: "refs/heads/main",
+      sourceSha: sha,
+      buildId: "example/gateway:42.2",
+      buildUrl: "https://github.com/example/gateway/actions/runs/42",
+      artifact: { kind: "container", uri: `ghcr.io/nexu-io/od-platform-gateway@${digest}`, digest },
+    },
+  };
+  expect(requests).toEqual([
+    {
+      ...expected,
+      authorization: "Bearer test-app-fixture",
+      key: "example/gateway:42.2",
+      body: { ...expected.body, appId: "test-app" },
+    },
+    {
+      ...expected,
+      authorization: "Bearer production-app-fixture",
+      key: "example/gateway:42.2:production-app",
+      body: { ...expected.body, appId: "production-app" },
+    },
+  ]);
+  const summaryText = readFileSync(summary, "utf8");
+  expect(summaryText).toContain(`\`rel_1\` for \`${digest}\`.`);
+  expect(summaryText).toContain(`\`rel_2\` for \`${digest}\`.`);
+});

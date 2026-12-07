@@ -1,4 +1,4 @@
-# Releasing the contract packages
+# Releasing packages and the gateway image
 
 The first release of `@opendesignai/contracts` and `@opendesignai/shell-sdk` is
 `0.1.0-alpha.0` on npm's `alpha` dist-tag. npm needs both packages to exist before
@@ -128,3 +128,20 @@ checks the tarball hash and publishes with provenance. If a publish attempt fail
 the failed job to reuse the verified artifact. The job accepts an existing release when the
 intended dist-tag points to a tarball with identical integrity.
 [Dev runtime release workflow](../.github/workflows/release-dev-runtime.yml)
+
+## Registering gateway image releases
+
+On `main`, the gateway image workflow registers the composed image in Orbit after the
+published digest passes smoke tests. The test application is registered first. Production
+registration requires a successful test registration and uses the same source SHA and
+image digest. The workflow registers releases for later deployment requests.
+
+| Orbit application | GitHub repository variable         | GitHub environment | Environment secret                      |
+| ----------------- | ---------------------------------- | ------------------ | --------------------------------------- |
+| Test              | `ORBIT_OD_GRA_APP_ID`              | `orbit-test`       | `ORBIT_OD_GRA_BUILD_TOKEN`              |
+| Production        | `ORBIT_OD_PLATFORM_GATEWAY_APP_ID` | `orbit-production` | `ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN` |
+
+If a repository variable is unset, its registration job is skipped. The test idempotency
+key remains the build ID. The production key appends the production application ID to the
+same build ID. Each job records its release ID and image digest in its step summary.
+[Gateway image workflow](../.github/workflows/publish-gateway-image.yml)
