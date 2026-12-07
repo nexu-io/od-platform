@@ -10,7 +10,7 @@ import {
 import type { CampaignCta } from "../../../../registry/campaign-types.ts";
 import { campaignCountdownCopy, type CampaignView } from "../campaigns/runtime.ts";
 import { pricingMode } from "../session/pricing.ts";
-import { useShell } from "./context.ts";
+import { useShell, useShellLanguage } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
 
 function interaction(event: MouseEvent) {
@@ -202,6 +202,7 @@ export function PricingEntry({
 }) {
   const { navigation, openCampaignCheckout, campaignPricingLink, headerPricingLink, session } =
     useShell();
+  const { t } = useShellLanguage();
   const gradient = useId();
   const [entryId, setEntryId] = useState(() => crypto.randomUUID());
   const opening = useRef(false);
@@ -259,6 +260,11 @@ export function PricingEntry({
       {badge && (
         <span className="od-campaign-pricing__badge">
           <CampaignText view={badge} text={badge.copy[badge.text ?? "pricing.badge"] ?? ""} />
+        </span>
+      )}
+      {motion && !badge && (
+        <span className="od-motion-pricing__corner" aria-hidden="true">
+          {t("Free credits")}
         </span>
       )}
     </>

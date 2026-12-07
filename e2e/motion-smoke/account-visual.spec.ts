@@ -1,0 +1,123 @@
+import { expect, test } from "@playwright/test";
+import { motionSmoke } from "../env.ts";
+import { motionPaths } from "./motion-api.ts";
+
+test.skip(motionSmoke.compatibility || Boolean(motionSmoke.baseURL), "Uses the composed fixture");
+
+const workspace = { id: "visual", name: "Visual workspace", role: "owner" };
+const profile = { id: "visual-user", displayName: "North Star" };
+const photoUrl = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+const states = ["guest", "initial", "profile-photo"] as const;
+const palettes = {
+  dark: { hover: "rgb(40, 40, 43)", menu: "rgb(41, 43, 44)" },
+  light: { hover: "rgb(237, 237, 237)", menu: "rgb(255, 255, 255)" },
+} as const;
+
+for (const width of [390, 1440]) {
+  for (const theme of ["dark", "light"] as const) {
+    test(`matches the Motion account control at ${width}px in ${theme}`, async ({
+      baseURL,
+      context,
+      page,
+    }, info) => {
+      if (!baseURL) throw new Error("Missing composed Motion origin");
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await context.setStorageState({
+        cookies: [],
+        origins: [
+          {
+            origin: new URL(baseURL).origin,
+            localStorage: [{ name: "od.shell.v1.theme", value: JSON.stringify({ theme }) }],
+          },
+        ],
+      });
+      let state: (typeof states)[number] = "guest";
+      await page.route(
+        (url) => url.pathname === motionPaths.account,
+        (route) =>
+          route.fulfill({
+            status: state === "guest" ? 401 : 200,
+            json:
+              state === "guest"
+                ? { errorCode: "auth_required" }
+                : {
+                    authenticated: true,
+                    authMode: "oidc",
+                    authMethod: "session_cookie",
+                    user: state === "initial" ? profile : { ...profile, avatarUrl: photoUrl },
+                    activeWorkspace: workspace,
+                    workspaces: [workspace],
+                    billing: {
+                      plan: "free",
+                      balanceUsd: "24.50",
+                      quota: { kind: "5h", remainingPercent: 40, resetsAt: null },
+                    },
+                  },
+          }),
+      );
+
+      const header = page.locator(".om-app-header");
+      const button = header.getByRole("button", { name: "Account", exact: true });
+      const avatar = button.locator(".om-avatar");
+      const outline = avatar.locator(".om-default-avatar-icon-outline");
+      const solid = avatar.locator(".om-default-avatar-icon-solid");
+      const panel = page.getByRole("group", { name: "Account menu" });
+
+      for (state of states) {
+        await page.mouse.move(0, 500);
+        await page.goto("/motion/explore", { waitUntil: "domcontentloaded" });
+        await expect(avatar).toHaveCSS("width", "30px");
+        await expect(avatar).toHaveCSS("height", "30px");
+        if (state === "guest") {
+          await expect(outline).toBeVisible();
+          await expect(outline.locator("path")).toHaveAttribute("d", /^M20 22H18V20/u);
+          await expect(avatar).toHaveCSS("border-width", "1px");
+          await expect(avatar).toHaveCSS("border-radius", "9px");
+          await button.hover();
+          await expect(solid).toBeVisible();
+          await expect(outline).toBeHidden();
+          await expect(avatar).toHaveCSS("background-color", palettes[theme].hover);
+        } else {
+          const face = avatar.locator(".od-motion-avatar-face");
+          await expect(face).toHaveText("N");
+          await expect(face).toHaveCSS("width", "22px");
+          await expect(avatar).toHaveCSS("border-radius", "50%");
+          await expect(avatar.locator("img")).toHaveCount(0);
+          await expect(avatar.locator("[stroke-dasharray]")).toHaveAttribute(
+            "stroke-dasharray",
+            "40 100",
+          );
+        }
+
+        await info.attach(`${state}-topbar`, {
+          body: await header.screenshot({ animations: "disabled" }),
+          contentType: "image/png",
+        });
+        await button.click();
+        await expect(panel).toBeVisible();
+        await expect(panel).toBeInViewport({ ratio: 1 });
+        await expect(panel).toHaveCSS("width", "258px");
+        await expect(panel).toHaveCSS("border-radius", "10px");
+        await expect(panel).toHaveCSS("background-color", palettes[theme].menu);
+        await expect(panel.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
+        await expect(panel.getByRole("button", { name: /Language.*English/u })).toBeVisible();
+        await expect(panel.getByRole("link", { name: /What's new/u })).toBeVisible();
+        if (state === "guest") {
+          await expect(
+            panel.getByRole("button", { name: "Sign in with OpenDesign" }),
+          ).toBeVisible();
+        } else {
+          await expect(panel.getByRole("link", { name: /North Star.*Free plan/u })).toBeVisible();
+          await expect(panel.getByRole("link", { name: /Remaining 40%/u })).toContainText("$24.50");
+        }
+        await info.attach(`${state}-account-menu`, {
+          body: await panel.screenshot(),
+          contentType: "image/png",
+        });
+        await page.keyboard.press("Escape");
+        await expect(panel).toBeHidden();
+      }
+    });
+  }
+}
