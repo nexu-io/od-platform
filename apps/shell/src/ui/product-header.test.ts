@@ -1,0 +1,63 @@
+// @vitest-environment happy-dom
+import { expect, it, vi } from "vitest";
+import {
+  connectProductHeader,
+  type ProductHeaderContext,
+  type SetProductHeader,
+} from "./product-header.ts";
+
+it("uses one visible header and follows changes to the product's main landmark", async () => {
+  const root = document.createElement("div");
+  root.innerHTML = `
+    <header>
+      <div data-od-header-slot="brand"></div>
+      <div data-od-header-slot="actions"></div>
+    </header>
+    <section data-od-content><main></main></section>
+  `;
+  document.body.append(root);
+  const header = root.querySelector("header")!;
+  const actions = header.querySelector<HTMLElement>('[data-od-header-slot="actions"]')!;
+  const fallback = root.querySelector<HTMLElement>("[data-od-content]")!;
+  const main = fallback.querySelector("main")!;
+  const state: { header: ProductHeaderContext["header"] } = { header: null };
+  const setHeader: SetProductHeader = (change) => {
+    state.header = typeof change === "function" ? change(state.header) : change;
+  };
+  const disconnect = connectProductHeader(root, "fixture", "mount", setHeader);
+  const expectMain = async (expected: HTMLElement | undefined) =>
+    vi.waitFor(() => expect(state.header?.main).toBe(expected));
+  try {
+    expect(state.header?.main).toBe(main);
+    main.setAttribute("role", "none");
+    await expectMain(fallback);
+    expect(fallback.getAttribute("role")).toBe("main");
+
+    main.setAttribute("aria-hidden", "true");
+    main.removeAttribute("role");
+    await expectMain(fallback);
+    main.removeAttribute("aria-hidden");
+    await expectMain(main);
+    expect(fallback.hasAttribute("role")).toBe(false);
+
+    for (const [attribute, value] of [
+      ["hidden", ""],
+      ["inert", ""],
+      ["aria-hidden", "true"],
+    ] as const) {
+      actions.setAttribute(attribute, value);
+      await expectMain(undefined);
+      actions.removeAttribute(attribute);
+      await expectMain(main);
+    }
+
+    actions.remove();
+    await expectMain(undefined);
+    header.append(actions);
+    await expectMain(main);
+  } finally {
+    disconnect();
+    root.remove();
+  }
+  expect(state.header).toBeNull();
+});
