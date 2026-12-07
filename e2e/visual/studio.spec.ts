@@ -72,6 +72,12 @@ const scenarios: VisualScenario[] = [
         .first()
         .getByLabel("your name", { exact: true });
       await expect(intro).toBeVisible({ timeout: 30_000 });
+      await intro.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
     },
   },
   studio("super-agent", superAgent, '[data-testid="superagent-client-chip-workbuddy"]'),
