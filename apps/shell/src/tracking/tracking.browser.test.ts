@@ -28,6 +28,7 @@ function setup(posthogEnabled: boolean) {
   vi.stubGlobal("localStorage", storage);
   const batches: unknown[] = [];
   const collected: unknown[] = [];
+  let collectorStatus = 200;
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (url, init) => {
@@ -40,6 +41,7 @@ function setup(posthogEnabled: boolean) {
       }
       const body = JSON.parse(String(init.body)) as { batch: { id: string }[] };
       if (String(url).endsWith("/collect")) {
+        if (collectorStatus !== 200) return new Response(null, { status: collectorStatus });
         collected.push(...body.batch);
         return Response.json({
           schema_version: 1,
@@ -53,7 +55,17 @@ function setup(posthogEnabled: boolean) {
   );
   const persistence = createPersistence({ open: () => storage, dualWrite: false });
   const openTracking = () => createTracking("/fixture", persistence.shell);
-  return { tracking: openTracking(), openTracking, entries, storage, batches, collected };
+  return {
+    tracking: openTracking(),
+    openTracking,
+    entries,
+    storage,
+    batches,
+    collected,
+    setCollectorStatus: (status: number) => {
+      collectorStatus = status;
+    },
+  };
 }
 
 afterEach(() => {
@@ -167,6 +179,37 @@ it("does not link a shared browser device to a second user after opening a new p
   }
 });
 
+it("retries an unconfirmed link for the same account after reload", async () => {
+  const { tracking, openTracking, entries, collected, setCollectorStatus } = setup(false);
+  entries.set(deviceKey, "anonymous-device");
+  setCollectorStatus(503);
+  tracking.setIdentity("user-1");
+  await tracking.track("fixture", event);
+  expect(collected).toEqual([]);
+  tracking.setIdentity(null, "peer");
+
+  setCollectorStatus(200);
+  const retry = openTracking();
+  retry.setIdentity("user-1");
+  await retry.track("fixture", event);
+  await retry.flush();
+  retry.setIdentity(null, "peer");
+
+  const reloaded = openTracking();
+  try {
+    reloaded.setIdentity("user-1");
+    await reloaded.track("fixture", event);
+    await reloaded.flush();
+    expect(collected.filter((item) => (item as { type: string }).type === "identify")).toEqual([
+      expect.objectContaining({
+        identity: expect.objectContaining({ user_id: "user-1", device_id: "anonymous-device" }),
+      }),
+    ]);
+  } finally {
+    reloaded.setConsent(false);
+  }
+});
+
 it("reserves room to link the first signed-in user when guest tracking fills the queue", async () => {
   const { tracking, entries, collected } = setup(false);
   entries.set(deviceKey, "anonymous-device");
@@ -216,6 +259,10 @@ it("C7 discards the old user queue and sends both transports the rotated device 
     await tracking.flush();
     expect(batches).toEqual([{ device_id: rotated, events: [expect.objectContaining(event)] }]);
     expect(collected).toEqual([
+      expect.objectContaining({
+        type: "identify",
+        identity: expect.objectContaining({ device_id: "signed-in-device", user_id: "user-1" }),
+      }),
       expect.objectContaining({
         event: event.event,
         identity: expect.objectContaining({ device_id: rotated, anonymous_id: rotated }),

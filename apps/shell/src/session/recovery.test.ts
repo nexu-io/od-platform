@@ -164,6 +164,12 @@ it("isolates a reported expiry in a fresh tab and preserves the new device acros
     user: { id: "user-b" },
   });
   expect(reloaded.tracking.getDeviceId()).toBe(reauthDevice);
+
+  service.setAccount(null);
+  await expect(reloaded.session.reportAuthFailure({ status: 401 })).resolves.toMatchObject({
+    sessionExpired: true,
+  });
+  expect(reloaded.tracking.getDeviceId()).not.toBe(reauthDevice);
 });
 
 it.fails("A3 [M1]: 401 arriving during initial silent login should reuse the in-flight silent iframe", async () => {

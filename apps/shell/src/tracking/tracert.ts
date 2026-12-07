@@ -42,13 +42,13 @@ export function captureTracert(
   client: Tracert,
   product: string,
   userId: string | null,
-  linkDevice: () => boolean,
+  claimLink: (account: string) => (() => void) | undefined,
   event: StudioEvent,
 ) {
   // Reserve space for identify because the SDK changes identity even if enqueue fails.
   const capacity = userId ? maxQueueSize : maxQueueSize - 1;
-  if (client.getDiagnostics().queue.size >= capacity)
-    return { status: "dropped" as const, reason: "QUEUE_FULL" };
+  const { size, disabled } = client.getDiagnostics().queue;
+  if (size >= capacity) return { status: "dropped" as const, reason: "QUEUE_FULL" };
 
   client.setContext("runtime", {
     product,
@@ -60,7 +60,26 @@ export function captureTracert(
     device_timezone: event.device_timezone,
     utc_offset_minutes: event.utc_offset_minutes,
   });
-  if (userId && linkDevice()) client.identify(userId);
+  const confirmLink = userId && !disabled ? claimLink(userId) : undefined;
+  if (userId && confirmLink) {
+    client.identify(userId);
+    if (client.getDiagnostics().queue.size > size) {
+      void client
+        .flush({ timeoutMs: 2_000 })
+        .then((result) => {
+          if (
+            result.status === "confirmed" &&
+            result.accepted + result.duplicate > 0 &&
+            !result.rejected &&
+            !result.dropped
+          )
+            confirmLink();
+        })
+        .catch(() => {
+          // fail-open: an interrupted flush leaves the link retryable.
+        });
+    }
+  }
   return client.capture(event.event, event.properties, {
     uuid: event.event_id,
     timestamp: new Date(event.occurred_at),
