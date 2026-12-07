@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Download, type Locator, type Page } from "@playwright/test";
 import { motionSmoke } from "../env.ts";
 import { markPage, expectNotReloaded, shellEvents, shellNav } from "../tests/helpers.ts";
 import { motionPaths } from "./motion-api.ts";
@@ -22,6 +22,28 @@ test.beforeAll(() => {
 
 function motionRoot(page: Page) {
   return page.locator(`.od-product-root${mountSelector}`);
+}
+
+async function openMp4Export(root: Locator, local: boolean) {
+  await root.getByTestId("header-export").click();
+  const dialog = root.getByTestId("export-dialog");
+  await expect(dialog).toBeVisible();
+  const format = dialog.getByRole("combobox", { name: "Format" });
+  if (!(await format.isVisible()))
+    await dialog.getByText("Export settings", { exact: true }).click();
+  await format.click();
+  await root.getByRole("option", { name: "MP4", exact: true }).click();
+  const browserExport = dialog.getByRole("switch", { name: "Browser export (Beta)" });
+  if ((await browserExport.isChecked()) !== local) await browserExport.click();
+  return dialog;
+}
+
+async function expectMp4(download: Download, downloadButton: Locator) {
+  expect(download.suggestedFilename()).toMatch(/\.mp4$/i);
+  await expect(downloadButton).toHaveAccessibleName(`Download ${download.suggestedFilename()}`);
+  const bytes = await readFile(await download.path());
+  expect(bytes.length).toBeGreaterThan(8);
+  expect(bytes.toString("ascii", 4, 8)).toBe("ftyp");
 }
 
 async function expectExplore(page: Page) {
@@ -78,19 +100,20 @@ test("redirects from the shell home and mounts Motion with isolated styles", asy
 });
 
 test("redirects the old editor link and downloads a completed server render", async ({ page }) => {
+  const editorChunks: number[] = [];
+  page.on("response", (response) => {
+    if (/\/Motion(?:Studio|Editor)Host-[^/]+\.js$/.test(new URL(response.url()).pathname)) {
+      editorChunks.push(response.status());
+    }
+  });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expectExplore(page);
-  const [editorChunk] = await Promise.all([
-    page.waitForResponse((response) =>
-      /\/Motion(?:Studio|Editor)Host-[^/]+\.js$/.test(new URL(response.url()).pathname),
-    ),
-    page.goto(`/editor/${encodeURIComponent(projectId)}`, { waitUntil: "domcontentloaded" }),
-  ]);
-  expect(editorChunk.status()).toBe(200);
+  await page.goto(`/editor/${encodeURIComponent(projectId)}`, { waitUntil: "commit" });
   await expect(page).toHaveURL((url) => url.pathname === editorPath);
   const root = motionRoot(page);
   const openExport = root.getByTestId("header-export");
   await expect(openExport).toBeVisible();
+  expect(editorChunks).toContain(200);
   expect(
     await root.evaluate((element) => {
       const { left, right, top, bottom } = element.getBoundingClientRect();
@@ -105,16 +128,7 @@ test("redirects the old editor link and downloads a completed server render", as
     }),
   ).toBe(true);
 
-  await openExport.click();
-  const dialog = root.getByTestId("export-dialog");
-  await expect(dialog).toBeVisible();
-  const settings = dialog.getByText("Export settings", { exact: true });
-  const format = dialog.getByRole("combobox", { name: "Format" });
-  if (!(await format.isVisible())) await settings.click();
-  await format.click();
-  await root.getByRole("option", { name: "MP4", exact: true }).click();
-  const browserExport = dialog.getByRole("switch", { name: "Browser export (Beta)" });
-  if (await browserExport.isChecked()) await browserExport.click();
+  const dialog = await openMp4Export(root, false);
 
   const [receipt] = await Promise.all([
     page.waitForResponse(
@@ -130,7 +144,10 @@ test("redirects the old editor link and downloads a completed server render", as
   expect(filename).toMatch(/\.mp4$/i);
 
   const renderPath = motionPaths.render(jobId);
-  const downloadButton = dialog.getByRole("button", { name: `Download ${filename}`, exact: true });
+  const downloadName = motionSmoke.baseURL
+    ? new RegExp(`^Download .+-${jobId.slice(0, 6)}\\.mp4$`, "i")
+    : `Download ${filename}`;
+  const downloadButton = dialog.getByRole("button", { name: downloadName, exact: true });
   await expect(downloadButton).toBeEnabled({ timeout: exportTimeout });
   const [download, view] = await Promise.all([
     page.waitForEvent("download"),
@@ -142,11 +159,31 @@ test("redirects the old editor link and downloads a completed server render", as
     downloadButton.click(),
   ]);
   expect(view.status()).toBe(200);
-  expect(download.suggestedFilename()).toBe(filename);
-  const file = await download.path();
-  const bytes = await readFile(file);
-  expect(bytes.length).toBeGreaterThan(8);
-  expect(bytes.toString("ascii", 4, 8)).toBe("ftyp");
+  await expectMp4(download, downloadButton);
+});
+
+test("downloads an MP4 from the browser without creating a server render", async ({ page }) => {
+  test.skip(
+    !motionSmoke.baseURL,
+    "Browser export needs a real Motion preview and an editable project",
+  );
+  await page.goto(editorPath, { waitUntil: "domcontentloaded" });
+  const root = motionRoot(page);
+  await expect(root.getByTestId("header-export")).toBeVisible();
+  const dialog = await openMp4Export(root, true);
+  const browserRow = dialog.getByText(/^Browser export · MP4\b/).locator("../../..");
+  const downloadButton = browserRow.getByRole("button", { name: /^Download .*\.mp4$/i });
+  const serverJobs: string[] = [];
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (request.method() === "POST" && pathname.endsWith("/render")) serverJobs.push(pathname);
+  });
+  await dialog.getByTestId("renders-export").click();
+  await expect(downloadButton).toBeEnabled({ timeout: exportTimeout });
+  const [download] = await Promise.all([page.waitForEvent("download"), downloadButton.click()]);
+  expect(download.url()).toMatch(/^blob:/);
+  await expectMp4(download, downloadButton);
+  expect(serverJobs).toEqual([]);
 });
 
 test("unmounts Motion cleanly in settings and remounts with the shell theme", async ({ page }) => {
