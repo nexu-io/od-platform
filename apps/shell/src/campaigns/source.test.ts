@@ -39,19 +39,46 @@ it("starts with the inline campaigns without waiting for a fetch and still refre
   expect(source.read()).toEqual([]);
 });
 
-it.each(["{", '{"schemaVersion":2,"campaigns":[]}'])(
-  "fetches campaigns when the inline document is invalid (%s)",
-  async (inline) => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
-      Response.json({ schemaVersion: 1, campaigns: [campaign] }),
-    );
-    vi.stubGlobal("fetch", fetch);
-    const source = createCampaignSource(inline);
-    await source.refresh();
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(source.read()).toMatchObject([campaign]);
-  },
-);
+it("counts elapsed navigation time towards campaign expiry and refresh", async () => {
+  vi.useFakeTimers();
+  const responseStart = 100;
+  vi.stubGlobal("performance", {
+    now: () => CAMPAIGNS_TTL_MS + responseStart,
+    getEntriesByType: () => [{ responseStart }],
+  });
+  const endsAt = new Date(campaign.window.endsAt);
+  const serverTime = new Date(endsAt.getTime() - 2000).toISOString();
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ schemaVersion: 1, campaigns: [] }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const source = createCampaignSource(
+    JSON.stringify({ schemaVersion: 1, serverTime, campaigns: [campaign] }),
+  );
+  expect(source.now()).toBe(endsAt.getTime() + 58_000);
+  await source.refresh();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  "{",
+  '{"schemaVersion":2,"campaigns":[]}',
+  JSON.stringify({ schemaVersion: 1, campaigns: [campaign] }),
+  JSON.stringify({
+    schemaVersion: 1,
+    serverTime: at,
+    campaigns: [{ id: campaign.id, window: campaign.window }],
+  }),
+])("fetches campaigns when the inline document is invalid (%s)", async (inline) => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ schemaVersion: 1, campaigns: [campaign] }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const source = createCampaignSource(inline);
+  await source.refresh();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(source.read()).toMatchObject([campaign]);
+});
 
 it("keeps the last validated document and clock if a refresh is invalid", async () => {
   vi.useFakeTimers();
