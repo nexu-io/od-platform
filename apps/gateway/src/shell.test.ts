@@ -191,6 +191,10 @@ describe("gateway shell", () => {
     const shellHeaders = {
       preconnectOrigins: ["https://assets.example", "https://preview.example:8443"],
       originAgentCluster: true,
+      documentHeaders: {
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Content-Type-Options": "nosniff",
+      },
     };
 
     it.each([
@@ -205,6 +209,8 @@ describe("gateway shell", () => {
         '<https://assets.example>; rel="preconnect"; crossorigin, <https://preview.example:8443>; rel="preconnect"; crossorigin',
       );
       expect(response.headers.get("origin-agent-cluster")).toBe("?1");
+      expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       expect(await response.text()).toBe(method === "HEAD" ? "" : page);
     });
 
@@ -224,6 +230,8 @@ describe("gateway shell", () => {
       expect(response.status).toBe(200);
       expect(response.headers.has("link")).toBe(false);
       expect(response.headers.has("origin-agent-cluster")).toBe(false);
+      expect(response.headers.has("referrer-policy")).toBe(false);
+      expect(response.headers.has("x-content-type-options")).toBe(false);
       expect(await response.text()).toBe(body);
     });
 

@@ -99,7 +99,7 @@ describe("gateway startup: shell headers", () => {
     );
     vi.stubEnv("OD_ORIGIN_AGENT_CLUSTER", "1");
 
-    expect(readShellHeaders()).toEqual({
+    expect(readShellHeaders()).toMatchObject({
       preconnectOrigins: ["https://assets.example", "https://preview.example:8443"],
       originAgentCluster: true,
     });
@@ -114,7 +114,46 @@ describe("gateway startup: shell headers", () => {
       vi.stubEnv("OD_PRECONNECT_ORIGINS", origins);
       vi.stubEnv("OD_ORIGIN_AGENT_CLUSTER", cluster);
 
-      expect(readShellHeaders()).toEqual({ preconnectOrigins: [], originAgentCluster: false });
+      expect(readShellHeaders()).toMatchObject({
+        preconnectOrigins: [],
+        originAgentCluster: false,
+      });
+    },
+  );
+
+  it("defaults the document security headers", () => {
+    expect(readShellHeaders().documentHeaders).toEqual({
+      "Content-Security-Policy-Report-Only":
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src 'self' blob: https://accounts.google.com/gsi/ https://preview.open-design.ai https://play.open-design.app; connect-src 'self' https://accounts.google.com/gsi/ http://127.0.0.1:* http://localhost:* https: wss: https://preview.open-design.ai; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data: https:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'",
+      "Permissions-Policy": 'identity-credentials-get=(self "https://accounts.google.com")',
+      "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "X-Content-Type-Options": "nosniff",
+    });
+  });
+
+  it("replaces a document header's value and leaves a blank one out", () => {
+    vi.stubEnv("OD_CSP_REPORT_ONLY", " default-src 'self' ");
+    vi.stubEnv("OD_PERMISSIONS_POLICY", "");
+    vi.stubEnv("OD_CROSS_ORIGIN_OPENER_POLICY", "same-origin");
+    vi.stubEnv("OD_REFERRER_POLICY", "  ");
+    vi.stubEnv("OD_CONTENT_TYPE_OPTIONS", "");
+
+    expect(readShellHeaders().documentHeaders).toEqual({
+      "Content-Security-Policy-Report-Only": "default-src 'self'",
+      "Cross-Origin-Opener-Policy": "same-origin",
+    });
+  });
+
+  it.each(["no-referrer\r\nSet-Cookie: a=b", "same\u00e9origin"])(
+    "rejects the document header value %j before listening",
+    async (value) => {
+      const run = await startGateway({ OD_REFERRER_POLICY: value });
+      expect(run.code).toBe(1);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toBe(
+        "od-platform gateway: OD_REFERRER_POLICY must be printable ASCII on one line\n",
+      );
     },
   );
 

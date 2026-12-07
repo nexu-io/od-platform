@@ -7,6 +7,7 @@ import { getMimeType } from "hono/utils/mime";
 export interface ShellHeaders {
   preconnectOrigins: readonly string[];
   originAgentCluster: boolean;
+  documentHeaders?: Readonly<Record<string, string>>;
 }
 
 const RESERVED_PATH =
@@ -87,6 +88,9 @@ export function serveShell<E extends Env>(
             response.headers.append("Link", `<${origin}>; rel="preconnect"; crossorigin`);
           }
           if (headers.originAgentCluster) response.headers.set("Origin-Agent-Cluster", "?1");
+          for (const [name, value] of Object.entries(headers.documentHeaders ?? {})) {
+            response.headers.set(name, value);
+          }
         }
       } else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
       response.headers.set("Cache-Control", cache);

@@ -28,6 +28,15 @@ test("the gateway serves a deep link, its assets and reserved paths", async ({ p
   const navigation = await page.goto("/motion/explore?from=deep-link");
   expect(navigation?.status()).toBe(200);
   expect(navigation?.headers()["cache-control"]).toBe("no-store");
+  expect(navigation?.headers()).toMatchObject({
+    "content-security-policy-report-only": expect.stringMatching(
+      /^default-src 'self'; .*; form-action 'self'$/,
+    ),
+    "permissions-policy": 'identity-credentials-get=(self "https://accounts.google.com")',
+    "cross-origin-opener-policy": "same-origin-allow-popups",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "x-content-type-options": "nosniff",
+  });
   await expect(page.getByTestId("not-found")).toBeVisible();
 
   const script = await page.locator('script[type="module"][src]').getAttribute("src");
