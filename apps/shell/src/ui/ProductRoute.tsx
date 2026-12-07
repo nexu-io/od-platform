@@ -5,6 +5,7 @@ import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { startMount } from "../products/mount-session.ts";
 import type { ProductModule } from "@opendesignai/contracts";
 import { useShell, useShellLanguage } from "./context.ts";
+import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
@@ -15,7 +16,7 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
   if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
   if (!load) return <ProductNotice product={product} title="Loading…" />;
   if (load.status === "failed") {
-    return (
+    const notice = (
       <ProductNotice
         product={product}
         title="This product cannot be opened here."
@@ -23,6 +24,15 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
         reason={load.reason}
       />
     );
+    if (import.meta.env.VITE_OD_DEV_RUNTIME === "1" && load.reason === "refused") {
+      return (
+        <>
+          {notice}
+          <DevNegotiationPanel product={product} />
+        </>
+      );
+    }
+    return notice;
   }
   return <ProductHost product={product} module={load.module} />;
 }

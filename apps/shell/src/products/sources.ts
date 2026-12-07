@@ -1,9 +1,10 @@
 /**
- * Where a product's code comes from. One interface covers both loading modes of the
+ * Where a product's code comes from. One interface covers the loading modes of the
  * architecture plan, which name the mount module the same way (`od.app.mount.expose`):
  *
  * - `package` (B4, build-time composition, implemented here): the product package is part of
  *   the shell's build; its manifest is read at build time (`vite/compose.ts`).
+ * - `dev`: the development server supplies the manifest and a same-origin module URL.
  * - `remote` (B7, module federation, not implemented): the registry entry will point at a
  *   remote's entry, and the registry pipeline, which negotiates before it moves a version
  *   pointer, will publish the manifest with it, so the shell still has the manifest before it
@@ -19,7 +20,12 @@ export interface RegistryProduct {
 }
 
 export interface ProductSource {
-  kind: "package" | "remote";
+  kind: "package" | "remote" | "dev";
+  dev?: {
+    devRuntimeVersion: string | undefined;
+    contractsVersion: string | undefined;
+    manifestPath: string;
+  };
   /** The product's `open-design.json`, known before its code loads; checked by negotiation. */
   manifest: unknown;
   /** Loads the module `od.app.mount.expose` names (`./App`). */

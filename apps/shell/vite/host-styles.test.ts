@@ -1,16 +1,22 @@
 import { describe, expect, it } from "vitest";
-import type { IndexHtmlTransformContext, Plugin } from "vite";
+import type { IndexHtmlTransformContext, Plugin, ResolvedConfig } from "vite";
 import { HOST_ATTRIBUTE, hostStyles } from "./host-styles.ts";
 
 const SHELL = "/repo/apps/shell/src";
-const [serve, build] = hostStyles(SHELL) as [Plugin, Plugin];
+const [serve] = hostStyles(SHELL) as [Plugin, Plugin];
 
 function transform(code: string, id: string): string | null {
   const hook = serve.transform as (code: string, id: string) => { code: string } | null;
   return hook.call({} as never, code, id)?.code ?? null;
 }
 
-function html(chunks: { css: string[]; files: string[]; entry: boolean }[], page: string): string {
+function html(
+  chunks: { css: string[]; files: string[]; entry: boolean }[],
+  page: string,
+  base = "/",
+): string {
+  const [, build] = hostStyles(SHELL) as [Plugin, Plugin];
+  (build.configResolved as (config: ResolvedConfig) => void)({ base } as ResolvedConfig);
   const bundle = Object.fromEntries(
     chunks.map((chunk, index) => [
       `chunk-${index}.js`,
@@ -47,7 +53,7 @@ describe("hostStyles, development", () => {
 });
 
 describe("hostStyles, production", () => {
-  it("marks the entry's stylesheet link and not a product's", () => {
+  it.each(["/", "/__od/shell/", "./"])("marks only the shell's styles under base %s", (base) => {
     const out = html(
       [
         { css: [`${SHELL}/styles/shell.css`], files: ["assets/index-a.css"], entry: true },
@@ -57,12 +63,13 @@ describe("hostStyles, production", () => {
           entry: false,
         },
       ],
-      PAGE,
+      PAGE.replaceAll('href="/', `href="${base}`),
+      base,
     );
     expect(out).toContain(
-      `<link ${HOST_ATTRIBUTE} rel="stylesheet" crossorigin href="/assets/index-a.css">`,
+      `<link ${HOST_ATTRIBUTE} rel="stylesheet" crossorigin href="${base}assets/index-a.css">`,
     );
-    expect(out).toContain(`<link rel="stylesheet" href="/assets/app-b.css">`);
+    expect(out).toContain(`<link rel="stylesheet" href="${base}assets/app-b.css">`);
   });
 
   it("fails when one CSS file mixes the shell's and a product's styles", () => {

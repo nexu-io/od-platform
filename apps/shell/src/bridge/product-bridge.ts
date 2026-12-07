@@ -47,7 +47,9 @@ export function createProductBridge(
 }
 
 /** What the shell offers in negotiation: the providers' ids and statuses. */
-export function offerOf(providers: readonly HostCapabilityProvider[]): HostOffer {
+export function offerOf(
+  providers: readonly Pick<HostCapabilityProvider, "id" | "version" | "status">[],
+): HostOffer {
   return {
     specVersion: SPEC_VERSION,
     capabilities: providers.map((provider): HostCapabilityDescriptor => {

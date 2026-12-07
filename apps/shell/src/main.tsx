@@ -39,7 +39,13 @@ const registry = await loadRegistry();
 const leavePrompt = createLeavePrompt();
 const shell = createShell({
   registry,
-  loaders: [packageLoader(packageProducts)],
+  loaders:
+    import.meta.env.VITE_OD_DEV_RUNTIME === "1"
+      ? [
+          await (await import("./products/dev-loader.ts")).loadDevProducts(),
+          packageLoader(packageProducts),
+        ]
+      : [packageLoader(packageProducts)],
   history,
   languages: navigator.languages.length > 0 ? navigator.languages : [navigator.language],
   setDocumentLocale(locale) {

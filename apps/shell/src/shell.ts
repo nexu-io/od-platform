@@ -5,18 +5,16 @@ import {
   type BillingSummary,
   type CheckoutRequest,
   type HostCapabilityProvider,
-  type HostOffer,
   type TrackEvent,
 } from "@opendesignai/contracts";
-import { billingStatus, createBilling } from "./billing/billing.ts";
+import { createBilling } from "./billing/billing.ts";
 import { createCampaignAttribution } from "./billing/campaigns.ts";
-import { CAMPAIGNS_ID, createCampaignRuntime, type CampaignView } from "./campaigns/runtime.ts";
-import { createCampaignSource } from "./campaigns/source.ts";
+import { createCampaignRuntime, type CampaignView } from "./campaigns/runtime.ts";
+import { CAMPAIGNS_ID, createCampaignSource } from "./campaigns/source.ts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
 import { storageProvider } from "./bridge/storage.ts";
-import { offerOf } from "./bridge/product-bridge.ts";
 import { record } from "./diagnostics.ts";
 import { createI18n, type I18nOptions } from "./i18n/i18n.ts";
 import { createModels } from "./models/models.ts";
@@ -29,10 +27,10 @@ import type { ShellNavigation } from "./routing/navigation.ts";
 import { compileRedirects, matchRedirect, type RedirectTable } from "./routing/redirects.ts";
 import { createPersistence, type PersistenceOptions } from "./storage/persistence.ts";
 import type { ShellRegistry } from "./registry.ts";
-import { serviceEndpoint } from "./service.ts";
 import { sessionProvider } from "./session/provider.ts";
 import { createSession } from "./session/session.ts";
 import { campaignPricingHref, pricingMode } from "./session/pricing.ts";
+import { shellOffer } from "./shell-offer.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import { isSettingsSection } from "./ui/settings/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
@@ -336,34 +334,8 @@ export function createShell(options: ShellOptions): Shell {
   return shell;
 }
 
-/**
- * What the shell offers in negotiation; the same for every product.
- *
- * @internal Exported for its tests; knip --production ignores it.
- */
-export function shellOffer(productService?: string): HostOffer {
-  const inert: ChromeHost = { navigate() {}, back() {}, setTitle() {}, setLeaveGuard() {} };
-  const models = createModels(productService, () => {});
-  return offerOf([
-    sessionProvider(undefined, productService),
-    {
-      id: "billing@1",
-      methods: {},
-      ...billingStatus(Boolean(serviceEndpoint(productService, "account/summary"))),
-    },
-    ...(models.configured ? [models.provider] : []),
-    { id: CAMPAIGNS_ID, methods: {} },
-    trackingProvider(
-      { track: async () => hostOk({ accepted: false }), flush: async () => {} },
-      "shell",
-    ),
-    createI18n().provider,
-    createEvents(createSessions()).provider,
-    storageProvider(createPersistence().shell),
-    chromeProvider(inert),
-    projectsProvider(createProjects(), () => false),
-  ]);
-}
+/** @internal Re-exported for existing shell callers. */
+export { shellOffer };
 
 /**
  * `home` from the registry when it leads into an enabled product (B2 decision 4); otherwise

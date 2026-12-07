@@ -22,6 +22,7 @@ import type { createSession } from "../session/session.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
 import { checkoutReturn } from "./checkout-return.ts";
+import { billingStatus } from "./summary.ts";
 import { billingEvent, entitlementFields } from "./telemetry.ts";
 
 type Product = { name?: string; trackingProduct: string };
@@ -55,12 +56,6 @@ const placements = new Map<string, string>([
   ["bf_modal_image", "shell.modal"],
   ["bf_modal_discount", "shell.modal"],
 ]);
-
-export function billingStatus(configured: boolean) {
-  return configured
-    ? {}
-    : ({ status: "degraded", reason: "The billing service is not configured" } as const);
-}
 
 function validRequest(request: CheckoutRequest) {
   const { hookId, entryId, attribution } = request;
