@@ -11,6 +11,11 @@ export function hasInjectedStartup(product: string) {
   return injectedStartup()?.getAttribute(startupMarker) === product;
 }
 
+function discardStartup(startup: HTMLElement) {
+  startup.remove();
+  document.querySelector("style[data-od-startup-style]")?.remove();
+}
+
 export function preserveInjectedStartup(root: HTMLElement) {
   const startup = root.querySelector<HTMLElement>(`:scope > [${startupMarker}]`);
   if (!startup) return;
@@ -18,7 +23,7 @@ export function preserveInjectedStartup(root: HTMLElement) {
   const observer = new MutationObserver(() => {
     const pending = root.querySelector(`[${pendingMarker}]`);
     if (pending?.getAttribute(pendingMarker) === startup.getAttribute(startupMarker)) return;
-    startup.remove();
+    discardStartup(startup);
     observer.disconnect();
   });
   observer.observe(root, { childList: true, subtree: true });
@@ -47,7 +52,7 @@ export function finishProductStartup(
     loadingContent.setAttribute(marker, "");
     const transition = document.startViewTransition(() => {
       if (!flushSync(present)) return;
-      startup.remove();
+      discardStartup(startup);
       mountedContent.setAttribute(marker, "");
     });
     const cleanup = () => {
@@ -60,6 +65,6 @@ export function finishProductStartup(
     });
     void transition.finished.then(cleanup, cleanup);
   } else if (flushSync(present)) {
-    startup.remove();
+    discardStartup(startup);
   }
 }

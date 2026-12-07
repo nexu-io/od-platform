@@ -13,13 +13,13 @@ it("uses one visible header and follows changes to the product's main landmark",
       <div data-od-header-slot="brand"></div>
       <div data-od-header-slot="actions"></div>
     </header>
-    <section data-od-content><main></main></section>
+    <section data-od-content><main aria-hidden="true"></main><main data-test-main></main></section>
   `;
   document.body.append(root);
   const header = root.querySelector("header")!;
   const actions = header.querySelector<HTMLElement>('[data-od-header-slot="actions"]')!;
   const fallback = root.querySelector<HTMLElement>("[data-od-content]")!;
-  const main = fallback.querySelector("main")!;
+  const main = fallback.querySelector<HTMLElement>("[data-test-main]")!;
   root.inert = true;
   header.setAttribute("aria-hidden", "true");
   const state: { header: ProductHeaderContext["header"] } = { header: null };

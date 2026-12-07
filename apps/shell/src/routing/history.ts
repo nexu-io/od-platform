@@ -238,7 +238,7 @@ export function installHistoryCoordinator(
     },
     href: () => entry.href,
     index: () => entry.index,
-    entryKey: () => entry.routerKey,
+    entryKey: () => entry.key ?? `${entry.index ?? entry.href}:${entry.routerKey}`,
     syncRouters() {
       const event = new PopStateEvent("popstate", { state: history.state as unknown });
       SYNTHETIC.add(event);

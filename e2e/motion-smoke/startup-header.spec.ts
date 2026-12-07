@@ -13,7 +13,7 @@ test("uses the signed-in shell account in the Motion header", async ({ page }) =
   await header.getByRole("button", { name: "Account", exact: true }).click();
   await expect(header.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
   await expect(header.getByRole("link", { name: /Subscription & usage/u })).toBeVisible();
-  await expect(header.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
 });
 
 for (const width of [390, 1440, 2000]) {

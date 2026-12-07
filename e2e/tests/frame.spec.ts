@@ -14,7 +14,8 @@ test("uses the injected registry and keeps the first HTML until the product head
     const registry = await route.fetch({ url: new URL("/__od/registry", response.url()).href });
     const html = (await response.text()).replace(
       '<div id="root"></div>',
-      `<div id="root"><div data-od-startup="alpha" role="status"><header>Alpha startup</header></div></div>
+      `<div id="root"><div data-od-startup="alpha" role="status"><header>Alpha startup</header>
+       <div data-od-startup-content>Alpha content loading</div></div></div><style data-od-startup-style></style>
        <script type="application/json" id="od-public-registry">${await registry.text()}</script>`,
     );
     await route.fulfill({ response, body: html });
@@ -32,6 +33,7 @@ test("uses the injected registry and keeps the first HTML until the product head
   await expect(page.getByText("Loading…", { exact: true })).toBeHidden();
   await expect(mounted).toBeVisible();
   await expect(startup).toHaveCount(0);
+  await expect(page.locator("style[data-od-startup-style]")).toHaveCount(0);
   expect(registryRequests).toBe(0);
 });
 

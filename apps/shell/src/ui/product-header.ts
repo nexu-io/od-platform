@@ -24,7 +24,6 @@ const slotMarker = "[data-od-header-slot]";
 const mainMarker = 'main:not([role]), [role="main"]';
 const contentMarker = "[data-od-content]";
 const inaccessible = '[inert], [aria-hidden="true"]';
-const hidden = `[hidden], ${inaccessible}`;
 
 function includesMarker(node: Node, selector: string) {
   return node instanceof Element && (node.matches(selector) || node.querySelector(selector));
@@ -35,7 +34,11 @@ export function connectProductHeader(
   product: string,
   owner: string,
   setHeader: SetProductHeader,
-  callbacks?: { onReady(): void; onMainChange(main: HTMLElement | null): void },
+  callbacks?: {
+    requireHeader?: boolean;
+    onReady(): void;
+    onMainChange(main: HTMLElement | null): void;
+  },
 ) {
   let current: ProductHeader | null = null;
   let shellLandmark: HTMLElement | undefined;
@@ -43,6 +46,7 @@ export function connectProductHeader(
   let pending = Boolean(callbacks);
   function reportReady() {
     if (!pending) return;
+    if (callbacks?.requireHeader && !current) return;
     if (root.firstElementChild && !root.querySelector(":not(div:empty, style, link)")) return;
     pending = false;
     callbacks?.onReady();
@@ -82,14 +86,22 @@ export function connectProductHeader(
       reportReady();
       return;
     }
-    const covered = brand.closest(inaccessible) || actions.closest(inaccessible);
-    const unavailable = covered ? "[hidden]" : hidden;
+    const covering = brand.closest(inaccessible) ?? actions.closest(inaccessible);
+    const owned = current?.brand === brand && current.actions === actions ? current.main : null;
+    const available = (element: HTMLElement) => {
+      if (element.closest("[hidden]")) return false;
+      const cover = element.closest(inaccessible);
+      return !cover || cover === covering;
+    };
     const fallback = root.querySelector<HTMLElement>(contentMarker);
     const landmark = Array.from(root.querySelectorAll<HTMLElement>(mainMarker)).find(
-      (element) => element !== fallback && !element.closest(unavailable),
+      (element) => element !== fallback && available(element),
     );
-    const main = landmark ?? fallback;
-    if (!main || main.closest(unavailable)) {
+    const main =
+      covering && owned && root.contains(owned) && available(owned)
+        ? owned
+        : (landmark ?? fallback);
+    if (!main || !available(main) || (covering && !owned && !covering.contains(main))) {
       if (
         current?.brand === brand &&
         current.actions === actions &&
@@ -103,7 +115,7 @@ export function connectProductHeader(
       reportReady();
       return;
     }
-    setLandmark(landmark ? undefined : (fallback ?? undefined));
+    setLandmark(main === fallback ? main : undefined);
     const variant = header.dataset.odHeaderVariant;
     if (
       current?.brand === brand &&

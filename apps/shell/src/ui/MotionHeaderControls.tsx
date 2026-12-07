@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore, type CSSProperties } from "react";
+import { useId, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import type { CampaignView } from "../campaigns/runtime.ts";
 import { PricingEntry } from "./Campaigns.tsx";
 import { useShell, useShellLanguage } from "./context.ts";
@@ -18,8 +18,11 @@ export function MotionHeaderControls({
   const { t } = useShellLanguage();
   const { account, billing, loading } = useSyncExternalStore(session.subscribe, session.snapshot);
   const menu = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const closeMenu = () => panel.current?.hidePopover();
   const signedIn = account.state === "signed-in";
-  const userName = account.user?.name ?? account.user?.email ?? t("Account");
+  const needsSignIn = account.state === "reauth-required";
+  const userName = account.user?.name?.trim() || account.user?.email?.trim() || t("Account");
   const initial = segmenter.segment(userName.trim())[Symbol.iterator]().next().value?.segment;
   const balance = signedIn && billing.available ? billing.balance : null;
   const quota = signedIn && billing.available ? billing.quota?.remainingPercent : undefined;
@@ -29,12 +32,13 @@ export function MotionHeaderControls({
       {pricing && <PricingEntry pricing={pricing} badge={badge} motion />}
       <button
         type="button"
-        className="om-nav-item om-account-trigger"
+        className="od-motion-account-trigger om-nav-item om-account-trigger"
         aria-label={t("Account")}
+        data-reauth={needsSignIn || undefined}
         popoverTarget={menu}
       >
         <span
-          className="om-avatar"
+          className="od-motion-avatar-frame om-avatar"
           data-round={signedIn || loading || undefined}
           aria-hidden="true"
         >
@@ -46,11 +50,11 @@ export function MotionHeaderControls({
               <span>{initial}</span>
             </span>
           ) : loading ? (
-            <span className="ui-skeleton om-avatar-skeleton" />
+            <span className="od-motion-avatar-loading ui-skeleton om-avatar-skeleton" />
           ) : (
             <>
               <svg
-                className="om-default-avatar-icon om-default-avatar-icon-outline"
+                className="od-motion-account-icon"
                 width="14"
                 height="14"
                 viewBox="0 0 24 24"
@@ -59,7 +63,7 @@ export function MotionHeaderControls({
                 <path d="M12 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm-1 10a7 7 0 0 0-7 7v1h16v-1a7 7 0 0 0-7-7Zm0 2h2a5 5 0 0 1 4.9 4H6.1a5 5 0 0 1 4.9-4Z" />
               </svg>
               <svg
-                className="om-default-avatar-icon om-default-avatar-icon-solid"
+                className="od-motion-account-icon od-motion-account-icon--solid"
                 width="14"
                 height="14"
                 viewBox="0 0 24 24"
@@ -71,13 +75,17 @@ export function MotionHeaderControls({
           )}
         </span>
       </button>
-      <div id={menu} popover="auto" className="od-motion-account-panel om-account-menu">
-        <ShellLink to="/settings/account">{userName}</ShellLink>
-        <ShellLink to="/settings/subscription">
+      <div ref={panel} id={menu} popover="auto" className="od-motion-account-panel">
+        <ShellLink to="/settings/account" onNavigate={closeMenu}>
+          {userName}
+        </ShellLink>
+        <ShellLink to="/settings/subscription" onNavigate={closeMenu}>
           {t("Subscription & usage")}
           {balance != null && <strong>{balance}</strong>}
         </ShellLink>
-        <ShellLink to="/settings">{t("Settings")}</ShellLink>
+        <ShellLink to="/settings" onNavigate={closeMenu}>
+          {t("Settings")}
+        </ShellLink>
         {session.configured && <SessionControls />}
       </div>
     </div>

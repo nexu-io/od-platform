@@ -6,19 +6,28 @@ export function restoreProductScroll(
   const input = new AbortController();
   const resize = new ResizeObserver(restore);
   const changes = new MutationObserver(observeContents);
+  const deadline = window.setTimeout(apply, 5000);
   main.setAttribute("data-od-restored-scroll", "");
+
+  function stopWatching() {
+    clearTimeout(deadline);
+    resize.disconnect();
+    changes.disconnect();
+  }
 
   function stop() {
     input.abort();
-    resize.disconnect();
-    changes.disconnect();
+    stopWatching();
     main.removeAttribute("data-od-restored-scroll");
   }
 
   function restore() {
     if (input.signal.aborted || main.scrollHeight - main.clientHeight < top) return;
-    resize.disconnect();
-    changes.disconnect();
+    apply();
+  }
+
+  function apply() {
+    stopWatching();
     main.scrollTo({ top, behavior: "instant" });
     onDone();
   }

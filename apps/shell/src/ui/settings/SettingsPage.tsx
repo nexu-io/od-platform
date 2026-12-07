@@ -1,6 +1,7 @@
 import { Navigate, useLocation, useParams } from "react-router";
 import { useShell, useShellLanguage } from "../context.ts";
 import { ShellLink } from "../ShellLink.tsx";
+import { ProductRedirect } from "../ProductRoute.tsx";
 import { AccountSettings } from "./AccountSettings.tsx";
 import { AppearanceSettings, PrivacySettings } from "./Preferences.tsx";
 import { ModelSettings, SubscriptionSettings } from "./ServiceSettings.tsx";
@@ -25,10 +26,10 @@ export function SettingsPage() {
   const section = resolveSettingsSection(requested);
   const { t } = useShellLanguage();
   if (requested !== section) {
-    const target = section
-      ? { pathname: `/settings/${section}`, search, hash }
-      : (shell.redirect(location) ?? "/settings");
-    return <Navigate to={target} replace />;
+    if (section)
+      return <Navigate to={{ pathname: `/settings/${section}`, search, hash }} replace />;
+    const redirect = shell.redirect(location);
+    return redirect ? <ProductRedirect to={redirect} /> : <Navigate to="/settings" replace />;
   }
 
   return (

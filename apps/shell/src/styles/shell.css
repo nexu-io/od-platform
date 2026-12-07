@@ -24,7 +24,7 @@
     src: url("./AlbertSans-VariableFont_wght.woff2") format("woff2");
     font-style: normal;
     font-weight: 100 900;
-    font-display: swap;
+    font-display: fallback;
   }
 }
 
@@ -151,8 +151,8 @@
     @apply od:ml-auto od:flex od:flex-wrap od:items-center od:gap-3 od:text-sm;
   }
 
-  [data-od-header-slot="actions"] {
-    .od-frame__actions,
+  [data-od-header-slot="actions"] > .od-frame__actions {
+    &,
     .od-session-controls {
       flex-wrap: nowrap;
       align-items: center;
@@ -168,11 +168,13 @@
   }
 
   @container (max-width: 720px) {
-    [data-od-header-slot="actions"] .od-session-controls select {
+    [data-od-header-slot="actions"] > .od-frame__actions .od-session-controls select {
       max-width: 3.5rem;
     }
 
-    [data-od-header-slot="actions"] :is(.od-account-name, .od-session-controls [role="status"]) {
+    [data-od-header-slot="actions"]
+      > .od-frame__actions
+      :is(.od-account-name, .od-session-controls [role="status"]) {
       @apply od:sr-only;
     }
   }

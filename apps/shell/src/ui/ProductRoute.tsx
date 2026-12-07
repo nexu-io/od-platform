@@ -1,12 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useOutletContext } from "react-router";
+import { Navigate, useOutletContext } from "react-router";
 import { createPortal } from "react-dom";
 import { createProductBridge } from "../bridge/product-bridge.ts";
 import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { startMount } from "../products/mount-session.ts";
 import type { ProductModule } from "@opendesignai/contracts";
-import { useShell, useShellLanguage } from "./context.ts";
+import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
 import { restoreProductScroll } from "./product-scroll.ts";
@@ -75,12 +75,16 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const [ready, setReady] = useState(false);
   const [presented, setPresented] = useState(false);
   const [startup] = useState(() => usesProductStartup(product));
+  const requireHeader = product.manifest?.od.app?.loading?.providesHeader === true;
+  const activeRoute = useBrowserPathname().split("/")[1] === product.name;
   useLayoutEffect(() => {
     if (!ready || presented) return;
     let frameId = 0;
     let active = true;
-    void document.fonts.ready.then(() => {
-      if (!active) return;
+    let fontTimeout: number | undefined;
+    function schedulePresentation() {
+      if (!active || frameId) return;
+      clearTimeout(fontTimeout);
       frameId = requestAnimationFrame(() => {
         // Let the product's responsive layout measure the populated slots before the first visible frame.
         frameId = requestAnimationFrame(() => {
@@ -92,17 +96,27 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
           });
         });
       });
-    });
+    }
+    const font = '12px "Albert Sans"';
+    if (document.fonts?.check(font) === false) {
+      fontTimeout = window.setTimeout(schedulePresentation, 1200);
+      void document.fonts.load(font).then(schedulePresentation, schedulePresentation);
+    } else {
+      schedulePresentation();
+    }
     return () => {
       active = false;
+      clearTimeout(fontTimeout);
       cancelAnimationFrame(frameId);
     };
   }, [header, owner, presented, product.name, ready, setPresentedOwner]);
   useEffect(() => {
     const element = container.current;
-    if (!element || shell.history.href().split(/[/?#]/)[1] !== product.name) return;
+    if (!element || !activeRoute) return;
     const name = product.name;
+    let headerTimeout: number | undefined;
     const markReady = () => {
+      clearTimeout(headerTimeout);
       if (startup) setReady(true);
       else setPresentedOwner?.(owner);
     };
@@ -116,12 +130,13 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       finish = resolve;
     });
     let scrollTarget: HTMLElement | null = null;
-    const entryKey = shell.history.entryKey();
+    const scrollKey = () => `${name}:${shell.history.entryKey()}`;
+    const entryKey = scrollKey();
     let restoreTop = scrollPositions?.get(entryKey) ?? 0;
     let stopRestoring: (() => void) | undefined;
     const disconnectScroll = restoreTop
       ? shell.history.subscribe(() => {
-          if (shell.history.entryKey() === entryKey) return;
+          if (scrollKey() === entryKey) return;
           restoreTop = 0;
           stopRestoring?.();
         })
@@ -131,7 +146,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       disposed,
       captureScroll() {
         if (!guardActive || !scrollPositions || !scrollTarget) return;
-        const key = shell.history.entryKey();
+        const key = scrollKey();
         if (scrollTarget.scrollTop > 0) scrollPositions.set(key, scrollTarget.scrollTop);
         else scrollPositions.delete(key);
       },
@@ -152,7 +167,14 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
           markReady();
           return;
         }
+        if (requireHeader) {
+          headerTimeout = window.setTimeout(() => {
+            disconnectHeader?.();
+            setFailure("The product did not provide its startup header.");
+          }, 5000);
+        }
         disconnectHeader = connectProductHeader(session.element, name, owner, setHeader, {
+          requireHeader,
           onReady: markReady,
           onMainChange(main) {
             if (scrollTarget === main) return;
@@ -168,6 +190,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
     });
     return () => {
+      clearTimeout(headerTimeout);
       disconnectHeader?.();
       disconnectScroll?.();
       stopRestoring?.();
@@ -180,7 +203,18 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         finish();
       });
     };
-  }, [shell, product, module, owner, setHeader, setPresentedOwner, scrollPositions, startup]);
+  }, [
+    shell,
+    product,
+    module,
+    owner,
+    setHeader,
+    setPresentedOwner,
+    scrollPositions,
+    startup,
+    requireHeader,
+    activeRoute,
+  ]);
   const preparing = startup && !presented && failure === null;
   return (
     <>
@@ -219,6 +253,16 @@ export function ProductStartup({ product }: { product: string }) {
       data-od-product-pending={product}
       aria-hidden="true"
     />
+  );
+}
+
+export function ProductRedirect({ to }: { to: string }) {
+  const product = to.split(/[/?#]/)[1];
+  return (
+    <>
+      {product && hasInjectedStartup(product) && <ProductStartup product={product} />}
+      <Navigate to={to} replace />
+    </>
   );
 }
 

@@ -102,6 +102,52 @@
     }
   }
 
+  .od-motion-account-trigger {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+
+    &[data-reauth]::after {
+      content: "";
+      position: absolute;
+      inset: 2px 2px auto auto;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--od-black-friday-focus);
+    }
+  }
+
+  .od-motion-avatar-frame {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+  }
+
+  .od-motion-avatar-loading {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+  }
+
+  .od-motion-account-icon--solid {
+    display: none;
+  }
+
+  .od-motion-account-trigger:is(:hover, :focus-visible, :has(+ :popover-open)) {
+    .od-motion-account-icon {
+      display: none;
+    }
+
+    .od-motion-account-icon--solid {
+      display: block;
+    }
+  }
+
   .od-motion-account-panel {
     position: fixed;
     inset: 46px 8px auto auto;
