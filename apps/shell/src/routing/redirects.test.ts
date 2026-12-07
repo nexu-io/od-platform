@@ -9,14 +9,19 @@ import {
   type RedirectTable,
 } from "./redirects.ts";
 
-const sections = (table as RedirectTable).sections.filter(({ unlessEnabled }) => !unlessEnabled);
-const rules = compileRedirects({ sections });
+function compile(source: RedirectTable, gameEnabled = true) {
+  const enabled = gameEnabled ? ["motion", "game"] : ["motion"];
+  return compileRedirects(source, (product) => enabled.includes(product)).rules;
+}
+
+const redirectTable = table as RedirectTable;
+const rules = compile(redirectTable);
+const motionRules = compile(redirectTable, false);
 
 const at = (compiled: typeof rules, pathname: string) =>
   matchRedirect(compiled, { pathname, search: "", hash: "" })?.to;
 
-const bad = (rule: RedirectRule) =>
-  compileRedirects({ sections: [{ product: "motion", rules: [rule] }] });
+const bad = (rule: RedirectRule) => compile({ sections: [{ product: "motion", rules: [rule] }] });
 
 /**
  * Whether some path matches both patterns: static segments compare without case (as the
@@ -48,9 +53,9 @@ function loopsAndChains(compiled: typeof rules): string[] {
 /** The backticked paths in a table cell. */
 const paths = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
 
-function redirect(url: string) {
+function redirect(url: string, compiled = rules) {
   const { pathname, search, hash } = new URL(url, "https://od.test");
-  return matchRedirect(rules, { pathname, search, hash });
+  return matchRedirect(compiled, { pathname, search, hash });
 }
 
 /**
@@ -105,13 +110,17 @@ describe("the redirect table (registry/redirects.json)", () => {
     expect(redirect(`${from}/`)?.to).toBe(to);
   });
 
-  it("uses every rule when both Motion and Game are enabled", () => {
-    const used = new Set([
-      ...MIGRATION.map(([, from]) => redirect(from)?.rule),
-      redirect("/?a")?.rule,
-    ]);
-    expect(rules.map(({ rule }) => rule.from).filter((from) => !used.has(from))).toEqual([]);
-  });
+  it.each([rules, motionRules].map((compiled) => ({ compiled })))(
+    "uses every active rule",
+    ({ compiled }) => {
+      const used = new Set([
+        ...MIGRATION.map(([, from]) => redirect(from, compiled)?.rule),
+        redirect("/game", compiled)?.rule,
+        redirect("/?a", compiled)?.rule,
+      ]);
+      expect(compiled.map(({ rule }) => rule.from).filter((from) => !used.has(from))).toEqual([]);
+    },
+  );
 
   it("sends old links on / to /motion/ as they are, and leaves a bare / alone", () => {
     expect(redirect("/?page=skills")).toEqual({
@@ -129,20 +138,29 @@ describe("the redirect table (registry/redirects.json)", () => {
     expect(redirect("/?")).toBeNull();
   });
 
-  it("matches /studios/game before /studios/:studioId, whatever the order of the file", () => {
-    const reversed = compileRedirects({
-      sections: sections.toReversed().map((section) => ({
-        ...section,
-        rules: section.rules.toReversed(),
-      })),
-    });
-    for (const compiled of [rules, reversed]) {
-      expect(at(compiled, "/studios/game")).toBe("/game");
-      expect(at(compiled, "/studios/shorts")).toBe("/motion/studios/shorts");
-      expect(at(compiled, "/studios/game/hook")).toBe("/game/hook");
-      expect(at(compiled, "/studios/game/arcade/level")).toBe("/game/arcade/level");
-    }
-  });
+  it.each([
+    [true, "/game"],
+    [false, "/motion/studios/game"],
+  ])(
+    "matches /studios/game before /studios/:studioId with Game enabled = %s",
+    (enabled, target) => {
+      const reversed = compile(
+        {
+          sections: redirectTable.sections.toReversed().map((section) => ({
+            ...section,
+            rules: section.rules.toReversed(),
+          })),
+        },
+        enabled,
+      );
+      for (const compiled of [enabled ? rules : motionRules, reversed]) {
+        expect(at(compiled, "/studios/game")).toBe(target);
+        expect(at(compiled, "/studios/shorts")).toBe("/motion/studios/shorts");
+        expect(at(compiled, "/studios/game/hook")).toBe(`${target}/hook`);
+        expect(at(compiled, "/studios/game/arcade/level")).toBe(`${target}/arcade/level`);
+      }
+    },
+  );
 
   it.each([
     "/motion",
@@ -156,23 +174,23 @@ describe("the redirect table (registry/redirects.json)", () => {
     expect(redirect(url)).toBeNull();
   });
 
-  // A redirect always lands on a URL no rule matches: no rule leads to itself (an "unchanged"
-  // row of the migration table copied into the file) or into another rule's old URL.
-  it.each(rules.map(({ rule }) => [rule.from, rule.to] as const))(
-    "%s → %s: the target is redirected no further",
-    (from, to) => {
-      expect(
-        rules.filter(({ rule }) => overlaps(to, rule.from)).map(({ rule }) => rule.from),
-      ).toEqual([]);
+  it.each([
+    { name: "Motion and Game", compiled: rules },
+    { name: "Motion only", compiled: motionRules },
+  ])("$name redirects have no loops or chains", ({ compiled }) => {
+    expect(loopsAndChains(compiled)).toEqual([]);
+    for (const {
+      rule: { from },
+    } of compiled) {
       const example = from.replaceAll(/:[A-Za-z_]\w*/g, "x1").replace(/\*$/, "a/b");
-      const first = redirect(`${example}?q=1#h`);
+      const first = redirect(`${example}?q=1#h`, compiled);
       expect(first?.rule).toBe(from);
-      expect(redirect(first?.to ?? "")).toBeNull();
-    },
-  );
+      expect(redirect(first?.to ?? "", compiled)).toBeNull();
+    }
+  });
 
   it("finds loops and chains in a table that has them", () => {
-    const looping = compileRedirects({
+    const looping = compile({
       sections: [
         {
           product: "motion",
@@ -190,7 +208,6 @@ describe("the redirect table (registry/redirects.json)", () => {
       "/motion/editor → /motion/editor → (/motion/editor) /motion/editor",
       "/old/:id → /motion/models/:id → (/motion/models/*) /motion/model-hub",
     ]);
-    expect(loopsAndChains(rules)).toEqual([]);
   });
 
   it("does not stretch a rule over extra segments", () => {
@@ -208,8 +225,13 @@ describe("the redirect table (registry/redirects.json)", () => {
     "/%2F%2Fevil.example",
     "/\\evil.example",
     "/editor/\\evil.example/x",
+    "/game//evil.example",
+    "/game/\\evil.example/x",
+    "/studios/game//evil.example",
   ])("never leads outside the app: %s", (pathname) => {
-    expect(matchRedirect(rules, { pathname, search: "?a=1", hash: "#b" })).toBeNull();
+    for (const compiled of [rules, motionRules]) {
+      expect(matchRedirect(compiled, { pathname, search: "?a=1", hash: "#b" })).toBeNull();
+    }
   });
 
   it("checks only the path it builds: a query or hash with a backslash still redirects", () => {
@@ -281,6 +303,10 @@ describe("the redirect table (registry/redirects.json)", () => {
     );
     // Each row has an example in MIGRATION; the second table: /studios/game is Game's.
     expect(rows.slice(1).every(({ id }) => MIGRATION.some(([route]) => route === id))).toBe(true);
-    expect(fromRules["/studios/game/*"]).toBe("/game/*");
+    const motionFromRules = Object.fromEntries(motionRules.map(({ rule }) => [rule.from, rule.to]));
+    for (const from of ["/game/*", "/studios/game/*"]) {
+      const row = doc.split("\n").find((line) => line.startsWith(`| \`${from}\``));
+      expect(paths(row ?? "")).toEqual([from, fromRules[from] ?? from, motionFromRules[from]]);
+    }
   });
 });

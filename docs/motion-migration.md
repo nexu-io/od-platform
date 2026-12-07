@@ -236,6 +236,7 @@ Game bookmarks keep their query strings and fragments in both configurations.
 | `/game/*`                | `/game/*`    | `/motion/studios/game/*`      |
 | `/studios/game`          | `/game`      | `/motion/studios/game`        |
 | `/studios/game/*`        | `/game/*`    | `/motion/studios/game/*`      |
+| `/motion/studios/game`   | `/game`      | `/motion/studios/game`        |
 | `/motion/studios/game/*` | `/game/*`    | `/motion/studios/game/*`      |
 
 With Game disabled and Motion enabled, the gateway preserves Motion's cached redirects

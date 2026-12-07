@@ -149,6 +149,25 @@ test("redirects the old editor link and downloads a completed server render", as
   expect(bytes.toString("ascii", 4, 8)).toBe("ftyp");
 });
 
+test("follows the gateway Game redirect into Motion", async ({ page, baseURL }) => {
+  test.skip(Boolean(motionSmoke.baseURL), "Uses the local Motion redirect fixture");
+  const search = "?game=arcade&from=bookmark";
+  const hash = "#play";
+  for (const suffix of ["", "/text-to-video"]) {
+    const document = await page.goto(`/game${suffix}${search}${hash}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const first = await document?.request().redirectedFrom()?.response();
+    expect(first?.status()).toBe(301);
+    expect(first?.headers().location).toBe(`/studios/game${suffix}${search}`);
+    expect(document?.status()).toBe(200);
+    await expect(page).toHaveURL(
+      new URL(`/motion/studios/game${suffix}${search}${hash}`, baseURL).href,
+    );
+    await expect(motionRoot(page)).toBeAttached();
+  }
+});
+
 test("unmounts Motion cleanly in settings and remounts with the shell theme", async ({ page }) => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expectExplore(page);

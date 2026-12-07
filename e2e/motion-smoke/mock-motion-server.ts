@@ -268,8 +268,16 @@ ${clip}
   ]);
 
   return createServer(async (request, response) => {
-    const { pathname, searchParams } = new URL(request.url ?? "/", mockOrigin);
+    const { pathname, search, searchParams } = new URL(request.url ?? "/", mockOrigin);
     const method = request.method;
+    const legacyGame = /^\/game(?=\/|$)/;
+    if (method === "GET" && legacyGame.test(pathname)) {
+      response.writeHead(301, {
+        "Cache-Control": "public, max-age=300",
+        Location: pathname.replace(legacyGame, "/studios/game") + search,
+      });
+      return response.end();
+    }
     if (method === "GET" && pathname === projectPath) return json(response, tree());
     if (method === "GET" && pathname === `${projectPath}/history`) {
       const cursor = navigation();

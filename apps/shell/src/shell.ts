@@ -103,14 +103,8 @@ export function createShell(options: ShellOptions): Shell {
   const sessions = createSessions();
   const guards = createLeaveGuards(options.ask);
   const productsByName = new Map(products.map((product) => [product.name, product]));
-  const sections = (redirectTable as RedirectTable).sections.filter(
-    ({ product, unlessEnabled }) =>
-      productsByName.has(product) &&
-      (unlessEnabled === undefined || !productsByName.has(unlessEnabled)),
-  );
-  const rules = compileRedirects({ sections });
-  const productBookmarks = sections.flatMap((section) =>
-    Object.entries(section.productBookmarks ?? {}),
+  const { rules, productBookmarks } = compileRedirects(redirectTable as RedirectTable, (product) =>
+    productsByName.has(product),
   );
   const storageSettings = new Map(
     products.flatMap(({ name, manifest }) =>
