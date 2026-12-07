@@ -98,9 +98,24 @@ export function editorScenarios() {
       await expect(page.locator('[data-studio-control="timeline-zoom"]')).toBeVisible();
     }),
     editorScenario("properties", "content", async (page) => {
+      const narrowViewport = (page.viewportSize()?.width ?? Infinity) <= 390;
+      const designRail = page.getByRole("button", { name: "Design", exact: true });
+      if (narrowViewport) {
+        await expect(designRail).toBeVisible();
+        await expect(designRail).toBeDisabled();
+        await expect(designRail).toHaveAttribute("aria-expanded", "false");
+        return;
+      }
       await openPanel(page, "Design");
-      await page.locator(clip).first().click();
-      await expect(page.locator(".motion-inspector-surface:visible").first()).toBeVisible();
+      await page.getByRole("tab", { name: "Layers", exact: true }).click();
+      const layer = page.locator('[data-layer-index]:has([data-layer-kind="text"])').first();
+      await layer.press("Enter", { timeout: 12_000 });
+      await page.getByRole("tab", { name: "Design", exact: true }).click();
+      const content = page
+        .locator(".motion-inspector-surface")
+        .getByRole("textbox", { name: "Content", exact: true });
+      await expect(content).toBeVisible();
+      await expect(content).toHaveValue(/\S/);
     }),
     editorScenario("export", "content", async (page) => {
       await exportDialog(page);

@@ -94,7 +94,7 @@ const scenarios: VisualScenario[] = [
     ...studio("motion", "/motion", '[aria-label="Motion templates"]'),
     lanePath: "/motion",
   },
-  studio("sound", "/sound", 'main[aria-label="Sound Studio"], .om-sound-home'),
+  studio("sound", "/sound", ".om-audio-landing h1"),
   studio("design-generation", "/design/text-to-image", "textarea"),
   ...techniqueStudios.map((id) => studio(`studio-${id}`, `/studios/${id}`, "main h1, main h2")),
   {
