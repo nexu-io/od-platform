@@ -14,7 +14,7 @@ import { motionPaths } from "./motion-api.ts";
 
 const projectId = motionSmoke.mockProjectId;
 const legacyOrigin = "https://openmotion.powerformer.net";
-const legacy = motionSmoke.baseURL === legacyOrigin;
+const legacy = motionSmoke.baseURL && new URL(motionSmoke.baseURL).origin === legacyOrigin;
 const editorPath = `${legacy ? "" : "/motion"}/editor/${projectId}`;
 const projectPath = motionPaths.project(projectId);
 const savePath = "/text-edits/batch";
@@ -32,7 +32,7 @@ const test = base.extend<{ editor: Locator }>({
     if (!baseURL) throw new Error("Missing smoke origin");
     if (motionSmoke.baseURL && !legacy && !motionSmoke.storageState)
       throw new Error("Set OD_SMOKE_STORAGE_STATE for remote Motion");
-    const server = createMotionMock(projectId, true).listen(0, "127.0.0.1");
+    await using server = createMotionMock(projectId, true).listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Motion mock did not bind to TCP");
@@ -82,11 +82,13 @@ const test = base.extend<{ editor: Locator }>({
       await expect(root.getByTestId("header-export")).toBeVisible({ timeout: editorReadyTimeout });
       await run(root);
     } finally {
-      await page.close();
-      await context.unrouteAll({ behavior: "wait" });
-      await upstream.dispose();
-      server.closeAllConnections();
-      server.close();
+      try {
+        await page.close();
+        await context.unrouteAll({ behavior: "wait" });
+      } finally {
+        server.closeAllConnections();
+        await upstream.dispose();
+      }
     }
   },
 });
@@ -98,6 +100,10 @@ async function openExport(editor: Locator, tab: string) {
   const dialog = editor.getByTestId("export-dialog");
   await dialog.getByRole("tab", { name: tab, exact: true }).click();
   return dialog;
+}
+
+function expectPath(page: Page) {
+  return expect.poll(() => new URL(page.url()).pathname);
 }
 
 test("plays, pauses and steps the Motion playhead without scrolling the shell", async ({
@@ -133,7 +139,7 @@ test("plays, pauses and steps the Motion playhead without scrolling the shell", 
   await page.keyboard.press("Space");
   await expect(button).toHaveAccessibleName("Pause");
   await expect(clock).not.toHaveText("00:00.00");
-  await expect(page).toHaveURL((url) => url.pathname === editorPath);
+  await expectPath(page).toBe(editorPath);
   expect(await shellScroll()).toEqual(scrollBefore);
   await page.keyboard.press("Space");
   await expect(button).toHaveAccessibleName("Play");
@@ -159,7 +165,7 @@ test("plays, pauses and steps the Motion playhead without scrolling the shell", 
   await page.keyboard.press("Shift+l");
   await expect(loop).toHaveAttribute("aria-label", loopBefore ?? "");
   expect(await shellScroll()).toEqual(scrollBefore);
-  await expect(page).toHaveURL((url) => url.pathname === editorPath);
+  await expectPath(page).toBe(editorPath);
 });
 
 test("uses the same compact player controls as standalone Motion web", async ({ editor }) => {
@@ -233,6 +239,11 @@ async function editAndWait(page: Page, action: () => Promise<unknown>, path = sa
   ]);
   expect(new URL(response.url()).pathname).toBe(projectPath + path);
   expect(response.ok()).toBe(true);
+  if (path === savePath) {
+    const receipt: { committed?: unknown[]; failed?: unknown } = await response.json();
+    expect(receipt.failed).toBeUndefined();
+    expect(receipt.committed?.length).toBeGreaterThan(0);
+  }
 }
 
 test("splits and deletes timeline clips and undoes and redoes edits with the keyboard", async ({
@@ -256,7 +267,7 @@ test("splits and deletes timeline clips and undoes and redoes edits with the key
   await expect(editor.getByRole("button", { name: "Redo", exact: true })).toBeEnabled();
   await editAndWait(page, () => page.keyboard.press("ControlOrMeta+Shift+z"), guardedStepPath);
   await expect(second).toHaveCount(0);
-  await expect(page).toHaveURL((url) => url.pathname === editorPath);
+  await expectPath(page).toBe(editorPath);
 });
 
 test("groups and ungroups selected canvas elements from the keyboard", async ({ editor, page }) => {
@@ -267,9 +278,14 @@ test("groups and ungroups selected canvas elements from the keyboard", async ({ 
   await second.click({ modifiers: ["Shift"] });
   await expect(first).toHaveAttribute("aria-pressed", "true");
   await expect(second).toHaveAttribute("aria-pressed", "true");
-  await expect(editor.locator('[data-dom-edit-selection-box="true"]')).toBeVisible();
-
   const frame = previewFrame(editor).contentFrame();
+  const orange = await boundsOf(frame.locator("#clip"));
+  const blue = await boundsOf(frame.locator("#second"));
+  const selection = editor.locator('[data-dom-edit-selection-box="true"]');
+  await expect
+    .poll(async () => (await selection.boundingBox())?.width)
+    .toBeCloseTo(blue.x + blue.width - orange.x, -1);
+
   const group = frame.locator("[data-hf-group]");
   await editAndWait(page, () => page.keyboard.press("ControlOrMeta+g"));
   await expect(group.locator("#clip")).toBeAttached();
@@ -508,6 +524,9 @@ test("shows the clip landing position, saves a timeline move and trims both edge
     }
     await expect(tile).toHaveAttribute(`data-clip-${edge}`, time);
   }
+  await page.reload({ waitUntil: "commit" });
+  await expect(tile).toHaveAttribute("data-clip-start", "2", { timeout: editorReadyTimeout });
+  await expect(tile).toHaveAttribute("data-clip-end", "4");
 });
 
 test("shows the asset landing marker and drops a composition into the preview", async ({
@@ -560,114 +579,115 @@ test("shows the asset landing marker and drops a composition into the preview", 
   await expect(editor.locator(clip)).toHaveCount(4);
 });
 
-test("stays in the editor on a pending save and leaves for Settings after it saves", async ({
-  editor,
-  page,
-}) => {
-  test.skip(legacy, "The leave guard in this scenario belongs to the platform shell");
-  const settings = page
-    .locator(".od-frame__header")
-    .getByRole("link", { name: "Settings", exact: true });
-  const release = Promise.withResolvers<void>();
-  await page.route(edits, async (route) => {
-    await release.promise;
-    await route.fallback();
-  });
-  try {
-    await timelineClip(editor, "clip").click();
-    await Promise.all([
-      page.waitForRequest((request) => edits(new URL(request.url())), { timeout: saveTimeout }),
-      page.keyboard.press("Delete"),
-    ]);
-    await expect(editor.getByRole("status", { name: "Saving…" })).toBeVisible();
-    await settings.click();
+const shellTest = legacy ? test.skip : test;
 
-    const guard = page.getByRole("dialog", { name: "Leave this page?" });
-    await expect(guard).toBeVisible({ timeout: 15_000 });
-    await expect(page).toHaveURL((url) => url.pathname === editorPath);
-    await guard.getByRole("button", { name: "Stay", exact: true }).click();
-    await expect(guard).toBeHidden();
-    await expect(editor).toBeVisible();
-    await expect(page).toHaveURL((url) => url.pathname === editorPath);
-
-    await settings.click();
-    await editAndWait(page, async () => release.resolve());
-    await expect(page).toHaveURL(/\/settings(?:\/[^?#]+)?$/);
-    await expect(editor).toHaveCount(0);
-  } finally {
-    release.resolve();
-  }
-});
-
-test("resumes the same in-progress server export after returning from Settings", async ({
-  editor,
-  page,
-}) => {
-  test.skip(legacy, "This scenario exercises the platform shell unmounting Motion on navigation");
-  const renderPath = `${projectPath}/render`;
-  const progressPath = `${motionPaths.render("smoke-render-1")}/progress`;
-  const release = Promise.withResolvers<void>();
-  let progressRequests = 0;
-  let submissions = 0;
-  page.on("request", (request) => {
-    if (request.method() === "POST" && new URL(request.url()).pathname === renderPath)
-      submissions += 1;
-  });
-  await page.route(
-    (url) => url.pathname === progressPath,
-    async (route) => {
-      progressRequests += 1;
-      if (progressRequests === 1) {
-        await release.promise;
-        await route.abort();
-      } else {
-        await route.fallback();
-      }
-    },
-  );
-
-  try {
-    await editor.getByTestId("header-export").click();
-    const dialog = editor.getByTestId("export-dialog");
-    const [receipt] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          response.request().method() === "POST" && new URL(response.url()).pathname === renderPath,
-      ),
-      dialog.getByTestId("renders-export").click(),
-    ]);
-    expect(receipt.ok()).toBe(true);
-    const { filename }: { filename: string } = await receipt.json();
-    await expect.poll(() => progressRequests).toBe(1);
-    const download = dialog.getByRole("button", { name: `Download ${filename}`, exact: true });
-    await expect(download).toBeHidden();
-
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await page
+shellTest(
+  "stays in the editor on a pending save and leaves for Settings after it saves",
+  async ({ editor, page }) => {
+    const settings = page
       .locator(".od-frame__header")
-      .getByRole("link", { name: "Settings", exact: true })
-      .click();
-    await expect(page).toHaveURL(/\/settings(?:\/[^?#]+)?$/);
-    await expect(editor).toHaveCount(0);
-    release.resolve();
+      .getByRole("link", { name: "Settings", exact: true });
+    const release = Promise.withResolvers<void>();
+    await page.route(edits, async (route) => {
+      await release.promise;
+      await route.fallback();
+    });
+    try {
+      await timelineClip(editor, "clip").click();
+      await Promise.all([
+        page.waitForRequest((request) => edits(new URL(request.url())), { timeout: saveTimeout }),
+        page.keyboard.press("Delete"),
+      ]);
+      await expect(editor.getByRole("status", { name: "Saving…" })).toBeVisible();
+      await settings.click();
 
-    const [recovered] = await Promise.all([
-      page.waitForResponse(
-        (response) => new URL(response.url()).pathname === `${projectPath}/renders`,
-      ),
-      page.goBack({ waitUntil: "commit" }),
-    ]);
-    expect(recovered.ok()).toBe(true);
-    expect((await recovered.json()).renders).toEqual([
-      expect.objectContaining({ jobId: "smoke-render-1", filename, status: "rendering" }),
-    ]);
-    await expect(page).toHaveURL((url) => url.pathname === editorPath);
-    await editor.getByTestId("header-export").click();
-    await expect(download).toBeEnabled();
-    expect(progressRequests).toBe(2);
-    expect(submissions).toBe(1);
-  } finally {
-    release.resolve();
-  }
-});
+      const guard = page.getByRole("dialog", { name: "Leave this page?" });
+      await expect(guard).toBeVisible({ timeout: 15_000 });
+      await expectPath(page).toBe(editorPath);
+      await guard.getByRole("button", { name: "Stay", exact: true }).click();
+      await expect(guard).toBeHidden();
+      await expect(editor).toBeVisible();
+      await expectPath(page).toBe(editorPath);
+
+      await settings.click();
+      await editAndWait(page, async () => release.resolve());
+      await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
+      await expect(editor).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+  },
+);
+
+shellTest(
+  "resumes the same in-progress server export after returning from Settings",
+  async ({ editor, page }) => {
+    const renderPath = `${projectPath}/render`;
+    const progressPath = `${motionPaths.render("smoke-render-1")}/progress`;
+    const release = Promise.withResolvers<void>();
+    let progressRequests = 0;
+    let submissions = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === renderPath)
+        submissions += 1;
+    });
+    await page.route(
+      (url) => url.pathname === progressPath,
+      async (route) => {
+        progressRequests += 1;
+        if (progressRequests === 1) {
+          await release.promise;
+          await route.abort();
+        } else {
+          await route.fallback();
+        }
+      },
+    );
+
+    try {
+      await editor.getByTestId("header-export").click();
+      const dialog = editor.getByTestId("export-dialog");
+      const [receipt] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname === renderPath,
+        ),
+        dialog.getByTestId("renders-export").click(),
+      ]);
+      expect(receipt.ok()).toBe(true);
+      const { filename }: { filename: string } = await receipt.json();
+      await expect.poll(() => progressRequests).toBe(1);
+      const download = dialog.getByRole("button", { name: `Download ${filename}`, exact: true });
+      await expect(download).toBeHidden();
+
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await page
+        .locator(".od-frame__header")
+        .getByRole("link", { name: "Settings", exact: true })
+        .click();
+      await expectPath(page).toMatch(/^\/settings(?:\/.+)?$/);
+      await expect(editor).toHaveCount(0);
+      release.resolve();
+
+      const [recovered] = await Promise.all([
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === `${projectPath}/renders`,
+        ),
+        page.goBack({ waitUntil: "commit" }),
+      ]);
+      expect(recovered.ok()).toBe(true);
+      expect((await recovered.json()).renders).toEqual([
+        expect.objectContaining({ jobId: "smoke-render-1", filename, status: "rendering" }),
+      ]);
+      await expectPath(page).toBe(editorPath);
+      await editor.getByTestId("header-export").click();
+      await expect(download).toBeEnabled();
+      expect(progressRequests).toBe(2);
+      expect(submissions).toBe(1);
+    } finally {
+      release.resolve();
+    }
+  },
+);
