@@ -2,13 +2,31 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import source from "../../../../registry/tracking/motion-source.json" with { type: "json" };
-import { allowedInCloud, studioEvents, validProperties } from "./schema.ts";
+import { studioEvents } from "./schema.ts";
+import { matchesEventSpec } from "./schema-validation.ts";
+import { allowedInCloud, shellEvents } from "./shell-schema.ts";
+
+const validProperties = (event: string, properties: unknown) =>
+  matchesEventSpec(studioEvents.get(event), properties);
 
 describe("Motion tracking snapshot", () => {
   it("agrees with the digest from the pinned Motion source", () => {
-    const snapshot = readFileSync(
-      new URL("../../../../registry/tracking/motion-studio.jsonl", import.meta.url),
-    );
+    const snapshot =
+      ["motion-studio", "motion-shell"]
+        .flatMap((file) =>
+          readFileSync(
+            new URL(`../../../../registry/tracking/${file}.jsonl`, import.meta.url),
+            "utf8",
+          )
+            .trimEnd()
+            .split("\n"),
+        )
+        .toSorted((a, b) => {
+          const [left] = JSON.parse(a) as [string];
+          const [right] = JSON.parse(b) as [string];
+          return left < right ? -1 : left > right ? 1 : 0;
+        })
+        .join("\n") + "\n";
     expect(createHash("sha256").update(snapshot).digest("hex")).toBe(source.schemaSha256);
     expect(studioEvents.size).toBeGreaterThan(0);
     expect(source.commit).toMatch(/^[a-f0-9]{40}$/);
@@ -32,6 +50,7 @@ describe("Motion tracking snapshot", () => {
     { event: "abort_rejection_filtered", properties: { total_filtered: 1 } },
   ])("accepts the shell's $event properties", ({ event, properties }) => {
     expect(validProperties(event, properties)).toBe(true);
+    expect(matchesEventSpec(shellEvents.get(event), properties)).toBe(true);
   });
 
   it("rejects unknown events and unknown, missing or invalid properties", () => {

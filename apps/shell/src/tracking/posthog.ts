@@ -1,4 +1,4 @@
-import type { Properties } from "./schema.ts";
+import type { Properties } from "./schema-validation.ts";
 
 export interface StudioEvent {
   event: string;

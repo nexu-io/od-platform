@@ -9,7 +9,6 @@ import { connectDesktopMenu } from "./desktop/menu.ts";
 import { syncDesktopConsent } from "./desktop/tracking.ts";
 import { installChunkReload } from "./chunk-reload.ts";
 import { formatShellMessage, type ShellMessages } from "./i18n/messages.ts";
-import { loadProductModule } from "./products/load.ts";
 import { remoteLoader } from "./products/remote-loader.ts";
 import { packageLoader } from "./products/sources.ts";
 import { loadRegistry, readInlineRegistry } from "./registry.ts";
@@ -17,12 +16,14 @@ import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { watchReleaseMismatch } from "./routing/release.ts";
 import { createShell } from "./shell.ts";
+import { markStartup } from "./startup-timing.ts";
 import { installShellTelemetry } from "./tracking/shell-events.ts";
 import { chunkReloadNotice } from "./ui/chunk-reload-notice.ts";
 import { ShellContext, ThemeContext } from "./ui/context.ts";
 import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
-import { hasInjectedStartup, preserveInjectedStartup } from "./ui/product-startup.ts";
+import { preserveInjectedStartup } from "./ui/product-startup.ts";
+import { preloadStartupProduct } from "./ui/startup-product.ts";
 import { createPersistence } from "./storage/persistence.ts";
 import { bindTheme, createTheme } from "./styles/theme.ts";
 import "./styles/shell.css";
@@ -97,6 +98,7 @@ const shell = createShell({
   defaultTitle: document.title,
   storage,
 });
+markStartup("registry-ready");
 telemetry = installShellTelemetry(shell);
 const stopConsent = desktop && syncDesktopConsent(desktop, shell.tracking);
 if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
@@ -104,12 +106,11 @@ if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
 }
 const release = watchReleaseMismatch(shell, telemetry.releaseMismatch);
 currentMessages = () => shell.i18n.getSnapshot().messages;
-const startupProduct = shell.products.find(
-  (product) => product.source?.kind === "remote" && hasInjectedStartup(product.name),
-);
-if (startupProduct) void loadProductModule(startupProduct);
+preloadStartupProduct(shell, window.location);
+markStartup("locale-start");
 const stopLocale = desktop && (await syncDesktopLocale(desktop, shell.i18n));
 await shell.i18n.loadMessages();
+markStartup("locale-end");
 if (shell.session.configured) shell.session.start();
 shell.startBilling();
 const router = createShellRouter(shell, registry !== undefined);

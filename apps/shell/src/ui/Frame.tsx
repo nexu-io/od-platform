@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useRef, useState, useSyncExternalStore } from "react";
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
@@ -6,9 +6,24 @@ import { SessionControls } from "./SessionControls.tsx";
 import { CampaignBanner, CampaignModal, PricingEntry } from "./Campaigns.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
-import { UpgradeDialog } from "./UpgradeDialog.tsx";
 import { MotionHeaderControls } from "./MotionHeaderControls.tsx";
 import type { ProductHeaderContext } from "./product-header.ts";
+
+const UpgradeDialog = lazy(async () => ({
+  default: (await import("./UpgradeDialog.tsx")).UpgradeDialog,
+}));
+
+function BillingDialog() {
+  const { billing } = useShell();
+  const upgrade = useSyncExternalStore(billing.subscribe, billing.snapshot);
+  return (
+    upgrade && (
+      <Suspense fallback={null}>
+        <UpgradeDialog />
+      </Suspense>
+    )
+  );
+}
 
 export function Frame() {
   const { products, links, navigation, session, campaigns } = useShell();
@@ -163,7 +178,7 @@ export function Frame() {
       >
         <Outlet context={productHeader} />
       </div>
-      <UpgradeDialog />
+      <BillingDialog />
       {modal && <CampaignModal key={modal.campaignId} view={modal} />}
     </div>
   );

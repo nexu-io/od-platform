@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { CampaignCta } from "../../../../registry/campaign-types.ts";
 import { campaignCountdownCopy, type CampaignView } from "../campaigns/runtime.ts";
+import { markStartup } from "../startup-timing.ts";
 import { billingUrl, isPublicPricingPath, pricingMode } from "../session/pricing.ts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
@@ -137,6 +138,7 @@ export function CampaignModal({ view }: { view: CampaignView }) {
     const element = dialog.current;
     if (!element) return;
     element.showModal();
+    markStartup("modal-open");
     return () => element.close();
   }, []);
   useEffect(() => campaigns.shown(view), [campaigns, view]);

@@ -55,6 +55,57 @@ test("recovers shell navigation when the Motion entry never finishes downloading
   }
 });
 
+test("loads the targeted Motion module while the negotiated locale is pending", async ({
+  page,
+}) => {
+  const locale = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<string>();
+  await page.route("**/assets/en-*.js", async (route) => {
+    requested.resolve(route.request().url());
+    await locale.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto("/", { waitUntil: "commit" });
+    const url = new URL(await requested.promise);
+    await expect(page.locator(`link[rel="modulepreload"][href="${url.pathname}"]`)).toHaveCount(1);
+    await expect
+      .poll(() =>
+        page.evaluate(() => performance.getEntriesByName("od:product-import-start").length),
+      )
+      .toBe(1);
+    expect(await page.evaluate(() => performance.getEntriesByName("od:locale-end").length)).toBe(0);
+    await expect(page.locator('[data-od-product="motion"]')).toHaveCount(0);
+    await expect(page.locator('[data-od-startup="motion"]')).toBeVisible();
+  } finally {
+    locale.resolve();
+  }
+  await expect(page.locator(".om-app-header")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => performance.getEntriesByName("od:product-visible-commit").length),
+    )
+    .toBe(1);
+});
+
+test("never requests the Motion entry from shell-only routes", async ({ page }) => {
+  const entries: string[] = [];
+  page.on("request", (request) => {
+    if (/\/assets\/App-[^/]+\.js$/.test(new URL(request.url()).pathname))
+      entries.push(request.url());
+  });
+  await page.goto("/?page=settings");
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await page.goto("/settings/appearance");
+  await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+  await page.goto("/nonexistent");
+  await expect(page.getByTestId("not-found")).toBeVisible();
+  await page.goto("/%6dotion/explore");
+  await expect(page.getByTestId("not-found")).toBeVisible();
+  expect(entries).toEqual([]);
+});
+
 for (const width of [390, 1440, 2000]) {
   test(`Motion keeps a single 46px header through cold startup at ${width}px`, async ({
     page,

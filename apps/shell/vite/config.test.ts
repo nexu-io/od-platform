@@ -60,3 +60,30 @@ it("uses the registry migration routes in both dev and preview proxy tables", as
     }
   }
 });
+it("maps every startup locale to its actual emitted dynamic entry", async () => {
+  const result = await build({
+    root,
+    logLevel: "silent",
+    build: { write: false, manifest: true },
+  });
+  if (Array.isArray(result) || !("output" in result)) throw new Error("Expected one bundle");
+  const asset = (file: string) =>
+    result.output.find((item) => item.type === "asset" && item.fileName === file);
+  const html = asset("index.html");
+  const metadata = asset(".vite/manifest.json");
+  if (html?.type !== "asset" || metadata?.type !== "asset")
+    throw new Error("Missing shell HTML or manifest");
+  const manifest = JSON.parse(String(metadata.source)) as import("vite").Manifest;
+  const encoded = /data-od-locales="([^"]+)"/.exec(String(html.source))?.[1];
+  expect(encoded).toBeDefined();
+  const locales = JSON.parse(encoded!.replaceAll("&quot;", '"')) as Record<string, string>;
+  const localeEntries = Object.entries(manifest).filter(([id]) =>
+    /^src\/i18n\/locales\/[^/]+\.json$/.test(id),
+  );
+  expect(Object.keys(locales)).toHaveLength(localeEntries.length);
+  expect(localeEntries.length).toBeGreaterThan(1);
+  for (const [id, entry] of localeEntries) {
+    expect(entry.isDynamicEntry).toBe(true);
+    expect(locales[id.split("/").at(-1)!.replace(".json", "")]).toBe(`/${entry.file}`);
+  }
+});

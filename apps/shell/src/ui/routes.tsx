@@ -1,4 +1,5 @@
-import { createBrowserRouter, Navigate, useLocation } from "react-router";
+import { lazy, Suspense } from "react";
+import { createBrowserRouter, Navigate, useLocation, type RouteObject } from "react-router";
 import { SETTINGS_PATH } from "../../../../registry/shell-routes.ts";
 import type { ShellProduct } from "../products/catalog.ts";
 import type { Shell } from "../shell.ts";
@@ -8,7 +9,11 @@ import { Frame } from "./Frame.tsx";
 import { ProductRedirect, ProductRoute } from "./ProductRoute.tsx";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
 import { legacySettingsLocation } from "../../../../registry/sections.ts";
-import { SettingsPage } from "./settings/SettingsPage.tsx";
+import { SettingsLoading } from "./settings/SettingsLoading.tsx";
+
+const SettingsPage = lazy(async () => ({
+  default: (await import("./settings/SettingsPage.tsx")).SettingsPage,
+}));
 
 /**
  * `/` → `home`; `/<name>/*` for each enabled product; old URLs; then not found.
@@ -20,14 +25,29 @@ import { SettingsPage } from "./settings/SettingsPage.tsx";
  * they are not rewritten (B2 decision).
  */
 export function createShellRouter(shell: Shell, registryAvailable = true) {
+  return createBrowserRouter(shellRoutes(shell, registryAvailable));
+}
+
+export function shellRoutes(
+  shell: Pick<Shell, "products">,
+  registryAvailable: boolean,
+): RouteObject[] {
   const errorElement = <RouteError />;
-  return createBrowserRouter([
+  return [
     {
       element: <Frame />,
       errorElement,
       children: [
         { index: true, element: <HomeRoute registryAvailable={registryAvailable} />, errorElement },
-        { path: `${SETTINGS_PATH}/:section?`, element: <SettingsPage />, errorElement },
+        {
+          path: `${SETTINGS_PATH}/:section?`,
+          element: (
+            <Suspense fallback={<SettingsLoading />}>
+              <SettingsPage />
+            </Suspense>
+          ),
+          errorElement,
+        },
         ...shell.products.map((product) => ({
           path: `${product.basePath}/*`,
           caseSensitive: true,
@@ -41,7 +61,7 @@ export function createShellRouter(shell: Shell, registryAvailable = true) {
         },
       ],
     },
-  ]);
+  ];
 }
 
 function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {

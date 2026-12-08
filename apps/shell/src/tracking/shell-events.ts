@@ -1,7 +1,6 @@
 import { storageKey, type TrackEvent } from "@opendesignai/contracts";
 import type { Shell } from "../shell.ts";
 import { installRum } from "./rum.ts";
-import { studioEvents } from "./schema.ts";
 import { startSentry } from "./sentry.ts";
 import { CONSENT_KEY } from "./tracking.ts";
 
@@ -109,20 +108,22 @@ export function installShellTelemetry(shell: Shell) {
     uncheckedTraversal(traversal: { from: string; fromHasIndex: boolean; toHasIndex: boolean }) {
       const { from, fromHasIndex, toHasIndex } = traversal;
       const event = "traversal_without_index";
-      if (!studioEvents.has(event)) {
-        diagnostics.record(
-          "traversal-without-index",
-          `from_has_index=${fromHasIndex} to_has_index=${toHasIndex}`,
-        );
-      }
-      void shell
-        .trackShell(
-          {
-            event,
-            properties: { from_has_index: fromHasIndex, to_has_index: toHasIndex },
-          },
-          from,
-        )
+      void import("./schema.ts")
+        .then(({ studioEvents }) => {
+          if (!studioEvents.has(event)) {
+            diagnostics.record(
+              "traversal-without-index",
+              `from_has_index=${fromHasIndex} to_has_index=${toHasIndex}`,
+            );
+          }
+          return shell.trackShell(
+            {
+              event,
+              properties: { from_has_index: fromHasIndex, to_has_index: toHasIndex },
+            },
+            from,
+          );
+        })
         .catch(warnDelivery);
     },
   };

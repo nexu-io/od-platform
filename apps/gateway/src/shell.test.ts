@@ -46,6 +46,24 @@ describe("gateway shell", () => {
     }
   });
 
+  it("binds the early locale default to the registry of the same document", async () => {
+    const startupDir = join(tempDir, "locale-shell");
+    await mkdir(startupDir);
+    await writeFile(
+      join(startupDir, "index.html"),
+      '<!doctype html><html><head><script id="od-initial-theme"></script></head><body><div id="root"></div></body></html>',
+    );
+    const app = createGateway({
+      registry: { ...registry, defaultLocale: "ja" },
+      shellDir: startupDir,
+    });
+    for (const path of ["/", "/settings", "/nonexistent"]) {
+      const document = await (await app.request(path)).text();
+      expect(document).toContain('<html data-od-default-locale="ja">');
+      expect(document).toContain('"defaultLocale":"ja"');
+    }
+  });
+
   it("checks local assets before looking up a missing hashed asset", async () => {
     const assetArchive = vi.fn<(request: Request, path: string) => Promise<Response>>(
       async () => new Response("archived script"),
