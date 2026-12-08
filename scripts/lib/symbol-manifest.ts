@@ -23,7 +23,8 @@ export function debugIdBanner(id: string) {
 export function finalDebugId(code: string): string | undefined {
   const ids = [...code.matchAll(debugIdComment)];
   const id = ids[0]?.[1];
-  if (!id || ids.length !== 1 || /^\s*(?:\/\/|\/\*)[#@]\s*sourceMappingURL=/m.test(code)) return;
+  if (!id || ids.length !== 1) return;
+  if (/^\s*(?:\/\/|\/\*)[#@]\s*sourceMappingURL=/m.test(code)) return;
   const banner = debugIdBanner(id);
   if (code.indexOf(banner) >= 0 && code.indexOf(banner) === code.lastIndexOf(banner)) return id;
 }
@@ -57,13 +58,31 @@ export function privateWrite(root: string, file: string, content: string) {
 }
 
 export function readSymbolManifest(stage: string): SymbolManifest {
-  return JSON.parse(readFileSync(join(stage, "manifest.json"), "utf8")) as SymbolManifest;
+  const manifest = JSON.parse(readFileSync(join(stage, "manifest.json"), "utf8")) as SymbolManifest;
+  if (
+    manifest.schema !== 1 ||
+    (manifest.release.product !== "shell" && manifest.release.product !== MOTION_PRODUCT)
+  )
+    throw new Error("Invalid final symbol manifest");
+  return manifest;
 }
 
 export function verifySymbolFiles(stage: string, manifest: SymbolManifest, publicDir?: string) {
   if (publicDir) assertPublicTree(publicDir);
   const seen = new Map<string, string>();
   const files = new Set(Object.keys(manifest.files));
+  if (!files.size) throw new Error("Empty final symbol manifest");
+  for (const entry of readdirSync(stage, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) continue;
+    const file = relative(stage, join(entry.parentPath, entry.name));
+    if (
+      !entry.isFile() ||
+      (file !== "manifest.json" &&
+        !files.has(file) &&
+        !(file.endsWith(".map") && files.has(file.slice(0, -4))))
+    )
+      throw new Error(`Unexpected private symbol file: ${file}`);
+  }
   for (const [file, receipt] of Object.entries(manifest.files)) {
     if (isAbsolute(file) || !isWithin(stage, resolve(stage, file)) || !jsFile.test(file))
       throw new Error("Invalid symbol file path");

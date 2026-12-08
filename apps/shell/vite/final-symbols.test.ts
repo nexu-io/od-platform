@@ -7,9 +7,11 @@ import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { expect, it } from "vitest";
 import {
   bindSymbols,
+  debugIdBanner,
   readSymbolManifest,
   verifySymbolFiles,
 } from "../../../scripts/lib/symbol-manifest.ts";
+import { hasSourceMapDirective } from "../../../scripts/lib/symbol-comments.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { finalSymbols } from "./final-symbols.ts";
 
@@ -110,6 +112,12 @@ it("includes the injection in hashed names and rejects final byte drift", async 
   const a = await buildVersion(dir.path, "a", source, true);
   const b = await buildVersion(dir.path, "b", source, true);
   expect(a.file).not.toBe(b.file);
+  bindSymbols(b.stage, b.out, "sha256:" + "a".repeat(64));
+  expect(() => bindSymbols(b.stage, b.out, "sha256:" + "b".repeat(64))).toThrow("already bound");
+  writeFileSync(join(b.stage, "unexpected.map"), "{}");
+  expect(() => verifySymbolFiles(b.stage, b.manifest, b.out)).toThrow(
+    "Unexpected private symbol file",
+  );
   writeFileSync(join(a.out, a.file), "changed");
   expect(() => verifySymbolFiles(a.stage, a.manifest, a.out)).toThrow("Symbol bytes do not match");
 });
@@ -173,4 +181,77 @@ it("decodes mixed host and remote stack frames using their own Debug IDs and rel
     expect(original.originalLine).toBe(originalLine);
     expect(original.originalColumn).toBe(artifact.source.split("\n")[originalLine]!.indexOf(token));
   }
+});
+
+it("rejects an emitted worker JS asset with an empty private map", async () => {
+  using dir = tempDirectory("od-empty-worker-map-");
+  const input = join(dir.path, "entry.js");
+  writeFileSync(input, 'console.log("entry");');
+  const id = "a0000000-0000-4000-8000-000000000000";
+  await expect(
+    build({
+      root: dir.path,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        ...finalSymbols("shell", join(dir.path, "symbols")),
+        {
+          name: "empty-worker-map",
+          generateBundle() {
+            this.emitFile({
+              type: "asset",
+              fileName: "assets/worker.js",
+              source: `${debugIdBanner(id)}\nself.postMessage("worker");\n//# debugId=${id}`,
+            });
+            this.emitFile({
+              type: "asset",
+              fileName: "assets/worker.js.map",
+              source: JSON.stringify({
+                version: 3,
+                sources: [],
+                names: [],
+                mappings: "",
+                sourcesContent: [],
+              }),
+            });
+          },
+        },
+      ],
+      build: { write: false, rolldownOptions: { input } },
+    }),
+  ).rejects.toThrow("Missing final asset map");
+});
+
+it("rejects missing original-code maps rather than calling them generated facades", async () => {
+  using dir = tempDirectory("od-missing-final-map-");
+  const input = join(dir.path, "entry.js");
+  writeFileSync(input, 'console.log("original");');
+  await expect(
+    build({
+      root: dir.path,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [
+        ...finalSymbols("shell", join(dir.path, "symbols")),
+        {
+          name: "remove-map",
+          generateBundle(_options, bundle) {
+            for (const file of Object.keys(bundle))
+              if (file.endsWith(".js.map")) delete bundle[file];
+          },
+        },
+      ],
+      build: { write: false, rolldownOptions: { input } },
+    }),
+  ).rejects.toThrow("Missing original-code map");
+});
+
+it("recognizes inline map directives without confusing source text in strings", () => {
+  expect(hasSourceMapDirective('console.log("//# sourceMappingURL=literal");')).toBe(false);
+  expect(hasSourceMapDirective('console.log("a"); //# sourceMappingURL=private.map')).toBe(true);
+  expect(
+    hasSourceMapDirective(
+      'console.log("a"); /*# sourceMappingURL=data:application/json;base64,e30= */',
+    ),
+  ).toBe(true);
 });

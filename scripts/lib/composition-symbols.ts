@@ -44,8 +44,11 @@ export function newSymbolStage(output: string) {
   return join(import.meta.dirname, "../../.compose", `.symbols-${basename(output)}`, randomUUID());
 }
 
-export function checkedSymbolStage(output: string, stage: string) {
-  if (existsSync(stage) || isWithin(output, stage) || isWithin(stage, output))
+export function checkedSymbolStage(protectedPaths: string[], stage: string) {
+  if (
+    existsSync(stage) ||
+    protectedPaths.some((path) => isWithin(path, stage) || isWithin(stage, path))
+  )
     throw new Error("Symbol stage must be a new private directory outside the output");
   return stage;
 }

@@ -200,9 +200,9 @@ jobs:
         run: |
           pnpm compose:motion --tarball .compose/motion.tgz --mode remote \
             --out-dir .compose/remote-shell --artifact .compose/motion-release --source "$MOTION_SOURCE" \
-            --symbols-dir "$RUNNER_TEMP/host-symbols"
+            --symbols-dir "$RUNNER_TEMP/host-symbols" --remote-symbols-dir "$RUNNER_TEMP/remote-symbols"
           node scripts/check-symbol-sentinels.ts "$RUNNER_TEMP/host-symbols" .compose/remote-shell .cache/openmotion host
-          node scripts/check-symbol-sentinels.ts .compose/.symbols-motion-release/* .compose/motion-release/files .cache/openmotion remote
+          node scripts/check-symbol-sentinels.ts "$RUNNER_TEMP/remote-symbols" .compose/motion-release/files .cache/openmotion remote
       - name: Check the independent Motion startup graph
         run: node scripts/check-motion-startup.ts .compose/motion-release
       - name: Validate and smoke test the independent Motion release

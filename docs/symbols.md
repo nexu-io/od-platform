@@ -22,7 +22,7 @@ Generated-only facades have an explicit empty map and `generated` owner.
 
 The private staging directory is a new build-specific directory under the repository’s
 `.compose/.symbols-<output-name>/` (or a new absolute
-`--symbols-dir` for the shell). It contains exact final JS, matching hidden
+`--symbols-dir` for the shell or `--remote-symbols-dir` for an independent release). It contains exact final JS, matching hidden
 maps and `manifest.json`: Debug ID, JS/map SHA-256, immutable URL after binding,
 owner (mixed for multiple owners), source repo refs and the release tuple.
 Source paths are normalized to repository-relative `app:///` URLs.

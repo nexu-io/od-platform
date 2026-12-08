@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { SourceMap, type SourceMapPayload } from "node:module";
 import { join, resolve } from "node:path";
-import { MOTION_PRODUCT } from "../registry/motion-delivery.ts";
+import { MOTION_PRODUCT, MOTION_RELEASES_PATH } from "../registry/motion-delivery.ts";
 import { readSymbolManifest, verifySymbolFiles } from "./lib/symbol-manifest.ts";
 
 const [stage, publicDir, motionDir, kind] = process.argv.slice(2);
@@ -11,6 +11,27 @@ if (!stage || !publicDir || !motionDir || !kind)
   );
 const manifest = readSymbolManifest(stage);
 verifySymbolFiles(stage, manifest, publicDir);
+if (kind === "remote") {
+  const release = JSON.parse(readFileSync(join(publicDir, "../release.json"), "utf8")) as {
+    version: string;
+    source: string;
+    files: Record<string, string>;
+  };
+  if (
+    manifest.release.product !== MOTION_PRODUCT ||
+    manifest.release.digest !== release.version ||
+    manifest.release.name !== `${MOTION_PRODUCT}@${release.version}` ||
+    manifest.sources.motion !== release.source
+  )
+    throw new Error("Remote symbols have the wrong release tuple");
+  for (const [file, receipt] of Object.entries(manifest.files)) {
+    if (
+      receipt.url !== `${MOTION_RELEASES_PATH}${release.version}/${file}` ||
+      receipt.jsSha256 !== release.files[file]
+    )
+      throw new Error("Remote symbol receipt does not match release inventory");
+  }
+}
 
 function position(code: string, index: number): [number, number] {
   if (index < 0) throw new Error("Sentinel token is missing");

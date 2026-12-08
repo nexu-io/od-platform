@@ -63,9 +63,10 @@ export function packageMaps() {
       const code = readFileSync(input, "utf8");
       const map = JSON.parse(
         readFileSync(join(stage, file + ".map"), "utf8"),
-      ) as Rolldown.SourceMap;
+      ) as Rolldown.SourceMap & { sourceRoot?: string };
       if (
         map.version !== 3 ||
+        map.sourceRoot ||
         !map.sources.length ||
         !/[^;]/.test(map.mappings) ||
         map.sourcesContent?.length !== map.sources.length ||

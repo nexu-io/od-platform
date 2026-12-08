@@ -46,6 +46,7 @@ if (import.meta.main) {
         "package-maps": { type: "string" },
         "legacy-package-maps": { type: "boolean", default: false },
         "symbols-dir": { type: "string" },
+        "remote-symbols-dir": { type: "string" },
       },
     });
     const motionDir = values["motion-dir"] ? resolve(values["motion-dir"]) : undefined;
@@ -54,12 +55,6 @@ if (import.meta.main) {
       throw new Error("Expected --mode b4, remote, or artifact.");
     }
     const artifact = values.artifact ? resolve(values.artifact) : undefined;
-    if (values.mode !== "b4" && (!artifact || !/^[a-f0-9]{40}$/.test(values.source ?? ""))) {
-      throw new Error("Remote composition requires --artifact and a 40-character --source commit.");
-    }
-    if (values.mode === "b4" && (artifact || values.source)) {
-      throw new Error("--artifact and --source require remote or artifact mode.");
-    }
     composeMotion({
       motionDir,
       tarball,
@@ -71,6 +66,9 @@ if (import.meta.main) {
       packageMaps: values["package-maps"],
       legacyPackageMaps: values["legacy-package-maps"],
       symbolsDir: values["symbols-dir"] ? resolve(values["symbols-dir"]) : undefined,
+      remoteSymbolsDir: values["remote-symbols-dir"]
+        ? resolve(values["remote-symbols-dir"])
+        : undefined,
     });
   } catch (error) {
     console.error(`compose-motion: ${error instanceof Error ? error.message : String(error)}`);
@@ -90,6 +88,7 @@ export function composeMotion({
   packageMaps,
   legacyPackageMaps = false,
   symbolsDir,
+  remoteSymbolsDir,
 }: {
   motionDir?: string | undefined;
   tarball?: string | undefined;
@@ -102,9 +101,16 @@ export function composeMotion({
   packageMaps?: string | undefined;
   legacyPackageMaps?: boolean;
   symbolsDir?: string | undefined;
+  remoteSymbolsDir?: string | undefined;
 }) {
   if (Boolean(dir) === Boolean(tarball)) {
     throw new Error("Specify exactly one of --motion-dir <path> or --tarball <path>.");
+  }
+  if (mode !== "b4" && (!artifact || !/^[a-f0-9]{40}$/.test(source ?? ""))) {
+    throw new Error("Remote composition requires --artifact and a 40-character --source commit.");
+  }
+  if (mode === "b4" && (artifact || source)) {
+    throw new Error("--artifact and --source require remote or artifact mode.");
   }
   if (requireCapability !== undefined && contains(defaultOutDir, outDir)) {
     throw new Error("--require-capability is test-only and needs a separate --out-dir.");
@@ -147,7 +153,27 @@ export function composeMotion({
     legacyPackageMaps,
     source,
   });
-  const shellSymbols = checkedSymbolStage(outDir, symbolsDir ?? newSymbolStage(outDir));
+  if ((symbolsDir && mode === "artifact") || (remoteSymbolsDir && mode === "b4")) {
+    throw new Error(
+      "Use --symbols-dir for a shell build and --remote-symbols-dir for an independent release",
+    );
+  }
+  const protectedPaths = [
+    outDir,
+    modules,
+    lock,
+    ...[artifact, maps, dir, tarball].filter((path): path is string => Boolean(path)),
+  ];
+  const shellSymbols =
+    mode !== "artifact"
+      ? checkedSymbolStage(protectedPaths, symbolsDir ?? newSymbolStage(outDir))
+      : undefined;
+  const remoteSymbols = artifact
+    ? checkedSymbolStage(
+        [...protectedPaths, ...(shellSymbols ? [shellSymbols] : [])],
+        remoteSymbolsDir ?? newSymbolStage(artifact),
+      )
+    : undefined;
   mkdirSync(work, { recursive: true });
   mkdirSync(lock);
   try {
@@ -165,7 +191,7 @@ export function composeMotion({
     if (buildDependencies) {
       pnpm(["--filter", "@opendesignai/shell^...", "-r", "run", "build"], root);
     }
-    if (mode !== "artifact") {
+    if (shellSymbols) {
       buildMotionVite(
         "compose-motion.config.ts",
         outDir,
@@ -175,9 +201,8 @@ export function composeMotion({
       );
       checkFirstLoad(outDir);
     }
-    if (artifact && source) {
+    if (artifact && source && remoteSymbols) {
       const build = join(lock, "remote");
-      const remoteSymbols = newSymbolStage(artifact);
       buildMotionVite("remote-motion.config.ts", build, maps, remoteSymbols);
       execFileSync(
         process.execPath,

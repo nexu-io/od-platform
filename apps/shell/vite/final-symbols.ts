@@ -18,6 +18,7 @@ import {
   type SymbolManifest,
 } from "../../../scripts/lib/symbol-manifest.ts";
 import { platformSource, symbolStage } from "../env.ts";
+import { hasSourceMapDirective } from "../../../scripts/lib/symbol-comments.ts";
 import { motionOriginalSource, packageMaps } from "./package-maps.ts";
 
 const repository = resolve(import.meta.dirname, "../../..");
@@ -160,7 +161,8 @@ function stageSymbols(
           if (!jsFile.test(item.fileName)) continue;
           const code = item.type === "chunk" ? item.code : Buffer.from(item.source).toString();
           const debugId = finalDebugId(code);
-          if (!debugId) this.error(`Missing or invalid final Debug ID: ${item.fileName}`);
+          if (!debugId || hasSourceMapDirective(code))
+            this.error(`Missing or invalid final Debug ID: ${item.fileName}`);
           const mapFile = item.fileName + ".map";
           const asset = bundle[mapFile];
           const raw = asset?.type === "asset" ? Buffer.from(asset.source).toString() : undefined;
@@ -177,6 +179,7 @@ function stageSymbols(
           if (
             map.version !== 3 ||
             !Array.isArray(map.sources) ||
+            map.sources.some((source) => typeof source !== "string" || !source) ||
             typeof map.mappings !== "string" ||
             (map.sources.length > 0 &&
               (!/[^;]/.test(map.mappings) ||
@@ -184,7 +187,7 @@ function stageSymbols(
                 map.sourcesContent.some((source) => typeof source !== "string")))
           )
             this.error(`Invalid final source map: ${item.fileName}`);
-          if (!raw && item.type !== "chunk")
+          if (item.type !== "chunk" && (!raw || !map.sources.length))
             this.error(`Missing final asset map: ${item.fileName}`);
           if (
             !map.sources.length &&

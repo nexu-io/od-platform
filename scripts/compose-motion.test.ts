@@ -372,6 +372,7 @@ it("composes route metadata with independent Motion delivery and host shared mod
     outDir,
     artifact,
     mode: "remote",
+    remoteSymbolsDir: join(dir.path, "remote-symbols"),
     source: "a".repeat(40),
     buildDependencies: false,
     symbolsDir: join(dir.path, "symbols"),
@@ -383,6 +384,12 @@ it("composes route metadata with independent Motion delivery and host shared mod
     release.routes.default.modules.length,
   );
   expect(release.source).toBe("a".repeat(40));
+  const symbols = readSymbolManifest(join(dir.path, "remote-symbols"));
+  expect(symbols.release.name).toBe(`motion@${release.version}`);
+  for (const [file, receipt] of Object.entries(symbols.files)) {
+    expect(receipt.url).toBe(`/__od/motion/${release.version}/${file}`);
+    expect(receipt.jsSha256).toBe(release.files[file]);
+  }
 }, 30_000);
 
 it("rejects a mismatched private package map before writing a composed artifact", () => {

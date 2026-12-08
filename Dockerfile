@@ -16,7 +16,7 @@ RUN if [ -n "$OD_MOTION_TARBALL" ]; then \
     else \
       OD_SYMBOLS_DIR=/workspace/.compose/shell-symbols pnpm --filter '@opendesignai/gateway...' --filter '@opendesignai/shell...' -r run build; \
     fi
-RUN node scripts/build-gateway-inventory.ts apps/shell/dist release-manifest.json "$OD_MOTION_TARBALL" "$OD_MOTION_SOURCE"
+RUN node scripts/build-gateway-inventory.ts apps/shell/dist release-manifest.json "$OD_MOTION_TARBALL" "$OD_MOTION_SOURCE" /workspace/.compose/shell-symbols
 RUN pnpm --filter @opendesignai/gateway deploy --prod --legacy /runtime
 
 FROM scratch AS symbols
