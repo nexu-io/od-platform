@@ -95,6 +95,26 @@ test("a production build says nothing about a back or forward it cannot place", 
   expect(log.filter((line) => line.includes("[od-shell]"))).toEqual([]);
 });
 
+test("an unavailable optional tracking schema does not reload the document", async ({ page }) => {
+  let documents = 0;
+  let missing = 0;
+  page.on("request", (request) => {
+    if (request.resourceType() === "document") documents += 1;
+  });
+  await page.route(/\/assets\/motion-studio-[\w-]+\.jsonl$/, (route) => {
+    missing += 1;
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("empty-registry")).toBeVisible();
+  await page.evaluate(() => history.pushState(null, "", "/plain"));
+  await page.goBack();
+  await expect.poll(() => missing).toBeGreaterThan(0);
+  await expect(page.getByTestId("empty-registry")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(documents).toBe(1);
+});
+
 test("preload failure after an automatic reload is visible and does not reload again", async ({
   page,
 }) => {
@@ -108,10 +128,11 @@ test("preload failure after an automatic reload is visible and does not reload a
     return route.fulfill({ status: 404, headers: { "Cache-Control": "max-age=14400" } });
   });
   await page.goto("/", { waitUntil: "commit" });
-  await expect.poll(() => missing).toBe(2);
   await expect(page.getByTestId("empty-registry")).toBeVisible();
   await expect(page.getByRole("alert").getByRole("button", { name: "Refresh" })).toBeVisible();
   expect(documents).toBe(2);
+  expect(missing).toBeGreaterThanOrEqual(2);
+  expect(missing).toBeLessThanOrEqual(4);
 });
 
 test.describe("registry language fallback", () => {

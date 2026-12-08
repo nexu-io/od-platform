@@ -36,3 +36,18 @@ export async function requestService(
     return null;
   }
 }
+
+// Content-addressed assets remain valid across releases, so do not use API release negotiation.
+export async function readStaticAsset(url: string, send: typeof fetch = fetch) {
+  try {
+    const response = await send(url, {
+      mode: "same-origin",
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.ok) return await response.text();
+  } catch {
+    // fail-open: optional content-addressed assets must not trigger recovery or block the shell.
+  }
+}

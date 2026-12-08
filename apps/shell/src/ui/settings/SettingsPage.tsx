@@ -1,12 +1,10 @@
-import { Navigate, useLocation, useParams } from "react-router";
 import { useShell, useShellLanguage } from "../context.ts";
 import { ShellView } from "../ShellView.tsx";
 import { ShellLink } from "../ShellLink.tsx";
-import { ProductRedirect } from "../ProductRoute.tsx";
 import { AccountSettings } from "./AccountSettings.tsx";
 import { AppearanceSettings, PrivacySettings } from "./Preferences.tsx";
 import { ModelSettings, SubscriptionSettings } from "./ServiceSettings.tsx";
-import { resolveSettingsSection, settingsSections } from "../../../../../registry/sections.ts";
+import { type SettingsSection, settingsSections } from "../../../../../registry/sections.ts";
 import { motionRepository, motionResources } from "./motion-resources.ts";
 
 const panels = {
@@ -20,19 +18,9 @@ const panels = {
   about: <Resources about />,
 };
 
-export function SettingsPage() {
-  const { section: requested } = useParams();
-  const location = useLocation();
-  const { search, hash } = location;
+export function SettingsPage({ section }: { section: SettingsSection | undefined }) {
   const shell = useShell();
-  const section = resolveSettingsSection(requested);
   const { t } = useShellLanguage();
-  if (requested !== section) {
-    if (section)
-      return <Navigate to={{ pathname: `/settings/${section}`, search, hash }} replace />;
-    const redirect = shell.redirect(location);
-    return redirect ? <ProductRedirect to={redirect} /> : <Navigate to="/settings" replace />;
-  }
 
   return (
     <div className="od-settings">

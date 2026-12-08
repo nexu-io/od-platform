@@ -1,5 +1,11 @@
 import { lazy, Suspense } from "react";
-import { createBrowserRouter, Navigate, useLocation, type RouteObject } from "react-router";
+import {
+  createBrowserRouter,
+  Navigate,
+  useLocation,
+  useParams,
+  type RouteObject,
+} from "react-router";
 import { SETTINGS_PATH } from "../../../../registry/shell-routes.ts";
 import type { ShellProduct } from "../products/catalog.ts";
 import type { Shell } from "../shell.ts";
@@ -8,7 +14,7 @@ import { ShellView } from "./ShellView.tsx";
 import { Frame } from "./Frame.tsx";
 import { ProductRedirect, ProductRoute } from "./ProductRoute.tsx";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
-import { legacySettingsLocation } from "../../../../registry/sections.ts";
+import { legacySettingsLocation, resolveSettingsSection } from "../../../../registry/sections.ts";
 import { SettingsLoading } from "./settings/SettingsLoading.tsx";
 
 const SettingsPage = lazy(async () => ({
@@ -41,11 +47,7 @@ export function shellRoutes(
         { index: true, element: <HomeRoute registryAvailable={registryAvailable} />, errorElement },
         {
           path: `${SETTINGS_PATH}/:section?`,
-          element: (
-            <Suspense fallback={<SettingsLoading />}>
-              <SettingsPage />
-            </Suspense>
-          ),
+          element: <SettingsRoute />,
           errorElement,
         },
         ...shell.products.map((product) => ({
@@ -62,6 +64,25 @@ export function shellRoutes(
       ],
     },
   ];
+}
+
+function SettingsRoute() {
+  const { section: requested } = useParams();
+  const location = useLocation();
+  const { search, hash } = location;
+  const shell = useShell();
+  const section = resolveSettingsSection(requested);
+  if (requested !== section) {
+    if (section)
+      return <Navigate to={{ pathname: `/settings/${section}`, search, hash }} replace />;
+    const redirect = shell.redirect(location);
+    return redirect ? <ProductRedirect to={redirect} /> : <Navigate to="/settings" replace />;
+  }
+  return (
+    <Suspense fallback={<SettingsLoading />}>
+      <SettingsPage section={section} />
+    </Suspense>
+  );
 }
 
 function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {

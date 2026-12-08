@@ -1,3 +1,4 @@
+import snapshot from "../../../../registry/tracking/motion-studio.jsonl?raw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SHELL_LEGACY_KEYS } from "../storage/legacy-preferences.ts";
 import { createPersistence } from "../storage/persistence.ts";
@@ -118,5 +119,50 @@ describe("shell tracking", () => {
     await expect(result).resolves.toMatchObject({ error: { code: "ABORTED" } });
     await tracking.flush();
     expect(bodies()).toEqual([]);
+  });
+  it("loads product-only schema on demand and drops events cancelled or invalidated during the read", async () => {
+    const { tracking, request, bodies } = setup();
+    await tracking.track("fixture", { event: "session_start" });
+    expect(request.mock.calls.some(([url]) => String(url).endsWith(".jsonl"))).toBe(false);
+    await tracking.flush();
+    request.mockClear();
+
+    const asset = Promise.withResolvers<Response>();
+    const requested = Promise.withResolvers<void>();
+    request.mockImplementation(async (url, init) => {
+      if (String(url).endsWith(".jsonl")) {
+        requested.resolve();
+        return asset.promise;
+      }
+      return Response.json(init?.method === "POST" ? { accepted: true } : { enabled: true });
+    });
+    const event = {
+      event: "page_view",
+      properties: {
+        page_name: "explore",
+        view_id: crypto.randomUUID(),
+        embedded: false,
+        has_project: false,
+      },
+    };
+    tracking.setIdentity("previous-user");
+    const controller = new AbortController();
+    const cancelled = tracking.track("fixture", event, controller.signal);
+    const previousIdentity = tracking.track("fixture", event);
+    await requested.promise;
+    controller.abort();
+    tracking.setIdentity(null);
+    asset.resolve(new Response(snapshot));
+    await expect(cancelled).resolves.toMatchObject({ error: { code: "ABORTED" } });
+    await expect(previousIdentity).resolves.toEqual({ ok: true, data: { accepted: false } });
+    await tracking.flush();
+    expect(bodies()).toEqual([]);
+    await expect(tracking.track("fixture", event)).resolves.toEqual({
+      ok: true,
+      data: { accepted: true },
+    });
+    await tracking.flush();
+    expect(bodies()).toHaveLength(1);
+    expect(request.mock.calls.filter(([url]) => String(url).endsWith(".jsonl"))).toHaveLength(1);
   });
 });

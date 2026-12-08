@@ -93,7 +93,11 @@ function selection(request: CheckoutRequest, product: Product) {
   return { ...(campaignId && { campaignId }), ...(placement && { placement }) };
 }
 
-function upgradeEvent(event: string, element: string, fields: Record<string, unknown>) {
+function upgradeEvent(
+  event: "ui_click" | "surface_view",
+  element: string,
+  fields: Record<string, unknown>,
+) {
   return billingEvent(event, { page_name: "studio", area: "entitlement_modal", element }, fields);
 }
 
@@ -413,7 +417,7 @@ export function createBilling(options: Options) {
     for (const listener of listeners) listener();
   }
 
-  function trackUpgrade(event: string, element: string, current: Upgrade) {
+  function trackUpgrade(event: "ui_click" | "surface_view", element: string, current: Upgrade) {
     const { request, product, entryId } = current;
     const campaign = campaigns.resolve(new Date(), product.name, selection(request, product), {
       path: location.pathname,

@@ -5,6 +5,7 @@ import { trackingApi } from "./api.ts";
 import { browserDiagnostics } from "./browser-diagnostics.ts";
 import type { TrackingConfig } from "./config.ts";
 import { posthogQueue, type StudioEvent } from "./posthog.ts";
+import { loadStudioEvents } from "./schema.ts";
 import { matchesEventSpec } from "./schema-validation.ts";
 import { allowedInCloud, shellEvents } from "./shell-schema.ts";
 import { captureTracert, initializeTracert } from "./tracert.ts";
@@ -226,14 +227,11 @@ export function createTracking(
     const { event, properties = {} } = params;
     let spec = shellEvents.get(event);
     if (!spec) {
-      const schema = await import("./schema.ts").catch(() => {
-        // fail-open: optional tracking must not prevent a product from working.
-        return undefined;
-      });
+      const schema = await loadStudioEvents();
       if (signal?.aborted) return hostErr("ABORTED", "Tracking call cancelled");
       if (!schema || current !== generation || !allowed() || !config?.enabled)
         return hostOk({ accepted: false });
-      spec = schema.studioEvents.get(event);
+      spec = schema.get(event);
     }
     if (!matchesEventSpec(spec, properties)) {
       return hostErr("INVALID_PARAMS", "Event or properties are outside the tracking schema");

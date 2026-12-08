@@ -42,7 +42,7 @@ export function entitlementFields(
 }
 
 export function billingEvent(
-  event: string,
+  event: "ui_click" | "surface_view" | "entitlement_refresh_result",
   required: Properties,
   optional: Record<string, unknown>,
 ): TrackEvent {

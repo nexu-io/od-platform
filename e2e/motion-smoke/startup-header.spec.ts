@@ -106,6 +106,29 @@ test("never requests the Motion entry from shell-only routes", async ({ page }) 
   expect(entries).toEqual([]);
 });
 
+test("keeps the injected product startup on a legacy settings redirect", async ({ page }) => {
+  const entry = Promise.withResolvers<void>();
+  const settingsRequests: string[] = [];
+  page.on("request", (request) => {
+    if (/\/assets\/SettingsPage-[^/]+\.js$/.test(new URL(request.url()).pathname))
+      settingsRequests.push(request.url());
+  });
+  await page.route("**/assets/App-*.js", async (route) => {
+    await entry.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto("/settings/brand-kit", { waitUntil: "commit" });
+    await expect(page).toHaveURL(/\/motion\/brand-kit$/);
+    await expect(page.locator('[data-od-startup="motion"]')).toBeVisible();
+    await expect(page.locator('[data-od-product-pending="motion"]')).toBeAttached();
+    expect(settingsRequests).toEqual([]);
+  } finally {
+    entry.resolve();
+  }
+  await expect(page.locator(".om-app-header")).toBeVisible();
+});
+
 for (const width of [390, 1440, 2000]) {
   test(`Motion keeps a single 46px header through cold startup at ${width}px`, async ({
     page,
