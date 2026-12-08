@@ -386,7 +386,6 @@ export function createShell(options: ShellOptions): Shell {
           persistence.forProduct(product, storageSettings.get(product)?.schemaVersion),
         ),
         chromeProvider(host),
-        ...(viewProbe ? [viewProbe.provider(product, guardActive)] : []),
         projectsProvider(shell.projects, guardActive),
       ];
     },

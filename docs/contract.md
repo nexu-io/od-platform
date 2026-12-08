@@ -544,7 +544,7 @@ parameters, never account data, error messages, or credentials. The shell binds 
 name to the calling mount; products never write the attributes directly.
 
 Report after the view has committed and its first route-defining data load has settled
-(success or failure). Use `view: null` while the same URL is loading again or when the reporting
+(success or failure). For product views, the shell also waits for the mount and the startup cover to release. Use `view: null` while the same URL is loading again or when the reporting
 surface unmounts. On URL changes the shell clears the previous report synchronously, before
 the destination renders; calls from a departed mount or a different URL are ignored. Stable
 means the route and its initial data state are known, not that every image, animation,
@@ -572,7 +572,7 @@ empty registry renders the shell's own home.
 | motion               | `editor-error`                               | `kind` and, if requested, `projectId`; route resolution failed and the recovery UI is rendered                                                                                     |
 | motion               | `home`                                       | `{}`, Motion Studio landing; first template page/catalog or failure                                                                                                                |
 | motion               | `explore`                                    | `{}`, Explore discovery; initial template page or failure                                                                                                                          |
-| motion               | `settings`                                   | `section`: mcp (MCP setup integration data), brand-kit (when enabled; initial kit list or failure). Account/billing/etc. belong to the shell.                                      |
+| motion               | `settings`                                   | `section`: mcp (MCP setup integration data), brand-kit (when enabled; the visible official catalog or private kit list, or failure). Account/billing/etc. belong to the shell.     |
 | alpha (test fixture) | `home`, `editor`                             | `{}` or editor `projectId`                                                                                                                                                         |
 
 Other routes/products do not report yet. To exercise a real Motion composition locally, build

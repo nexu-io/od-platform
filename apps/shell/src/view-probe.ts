@@ -11,6 +11,7 @@ export function createViewProbe(
   dataset: DOMStringMap,
 ) {
   let href = history.href();
+  let generation = 0;
   function clear() {
     delete dataset.odViewStable;
     delete dataset.odViewProduct;
@@ -21,6 +22,7 @@ export function createViewProbe(
     const next = history.href();
     if (next === href) return;
     href = next;
+    generation += 1;
     clear();
   });
   function report(
@@ -41,11 +43,12 @@ export function createViewProbe(
   }
   return {
     report,
-    clearProduct(product: string) {
-      if (dataset.odViewProduct === product) clear();
-    },
-    provider(product: string, active: () => boolean): HostCapabilityProvider {
-      return {
+    product(product: string, active: () => boolean) {
+      let presented = false;
+      let pending:
+        | { at: string; view: NonNullable<Parameters<typeof report>[2]>; generation: number }
+        | undefined;
+      const provider: HostCapabilityProvider = {
         id: "viewProbe@1",
         methods: {
           reportView({ href: at, view }) {
@@ -58,11 +61,31 @@ export function createViewProbe(
                   !isPlainObject(view.params)))
             )
               return hostErr("INVALID_PARAMS", "Expected href and a view or null");
-            if (active() && history.href().split(/[/?#]/)[1] === product) {
-              report(product, at, view as Parameters<typeof report>[2]);
+            if (!active() || at !== history.href() || at.split(/[/?#]/)[1] !== product)
+              return hostOk(null);
+            if (view === null) {
+              pending = undefined;
+              report(product, at, null);
+            } else if (presented) {
+              report(product, at, view as NonNullable<Parameters<typeof report>[2]>);
+            } else {
+              pending = { at, view: view as NonNullable<Parameters<typeof report>[2]>, generation };
             }
             return hostOk(null);
           },
+        },
+      };
+      return {
+        provider,
+        present() {
+          presented = true;
+          if (active() && pending?.generation === generation)
+            report(product, pending.at, pending.view);
+          pending = undefined;
+        },
+        dispose() {
+          pending = undefined;
+          if (dataset.odViewProduct === product) clear();
         },
       };
     },

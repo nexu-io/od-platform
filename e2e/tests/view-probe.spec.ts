@@ -40,3 +40,12 @@ test("an enabled probe reports the empty registry home", async ({ page }, info) 
   await expect(page.getByTestId("empty-registry")).toBeVisible();
   await expect.poll(() => readView(page)).toEqual({ product: "shell", route: "home", params: {} });
 });
+
+test("an enabled probe reports the shell not-found fallback", async ({ page }, info) => {
+  test.skip(info.project.name !== "dev");
+  await page.goto("/unknown-view-probe-route");
+  await expect(page.getByTestId("not-found")).toBeVisible();
+  await expect
+    .poll(() => readView(page))
+    .toEqual({ product: "shell", route: "not-found", params: {} });
+});

@@ -18,11 +18,12 @@ it("reports the mounted product, clears before routing and ignores old reports",
     dataset,
   );
   let active = true;
-  const sdk = await connectShell(
-    createProductBridge("motion", [probe.provider("motion", () => active)]).bridge,
-  );
+  const mount = probe.product("motion", () => active);
+  const sdk = await connectShell(createProductBridge("motion", [mount.provider]).bridge);
   const report = { href, view: { route: "editor", params: { projectId: "p_42" } } };
   await expect(sdk.reportView?.(report)).resolves.toEqual({ ok: true, data: null });
+  expect(dataset).toEqual({});
+  mount.present();
   expect(dataset).toEqual({
     odViewProduct: "motion",
     odViewRoute: "editor",
@@ -49,11 +50,11 @@ it("allows explicit invalidation and does not expose the SDK method on ordinary 
   const href = "/motion";
   const dataset: DOMStringMap = {};
   const probe = createViewProbe({ href: () => href, subscribe: () => () => {} }, dataset);
-  const sdk = await connectShell(
-    createProductBridge("motion", [probe.provider("motion", () => true)]).bridge,
-  );
+  const mount = probe.product("motion", () => true);
+  const sdk = await connectShell(createProductBridge("motion", [mount.provider]).bridge);
   await sdk.reportView?.({ href, view: { route: "home", params: {} } });
   await sdk.reportView?.({ href, view: null });
+  mount.present();
   expect(dataset).toEqual({});
   const ordinary = await connectShell(createProductBridge("motion", []).bridge);
   expect(ordinary.reportView).toBeUndefined();
@@ -64,4 +65,29 @@ it("allows explicit invalidation and does not expose the SDK method on ordinary 
     ok: false,
     error: { code: "UNSUPPORTED" },
   });
+});
+
+it("does not publish a pending report after navigation away and back before presentation", async () => {
+  let href = "/motion";
+  const listeners: (() => void)[] = [];
+  const dataset: DOMStringMap = {};
+  const probe = createViewProbe(
+    {
+      href: () => href,
+      subscribe: (listener) => {
+        listeners.push(listener);
+        return () => {};
+      },
+    },
+    dataset,
+  );
+  const mount = probe.product("motion", () => true);
+  const sdk = await connectShell(createProductBridge("motion", [mount.provider]).bridge);
+  await sdk.reportView?.({ href, view: { route: "home", params: {} } });
+  href = "/motion/editor";
+  for (const listener of listeners) listener();
+  href = "/motion";
+  for (const listener of listeners) listener();
+  mount.present();
+  expect(dataset).toEqual({});
 });

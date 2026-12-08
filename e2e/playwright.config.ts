@@ -97,7 +97,7 @@ export default defineConfig({
       command: `${vite} build --outDir ${out}/preview --emptyOutDir && ${vite} preview --outDir ${out}/preview --host 127.0.0.1 --port ${port.preview} --strictPort ${lock}`,
       cwd: shellDir,
       url: `http://127.0.0.1:${port.preview}`,
-      env: { ...composed, VITE_OD_VIEW_PROBE: "0" },
+      env: { ...composed, VITE_OD_VIEW_PROBE: "" },
       timeout: 120_000,
       reuseExistingServer: false,
     },
