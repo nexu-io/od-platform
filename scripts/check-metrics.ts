@@ -30,7 +30,7 @@ for (const path of new Set(files)) {
         (label) =>
           !emission.labels.includes(label) ||
           (emission.name.startsWith("od.shell.") &&
-            !definition.allowedAttributes.some((allowed) => allowed === label)),
+            !new Set<string>(definition.allowedAttributes).has(label)),
       );
       if (missing.length)
         observations.push(`${location}: missing or unproven labels ${missing.join(", ")}`);
