@@ -118,7 +118,7 @@ it("rejects installation of a release with an accidental source map", async () =
   );
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("Source map in public artifact");
-  expect((await readMotionPointer(store)).active).toBeNull();
+  expect((await readMotionFilePointer(store, MOTION_PRODUCT)).stable).toBe("b4");
 });
 
 it("binds each document to one release and keeps old URLs available across rollbacks", async () => {
