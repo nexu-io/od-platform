@@ -174,6 +174,10 @@ jobs:
         run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
       - name: Smoke test the composed gateway image
         run: OD_SMOKE_IMAGE=od-platform-gateway:motion-ci pnpm e2e:motion
+      - name: Exercise the opt-in Motion view probe
+        run: |
+          VITE_OD_VIEW_PROBE=1 pnpm compose:motion --tarball .compose/motion.tgz --out-dir .compose/probe-dist
+          OD_SMOKE_VIEW_PROBE=1 OD_SMOKE_SHELL_DIR=.compose/probe-dist pnpm e2e:motion --grep 'Motion reports'
       - name: Build independent Motion release and shared ESM exports
         env:
           MOTION_SOURCE: ${{ steps.motion-pin.outputs.commit }}
