@@ -144,11 +144,18 @@ it("binds each document to one release and keeps old URLs available across rollb
   for (const { artifactDir } of [a, b]) {
     execFileSync(process.execPath, release("install", "--artifact", artifactDir));
   }
+  let generation = 0;
   const activate = (from: string, to: string, ...extra: string[]) =>
     release(
       "activate",
       "--expect",
       from,
+      "--environment",
+      "local",
+      "--expect-generation",
+      String(generation),
+      "--approval",
+      "test-approval",
       "--to",
       to,
       "--host",
@@ -161,7 +168,10 @@ it("binds each document to one release and keeps old URLs available across rollb
       "verify release lifecycle",
       ...extra,
     );
-  const switchTo = (from: string, to: string) => execFileSync(process.execPath, activate(from, to));
+  const switchTo = (from: string, to: string, ...extra: string[]) => {
+    execFileSync(process.execPath, activate(from, to, ...extra));
+    generation++;
+  };
   const refused = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
     encoding: "utf8",
   });
@@ -173,7 +183,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   });
   expect(refusedOffer.status).toBe(1);
   expect(refusedOffer.stderr).toContain("missing-required-capabilities");
-  expect((await readMotionPointer(store)).active).toBeNull();
+  expect((await readMotionPointer(store)).stable).toBe("b4");
 
   const releaseId = `sha256:${"d".repeat(64)}`;
   const releaseMeta = `<meta name="od-release" content="${releaseId}">`;
@@ -204,7 +214,7 @@ it("binds each document to one release and keeps old URLs available across rollb
     await mkdir(target, { recursive: true });
     await writeFile(join(target, file), payload);
   }
-  execFileSync(process.execPath, activate("b4", a.version, "--host", rolling));
+  switchTo("b4", a.version, "--host", rolling);
   const settings = await app.request("/settings");
   const html = await settings.text();
   const map = /<script type="importmap">(.*?)<\/script>/.exec(html)?.[1] ?? "";
@@ -245,6 +255,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   const sound = await app.request(`/__od/motion/${a.version}/clip.m4a`);
   expect(sound.headers.get("Content-Type")).toBe("audio/mp4");
   expect(await sound.text()).toBe(audio);
+  await writeFile(join(rolling, "index.html"), await readFile(join(shellDir, "index.html")));
   const other = createGateway({ registry, shellDir: rolling, motionStore: store });
   expect((await other.request("/assets/shared-12345678.js")).status).toBe(200);
   expect((await app.request("/assets/shared-87654321.js")).status).toBe(200);
@@ -256,8 +267,107 @@ it("binds each document to one release and keeps old URLs available across rollb
   switchTo(a.version, "b4");
   expect(await (await app.request("/motion/explore")).text()).not.toContain('type="importmap"');
   const pointer = await readMotionPointer(store);
-  expect(pointer.audit.map(({ to }) => to)).toEqual([a.version, b.version, a.version, null]);
+  expect(pointer.generation).toBe(4);
+  expect(pointer.schema).toBe(2);
+  const status = JSON.parse(
+    execFileSync(process.execPath, release("status", "--environment", "local"), {
+      encoding: "utf8",
+    }),
+  );
+  expect(status).toEqual(pointer);
+  await host(shellDir, "19.2.9");
+  const configuration = join(temp.path, "configuration.json");
+  await writeJson(configuration, {
+    stable: a.version,
+    candidate: b.version,
+    emergencyFallback: "b4",
+    rolloutId: "test-rollout",
+    weight: 100,
+    kill: true,
+    rules: [{ kind: "internal" }],
+    hostFingerprint: [],
+    approval: null,
+  });
+  execFileSync(
+    process.execPath,
+    release(
+      "set-pointer",
+      "--environment",
+      "local",
+      "--expect-generation",
+      String(generation),
+      "--pointer",
+      configuration,
+      "--registry",
+      registryFile,
+      "--host",
+      shellDir,
+      "--host",
+      rolling,
+      "--actor",
+      "test",
+      "--reason",
+      "kill",
+      "--approval",
+      "test-approval",
+    ),
+  );
+  for (const gateway of [app, other]) {
+    expect(await (await gateway.request("/motion/explore")).text()).not.toContain(
+      'type="importmap"',
+    );
+  }
+  expect((await readMotionPointer(store)).generation).toBe(5);
+  expect(pointer.audit.map(({ state }) => state.stable)).toEqual([
+    a.version,
+    b.version,
+    a.version,
+    "b4",
+  ]);
   expect(await readFile(join(store, "releases", b.version, "files", "App.js"), "utf8")).toBe(
     payload,
   );
 }, 15_000);
+
+it("reads and reversibly migrates an existing schema-1 pointer through the CLI", async () => {
+  using temp = tempDirectory("od-motion-migrate-");
+  const path = join(temp.path, "pointer.json");
+  const legacy = {
+    schema: 1,
+    active: "a".repeat(64),
+    audit: [
+      {
+        from: null,
+        to: "a".repeat(64),
+        actor: "operator",
+        reason: "original",
+        at: "2026-12-08T00:00:00.000Z",
+      },
+    ],
+  };
+  await writeJson(path, legacy);
+  const command = (action: string, ...args: string[]) =>
+    execFileSync(
+      process.execPath,
+      [
+        "scripts/releases/motion-release.ts",
+        action,
+        "--store",
+        temp.path,
+        "--environment",
+        "local",
+        ...args,
+      ],
+      { encoding: "utf8" },
+    );
+  expect(JSON.parse(command("status"))).toMatchObject({
+    schema: 2,
+    generation: 1,
+    stable: legacy.active,
+  });
+  expect(JSON.parse(await readFile(path, "utf8"))).toEqual(legacy);
+  command("migrate", "--expect-generation", "1");
+  expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ schema: 2, generation: 1 });
+  command("rollback-migration", "--expect-generation", "1");
+  expect(JSON.parse(await readFile(path, "utf8"))).toEqual(legacy);
+});

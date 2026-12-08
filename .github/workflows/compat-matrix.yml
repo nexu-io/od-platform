@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - "apps/shell/**"
+      - "apps/gateway/**"
+      - "registry/**"
+      - "scripts/releases/**"
       - "packages/contracts/**"
       - "packages/shell-sdk/**"
       - "compose/**"

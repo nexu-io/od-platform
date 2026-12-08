@@ -16,14 +16,22 @@ import {
   readMotionHost,
   readMotionRelease,
 } from "../../apps/gateway/src/motion-metadata.ts";
+import { readJson, releaseDirectory } from "../../apps/gateway/src/motion-store.ts";
+import { FilePointerStore } from "../../apps/gateway/src/pointers/file.ts";
+import { dynamoPointerStore } from "../../apps/gateway/src/pointers/dynamo.ts";
 import {
-  readJson,
-  readMotionPointer,
-  releaseDirectory,
-} from "../../apps/gateway/src/motion-store.ts";
+  PointerConflict,
+  readState,
+  selectedRelease,
+  type PointerStore,
+} from "../../apps/gateway/src/pointers/model.ts";
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
-import { isReleaseVersion, SHARED_BUILD_FILE } from "../../registry/motion-delivery.ts";
+import {
+  isReleaseVersion,
+  MOTION_PRODUCT,
+  SHARED_BUILD_FILE,
+} from "../../registry/motion-delivery.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
 import { assertPublicTree } from "../lib/public-tree.ts";
 
@@ -44,6 +52,12 @@ const {
     expect: { type: "string" },
     actor: { type: "string" },
     reason: { type: "string" },
+    environment: { type: "string" },
+    "expect-generation": { type: "string" },
+    approval: { type: "string" },
+    pointer: { type: "string" },
+    table: { type: "string" },
+    region: { type: "string" },
   },
 });
 
@@ -55,7 +69,7 @@ function required(name: keyof typeof values): string {
 
 function target(name: "expect" | "to") {
   const value = required(name);
-  if (value === "b4") return null;
+  if (value === "b4") return value;
   if (!isReleaseVersion(value)) throw new Error(`Invalid Motion release --${name}`);
   return value;
 }
@@ -150,10 +164,11 @@ async function registryForRelease() {
   return registry;
 }
 
-async function validateTarget(root: string, version: string | null, service: string | undefined) {
+async function validateTargets(root: string, versions: string[], service: string | undefined) {
   if (!values.host?.length) throw new Error("Specify --host for every serving shell build");
   const hosts = await readHostCohort(values.host);
-  if (version) {
+  for (const version of new Set(versions)) {
+    if (version === "b4") continue;
     const release = await checkedRelease(releaseDirectory(root, version));
     if (release.version !== version) {
       throw new Error("Motion release directory does not match version");
@@ -163,28 +178,56 @@ async function validateTarget(root: string, version: string | null, service: str
   return [...new Set(hosts.map(({ fingerprint }) => fingerprint))].toSorted();
 }
 
-async function activate(root: string) {
-  const expect = target("expect");
-  const to = target("to");
-  const actor = required("actor");
-  const reason = required("reason");
+function pointerStore(): PointerStore {
+  const key = { environment: required("environment"), app: MOTION_PRODUCT };
+  if (values.table) return dynamoPointerStore(required("region"), values.table, key);
+  return new FilePointerStore(resolve(required("store")), key);
+}
+
+function expectedGeneration() {
+  const value = required("expect-generation");
+  const generation = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(generation))
+    throw new Error("Invalid --expect-generation");
+  return generation;
+}
+
+async function commitPointer(root: string, store: PointerStore, setState: boolean) {
+  const expected = expectedGeneration();
+  const current = await store.read();
+  if (current.generation !== expected) throw new PointerConflict();
   const registry = await registryForRelease();
-  const hosts = to ? await validateTarget(root, to, registry.services?.product) : [];
-  const lock = join(root, ".pointer-lock");
-  await mkdir(root, { recursive: true });
-  await mkdir(lock);
-  try {
-    const current = await readMotionPointer(root);
-    if (current.active !== expect) throw new Error("Motion pointer changed since it was read");
-    if (current.active === to) return;
-    current.audit.push({ from: expect, to, at: new Date().toISOString(), actor, reason, hosts });
-    current.active = to;
-    const pending = join(lock, "pointer.json");
-    await writeFile(pending, JSON.stringify(current, null, 2) + "\n");
-    await rename(pending, join(root, "pointer.json"));
-  } finally {
-    await rm(lock, { recursive: true, force: true });
-  }
+  const state = setState
+    ? readState(await readJson(required("pointer")))
+    : {
+        ...readState(current),
+        stable: target("to"),
+        candidate: null,
+        emergencyFallback: "b4",
+        rolloutId: null,
+        weight: 0,
+        kill: false,
+        rules: [],
+      };
+  if (!setState && selectedRelease(current) !== target("expect")) throw new PointerConflict();
+  const targets = [
+    state.stable,
+    state.emergencyFallback,
+    ...(state.candidate ? [state.candidate] : []),
+  ];
+  const hosts = targets.every((version) => version === "b4")
+    ? []
+    : await validateTargets(root, targets, registry.services?.product);
+  await store.compareAndSwap(
+    expected,
+    { ...state, hostFingerprint: hosts, approval: required("approval") },
+    {
+      actor: required("actor"),
+      reason: required("reason"),
+      at: new Date().toISOString(),
+      source: "release",
+    },
+  );
 }
 
 try {
@@ -198,20 +241,34 @@ try {
       console.log(await install(resolve(required("store")), resolve(required("artifact"))));
       break;
     case "activate":
-      await activate(resolve(required("store")));
+    case "set-pointer":
+      await commitPointer(resolve(required("store")), pointerStore(), action === "set-pointer");
       break;
+    case "migrate":
+    case "rollback-migration": {
+      const store = pointerStore();
+      if (!(store instanceof FilePointerStore)) throw new Error("Migration requires a file store");
+      await store.migrate(expectedGeneration(), action === "rollback-migration");
+      break;
+    }
     case "check-hosts": {
       const root = resolve(required("store"));
       const registry = await registryForRelease();
-      const { active } = await readMotionPointer(root);
-      await validateTarget(root, active, registry.services?.product);
+      const state = await pointerStore().read();
+      await validateTargets(
+        root,
+        [state.stable, state.emergencyFallback, ...(state.candidate ? [state.candidate] : [])],
+        registry.services?.product,
+      );
       break;
     }
     case "status":
-      console.log(JSON.stringify(await readMotionPointer(resolve(required("store"))), null, 2));
+      console.log(JSON.stringify(await pointerStore().read(), null, 2));
       break;
     default:
-      throw new Error("Specify pack, install, activate, check-hosts, or status");
+      throw new Error(
+        "Specify pack, install, activate, set-pointer, migrate, rollback-migration, check-hosts, or status",
+      );
   }
 } catch (error) {
   console.error(`motion-release: ${error instanceof Error ? error.message : String(error)}`);
