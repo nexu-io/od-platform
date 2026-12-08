@@ -70,6 +70,13 @@ export function motionDocumentHead(
 
 export function withImportMapHash(name: string, policy: string, hash?: string): string {
   if (!hash || !/^content-security-policy(?:-report-only)?$/i.test(name)) return policy;
+  return policy
+    .split(",")
+    .map((item) => authorizeImportMap(item.trim(), hash))
+    .join(", ");
+}
+
+function authorizeImportMap(policy: string, hash: string) {
   const directives = policy
     .split(";")
     .map((directive) => directive.trim())
@@ -81,6 +88,7 @@ export function withImportMapHash(name: string, policy: string, hash?: string): 
     .find((i) => i !== -1);
   if (index === undefined) return policy;
   const [nameOfDirective, ...sources] = (directives[index] ?? "").split(/\s+/);
+  const needsScriptSrc = nameOfDirective?.toLowerCase() === "default-src";
   const hasNonceOrHash = sources.some((source) => /^'(?:nonce-|sha(?:256|384|512)-)/i.test(source));
   if (
     sources.includes("'unsafe-inline'") &&
@@ -90,11 +98,11 @@ export function withImportMapHash(name: string, policy: string, hash?: string): 
     return policy;
   }
   const updated = [
-    nameOfDirective === "default-src" ? "script-src" : nameOfDirective,
+    needsScriptSrc ? "script-src" : nameOfDirective,
     ...sources.filter((source) => source !== "'none'"),
     `'sha256-${hash}'`,
   ].join(" ");
-  if (nameOfDirective === "default-src") directives.push(updated);
+  if (needsScriptSrc) directives.push(updated);
   else directives[index] = updated;
   return directives.join("; ");
 }

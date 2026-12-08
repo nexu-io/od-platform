@@ -17,7 +17,14 @@ const noStore = { "Cache-Control": "no-store" };
 export interface MotionPointer {
   schema: 1;
   active: string | null;
-  audit: { from: string | null; to: string | null; at: string; actor: string; reason: string }[];
+  audit: {
+    from: string | null;
+    to: string | null;
+    at: string;
+    actor: string;
+    reason: string;
+    hosts?: string[];
+  }[];
 }
 
 export async function readJson(file: string): Promise<unknown> {
@@ -59,7 +66,9 @@ export async function readMotionPointer(root: string): Promise<MotionPointer> {
       typeof entry.at !== "string" ||
       !Number.isFinite(Date.parse(entry.at)) ||
       typeof entry.actor !== "string" ||
-      typeof entry.reason !== "string"
+      typeof entry.reason !== "string" ||
+      (entry.hosts !== undefined &&
+        (!Array.isArray(entry.hosts) || !entry.hosts.every(isReleaseVersion)))
     ) {
       throw new Error("Invalid Motion release audit");
     }
@@ -92,7 +101,7 @@ export async function serveMotionFile(c: Context, root: string) {
   const [version, ...segments] = c.req.path.slice(MOTION_RELEASES_PATH.length).split("/");
   const file = segments.join("/");
   if (!isReleaseVersion(version) || !isReleaseFile(file)) return c.notFound();
-  const mime = file.endsWith(".js") ? "text/javascript; charset=utf-8" : getMimeType(file);
+  const mime = motionMimeType(file);
   if (!mime || /^(?:text\/html|application\/(?:xhtml|xml)|text\/xml)/i.test(mime)) {
     return c.notFound();
   }
@@ -114,4 +123,10 @@ export async function serveMotionFile(c: Context, root: string) {
     response.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
   }
   return response;
+}
+
+function motionMimeType(file: string) {
+  if (file.endsWith(".js")) return "text/javascript; charset=utf-8";
+  if (file.endsWith(".m4a")) return "audio/mp4";
+  return getMimeType(file);
 }

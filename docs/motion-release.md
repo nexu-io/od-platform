@@ -33,14 +33,36 @@ node scripts/releases/motion-release.ts activate --store "$OD_MOTION_STORE" \
   --expect b4 --to "$version" --actor "$OPERATOR" --reason "$CHANGE_REFERENCE"
 ```
 
-Pass one `--host` for each serving remote-capable shell build during a rollout. The CLI
-checks the mount and capability offer for the environment, declared dependency ranges
-against each host, and the installed file hashes before moving the pointer. If the
+Pass one `--host` for each serving remote-capable shell build during a rollout.
+The CLI checks the mount and capability offer for the environment, declared dependency
+ranges against each host, and the installed file hashes before moving the pointer.
+If the
 current value differs from `--expect`, reread it using the `status` command and confirm
 the intended change. Use `activate` with the retained release ID for a rollback to that
 release or `--to b4` to select the packaged Motion. The pointer and its audit history
 are updated in one rename. A process interrupted while holding the write lock can
 leave `.pointer-lock`. Confirm no writer is active before removing the directory.
+
+## Rolling gateways
+
+Stage the union of shared asset graphs on every serving gateway before admitting a new
+shell build. In-flight documents can come from either build and individual asset requests
+can reach any gateway. Use the existing shell asset retention step with asset history
+from all builds in the rollout. Retain the complete shell asset sets so older documents
+can also load shell chunks on their next navigation.
+
+Run `check-hosts` against the actual staged shell directories before the rollout.
+Include a `--retained-host` for every disabled build whose documents are still supported.
+Use the same inventory when activating a Motion release. Both commands check that each
+serving shell can serve every mapped shared asset at the original URL with the original
+bytes, including assets from retained hosts. The preflight also checks that the active
+Motion release can mount against each serving shell.
+
+```sh
+node scripts/releases/motion-release.ts check-hosts \
+  --store "$OD_MOTION_STORE" --registry "$OD_REGISTRY_PATH" \
+  --host "$CURRENT_SHELL" --host "$NEXT_SHELL" --retained-host "$PREVIOUS_SHELL"
+```
 
 ## Serving and retention
 

@@ -1,4 +1,13 @@
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -12,8 +21,10 @@ import {
   readMotionPointer,
   releaseDirectory,
 } from "../../apps/gateway/src/motion-store.ts";
+import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import { isReleaseVersion, SHARED_BUILD_FILE } from "../../registry/motion-delivery.ts";
+import { RETAINED_ASSETS } from "../../registry/shell-assets.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
 
 const {
@@ -28,6 +39,7 @@ const {
     source: { type: "string" },
     registry: { type: "string" },
     host: { type: "string", multiple: true },
+    "retained-host": { type: "string", multiple: true },
     to: { type: "string" },
     expect: { type: "string" },
     actor: { type: "string" },
@@ -88,28 +100,76 @@ async function install(root: string, artifact: string) {
   }
 }
 
+async function readHostCohort(dirs: string[]) {
+  const live = await Promise.all(dirs.map(readHostDirectory));
+  const retained = await Promise.all((values["retained-host"] ?? []).map(readHostDirectory));
+  const assets = new Map<string, string>();
+  for (const host of [...live, ...retained]) {
+    for (const [url, hash] of Object.entries(host.files)) {
+      const existing = assets.get(url);
+      if (existing && existing !== hash)
+        throw new Error(`Shared asset fingerprint collision: ${url}`);
+      assets.set(url, hash);
+    }
+  }
+  for (const dir of dirs) {
+    const root = await realpath(dir);
+    for (const [url, hash] of assets) {
+      const actual = await readHostAsset(root, url);
+      if (actual === undefined)
+        throw new Error(`Motion host ${dir} is missing retained shared asset: ${url}`);
+      if (digest(actual) !== hash)
+        throw new Error(`Motion host ${dir} asset differs from fingerprint: ${url}`);
+    }
+  }
+  return live;
+}
+
+async function readHostDirectory(dir: string) {
+  return readMotionHost(await readJson(join(dir, SHARED_BUILD_FILE)));
+}
+
+async function readHostAsset(dir: string, url: string) {
+  for (const root of [dir, join(dir, RETAINED_ASSETS)]) {
+    try {
+      const file = await realpath(join(root, url));
+      if (!isWithinRoot(dir, file))
+        throw new Error(`Motion host asset is outside its shell directory: ${url}`);
+      return await readFile(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}
+
+async function registryForRelease() {
+  const registry = parseRegistry(await readFile(required("registry"), "utf8"));
+  if (registry.motionDelivery !== "import-map") {
+    throw new Error("Registry has not enabled Motion import maps");
+  }
+  return registry;
+}
+
+async function validateTarget(root: string, version: string | null, service: string | undefined) {
+  if (!values.host?.length) throw new Error("Specify --host for every serving shell build");
+  const hosts = await readHostCohort(values.host);
+  if (version) {
+    const release = await checkedRelease(releaseDirectory(root, version));
+    if (release.version !== version) {
+      throw new Error("Motion release directory does not match version");
+    }
+    for (const host of hosts) checkMotionHost(release, host, service);
+  }
+  return [...new Set(hosts.map(({ fingerprint }) => fingerprint))].toSorted();
+}
+
 async function activate(root: string) {
   const expect = target("expect");
   const to = target("to");
   const actor = required("actor");
   const reason = required("reason");
-  const registry = parseRegistry(await readFile(required("registry"), "utf8"));
-  if (registry.motionDelivery !== "import-map")
-    throw new Error("Registry has not enabled Motion import maps");
-  if (to) {
-    if (!values.host?.length) throw new Error("Specify --host for every serving shell build");
-    const release = await checkedRelease(releaseDirectory(root, to));
-    if (release.version !== to) throw new Error("Motion release directory does not match version");
-    for (const dir of values.host) {
-      const host = readMotionHost(await readJson(join(dir, SHARED_BUILD_FILE)));
-      checkMotionHost(release, host, registry.services?.product);
-      for (const [url, hash] of Object.entries(host.files)) {
-        if (digest(await readFile(join(dir, url))) !== hash) {
-          throw new Error(`Motion host asset differs from fingerprint: ${url}`);
-        }
-      }
-    }
-  }
+  const registry = await registryForRelease();
+  const hosts = to ? await validateTarget(root, to, registry.services?.product) : [];
   const lock = join(root, ".pointer-lock");
   await mkdir(root, { recursive: true });
   await mkdir(lock);
@@ -117,7 +177,7 @@ async function activate(root: string) {
     const current = await readMotionPointer(root);
     if (current.active !== expect) throw new Error("Motion pointer changed since it was read");
     if (current.active === to) return;
-    current.audit.push({ from: expect, to, at: new Date().toISOString(), actor, reason });
+    current.audit.push({ from: expect, to, at: new Date().toISOString(), actor, reason, hosts });
     current.active = to;
     const pending = join(lock, "pointer.json");
     await writeFile(pending, JSON.stringify(current, null, 2) + "\n");
@@ -140,11 +200,18 @@ try {
     case "activate":
       await activate(resolve(required("store")));
       break;
+    case "check-hosts": {
+      const root = resolve(required("store"));
+      const registry = await registryForRelease();
+      const { active } = await readMotionPointer(root);
+      await validateTarget(root, active, registry.services?.product);
+      break;
+    }
     case "status":
       console.log(JSON.stringify(await readMotionPointer(resolve(required("store"))), null, 2));
       break;
     default:
-      throw new Error("Specify pack, install, activate, or status");
+      throw new Error("Specify pack, install, activate, check-hosts, or status");
   }
 } catch (error) {
   console.error(`motion-release: ${error instanceof Error ? error.message : String(error)}`);

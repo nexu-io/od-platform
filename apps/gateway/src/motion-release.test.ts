@@ -7,6 +7,7 @@ import {
   SHARED_BUILD_FILE,
   sharedSpecifiers,
 } from "../../../registry/motion-delivery.ts";
+import { RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
 import { shellOffer } from "../../shell/src/shell-offer.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
@@ -19,6 +20,7 @@ const registry: GatewayRegistry = {
   products: [{ name: "motion", serviceUrl: "http://motion.example" }],
 };
 const payload = "export function mount() {}";
+const audio = "fixture audio";
 const route = { modules: ["App.js"], styles: ["app.css"], preload: ["App.js"] };
 const body = {
   schema: 1,
@@ -37,7 +39,7 @@ const body = {
       app: { mount: { expose: "./App", version: "1" } },
     },
   },
-  files: { "App.js": digest(payload), "app.css": digest("") },
+  files: { "App.js": digest(payload), "app.css": digest(""), "clip.m4a": digest(audio) },
   shared: { react: "^19.0.0", "react-dom/client": "^19.0.0" },
 };
 
@@ -52,11 +54,17 @@ async function artifact(root: string, metadata: typeof body) {
   await writeJson(join(artifactDir, "release.json"), { ...metadata, version });
   await writeFile(join(artifactDir, "files", "App.js"), payload);
   await writeFile(join(artifactDir, "files", "app.css"), "");
+  await writeFile(join(artifactDir, "files", "clip.m4a"), audio);
   return { version, artifactDir };
 }
 
-async function host(shell: string, version: string, offering = shellOffer()) {
-  const url = "/assets/shared-12345678.js";
+async function host(
+  shell: string,
+  version: string,
+  offering = shellOffer(),
+  file = "shared-12345678.js",
+) {
+  const url = `/assets/${file}`;
   await mkdir(join(shell, "assets"), { recursive: true });
   await writeFile(join(shell, url), payload);
   const imports = Object.fromEntries(sharedSpecifiers.map((name) => [name, { url, version }]));
@@ -135,11 +143,25 @@ it("binds each document to one release and keeps old URLs available across rollb
       preconnectOrigins: [],
       originAgentCluster: false,
       documentHeaders: {
-        "Content-Security-Policy": "default-src 'self'; script-src-elem 'self'",
+        "Content-Security-Policy": "default-src 'self'; script-src-elem 'self', script-src 'self'",
       },
     },
   });
-  switchTo("b4", a.version);
+  await host(rolling, "19.2.9", shellOffer(), "shared-87654321.js");
+  const missingShared = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
+    encoding: "utf8",
+  });
+  expect(missingShared.status).toBe(1);
+  expect(missingShared.stderr).toContain("missing retained shared asset");
+  for (const [dir, file] of [
+    [shellDir, "shared-87654321.js"],
+    [rolling, "shared-12345678.js"],
+  ] as const) {
+    const target = join(dir, RETAINED_ASSETS, "assets");
+    await mkdir(target, { recursive: true });
+    await writeFile(join(target, file), payload);
+  }
+  execFileSync(process.execPath, activate("b4", a.version, "--host", rolling));
   const settings = await app.request("/settings");
   const html = await settings.text();
   const map = /<script type="importmap">(.*?)<\/script>/.exec(html)?.[1] ?? "";
@@ -147,7 +169,12 @@ it("binds each document to one release and keeps old URLs available across rollb
   expect(html.indexOf(map)).toBeLessThan(html.indexOf('type="module"'));
   expect(html).toContain(MOTION_RELEASE_SCRIPT);
   expect(html).not.toContain("modulepreload");
-  expect(settings.headers.get("Content-Security-Policy")).toContain("sha256-");
+  expect(
+    settings.headers
+      .get("Content-Security-Policy")
+      ?.split(",")
+      .map((value) => value.match(/'sha256-[^']+'/g)?.length),
+  ).toEqual([1, 1]);
   expect(await (await app.request("/__od/registry")).text()).not.toContain(a.version);
 
   switchTo(a.version, b.version);
@@ -160,6 +187,12 @@ it("binds each document to one release and keeps old URLs available across rollb
     (await app.request(`/__od/motion/${a.version}/missing.js`)).headers.get("Cache-Control"),
   ).toBe("no-store");
 
+  const sound = await app.request(`/__od/motion/${a.version}/clip.m4a`);
+  expect(sound.headers.get("Content-Type")).toBe("audio/mp4");
+  expect(await sound.text()).toBe(audio);
+  const other = createGateway({ registry, shellDir: rolling, motionStore: store });
+  expect((await other.request("/assets/shared-12345678.js")).status).toBe(200);
+  expect((await app.request("/assets/shared-87654321.js")).status).toBe(200);
   switchTo(b.version, a.version);
   await host(shellDir, "20.0.0");
   expect(await (await app.request("/motion/explore")).text()).toContain(
