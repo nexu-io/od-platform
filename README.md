@@ -10,7 +10,7 @@ The OpenDesign platform: shell, contracts, shell SDK, gateway and deployment con
 openX product apps. Product apps (Motion, Game, …) live in their own repositories.
 
 Status: early pilot. The contract and the shell SDK (`packages/contracts`, `packages/shell-sdk`)
-are pre-release, at `0.1.0-alpha.1`. The shell mounts products from the registry, with
+are pre-release, at `0.1.0-alpha.2`. The shell mounts products from the registry, with
 placeholder capabilities and a minimal frame (B2a, [`docs/shell.md`](docs/shell.md)); the dev
 runtime and the deployment config are still the B0 skeleton. See `AGENTS.md` for layout and
 commands.
@@ -32,13 +32,11 @@ rules and exemptions are in [`docs/harness.md`](docs/harness.md).
 
 ## Installing the packages
 
-Not published yet: there is nothing to install from npm. `@opendesignai/contracts` and
-`@opendesignai/shell-sdk` will be published to the public npm registry, with the `alpha`
-dist-tag while the contract is pre-release.
-
-The dev runtime (B6) will be published the same way. Publishing will run in CI with npm trusted
-publishing (OIDC), without a stored token; that workflow is not configured yet. See
-[`docs/contract.md`](docs/contract.md) for the contract itself.
+The contracts, shell SDK and dev runtime are published to the public npm registry.
+Install the prerelease packages with the `alpha` dist-tag or pin their exact versions.
+Releases use npm trusted publishing (OIDC) from CI. See
+[`docs/contract.md`](docs/contract.md) for the contract itself and
+[`docs/release.md`](docs/release.md) for the release process.
 
 ## License
 

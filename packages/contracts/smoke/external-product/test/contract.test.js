@@ -4,7 +4,12 @@ import {
   checkProduct,
   createFakeHost,
 } from "@opendesignai/contracts/testing";
-import { negotiate, storageKey } from "@opendesignai/contracts";
+import {
+  isProductLoadingEntry,
+  negotiate,
+  storageKey,
+  validateManifest,
+} from "@opendesignai/contracts";
 import schema from "@opendesignai/contracts/schema/product-manifest.v1.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import manifest from "../open-design.json" with { type: "json" };
@@ -116,6 +121,13 @@ describe("acme against the published contract", () => {
       "globals.lang",
       "capabilities.declared",
     ]);
+  });
+
+  it("accepts optional loading and preload entries from a packed contract", () => {
+    const loading = { version: "1", html: "<p>Loading</p>", css: "", providesHeader: true };
+    const app = { ...manifest.od.app, loading, preload: ["./AcmeStudio"] };
+    expect(isProductLoadingEntry(loading)).toBe(true);
+    expect(validateManifest({ ...manifest, od: { ...manifest.od, app } })).toEqual([]);
   });
 
   it("ships the manifest JSON Schema and the negotiation rules", () => {

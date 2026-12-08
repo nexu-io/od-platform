@@ -10,7 +10,7 @@ This is the contract between the od-platform shell and openX product apps (Motio
 | `@opendesignai/shell-sdk`         | A typed layer over the bridge that product code calls. Depends only on `@opendesignai/contracts`.                                                                     |
 | `@opendesignai/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). Requires React and React DOM `^19.2.0`. |
 
-Version `0.1.0-alpha.1` (Apache-2.0). The contract stays in pre-release until Game joins Motion.
+Version `0.1.0-alpha.2` (Apache-2.0). The contract stays in pre-release until Game joins Motion.
 The packages are published to the public npm registry under the `alpha` dist-tag. Releases
 after the [manual first release](release.md) use npm trusted publishing (OIDC) from CI.
 
@@ -707,7 +707,7 @@ them.
 ## 5. Contract tests
 
 Products run the platform's contract tests in their own CI, from the contract package's
-`testing` entry (not published yet, see above): `checkProduct({ manifest, load })` mounts the
+`testing` entry: `checkProduct({ manifest, load })` mounts the
 product in a fake shell, exercises it and unmounts it. After a successful first cycle it
 mounts and unmounts the loaded module again on a fresh element. It returns a `ContractReport`.
 `assertContract()` throws with one line per failed check. See [contract tests](contract-tests.md)
