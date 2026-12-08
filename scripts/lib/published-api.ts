@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { get } from "node:https";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../../registry/motion-delivery.ts";
 import { apiOf, compareApis } from "./api-diff.ts";
@@ -38,59 +40,76 @@ function manifest(text: string, name: string): Package {
   return { name, version: pkg.version, exports: pkg.exports };
 }
 
-function npm(args: string[], cwd: string): unknown {
-  return JSON.parse(
-    execFileSync(
-      "npm",
-      [...args, "--json", "--prefer-online", "--registry", REGISTRY, "--ignore-scripts"],
-      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    ),
-  ) as unknown;
+function registryBytes(url: URL) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const request = get(
+      url,
+      {
+        signal: AbortSignal.timeout(30_000),
+        headers: { Accept: "application/json" },
+      },
+      (response) => {
+        if (response.statusCode !== 200) {
+          response.resume();
+          reject(new Error(`Registry returned HTTP ${response.statusCode}`));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("error", reject);
+        response.on("end", () => resolve(Buffer.concat(chunks)));
+      },
+    );
+    request.on("error", reject);
+  });
 }
 
-function latestPublishedVersion(name: string, cwd: string): string {
+async function latestPublishedVersion(name: string) {
   let data: unknown;
   try {
-    data = npm(["view", name, "versions", "time"], cwd);
+    data = JSON.parse(
+      (await registryBytes(new URL(encodeURIComponent(name), REGISTRY))).toString("utf8"),
+    ) as unknown;
   } catch (cause) {
     throw new Error(`Cannot read published version record for ${name} from ${REGISTRY}`, { cause });
   }
-  if (!isRecord(data) || !Array.isArray(data.versions) || !isRecord(data.time)) {
+  if (!isRecord(data) || !isRecord(data.versions) || !isRecord(data.time)) {
     throw new Error(`No published version record for ${name}`);
   }
   const times = data.time;
-  const versions = data.versions.map((version: unknown) => {
-    if (typeof version !== "string" || typeof times[version] !== "string") {
+  const versions = Object.entries(data.versions).map(([version, record]) => {
+    if (!isRecord(record) || record.version !== version || typeof times[version] !== "string") {
       throw new Error(`Invalid publication record for ${name}`);
     }
     const time = Date.parse(times[version]);
     if (!Number.isFinite(time)) throw new Error(`Invalid publication time for ${name}`);
-    return { version, time };
+    return { version, time, dist: record.dist };
   });
   const latest = versions.toSorted((a, b) => b.time - a.time)[0];
   if (!latest) throw new Error(`No published version record for ${name}`);
-  return latest.version;
+  return latest;
 }
 
-function publishedTarball(name: string, cwd: string) {
-  const version = latestPublishedVersion(name, cwd);
-  let result: unknown;
+async function publishedTarball(name: string, cwd: string) {
+  const { version, dist } = await latestPublishedVersion(name);
+  if (!isRecord(dist) || typeof dist.tarball !== "string" || typeof dist.integrity !== "string") {
+    throw new Error(`No published tarball record for ${name}@${version}`);
+  }
+  const url = new URL(dist.tarball);
+  if (url.origin !== new URL(REGISTRY).origin || url.username || url.password) {
+    throw new Error(`Unexpected registry tarball origin for ${name}@${version}`);
+  }
+  let contents: Buffer;
   try {
-    result = npm(["pack", `${name}@${version}`], cwd);
+    contents = await registryBytes(url);
   } catch (cause) {
     throw new Error(`Cannot retrieve published tarball for ${name}@${version}`, { cause });
   }
-  const pack: unknown = Array.isArray(result) ? result[0] : undefined;
-  if (
-    !isRecord(pack) ||
-    pack.name !== name ||
-    pack.version !== version ||
-    typeof pack.filename !== "string" ||
-    !/^[\w.-]+\.tgz$/.test(pack.filename)
-  ) {
-    throw new Error(`No published tarball record for ${name}@${version}`);
-  }
-  const path = join(cwd, pack.filename);
+  const integrity = `sha512-${createHash("sha512").update(contents).digest("base64")}`;
+  if (integrity !== dist.integrity)
+    throw new Error(`Published tarball integrity mismatch for ${name}@${version}`);
+  const path = join(cwd, `${name.slice(name.lastIndexOf("/") + 1)}.tgz`);
+  writeFileSync(path, contents);
   const read = (file: string) =>
     execFileSync("tar", ["-xOf", path, `package/${file}`], {
       encoding: "utf8",
@@ -102,7 +121,14 @@ function publishedTarball(name: string, cwd: string) {
   return {
     pkg,
     read,
-    source: { name, version, registry: REGISTRY, tarballSha256: fileSha256(path) },
+    source: {
+      name,
+      version,
+      registry: REGISTRY,
+      tarball: url.href,
+      tarballSha256: fileSha256(path),
+      integrity,
+    },
   };
 }
 
@@ -153,13 +179,14 @@ function compareSchema(before: unknown, after: unknown, path: string): string[] 
   return errors;
 }
 
-export function checkPublishedApi(root: string) {
+export async function checkPublishedApi(root: string) {
   using temp = tempDirectory("od-published-api-");
-  const packages = Object.entries(PACKAGES).map(([directory, config]) => {
+  const packages = [];
+  for (const [directory, config] of Object.entries(PACKAGES)) {
     const name = `@opendesignai/${directory}`;
     const currentDir = join(root, "packages", directory);
     const current = manifest(readFileSync(join(currentDir, "package.json"), "utf8"), name);
-    const published = publishedTarball(name, temp.path);
+    const published = await publishedTarball(name, temp.path);
     const breaking = compareExports(published.pkg, current);
     const entries = Object.entries(config.entries).map(([subpath, declarations]) => {
       const entry = subpath === "." ? name : `${name}/${subpath.slice(2)}`;
@@ -181,11 +208,11 @@ export function checkPublishedApi(root: string) {
       );
       return { schema, sha256: fileSha256(path) };
     });
-    return {
+    packages.push({
       baseline: published.source,
       candidate: { name, version: current.version, exports: current.exports, entries, schemas },
       breaking,
-    };
-  });
+    });
+  }
   return { kind: "published-api", packages };
 }

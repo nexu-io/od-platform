@@ -133,7 +133,7 @@ const comparisonBase = resolveBase(args);
 const breaking = checkBase(comparisonBase);
 if ("error" in comparisonBase) process.exit(1);
 try {
-  const report = checkPublishedApi(process.cwd());
+  const report = await checkPublishedApi(process.cwd());
   for (const pkg of report.packages) {
     const label = `${pkg.baseline.name}@${pkg.baseline.version}`;
     if (pkg.breaking.length) {

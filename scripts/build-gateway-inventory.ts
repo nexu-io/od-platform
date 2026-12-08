@@ -6,8 +6,7 @@ import { fileSha256, shellAssetHashes } from "./lib/gateway-inventory.ts";
 import { assertPublicTree } from "./lib/public-tree.ts";
 import { sharedPackageInventory } from "./lib/shared-package-inventory.ts";
 
-
-export function buildGatewayInventory(
+export async function buildGatewayInventory(
   root: string,
   shell: string,
   tarball?: string,
@@ -42,7 +41,7 @@ export function buildGatewayInventory(
             },
           }
         : {},
-    ...sharedPackageInventory(root),
+    ...(await sharedPackageInventory(root)),
   };
   if (!Object.keys(inventory.assets).length) throw new Error("No immutable shell assets");
   return inventory;
@@ -59,7 +58,7 @@ if (import.meta.main) {
   writeFileSync(
     target,
     JSON.stringify(
-      buildGatewayInventory(resolve(import.meta.dirname, ".."), shell, tarball, source),
+      await buildGatewayInventory(resolve(import.meta.dirname, ".."), shell, tarball, source),
     ) + "\n",
   );
 }

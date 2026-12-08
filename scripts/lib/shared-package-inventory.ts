@@ -14,8 +14,8 @@ function snapshots(root: string, directory: string) {
   );
 }
 
-export function sharedPackageInventory(root: string) {
-  const evidence = checkPublishedApi(root);
+export async function sharedPackageInventory(root: string) {
+  const evidence = await checkPublishedApi(root);
   const breaking = evidence.packages.flatMap((pkg) => pkg.breaking);
   if (breaking.length)
     throw new Error(`Published API compatibility failed:\n${breaking.join("\n")}`);
