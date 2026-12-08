@@ -189,7 +189,14 @@ local asset hits still produce no archive logs.
 Every gateway image contains `/app/release-manifest.json`. It inventories the
 current shell's immutable asset keys and full SHA-256 hashes, index and document
 startup metadata, packaged Motion revision (when supplied), package version
-and tarball hash, and the contracts version and API snapshot hashes. Older assets are available
+and tarball hash, and the contracts and shell SDK versions and API snapshot hashes.
+`shellSdk.npmSource` identifies the actual workspace package used to build the shell,
+not a claim that its contents were installed from npm. `contractReport` is the SHA-256
+of the embedded `contractReportEvidence` JSON: the published npm tarball identities,
+built declaration and schema hashes, exports and snapshot hashes of both shared packages,
+and their compatibility results. Inventory generation fails if the published API check fails.
+This is API compatibility evidence, not a Motion TCK report or an activation decision.
+Older assets are available
 through their archived inventories, not bundled into a newer image. The file is outside the
 served shell directory.
 
