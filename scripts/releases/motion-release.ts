@@ -24,7 +24,6 @@ import {
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import { isReleaseVersion, SHARED_BUILD_FILE } from "../../registry/motion-delivery.ts";
-import { RETAINED_ASSETS } from "../../registry/shell-assets.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
 
 const {
@@ -117,7 +116,7 @@ async function readHostCohort(dirs: string[]) {
     for (const [url, hash] of assets) {
       const actual = await readHostAsset(root, url);
       if (actual === undefined)
-        throw new Error(`Motion host ${dir} is missing retained shared asset: ${url}`);
+        throw new Error(`Motion host ${dir} is missing shared asset: ${url}`);
       if (digest(actual) !== hash)
         throw new Error(`Motion host ${dir} asset differs from fingerprint: ${url}`);
     }
@@ -130,15 +129,13 @@ async function readHostDirectory(dir: string) {
 }
 
 async function readHostAsset(dir: string, url: string) {
-  for (const root of [dir, join(dir, RETAINED_ASSETS)]) {
-    try {
-      const file = await realpath(join(root, url));
-      if (!isWithinRoot(dir, file))
-        throw new Error(`Motion host asset is outside its shell directory: ${url}`);
-      return await readFile(file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+  try {
+    const file = await realpath(join(dir, url));
+    if (!isWithinRoot(dir, file))
+      throw new Error(`Motion host asset is outside its shell directory: ${url}`);
+    return await readFile(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 }
 

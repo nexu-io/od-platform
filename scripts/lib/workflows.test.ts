@@ -40,19 +40,42 @@ describe("release-dev-runtime.yml", () => {
   });
 });
 
-it("queues complete main gateway publications so adjacent releases can share history", () => {
+it("queues complete main gateway publications through registration", () => {
   const publish = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
   const concurrency = /^concurrency:\n((?: {2}.*\n)*)/m.exec(publish)?.[1] ?? "";
   expect(concurrency).toContain("github.ref == 'refs/heads/main' && 'main' || github.sha");
   expect(concurrency).toMatch(/^ {2}queue: max$/m);
 });
 
-it("gates gr-a registration on its predecessor and asset archive, including for production", () => {
+it("gates manual gr-a registration on the required asset archive, including for production", () => {
   const publish = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
   const [, register, production] = publish.split(/^  (?:register|register-production):$/m);
-  expect(register?.split(/^    runs-on:/m)[0]).toContain("inputs.gra_predecessor_digest != ''");
+  const condition = register?.split(/^    runs-on:/m)[0];
+  expect(publish).toMatch(
+    /^ {6}register_orbit:\n {8}description: .+\n {8}type: boolean\n {8}default: false$/m,
+  );
+  expect(condition).toContain("github.event_name == 'workflow_dispatch'");
+  expect(condition).toContain("inputs.register_orbit");
+  expect(condition).toContain("vars.OD_ASSET_ARCHIVE_MODE == 'required'");
+  expect(condition).toContain("needs.publish.outputs.digest != ''");
+  expect(condition).toContain(
+    "needs.archive.outputs.archived_digest == needs.publish.outputs.digest",
+  );
   expect(register).toMatch(/^    needs: \[publish, smoke, archive\]$/m);
   expect(production).toMatch(/^    needs: \[publish, register\]$/m);
+});
+
+it("exposes the archived digest only after a successful immutable asset upload", () => {
+  const archive = readFileSync(join(WORKFLOWS, "archive-gateway-assets.yml"), "utf8");
+  expect(archive).toContain("value: ${{ jobs.archive.outputs.archived_digest }}");
+  expect(archive).toContain("archived_digest: ${{ steps.upload.outputs.archived_digest }}");
+  const upload = archive.split("      - name: Upload immutable assets\n")[1];
+  expect(upload).toContain("id: upload");
+  expect(upload).toContain("if: steps.config.outputs.enabled == 'true'");
+  expect(upload).toContain(
+    'node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST"\n          printf',
+  );
+  expect(upload).toContain("archived_digest=%s");
 });
 
 describe.each(workflows)("%s", (name) => {

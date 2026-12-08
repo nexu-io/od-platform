@@ -8,7 +8,6 @@ import {
   SHARED_BUILD_FILE,
   sharedSpecifiers,
 } from "../../../registry/motion-delivery.ts";
-import { RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
 import { shellOffer } from "../../shell/src/shell-offer.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
@@ -181,12 +180,12 @@ it("binds each document to one release and keeps old URLs available across rollb
     encoding: "utf8",
   });
   expect(missingShared.status).toBe(1);
-  expect(missingShared.stderr).toContain("missing retained shared asset");
+  expect(missingShared.stderr).toContain("missing shared asset");
   for (const [dir, file] of [
     [shellDir, "shared-87654321.js"],
     [rolling, "shared-12345678.js"],
   ] as const) {
-    const target = join(dir, RETAINED_ASSETS, "assets");
+    const target = join(dir, "assets");
     await mkdir(target, { recursive: true });
     await writeFile(join(target, file), payload);
   }

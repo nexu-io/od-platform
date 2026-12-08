@@ -14,4 +14,3 @@ e2e/.output
 .cache
 .compose/*
 !.compose/motion.tgz
-!.compose/asset-history/

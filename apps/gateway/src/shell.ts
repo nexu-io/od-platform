@@ -7,11 +7,7 @@ import type { Env, MiddlewareHandler } from "hono";
 import { getMimeType } from "hono/utils/mime";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
-import {
-  HASHED_ASSET,
-  IMMUTABLE_ASSET_CACHE,
-  RETAINED_ASSETS,
-} from "../../../registry/shell-assets.ts";
+import { HASHED_ASSET, IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
 import {
   compileRedirects,
   isShellPage,
@@ -124,9 +120,6 @@ export function serveShell<E extends Env>(
     let file =
       path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
     const hashed = HASHED_ASSET.test(path) && !INVALID_STATIC_PATH.test(path);
-    if (file === undefined && hashed) {
-      file = resolveShellFile(rootDir, join(RETAINED_ASSETS, path));
-    }
     if (file === null) return next();
     if (!file && headers?.assetArchive && hashed) {
       return headers.assetArchive(c.req.raw, path);

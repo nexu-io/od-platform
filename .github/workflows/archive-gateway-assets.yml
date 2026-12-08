@@ -6,6 +6,10 @@ on:
       digest:
         required: true
         type: string
+    outputs:
+      archived_digest:
+        description: Image digest whose immutable assets and release manifest were archived
+        value: ${{ jobs.archive.outputs.archived_digest }}
 
 permissions: {}
 
@@ -14,6 +18,8 @@ jobs:
     name: Archive the published image assets
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      archived_digest: ${{ steps.upload.outputs.archived_digest }}
     permissions:
       contents: read
       id-token: write
@@ -80,5 +86,8 @@ jobs:
           aws-region: ${{ env.OD_ASSET_ARCHIVE_REGION }}
           role-session-name: gateway-archive-${{ github.run_id }}
       - name: Upload immutable assets
+        id: upload
         if: steps.config.outputs.enabled == 'true'
-        run: node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST"
+        run: |
+          node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST"
+          printf 'archived_digest=%s\n' "$DIGEST" >> "$GITHUB_OUTPUT"
