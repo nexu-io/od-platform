@@ -80,10 +80,12 @@ export function composeMotionRoute(
     throw new Error("Motion route metadata does not match emitted entry points");
 
   const mountFiles = new Set([mount.fileName]);
+  const mountStyles = new Set<string>();
   for (const file of mountFiles) {
     const chunk = bundle[file];
     if (chunk?.type !== "chunk") throw new Error(`Missing emitted chunk ${file}`);
     for (const dependency of chunk.imports) mountFiles.add(dependency);
+    for (const style of chunk.viteMetadata?.importedCss ?? []) mountStyles.add(style);
   }
   if (
     mountFiles.has(explore.fileName) ||
@@ -122,6 +124,7 @@ export function composeMotionRoute(
       bytes: Buffer.byteLength(content),
       gzipBytes: gzipSync(content, { level: 9 }).byteLength,
       depth,
+      routeOnly: !mountFiles.has(file) && !mountStyles.has(file),
     };
   });
   const startup: MotionRouteStartup = {

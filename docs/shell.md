@@ -709,7 +709,7 @@ The summary reports the measured page with the largest compressed first load.
 For a packed Motion package with Explore startup metadata, composition resolves the
 mount facade and lazy Explore entry against the emitted shell bundle, recording their
 static JS/CSS closure. The gateway adds download-only hints for the two entry points
-and route styles on confirmed Explore documents, not for other routes. The closure
+and the static modules and styles unique to the Explore startup closure relative to mount, on confirmed Explore documents, not for other routes. These additional hints use low fetch priority to leave the shell entry and mount on the critical path. The closure
 must fit 20 requests, 850,000 gzip bytes, 3,500,000 raw bytes and six static dependency
 levels; otherwise composition fails its startup budget and the gateway omits mismatched or oversized metadata. The explicit hints also count
 towards the existing document budget above. The graph's shell-entry and mount anchors

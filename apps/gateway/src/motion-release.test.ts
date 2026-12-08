@@ -155,6 +155,7 @@ it("binds each document to one release and keeps old URLs available across rollb
           bytes: Buffer.byteLength(payload),
           gzipBytes: 40,
           depth: index < 2 ? 0 : 1,
+          routeOnly: index !== 0,
         })),
       },
     },
@@ -298,7 +299,9 @@ it("binds each document to one release and keeps old URLs available across rollb
   const fallback = await (await app.request("/motion/explore")).text();
   expect(fallback).not.toContain('type="importmap"');
   expect(modulePreloads(fallback)).toContain(localExplore);
-  expect(fallback).toContain(`<link rel="preload" as="style" href="${localCss}" crossorigin>`);
+  expect(fallback).toContain(
+    `<link rel="preload" as="style" href="${localCss}" crossorigin fetchpriority="low">`,
+  );
   const pointer = await readMotionFilePointer(store, MOTION_PRODUCT);
   expect(pointer.generation).toBe(4);
   expect(pointer.schema).toBe(2);

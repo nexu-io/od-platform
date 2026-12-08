@@ -20,12 +20,15 @@ function fixture(root: string, revision: string) {
   const mount = `/assets/App-${revision}.js`;
   const explore = `/assets/Explore-${revision}.js`;
   const shared = `/assets/shared-${revision}.js`;
+  const mountShared = `/assets/mount-shared-${revision}.js`;
   const css = `/assets/Explore-${revision}.css`;
-  const assets = [mount, explore, shared, css].map((path, index) => ({
+  const mountCss = `/assets/mount-${revision}.css`;
+  const assets = [mount, explore, shared, css, mountShared, mountCss].map((path, index) => ({
     path,
     bytes: 7,
     gzipBytes: 20,
     depth: index < 2 ? 0 : 1,
+    routeOnly: index === 1 || index === 2 || index === 3,
   }));
   const graph: MotionRouteStartup = {
     schema: 1,
@@ -50,19 +53,27 @@ function fixture(root: string, revision: string) {
       JSON.stringify({ motion: { preload: [mount], needsProductService: true, explore: route } }),
     );
   startup(graph);
-  return { graph, startup, css, shared };
+  return { graph, startup, css, shared, mountShared, mountCss };
 }
 
 it("preloads only the matching Explore graph for the current composed release", async () => {
   using dir = tempDirectory("motion-route-");
-  const { graph, css, shared } = fixture(dir.path, "AAAAAAAA");
+  const { graph, css, shared, mountShared, mountCss } = fixture(dir.path, "AAAAAAAA");
   const gateway = createGateway({ registry, shellDir: dir.path, releaseId: "release-a" });
   for (const path of ["/", "/motion/explore", "/motion/explore/video?lang=ja", "/explore"]) {
     const response = await gateway.request(path, { headers: { "Accept-Language": "ja" } });
     const html = await response.text();
-    expect(html).toContain(`<link rel="modulepreload" href="${graph.explore}" crossorigin>`);
-    expect(html).not.toContain(`<link rel="modulepreload" href="${shared}" crossorigin>`);
-    expect(html).toContain(`<link rel="preload" as="style" href="${css}" crossorigin>`);
+    expect(html).toContain(
+      `<link rel="modulepreload" href="${graph.explore}" crossorigin fetchpriority="low">`,
+    );
+    expect(html).toContain(
+      `<link rel="modulepreload" href="${shared}" crossorigin fetchpriority="low">`,
+    );
+    expect(html).not.toContain(mountShared);
+    expect(html).not.toContain(mountCss);
+    expect(html).toContain(
+      `<link rel="preload" as="style" href="${css}" crossorigin fetchpriority="low">`,
+    );
     expect(html).not.toContain(`rel="stylesheet" href="${css}"`);
     expect(html).not.toContain(`src="${graph.explore}"`);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -107,6 +118,7 @@ it("fails open for count, byte, depth, version, missing and malformed graph data
       bytes: 1,
       gzipBytes: 1,
       depth: 1,
+      routeOnly: true,
     })),
   });
   await noHints({
@@ -128,7 +140,7 @@ it("fails open for count, byte, depth, version, missing and malformed graph data
     ...graph,
     assets: [
       ...graph.assets,
-      { path: "/assets/../x-AAAAAAAA.js", bytes: 1, gzipBytes: 1, depth: 1 },
+      { path: "/assets/../x-AAAAAAAA.js", bytes: 1, gzipBytes: 1, depth: 1, routeOnly: true },
     ],
   });
   rmSync(join(dir.path, graph.explore));

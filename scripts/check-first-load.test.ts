@@ -164,7 +164,7 @@ it("includes only the explicit Explore route hints in the existing document budg
   using dir = tempDirectory("check-first-load-motion-explore-");
   const check = fixture(dir.path);
   const base = JSON.parse(check().stdout).firstLoad.total.rawBytes;
-  for (const file of ["mount.js", "explore.js", "explore.css", "dependency.js"]) {
+  for (const file of ["mount.js", "explore.js", "explore.css", "dependency.js", "route-only.js"]) {
     writeFileSync(join(dir.path, "assets", file), "x".repeat(500));
   }
   writeFileSync(
@@ -176,18 +176,22 @@ it("includes only the explicit Explore route hints in the existing document budg
           mount: "/assets/mount.js",
           explore: "/assets/explore.js",
           explorePreload: "/assets/explore.js",
-          assets: ["mount.js", "explore.js", "explore.css", "dependency.js"].map((file) => ({
-            path: `/assets/${file}`,
-            bytes: 500,
-            gzipBytes: 26,
-            depth: 1,
-          })),
+          assets: ["mount.js", "explore.js", "explore.css", "dependency.js", "route-only.js"].map(
+            (file) => ({
+              path: `/assets/${file}`,
+              bytes: 500,
+              gzipBytes: 26,
+              depth: 1,
+              routeOnly:
+                file === "explore.js" || file === "route-only.js" || file === "explore.css",
+            }),
+          ),
         },
       },
     }),
   );
   expect(check("--forbid-entry-pattern", "dependency").status).toBe(1);
-  const limit = base + 1500;
+  const limit = base + 2000;
   const allowed = check("--max-raw-bytes", String(limit));
   expect(allowed.status).toBe(0);
   expect(JSON.parse(allowed.stdout)).toMatchObject({
@@ -206,6 +210,7 @@ it("includes only the explicit Explore route hints in the existing document budg
     bytes: 50,
     gzipBytes: 50,
     depth: 2,
+    routeOnly: false,
   });
   writeFileSync(startupPath, JSON.stringify(startup));
   expect(check().status).toBe(1);

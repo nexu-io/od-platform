@@ -3,6 +3,7 @@ export interface MotionRouteAsset {
   bytes: number;
   gzipBytes: number;
   depth: number;
+  routeOnly: boolean;
 }
 
 export interface MotionRouteStartup {
@@ -24,11 +25,8 @@ export const MOTION_ROUTE_BUDGET = {
 
 export function motionRouteHints(graph: MotionRouteStartup) {
   return graph.assets.filter(
-    ({ path }) =>
-      path === graph.mount ||
-      path === graph.explore ||
-      path === graph.explorePreload ||
-      path.endsWith(".css"),
+    ({ path, routeOnly }) =>
+      routeOnly || path === graph.mount || path === graph.explore || path === graph.explorePreload,
   );
 }
 

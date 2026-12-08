@@ -60,6 +60,7 @@ function validGraph(graph: MotionRouteStartup, html: string, preload: string[]) 
       typeof item.path !== "string" ||
       !assetPath.test(item.path) ||
       paths.has(item.path) ||
+      typeof item.routeOnly !== "boolean" ||
       !Number.isSafeInteger(item.depth) ||
       item.depth < 0 ||
       item.depth > MOTION_ROUTE_BUDGET.depth ||
@@ -114,7 +115,7 @@ export async function motionRouteLinks(
     .filter(({ path }) => !preload.includes(path) && !html.includes(`href="${path}"`))
     .map(({ path }) =>
       path.endsWith(".css")
-        ? `<link rel="preload" as="style" href="${path}" crossorigin>`
-        : `<link rel="modulepreload" href="${path}" crossorigin>`,
+        ? `<link rel="preload" as="style" href="${path}" crossorigin fetchpriority="low">`
+        : `<link rel="modulepreload" href="${path}" crossorigin fetchpriority="low">`,
     );
 }

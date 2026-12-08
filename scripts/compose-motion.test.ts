@@ -302,10 +302,14 @@ it("maps the packed Explore graph to actual composed facade, implementation and 
     shellDir: outDir,
   });
   const html = await (await gateway.request("/")).text();
-  expect(html).toContain(`<link rel="modulepreload" href="${graph.explore}" crossorigin>`);
+  expect(html).toContain(
+    `<link rel="modulepreload" href="${graph.explore}" crossorigin fetchpriority="low">`,
+  );
   const css = graph.assets.find(({ path }) => path.endsWith(".css"));
   assert(css);
-  expect(html).toContain(`<link rel="preload" as="style" href="${css.path}" crossorigin>`);
+  expect(html).toContain(
+    `<link rel="preload" as="style" href="${css.path}" crossorigin fetchpriority="low">`,
+  );
   expect(await (await gateway.request("/motion/editor")).text()).not.toContain(graph.explore);
 }, 30_000);
 
