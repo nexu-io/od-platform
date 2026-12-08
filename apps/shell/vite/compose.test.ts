@@ -77,7 +77,7 @@ describe("composeProducts", () => {
     expect(empty.server.fs.allow).not.toContain(alpha);
   });
 
-  it("preloads the mount implementation and keeps packaged startup markup in the document data", async ({
+  it("preloads the actual mount facade and implementation and keeps startup markup in the document data", async ({
     onTestFinished,
   }) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "od-preload-")));
@@ -130,11 +130,11 @@ describe("composeProducts", () => {
 
     await build({
       root,
-      mode: "motion-remote",
       configFile: false,
       logLevel: "silent",
       plugins: [composeProducts(file)],
       build: {
+        manifest: true,
         cssCodeSplit: false,
         modulePreload: false,
         rolldownOptions: {
@@ -156,7 +156,18 @@ describe("composeProducts", () => {
     assert(facade && implementation && extra, assets.join(", "));
     expect(readFileSync(join(dist, "assets", facade), "utf8")).toContain(`./${implementation}`);
     const startup = JSON.parse(readFileSync(join(dist, STARTUP_ASSET), "utf8")) as DocumentStartup;
-    expect(startup.fixture?.preload).toEqual([`/assets/${implementation}`, `/assets/${extra}`]);
+    expect(startup.fixture?.preload).toEqual([
+      `/assets/${facade}`,
+      `/assets/${implementation}`,
+      `/assets/${extra}`,
+    ]);
+    const manifest = JSON.parse(
+      readFileSync(join(dist, ".vite", "manifest.json"), "utf8"),
+    ) as import("vite").Manifest;
+    const mount = manifest["node_modules/preload-fixture/mount.js"];
+    expect(mount?.file).toBe(`assets/${facade}`);
+    expect(manifest["entry.js"]?.dynamicImports).toContain("node_modules/preload-fixture/mount.js");
+    expect(mount?.imports?.map((id) => manifest[id]?.file)).toContain(`assets/${implementation}`);
     expect(startup.fixture?.loading).toEqual(loading);
     const entry = assets.find((name) => name.startsWith("entry-"));
     assert(entry);

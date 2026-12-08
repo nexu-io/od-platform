@@ -1,5 +1,7 @@
 import type { TrackEvent, UpgradeAttribution } from "@opendesignai/contracts";
-import { type Properties, validProperties } from "../tracking/schema.ts";
+import { type Properties, matchesEventSpec } from "../tracking/schema-validation.ts";
+
+import { shellEvents } from "../tracking/shell-schema.ts";
 
 function code(value: string | undefined) {
   return value
@@ -40,13 +42,13 @@ export function entitlementFields(
 }
 
 export function billingEvent(
-  event: string,
+  event: "ui_click" | "surface_view" | "entitlement_refresh_result",
   required: Properties,
   optional: Record<string, unknown>,
 ): TrackEvent {
   const properties = { ...required };
   for (const [key, value] of Object.entries(optional)) {
-    if (validProperties(event, { ...required, [key]: value })) {
+    if (matchesEventSpec(shellEvents.get(event), { ...required, [key]: value })) {
       Object.assign(properties, { [key]: value });
     }
   }

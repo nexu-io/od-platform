@@ -1,4 +1,5 @@
 import { flushSync } from "react-dom";
+import { markStartup } from "../startup-timing.ts";
 
 const startupMarker = "data-od-startup";
 const pendingMarker = "data-od-product-pending";
@@ -50,21 +51,29 @@ export function finishProductStartup(
   ) {
     documentRoot.setAttribute(marker, "");
     loadingContent.setAttribute(marker, "");
+    markStartup("transition-start");
     const transition = document.startViewTransition(() => {
       if (!flushSync(present)) return;
       discardStartup(startup);
+      markStartup("startup-overlay-removed");
       mountedContent.setAttribute(marker, "");
     });
     const cleanup = () => {
+      markStartup("transition-finished");
       documentRoot.removeAttribute(marker);
       loadingContent.removeAttribute(marker);
       mountedContent.removeAttribute(marker);
     };
-    void transition.ready.catch(() => {
-      // fail-open: A skipped visual transition still runs the DOM update.
-    });
+    void transition.ready
+      .then(() => {
+        markStartup("transition-ready");
+      })
+      .catch(() => {
+        // fail-open: A skipped visual transition still runs the DOM update.
+      });
     void transition.finished.then(cleanup, cleanup);
   } else if (flushSync(present)) {
     discardStartup(startup);
+    markStartup("startup-overlay-removed");
   }
 }

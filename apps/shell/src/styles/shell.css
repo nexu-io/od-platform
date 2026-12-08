@@ -94,6 +94,11 @@
     visibility: hidden;
   }
 
+  /* The unchanged root group must not extend the content crossfade's hit-test gate. */
+  html[data-od-startup-transition]::view-transition-group(root) {
+    animation-duration: 0ms;
+  }
+
   html[data-od-startup-transition]::view-transition-old(root) {
     display: none;
   }

@@ -9,6 +9,7 @@ import { matchShellRedirect, type compileRedirects } from "../../../registry/she
 import type { campaignSource } from "./campaigns.ts";
 import { motionDocumentHead, type MotionStartupReader } from "./motion-document.ts";
 import type { PublishedRegistry } from "./registry.ts";
+import { withDefaultLocale } from "./document-locale.ts";
 
 const ROOT = '<div id="root"></div>';
 
@@ -74,6 +75,7 @@ export async function renderDocument(
   motion?: MotionStartupReader,
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;
+  html = withDefaultLocale(html, registry.defaultLocale);
   const settings = jsonScript("od-public-registry", registry);
   const offers = campaigns?.document.campaigns.length
     ? jsonScript(CAMPAIGNS_SCRIPT_ID, {

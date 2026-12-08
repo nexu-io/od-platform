@@ -22,6 +22,7 @@ import {
 import { searchForWorkspaceRoot, type Plugin } from "vite";
 import { STARTUP_ASSET, type DocumentStartup } from "../../../registry/document-startup.ts";
 import { shellOffer } from "../src/shell-offer.ts";
+import { startupImportFiles } from "./startup-preload.ts";
 
 const VIRTUAL_ID = "virtual:od-products";
 const RESOLVED_ID = `\0${VIRTUAL_ID}`;
@@ -48,12 +49,10 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
       : [{ ...product, needsService }];
   });
   let building = false;
-  let compactStartup = false;
   return {
     name: "od:compose-products",
-    config(config, { command, mode }) {
+    config(config, { command }) {
       building = command === "build";
-      compactStartup = building && mode === "motion-remote";
       if (command !== "serve" || products.length === 0) return;
       const allow = new Set(products.map(({ packageDir }) => packageDir));
       if (!config.server?.fs?.allow) {
@@ -75,7 +74,7 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
     load(id) {
       if (id !== RESOLVED_ID) return null;
       const entries = products.map(({ packageName, manifest, specifier }) => {
-        const metadata = compactStartup
+        const metadata = building
           ? `...${JSON.stringify(withoutStartupMarkup(manifest))}`
           : `manifest: ${JSON.stringify(manifest)}`;
         return (
@@ -117,25 +116,12 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
             continue;
           }
           const path = await this.resolve(specifier, file);
-          const entry = Object.values(bundle).find(
-            (output) => output.type === "chunk" && output.facadeModuleId === path?.id,
-          );
-          if (entry?.type !== "chunk" || !path) {
-            this.error(`${packageName}: no emitted chunk for preload ${expose}`);
-          }
-          const [importedFile] = entry.imports;
-          const implementation =
-            importedFile && entry.moduleIds.length === 0 && entry.imports.length === 1
-              ? bundle[importedFile]
-              : undefined;
-          const chunk =
-            implementation?.type === "chunk" && implementation.moduleIds.includes(path.id)
-              ? implementation
-              : entry;
-          preload.push(`/${chunk.fileName}`);
+          const imports = path && startupImportFiles(bundle, path.id);
+          if (!imports) this.error(`${packageName}: no emitted chunk for preload ${expose}`);
+          preload.push(...imports.map((asset) => `/${asset}`));
         }
         startup[manifest.name] = {
-          preload,
+          preload: [...new Set(preload)],
           ...(loading && { loading }),
           ...(needsService && { needsProductService: true as const }),
         };

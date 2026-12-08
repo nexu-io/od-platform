@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { createProductBridge } from "../bridge/product-bridge.ts";
 import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
+import { markStartup } from "../startup-timing.ts";
 import { startMount } from "../products/mount-session.ts";
 import type { ProductModule } from "@opendesignai/contracts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
@@ -103,12 +104,16 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const requireHeader = providesHeader(product);
   const activeRoute = useBrowserPathname().split("/")[1] === product.name;
   useLayoutEffect(() => {
+    if (presented) markStartup("product-visible-commit");
+  }, [presented]);
+  useLayoutEffect(() => {
     if (!ready || presented) return;
     let frameId = 0;
     let active = true;
     let fontTimeout: number | undefined;
     function schedulePresentation() {
       if (!active || frameId) return;
+      if (fontTimeout !== undefined) markStartup("font-wait-end");
       clearTimeout(fontTimeout);
       frameId = requestAnimationFrame(() => {
         // Let the product's responsive layout measure the populated slots before the first visible frame.
@@ -124,6 +129,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     }
     const font = '12px "Albert Sans"';
     if (document.fonts?.check(font) === false) {
+      markStartup("font-wait-start");
       fontTimeout = window.setTimeout(schedulePresentation, 1200);
       void document.fonts.load(font).then(schedulePresentation, schedulePresentation);
     } else {
@@ -141,6 +147,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     const name = product.name;
     let headerTimeout: number | undefined;
     const markReady = () => {
+      markStartup("header-ready");
       clearTimeout(headerTimeout);
       if (startup) setReady(true);
       else setPresentedOwner?.(owner);
@@ -179,6 +186,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       },
     });
     let disconnectHeader: (() => void) | undefined;
+    markStartup("mount-start");
     const session = startMount(element, {
       product: name,
       module,
@@ -191,6 +199,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         env: { mode: shell.desktop ? "desktop" : "web", features: { ...product.features } },
       },
       onMounted() {
+        markStartup("mount-end");
         if (productProbe) {
           const present = () => {
             if (element.hasAttribute("data-od-preparing")) return;

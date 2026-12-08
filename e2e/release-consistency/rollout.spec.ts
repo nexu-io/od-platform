@@ -3,6 +3,16 @@ import { expect, test, type Page } from "@playwright/test";
 import { RELEASE_HEADER, RELEASE_META } from "../../registry/release.ts";
 import { createCluster } from "./cluster.ts";
 
+async function expectLocaleHint(page: Page, locale: string, asset?: string) {
+  const raw = await page.locator("#od-initial-theme").getAttribute("data-od-locales");
+  expect(raw).not.toBeNull();
+  const map = JSON.parse(raw!) as Record<string, string>;
+  const href = map[locale];
+  expect(href).toBeTruthy();
+  if (asset) expect(href).toBe(`/${asset}`);
+  await expect(page.locator(`link[rel="modulepreload"][href="${href}"]`)).toHaveCount(1);
+}
+
 test("serves both release asset graphs across a rolling deployment and rollback", async ({
   context,
   request,
@@ -35,6 +45,7 @@ test("serves both release asset graphs across a rolling deployment and rollback"
       if (failed.url().startsWith(`${cluster.origin}/assets/`))
         assetFailures.push(`${failed.failure()?.errorText} ${failed.url()}`);
     });
+
     async function open(digest: string) {
       const page = await context.newPage();
       const response = await page.goto(`${cluster.origin}/settings/appearance`);
@@ -42,6 +53,7 @@ test("serves both release asset graphs across a rolling deployment and rollback"
       await expect(page.locator(`meta[name="${RELEASE_META}"]`)).toHaveAttribute("content", digest);
       await expect(page.locator("#od-settings-language")).toBeEnabled();
       await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+      await expectLocaleHint(page, "en");
       return page;
     }
     async function switchLocale(
@@ -82,12 +94,21 @@ test("serves both release asset graphs across a rolling deployment and rollback"
     cluster.route(undefined);
     await switchLocale(oldTab, frA, "fr", "Apparence", b.digest);
     await cluster.checkAssets();
+    const upgraded = await oldTab.reload();
+    expect(upgraded?.headers()[RELEASE_HEADER]).toBe(b.digest);
+    await expect(oldTab.getByRole("heading", { name: "Apparence B", exact: true })).toBeVisible();
+    await expectLocaleHint(oldTab, "fr", frB);
     await oldTab.locator("#od-settings-language").selectOption("en");
     await expect(oldTab.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
 
     await cluster.replace(0, "A");
     cluster.route(1, 0);
     await switchLocale(duringRoll, frB, "fr", "Apparence B", a.digest);
+    cluster.route(0, 1);
+    const rolledBack = await duringRoll.reload();
+    expect(rolledBack?.headers()[RELEASE_HEADER]).toBe(a.digest);
+    await expect(duringRoll.getByRole("heading", { name: "Apparence", exact: true })).toBeVisible();
+    await expectLocaleHint(duringRoll, "fr", frA);
     await duringRoll.locator("#od-settings-language").selectOption("en");
     await cluster.replace(1, "A");
     cluster.route(undefined);
@@ -112,6 +133,7 @@ test("serves both release asset graphs across a rolling deployment and rollback"
       "content",
       b.digest,
     );
+    await expectLocaleHint(secondTab, "en");
     await secondTab.locator("#od-settings-language").selectOption("de");
     await expect(
       secondTab.getByRole("heading", { name: "Darstellung B", exact: true }),

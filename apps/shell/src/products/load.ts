@@ -1,4 +1,5 @@
 import type { ProductModule } from "@opendesignai/contracts";
+import { markStartup } from "../startup-timing.ts";
 import type { ShellProduct } from "./catalog.ts";
 
 export type ProductLoad =
@@ -44,6 +45,7 @@ async function load(product: ShellProduct): Promise<ProductLoad> {
     return { status: "failed", reason: "refused", detail: describeRefusal(product) };
   }
   let module: unknown;
+  markStartup("product-import-start");
   try {
     module = await source.load(manifest.od.app.mount.expose);
   } catch (error) {
@@ -52,6 +54,8 @@ async function load(product: ShellProduct): Promise<ProductLoad> {
       reason: "import",
       detail: error instanceof Error ? error.message : String(error),
     };
+  } finally {
+    markStartup("product-import-end");
   }
   if (typeof (module as { mount?: unknown } | null)?.mount !== "function") {
     return {
