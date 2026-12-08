@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -7,11 +7,12 @@ import {
   MOTION_RELEASES_PATH,
   isReleaseVersion,
 } from "../registry/motion-delivery.ts";
-import { missingSentryConfig } from "./lib/env.ts";
+import { missingSentryConfig, symbolToolEnv } from "./lib/env.ts";
 import { bindSymbols, isWithin, sha256 } from "./lib/symbol-manifest.ts";
 import {
   manifestMetadata,
   matchesRelease,
+  matchesReleaseSource,
   receiptWarnings,
   warnSymbols,
   type SymbolRelease,
@@ -32,11 +33,17 @@ const { values } = parseArgs({
     bucket: { type: "string" },
     attempt: { type: "string" },
     "sentry-upload": { type: "boolean" },
+    "sentry-cli": { type: "string" },
   },
 });
 
-function command(file: string, args: string[], timeout: number) {
-  return spawnSync(file, args, { stdio: "ignore", timeout }).status === 0;
+function command(
+  file: string,
+  args: string[],
+  timeout: number,
+  tool: Parameters<typeof symbolToolEnv>[0],
+) {
+  return spawnSync(file, args, { stdio: "ignore", timeout, env: symbolToolEnv(tool) }).status === 0;
 }
 
 function put(bucket: string, key: string, file: string) {
@@ -45,6 +52,10 @@ function put(bucket: string, key: string, file: string) {
     [
       "s3api",
       "put-object",
+      "--cli-connect-timeout",
+      "10",
+      "--cli-read-timeout",
+      "60",
       "--bucket",
       bucket,
       "--key",
@@ -55,6 +66,7 @@ function put(bucket: string, key: string, file: string) {
       "*",
     ],
     120_000,
+    "aws",
   );
 }
 
@@ -65,13 +77,19 @@ function uploadSentry(stage: string, release: string, prefix: string): UploadRec
     console.warn(`Symbol upload warning: missing Sentry configuration: ${missing.join(", ")}`);
     return "not-configured";
   }
+  const cli = resolve(
+    values["sentry-cli"] ?? join(import.meta.dirname, "../apps/shell/node_modules/.bin/sentry-cli"),
+  );
+  const version = spawnSync(cli, ["--version"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 10_000,
+    env: symbolToolEnv("archive"),
+  });
+  if (version.status !== 0 || version.stdout.trim() !== "sentry-cli 2.58.6") return "failed";
   return command(
-    "npx",
+    cli,
     [
-      "--yes",
-      "--package",
-      "@sentry/cli@2.58.6",
-      "sentry-cli",
       "sourcemaps",
       "upload",
       "--release",
@@ -85,6 +103,7 @@ function uploadSentry(stage: string, release: string, prefix: string): UploadRec
       stage,
     ],
     180_000,
+    "sentry",
   )
     ? "uploaded"
     : "failed";
@@ -106,10 +125,23 @@ function verify(
   } catch {
     return absent;
   }
-  if (!manifestMetadata(raw)) return absent;
+  if (
+    !manifestMetadata(raw) ||
+    (values.snapshot !== undefined && !/^[\w.-]{1,128}$/.test(values.snapshot))
+  )
+    return absent;
+  if (
+    !matchesReleaseSource(raw, expected) ||
+    (raw.release.digest === null ? raw.release.name !== null : !matchesRelease(raw, expected))
+  ) {
+    return {
+      manifest: raw,
+      manifestSha256: sha256(JSON.stringify(raw)),
+      verification: "release-mismatch",
+    };
+  }
   try {
     const manifest = bindSymbols(stage, publicDir, expected.digest, values.snapshot);
-    if (!manifestMetadata(manifest) || !matchesRelease(manifest, expected)) return absent;
     return { manifest, manifestSha256: sha256(JSON.stringify(manifest)), verification: "verified" };
   } catch {
     return {
@@ -139,7 +171,8 @@ if (
   [stage, path, path + ".tar.gz"].some((file) =>
     isWithin(resolve(values.public!), resolve(file)),
   ) ||
-  isWithin(resolve(stage), resolve(path))
+  isWithin(resolve(stage), resolve(path)) ||
+  isWithin(resolve(stage), resolve(values.public))
 ) {
   throw new Error(
     "Symbol stage and receipt must stay outside public trees, and receipts outside staging",
@@ -154,9 +187,11 @@ const expected: SymbolRelease = {
   }),
 };
 process.umask(0o077);
+const archive = path + ".tar.gz";
+if (existsSync(archive)) throw new Error("Symbol archive output already exists");
+closeSync(openSync(path, "wx", 0o600));
 const verification = verify(stage, values.public, expected);
 const relativeKey = `${product}/${digest}/${attempt}`;
-const archive = path + ".tar.gz";
 const result: UploadReceipt = {
   schema: 1,
   release: { product, digest, source },
@@ -174,12 +209,12 @@ const result: UploadReceipt = {
 if (
   bucket &&
   verification.verification === "verified" &&
-  command("tar", ["-czf", archive, "-C", stage, "."], 120_000) &&
+  command("tar", ["-czf", archive, "-C", stage, "."], 120_000, "archive") &&
   put(bucket, `releases/${relativeKey}/symbols.tar.gz`, archive)
 ) {
   result.archiveSha256 = sha256(readFileSync(archive));
 }
-writeFileSync(path, JSON.stringify(result, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+writeFileSync(path, JSON.stringify(result, null, 2) + "\n", { mode: 0o600 });
 if (values["manifest-hash-output"] && result.verification === "verified" && result.manifestSha256) {
   writeFileSync(values["manifest-hash-output"], `manifest_hash=${result.manifestSha256}\n`, {
     flag: "a",

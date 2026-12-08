@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -6,6 +7,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { sha256, type SymbolManifest } from "./lib/symbol-manifest.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const run = promisify(execFile);
@@ -114,7 +116,53 @@ it("registers the same gateway digest with a distinct key per target", async () 
     },
     timeout: 4_000,
   });
-  expect(requests).toHaveLength(3);
+  const manifest: SymbolManifest = {
+    schema: 1,
+    buildId: "fixture",
+    sources: { platform: sha, motion: sha },
+    release: { product: "shell", digest, name: `shell@${digest}`, snapshotIds: [] },
+    files: {
+      "App.js": {
+        debugId: randomUUID(),
+        jsSha256: sha256("js"),
+        mapSha256: sha256("map"),
+        owner: "shell",
+        url: "/App.js",
+      },
+    },
+  };
+  const manifestHash = sha256(JSON.stringify(manifest));
+  writeFileSync(
+    receipt,
+    JSON.stringify({
+      schema: 1,
+      release: { product: "shell", digest, source: sha },
+      verification: "verified",
+      manifest,
+      manifestSha256: manifestHash,
+      sentry: "uploaded",
+      archiveSha256: sha256("archive"),
+    }),
+  );
+  for (const [hash, motion, expectedStatus] of [
+    [manifestHash, sha, "uploaded"],
+    ["c".repeat(64), sha, "map-mismatch"],
+    [manifestHash, "d".repeat(40), "release-mismatch"],
+  ]) {
+    const result = await run("bash", [script], {
+      env: {
+        ...env,
+        ORBIT_APP_ID: "test-app",
+        ORBIT_BUILD_TOKEN: "test-app-fixture",
+        SYMBOL_RECEIPT: receipt,
+        SYMBOL_MANIFEST_SHA256: hash,
+        MOTION_SOURCE: motion,
+      },
+      timeout: 4_000,
+    });
+    expect(result.stdout).toContain(`Symbol upload audit: shell@${digest}: ${expectedStatus}`);
+  }
+  expect(requests).toHaveLength(6);
   const summaryText = readFileSync(summary, "utf8");
   for (const warning of ["missing-receipt", "map-mismatch", "missing-metadata"]) {
     expect(summaryText).toContain(`shell@${digest}: ${warning}`);

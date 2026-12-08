@@ -1,16 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   MOTION_RELEASE_SCRIPT,
+  MOTION_RELEASES_PATH,
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
   sharedSpecifiers,
 } from "../../../registry/motion-delivery.ts";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import { shellOffer } from "../../shell/src/shell-offer.ts";
+import { debugIdBanner, type SymbolManifest } from "../../../scripts/lib/symbol-manifest.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
 import { digest } from "./motion-metadata.ts";
@@ -27,7 +29,8 @@ const facade = {
   "react-dom": "/assets/dom-33333333.js",
   "react/jsx-runtime": "/assets/jsx-runtime-44444444.js",
 };
-const payload = "export function mount() {}";
+const debugId = randomUUID();
+const payload = `${debugIdBanner(debugId)}\nexport function mount() {}\n//# debugId=${debugId}\n`;
 const audio = "fixture audio";
 const route = { modules: ["App.js"], styles: ["app.css"], preload: ["App.js"] };
 const body = {
@@ -344,10 +347,46 @@ it("binds each document to one release and keeps old URLs available across rollb
     hostFingerprint: [],
     approval: null,
   });
+  for (const [version, source, id] of [
+    [a.version, body.source, debugId],
+    [b.version, "b".repeat(40), randomUUID()],
+  ] as const) {
+    const manifest: SymbolManifest = {
+      schema: 1,
+      buildId: version,
+      sources: { platform: body.source, motion: source },
+      release: {
+        product: MOTION_PRODUCT,
+        digest: version,
+        name: `${MOTION_PRODUCT}@${version}`,
+        snapshotIds: [],
+      },
+      files: {
+        "App.js": {
+          debugId: id,
+          jsSha256: digest(payload),
+          mapSha256: digest("map"),
+          owner: MOTION_PRODUCT,
+          url: `${MOTION_RELEASES_PATH}${version}/App.js`,
+        },
+      },
+    };
+    await writeJson(join(receiptDir, version + ".json"), {
+      schema: 1,
+      release: { product: MOTION_PRODUCT, digest: version, source },
+      verification: "verified",
+      manifest,
+      manifestSha256: digest(JSON.stringify(manifest)),
+      sentry: "uploaded",
+      archiveSha256: digest("archive"),
+    });
+  }
   execFileSync(
     process.execPath,
     release(
       "set-pointer",
+      "--symbol-receipts-dir",
+      receiptDir,
       "--environment",
       "local",
       "--expect-generation",
@@ -373,7 +412,11 @@ it("binds each document to one release and keeps old URLs available across rollb
       'type="importmap"',
     );
   }
-  expect((await readMotionFilePointer(store, MOTION_PRODUCT)).generation).toBe(5);
+  const updated = await readMotionFilePointer(store, MOTION_PRODUCT);
+  expect(updated.generation).toBe(5);
+  expect(updated.audit.at(-1)?.symbolWarnings).toEqual([
+    `${MOTION_PRODUCT}@${b.version}: release-mismatch`,
+  ]);
   expect(pointer.audit.map(({ state }) => state.stable)).toEqual([
     a.version,
     b.version,

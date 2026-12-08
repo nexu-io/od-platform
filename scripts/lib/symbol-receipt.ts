@@ -36,7 +36,9 @@ export function manifestMetadata(value: unknown): value is SymbolManifest {
       (ref) => ref === null || (typeof ref === "string" && commit.test(ref)),
     ) ||
     !isRecord(value.release) ||
-    !["shell", MOTION_PRODUCT].includes(String(value.release.product)) ||
+    (value.release.product !== "shell" && value.release.product !== MOTION_PRODUCT) ||
+    !(value.release.digest === null || typeof value.release.digest === "string") ||
+    !(value.release.name === null || typeof value.release.name === "string") ||
     !Array.isArray(value.release.snapshotIds) ||
     !value.release.snapshotIds.every(
       (id: unknown) => typeof id === "string" && /^[\w.-]{1,128}$/.test(id),
@@ -66,15 +68,21 @@ export function manifestMetadata(value: unknown): value is SymbolManifest {
   return true;
 }
 
+export function matchesReleaseSource(manifest: SymbolManifest, expected: SymbolRelease) {
+  return (
+    manifest.release.product === expected.product &&
+    (expected.product === "shell" ? manifest.sources.platform : manifest.sources.motion) ===
+      expected.source &&
+    (expected.motionSource === undefined || manifest.sources.motion === expected.motionSource)
+  );
+}
+
 export function matchesRelease(manifest: SymbolManifest, expected: SymbolRelease) {
   const { product, digest, name } = manifest.release;
   if (
-    product !== expected.product ||
+    !matchesReleaseSource(manifest, expected) ||
     digest !== expected.digest ||
-    name !== releaseName(expected) ||
-    (product === "shell" ? manifest.sources.platform : manifest.sources.motion) !==
-      expected.source ||
-    (expected.motionSource !== undefined && manifest.sources.motion !== expected.motionSource)
+    name !== releaseName(expected)
   )
     return false;
   const prefix = product === "shell" ? "/" : `${MOTION_RELEASES_PATH}${digest}/`;
@@ -99,7 +107,7 @@ export interface UploadReceipt {
   release: Pick<SymbolRelease, "product" | "digest" | "source">;
   manifest: SymbolManifest | null;
   manifestSha256: string | null;
-  verification: "verified" | "map-mismatch" | "missing-metadata";
+  verification: "verified" | "map-mismatch" | "missing-metadata" | "release-mismatch";
   sentry: "uploaded" | "not-configured" | "failed" | "skipped";
   archiveSha256: string | null;
 }
@@ -117,7 +125,8 @@ export function receiptWarnings(
     value.release.source !== expected.source
   )
     return ["release-mismatch"];
-  if (value.verification === "map-mismatch") return ["map-mismatch"];
+  if (value.verification === "map-mismatch" || value.verification === "release-mismatch")
+    return [value.verification];
   if (
     value.verification !== "verified" ||
     !manifestMetadata(value.manifest) ||

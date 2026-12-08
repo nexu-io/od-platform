@@ -13,8 +13,7 @@ const expected: SymbolRelease = {
 const warnings = readReceiptWarnings(path, expected, manifestHash || undefined);
 if (
   !manifestHash &&
-  !warnings.includes("missing-receipt") &&
-  !warnings.includes("missing-metadata")
+  warnings.every((warning) => ["sentry-not-uploaded", "archive-not-uploaded"].includes(warning))
 ) {
   warnings.push("missing-metadata");
 }

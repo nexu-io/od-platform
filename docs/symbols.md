@@ -51,8 +51,11 @@ Binding refuses another digest for an already bound build.
 CI keeps the private intermediate and final stages on the same runner. The
 build-export target must never be published as an image. The gateway publication
 workflow uploads symbols after the image digest is known and before registration.
-It uses the pinned Sentry CLI 2.58.6 (no reinjection or rewriting; waits for upload
-processing). Set the repository secrets `SENTRY_ORG`, `SENTRY_PROJECT`, and
+The existing post-build image/JS consistency check remains a build integrity
+check; only receipt creation, upload and receipt verification are advisory.
+The uploader uses Sentry CLI 2.58.6 installed from the frozen pnpm lockfile
+before requesting AWS credentials or passing Sentry credentials (no reinjection
+or rewriting; waits for upload processing). Set the repository secrets `SENTRY_ORG`, `SENTRY_PROJECT`, and
 `SENTRY_AUTH_TOKEN` only after the hosted shell Sentry project and an upload token
 have been configured. Both hosted Motion and shell errors belong to that shell
 project; standalone Motion keeps its own project. Missing credentials are reported,
@@ -67,7 +70,8 @@ node scripts/publish-symbols.ts --stage <private-stage> --public <public-dir> \
 
 For an independent Motion release use `--product motion`, its content digest
 (without `sha256:`), Motion source commit, and artifact `files/` as the public
-directory. The same script runs without real uploads in the independent Motion CI
+directory. Use the lockfile-installed shell CLI binary (or explicitly supply its path
+with `--sentry-cli`). The same script runs without real uploads in the independent Motion CI
 smoke test. Add `--snapshot <id>` when known; the snapshot IDs belong to the
 manifest's tag metadata, never to the Sentry release name. Runtime event tagging
 is handled separately. The receipt embeds the verified manifest, its SHA-256,
@@ -86,9 +90,12 @@ publication attempt:
   outcomes, including failed verification attempts when storage is available.
 
 The bucket blocks public access, uses encryption, TLS and versioning. The
-publisher may only create objects conditionally. The Orbit test registration
+publisher may only create objects conditionally. Both CI roles are scoped to
+the exact reusable publisher/registration workflow. The Orbit test registration
 job has a separate receipt-only read role; the runtime gateway has no symbol
-permissions. Current versions do **not** expire by object age. When the asset GC
+permissions. The bucket policy denies other writers, unconditioned writes,
+unauthorized reads, and direct version deletion. Test administrators can retrieve
+private evidence or retire it after GC determines eligibility. Current versions do **not** expire by object age. When the asset GC
 (O-16) establishes that a release can no longer load or be activated, its
 operator can retire the associated objects with delete markers (never delete
 versions directly). Noncurrent versions remain retrievable for at least 30

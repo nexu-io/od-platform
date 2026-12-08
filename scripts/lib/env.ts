@@ -38,3 +38,18 @@ export function missingSentryConfig() {
     .filter(([, value]) => !value)
     .map(([name]) => name);
 }
+
+export function symbolToolEnv(tool: "aws" | "sentry" | "archive"): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        (tool === "aws" || !key.startsWith("AWS_")) &&
+        (tool === "sentry" || !key.startsWith("SENTRY_")) &&
+        !key.startsWith("ACTIONS_ID_TOKEN_") &&
+        key !== "GITHUB_TOKEN" &&
+        key !== "GH_TOKEN",
+    ),
+  );
+  if (tool === "aws") env.AWS_MAX_ATTEMPTS = "2";
+  return env;
+}
