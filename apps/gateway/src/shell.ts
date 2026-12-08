@@ -163,6 +163,8 @@ export function serveShell<E extends Env>(
         snapshot,
         notFound ? undefined : motion,
       );
+      if (!rendered && headers?.releaseId)
+        rendered = { html, preload: [], importMapHash: undefined };
     }
     let response: Response | void;
     if (rendered) {

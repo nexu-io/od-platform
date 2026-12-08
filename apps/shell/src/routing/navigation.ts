@@ -39,6 +39,7 @@ export interface NavigationOptions {
   /** Names of the products that have a route. */
   products: readonly string[];
   goBack(): void;
+  afterProductLeave?(): void;
 }
 
 export function createNavigation(options: NavigationOptions): ShellNavigation {
@@ -104,7 +105,10 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
         } else {
           if (from) sessions.captureScroll(from);
           await router.navigate(to, { replace });
-          if (from) await sessions.whenUnmounted(from);
+          if (from) {
+            await sessions.whenUnmounted(from);
+            if (history.href() !== before) options.afterProductLeave?.();
+          }
         }
       } finally {
         busy = false;

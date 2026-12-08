@@ -44,23 +44,23 @@ it("defers a release reload while a product has unsaved changes and rate-limits 
     onNavigate?.();
   };
 
-  const dispose = watchReleaseMismatch(shell, report, win);
+  const watch = watchReleaseMismatch(shell, report, win);
   detect();
   detect();
   expect(report).toHaveBeenCalledOnce();
   expect(reload).not.toHaveBeenCalled();
   navigate("/product/preview");
   expect(reload).not.toHaveBeenCalled();
-  unsaved = false;
-  navigate("/product/preview");
+  navigate("/another-product");
   expect(reload).not.toHaveBeenCalled();
-  navigate("/product/explore");
+  unsaved = false;
+  watch.afterProductLeave();
   expect(reload).toHaveBeenCalledOnce();
-  dispose();
+  watch.dispose();
 
-  const disposeReplacement = watchReleaseMismatch(shell, report, win);
+  const replacement = watchReleaseMismatch(shell, report, win);
   detect();
   navigate("/product/home");
   expect(reload).toHaveBeenCalledOnce();
-  disposeReplacement();
+  replacement.dispose();
 });

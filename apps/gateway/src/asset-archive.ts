@@ -96,10 +96,10 @@ function createAssetArchive(client: S3Client, bucket: string): AssetArchive {
     } catch (error) {
       if (deadline.aborted) return unavailable("timeout");
       if (request.signal.aborted) return unavailable("aborted");
-      const status =
-        error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
-      if (status === 404) return unavailable("miss", 404);
-      if (status === 403) return unavailable("missing_or_denied", 404);
+      if (error instanceof S3ServiceException) {
+        if (error.name === "NoSuchKey") return unavailable("miss", 404);
+        if (error.name === "AccessDenied") return unavailable("missing_or_denied", 404);
+      }
       return unavailable("error");
     } finally {
       if (!streaming) active -= 1;

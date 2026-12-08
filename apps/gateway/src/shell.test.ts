@@ -86,6 +86,12 @@ describe("gateway shell", () => {
     expect(response.headers.get("x-od-release")).toBe(releaseId);
     expect(await response.text()).toContain(`<meta name="od-release" content="${releaseId}">`);
     expect((await app.request("/__od/registry")).headers.get("x-od-release")).toBe(releaseId);
+
+    const fallback = createGateway({ registry, shellDir, releaseId });
+    const minimal = await fallback.request("/");
+    expect(await minimal.text()).toBe(
+      `<!doctype html><meta name="od-release" content="${releaseId}"><title>Shell</title>`,
+    );
   });
 
   beforeAll(async () => {

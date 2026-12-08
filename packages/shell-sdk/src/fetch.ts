@@ -3,10 +3,18 @@ import { RELEASE_DIGEST, RELEASE_HEADER, RELEASE_META } from "../../../registry/
 const listeners = new Set<() => void>();
 let mismatch = false;
 
+function notify(listener: () => void) {
+  try {
+    listener();
+  } catch {
+    console.warn("[od-shell-sdk] Release observer failed");
+  }
+}
+
 /** Observes release mismatches seen by this SDK instance, including during shell startup. */
 export function subscribeReleaseMismatch(listener: () => void): () => void {
   listeners.add(listener);
-  if (mismatch) listener();
+  if (mismatch) notify(listener);
   return () => listeners.delete(listener);
 }
 
@@ -44,7 +52,7 @@ async function fetchWithRelease(
   const release = response.headers.get(RELEASE_HEADER);
   if (release && release !== digest && RELEASE_DIGEST.test(release)) {
     mismatch = true;
-    for (const listener of listeners) listener();
+    for (const listener of listeners) notify(listener);
   }
   return response;
 }

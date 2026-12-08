@@ -7,21 +7,21 @@ const reloadCooldownMs = 30_000;
 export function watchReleaseMismatch(shell: Shell, report: () => void, win: Window = window) {
   let mismatch = false;
   let reported = false;
+  let guardedDestination: string | undefined;
   const unsubscribe = subscribeReleaseMismatch(() => {
     mismatch = true;
     if (reported) return;
     reported = true;
     report();
   });
-  let from = shell.history.href();
-  const stopWatchingHistory = shell.history.subscribe(() => {
-    const to = shell.history.href();
-    if (from === to) return;
-    from = to;
+  const maybeReload = () => {
     if (!mismatch) return;
     const mounted = shell.sessions.mounted();
-    if (mounted && shell.guards.get(mounted)) return;
-
+    if (mounted && shell.guards.get(mounted)) {
+      guardedDestination = shell.history.href();
+      return;
+    }
+    guardedDestination = undefined;
     const now = Date.now();
     try {
       const previous = Number(shell.storage.get(reloadKey, "session"));
@@ -33,9 +33,21 @@ export function watchReleaseMismatch(shell: Shell, report: () => void, win: Wind
     }
     mismatch = false;
     win.location.reload();
+  };
+  let from = shell.history.href();
+  const stopWatchingHistory = shell.history.subscribe(() => {
+    const to = shell.history.href();
+    if (from === to) return;
+    from = to;
+    maybeReload();
   });
-  return () => {
-    unsubscribe();
-    stopWatchingHistory();
+  return {
+    afterProductLeave() {
+      if (guardedDestination === shell.history.href()) maybeReload();
+    },
+    dispose() {
+      unsubscribe();
+      stopWatchingHistory();
+    },
   };
 }
