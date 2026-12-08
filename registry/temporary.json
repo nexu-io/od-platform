@@ -1,31 +1,6 @@
 {
   "items": [
     {
-      "id": "asset-retention-window",
-      "kind": "patch",
-      "owner": "platform",
-      "introducedBy": "#97",
-      "introducedOn": "2026-12-07",
-      "replacedBy": "#105",
-      "files": [
-        "scripts/fetch-gateway-asset-history.sh",
-        "scripts/fetch-gateway-asset-history.test.ts",
-        "scripts/retain-shell-assets.ts",
-        "apps/gateway/src/shell.ts",
-        "apps/gateway/src/shell.test.ts",
-        "registry/shell-assets.ts",
-        ".github/workflows/publish-gateway-image.yml",
-        "Dockerfile",
-        ".dockerignore",
-        "deploy/README.md",
-        "scripts/releases/motion-release.ts",
-        "apps/gateway/src/asset-archive.test.ts",
-        "apps/gateway/src/motion-release.test.ts"
-      ],
-      "exit": "After required archive mode in gr-a and production, archive miss plus error below 0.1% for 14 days and no retained-only hits, remove the retained seed workflow, scripts/tests, retained directory fallback and associated image inputs; keep normal archive and chunk recovery.",
-      "removeBy": "2027-01-21"
-    },
-    {
       "id": "b4-composition-fallback",
       "kind": "patch",
       "owner": "platform",
