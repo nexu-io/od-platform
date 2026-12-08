@@ -22,17 +22,27 @@ describe("gateway", () => {
   });
 
   it("shows a reloadable 503 page when a browser opens a bookmark during drain", async () => {
-    const gateway = createGateway({ registry, shellDir: "unused", isDraining: () => true });
+    const releaseId = `sha256:${"a".repeat(64)}`;
+    const gateway = createGateway({
+      registry,
+      shellDir: "unused",
+      isDraining: () => true,
+      releaseId,
+    });
     const res = await gateway.request("/motion/editor/project?source=bookmark", documentRequest);
     expect(res.status).toBe(503);
     expect(res.headers.get("Connection")).toBe("close");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("Content-Type")).toContain("text/html");
-    expect(await res.text()).toContain("Reload this page");
+    expect(res.headers.get("x-od-release")).toBe(releaseId);
+    const html = await res.text();
+    expect(html).toContain("Reload this page");
+    expect(html).toContain(`<meta name="od-release" content="${releaseId}">`);
 
     const api = await gateway.request("/api/motion/runtime-config", documentRequest);
     expect(api.status).toBe(503);
     expect(api.headers.get("Cache-Control")).toBe("no-store");
+    expect(api.headers.get("x-od-release")).toBe(releaseId);
     expect(await api.json()).toEqual({ error: "gateway_draining" });
 
     const asset = await gateway.request("/assets/app-12345678.js", {
@@ -48,6 +58,28 @@ describe("gateway", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(await res.json()).toEqual({ products: [{ name: "motion" }] });
   });
+
+  it.each([undefined, `sha256:${"a".repeat(64)}`])(
+    "reserves the gateway release header when configured with %s",
+    async (releaseId) => {
+      const upstreamRelease = `sha256:${"b".repeat(64)}`;
+      const gateway = createGateway({
+        registry,
+        ...(releaseId && { releaseId }),
+        fetch: async () =>
+          Response.json(
+            { ok: true },
+            {
+              headers: { "x-od-release": upstreamRelease, "x-od-motion-release": upstreamRelease },
+            },
+          ),
+      });
+      const response = await gateway.request("/api/motion/projects");
+      expect(response.headers.get("x-od-release")).toBe(releaseId ?? null);
+      expect(response.headers.get("x-od-motion-release")).toBe(upstreamRelease);
+      expect(await response.json()).toEqual({ ok: true });
+    },
+  );
 
   it("does not cache unexpected gateway failures", async () => {
     const error = new Error("campaign clock failed");
@@ -412,8 +444,10 @@ describe("gateway: upstream failures and cancellation", () => {
     "shows a reloadable %s page when a legacy Game bookmark cannot reach upstream",
     async (status) => {
       vi.useFakeTimers();
+      const releaseId = `sha256:${"a".repeat(64)}`;
       const gateway = createGateway({
         registry,
+        releaseId,
         shellDir: "unused",
         upstreamTimeoutMs: 100,
         fetch: async (request) => {
@@ -429,7 +463,10 @@ describe("gateway: upstream failures and cancellation", () => {
       expect(res.status).toBe(status);
       expect(res.headers.get("Cache-Control")).toBe("no-store");
       expect(res.headers.get("Content-Type")).toContain("text/html");
-      expect(await res.text()).toContain("Reload this page");
+      expect(res.headers.get("x-od-release")).toBe(releaseId);
+      const html = await res.text();
+      expect(html).toContain("Reload this page");
+      expect(html).toContain(`<meta name="od-release" content="${releaseId}">`);
     },
   );
 

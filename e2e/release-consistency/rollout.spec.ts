@@ -1,0 +1,135 @@
+import { writeFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import { RELEASE_HEADER, RELEASE_META } from "../../registry/release.ts";
+import { createCluster } from "./cluster.ts";
+
+test("serves both release asset graphs across a rolling deployment and rollback", async ({
+  context,
+  request,
+}, info) => {
+  const cluster = await createCluster(request);
+  const preloadErrors: string[] = [];
+  const assetFailures: string[] = [];
+  try {
+    const a = cluster.release("A");
+    const b = cluster.release("B");
+    expect(a.digest).not.toBe(b.digest);
+    const frA = cluster.uniqueAsset("A", "fr");
+    const frB = cluster.uniqueAsset("B", "fr");
+    const deA = cluster.uniqueAsset("A", "de");
+
+    await context.exposeBinding("recordPreloadError", ({ page }) => preloadErrors.push(page.url()));
+    await context.addInitScript(() => {
+      const record = (window as unknown as { recordPreloadError: () => void }).recordPreloadError;
+      document.defaultView?.addEventListener("vite:preloadError", () => record());
+    });
+    await context.route("**/*", (route) => {
+      if (new URL(route.request().url()).origin === cluster.origin) return route.continue();
+      return route.abort();
+    });
+    context.on("response", (response) => {
+      if (response.url().startsWith(`${cluster.origin}/assets/`) && response.status() >= 400)
+        assetFailures.push(`${response.status()} ${response.url()}`);
+    });
+    context.on("requestfailed", (failed) => {
+      if (failed.url().startsWith(`${cluster.origin}/assets/`))
+        assetFailures.push(`${failed.failure()?.errorText} ${failed.url()}`);
+    });
+    async function open(digest: string) {
+      const page = await context.newPage();
+      const response = await page.goto(`${cluster.origin}/settings/appearance`);
+      expect(response?.headers()[RELEASE_HEADER]).toBe(digest);
+      await expect(page.locator(`meta[name="${RELEASE_META}"]`)).toHaveAttribute("content", digest);
+      await expect(page.locator("#od-settings-language")).toBeEnabled();
+      await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+      return page;
+    }
+    async function switchLocale(
+      page: Page,
+      key: string,
+      locale: string,
+      text: string,
+      servedBy: string,
+    ) {
+      const seen = page.waitForResponse(`${cluster.origin}/${key}`);
+      await page.locator("#od-settings-language").selectOption(locale);
+      const response = await seen;
+      expect(response.status()).toBe(200);
+      expect(response.headers()[RELEASE_HEADER]).toBe(servedBy);
+      expect(response.headers()["server-timing"]).toContain("odAssetArchive");
+      await expect(page.getByRole("heading", { name: text, exact: true })).toBeVisible();
+    }
+
+    cluster.publish("A");
+    await cluster.replace(0, "A");
+    await cluster.replace(1, "A");
+    cluster.route(undefined);
+    const oldTab = await open(a.digest);
+
+    // Stage the candidate graph before serving its first document.
+    cluster.publish("B");
+    cluster.publish("A");
+    cluster.checkVersions();
+    await cluster.replace(0, "B");
+    cluster.route(0, 1);
+    const duringRoll = await open(b.digest);
+    const registry = await request.get(`${cluster.origin}/__od/registry`);
+    expect(registry.headers()[RELEASE_HEADER]).toBe(b.digest);
+    const retainedAssets = await cluster.checkAssets();
+    cluster.route(1, 0);
+    const secondTab = await open(a.digest);
+    await cluster.replace(1, "B");
+    cluster.route(undefined);
+    await switchLocale(oldTab, frA, "fr", "Apparence", b.digest);
+    await cluster.checkAssets();
+    await oldTab.locator("#od-settings-language").selectOption("en");
+    await expect(oldTab.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+
+    await cluster.replace(0, "A");
+    cluster.route(1, 0);
+    await switchLocale(duringRoll, frB, "fr", "Apparence B", a.digest);
+    await duringRoll.locator("#od-settings-language").selectOption("en");
+    await cluster.replace(1, "A");
+    cluster.route(undefined);
+    await cluster.checkAssets();
+
+    await cluster.replace(0, "B");
+    await cluster.replace(1, "B");
+    const retiredAssets = cluster.expire("A");
+    expect(retiredAssets).toContain(deA);
+    cluster.route(undefined);
+    const expired = await request.get(`${cluster.origin}/${deA}`);
+    expect(expired.status()).toBe(404);
+    expect(expired.headers()["cache-control"]).toBe("no-store");
+    await cluster.checkAssets(["B"]);
+    await expect(secondTab.locator(`meta[name="${RELEASE_META}"]`)).toHaveAttribute(
+      "content",
+      a.digest,
+    );
+    const refreshed = await secondTab.reload();
+    expect(refreshed?.headers()[RELEASE_HEADER]).toBe(b.digest);
+    await expect(secondTab.locator(`meta[name="${RELEASE_META}"]`)).toHaveAttribute(
+      "content",
+      b.digest,
+    );
+    await secondTab.locator("#od-settings-language").selectOption("de");
+    await expect(
+      secondTab.getByRole("heading", { name: "Darstellung B", exact: true }),
+    ).toBeVisible();
+
+    expect(assetFailures).toEqual([]);
+    expect(preloadErrors).toEqual([]);
+    const result = {
+      releases: [a.digest, b.digest],
+      retainedAssets,
+      retiredAssets,
+      assetFailures,
+      preloadErrors,
+      expired: deA,
+    };
+    writeFileSync(info.outputPath("release-consistency.json"), JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(result));
+  } finally {
+    await cluster.close();
+  }
+});

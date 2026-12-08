@@ -1,68 +1,91 @@
 import { execFile } from "node:child_process";
-import { readdir } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
-import { HASHED_ASSET } from "../registry/shell-assets.ts";
-
+import { isDeepStrictEqual, promisify } from "node:util";
+import { isRecord } from "../registry/motion-delivery.ts";
+import { RELEASE_DIGEST } from "../registry/release.ts";
 import { assetArchiveBucket as bucket, assetArchiveRegion as region } from "./lib/env.ts";
+import { shellAssetHashes } from "./lib/gateway-inventory.ts";
+import { tempDirectory } from "./lib/temp-directory.ts";
 
 const exec = promisify(execFile);
-const assets = process.argv[2];
-if (!assets || !bucket || !region) {
+const [imageFiles, releaseId] = process.argv.slice(2);
+if (!imageFiles || !releaseId || !RELEASE_DIGEST.test(releaseId) || !bucket || !region) {
   throw new Error(
-    "Expected an assets directory, OD_ASSET_ARCHIVE_BUCKET and OD_ASSET_ARCHIVE_REGION",
+    "Expected extracted image files, an image digest, OD_ASSET_ARCHIVE_BUCKET and OD_ASSET_ARCHIVE_REGION",
   );
 }
 
-const destination = { bucket, region };
-const files = await readdir(assets, { withFileTypes: true });
-const hashed = files.filter((file) => file.isFile() && HASHED_ASSET.test(`/assets/${file.name}`));
-if (!hashed.length) throw new Error("The published gateway image contains no hashed shell assets");
-if (hashed.length !== files.length) {
-  console.log(`Skipping ${files.length - hashed.length} entries without an immutable asset key`);
+const aws = [
+  "--no-cli-pager",
+  "--region",
+  region,
+  "--cli-connect-timeout",
+  "5",
+  "--cli-read-timeout",
+  "30",
+  "s3api",
+  "put-object",
+  "--bucket",
+  bucket,
+  "--if-none-match",
+  "*",
+];
+
+const inventory: unknown = JSON.parse(
+  await readFile(join(imageFiles, "release-manifest.json"), "utf8"),
+);
+const assets = shellAssetHashes(join(imageFiles, "assets"));
+if (
+  !isRecord(inventory) ||
+  inventory.schema !== 1 ||
+  Object.hasOwn(inventory, "releaseId") ||
+  !Object.keys(assets).length ||
+  !isDeepStrictEqual(inventory.assets, assets)
+) {
+  throw new Error("The immutable assets do not match the release manifest");
 }
 
+async function put(key: string, file: string, contentType?: string) {
+  try {
+    await exec("aws", [
+      ...aws,
+      "--key",
+      key,
+      "--body",
+      file,
+      ...(contentType ? ["--content-type", contentType] : []),
+    ]);
+    return true;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "stderr" in error &&
+      typeof error.stderr === "string" &&
+      /\(PreconditionFailed\).*PutObject/.test(error.stderr)
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+const keys = Object.keys(assets);
 let uploaded = 0;
-let existing = 0;
-for (let start = 0; start < hashed.length; start += 8) {
+for (let start = 0; start < keys.length; start += 8) {
   const results = await Promise.allSettled(
-    hashed.slice(start, start + 8).map(async ({ name }) => {
-      try {
-        await exec("aws", [
-          "--no-cli-pager",
-          "--region",
-          destination.region,
-          "--cli-connect-timeout",
-          "5",
-          "--cli-read-timeout",
-          "30",
-          "s3api",
-          "put-object",
-          "--bucket",
-          destination.bucket,
-          "--key",
-          `assets/${name}`,
-          "--body",
-          join(assets, name),
-          "--if-none-match",
-          "*",
-        ]);
-        uploaded += 1;
-      } catch (error) {
-        if (
-          error instanceof Error &&
-          "stderr" in error &&
-          typeof error.stderr === "string" &&
-          /\(PreconditionFailed\).*PutObject/.test(error.stderr)
-        ) {
-          existing += 1;
-          return;
-        }
-        throw error;
-      }
-    }),
+    keys.slice(start, start + 8).map((key) => put(key, join(imageFiles, key))),
   );
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure) throw failure.reason;
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+    if (result.value) uploaded += 1;
+  }
 }
-console.log(`Gateway asset archive complete: ${uploaded} written, ${existing} already present`);
+
+using staging = tempDirectory("od-gateway-release-");
+const manifest = join(staging.path, "release-manifest.json");
+await writeFile(manifest, JSON.stringify({ ...inventory, releaseId }) + "\n");
+await put(`assets/.od-releases/${releaseId}/manifest.json`, manifest, "application/json");
+console.log(
+  `Gateway archive complete for ${releaseId}: ${uploaded} assets written, ${keys.length - uploaded} already present`,
+);

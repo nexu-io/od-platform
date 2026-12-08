@@ -111,6 +111,43 @@ the bucket, region, and pinned release digest to the gateway. Recheck the exact
 namespace before rollout if the lane has been recreated.
 [gr-a chart changes](https://code.powerformer.net/infra/apps/pulls/1666)
 
+### Release inventory and consistency exercise
+
+Every gateway image contains `/app/release-manifest.json`. It inventories the
+current shell's immutable asset keys and full SHA-256 hashes, index and document
+startup metadata, packaged Motion revision (when supplied), package version
+and tarball hash, and the contracts version and API snapshot hashes. Retained
+assets are supplied by earlier release inventories. The file is outside the
+served shell directory.
+
+The image digest is assigned after the image is built. The archive step verifies
+the extracted assets against the inventory, uploads them conditionally, and then
+writes the inventory with `releaseId` at
+`assets/.od-releases/<image-digest>/manifest.json`, using the same write-once
+policy. The existing archive role can write this key. Its presence records a
+completed archive for that digest. The deployment sets `OD_RELEASE_DIGEST`
+from the image reference. The gateway emits that same digest in the
+`x-od-release` response header and the shell document's `od-release` meta.
+Independent Motion artifacts continue to use their `release.json` version and
+host metadata from [Motion releases](../docs/motion-release.md); those identify
+product and shared-host content within a gateway release.
+
+Run `bash e2e/release-consistency/run.sh` with Docker, AWS CLI v2, jq,
+the repository's Node/pnpm versions and Playwright Chromium installed. CI
+executes the same command. It builds two complete gateway images locally,
+changes real lazily loaded locale resources between builds, publishes their
+asset graphs to a disposable LocalStack bucket and replaces two replicas
+behind one loopback entry. The test verifies byte hashes through both
+replicas, cross-release imports, rollback, and an explicit refresh after
+simulated expiry. No external product services are needed.
+
+To include the pinned Motion package in the two images, supply
+`OD_RELEASE_TEST_MOTION_TARBALL` and `OD_RELEASE_TEST_MOTION_SOURCE`.
+The browser exercise uses an empty local registry to isolate shell releases.
+Motion API deployments can separately identify their own backend revision
+with a product-specific header such as `x-od-motion-release`; the gateway
+reserves `x-od-release` for its own image digest.
+
 ### gr-a gateway registration
 
 Use the Orbit observation to pin the currently deployed gateway, even when that image
