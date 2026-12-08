@@ -1,24 +1,21 @@
-import { addAbortSignal, Readable } from "node:stream";
+import { addAbortSignal, PassThrough, Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
 import { getMimeType } from "hono/utils/mime";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
-
+import { archiveScheduler, type ArchiveFlight, type ArchiveReader } from "./archive-scheduler.ts";
 import { readArchiveSettings } from "./env.ts";
-
-const timeoutMs = 5_000;
-const concurrencyLimit = 16;
 
 export type AssetArchive = (request: Request, path: string) => Promise<Response>;
 
 export function readAssetArchive(): AssetArchive | undefined {
   const settings = readArchiveSettings();
   if (!settings) return;
-  const { bucket, region, roleArn, webIdentityTokenFile } = settings;
+  const { bucket, region, roleArn, webIdentityTokenFile, readTimeoutMs } = settings;
   const requestHandler = {
     connectionTimeout: 1_000,
-    requestTimeout: timeoutMs,
+    requestTimeout: readTimeoutMs,
     throwOnRequestTimeout: true,
   };
   const client = new S3Client({
@@ -31,7 +28,11 @@ export function readAssetArchive(): AssetArchive | undefined {
     maxAttempts: 1,
     requestHandler,
   });
-  return createAssetArchive(client, bucket);
+  return archiveScheduler(
+    settings,
+    (flight, close) => serveFlight(client, bucket, readTimeoutMs, flight, close),
+    unavailable,
+  );
 }
 
 function report(outcome: string) {
@@ -46,63 +47,126 @@ function unavailable(outcome: string, status = 503) {
   });
 }
 
-function createAssetArchive(client: S3Client, bucket: string): AssetArchive {
-  let active = 0;
-  return async (request, path) => {
-    if (active >= concurrencyLimit) return unavailable("saturated");
-    active += 1;
-    const deadline = AbortSignal.timeout(timeoutMs);
-    const signal = AbortSignal.any([request.signal, deadline]);
-    let streaming = false;
-    try {
-      const { Body, ContentLength } = await client.send(
-        new GetObjectCommand({ Bucket: bucket, Key: path.slice(1) }),
-        { abortSignal: signal },
-      );
-      if (!(Body instanceof Readable)) return unavailable("invalid_body");
-      addAbortSignal(signal, Body);
-      const headers = new Headers({
-        "Cache-Control": IMMUTABLE_ASSET_CACHE,
-        "Content-Type": getMimeType(path) || "application/octet-stream",
-        "Server-Timing": 'odAssetArchive;desc="hit"',
-      });
-      if (ContentLength !== undefined) headers.set("Content-Length", String(ContentLength));
-      if (request.method === "HEAD") {
-        Body.destroy();
-        report("hit");
-        return new Response(null, { headers });
-      }
-      streaming = true;
-      void finished(Body, { cleanup: true })
-        .then(
-          () => report("hit"),
-          () =>
-            report(
-              deadline.aborted ? "timeout" : request.signal.aborted ? "aborted" : "stream_error",
-            ),
-        )
-        .finally(() => {
-          active -= 1;
-        });
-      return new Response(
-        Readable.toWeb(Body, {
-          strategy: {
-            highWaterMark: Body.readableHighWaterMark,
-            size: (chunk: Uint8Array) => chunk.byteLength,
-          },
-        }) as ReadableStream<Uint8Array>,
-        { headers },
-      );
-    } catch (error) {
-      if (deadline.aborted) return unavailable("timeout");
-      if (request.signal.aborted) return unavailable("aborted");
-      if (error instanceof S3ServiceException) {
-        if (error.name === "NoSuchKey") return unavailable("miss", 404);
-        if (error.name === "AccessDenied") return unavailable("missing_or_denied", 404);
-      }
-      return unavailable("error");
-    } finally {
-      if (!streaming) active -= 1;
+function rejectReaders(flight: ArchiveFlight, outcome: string, status = 503) {
+  for (const reader of flight.readers) {
+    reader.respond(unavailable(outcome, status));
+    reader.release();
+  }
+}
+
+function classify(error: unknown): [string, number] {
+  if (error instanceof S3ServiceException) {
+    if (error.name === "NoSuchKey") return ["miss", 404];
+    if (error.name === "AccessDenied") return ["missing_or_denied", 404];
+  }
+  return ["error", 503];
+}
+
+async function serveFlight(
+  client: S3Client,
+  bucket: string,
+  readTimeoutMs: number,
+  flight: ArchiveFlight,
+  close: () => void,
+) {
+  const deadline = AbortSignal.timeout(readTimeoutMs);
+  const signal = AbortSignal.any([flight.controller.signal, deadline]);
+  function expire() {
+    close();
+    rejectReaders(flight, "timeout");
+  }
+  deadline.addEventListener("abort", expire, { once: true });
+  try {
+    const { Body, ContentLength } = await client.send(
+      new GetObjectCommand({ Bucket: bucket, Key: flight.path.slice(1) }),
+      { abortSignal: signal },
+    );
+    close();
+    deadline.removeEventListener("abort", expire);
+    if (!(Body instanceof Readable)) {
+      rejectReaders(flight, "invalid_body");
+      return;
     }
-  };
+    if (signal.aborted) {
+      Body.destroy();
+      return;
+    }
+    const headers = new Headers({
+      "Cache-Control": IMMUTABLE_ASSET_CACHE,
+      "Content-Type": getMimeType(flight.path) || "application/octet-stream",
+      "Server-Timing": 'odAssetArchive;desc="hit"',
+    });
+    if (ContentLength !== undefined) headers.set("Content-Length", String(ContentLength));
+    await streamReaders(flight, Body, headers, deadline, signal);
+  } catch (error) {
+    const [outcome, status] = deadline.aborted ? (["timeout", 503] as const) : classify(error);
+    rejectReaders(flight, outcome, status);
+  } finally {
+    deadline.removeEventListener("abort", expire);
+  }
+}
+
+async function streamReaders(
+  flight: ArchiveFlight,
+  body: Readable,
+  headers: Headers,
+  deadline: AbortSignal,
+  signal: AbortSignal,
+) {
+  const sourceDone = finished(body, { cleanup: true });
+  addAbortSignal(signal, body);
+  const streams = [];
+  if (body.getMaxListeners()) body.setMaxListeners(body.getMaxListeners() + flight.readers.size);
+  for (const reader of flight.readers) {
+    if (reader.request.method === "HEAD") {
+      reader.respond(new Response(null, { headers }));
+      report("hit");
+      reader.release();
+    } else {
+      streams.push(streamReader(reader, body, headers, deadline));
+    }
+  }
+  if (!streams.length) body.destroy();
+  try {
+    await sourceDone;
+  } catch (error) {
+    for (const { stream } of streams) {
+      stream.destroy(error instanceof Error ? error : new Error("Archive stream failed"));
+    }
+  }
+  await Promise.all(streams.map(({ done }) => done));
+}
+
+function streamReader(
+  reader: ArchiveReader,
+  body: Readable,
+  headers: Headers,
+  deadline: AbortSignal,
+) {
+  // Node pipe backpressures the shared source instead of buffering an unbounded tee branch.
+  const stream = new PassThrough();
+  const signal = AbortSignal.any([reader.request.signal, deadline]);
+  const done = finished(stream, { cleanup: true })
+    .then(
+      () => report("hit"),
+      () =>
+        report(
+          deadline.aborted ? "timeout" : reader.request.signal.aborted ? "aborted" : "stream_error",
+        ),
+    )
+    .finally(reader.release);
+  addAbortSignal(signal, stream);
+  reader.respond(
+    new Response(
+      Readable.toWeb(stream, {
+        strategy: {
+          highWaterMark: stream.readableHighWaterMark,
+          size: (chunk: Uint8Array) => chunk.byteLength,
+        },
+      }) as ReadableStream<Uint8Array>,
+      { headers },
+    ),
+  );
+  body.pipe(stream);
+  return { stream, done };
 }

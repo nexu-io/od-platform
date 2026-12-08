@@ -120,7 +120,24 @@ export function readArchiveSettings() {
   if (!region || !roleArn || !webIdentityTokenFile) {
     throw new Error("OD_ASSET_ARCHIVE_BUCKET requires OD_ASSET_ARCHIVE_REGION and IRSA");
   }
-  return { bucket, region, roleArn, webIdentityTokenFile };
+  return {
+    bucket,
+    region,
+    roleArn,
+    webIdentityTokenFile,
+    concurrencyLimit: archiveInteger("OD_ASSET_ARCHIVE_CONCURRENCY", 16, 1, 256),
+    queueLimit: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_LIMIT", 64, 0, 1024),
+    queueTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", 10_000, 1, 60_000),
+    readTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_READ_TIMEOUT_MS", 5_000, 1, 60_000),
+  };
+}
+
+function archiveInteger(name: string, fallback: number, min: number, max: number) {
+  const value = process.env[name];
+  if (value === undefined) return fallback;
+  const number = Number(value);
+  if (/^(0|[1-9][0-9]*)$/.test(value) && number >= min && number <= max) return number;
+  throw new Error(`${name} must be an integer from ${min} to ${max}`);
 }
 
 /** Optional image digest from the deployment's image reference. */
