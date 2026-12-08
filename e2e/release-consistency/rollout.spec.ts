@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { RELEASE_HEADER, RELEASE_META } from "../../registry/release.ts";
 import { createCluster } from "./cluster.ts";
@@ -29,6 +30,10 @@ test("serves both release asset graphs across a rolling deployment and rollback"
     context.on("response", (response) => {
       if (response.url().startsWith(`${cluster.origin}/assets/`) && response.status() >= 400)
         assetFailures.push(`${response.status()} ${response.url()}`);
+    });
+    context.on("requestfailed", (failed) => {
+      if (failed.url().startsWith(`${cluster.origin}/assets/`))
+        assetFailures.push(`${failed.failure()?.errorText} ${failed.url()}`);
     });
     async function open(digest: string) {
       const page = await context.newPage();
@@ -114,17 +119,16 @@ test("serves both release asset graphs across a rolling deployment and rollback"
 
     expect(assetFailures).toEqual([]);
     expect(preloadErrors).toEqual([]);
-    await info.attach("release-consistency", {
-      body: JSON.stringify({
-        releases: [a.digest, b.digest],
-        retainedAssets,
-        retiredAssets,
-        assetFailures,
-        preloadErrors,
-        expired: deA,
-      }),
-      contentType: "application/json",
-    });
+    const result = {
+      releases: [a.digest, b.digest],
+      retainedAssets,
+      retiredAssets,
+      assetFailures,
+      preloadErrors,
+      expired: deA,
+    };
+    writeFileSync(info.outputPath("release-consistency.json"), JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(result));
   } finally {
     await cluster.close();
   }

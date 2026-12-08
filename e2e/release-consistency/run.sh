@@ -36,11 +36,6 @@ for (const file of process.argv.slice(2)) {
 JS
 build "$image_b" "$work/b.json"
 
-if [[ -e "$HOME/code/.repro/perf-window.lock" ]]; then
-  echo "A local performance measurement window is active; waiting to start Chromium."
-  waitfor --fail --timeout 20m -- test -e "$HOME/code/.repro/perf-window.lock"
-fi
-
 OD_RELEASE_TEST_IMAGE_A="$image_a" OD_RELEASE_TEST_IMAGE_B="$image_b" \
   OD_RELEASE_TEST_DIGEST_A="$(jq -er '."containerimage.digest"' "$work/a.json")" \
   OD_RELEASE_TEST_DIGEST_B="$(jq -er '."containerimage.digest"' "$work/b.json")" \

@@ -59,6 +59,26 @@ describe("gateway", () => {
     expect(await res.json()).toEqual({ products: [{ name: "motion" }] });
   });
 
+  it("identifies the serving gateway alongside an upstream release", async () => {
+    const releaseId = `sha256:${"a".repeat(64)}`;
+    const upstreamRelease = `sha256:${"b".repeat(64)}`;
+    const gateway = createGateway({
+      registry,
+      releaseId,
+      fetch: async () =>
+        Response.json(
+          { ok: true },
+          {
+            headers: { "x-od-release": upstreamRelease, "x-od-motion-release": upstreamRelease },
+          },
+        ),
+    });
+    const response = await gateway.request("/api/motion/projects");
+    expect(response.headers.get("x-od-release")).toBe(releaseId);
+    expect(response.headers.get("x-od-motion-release")).toBe(upstreamRelease);
+    expect(await response.json()).toEqual({ ok: true });
+  });
+
   it("does not cache unexpected gateway failures", async () => {
     const error = new Error("campaign clock failed");
     const log = vi.spyOn(console, "error").mockImplementationOnce(() => {});
@@ -422,8 +442,10 @@ describe("gateway: upstream failures and cancellation", () => {
     "shows a reloadable %s page when a legacy Game bookmark cannot reach upstream",
     async (status) => {
       vi.useFakeTimers();
+      const releaseId = `sha256:${"a".repeat(64)}`;
       const gateway = createGateway({
         registry,
+        releaseId,
         shellDir: "unused",
         upstreamTimeoutMs: 100,
         fetch: async (request) => {
@@ -439,7 +461,10 @@ describe("gateway: upstream failures and cancellation", () => {
       expect(res.status).toBe(status);
       expect(res.headers.get("Cache-Control")).toBe("no-store");
       expect(res.headers.get("Content-Type")).toContain("text/html");
-      expect(await res.text()).toContain("Reload this page");
+      expect(res.headers.get("x-od-release")).toBe(releaseId);
+      const html = await res.text();
+      expect(html).toContain("Reload this page");
+      expect(html).toContain(`<meta name="od-release" content="${releaseId}">`);
     },
   );
 
