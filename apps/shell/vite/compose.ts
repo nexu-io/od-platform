@@ -23,6 +23,7 @@ import { searchForWorkspaceRoot, type Plugin } from "vite";
 import { STARTUP_ASSET, type DocumentStartup } from "../../../registry/document-startup.ts";
 import { shellOffer } from "../src/shell-offer.ts";
 import { startupImportFiles } from "./startup-preload.ts";
+import { composeMotionRoute } from "./motion-route-startup.ts";
 
 const VIRTUAL_ID = "virtual:od-products";
 const RESOLVED_ID = `\0${VIRTUAL_ID}`;
@@ -101,34 +102,43 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
         }
       }
     },
-    async generateBundle(_options, bundle) {
-      if (!file) return;
-      const startup: DocumentStartup = {};
-      for (const { manifest, packageName, needsService } of startupCandidates) {
-        const app = manifest.od.app;
-        const loading = app?.loading?.version === "1" ? app.loading : undefined;
-        const preload: string[] = [];
-        for (const expose of app?.preload ?? []) {
-          const specifier = `${packageName}/${expose.slice(2)}`;
-          const reference = extraPreloads.get(specifier);
-          if (reference) {
-            preload.push(`/${this.getFileName(reference)}`);
-            continue;
+    generateBundle: {
+      order: "post",
+      async handler(_options, bundle) {
+        if (!file) return;
+        const startup: DocumentStartup = {};
+        for (const { manifest, packageName, needsService } of startupCandidates) {
+          const app = manifest.od.app;
+          const loading = app?.loading?.version === "1" ? app.loading : undefined;
+          const preload: string[] = [];
+          for (const expose of app?.preload ?? []) {
+            const specifier = `${packageName}/${expose.slice(2)}`;
+            const reference = extraPreloads.get(specifier);
+            if (reference) {
+              preload.push(`/${this.getFileName(reference)}`);
+              continue;
+            }
+            const path = await this.resolve(specifier, file);
+            const imports = path && startupImportFiles(bundle, path.id);
+            if (!imports) this.error(`${packageName}: no emitted chunk for preload ${expose}`);
+            preload.push(...imports.map((asset) => `/${asset}`));
           }
-          const path = await this.resolve(specifier, file);
-          const imports = path && startupImportFiles(bundle, path.id);
-          if (!imports) this.error(`${packageName}: no emitted chunk for preload ${expose}`);
-          preload.push(...imports.map((asset) => `/${asset}`));
+          const explore = composeMotionRoute(file, packageName, bundle, preload);
+          startup[manifest.name] = {
+            preload: [...new Set(preload)],
+            ...(explore && { explore }),
+            ...(loading && { loading }),
+            ...(needsService && { needsProductService: true as const }),
+          };
         }
-        startup[manifest.name] = {
-          preload: [...new Set(preload)],
-          ...(loading && { loading }),
-          ...(needsService && { needsProductService: true as const }),
-        };
-      }
-      if (Object.keys(startup).length > 0) {
-        this.emitFile({ type: "asset", fileName: STARTUP_ASSET, source: JSON.stringify(startup) });
-      }
+        if (Object.keys(startup).length > 0) {
+          this.emitFile({
+            type: "asset",
+            fileName: STARTUP_ASSET,
+            source: JSON.stringify(startup),
+          });
+        }
+      },
     },
   };
 }

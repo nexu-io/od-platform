@@ -188,3 +188,86 @@ describe("composeProducts", () => {
     expect(loaded.mount()).toBe("mount fixture");
   });
 });
+
+it("selects the emitted Explore implementation as well as a zero-module facade", async ({
+  onTestFinished,
+}) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "od-explore-facade-")));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const packageDir = join(root, "node_modules", "@opendesignai", "motion");
+  const compositionFile = join(root, "composition.json");
+  mkdirSync(packageDir, { recursive: true });
+  writeFileSync(compositionFile, JSON.stringify({ products: ["@opendesignai/motion"] }));
+  writeFileSync(
+    join(packageDir, "package.json"),
+    JSON.stringify({
+      exports: {
+        "./App": "./App.js",
+        "./open-design.json": "./open-design.json",
+        "./explore-startup.json": "./explore-startup.json",
+      },
+    }),
+  );
+  const manifest = JSON.parse(
+    readFileSync(
+      new URL("../../../fixtures/product-alpha/open-design.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  manifest.name = "motion";
+  manifest.od.app.preload = ["./App"];
+  writeFileSync(join(packageDir, "open-design.json"), JSON.stringify(manifest));
+  writeFileSync(
+    join(packageDir, "App.js"),
+    'export function mount() { return import("./Explore.js"); }',
+  );
+  writeFileSync(
+    join(packageDir, "Explore.js"),
+    'import "./Explore.css"; export const explore = "fixture";',
+  );
+  writeFileSync(join(packageDir, "Explore.css"), ".explore { color: green; }");
+  writeFileSync(
+    join(packageDir, "explore-startup.json"),
+    JSON.stringify({
+      graph: {
+        schema: 1,
+        entry: "App.js",
+        explore: "Explore.js",
+        modules: [
+          { file: "App.js", imports: [], css: [] },
+          { file: "Explore.js", imports: [], css: ["Explore.css"] },
+        ],
+      },
+    }),
+  );
+  writeFileSync(join(root, "index.html"), '<script type="module" src="/entry.js"></script>');
+  writeFileSync(
+    join(root, "entry.js"),
+    'import { packageProducts } from "virtual:od-products"; globalThis.products = packageProducts;',
+  );
+  await build({
+    root,
+    configFile: false,
+    logLevel: "silent",
+    plugins: [composeProducts(compositionFile)],
+    build: {
+      rolldownOptions: {
+        preserveEntrySignatures: "strict",
+        experimental: { chunkOptimization: false },
+        output: {
+          codeSplitting: { groups: [{ name: "exploreImplementation", test: /Explore\.js$/ }] },
+        },
+      },
+    },
+  });
+  const startup = JSON.parse(
+    readFileSync(join(root, "dist", STARTUP_ASSET), "utf8"),
+  ) as DocumentStartup;
+  const graph = startup.motion?.explore;
+  assert(graph);
+  expect(graph.explore).not.toBe(graph.explorePreload);
+  expect(graph.explorePreload).toContain("exploreImplementation");
+  expect(graph.assets.map(({ path }) => path)).toEqual(
+    expect.arrayContaining([graph.explore, graph.explorePreload]),
+  );
+});

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -158,4 +158,68 @@ it("rejects Lightning CSS fallbacks even in lazy styles", () => {
   expect(JSON.parse(result.stdout).violations).toEqual([
     "assets/editor.css contains 1 --lightningcss- occurrences",
   ]);
+});
+
+it("includes only the explicit Explore route hints in the existing document budget", () => {
+  using dir = tempDirectory("check-first-load-motion-explore-");
+  const check = fixture(dir.path);
+  const base = JSON.parse(check().stdout).firstLoad.total.rawBytes;
+  for (const file of ["mount.js", "explore.js", "explore.css", "dependency.js", "route-only.js"]) {
+    writeFileSync(join(dir.path, "assets", file), "x".repeat(500));
+  }
+  writeFileSync(
+    join(dir.path, STARTUP_ASSET),
+    JSON.stringify({
+      motion: {
+        preload: ["/assets/mount.js"],
+        explore: {
+          mount: "/assets/mount.js",
+          explore: "/assets/explore.js",
+          explorePreload: "/assets/explore.js",
+          assets: ["mount.js", "explore.js", "explore.css", "dependency.js", "route-only.js"].map(
+            (file) => ({
+              path: `/assets/${file}`,
+              bytes: 500,
+              gzipBytes: 26,
+              depth: 1,
+              routeOnly:
+                file === "explore.js" || file === "route-only.js" || file === "explore.css",
+            }),
+          ),
+        },
+      },
+    }),
+  );
+  expect(check("--forbid-entry-pattern", "dependency").status).toBe(1);
+  const limit = base + 2000;
+  const allowed = check("--max-raw-bytes", String(limit));
+  expect(allowed.status).toBe(0);
+  expect(JSON.parse(allowed.stdout)).toMatchObject({
+    firstLoadProduct: "motion/explore",
+    firstLoad: { total: { rawBytes: limit } },
+  });
+  const refused = check("--max-raw-bytes", String(limit - 1));
+  expect(refused.status).toBe(1);
+  expect(JSON.parse(refused.stdout).violations).toEqual([
+    expect.stringContaining("First load raw size on /motion/explore"),
+  ]);
+  const startupPath = join(dir.path, STARTUP_ASSET);
+  const startup = JSON.parse(readFileSync(startupPath, "utf8"));
+  startup.motion.explore.assets.push({
+    path: "/assets/zh-CN-is-not-this-file.js",
+    bytes: 50,
+    gzipBytes: 50,
+    depth: 2,
+    routeOnly: false,
+  });
+  writeFileSync(startupPath, JSON.stringify(startup));
+  expect(check().status).toBe(1);
+  expect(JSON.parse(check().stdout).violations).toContain(
+    "src/i18n/locales/en.json is in the first load alongside zh-CN on /motion/explore",
+  );
+  startup.motion.explore.assets[0].gzipBytes = 850_001;
+  writeFileSync(startupPath, JSON.stringify(startup));
+  const overBudget = check();
+  expect(overBudget.status).toBe(1);
+  expect(overBudget.stderr).toContain("Motion Explore static closure exceeds startup budget");
 });

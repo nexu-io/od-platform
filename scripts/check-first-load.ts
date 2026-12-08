@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { STARTUP_ASSET, type DocumentStartup } from "../registry/document-startup.ts";
+import { motionRouteHints, motionRouteWithinBudget } from "../registry/motion-route-startup.ts";
 
 type AssetKind = "js" | "css";
 type Size = { rawBytes: number; gzipBytes: number };
@@ -85,7 +86,7 @@ function check(dir: string, locale: string, maxRaw: number, maxGzip: number, for
     ? JSON.parse(readFileSync(startupPath, "utf8"))
     : {};
   const pages = [{ product: "", entry, files: firstLoadFiles }];
-  for (const [product, { preload }] of Object.entries(startup)) {
+  for (const [product, { preload, explore }] of Object.entries(startup)) {
     if (preload.length === 0) continue;
     const modules = preload.map((href) => [htmlAssetPath(href), "js"] as const);
     pages.push({
@@ -93,6 +94,21 @@ function check(dir: string, locale: string, maxRaw: number, maxGzip: number, for
       entry: new Map([...entry, ...modules]),
       files: new Map([...firstLoadFiles, ...modules]),
     });
+    if (explore) {
+      if (!motionRouteWithinBudget(explore))
+        throw new Error("Motion Explore static closure exceeds startup budget");
+      const closure = explore.assets.map(
+        ({ path }) => [htmlAssetPath(path), path.endsWith(".css") ? "css" : "js"] as const,
+      );
+      const hints = motionRouteHints(explore).map(
+        ({ path }) => [htmlAssetPath(path), path.endsWith(".css") ? "css" : "js"] as const,
+      );
+      pages.push({
+        product: `${product}/explore`,
+        entry: new Map([...entry, ...modules, ...closure]),
+        files: new Map([...firstLoadFiles, ...modules, ...hints]),
+      });
+    }
   }
   const violations: string[] = [];
   const files = new Map(pages.flatMap((page) => [...page.files]));
@@ -130,7 +146,7 @@ function check(dir: string, locale: string, maxRaw: number, maxGzip: number, for
         id !== catalog &&
         id.startsWith(`${CATALOG_PATH}/`) &&
         id.endsWith(".json") &&
-        page.files.has(chunk.file)
+        (page.files.has(chunk.file) || page.entry.has(chunk.file))
       ) {
         violations.push(`${id} is in the first load alongside ${locale}${onPage}`);
       }

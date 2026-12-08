@@ -706,6 +706,18 @@ in `assets/` separately. The limits are 2,359,296 B raw (2.25 MiB) and 665,600 B
 The check applies both limits to each product page after adding that product's gateway preloads.
 The summary reports the measured page with the largest compressed first load.
 
+For a packed Motion package with Explore startup metadata, composition resolves the
+mount facade and lazy Explore entry against the emitted shell bundle, recording their
+static JS/CSS closure. The gateway adds download-only hints for the two entry points
+and the static modules and styles unique to the Explore startup closure relative to mount, on confirmed Explore documents, not for other routes. These additional hints use low fetch priority to leave the shell entry and mount on the critical path. The closure
+must fit 20 requests, 850,000 gzip bytes, 3,500,000 raw bytes and six static dependency
+levels; otherwise composition fails its startup budget and the gateway omits mismatched or oversized metadata. The explicit hints also count
+towards the existing document budget above. The graph's shell-entry and mount anchors
+bind it to the current composed build; every referenced file must exist in that build
+at its emitted size. Its metadata is included in the same release inventory as the
+document and immutable assets. An upgrade or rollback serves the new document's
+hints while the existing asset archive continues to serve older hashed URLs.
+
 Build custom output with `pnpm --filter @opendesignai/shell build --manifest` and pass its
 directory with `--dir`. Use `--locale` to measure a different catalog, and
 `--max-raw-bytes` or `--max-gzip-bytes` to override the limits. For example, after building
