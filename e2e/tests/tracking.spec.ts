@@ -411,10 +411,16 @@ test.describe("tracking@1 browser delivery", () => {
         "gateway",
         "cf_edge",
         "cf_origin",
+        "cf_origin_connect",
       ]
         .map((name) => `od.shell.navigation.${name}`)
         .toSorted(),
     );
+    const tcp = metrics?.items.find(({ name }) => name === "od.shell.navigation.tcp");
+    const combined = metrics?.items.find(
+      ({ name }) => name === "od.shell.navigation.cf_origin_connect",
+    );
+    expect(combined?.value).toBeCloseTo(12 + (tcp?.value ?? NaN));
     for (const metric of metrics?.items ?? []) {
       expect(metric.unit).toBe("millisecond");
       expect(metric.value).toBeGreaterThanOrEqual(0);

@@ -70,5 +70,10 @@ export function navigationMetrics(nav: PerformanceNavigationTiming) {
     const phase = serverDurations.get(name);
     if (phase && Number.isFinite(duration) && duration >= 0) phases.set(phase, duration);
   }
+  const origin = phases.get("cf_origin");
+  const connect = nav.connectEnd - nav.connectStart;
+  if (origin !== undefined && Number.isFinite(connect) && connect >= 0) {
+    phases.set("cf_origin_connect", origin + connect);
+  }
   return { phases, attributes };
 }

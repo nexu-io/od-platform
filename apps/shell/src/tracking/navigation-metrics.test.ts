@@ -67,7 +67,28 @@ describe("navigation metrics", () => {
       gateway: 2.1,
       cf_edge: 3.5,
       cf_origin: 4.2,
+      cf_origin_connect: 13.2,
     });
     expect(attributes).toEqual({ country: "US", colo: "SJC", cache_status: "DYNAMIC" });
   });
+
+  it.each([
+    { connectStart: 7, connectEnd: 7, origin: 200, expected: 200 },
+    { connectStart: 3, connectEnd: 12, origin: 0, expected: 9 },
+    { connectStart: 3, connectEnd: 12, origin: undefined, expected: undefined },
+    { connectStart: 3, connectEnd: 12, origin: -1, expected: undefined },
+    { connectStart: 12, connectEnd: 3, origin: 200, expected: undefined },
+    { connectStart: 3, connectEnd: NaN, origin: 200, expected: undefined },
+  ])(
+    "reports the combined timing only for a valid origin and connection: %j",
+    ({ connectStart, connectEnd, origin, expected }) => {
+      const nav = {
+        connectStart,
+        connectEnd,
+        secureConnectionStart: 0,
+        serverTiming: origin === undefined ? [] : [{ name: "cfOrigin", duration: origin }],
+      } as unknown as PerformanceNavigationTiming;
+      expect(navigationMetrics(nav).phases.get("cf_origin_connect")).toBe(expected);
+    },
+  );
 });
