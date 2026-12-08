@@ -1,12 +1,13 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { type GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
+import { IMMUTABLE_ASSET_CACHE, RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
 import { createGateway } from "./app.ts";
+import type { ArchiveObservation } from "./archive-scheduler.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { readArchiveSettings } from "./env.ts";
 
@@ -35,8 +36,28 @@ function lookup() {
   };
 }
 
+function observations() {
+  return vi
+    .mocked(console.log)
+    .mock.calls.map(
+      ([message]) =>
+        JSON.parse(message) as ArchiveObservation & { metric: string; outcome: string },
+    );
+}
+
 function metrics() {
-  return vi.mocked(console.log).mock.calls.map(([message]) => JSON.parse(message).outcome);
+  return observations().map(({ outcome }) => outcome);
+}
+
+function counts() {
+  const rows = observations();
+  return {
+    enqueued: rows.filter((row) => row.enqueued).length,
+    flights: rows.filter((row) => row.flight_started).length,
+    coalesced: rows.filter((row) => row.coalesced).length,
+    active: Math.max(...rows.map((row) => row.active)),
+    queueDepth: Math.max(...rows.map((row) => row.queue_depth)),
+  };
 }
 
 function limits(concurrency: number, queue: number) {
@@ -78,9 +99,18 @@ it.each([
     }),
   );
   await expectUnavailable(await lookup()("fixture"), status);
-  expect(console.log).toHaveBeenCalledExactlyOnceWith(
-    JSON.stringify({ metric: "od.gateway.asset_archive", outcome }),
-  );
+  expect(observations()).toEqual([
+    {
+      metric: "od.gateway.asset_archive",
+      outcome,
+      enqueued: false,
+      wait_ms: 0,
+      active: 1,
+      queue_depth: 0,
+      flight_started: true,
+      coalesced: false,
+    },
+  ]);
 });
 
 describe("archive scheduling", () => {
@@ -97,6 +127,8 @@ describe("archive scheduling", () => {
       "fixture",
     ]);
     await vi.waitFor(() => expect(metrics()).toEqual(["hit", "hit"]));
+    expect(counts()).toEqual({ enqueued: 0, flights: 2, coalesced: 0, active: 2, queueDepth: 0 });
+    expect(observations().every((row) => row.wait_ms === 0)).toBe(true);
   });
 
   it("queues FIFO, holds the slot during streaming, and rejects only excess requests", async () => {
@@ -121,6 +153,16 @@ describe("archive scheduling", () => {
       "assets/third-ABCDEFGH.js",
     ]);
     await vi.waitFor(() => expect(metrics()).toEqual(["saturated", "hit", "hit", "hit"]));
+    expect(counts()).toEqual({ enqueued: 2, flights: 3, coalesced: 0, active: 1, queueDepth: 2 });
+    expect(observations()[0]).toMatchObject({
+      outcome: "saturated",
+      enqueued: false,
+      wait_ms: 0,
+      active: 1,
+      queue_depth: 2,
+      flight_started: false,
+      coalesced: false,
+    });
   });
 
   it("expires queued requests without starting an S3 read, then reuses capacity", async () => {
@@ -139,6 +181,15 @@ describe("archive scheduling", () => {
     expect(await first.text()).toBe("first");
     expect(await (await next).text()).toBe("next");
     await vi.waitFor(() => expect(metrics()).toEqual(["queue_timeout", "hit", "hit"]));
+    expect(observations()[0]).toMatchObject({
+      enqueued: true,
+      active: 1,
+      queue_depth: 1,
+      flight_started: false,
+      coalesced: false,
+    });
+    expect(observations()[0]!.wait_ms).toBeGreaterThan(0);
+    expect(counts()).toEqual({ enqueued: 2, flights: 2, coalesced: 0, active: 1, queueDepth: 1 });
   });
 
   it("removes disconnected queued requests and does not send them to S3", async () => {
@@ -159,25 +210,140 @@ describe("archive scheduling", () => {
     expect(await (await next).text()).toBe("next");
     expect(send).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(metrics()).toEqual(["aborted", "hit", "hit"]));
+    expect(observations()[0]).toMatchObject({
+      enqueued: true,
+      active: 1,
+      queue_depth: 1,
+      flight_started: false,
+      coalesced: false,
+    });
+    expect(observations()[0]!.wait_ms).toBeGreaterThanOrEqual(0);
+    expect(counts()).toEqual({ enqueued: 2, flights: 2, coalesced: 0, active: 1, queueDepth: 1 });
   });
 
-  it("coalesces same-key queued requests", async () => {
+  it("coalesces same-key queued requests and measures each reader's own wait", async () => {
     limits(1, 2);
+    let now = 100;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const source = new PassThrough();
+    const shared = Promise.withResolvers<ReturnType<typeof body>>();
+    const send = mockSend().mockResolvedValueOnce({ Body: source }).mockReturnValue(shared.promise);
+    const get = lookup();
+    const first = await get("first");
+    now = 110;
+    const queued = get("shared");
+    now = 120;
+    const duplicate = get("shared");
+    await expectUnavailable(await get("shared"));
+    now = 150;
+    source.end("first");
+    expect(await first.text()).toBe("first");
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    now = 500;
+    shared.resolve(body("shared"));
+    const [one, two] = await Promise.all([queued, duplicate]);
+    expect(await Promise.all([one.text(), two.text()])).toEqual(["shared", "shared"]);
+    expect(send).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(metrics()).toEqual(["saturated", "hit", "hit", "hit"]));
+    expect(counts()).toEqual({ enqueued: 2, flights: 2, coalesced: 1, active: 1, queueDepth: 2 });
+    expect(observations().filter((row) => row.enqueued)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          wait_ms: 40,
+          queue_depth: 1,
+          flight_started: true,
+          coalesced: false,
+        }),
+        expect.objectContaining({
+          wait_ms: 30,
+          queue_depth: 2,
+          flight_started: false,
+          coalesced: true,
+        }),
+      ]),
+    );
+  });
+
+  it("attributes a queued flight to a surviving reader when its first reader aborts", async () => {
+    limits(1, 2);
+    let now = 100;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
     const source = new PassThrough();
     const send = mockSend()
       .mockResolvedValueOnce({ Body: source })
       .mockImplementation(async () => body("shared"));
     const get = lookup();
     const first = await get("first");
-    const queued = get("shared");
-    const duplicate = get("shared");
-    await expectUnavailable(await get("shared"));
+    const controller = new AbortController();
+    now = 110;
+    const cancelled = get("shared", { signal: controller.signal });
+    now = 120;
+    const survivor = get("shared");
+    now = 130;
+    controller.abort();
+    await expectUnavailable(await cancelled);
+    now = 150;
     source.end("first");
     expect(await first.text()).toBe("first");
-    const [one, two] = await Promise.all([queued, duplicate]);
-    expect(await Promise.all([one.text(), two.text()])).toEqual(["shared", "shared"]);
+    expect(await (await survivor).text()).toBe("shared");
     expect(send).toHaveBeenCalledTimes(2);
-    await vi.waitFor(() => expect(metrics()).toEqual(["saturated", "hit", "hit", "hit"]));
+    await vi.waitFor(() => expect(metrics()).toEqual(["aborted", "hit", "hit"]));
+    expect(counts()).toEqual({ enqueued: 2, flights: 2, coalesced: 0, active: 1, queueDepth: 2 });
+    expect(observations().filter((row) => row.enqueued)).toEqual([
+      expect.objectContaining({
+        outcome: "aborted",
+        wait_ms: 20,
+        flight_started: false,
+        coalesced: false,
+      }),
+      expect.objectContaining({
+        outcome: "hit",
+        wait_ms: 30,
+        flight_started: true,
+        coalesced: false,
+      }),
+    ]);
+  });
+
+  it("does not count a flight that expires with all its queued readers", async () => {
+    limits(1, 2);
+    vi.stubEnv("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", "25");
+    const source = new PassThrough();
+    const send = mockSend().mockResolvedValueOnce({ Body: source });
+    const get = lookup();
+    const first = await get("first");
+    const responses = await Promise.all([get("shared"), get("shared")]);
+    for (const response of responses) await expectUnavailable(response);
+    expect(send).toHaveBeenCalledTimes(1);
+    source.end("first");
+    expect(await first.text()).toBe("first");
+    await vi.waitFor(() => expect(metrics()).toEqual(["queue_timeout", "queue_timeout", "hit"]));
+    expect(counts()).toEqual({ enqueued: 2, flights: 1, coalesced: 0, active: 1, queueDepth: 2 });
+    expect(
+      observations()
+        .filter((row) => row.enqueued)
+        .every((row) => row.wait_ms > 0),
+    ).toBe(true);
+  });
+
+  it("records an already-aborted request without admitting it", async () => {
+    const send = mockSend();
+    const controller = new AbortController();
+    controller.abort();
+    await expectUnavailable(await lookup()("cancelled", { signal: controller.signal }));
+    expect(send).not.toHaveBeenCalled();
+    expect(observations()).toEqual([
+      {
+        metric: "od.gateway.asset_archive",
+        outcome: "aborted",
+        enqueued: false,
+        wait_ms: 0,
+        active: 0,
+        queue_depth: 0,
+        flight_started: false,
+        coalesced: false,
+      },
+    ]);
   });
 
   it("coalesces concurrent pre-header GET and HEAD without sharing an aborted client's signal", async () => {
@@ -209,6 +375,9 @@ describe("archive scheduling", () => {
     await vi.waitFor(() =>
       expect(metrics()).toEqual(["saturated", "aborted", "hit", "hit", "hit"]),
     );
+    expect(counts()).toEqual({ enqueued: 0, flights: 1, coalesced: 3, active: 1, queueDepth: 0 });
+    expect(observations()[1]).toMatchObject({ outcome: "aborted", flight_started: true });
+    expect(observations().every((row) => row.wait_ms === 0)).toBe(true);
   });
 
   it("cancels a streaming reader independently, and never joins a partially consumed body", async () => {
@@ -234,6 +403,7 @@ describe("archive scheduling", () => {
     expect(await (await late).text()).toBe("fresh");
     expect(send).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(metrics()).toEqual(["aborted", "hit", "hit"]));
+    expect(counts()).toEqual({ enqueued: 1, flights: 2, coalesced: 1, active: 1, queueDepth: 1 });
   });
 
   it("releases a HEAD-only flight without reading the body", async () => {
@@ -285,6 +455,7 @@ describe("archive scheduling", () => {
     for (const response of responses) await expectUnavailable(response, 404);
     expect(send).toHaveBeenCalledTimes(1);
     expect(metrics()).toEqual(["miss", "miss"]);
+    expect(counts()).toEqual({ enqueued: 0, flights: 1, coalesced: 1, active: 1, queueDepth: 0 });
   });
 
   it("times out header waits and aborts the underlying read", async () => {
@@ -301,6 +472,7 @@ describe("archive scheduling", () => {
     for (const response of responses) await expectUnavailable(response);
     expect(send).toHaveBeenCalledTimes(1);
     expect(metrics()).toEqual(["timeout", "timeout"]);
+    expect(counts()).toEqual({ enqueued: 0, flights: 1, coalesced: 1, active: 1, queueDepth: 0 });
   });
 
   it("aborts stalled bodies at the read deadline, then frees the slot", async () => {
@@ -319,6 +491,20 @@ describe("archive scheduling", () => {
     expect(await (await next).text()).toBe("next");
     expect(send).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(metrics()).toEqual(["timeout", "timeout", "hit"]));
+    expect(counts()).toEqual({ enqueued: 1, flights: 2, coalesced: 1, active: 1, queueDepth: 1 });
+  });
+
+  it("reports one terminal observation per reader of an errored shared body", async () => {
+    const source = new PassThrough();
+    const send = mockSend().mockResolvedValueOnce({ Body: source });
+    const get = lookup();
+    const [one, two] = await Promise.all([get("shared"), get("shared")]);
+    const consumed = Promise.allSettled([one.text(), two.text()]);
+    source.destroy(new Error("fixture stream failure"));
+    expect((await consumed).map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+    expect(send).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(metrics()).toEqual(["stream_error", "stream_error"]));
+    expect(counts()).toEqual({ enqueued: 0, flights: 1, coalesced: 1, active: 1, queueDepth: 0 });
   });
 });
 
@@ -349,6 +535,10 @@ it("serves a D8-sized cold module graph through the gateway with at most 16 S3 r
   const shellDir = await mkdtemp(join(tmpdir(), "archive-burst-"));
   try {
     await writeFile(join(shellDir, "index.html"), "<!doctype html><title>Shell</title>");
+    await mkdir(join(shellDir, "assets"));
+    await mkdir(join(shellDir, RETAINED_ASSETS, "assets"), { recursive: true });
+    await writeFile(join(shellDir, "assets/local-ABCDEFGH.js"), "local");
+    await writeFile(join(shellDir, RETAINED_ASSETS, "assets/retained-ABCDEFGH.js"), "retained");
     let active = 0;
     let peak = 0;
     const send = mockSend().mockImplementation(async (command: GetObjectCommand) => {
@@ -372,6 +562,10 @@ it("serves a D8-sized cold module graph through the gateway with at most 16 S3 r
       shellDir,
       assetArchive: readAssetArchive()!,
     });
+    expect(await (await app.request("/assets/local-ABCDEFGH.js")).text()).toBe("local");
+    expect(await (await app.request("/assets/retained-ABCDEFGH.js")).text()).toBe("retained");
+    expect(observations()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
     const paths = Array.from({ length: 48 }, (_, index) => `/assets/chunk${index}-ABCDEFGH.js`);
     const results = await Promise.all(
       paths.map(async (path) => {
@@ -387,6 +581,23 @@ it("serves a D8-sized cold module graph through the gateway with at most 16 S3 r
     expect(peak).toBe(16);
     expect(send).toHaveBeenCalledTimes(48);
     await vi.waitFor(() => expect(metrics()).toEqual(Array(48).fill("hit")));
+    expect(counts()).toEqual({
+      enqueued: 32,
+      flights: 48,
+      coalesced: 0,
+      active: 16,
+      queueDepth: 32,
+    });
+    expect(
+      observations()
+        .filter((row) => row.enqueued)
+        .every((row) => row.wait_ms > 0),
+    ).toBe(true);
+    expect(
+      observations()
+        .filter((row) => !row.enqueued)
+        .every((row) => row.wait_ms === 0),
+    ).toBe(true);
   } finally {
     await rm(shellDir, { recursive: true, force: true });
   }

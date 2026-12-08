@@ -145,7 +145,49 @@ remain 404/no-store. The `od.gateway.asset_archive` metric logs one terminal
 outcome per HTTP reader: `saturated` for rejected admission, `queue_timeout` for
 expired waiting, `timeout` for read deadlines, and the existing hit, miss,
 error and abort outcomes. A successful shared read therefore counts each
-successful HTTP reader, not just the S3 GET.
+successful HTTP reader, not just the S3 GET. Each terminal log also carries
+these fields (no separate admission or flight logs, and no asset keys):
+
+| Field            | Meaning                                                                                                                                                                                                                                 |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enqueued`       | True if this HTTP request entered the wait queue, including a join to an already queued flight. False for immediate admission, pre-header joins to active flights and admission rejections.                                             |
+| `wait_ms`        | Per-request elapsed queue time in milliseconds (monotonic clock), until slot admission, queue timeout or queued cancellation; zero for requests that did not wait. Does not include S3 or body transfer time.                           |
+| `active`         | Active read slots sampled immediately after this request's admission decision (including its own newly started slot, if any). An admission rejection samples the unchanged count.                                                       |
+| `queue_depth`    | Waiting HTTP readers at the same sample, including this request if enqueued; duplicates count individually.                                                                                                                             |
+| `flight_started` | True on exactly one reader per admitted GetObject invocation, even if the invocation fails or that reader later aborts. For a queued flight, attribution goes to its first remaining reader at dispatch, not a reader who already left. |
+| `coalesced`      | True on each non-owner reader sharing a started GetObject invocation. Readers who leave a queued flight before dispatch (or whose queued flight expires) count neither a flight nor a coalesced read.                                   |
+
+These samples are per gateway process, not fleet-wide gauges. For a completed
+probe window against one pod, extract the new revision's archive JSON log
+lines (including failures and aborts) into `archive.jsonl`. Sum true flags for
+counts, take maxima of the occupancy samples, and calculate wait percentiles
+only from enqueued readers. For example, using nearest-rank percentiles:
+
+```sh
+jq -s '
+  map(select(.metric == "od.gateway.asset_archive" and has("flight_started"))) as $r
+  | ($r | map(select(.enqueued) | .wait_ms) | sort) as $w
+  | {
+      requests: ($r | length),
+      enqueued: ($w | length),
+      wait_p50_ms: ($w | if length == 0 then null else .[(length * 0.50 | ceil) - 1] end),
+      wait_p95_ms: ($w | if length == 0 then null else .[(length * 0.95 | ceil) - 1] end),
+      active_peak_sample: ($r | map(.active) | max),
+      queue_peak_sample: ($r | map(.queue_depth) | max),
+      flights: ($r | map(select(.flight_started)) | length),
+      coalesced: ($r | map(select(.coalesced)) | length)
+    }
+' archive.jsonl
+```
+
+Waits include queue timeouts and queued cancellations; filter on
+`flight_started or coalesced` to measure only waits that reached S3 admission.
+A flight is an SDK GetObject invocation, not a count of successful S3
+responses or wire attempts. Counts and samples arrive at HTTP-request
+completion, not in real time: let all probe readers settle before counting,
+and do not infer the occupancy of other pods, or of requests whose terminal
+logs were lost. The hit `Server-Timing: odAssetArchive;desc="hit"` is unchanged;
+local and retained asset hits still produce no archive logs.
 
 ### Release inventory and consistency exercise
 

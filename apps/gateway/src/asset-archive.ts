@@ -4,7 +4,12 @@ import { GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
 import { getMimeType } from "hono/utils/mime";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
-import { archiveScheduler, type ArchiveFlight, type ArchiveReader } from "./archive-scheduler.ts";
+import {
+  archiveScheduler,
+  type ArchiveFlight,
+  type ArchiveObservation,
+  type ArchiveReader,
+} from "./archive-scheduler.ts";
 import { readArchiveSettings } from "./env.ts";
 
 export type AssetArchive = (request: Request, path: string) => Promise<Response>;
@@ -32,15 +37,15 @@ export function readAssetArchive(): AssetArchive | undefined {
     settings,
     (flight, close) => serveFlight(client, bucket, readTimeoutMs, flight, close),
     unavailable,
+    report,
   );
 }
 
-function report(outcome: string) {
-  console.log(JSON.stringify({ metric: "od.gateway.asset_archive", outcome }));
+function report(outcome: string, observation: ArchiveObservation) {
+  console.log(JSON.stringify({ metric: "od.gateway.asset_archive", outcome, ...observation }));
 }
 
-function unavailable(outcome: string, status = 503) {
-  report(outcome);
+function unavailable(status = 503) {
   return new Response(status === 404 ? "404 Not Found" : "Asset archive unavailable", {
     status,
     headers: { "Cache-Control": "no-store" },
@@ -49,7 +54,8 @@ function unavailable(outcome: string, status = 503) {
 
 function rejectReaders(flight: ArchiveFlight, outcome: string, status = 503) {
   for (const reader of flight.readers) {
-    reader.respond(unavailable(outcome, status));
+    reader.report(outcome);
+    reader.respond(unavailable(status));
     reader.release();
   }
 }
@@ -120,7 +126,7 @@ async function streamReaders(
   for (const reader of flight.readers) {
     if (reader.request.method === "HEAD") {
       reader.respond(new Response(null, { headers }));
-      report("hit");
+      reader.report("hit");
       reader.release();
     } else {
       streams.push(streamReader(reader, body, headers, deadline));
@@ -148,9 +154,9 @@ function streamReader(
   const signal = AbortSignal.any([reader.request.signal, deadline]);
   const done = finished(stream, { cleanup: true })
     .then(
-      () => report("hit"),
+      () => reader.report("hit"),
       () =>
-        report(
+        reader.report(
           deadline.aborted ? "timeout" : reader.request.signal.aborted ? "aborted" : "stream_error",
         ),
     )
