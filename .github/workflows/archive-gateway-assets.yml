@@ -19,9 +19,9 @@ jobs:
       id-token: write
     env:
       DIGEST: ${{ inputs.digest }}
-      OD_ASSET_ARCHIVE_BUCKET: ${{ vars.OD_ASSET_ARCHIVE_BUCKET }}
-      OD_ASSET_ARCHIVE_REGION: ${{ vars.OD_ASSET_ARCHIVE_REGION }}
-      ARCHIVE_ROLE: ${{ vars.OD_ASSET_ARCHIVE_WRITE_ROLE_ARN }}
+      OD_ASSET_ARCHIVE_BUCKET: ${{ vars.OD_ASSET_ARCHIVE_BUCKET || (vars.OD_ASSET_ARCHIVE_MODE == 'required' && 'refly-test-od-gateway-assets-186593931982') || '' }}
+      OD_ASSET_ARCHIVE_REGION: ${{ vars.OD_ASSET_ARCHIVE_REGION || (vars.OD_ASSET_ARCHIVE_MODE == 'required' && 'us-east-1') || '' }}
+      ARCHIVE_ROLE: ${{ vars.OD_ASSET_ARCHIVE_WRITE_ROLE_ARN || (vars.OD_ASSET_ARCHIVE_MODE == 'required' && 'arn:aws:iam::186593931982:role/refly-test-od-gateway-assets-publisher') || '' }}
       ARCHIVE_MODE: ${{ vars.OD_ASSET_ARCHIVE_MODE || 'optional' }}
     steps:
       - name: Validate archive configuration
