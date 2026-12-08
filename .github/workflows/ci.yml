@@ -144,6 +144,8 @@ jobs:
         run: |
           pnpm compose:motion --tarball .compose/motion.tgz --mode remote \
             --out-dir .compose/remote-shell --artifact .compose/motion-release --source "$MOTION_SOURCE"
+      - name: Check the independent Motion startup graph
+        run: node scripts/check-motion-startup.ts .compose/motion-release
       - name: Validate and smoke test the independent Motion release
         run: |
           jq '.motionDelivery = "import-map"' e2e/motion-smoke/registry.json > .compose/remote-registry.json

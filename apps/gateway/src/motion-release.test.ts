@@ -19,6 +19,12 @@ const registry: GatewayRegistry = {
   motionDelivery: "import-map",
   products: [{ name: "motion", serviceUrl: "http://motion.example" }],
 };
+const facade = {
+  "react-router": "/assets/router-11111111.js",
+  "@opendesignai/shell-sdk/react": "/assets/sdk-react-22222222.js",
+  "react-dom": "/assets/dom-33333333.js",
+  "react/jsx-runtime": "/assets/jsx-runtime-44444444.js",
+};
 const payload = "export function mount() {}";
 const audio = "fixture audio";
 const route = { modules: ["App.js"], styles: ["app.css"], preload: ["App.js"] };
@@ -40,8 +46,19 @@ const body = {
     },
   },
   files: { "App.js": digest(payload), "app.css": digest(""), "clip.m4a": digest(audio) },
-  shared: { react: "^19.0.0", "react-dom/client": "^19.0.0", "react-router": "^19.0.0" },
+  shared: {
+    react: "^19.0.0",
+    "react-dom/client": "^19.0.0",
+    "react-router": "^19.0.0",
+    "@opendesignai/shell-sdk/react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react/jsx-runtime": "^19.0.0",
+  },
 };
+
+function modulePreloads(markup: string) {
+  return [...markup.matchAll(/rel="modulepreload" href="([^"]+)"/g)].map(([, href]) => href);
+}
 
 async function writeJson(file: string, data: unknown) {
   await writeFile(file, JSON.stringify(data));
@@ -67,12 +84,20 @@ async function host(
   const url = `/assets/${file}`;
   await mkdir(join(shell, "assets"), { recursive: true });
   await writeFile(join(shell, url), payload);
-  const imports = Object.fromEntries(sharedSpecifiers.map((name) => [name, { url, version }]));
+  const named: Partial<Record<(typeof sharedSpecifiers)[number], string>> = facade;
+  const imports = Object.fromEntries(
+    sharedSpecifiers.map((name) => [name, { url: named[name] ?? url, version }]),
+  );
+  const files = { [url]: digest(payload) };
+  for (const href of Object.values(facade)) {
+    await writeFile(join(shell, href), payload);
+    files[href] = digest(payload);
+  }
   const metadata = {
     schema: 1,
     imports,
     offers: { connected: offering, standalone: offering },
-    files: { [url]: digest(payload) },
+    files,
   };
   await writeJson(join(shell, SHARED_BUILD_FILE), {
     ...metadata,
@@ -179,10 +204,14 @@ it("binds each document to one release and keeps old URLs available across rollb
 
   switchTo(a.version, b.version);
   const explore = await (await app.request("/motion/explore")).text();
-  expect(explore).toContain(`${b.version}/App.js`);
-  expect(explore).toContain('rel="modulepreload" href="/assets/shared-12345678.js"');
+  expect(modulePreloads(explore)).toEqual([
+    `/__od/motion/${b.version}/App.js`,
+    facade["react-router"],
+    facade["@opendesignai/shell-sdk/react"],
+    facade["react-dom"],
+  ]);
   const editor = await (await app.request("/motion/editor")).text();
-  expect(editor).not.toContain('rel="modulepreload" href="/assets/shared-12345678.js"');
+  expect(modulePreloads(editor)).toEqual([`/__od/motion/${b.version}/App.js`]);
   const asset = await app.request(`/__od/motion/${a.version}/App.js`);
   expect(await asset.text()).toBe(payload);
   expect(asset.headers.get("Content-Type")).toMatch(/^text\/javascript/);

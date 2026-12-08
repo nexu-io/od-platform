@@ -23,7 +23,10 @@ their peer ranges, file hashes, and startup resource graphs. The shell's
 `.od-motion-host.json` records its versioned ESM exports, capability offers and shared asset hashes under a
 single fingerprint.
 CI builds and uploads both descriptors and the independent files from the pinned Motion
-package. Each environment's release operator installs and activates a validated artifact.
+package. The pinned artifact's Explore startup budget is 100 static JavaScript modules
+and 640,843 gzip bytes. The byte ceiling comes from the independent build before the
+Explore optimization. CI also checks the Explore and Editor startup graphs stay separate.
+Each environment's release operator installs and activates a validated artifact.
 
 ```sh
 version=$(node scripts/releases/motion-release.ts install --store "$OD_MOTION_STORE" \
