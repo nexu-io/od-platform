@@ -44,6 +44,10 @@
       {
         "id": "FF-14",
         "run": "node scripts/check-metrics.ts"
+      },
+      {
+        "id": "FF-22",
+        "run": "node scripts/check-package-boundary.ts"
       }
     ]
   }
