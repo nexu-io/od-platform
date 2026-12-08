@@ -1,0 +1,255 @@
+{
+  "items": [
+    {
+      "id": "b4-composition-fallback",
+      "kind": "patch",
+      "owner": "platform",
+      "introducedBy": "#35",
+      "introducedOn": "2026-12-06",
+      "replacedBy": "#104",
+      "files": [
+        "compose/motion-pin.json",
+        "compose/registry.motion.json",
+        "scripts/compose-motion.ts",
+        "apps/shell/vite/compose-motion.config.ts",
+        "apps/shell/vite/compose.ts",
+        "registry/motion-delivery.ts",
+        "apps/shell/src/products/sources.ts",
+        "apps/gateway/src/motion-document.ts",
+        "docs/motion-release.md"
+      ],
+      "exit": "After independently published product artifacts and snapshot-based activation pass the mixed-version matrix, rollback and production observation, remove the B4-only pin, fallback mount and composition-specific delivery wiring; retain shared build tooling needed for independent artifacts.",
+      "removeBy": "2027-01-20"
+    },
+    {
+      "id": "compat-matrix-source-pins",
+      "kind": "patch",
+      "owner": "platform",
+      "introducedBy": "#50",
+      "introducedOn": "2026-12-07",
+      "files": ["compose/compat-matrix.json", ".github/workflows/compat-matrix.yml"],
+      "exit": "Once the matrix resolves every active and permitted rollback snapshot from original archived digests (at least N-1) and passes all four shell/product combinations, delete the hand-maintained source commit pins and historical rebuild path.",
+      "removeBy": "2027-01-21"
+    },
+    {
+      "id": "black-friday-assets",
+      "kind": "patch",
+      "owner": "platform",
+      "introducedBy": "#29, #91, #93",
+      "introducedOn": "2026-12-06",
+      "files": [
+        "registry/campaigns.json",
+        "apps/shell/src/styles/black-friday-account.webp",
+        "apps/shell/src/styles/campaigns.css",
+        "apps/shell/src/ui/settings/AccountCampaignOffer.tsx",
+        "e2e/motion-smoke/black-friday-pricing.spec.ts",
+        "apps/shell/src/styles/motion-header.css",
+        "apps/shell/src/styles/tokens.css",
+        "apps/shell/src/ui/Campaigns.tsx",
+        "apps/shell/src/session/pricing.ts",
+        "apps/shell/src/storage/legacy-preferences.ts",
+        "apps/shell/src/campaigns/assets/bytedance-color.svg",
+        "apps/shell/src/campaigns/assets/nano-banana-color.svg",
+        "apps/shell/src/campaigns/assets/openai.svg"
+      ],
+      "exit": "After the configured campaign window ends and active placements are verified inactive, remove campaign-specific copy, art, presentation branches and fixtures; preserve generic campaign placements and still-referenced immutable assets.",
+      "removeBy": "2026-12-18"
+    },
+    {
+      "id": "motion-token-aliases",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#22",
+      "introducedOn": "2026-12-05",
+      "files": [
+        "apps/shell/src/styles/motion-token-aliases.css",
+        "apps/shell/src/styles/shell.css",
+        "apps/shell/src/styles/theme.test.ts"
+      ],
+      "exit": "After the public token contract and strict CSS isolation are in force and all active/rollback Motion artifacts use public tokens in both themes with zero legacy alias references, remove the alias declarations, import and alias-only tests.",
+      "removeBy": "2027-01-19"
+    },
+    {
+      "id": "legacy-storage-dual-write",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#20",
+      "introducedOn": "2026-12-05",
+      "files": [
+        "apps/shell/src/storage/legacy-preferences.ts",
+        "apps/shell/src/storage/legacy-rules.ts",
+        "apps/shell/src/storage/persistence.ts",
+        "apps/shell/src/storage/persistence.test.ts",
+        "apps/shell/src/main.tsx"
+      ],
+      "exit": "After the standalone SPA rollback window closes, disable dual writes; after the migration retention window and verification that no supported release depends on old keys, remove legacy copies, one-time reads and rollout switch without discarding unmigrated user work.",
+      "removeBy": "2027-01-19"
+    },
+    {
+      "id": "legacy-session-drafts",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#23",
+      "introducedOn": "2026-12-06",
+      "files": [
+        "apps/shell/src/session/intents.ts",
+        "apps/shell/src/session/sync.ts",
+        "apps/shell/src/session/intents.test.ts",
+        "apps/shell/src/session/sync.test.ts"
+      ],
+      "exit": "After all supported standalone and shell releases use the same session revision and draft ownership contract and old pending drafts are safely recovered or expired, remove legacy logout marker and pending-draft adaptation branches.",
+      "removeBy": "2027-01-20"
+    },
+    {
+      "id": "legacy-motion-api",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#55, #57",
+      "introducedOn": "2026-12-07",
+      "files": [
+        "registry/migration.json",
+        "apps/gateway/src/app.ts",
+        "apps/gateway/src/migration.test.ts"
+      ],
+      "exit": "After supported consumers use the product API prefix and app-prefixed static/runtime URLs, and traffic to the old routes is absent through the rollback window, delete legacy API segment/static routing (including the root favicon handoff) and its compatibility-only tests; preserve intentional public URL redirects.",
+      "removeBy": "2027-01-21"
+    },
+    {
+      "id": "legacy-model-service-path",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#24",
+      "introducedOn": "2026-12-06",
+      "files": ["apps/shell/src/models/models.ts"],
+      "exit": "After all live and rollback services expose the canonical model catalog endpoint, remove the legacy endpoint retry.",
+      "removeBy": "2027-01-20"
+    },
+    {
+      "id": "legacy-release-identity",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#105, #107",
+      "introducedOn": "2026-12-08",
+      "files": [
+        "registry/release.ts",
+        "packages/shell-sdk/src/fetch.ts",
+        "apps/gateway/src/release.ts",
+        "apps/gateway/src/app.ts"
+      ],
+      "exit": "After snapshot identity is the release and telemetry authority and no supported clients rely on the image digest, remove the legacy digest identity and migrate the SDK's repository-root release import to the agreed package boundary.",
+      "removeBy": "2027-01-22"
+    },
+    {
+      "id": "document-csp-report-only",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#58",
+      "introducedOn": "2026-12-07",
+      "files": ["apps/gateway/src/env.ts", "docs/shell.md"],
+      "exit": "After reviewed report-only evidence and real login, preview and product regressions pass, enforce the approved policy per directive and remove the report-only rollout default; retain ongoing policy reporting.",
+      "removeBy": "2027-01-21"
+    },
+    {
+      "id": "inline-style-compatibility",
+      "kind": "waiver",
+      "owner": "platform",
+      "introducedBy": "#58",
+      "introducedOn": "2026-12-07",
+      "files": ["apps/gateway/src/env.ts"],
+      "exit": "After the stylesheet and widget migration passes the approved CSP regression suite, remove the inline-style compatibility allowance from the document policy.",
+      "removeBy": "2027-01-21"
+    },
+    {
+      "id": "gis-third-party-integrity",
+      "kind": "waiver",
+      "owner": "platform",
+      "introducedBy": "#23",
+      "introducedOn": "2026-12-06",
+      "files": ["apps/shell/src/session/google.ts", "apps/gateway/src/env.ts"],
+      "exit": "After security review approves the GIS integration and a supported integrity/Trusted Types mechanism (or an alternative identity flow) is validated, remove the time-limited exception; review the provider version and compensating origin controls before any extension.",
+      "removeBy": "2027-01-20"
+    },
+    {
+      "id": "legacy-shared-session-cookie",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#18",
+      "introducedOn": "2026-12-05",
+      "files": [
+        "registry/products.json",
+        "compose/registry.motion.json",
+        "deploy/registry.local.json",
+        "apps/gateway/src/app.test.ts"
+      ],
+      "exit": "After Motion and platform coordinate the approved cookie-name migration, verify login, logout, rollback and old-session drainage; remove legacy-name mapping and old-name tests only when no supported release needs it.",
+      "removeBy": "2027-01-19"
+    },
+    {
+      "id": "session-cookie-lax-compatibility",
+      "kind": "waiver",
+      "owner": "platform",
+      "introducedBy": "#18",
+      "introducedOn": "2026-12-05",
+      "files": ["registry/products.json", "apps/gateway/src/app.test.ts"],
+      "exit": "Lax is retained for navigation and identity-flow compatibility; the gateway mapping is the platform-side review surface. Remove this risk acceptance after security approves the replacement and upstream login/logout regressions pass, or records a separately approved permanent policy.",
+      "removeBy": "2027-01-19"
+    },
+    {
+      "id": "chrome-message-lint-waiver",
+      "kind": "waiver",
+      "owner": "platform",
+      "introducedBy": "#10",
+      "introducedOn": "2026-12-05",
+      "files": [".oxlintrc.json", "apps/shell/src/bridge/chrome.ts"],
+      "exit": "Remove the exemption once od-harness distinguishes plain leave-guard copy from error wording, or the guard validation no longer triggers the false positive.",
+      "removeBy": "2027-01-19"
+    },
+    {
+      "id": "view-probe-rollout",
+      "kind": "flag",
+      "owner": "platform",
+      "introducedBy": "#109, #111",
+      "introducedOn": "2026-12-08",
+      "files": [
+        "apps/shell/src/main.tsx",
+        "apps/shell/src/vite-env.d.ts",
+        "apps/shell/src/view-probe.ts",
+        "e2e/motion-smoke/view-probe.spec.ts",
+        "apps/shell/src/shell.ts",
+        "apps/shell/src/ui/ShellView.tsx",
+        "apps/shell/src/ui/ProductRoute.tsx",
+        "apps/shell/src/view-probe.test.ts",
+        "e2e/env.ts",
+        "e2e/playwright.config.ts",
+        "e2e/tests/view-probe.spec.ts",
+        ".github/workflows/ci.yml"
+      ],
+      "exit": "Once the opt-in migration view-reporting smoke has a stable, reviewed test harness that does not need production source instrumentation, remove the build flag and transitional probe; retain regression coverage.",
+      "removeBy": "2027-01-22"
+    },
+    {
+      "id": "api-snapshot-package-rename",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#9",
+      "introducedOn": "2026-12-05",
+      "files": ["scripts/check-api.ts"],
+      "exit": "Once no supported API comparison base predates the package rename, remove RENAMED_PACKAGES and its normalization path while preserving API comparisons against the last published baseline.",
+      "removeBy": "2027-01-19"
+    },
+    {
+      "id": "traversal-diagnostics-bridge",
+      "kind": "patch",
+      "owner": "platform",
+      "introducedBy": "#21",
+      "introducedOn": "2026-12-05",
+      "files": [
+        "apps/shell/src/tracking/shell-events.ts",
+        "apps/shell/src/tracking/schema.test.ts",
+        "registry/tracking/motion-studio.jsonl"
+      ],
+      "exit": "After traversal_without_index is accepted by the Motion tracking schema and consent-aware delivery verified, remove the compatibility-only diagnostics fallback; keep unchecked traversal reporting and normal telemetry.",
+      "removeBy": "2027-01-19"
+    }
+  ]
+}
