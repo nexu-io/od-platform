@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { useShell, useShellLanguage } from "../context.ts";
 import { AccountCampaignOffer } from "./AccountCampaignOffer.tsx";
 import { AccessSettings } from "./AccessSettings.tsx";
+import { useShellView } from "../ShellView.tsx";
 import { SettingsLoading } from "./SettingsLoading.tsx";
 
 export function AccountSettings() {
@@ -14,6 +15,7 @@ export function AccountSettings() {
 
   const offer = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot)["shell.accountOffer"];
 
+  useShellView({ route: "settings", section: "account", ready: !loading });
   if (loading) return <SettingsLoading />;
   if (account.state === "unavailable") return <p role="status">{t("Account is unavailable.")}</p>;
   if (account.state !== "signed-in") {

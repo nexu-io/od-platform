@@ -27,6 +27,7 @@ import {
   HostInvokeResult,
   HostInvokeResult as HostInvokeResult$1,
   InvokeOptions,
+  JsonObject,
   KnownCapabilityId,
   MountContext,
   MountHandle,
@@ -92,6 +93,15 @@ export interface CampaignsClient {
   >;
   on(event: "changed", callback: (payload: null) => void): () => void;
 }
+export interface ViewReport {
+  /** The committed in-app pathname, search and hash, including the product basename. */
+  href: string;
+  /** Null invalidates the previous report while the next view settles. */
+  view: {
+    route: string;
+    params: JsonObject;
+  } | null;
+}
 export interface ShellSdk {
   bridge: UniversalHostBridge;
   /** A same-origin gateway fetch carrying the document release ID. */
@@ -111,6 +121,8 @@ export interface ShellSdk {
   models: CapabilityClient<"models@1"> | undefined;
   /** Optional UI capability for the product's active campaign placements. */
   campaigns?: CampaignsClient;
+  /** Present only in test shells that explicitly enable the view probe. */
+  reportView?: (report: ViewReport) => Promise<HostInvokeResult$1<null>>;
 }
 /**
  * Builds the SDK from a bridge and the shell's capability list (`await bridge.capabilities()`).

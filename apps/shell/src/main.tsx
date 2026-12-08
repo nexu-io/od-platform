@@ -76,6 +76,9 @@ const shell = createShell({
     window.location.reload();
   },
   history,
+  ...(import.meta.env.VITE_OD_VIEW_PROBE === "1" && {
+    viewDataset: document.documentElement.dataset,
+  }),
   languages: navigator.languages.length > 0 ? navigator.languages : [navigator.language],
   setDocumentLocale(locale) {
     document.documentElement.lang = locale;

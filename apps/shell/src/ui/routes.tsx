@@ -3,6 +3,7 @@ import { SETTINGS_PATH } from "../../../../registry/shell-routes.ts";
 import type { ShellProduct } from "../products/catalog.ts";
 import type { Shell } from "../shell.ts";
 import { useShell, useShellLanguage } from "./context.ts";
+import { ShellView } from "./ShellView.tsx";
 import { Frame } from "./Frame.tsx";
 import { ProductRedirect, ProductRoute } from "./ProductRoute.tsx";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
@@ -52,7 +53,12 @@ function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
   const target = shell.redirect(location) ?? shell.home;
   if (target) return <ProductRedirect to={target} />;
   if (!registryAvailable) return <RegistryUnavailable />;
-  return <p data-testid="empty-registry">{t("No products are enabled in this environment.")}</p>;
+  return (
+    <p data-testid="empty-registry">
+      <ShellView route="home" />
+      {t("No products are enabled in this environment.")}
+    </p>
+  );
 }
 
 /**

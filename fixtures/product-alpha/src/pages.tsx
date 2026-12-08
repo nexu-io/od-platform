@@ -24,7 +24,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <Home /> },
       { path: "explore", element: <Explore /> },
       { path: "explore/:item", element: <Item /> },
-      { path: "editor", element: <Editor /> },
+      { path: "editor/:projectId?", element: <Editor /> },
       { path: "*", element: <Missing /> },
     ],
   },
@@ -113,10 +113,25 @@ function TrackingProbe() {
   );
 }
 
+function useViewReport(route: string, projectId?: string) {
+  const { sdk, ctx } = useAlpha();
+  const { pathname, search, hash } = useLocation();
+  useEffect(() => {
+    const href = ctx.basePath + (pathname === "/" ? "" : pathname) + search + hash;
+    const at = location.pathname + location.search + location.hash;
+    if (at !== href && at !== ctx.basePath + pathname + search + hash) return;
+    void sdk.reportView?.({ href: at, view: { route, params: projectId ? { projectId } : {} } });
+    return () => {
+      void sdk.reportView?.({ href: at, view: null });
+    };
+  }, [sdk, ctx.basePath, pathname, search, hash, route, projectId]);
+}
+
 function Home() {
   const { sdk, ctx } = useAlpha();
   const { search } = useLocation();
   useTitle("Alpha · Home");
+  useViewReport("home");
   const [locale, setLocale] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -194,6 +209,8 @@ function Item() {
 function Editor() {
   const { sdk } = useAlpha();
   useTitle("Alpha · Editor");
+  const { projectId } = useParams();
+  useViewReport("editor", projectId);
   const [saved, setSaved] = useState("");
   const [draft, setDraft] = useState("");
   const [flushOnLeave, setFlushOnLeave] = useState(true);

@@ -1,3 +1,4 @@
+import { readView, viewAttributes } from "../view-probe.ts";
 import { storageKey } from "@opendesignai/contracts";
 import { expect } from "@playwright/test";
 import { button, test, visit } from "./billing-fixture.ts";
@@ -13,7 +14,7 @@ for (const [section, endpoint, content] of [
   test(`shows a skeleton while Settings ${section} loads`, async ({
     page,
     upstream: _upstream,
-  }) => {
+  }, info) => {
     const response = Promise.withResolvers<void>();
     await page.route(`**/${endpoint}*`, async (route) => {
       await response.promise;
@@ -26,11 +27,21 @@ for (const [section, endpoint, content] of [
       await expect(loading).toBeVisible();
       await expect(loading.locator("span")).toHaveCount(3);
       await expect(loading).toHaveText("");
+      if (info.project.name === "dev") expect(await viewAttributes(page)).toEqual({});
     } finally {
       response.resolve();
     }
     await expect(main.getByText(content, { exact: true })).toBeVisible();
     await expect(loading).toHaveCount(0);
+    if (info.project.name === "dev") {
+      await expect
+        .poll(() => readView(page))
+        .toEqual({
+          product: "shell",
+          route: "settings",
+          params: { section },
+        });
+    }
   });
 }
 
@@ -182,4 +193,40 @@ test("manages workspace tokens and connected applications through the configured
 
   await page.getByRole("link", { name: "Subscription & usage" }).click();
   await expect(main.getByText("plus", { exact: true })).toBeVisible();
+});
+
+test("probe reports each settled Settings section, including legacy aliases", async ({
+  page,
+  upstream: _upstream,
+}, info) => {
+  test.skip(info.project.name !== "dev");
+  await page.goto("/?page=settings&section=providers");
+  await expect
+    .poll(() => readView(page))
+    .toEqual({
+      product: "shell",
+      route: "settings",
+      params: { section: "models" },
+    });
+  for (const [section, name] of [
+    ["account", "Account"],
+    ["subscription", "Subscription & usage"],
+    ["appearance", "Appearance"],
+    ["privacy", "Privacy & data"],
+    ["mcp", "MCP"],
+    ["help", "Help"],
+    ["about", "About OpenDesign"],
+  ] as const) {
+    await page
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("link", { name, exact: true })
+      .click();
+    await expect
+      .poll(() => readView(page))
+      .toEqual({ product: "shell", route: "settings", params: { section } });
+  }
+  await page.goto("/settings");
+  await expect
+    .poll(() => readView(page))
+    .toEqual({ product: "shell", route: "settings", params: {} });
 });

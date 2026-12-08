@@ -222,6 +222,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       disconnectScroll?.();
       stopRestoring?.();
       guardActive = false;
+      shell.viewProbe?.clearProduct(name);
       shell.guards.clear(name);
       shell.projects.clear(name);
       void session.dispose().finally(() => {
