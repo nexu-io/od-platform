@@ -44,7 +44,11 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/index"
           files=(contract-index.json release-manifest.json)
-          if ! release=$(gh release view "$TAG" --repo "$REPO" --json isDraft,assets); then
+          if ! release=$(gh release view "$TAG" --repo "$REPO" --json isDraft,assets 2>"$RUNNER_TEMP/release-view.err"); then
+            if [[ $(cat "$RUNNER_TEMP/release-view.err") != 'release not found' ]]; then
+              echo "::error::Could not query release $TAG; refusing to create a release."
+              exit 1
+            fi
             version="${TAG#dev-runtime-v}"
             version="${version#v}"
             options=()

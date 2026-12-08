@@ -142,23 +142,22 @@ function packedFiles(tarball: string, name: string) {
   const types = tar(contents, "-tvzf", "-").toString().split("\n").filter(Boolean);
   if (types.some((entry) => !/^[-d]/.test(entry)))
     throw new Error(`${name}: ${tarball} contains a non-regular package member`);
-  const members = tar(contents, "-tzf", "-")
-    .toString()
-    .split("\n")
-    .filter(Boolean)
-    .filter((file) => !file.endsWith("/"));
+  const members = tar(contents, "-tzf", "-").toString().split("\n").filter(Boolean);
   const seen = new Set<string>();
   const files: Hashes = {};
   let manifest: unknown;
   for (const member of members) {
+    const directory = member.endsWith("/");
+    const path = directory ? member.slice(0, -1) : member;
     if (
-      !/^package\/(?:[\w.@+-]+\/)*[\w.@+-]+$/.test(member) ||
-      member.split("/").some((part) => part === "." || part === "..") ||
-      seen.has(member)
+      (!(directory && path === "package") && !/^package\/(?:[\w.@+-]+\/)*[\w.@+-]+$/.test(path)) ||
+      path.split("/").some((part) => part === "." || part === "..") ||
+      seen.has(path)
     ) {
       throw new Error(`${name}: invalid or duplicate tarball member ${member}`);
     }
-    seen.add(member);
+    seen.add(path);
+    if (directory) continue;
     const file = member.slice("package/".length);
     const bytes = tar(contents, "-xOzf", "-", member);
     if (file === "package.json") manifest = JSON.parse(bytes.toString());
@@ -223,8 +222,12 @@ export function buildReleaseIndex(
   };
 }
 
+function validIntegrity(value: unknown) {
+  return typeof value === "string" && /^sha512-[A-Za-z0-9+/]{86}==$/.test(value);
+}
+
 export function findReleaseIndex(commit: string, integrity: string, indexes: unknown[]) {
-  if (!/^[a-f0-9]{40}$/.test(commit) || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity))
+  if (!/^[a-f0-9]{40}$/.test(commit) || !validIntegrity(integrity))
     throw new Error("Expected a full Git commit SHA and npm SHA-512 integrity");
   const matches = indexes.filter(
     (index) =>
@@ -239,7 +242,8 @@ export function findReleaseIndex(commit: string, integrity: string, indexes: unk
       `Expected one contract index for ${commit} + ${integrity}; found ${matches.length}`,
     );
   const index = matches[0];
-  if (!isRecord(index) || !isRecord(index.packages)) throw new Error("Invalid release index");
+  if (!isRecord(index) || !isRecord(index.packages) || !isRecord(index.sourceIndex))
+    throw new Error("contract-index.json: invalid release index or sourceIndex");
   assertIndex(
     sha256(json(index.sourceIndex)),
     index.sourceIndexSha256,
@@ -247,7 +251,15 @@ export function findReleaseIndex(commit: string, integrity: string, indexes: unk
   );
   const packages = Object.fromEntries(
     Object.entries(index.packages).map(([name, pkg]) => {
-      if (!isRecord(pkg)) throw new Error(`contract-index.json: invalid package ${name}`);
+      if (
+        !isRecord(pkg) ||
+        pkg.tarball !== `${posix.basename(name)}.tgz` ||
+        !validIntegrity(pkg.integrity) ||
+        typeof pkg.tarballSha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(pkg.tarballSha256)
+      ) {
+        throw new Error(`contract-index.json: invalid tarball identity for ${name}`);
+      }
       const {
         tarball: _tarball,
         integrity: _integrity,

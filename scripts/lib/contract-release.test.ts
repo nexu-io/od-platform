@@ -1,9 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { json, repositoryCommit, repositoryFiles, verifySourceIndex } from "./contract-index.ts";
-import { buildReleaseIndex, findReleaseIndex, releaseManifest } from "./contract-release.ts";
+import {
+  buildReleaseIndex,
+  findReleaseIndex,
+  releaseManifest,
+  releaseSource,
+} from "./contract-release.ts";
 import { pnpm } from "./pnpm.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
@@ -50,6 +55,31 @@ describe("release contract index", () => {
     for (const name of names) {
       expect(findReleaseIndex(commit, index.packages[name]!.integrity, [index])).toEqual(index);
     }
+    const integrity = index.packages[sdk]!.integrity;
+    const noncanonical = join(temporary.path, "noncanonical.json");
+    writeFileSync(noncanonical, JSON.stringify(index));
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        ["scripts/contract-release.ts", "lookup", commit, integrity, noncanonical],
+        { cwd: root, stdio: "pipe" },
+      ),
+    ).toThrow("noncanonical JSON bytes");
+    expect(() => findReleaseIndex(commit, integrity, [index, index])).toThrow("found 2");
+    expect(() => findReleaseIndex("HEAD", integrity, [index])).toThrow("full Git commit SHA");
+    expect(() => findReleaseIndex(commit, "sha512-invalid", [index])).toThrow(
+      "npm SHA-512 integrity",
+    );
+    const corruptedSource = structuredClone(index);
+    corruptedSource.sourceIndexSha256 = "0".repeat(64);
+    expect(() => findReleaseIndex(commit, integrity, [corruptedSource])).toThrow(
+      "sourceIndexSha256",
+    );
+    const corruptedPackage = structuredClone(index);
+    corruptedPackage.packages[sdk]!.tarballSha256 = "invalid";
+    expect(() => findReleaseIndex(commit, integrity, [corruptedPackage])).toThrow(
+      `invalid tarball identity for ${sdk}`,
+    );
     const corrupted = structuredClone(index);
     corrupted.releaseManifestSha256 = "0".repeat(64);
     expect(() => findReleaseIndex(commit, index.packages[sdk]!.integrity, [corrupted])).toThrow(
@@ -101,6 +131,81 @@ describe("release contract index", () => {
     });
     expect(() => buildReleaseIndex(root, source, expected, [sdk], temporary.path)).toThrow(
       `${sdk}: package/package.json → producer graph dependencies → @opendesignai/contracts`,
+    );
+  });
+
+  it("rejects release evidence generation for a different commit or a dirty checkout", () => {
+    using temporary = tempDirectory("od-release-source-");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: temporary.path, stdio: "pipe" });
+    const file = join(temporary.path, "input.txt");
+    git("init", "-q");
+    writeFileSync(file, "first");
+    git("add", "input.txt");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "first",
+    );
+    const previous = repositoryCommit(temporary.path, "HEAD");
+    writeFileSync(file, "second");
+    expect(() => releaseSource(temporary.path, previous)).toThrow("Release checkout must be clean");
+    git("add", "input.txt");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "second",
+    );
+    expect(() => releaseSource(temporary.path, previous)).toThrow(
+      "Build checkout does not match release commit",
+    );
+  });
+
+  it("rejects non-regular package members and directories outside the package prefix", () => {
+    using temporary = tempDirectory("od-release-index-");
+    const expected = releaseManifest(root, source, [sdk]);
+    rewriteSdk(temporary.path, (directory) =>
+      symlinkSync("index.js", join(directory, "dist/link.js")),
+    );
+    expect(() => buildReleaseIndex(root, source, expected, [sdk], temporary.path)).toThrow(
+      "non-regular package member",
+    );
+    using other = tempDirectory("od-release-index-");
+    rewriteSdk(other.path, () => {});
+    mkdirSync(join(other.path, "unrelated"));
+    execFileSync("tar", [
+      "-czf",
+      join(other.path, "shell-sdk.tgz"),
+      "-C",
+      other.path,
+      "package",
+      "unrelated",
+    ]);
+    expect(() => buildReleaseIndex(root, source, expected, [sdk], other.path)).toThrow(
+      "invalid or duplicate tarball member unrelated/",
+    );
+    execFileSync("tar", [
+      "-czf",
+      join(other.path, "shell-sdk.tgz"),
+      "-C",
+      other.path,
+      "package",
+      "package/dist/index.js",
+    ]);
+    expect(() => buildReleaseIndex(root, source, expected, [sdk], other.path)).toThrow(
+      "invalid or duplicate tarball member package/dist/index.js",
     );
   });
 });

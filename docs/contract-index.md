@@ -64,7 +64,11 @@ Before the npm approval job, the archive job attaches `contract-index.json` and
 reused and different bytes fail the job. These assets remain available beyond Actions artifact
 retention. The npm job verifies the archived index/manifest hashes and both the SHA-256 and
 SHA-512 of the downloaded tarballs before publishing. An archived index describes the verified
-artifact and can exist while npm approval or publication is pending.
+artifact and can exist while npm approval or publication is pending. A failed release query only
+permits creation when the CLI explicitly reports that the release is absent. Existing draft releases
+are rejected. GitHub creates a temporary draft when uploading assets to a new release, so an
+interrupted creation can leave a draft; the release owner must inspect and resolve that specific
+draft before rerunning the archive job.
 
 ### Consumer lookup
 
