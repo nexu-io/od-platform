@@ -1,19 +1,20 @@
 import type { ErrorEvent, StackFrame, init } from "@sentry/browser";
 import type { Shell } from "../shell.ts";
+import { metricsRegistry } from "./metrics-registry.ts";
 
 let initialization: Promise<typeof import("@sentry/browser") | undefined> | undefined;
 type SentryOptions = NonNullable<Parameters<typeof init>[0]>;
 type TransactionEvent = Parameters<NonNullable<SentryOptions["beforeSendTransaction"]>>[0];
-const navigationAttributes = new Set(["country", "colo", "cache_status"]);
-const preloadAttributes = new Set(["unsaved", "outcome", "first_in_session"]);
-const noAttributes = new Set<string>();
-const recoveryAttributes = new Set(["unsaved", "outcome"]);
+const rumAttributeSets = new Map<string, ReadonlySet<string>>(
+  metricsRegistry
+    .filter(({ eventName }) => eventName.startsWith("od.shell."))
+    .map(({ eventName, allowedAttributes }) => [eventName, new Set<string>(allowedAttributes)]),
+);
 
 function rumAttributes(name: string) {
-  if (name.startsWith("od.shell.navigation.")) return navigationAttributes;
-  if (name === "od.shell.preload_error") return preloadAttributes;
-  if (name === "od.shell.release_mismatch") return noAttributes;
-  if (name === "od.shell.preload_retry_success") return recoveryAttributes;
+  return rumAttributeSets.get(
+    name.startsWith("od.shell.navigation.") ? "od.shell.navigation.${phase}" : name,
+  );
 }
 
 export function startSentry(settings: Shell["telemetry"]["sentry"], allowed: () => boolean) {

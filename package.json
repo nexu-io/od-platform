@@ -32,6 +32,7 @@
     "@opendesignai/harness": "0.4.0-alpha.0",
     "@types/node": "catalog:",
     "knip": "catalog:",
+    "oxc-parser": "0.160.0",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "typescript": "catalog:",

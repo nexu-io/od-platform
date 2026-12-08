@@ -36,6 +36,14 @@
       {
         "id": "FF-10",
         "run": "node scripts/check-temporary.ts"
+      },
+      {
+        "id": "FF-11",
+        "run": "node scripts/check-compat-baseline.ts"
+      },
+      {
+        "id": "FF-14",
+        "run": "node scripts/check-metrics.ts"
       }
     ]
   }

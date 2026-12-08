@@ -33,18 +33,49 @@ version=$(node scripts/releases/motion-release.ts install --store "$OD_MOTION_ST
   --artifact .compose/motion-release)
 node scripts/releases/motion-release.ts activate --store "$OD_MOTION_STORE" \
   --registry "$OD_REGISTRY_PATH" --host .compose/remote-shell \
-  --expect b4 --to "$version" --actor "$OPERATOR" --reason "$CHANGE_REFERENCE"
+  --environment local --expect-generation 0 \
+  --expect b4 --to "$version" --actor "$OPERATOR" --reason "$CHANGE_REFERENCE" \
+  --approval "$APPROVAL_REFERENCE"
 ```
 
 Pass one `--host` for each serving remote-capable shell build during a rollout.
 The CLI checks the mount and capability offer for the environment, declared dependency
 ranges against each host, and the installed file hashes before moving the pointer.
 If the
-current value differs from `--expect`, reread it using the `status` command and confirm
+current generation differs from `--expect-generation` or selected variant differs from `--expect`, reread it using the `status` command and confirm
 the intended change. Use `activate` with the retained release ID for a rollback to that
 release or `--to b4` to select the packaged Motion. The pointer and its audit history
-are updated in one rename. A process interrupted while holding the write lock can
+are updated in one rename. Every successful v2 mutation advances generation,
+including a rollback. A stale generation cannot update a pointer even if the
+selected release has returned to its old value. A process interrupted while holding the write lock can
 leave `.pointer-lock`. Confirm no writer is active before removing the directory.
+
+## Schema v2 and migration
+
+Use an isolated directory per environment and app. For the #104 Motion CLI,
+`status --store <directory> --environment <name>` returns the v2 record even
+when the persisted file is schema 1. File-store read-only commands may omit
+`--environment`; writes require the explicit scope. Set `--expect-generation` from that read.
+After upgrading every reader and stopping old writers, use
+`migrate --store <directory> --environment <name> --expect-generation <n>`.
+The format-only migration can be reversed using `rollback-migration` with the
+same options before any v2 write; afterwards a rollback must be a new
+generation to preserve audit history.
+
+`set-pointer` takes the same registry, host, actor, reason, approval and
+generation options as `activate`, plus `--pointer <json-file>` containing the
+v2 release state (stable, candidate, emergencyFallback, rolloutId, weight,
+kill, rules, hostFingerprint, approval). Host evidence and approval are
+computed from the CLI arguments, not trusted from the file. Candidate
+metadata is staged only; the #104 gateway selects stable or emergency on kill.
+The host cohort must be approved again through a new generation when changed.
+The DynamoDB adapter is code/unit-test only: optional CLI `--table` and
+`--region` select it for management operations, using the scoped key and local
+artifact directory. No live table or deployment wiring is provided.
+
+See [ADR 0001](adr/0001-app-release-pointer.md),
+[ADR 0002](adr/0002-pointer-storage.md), and
+[ADR 0003](adr/0003-pointer-cas-audit.md) for the storage contract and constraints.
 
 ## Rolling gateways
 
@@ -64,7 +95,7 @@ has been reviewed. Verify deployed archive access separately.
 
 ```sh
 node scripts/releases/motion-release.ts check-hosts \
-  --store "$OD_MOTION_STORE" --registry "$OD_REGISTRY_PATH" \
+  --store "$OD_MOTION_STORE" --environment local --registry "$OD_REGISTRY_PATH" \
   --host "$CURRENT_SHELL" --host "$NEXT_SHELL" --retained-host "$PREVIOUS_SHELL"
 ```
 

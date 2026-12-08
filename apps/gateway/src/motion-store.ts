@@ -4,28 +4,17 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context } from "hono";
 import { getMimeType } from "hono/utils/mime";
 import {
-  isRecord,
   isReleaseFile,
   isReleaseVersion,
   MOTION_RELEASES_PATH,
+  MOTION_PRODUCT,
   SHARED_BUILD_FILE,
 } from "../../../registry/motion-delivery.ts";
+import { readMotionFilePointer } from "./pointers/file.ts";
+import { selectedRelease } from "./pointers/model.ts";
 import { checkMotionHost, readMotionHost, readMotionRelease } from "./motion-metadata.ts";
 
 const noStore = { "Cache-Control": "no-store" };
-
-export interface MotionPointer {
-  schema: 1;
-  active: string | null;
-  audit: {
-    from: string | null;
-    to: string | null;
-    at: string;
-    actor: string;
-    reason: string;
-    hosts?: string[];
-  }[];
-}
 
 export async function readJson(file: string): Promise<unknown> {
   return JSON.parse(await readFile(file, "utf8")) as unknown;
@@ -35,58 +24,21 @@ export function releaseDirectory(root: string, version: string): string {
   return join(root, "releases", version);
 }
 
-function isTarget(target: unknown): target is string | null {
-  return target === null || isReleaseVersion(target);
-}
-
-export async function readMotionPointer(root: string): Promise<MotionPointer> {
-  let value: unknown;
-  try {
-    value = await readJson(join(root, "pointer.json"));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { schema: 1, active: null, audit: [] };
-    }
-    throw error;
-  }
-  if (
-    !isRecord(value) ||
-    value.schema !== 1 ||
-    !isTarget(value.active) ||
-    !Array.isArray(value.audit)
-  ) {
-    throw new Error("Invalid Motion release pointer");
-  }
-  let active: string | null = null;
-  for (const entry of value.audit as unknown[]) {
-    if (
-      !isRecord(entry) ||
-      entry.from !== active ||
-      !isTarget(entry.to) ||
-      typeof entry.at !== "string" ||
-      !Number.isFinite(Date.parse(entry.at)) ||
-      typeof entry.actor !== "string" ||
-      typeof entry.reason !== "string" ||
-      (entry.hosts !== undefined &&
-        (!Array.isArray(entry.hosts) || !entry.hosts.every(isReleaseVersion)))
-    ) {
-      throw new Error("Invalid Motion release audit");
-    }
-    active = entry.to;
-  }
-  if (active !== value.active) throw new Error("Motion pointer and audit disagree");
-  return value as unknown as MotionPointer;
-}
-
 export async function activeMotion(root: string, shell: string, service: string | undefined) {
   try {
-    const { active } = await readMotionPointer(root);
-    if (!active) return;
+    const pointer = await readMotionFilePointer(root, MOTION_PRODUCT);
+    const active = selectedRelease(pointer);
+    if (active === "b4") return;
     const [metadata, hostMetadata] = await Promise.all([
       readJson(join(releaseDirectory(root, active), "release.json")),
       readJson(join(shell, SHARED_BUILD_FILE)),
     ]);
     const host = readMotionHost(hostMetadata);
+    if (
+      pointer.audit.at(-1)?.source !== "legacy" &&
+      !pointer.hostFingerprint.includes(host.fingerprint)
+    )
+      throw new Error("Motion host fingerprint is not approved by the pointer");
     const release = readMotionRelease(metadata);
     if (release.version !== active)
       throw new Error("Motion release version does not match pointer");
