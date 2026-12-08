@@ -56,7 +56,7 @@ async function fixture(root: string) {
       JSON.stringify({ name: `@opendesignai/${name}`, version: "0.1.0-alpha.1", exports }),
     );
     writeFileSync(join(directory, "dist/index.d.ts"), declaration);
-    writeFileSync(join(directory, `dist/${entry}.d.ts`), "export type Other = string;\n");
+    writeFileSync(join(directory, `dist/${entry}.d.ts`), declaration);
     const stage = join(baseline, name);
     cpSync(directory, join(stage, "package"), { recursive: true });
     const packed = join(baseline, `${name}.tgz`);
@@ -138,27 +138,48 @@ syncBuiltinESMExports();
 }
 
 it.each([
-  ["removed export", "export declare function call(input: Input): string;", "", "call"],
-  ["changed required property", "required: string;", "required: number;", "required"],
-  ["added required property", "required: string;", "required: string;\n  added: number;", "added"],
-  ["changed return type", "): string;", "): number;", "call"],
+  [
+    "removed export",
+    "shell-sdk",
+    "index",
+    "export declare function call(input: Input): string;",
+    "",
+    "call",
+  ],
+  [
+    "changed required property",
+    "contracts",
+    "index",
+    "required: string;",
+    "required: number;",
+    "required",
+  ],
+  [
+    "added required property",
+    "contracts",
+    "testing",
+    "required: string;",
+    "required: string;\n  added: number;",
+    "added",
+  ],
+  ["changed return type", "shell-sdk", "react", "): string;", "): number;", "call"],
 ])(
-  "rejects a %s against npm even after updating the snapshots",
-  async (_, before, after, changed) => {
+  "rejects a %s in %s/%s even after updating the snapshots",
+  async (_, pkg, subpath, before, after, changed) => {
     using workspace = tempDirectory("published-api-");
     const { check } = await fixture(workspace.path);
     const initial = await check("--update");
     expect(initial.status).toBe(0);
-    const dir = join(workspace.path, "packages/shell-sdk");
-    const current = join(dir, "dist/index.d.ts");
-    const snapshot = join(dir, "api/shell-sdk.api.d.ts");
+    const dir = join(workspace.path, "packages", pkg);
+    const current = join(dir, `dist/${subpath}.d.ts`);
+    const snapshot = join(dir, `api/${pkg}${subpath === "index" ? "" : `-${subpath}`}.api.d.ts`);
     writeFileSync(current, declaration.replace(before, after));
     writeFileSync(snapshot, readFileSync(snapshot, "utf8").replace(before, after).trimEnd() + "\n");
     const result = await check();
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("API matches the snapshots (5 files).");
     expect(result.stderr).toContain(
-      "API published baseline check failed against @opendesignai/shell-sdk@0.1.0-alpha.1",
+      `API published baseline check failed against @opendesignai/${pkg}@0.1.0-alpha.1`,
     );
     expect(result.stderr).toContain(changed);
     const update = await check("--update");
@@ -166,6 +187,67 @@ it.each([
     expect(update.stderr).toContain("Not writing the API snapshots");
   },
 );
+
+it("checks publication and a valid PR base independently", async () => {
+  using workspace = tempDirectory("published-api-");
+  const { check } = await fixture(workspace.path);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: workspace.path,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  git("init", "--quiet");
+  const dir = join(workspace.path, "packages/shell-sdk");
+  const current = join(dir, "dist/index.d.ts");
+  const snapshot = join(dir, "api/shell-sdk.api.d.ts");
+  const commit = () => {
+    git("add", "packages");
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "-m",
+      "Fixture",
+    );
+    return git("rev-parse", "HEAD");
+  };
+  writeFileSync(
+    current,
+    declaration.replace("required: string;", "required: string; optional?: number;"),
+  );
+  expect((await check("--update")).status).toBe(0);
+  const base = commit();
+  commit();
+  writeFileSync(current, declaration);
+  writeFileSync(snapshot, readFileSync(snapshot, "utf8").replace("  optional?: number;\n", ""));
+  const unpublishedRegression = await check("--base", base);
+  expect(unpublishedRegression.status).toBe(1);
+  expect(unpublishedRegression.stderr).toContain("API base check: the build breaks the API");
+  expect(unpublishedRegression.stdout).toContain(
+    "API published baseline check: no breaking changes against @opendesignai/shell-sdk@0.1.0-alpha.1.",
+  );
+  expect(unpublishedRegression.stdout).toContain("API matches the snapshots (5 files).");
+
+  writeFileSync(current, declaration.replace("required: string;", "required: number;"));
+  writeFileSync(
+    snapshot,
+    readFileSync(snapshot, "utf8").replace("required: string;", "required: number;"),
+  );
+  const changedBase = commit();
+  commit();
+  const publishedRegression = await check("--base", changedBase);
+  expect(publishedRegression.status).toBe(1);
+  expect(publishedRegression.stdout).toContain("API base check: no breaking changes against base");
+  expect(publishedRegression.stdout).toContain("API matches the snapshots (5 files).");
+  expect(publishedRegression.stderr).toContain(
+    "API published baseline check failed against @opendesignai/shell-sdk@0.1.0-alpha.1",
+  );
+});
 
 it("allows an optional property and refuses a missing npm publication record", async () => {
   using workspace = tempDirectory("published-api-");
@@ -292,4 +374,23 @@ console.log(JSON.stringify(await buildGatewayInventory(${JSON.stringify(workspac
   const repeated = await run(driver);
   expect(repeated.status).toBe(0);
   expect(repeated.stdout).toBe(result.stdout);
+  const current = join(workspace.path, "packages/shell-sdk/dist/index.d.ts");
+  writeFileSync(current, declaration.replace("): string;", "): number;"));
+  const incompatible = await run(driver);
+  expect(incompatible.status).toBe(1);
+  expect(incompatible.stderr).toContain("Published API compatibility failed");
+  writeFileSync(current, declaration);
+  const missingSnapshot = join(workspace.path, "packages/contracts/api/contracts-testing.api.d.ts");
+  const contents = readFileSync(missingSnapshot, "utf8");
+  rmSync(missingSnapshot);
+  const incomplete = await run(driver);
+  expect(incomplete.status).toBe(1);
+  expect(incomplete.stderr).toContain("Missing contracts API snapshots");
+  writeFileSync(missingSnapshot, contents);
+  rmSync(join(workspace.path, "baseline/shell-sdk.tgz"));
+  const unavailable = await run(driver);
+  expect(unavailable.status).toBe(1);
+  expect(unavailable.stderr).toContain(
+    "Cannot retrieve published tarball for @opendesignai/shell-sdk@0.1.0-alpha.1",
+  );
 });

@@ -40,13 +40,13 @@ function manifest(text: string, name: string): Package {
   return { name, version: pkg.version, exports: pkg.exports };
 }
 
-function registryBytes(url: URL) {
+function registryBytes(url: URL, accept?: string) {
   return new Promise<Buffer>((resolve, reject) => {
     const request = get(
       url,
       {
         signal: AbortSignal.timeout(30_000),
-        headers: { Accept: "application/json" },
+        ...(accept && { headers: { Accept: accept } }),
       },
       (response) => {
         if (response.statusCode !== 200) {
@@ -68,7 +68,9 @@ async function latestPublishedVersion(name: string) {
   let data: unknown;
   try {
     data = JSON.parse(
-      (await registryBytes(new URL(encodeURIComponent(name), REGISTRY))).toString("utf8"),
+      (
+        await registryBytes(new URL(encodeURIComponent(name), REGISTRY), "application/json")
+      ).toString("utf8"),
     ) as unknown;
   } catch (cause) {
     throw new Error(`Cannot read published version record for ${name} from ${REGISTRY}`, { cause });
@@ -166,7 +168,7 @@ function compareSchema(before: unknown, after: unknown, path: string): string[] 
       }
       return members;
     }
-    if (key === "items" || key === "not" || key === "additionalProperties") {
+    if (key === "items" || key === "additionalProperties") {
       return compareSchema(oldValue, newValue, `${path}.${key}`);
     }
     return isDeepStrictEqual(oldValue, newValue) ? [] : [`Changed schema at ${path}.${key}`];
