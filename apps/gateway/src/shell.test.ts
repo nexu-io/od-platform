@@ -443,25 +443,28 @@ describe("gateway shell", () => {
     });
 
     it.each([
-      ["/assets/app-aB2_cD3-.js", "fixture script"],
-      ["/assets/help.html", "<!doctype html><title>Help</title>"],
-      ["/api/other/projects", "upstream HTML"],
-    ])("omits the configured headers from %s", async (path, body) => {
-      const app = createGateway({
-        registry,
-        shellDir,
-        shellHeaders,
-        fetch: async () =>
-          new Response("upstream HTML", { headers: { "Content-Type": "text/html" } }),
-      });
-      const response = await app.request(path, { headers: accept });
-      expect(response.status).toBe(200);
-      expect(response.headers.has("link")).toBe(false);
-      expect(response.headers.has("origin-agent-cluster")).toBe(false);
-      expect(response.headers.has("referrer-policy")).toBe(false);
-      expect(response.headers.has("x-content-type-options")).toBe(false);
-      expect(await response.text()).toBe(body);
-    });
+      ["/assets/app-aB2_cD3-.js", "fixture script", "nosniff"],
+      ["/assets/help.html", "<!doctype html><title>Help</title>", null],
+      ["/api/other/projects", "upstream HTML", null],
+    ] as const)(
+      "omits document-specific headers from %s",
+      async (path, body, contentTypeOptions) => {
+        const app = createGateway({
+          registry,
+          shellDir,
+          shellHeaders,
+          fetch: async () =>
+            new Response("upstream HTML", { headers: { "Content-Type": "text/html" } }),
+        });
+        const response = await app.request(path, { headers: accept });
+        expect(response.status).toBe(200);
+        expect(response.headers.has("link")).toBe(false);
+        expect(response.headers.has("origin-agent-cluster")).toBe(false);
+        expect(response.headers.has("referrer-policy")).toBe(false);
+        expect(response.headers.get("x-content-type-options")).toBe(contentTypeOptions);
+        expect(await response.text()).toBe(body);
+      },
+    );
 
     it("omits the headers when the shell middleware has no header settings", async () => {
       const response = await gateway().request("/", { method: "HEAD", headers: accept });

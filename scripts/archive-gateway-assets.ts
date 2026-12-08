@@ -5,7 +5,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { isRecord } from "../registry/motion-delivery.ts";
 import { RELEASE_DIGEST } from "../registry/release.ts";
 import { assetArchiveBucket as bucket, assetArchiveRegion as region } from "./lib/env.ts";
-import { shellAssetHashes } from "./lib/gateway-inventory.ts";
+import { fileSha256, shellAssetHashes } from "./lib/gateway-inventory.ts";
 import { assertPublicTree } from "./lib/public-tree.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
@@ -26,12 +26,8 @@ const aws = [
   "--cli-read-timeout",
   "30",
   "s3api",
-  "put-object",
-  "--bucket",
-  bucket,
-  "--if-none-match",
-  "*",
 ];
+const target = ["--bucket", bucket];
 
 assertPublicTree(imageFiles);
 
@@ -49,10 +45,14 @@ if (
   throw new Error("The immutable assets do not match the release manifest");
 }
 
-async function put(key: string, file: string, contentType?: string) {
+async function put(key: string, file: string, sha256: string, contentType?: string) {
   try {
     await exec("aws", [
       ...aws,
+      "put-object",
+      ...target,
+      "--if-none-match",
+      "*",
       "--key",
       key,
       "--body",
@@ -61,23 +61,29 @@ async function put(key: string, file: string, contentType?: string) {
     ]);
     return true;
   } catch (error) {
-    if (
+    if (!(
       error instanceof Error &&
       "stderr" in error &&
       typeof error.stderr === "string" &&
       /\(PreconditionFailed\).*PutObject/.test(error.stderr)
-    ) {
-      return false;
-    }
-    throw error;
+    ))
+      throw error;
   }
+  using existing = tempDirectory("od-gateway-archive-");
+  const downloaded = join(existing.path, "object");
+  await exec("aws", [...aws, "get-object", ...target, "--key", key, downloaded]);
+  const actual = fileSha256(downloaded);
+  if (actual !== sha256) {
+    throw new Error(`Archive digest mismatch for ${key}: expected ${sha256}, got ${actual}`);
+  }
+  return false;
 }
 
-const keys = Object.keys(assets);
+const entries = Object.entries(assets);
 let uploaded = 0;
-for (let start = 0; start < keys.length; start += 8) {
+for (let start = 0; start < entries.length; start += 8) {
   const results = await Promise.allSettled(
-    keys.slice(start, start + 8).map((key) => put(key, join(imageFiles, key))),
+    entries.slice(start, start + 8).map(([key, sha256]) => put(key, join(imageFiles, key), sha256)),
   );
   for (const result of results) {
     if (result.status === "rejected") throw result.reason;
@@ -88,7 +94,12 @@ for (let start = 0; start < keys.length; start += 8) {
 using staging = tempDirectory("od-gateway-release-");
 const manifest = join(staging.path, "release-manifest.json");
 await writeFile(manifest, JSON.stringify({ ...inventory, releaseId }) + "\n");
-await put(`assets/.od-releases/${releaseId}/manifest.json`, manifest, "application/json");
+await put(
+  `assets/.od-releases/${releaseId}/manifest.json`,
+  manifest,
+  fileSha256(manifest),
+  "application/json",
+);
 console.log(
-  `Gateway archive complete for ${releaseId}: ${uploaded} assets written, ${keys.length - uploaded} already present`,
+  `Gateway archive complete for ${releaseId}: ${uploaded} assets written, ${entries.length - uploaded} already present and verified`,
 );

@@ -4,7 +4,6 @@ import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { isInAppPath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
-import { getMimeType } from "hono/utils/mime";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 import { HASHED_ASSET, IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
@@ -16,6 +15,7 @@ import {
 } from "../../../registry/shell-routes.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import type { AssetArchive } from "./asset-archive.ts";
+import { assetMimeType, setAssetHeaders } from "./asset-headers.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
 import { withImportMapHash, type MotionStartupReader } from "./motion-document.ts";
@@ -180,11 +180,10 @@ export function serveShell<E extends Env>(
       response = await serveStatic<E>({ path: file.real })(c, next);
     }
     if (response) {
-      const mime = getMimeType(file.filename) || "application/octet-stream";
-      response.headers.set("Content-Type", mime);
-      let cache = "no-cache";
+      const mime = assetMimeType(file.filename) || "application/octet-stream";
       if (mime.startsWith("text/html")) {
-        cache = "no-store";
+        response.headers.set("Content-Type", mime);
+        response.headers.set("Cache-Control", "no-store");
         if (headers && (response.ok || notFound) && isIndex) {
           for (const origin of headers.preconnectOrigins ?? []) {
             response.headers.append("Link", `<${origin}>; rel="preconnect"; crossorigin`);
@@ -200,9 +199,13 @@ export function serveShell<E extends Env>(
         if (colo) timing.push(`odColo;desc=${colo.toUpperCase()}`);
         if (country && /^(?:[A-Z]{2}|T1)$/.test(country)) timing.push(`odCountry;desc=${country}`);
         response.headers.append("Server-Timing", timing.join(", "));
-      } else if (!response.ok) cache = "no-store";
-      else if (hashed) cache = IMMUTABLE_ASSET_CACHE;
-      response.headers.set("Cache-Control", cache);
+      } else {
+        setAssetHeaders(
+          response.headers,
+          mime,
+          !response.ok ? "no-store" : hashed ? IMMUTABLE_ASSET_CACHE : "no-cache",
+        );
+      }
     }
     return response;
   };

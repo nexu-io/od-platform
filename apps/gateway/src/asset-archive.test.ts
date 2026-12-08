@@ -121,6 +121,67 @@ it.each([
   ]);
 });
 
+it.each([
+  ["js", "text/javascript; charset=utf-8", null],
+  ["css", "text/css; charset=utf-8", null],
+  ["m4a", "audio/mp4", null],
+  ["png", "image/png", null],
+  ["svg", "image/svg+xml; charset=utf-8", "sandbox; default-src 'none'"],
+] as const)(
+  "serves %s with matching headers from every asset source",
+  async (extension, mime, csp) => {
+    const root = await mkdtemp(join(tmpdir(), "archive-headers-"));
+    try {
+      const shellDir = join(root, "shell");
+      const motionStore = join(root, "motion");
+      const version = "a".repeat(64);
+      const files = join(motionStore, "releases", version, "files");
+      const local = `local-ABCDEFGH.${extension}`;
+      const retained = `retained-ABCDEFGH.${extension}`;
+      const archived = `archived-ABCDEFGH.${extension}`;
+      await mkdir(join(shellDir, "assets"), { recursive: true });
+      await mkdir(join(shellDir, RETAINED_ASSETS, "assets"), { recursive: true });
+      await mkdir(files, { recursive: true });
+      const payload = "asset fixture";
+      await writeFile(join(shellDir, "assets", local), payload);
+      await writeFile(join(shellDir, RETAINED_ASSETS, "assets", retained), payload);
+      await writeFile(join(files, local), payload);
+      const send = mockSend().mockImplementation(async () => body(payload));
+      const app = createGateway({
+        registry: { products: [] },
+        shellDir,
+        motionStore,
+        assetArchive: readAssetArchive()!,
+      });
+      for (const method of ["GET", "HEAD"]) {
+        for (const path of [
+          `/assets/${local}`,
+          `/assets/${retained}`,
+          `/assets/${archived}`,
+          `/__od/motion/${version}/${local}`,
+        ]) {
+          const response = await app.request(path, { method });
+          expect(response.status).toBe(200);
+          expect(response.headers.get("content-type")).toBe(mime);
+          expect(response.headers.get("cache-control")).toBe(IMMUTABLE_ASSET_CACHE);
+          expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+          expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+          expect(response.headers.get("content-security-policy")).toBe(csp);
+          expect(response.headers.get("content-length")).toBe(String(payload.length));
+          expect(await response.text()).toBe(method === "GET" ? payload : "");
+        }
+      }
+      expect(send.mock.calls.map(([command]) => command.input.Key)).toEqual([
+        `assets/${archived}`,
+        `assets/${archived}`,
+      ]);
+      await vi.waitFor(() => expect(metrics()).toEqual(["hit", "hit"]));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 describe("archive scheduling", () => {
   it("starts requests immediately below the concurrency limit", async () => {
     limits(3, 2);
