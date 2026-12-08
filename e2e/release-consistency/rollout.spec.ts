@@ -2,7 +2,6 @@ import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../registry/campaign-schema.ts";
 import { RELEASE_HEADER, RELEASE_META } from "../../registry/release.ts";
-import { expectNotReloaded, markPage } from "../tests/helpers.ts";
 import { createCluster } from "./cluster.ts";
 
 async function expectLocaleHint(page: Page, locale: string, asset?: string) {
@@ -80,7 +79,10 @@ test("serves both release asset graphs across a rolling deployment and rollback"
     await cluster.replace(1, "A");
     cluster.route(undefined);
     const oldTab = await open(a.digest, true);
-    await markPage(oldTab);
+    const navigations: string[] = [];
+    oldTab.on("request", (outgoing) => {
+      if (outgoing.isNavigationRequest()) navigations.push(new URL(outgoing.url()).pathname);
+    });
 
     // Stage the candidate graph before serving its first document.
     cluster.publish("B");
@@ -99,7 +101,7 @@ test("serves both release asset graphs across a rolling deployment and rollback"
     await cluster.checkAssets();
     await oldTab.locator('a[href="/settings/help"]').click();
     await expect(oldTab).toHaveURL(`${cluster.origin}/settings/help`);
-    await expectNotReloaded(oldTab);
+    expect(navigations).toEqual([]);
 
     const refresh = oldTab.waitForResponse(
       (response) =>
@@ -114,7 +116,7 @@ test("serves both release asset graphs across a rolling deployment and rollback"
     expect(changed.request().headers()[RELEASE_HEADER]).toBe(a.digest);
     expect(changed.headers()[RELEASE_HEADER]).toBe(b.digest);
     expect(await changed.finished()).toBeNull();
-    await expectNotReloaded(oldTab);
+    expect(navigations).toEqual([]);
 
     const navigation = oldTab.waitForResponse(
       (response) =>
@@ -124,6 +126,7 @@ test("serves both release asset graphs across a rolling deployment and rollback"
     await oldTab.locator('a[href="/settings/appearance"]').click();
     const upgraded = await navigation;
     expect(upgraded.headers()[RELEASE_HEADER]).toBe(b.digest);
+    expect(navigations).toEqual(["/settings/appearance"]);
     await expect(oldTab.locator(`meta[name="${RELEASE_META}"]`)).toHaveAttribute(
       "content",
       b.digest,
