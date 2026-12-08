@@ -16,6 +16,8 @@ export const registryPath: string | URL =
 export const campaignsPath: string | URL =
   process.env.OD_CAMPAIGNS_PATH ?? new URL("../../../registry/campaigns.json", import.meta.url);
 
+export const deployment = process.env.OD_DEPLOYMENT_ENV ?? "";
+
 export const shellDir = process.env.OD_SHELL_DIR;
 export const motionStore = process.env.OD_MOTION_STORE;
 

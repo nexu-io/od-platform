@@ -6,6 +6,7 @@ import { readAssetArchive } from "./asset-archive.ts";
 import { createGateway } from "./app.ts";
 import {
   campaignsPath,
+  deployment,
   motionStore,
   readPort,
   readReleaseId,
@@ -39,6 +40,7 @@ const registry = parseRegistry(await readFile(registryPath, "utf8"));
 let draining = false;
 const app = createGateway({
   registry,
+  deployment,
   campaignsPath,
   ...(shellDir ? { shellDir } : {}),
   ...(motionStore ? { motionStore } : {}),
