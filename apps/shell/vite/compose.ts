@@ -111,11 +111,22 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
             continue;
           }
           const path = await this.resolve(specifier, file);
-          const chunk = Object.values(bundle).find(
+          const entry = Object.values(bundle).find(
             (output) => output.type === "chunk" && output.facadeModuleId === path?.id,
           );
-          if (chunk) preload.push(`/${chunk.fileName}`);
-          else this.error(`${packageName}: no emitted chunk for preload ${expose}`);
+          if (entry?.type !== "chunk" || !path) {
+            this.error(`${packageName}: no emitted chunk for preload ${expose}`);
+          }
+          const [importedFile] = entry.imports;
+          const implementation =
+            importedFile && entry.moduleIds.length === 0 && entry.imports.length === 1
+              ? bundle[importedFile]
+              : undefined;
+          const chunk =
+            implementation?.type === "chunk" && implementation.moduleIds.includes(path.id)
+              ? implementation
+              : entry;
+          preload.push(`/${chunk.fileName}`);
         }
         startup[manifest.name] = {
           preload,
