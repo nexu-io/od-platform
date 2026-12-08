@@ -5,11 +5,18 @@ import {
   MOTION_RELEASE_SCRIPT,
   motionReleaseBase,
   type MotionDocumentRelease,
+  type SharedSpecifier,
 } from "../../../registry/motion-delivery.ts";
 import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
 import { legacySettingsLocation } from "../../shell/src/ui/settings/sections.ts";
 import { activeMotion } from "./motion-store.ts";
 import type { PublishedRegistry } from "./registry.ts";
+
+const EXPLORE_SHARED_HINTS: readonly SharedSpecifier[] = [
+  "react-router",
+  "@opendesignai/shell-sdk/react",
+  "react-dom",
+];
 
 export function motionStartupReader(store: string, shell: string) {
   return (registry: PublishedRegistry) => activeMotion(store, shell, registry.services?.product);
@@ -58,11 +65,19 @@ export function motionDocumentHead(
   const route = path.split("/")[2] || "explore";
   const graph = release.routes[route === "explore" || route === "editor" ? route : "default"];
 
+  const preload = inMotion ? graph.preload.map(url) : [];
+  if (inMotion && route === "explore") {
+    for (const name of EXPLORE_SHARED_HINTS) {
+      const { url: href } = host.imports[name];
+      if (Object.hasOwn(release.shared, name) && !preload.includes(href)) preload.push(href);
+    }
+  }
+
   return {
     map: JSON.stringify(map),
     configId: MOTION_RELEASE_SCRIPT,
     config,
-    preload: inMotion ? graph.preload.map(url) : [],
+    preload,
     styles: inMotion ? graph.styles.slice(0, 2).map(url) : [],
     loading: inMotion ? release.manifest.od.app?.loading : undefined,
   };

@@ -76,7 +76,7 @@ describe("composeProducts", () => {
     expect(empty.server.fs.allow).not.toContain(alpha);
   });
 
-  it("preloads the mount implementation behind a re-export facade and keeps other preloads", async ({
+  it("preloads the mount implementation and keeps packaged startup markup in the document data", async ({
     onTestFinished,
   }) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "od-preload-")));
@@ -105,7 +105,16 @@ describe("composeProducts", () => {
         od: {
           kind: "product",
           capabilities: [],
-          app: { mount: { expose: "./App", version: "1" }, preload: ["./App", "./Extra"] },
+          app: {
+            mount: { expose: "./App", version: "1" },
+            preload: ["./App", "./Extra"],
+            loading: {
+              version: "1",
+              html: "<div>Fixture startup</div>",
+              css: "",
+              providesHeader: true,
+            },
+          },
         },
       }),
     );
@@ -119,6 +128,7 @@ describe("composeProducts", () => {
 
     await build({
       root,
+      mode: "motion-remote",
       configFile: false,
       logLevel: "silent",
       plugins: [composeProducts(file)],
@@ -143,5 +153,11 @@ describe("composeProducts", () => {
     expect(readFileSync(join(dist, "assets", facade), "utf8")).toContain(`./${implementation}`);
     const startup = JSON.parse(readFileSync(join(dist, STARTUP_ASSET), "utf8")) as DocumentStartup;
     expect(startup.fixture?.preload).toEqual([`/assets/${implementation}`, `/assets/${extra}`]);
+    expect(startup.fixture?.loading?.html).toContain("Fixture startup");
+    const entry = assets.find((name) => name.startsWith("entry-"));
+    assert(entry);
+    const script = readFileSync(join(dist, "assets", entry), "utf8");
+    expect(script).toContain("providesHeader");
+    expect(script).not.toContain("Fixture startup");
   });
 });

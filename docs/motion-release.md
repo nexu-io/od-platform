@@ -74,7 +74,12 @@ configured while serving B4 so older import-map documents can still download the
 The release commands never delete installed versions.
 
 The document binds the exact Motion release and shared shell exports before the first
-module. The gateway emits only the startup hints for the requested route. Shell navigation
+module. The gateway emits startup hints for the requested route. Direct Explore pages also
+hint up to three mapped shared modules used by the release. The independent artifact groups
+Explore-only static modules and keeps modules used by other routes separate. Remote-capable
+shell builds keep packaged startup HTML and CSS in the document startup data. The initial
+shell JavaScript carries the fallback mount manifest and its header presentation flag.
+Shell navigation
 reuses the document's binding and keeps the mount and unmount lifecycle. Missing or
 incompatible metadata falls back to B4. Module failures show the release ID prefix and
 offer a full reload because the browser can cache a failed module resolution.

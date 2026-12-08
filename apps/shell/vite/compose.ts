@@ -48,10 +48,12 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
       : [{ ...product, needsService }];
   });
   let building = false;
+  let compactStartup = false;
   return {
     name: "od:compose-products",
-    config(config, { command }) {
+    config(config, { command, mode }) {
       building = command === "build";
+      compactStartup = building && mode === "motion-remote";
       if (command !== "serve" || products.length === 0) return;
       const allow = new Set(products.map(({ packageDir }) => packageDir));
       if (!config.server?.fs?.allow) {
@@ -72,11 +74,15 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
     },
     load(id) {
       if (id !== RESOLVED_ID) return null;
-      const entries = products.map(
-        ({ packageName, manifest, specifier }) =>
-          `  { packageName: ${JSON.stringify(packageName)}, manifest: ${JSON.stringify(manifest)}, ` +
-          `load: () => import(${JSON.stringify(specifier)}) },`,
-      );
+      const entries = products.map(({ packageName, manifest, specifier }) => {
+        const metadata = compactStartup
+          ? `...${JSON.stringify(withoutStartupMarkup(manifest))}`
+          : `manifest: ${JSON.stringify(manifest)}`;
+        return (
+          `  { packageName: ${JSON.stringify(packageName)}, ${metadata}, ` +
+          `load: () => import(${JSON.stringify(specifier)}) },`
+        );
+      });
       return `export const packageProducts = [\n${entries.join("\n")}\n];\n`;
     },
     async buildStart() {
@@ -138,6 +144,16 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
         this.emitFile({ type: "asset", fileName: STARTUP_ASSET, source: JSON.stringify(startup) });
       }
     },
+  };
+}
+
+function withoutStartupMarkup(manifest: ProductManifest) {
+  const app = manifest.od.app;
+  if (!app?.loading) return { manifest };
+  const { loading, ...mount } = app;
+  return {
+    manifest: { ...manifest, od: { ...manifest.od, app: mount } },
+    ...(loading.providesHeader && { providesHeader: true }),
   };
 }
 

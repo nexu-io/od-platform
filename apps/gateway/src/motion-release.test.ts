@@ -40,7 +40,7 @@ const body = {
     },
   },
   files: { "App.js": digest(payload), "app.css": digest(""), "clip.m4a": digest(audio) },
-  shared: { react: "^19.0.0", "react-dom/client": "^19.0.0" },
+  shared: { react: "^19.0.0", "react-dom/client": "^19.0.0", "react-router": "^19.0.0" },
 };
 
 async function writeJson(file: string, data: unknown) {
@@ -178,7 +178,11 @@ it("binds each document to one release and keeps old URLs available across rollb
   expect(await (await app.request("/__od/registry")).text()).not.toContain(a.version);
 
   switchTo(a.version, b.version);
-  expect(await (await app.request("/motion/explore")).text()).toContain(`${b.version}/App.js`);
+  const explore = await (await app.request("/motion/explore")).text();
+  expect(explore).toContain(`${b.version}/App.js`);
+  expect(explore).toContain('rel="modulepreload" href="/assets/shared-12345678.js"');
+  const editor = await (await app.request("/motion/editor")).text();
+  expect(editor).not.toContain('rel="modulepreload" href="/assets/shared-12345678.js"');
   const asset = await app.request(`/__od/motion/${a.version}/App.js`);
   expect(await asset.text()).toBe(payload);
   expect(asset.headers.get("Content-Type")).toMatch(/^text\/javascript/);

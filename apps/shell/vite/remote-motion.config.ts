@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
-import { defineConfig, type Plugin } from "vite";
+import { basename, dirname, resolve } from "node:path";
+import { defineConfig, normalizePath, type Plugin, type Rolldown } from "vite";
 import {
   MOTION_PACKAGE,
   isReleaseFile,
@@ -14,6 +14,7 @@ if (!compositionFile) throw new Error("Compose the Motion package before buildin
 const require = createRequire(compositionFile);
 const metadata = require.resolve(`${MOTION_PACKAGE}/open-design.json`);
 const entry = resolve(dirname(metadata), "App.js");
+const distribution = `${normalizePath(dirname(entry))}/`;
 const peers = JSON.parse(readFileSync(resolve(dirname(entry), "../package.json"), "utf8")) as {
   peerDependencies: Record<string, string>;
 };
@@ -50,6 +51,22 @@ function motionMetadata(): Plugin {
   };
 }
 
+function exploreChunk(id: string, context: Rolldown.ChunkingContext) {
+  if (!id.startsWith(distribution) || !id.endsWith(".js")) return;
+  const callers = new Set([id]);
+  let explore = false;
+  for (const caller of callers) {
+    const module = context.getModuleInfo(caller);
+    if (!module || module.isEntry) return;
+    const isExplore = /^ExploreStudios-[\w-]+\.js$/.test(basename(caller));
+    // A shared module in this group would load the Explore view on its other routes.
+    if (module.dynamicImporters.length > 0 && !isExplore) return;
+    explore ||= isExplore;
+    for (const importer of module.importers) callers.add(importer);
+  }
+  if (explore) return "ExploreStudios";
+}
+
 export default defineConfig({
   base: "./",
   publicDir: false,
@@ -62,7 +79,12 @@ export default defineConfig({
       input: { App: entry },
       external: (id) =>
         sharedSpecifiers.some((name) => id === name || id.startsWith(`${sharedPackage(name)}/`)),
-      preserveEntrySignatures: "strict",
+      preserveEntrySignatures: "allow-extension",
+      output: {
+        codeSplitting: {
+          groups: [{ name: exploreChunk, includeDependenciesRecursively: false }],
+        },
+      },
     },
   },
 });

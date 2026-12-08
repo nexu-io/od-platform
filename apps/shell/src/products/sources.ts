@@ -19,6 +19,7 @@ export interface RegistryProduct {
 export interface ProductSource {
   kind: "package" | "remote" | "dev";
   version?: string;
+  providesHeader?: boolean;
   dev?: {
     devRuntimeVersion: string | undefined;
     contractsVersion: string | undefined;
@@ -37,6 +38,7 @@ export interface ProductLoader {
 /** A composed package, as `virtual:od-products` lists it. */
 export interface PackageProduct {
   packageName: string;
+  providesHeader?: boolean;
   manifest: unknown;
   load: () => Promise<unknown>;
 }
@@ -54,6 +56,7 @@ export function packageLoader(products: readonly PackageProduct[]): ProductLoade
     byName.set(manifest.name, {
       kind: "package",
       manifest: product.manifest,
+      ...(product.providesHeader && { providesHeader: true }),
       load: (requested) =>
         requested === expose
           ? product.load()

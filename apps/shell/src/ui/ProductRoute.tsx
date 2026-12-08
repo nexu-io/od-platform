@@ -100,7 +100,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const [ready, setReady] = useState(false);
   const [presented, setPresented] = useState(false);
   const [startup] = useState(() => usesProductStartup(product));
-  const requireHeader = product.manifest?.od.app?.loading?.providesHeader === true;
+  const requireHeader = providesHeader(product);
   const activeRoute = useBrowserPathname().split("/")[1] === product.name;
   useLayoutEffect(() => {
     if (!ready || presented) return;
@@ -268,10 +268,14 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   );
 }
 
-function usesProductStartup(product: ShellProduct) {
-  return Boolean(
-    product.manifest?.od.app?.loading?.providesHeader || hasInjectedStartup(product.name),
+function providesHeader(product: ShellProduct): boolean {
+  return (
+    product.source?.providesHeader ?? product.manifest?.od.app?.loading?.providesHeader ?? false
   );
+}
+
+function usesProductStartup(product: ShellProduct) {
+  return providesHeader(product) || hasInjectedStartup(product.name);
 }
 
 function ProductStartup({ product }: { product: string }) {
