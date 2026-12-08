@@ -413,6 +413,33 @@ describe("gateway shell", () => {
     });
   });
 
+  it("appends document timing and exposes only coarse Cloudflare dimensions", async () => {
+    const app = createGateway({
+      registry,
+      shellDir,
+      shellHeaders: {
+        preconnectOrigins: [],
+        originAgentCluster: false,
+        documentHeaders: {
+          "Server-Timing": "existing;dur=2",
+        },
+      },
+    });
+    const headers = { "CF-Ray": "1234567890abcdef-sjc", "CF-IPCountry": "us" };
+    const document = await app.request("/motion/explore", { headers });
+    expect(document.headers.get("Server-Timing")).toMatch(
+      /^existing;dur=2, odGateway;dur=\d+\.\d{2}, odColo;desc=SJC, odCountry;desc=US$/,
+    );
+    const invalid = await app.request("/motion/explore", {
+      headers: { "CF-Ray": "local-connect-SJC", "CF-IPCountry": "192.0.2.1" },
+    });
+    expect(invalid.headers.get("Server-Timing")).toMatch(
+      /^existing;dur=2, odGateway;dur=\d+\.\d{2}$/,
+    );
+    const asset = await app.request("/assets/app-aB2_cD3-.js", { headers });
+    expect(asset.headers.has("Server-Timing")).toBe(false);
+  });
+
   it("serves the shell after its configured directory appears", async () => {
     const lateDir = join(tempDir, "late");
     const app = createGateway({ registry, shellDir: lateDir });

@@ -65,6 +65,7 @@ describe("validateRegistry", () => {
     [{ services: { auth: "/auth?query=1" } }, "services.auth"],
     [{ services: { auth: "/auth#fragment" } }, "services.auth"],
     [{ telemetry: [] }, "telemetry must be an object"],
+    [{ telemetry: { navigationSampleRate: 2 } }, "telemetry.navigationSampleRate"],
     [{ telemetry: { sentry: { dsn: "https://telemetry.invalid/123" } } }, "telemetry.sentry.dsn"],
     [{ telemetry: { sentry: { tracesSampleRate: 2 } } }, "telemetry.sentry.tracesSampleRate"],
     [{ telemetry: { sentry: { privateField: "example" } } }, "telemetry.sentry.privateField"],

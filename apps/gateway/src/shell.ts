@@ -92,6 +92,7 @@ export function serveShell<E extends Env>(
   const products = new Set(registry.products.map(({ name }) => name));
   const redirects = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
   return async (c, next) => {
+    const started = performance.now();
     const path = c.req.path;
     if (RESERVED_PATH.test(path) || path.includes("/.")) return next();
     const lowerPath = path.toLowerCase();
@@ -174,6 +175,12 @@ export function serveShell<E extends Env>(
             response.headers.set(name, value);
           }
         }
+        const timing = [`odGateway;dur=${(performance.now() - started).toFixed(2)}`];
+        const colo = /^[0-9a-f]{16,32}-([a-z]{3})$/i.exec(c.req.header("CF-Ray") ?? "")?.[1];
+        const country = c.req.header("CF-IPCountry")?.toUpperCase();
+        if (colo) timing.push(`odColo;desc=${colo.toUpperCase()}`);
+        if (country && /^(?:[A-Z]{2}|T1)$/.test(country)) timing.push(`odCountry;desc=${country}`);
+        response.headers.append("Server-Timing", timing.join(", "));
       } else if (!response.ok) cache = "no-store";
       else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
       response.headers.set("Cache-Control", cache);

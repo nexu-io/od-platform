@@ -399,6 +399,12 @@ use `POST <services.product>/diagnostics/events`. Sentry initializes once per pa
 registry supplies `telemetry.sentry.dsn`. Its environment, release and trace sampling rate come
 from the same settings.
 
+The shell sends document timing distributions to Sentry Metrics for 1% of browser tab sessions
+by default. The document's `Server-Timing` can supply gateway and Cloudflare durations, country,
+colo, and cache status. Set `telemetry.navigationSampleRate` to `0` in the registry to pause
+document timings. Vite preload error and recovery counters use the same Sentry project, with
+the existing tracking preference and Do Not Track applied independently of the timing sample.
+
 ### Shell language
 
 The shell starts with the saved `od.shell.v1.locale` preference, migrated on demand from

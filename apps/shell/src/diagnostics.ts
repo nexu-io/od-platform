@@ -18,6 +18,8 @@ export type ShellEvent =
 
 const enabled = import.meta.env.VITE_OD_DIAGNOSTICS === "1";
 const events: (ShellEvent & { at: number })[] = [];
+type MountResult = { type: "mounted" | "mount-failed"; product: string };
+let mountListener: ((event: MountResult) => void) | undefined;
 
 if (enabled) {
   Object.defineProperty(window, "odShellDiagnostics", { value: { events }, configurable: false });
@@ -25,6 +27,16 @@ if (enabled) {
 
 export function record(event: ShellEvent): void {
   if (enabled) events.push({ ...event, at: performance.now() });
+  if (event.type === "mounted" || event.type === "mount-failed") {
+    mountListener?.({ type: event.type, product: event.product });
+  }
+}
+
+export function observeMount(listener: (event: MountResult) => void) {
+  mountListener = listener;
+  return () => {
+    mountListener = undefined;
+  };
 }
 
 /**

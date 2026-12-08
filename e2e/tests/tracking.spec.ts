@@ -1,8 +1,9 @@
-import { createServer } from "node:http";
+import { createServer, get, type IncomingMessage } from "node:http";
+import { pipeline } from "node:stream/promises";
 import { productApiPrefix } from "@opendesignai/contracts";
 import { expect, test as base, type Page } from "@playwright/test";
 import registry from "../registry.json" with { type: "json" };
-import { shellEvents } from "./helpers.ts";
+import { shellEvents, storeValues } from "./helpers.ts";
 
 const product = "alpha";
 const prefix = `${productApiPrefix(product)}/fixture-telemetry`;
@@ -11,6 +12,7 @@ const legacyKey = "openmotion:tracking:device_id";
 const device = "existing-browser-device";
 const currentKey = "od.shell.v1.device-id";
 const consentKey = "od.shell.v1.tracking-consent";
+const sampleKey = "od.shell.v1.navigation-sample";
 
 type Event = { event: string; event_id: string; properties: Record<string, unknown> };
 type Batch = { device_id: string; events: Event[] };
@@ -20,6 +22,22 @@ type TracertEvent = {
   identity: { device_id: string; anonymous_id: string };
   properties: { product: string };
 };
+type Metric = {
+  name: string;
+  value: number;
+  unit?: string;
+  attributes: Record<string, { value: string | boolean }>;
+};
+type RumPreview = { telemetry: object; failNextLocale: boolean };
+
+function metricEnvelopes(envelopes: string[]) {
+  return envelopes.flatMap((envelope) => {
+    const [, header, payload] = envelope.trimEnd().split("\n");
+    return header && payload && JSON.parse(header).type === "trace_metric"
+      ? [JSON.parse(payload) as { ingest_settings: Record<string, string>; items: Metric[] }]
+      : [];
+  });
+}
 
 const test = base.extend<{
   fake: {
@@ -29,6 +47,7 @@ const test = base.extend<{
     diagnostics: unknown[];
     sentry: string[];
     configurationReads: number;
+    rumPreview: RumPreview | undefined;
   };
 }>({
   fake: async ({ baseURL }, run) => {
@@ -40,9 +59,34 @@ const test = base.extend<{
       diagnostics: [] as unknown[],
       sentry: [] as string[],
       configurationReads: 0,
+      rumPreview: undefined as RumPreview | undefined,
     };
     const server = createServer(async (request, response) => {
       response.setHeader("Content-Type", "application/json");
+      if (fake.rumPreview && request.method === "GET" && request.url) {
+        const fixture = fake.rumPreview;
+        if (request.url === "/__od/registry") {
+          response.end(
+            JSON.stringify({ products: [{ name: product }], telemetry: fixture.telemetry }),
+          );
+          return;
+        }
+        if (fixture.failNextLocale && /^\/assets\/zh-CN-[\w-]+\.js$/.test(request.url)) {
+          fixture.failNextLocale = false;
+          response.writeHead(404).end();
+          return;
+        }
+        const url = new URL(request.url, baseURL);
+        const upstream = await new Promise<IncomingMessage>((resolve, reject) => {
+          get(url, resolve).once("error", reject);
+        });
+        response.writeHead(upstream.statusCode ?? 502, {
+          "Content-Type": upstream.headers["content-type"] ?? "text/plain",
+          "Cache-Control": "no-store",
+        });
+        await pipeline(upstream, response);
+        return;
+      }
       if (request.method === "GET" && request.url === `${prefix}/tracking`) {
         fake.configurationReads += 1;
         response.end(JSON.stringify(fake.configuration));
@@ -309,6 +353,7 @@ test.describe("tracking@1 browser delivery", () => {
     dsn.username = "fixturepublic";
     await configureRegistry(page, {
       sentry: { dsn: dsn.href, environment: "e2e", release: "shell-test" },
+      navigationSampleRate: 0,
     });
     await page.goto("/alpha?private=fixture");
     await page.waitForLoadState("networkidle");
@@ -324,5 +369,124 @@ test.describe("tracking@1 browser delivery", () => {
     expect(envelope).toContain('"type":"TypeError"');
     expect(envelope).not.toContain("private-message-fixture");
     expect(envelope).not.toContain("private=fixture");
+  });
+
+  test("reports only allowlisted timing data from a sampled document", async ({
+    page,
+    baseURL,
+    fake,
+  }) => {
+    const dsn = new URL(`${prefix}/42`, baseURL);
+    dsn.username = "fixturepublic";
+    await configureRegistry(page, { sentry: { dsn: dsn.href } });
+    await page.goto("/after-tracking");
+    await storeValues(page, "session", { [sampleKey]: "0.005" });
+    await page.route("**/alpha?private=fixture", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        headers: {
+          ...response.headers(),
+          "server-timing":
+            'odGateway;dur=4, odColo;desc=SJC, odCountry;desc=US, cfEdge;dur=8, cfOrigin;dur=12, cfCacheStatus;desc=MISS, private;desc="192.0.2.1"',
+        },
+      });
+    });
+    await page.goto("/alpha?private=fixture");
+    await expect.poll(() => metricEnvelopes(fake.sentry).length).toBe(1);
+    const [metrics] = metricEnvelopes(fake.sentry);
+    expect(metrics?.ingest_settings).toMatchObject({ infer_ip: "never" });
+    expect(metrics?.items.map(({ name }) => name).toSorted()).toEqual(
+      [
+        "dns",
+        "tcp",
+        "ttfb",
+        "request_wait",
+        "response",
+        "dom_interactive",
+        "dom_content_loaded",
+        "dom_content_loaded_handlers",
+        "dom_complete",
+        "load_handlers",
+        "gateway",
+        "cf_edge",
+        "cf_origin",
+      ]
+        .map((name) => `od.shell.navigation.${name}`)
+        .toSorted(),
+    );
+    for (const metric of metrics?.items ?? []) {
+      expect(metric.unit).toBe("millisecond");
+      expect(metric.value).toBeGreaterThanOrEqual(0);
+      expect(metric.attributes).toMatchObject({
+        country: { value: "US" },
+        colo: { value: "SJC" },
+        cache_status: { value: "MISS" },
+      });
+      expect(
+        Object.keys(metric.attributes)
+          .filter((key) => !key.startsWith("sentry."))
+          .toSorted(),
+      ).toEqual(["cache_status", "colo", "country"]);
+    }
+    expect(fake.sentry.join("\n")).not.toMatch(
+      /private|192\.0\.2\.1|ip_address|device_id|user\.id/,
+    );
+  });
+
+  test("counts preload failures and recovery with navigation timing disabled", async ({
+    page,
+    fake,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "preview", "Vite emits preload errors in the built shell");
+    const dsn = new URL(`${prefix}/42`, service);
+    dsn.username = "fixturepublic";
+    const rumPreview = {
+      telemetry: { sentry: { dsn: dsn.href }, navigationSampleRate: 0 },
+      failNextLocale: true,
+    };
+    fake.rumPreview = rumPreview;
+    await page.goto(new URL("/after-tracking", service).href);
+    await storeValues(page, "session", { [sampleKey]: "0.005" });
+    await page.goto(new URL("/alpha/editor", service).href);
+    const switchLanguage = page.getByRole("button", { name: "Switch editor language" });
+    const loaded = page.waitForEvent("load");
+    await switchLanguage.click();
+    await loaded;
+    const captured = () => metricEnvelopes(fake.sentry).flatMap(({ items }) => items);
+    await expect
+      .poll(() => captured().map(({ name }) => name))
+      .toContain("od.shell.preload_retry_success");
+    await storeValues(page, "local", { "od.shell.v1.locale": "en" });
+    await page.reload();
+    await page.getByLabel("Draft").fill("private draft");
+    await expect(page.getByTestId("alpha-dirty")).toHaveText("unsaved · guarded");
+    rumPreview.failNextLocale = true;
+    await switchLanguage.click();
+    await expect.poll(() => captured().length).toBe(3);
+    expect(captured()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "od.shell.preload_error",
+          value: 1,
+          attributes: expect.objectContaining({
+            unsaved: { type: "boolean", value: false },
+            outcome: { type: "string", value: "reload" },
+            first_in_session: { type: "boolean", value: true },
+          }),
+        }),
+        expect.objectContaining({
+          name: "od.shell.preload_error",
+          value: 1,
+          attributes: expect.objectContaining({
+            unsaved: { type: "boolean", value: true },
+            outcome: { type: "string", value: "abandoned" },
+            first_in_session: { type: "boolean", value: false },
+          }),
+        }),
+        expect.objectContaining({ name: "od.shell.preload_retry_success", value: 1 }),
+      ]),
+    );
+    expect(fake.sentry.join("\n")).not.toMatch(/private chunk URL|private draft|editor/);
   });
 });
