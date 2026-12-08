@@ -10,7 +10,7 @@ import { isRecord } from "../../registry/motion-delivery.ts";
 export const sourceIndexPath = "registry/contract-index.json";
 export const sourceSchemaPath = "registry/contract-index.schema.json";
 
-function sha256(bytes: Buffer | string) {
+export function sha256(bytes: Buffer | string) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
@@ -227,7 +227,7 @@ export function buildSourceIndex(repo: RepositoryFiles) {
   return index;
 }
 
-function assertIndex(expected: unknown, actual: unknown, path: string) {
+export function assertIndex(expected: unknown, actual: unknown, path: string) {
   if (isRecord(expected) && isRecord(actual)) {
     for (const key of Object.keys(actual)) {
       if (!Object.hasOwn(expected, key)) throw new Error(`${path}: stale or unknown key ${key}`);

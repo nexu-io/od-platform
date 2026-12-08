@@ -31,10 +31,10 @@ export function pack({ name, dir, files }: PackageToPack, destination: string) {
 }
 
 /** Exact versions from the `catalog:` block of pnpm-workspace.yaml. */
-export function readCatalog(names: readonly string[]) {
+export function readCatalog(names: readonly string[], directory = root) {
   const catalog: Record<string, string> = {};
   let inside = false;
-  for (const line of readFileSync(join(root, "pnpm-workspace.yaml"), "utf8").split("\n")) {
+  for (const line of readFileSync(join(directory, "pnpm-workspace.yaml"), "utf8").split("\n")) {
     if (/^catalog:\s*$/.test(line)) inside = true;
     else if (/^\S/.test(line)) inside = false;
     const match = inside ? /^\s+"?([^":#\s]+)"?:\s*([^\s#]+)/.exec(line) : null;

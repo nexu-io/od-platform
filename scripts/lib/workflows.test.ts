@@ -27,17 +27,37 @@ describe("ci.yml", () => {
   });
 });
 
-describe("release-dev-runtime.yml", () => {
-  const release = readFileSync(join(WORKFLOWS, "release-dev-runtime.yml"), "utf8");
+describe.each(["release.yml", "release-dev-runtime.yml"])("%s", (workflow) => {
+  const release = readFileSync(join(WORKFLOWS, workflow), "utf8");
 
-  it("limits permissions to contents read in verify and npm OIDC in publish", () => {
-    const [, verify, publish] = release.split(/^ {2}(?:verify|publish):$/m);
+  it("separates read-only verification, index archive and npm OIDC publication", () => {
+    const [, verify, archive, publish] = release.split(/^ {2}(?:verify|archive-index|publish):$/m);
     const permissions = /^ {4}permissions:\n(?: {6}.*\n)+/gm;
     expect(release).toMatch(/^permissions: \{\}$/m);
     expect(verify?.match(permissions)).toEqual(["    permissions:\n      contents: read\n"]);
-    expect(publish?.match(permissions)).toEqual(["    permissions:\n      id-token: write\n"]);
+    expect(archive?.match(permissions)).toEqual(["    permissions:\n      contents: write\n"]);
+    expect(publish?.match(permissions)).toHaveLength(1);
+    expect(publish?.match(permissions)?.[0]).toMatch(
+      /^    permissions:\n      id-token: write(?: #.*)?\n$/,
+    );
     expect(publish).toMatch(/^ {4}environment: npm$/m);
+    expect(archive).toMatch(/^ {4}needs: verify$/m);
+    expect(publish).toMatch(/^ {4}needs: \[verify, archive-index\]$/m);
+    expect(archive).toContain("uses: ./.github/workflows/archive-contract-index.yml");
+    expect(verify).toContain("node scripts/contract-release.ts manifest");
+    expect(verify).toContain("node scripts/contract-release.ts index");
+    expect(publish).toContain("sha512-");
+    expect(publish).toContain("contract-index.json");
   });
+});
+
+it("archives hash-verified release evidence without overwriting existing assets", () => {
+  const archive = readFileSync(join(WORKFLOWS, "archive-contract-index.yml"), "utf8");
+  expect(archive).toContain("sha256sum --check --strict -");
+  expect(archive).toContain("gh release create");
+  expect(archive).toContain("gh release download");
+  expect(archive).toContain("cmp ");
+  expect(archive).not.toContain("--clobber");
 });
 
 it("queues complete main gateway publications through registration", () => {

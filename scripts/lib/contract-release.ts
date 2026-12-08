@@ -1,0 +1,242 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, posix } from "node:path";
+import { isRecord } from "../../registry/motion-delivery.ts";
+import {
+  assertIndex,
+  json,
+  repositoryCommit,
+  repositoryFiles,
+  sha256,
+  verifySourceIndex,
+} from "./contract-index.ts";
+import { readCatalog } from "./packed-fixture.ts";
+
+type SourceIndex = ReturnType<typeof verifySourceIndex>;
+type Producer = SourceIndex["producers"][string];
+type Hashes = Record<string, string>;
+
+function tree(root: string, relative: string): string[] {
+  return readdirSync(join(root, relative), { withFileTypes: true }).flatMap((entry) => {
+    const file = posix.join(relative, entry.name);
+    if (entry.isDirectory()) return tree(root, file);
+    if (!entry.isFile()) throw new Error(`${join(root, file)}: expected a regular file`);
+    return [file];
+  });
+}
+
+function apiFiles(files: Hashes) {
+  return Object.fromEntries(
+    Object.entries(files).filter(
+      ([file]) => /\.d\.[cm]?ts$/.test(file) || file.startsWith("schema/"),
+    ),
+  );
+}
+
+function normalizedManifest(
+  root: string,
+  source: SourceIndex,
+  manifest: Record<string, unknown>,
+  path: string,
+) {
+  const result = structuredClone(manifest);
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ]) {
+    const dependencies = result[field];
+    if (!isRecord(dependencies)) continue;
+    const names = Object.keys(dependencies).filter((name) => dependencies[name] === "catalog:");
+    const catalog = names.length ? readCatalog(names, root) : {};
+    for (const [name, version] of Object.entries(dependencies)) {
+      if (version === "catalog:") dependencies[name] = catalog[name];
+      else if (version === "workspace:*" && source.producers[name])
+        dependencies[name] = source.producers[name].version;
+      else if (typeof version !== "string" || /^(?:workspace|catalog):/.test(version))
+        throw new Error(`${path}: unsupported ${field}.${name} ${String(version)}`);
+    }
+  }
+  return result;
+}
+
+function packageFiles(root: string, source: SourceIndex, name: string, producer: Producer) {
+  const directory = join(root, dirname(producer.manifest));
+  const manifest: unknown = JSON.parse(readFileSync(join(root, producer.manifest), "utf8"));
+  if (
+    !isRecord(manifest) ||
+    !Array.isArray(manifest.files) ||
+    !manifest.files.length ||
+    manifest.files.some((file: unknown) => file !== "dist" && file !== "schema")
+  ) {
+    throw new Error(
+      `${name}: ${producer.manifest} has unsupported pack files; expected dist and/or schema`,
+    );
+  }
+  const files: Hashes = Object.fromEntries(
+    manifest.files
+      .flatMap((folder: string) => tree(directory, folder))
+      .toSorted()
+      .map((file) => [file, sha256(readFileSync(join(directory, file)))]),
+  );
+  files.LICENSE = sha256(readFileSync(join(root, "LICENSE")));
+  for (const [file, hash] of Object.entries(producer.schemas)) {
+    assertIndex(hash, files[file.slice(dirname(producer.manifest).length + 1)], `${name}: ${file}`);
+  }
+  const api = apiFiles(files);
+  if (!Object.keys(api).length) throw new Error(`${name}: no built API declarations or schemas`);
+  return {
+    version: producer.version,
+    packageJson: normalizedManifest(root, source, manifest, producer.manifest),
+    apiSnapshots: producer.apiSnapshots,
+    api,
+    files,
+  };
+}
+
+export function releaseSource(root: string, ref: string) {
+  const commit = repositoryCommit(root, ref);
+  if (commit !== repositoryCommit(root, "HEAD"))
+    throw new Error(`Build checkout does not match release commit ${commit}`);
+  const changed = execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (changed) throw new Error(`Release checkout must be clean at ${commit}:\n${changed}`);
+  const index = verifySourceIndex(repositoryFiles(root, commit));
+  return { commit, index };
+}
+
+type ReleaseSource = ReturnType<typeof releaseSource>;
+
+export function releaseManifest(root: string, source: ReleaseSource, names: string[]) {
+  if (!names.length || new Set(names).size !== names.length)
+    throw new Error("Specify unique release package names");
+  const packages = Object.fromEntries(
+    names.toSorted().map((name) => {
+      const producer = source.index.producers[name];
+      if (!producer) throw new Error(`${name}: missing from source producer graph`);
+      return [name, packageFiles(root, source.index, name, producer)];
+    }),
+  );
+  return {
+    schema: 1,
+    commit: source.commit,
+    sourceIndexSha256: sha256(json(source.index)),
+    packages,
+  };
+}
+
+function tar(contents: Buffer, ...args: string[]) {
+  return execFileSync("tar", args, {
+    input: contents,
+    maxBuffer: 32 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+}
+
+function packedFiles(tarball: string, name: string) {
+  const contents = readFileSync(tarball);
+  const types = tar(contents, "-tvzf", "-").toString().split("\n").filter(Boolean);
+  if (types.some((entry) => !/^[-d]/.test(entry)))
+    throw new Error(`${name}: ${tarball} contains a non-regular package member`);
+  const members = tar(contents, "-tzf", "-")
+    .toString()
+    .split("\n")
+    .filter(Boolean)
+    .filter((file) => !file.endsWith("/"));
+  const seen = new Set<string>();
+  const files: Hashes = {};
+  let manifest: unknown;
+  for (const member of members) {
+    if (
+      !/^package\/(?:[\w.@+-]+\/)*[\w.@+-]+$/.test(member) ||
+      member.split("/").some((part) => part === "." || part === "..") ||
+      seen.has(member)
+    ) {
+      throw new Error(`${name}: invalid or duplicate tarball member ${member}`);
+    }
+    seen.add(member);
+    const file = member.slice("package/".length);
+    const bytes = tar(contents, "-xOzf", "-", member);
+    if (file === "package.json") manifest = JSON.parse(bytes.toString());
+    else files[file] = sha256(bytes);
+  }
+  if (!isRecord(manifest)) throw new Error(`${name}: missing packed package.json`);
+  return {
+    manifest,
+    files,
+    integrity: `sha512-${createHash("sha512").update(contents).digest("base64")}`,
+    tarballSha256: sha256(contents),
+  };
+}
+
+function verifyProducer(source: SourceIndex, name: string, packed: Record<string, unknown>) {
+  const producer = source.producers[name]!;
+  const path = `${name}: package/package.json`;
+  assertIndex(name, packed.name, `${path} → name`);
+  assertIndex(producer.version, packed.version, `${path} → version`);
+  assertIndex(json(producer.exports), json(packed.exports), `${path} → exports`);
+  const dependencies = isRecord(packed.dependencies) ? packed.dependencies : {};
+  const edges = Object.fromEntries(
+    Object.entries(dependencies).filter(([dependency]) =>
+      Object.hasOwn(source.producers, dependency),
+    ),
+  );
+  assertIndex(producer.dependencies, edges, `${path} → producer graph dependencies`);
+}
+
+export function buildReleaseIndex(
+  root: string,
+  source: ReleaseSource,
+  manifest: unknown,
+  names: string[],
+  packDirectory: string,
+) {
+  const expected = releaseManifest(root, source, names);
+  assertIndex(expected, manifest, "release-manifest.json");
+  if (json(expected) !== json(manifest))
+    throw new Error("release-manifest.json: noncanonical key order");
+  const packages = Object.fromEntries(
+    Object.entries(expected.packages).map(([name, pkg]) => {
+      const tarball = `${posix.basename(name)}.tgz`;
+      const packed = packedFiles(join(packDirectory, tarball), name);
+      verifyProducer(source.index, name, packed.manifest);
+      assertIndex(pkg.packageJson, packed.manifest, `${name}: package/package.json`);
+      assertIndex(pkg.api, apiFiles(packed.files), `${name}: release-manifest.json API`);
+      assertIndex(pkg.files, packed.files, `${name}: packed files`);
+      return [
+        name,
+        { ...pkg, tarball, integrity: packed.integrity, tarballSha256: packed.tarballSha256 },
+      ];
+    }),
+  );
+  return {
+    schema: 1,
+    commit: source.commit,
+    sourceIndexSha256: expected.sourceIndexSha256,
+    releaseManifestSha256: sha256(json(expected)),
+    sourceIndex: source.index,
+    packages,
+  };
+}
+
+export function findReleaseIndex(commit: string, integrity: string, indexes: unknown[]) {
+  if (!/^[a-f0-9]{40}$/.test(commit) || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity))
+    throw new Error("Expected a full Git commit SHA and npm SHA-512 integrity");
+  const matches = indexes.filter(
+    (index) =>
+      isRecord(index) &&
+      index.schema === 1 &&
+      index.commit === commit &&
+      isRecord(index.packages) &&
+      Object.values(index.packages).some((pkg) => isRecord(pkg) && pkg.integrity === integrity),
+  );
+  if (matches.length !== 1)
+    throw new Error(
+      `Expected one contract index for ${commit} + ${integrity}; found ${matches.length}`,
+    );
+  return matches[0];
+}

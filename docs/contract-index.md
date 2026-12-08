@@ -29,3 +29,59 @@ artifacts once they exist. The graph follows repository-relative module imports,
 registry inputs, gateway code imported by dev-runtime and the shared shell offer/build helpers.
 The generator validates against the JSON schema. The separately built Vite shell embedded in
 dev-runtime and workspace toolchain inputs are identified by the commit and release artifacts.
+
+## Package release index (T2-03)
+
+The two npm release workflows build and check a clean, reviewed checkout of the release tag.
+Before packing, they write `release-manifest.json` containing the source index digest, committed
+API snapshot hashes (the same source hashes recorded by the gateway release inventory), all
+built declaration and schema hashes, the expected packed package manifest, and the hashes of
+all package files. The index step independently checks the manifest against the build and Git
+producer graph, then checks the actual pnpm tarball contents. It records both the SHA-256 and
+npm SHA-512 SRI of the entire tarball.
+
+The build and pack evidence can be reproduced locally without publishing. From a clean checkout
+of the tag or full commit SHA, with the pinned Node, pnpm and frozen lockfile:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+pack_dir=$(mktemp -d)
+node scripts/contract-release.ts manifest HEAD "$pack_dir" @opendesignai/contracts @opendesignai/shell-sdk
+pnpm --filter @opendesignai/contracts pack --out "$pack_dir/contracts.tgz"
+pnpm --filter @opendesignai/shell-sdk pack --out "$pack_dir/shell-sdk.tgz"
+node scripts/contract-release.ts index HEAD "$pack_dir" @opendesignai/contracts @opendesignai/shell-sdk
+```
+
+For a dev-runtime release, use only `@opendesignai/dev-runtime` in the two script invocations
+and pack it as `dev-runtime.tgz`. The index is byte-reproducible for identical commit, build
+outputs and tarballs. No clock, machine path or mutable npm registry baseline enters the index.
+The existing gateway release manifest continues to record its image assets and published API
+compatibility evidence. The npm release manifest records the independent package build inputs.
+
+Before the npm approval job, the archive job attaches `contract-index.json` and
+`release-manifest.json` to the GitHub Release for the exact tag. Existing identical assets are
+reused and different bytes fail the job. These assets remain available beyond Actions artifact
+retention. The npm job verifies the archived index/manifest hashes and both the SHA-256 and
+SHA-512 of the downloaded tarballs before publishing. An archived index describes the verified
+artifact and can exist while npm approval or publication is pending.
+
+### Consumer lookup
+
+Obtain the full producer commit from npm provenance and `dist.integrity` from the package's
+registry metadata or lockfile. Fetch tags and identify the tags pointing to the commit. A commit
+can have both a shared package and a dev-runtime release tag.
+
+```sh
+git fetch --tags
+git tag --points-at "$commit"
+mkdir -p /tmp/od-contract-lookup
+gh release download "$tag" --repo nexu-io/od-platform --pattern contract-index.json \
+  --output "/tmp/od-contract-lookup/$tag.json"
+node scripts/contract-release.ts lookup "$commit" "$integrity" /tmp/od-contract-lookup/*.json
+```
+
+Download the index for each relevant tag. Lookup fails unless exactly one index matches both
+commit and integrity. The release index embeds the producer graph and the manifest digest;
+its own SHA-256 is the digest interface for the future release snapshot (T2-01).
+Historical releases before T2-03 do not have these assets.

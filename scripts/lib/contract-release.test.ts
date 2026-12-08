@@ -1,0 +1,101 @@
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, posix, resolve } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { json, repositoryCommit, repositoryFiles, verifySourceIndex } from "./contract-index.ts";
+import { buildReleaseIndex, findReleaseIndex, releaseManifest } from "./contract-release.ts";
+import { pnpm } from "./pnpm.ts";
+import { tempDirectory } from "./temp-directory.ts";
+
+const root = resolve(import.meta.dirname, "../..");
+const commit = repositoryCommit(root, "HEAD");
+const source = { commit, index: verifySourceIndex(repositoryFiles(root)) };
+const names = Object.keys(source.index.producers);
+const sdk = "@opendesignai/shell-sdk";
+
+function pack(directory: string, packages: string[]) {
+  for (const name of packages) {
+    pnpm(
+      ["--filter", name, "pack", "--out", join(directory, `${posix.basename(name)}.tgz`)],
+      root,
+      "pipe",
+    );
+  }
+}
+
+function rewriteSdk(directory: string, change: (packageDirectory: string) => void) {
+  pack(directory, [sdk]);
+  const tarball = join(directory, "shell-sdk.tgz");
+  execFileSync("tar", ["-xzf", tarball, "-C", directory]);
+  change(join(directory, "package"));
+  execFileSync("tar", ["-czf", tarball, "-C", directory, "package"]);
+}
+
+describe("release contract index", () => {
+  let manifest: ReturnType<typeof releaseManifest>;
+  beforeAll(() => {
+    manifest = releaseManifest(root, source, names);
+  });
+
+  it("regenerates byte-identical indexes from independently packed artifacts for the same commit", () => {
+    using temporary = tempDirectory("od-release-index-");
+    const first = join(temporary.path, "first");
+    const second = join(temporary.path, "second");
+    mkdirSync(first);
+    mkdirSync(second);
+    pack(first, names);
+    pack(second, names);
+    const index = buildReleaseIndex(root, source, manifest, names, first);
+    expect(json(buildReleaseIndex(root, source, manifest, names, second))).toBe(json(index));
+    for (const name of names) {
+      expect(findReleaseIndex(commit, index.packages[name]!.integrity, [index])).toEqual(index);
+    }
+    expect(() => findReleaseIndex(commit, `sha512-${"A".repeat(86)}==`, [index])).toThrow(
+      "found 0",
+    );
+  }, 30_000);
+
+  it("rejects changed runtime bytes against the build manifest", () => {
+    using temporary = tempDirectory("od-release-index-");
+    const expected = releaseManifest(root, source, [sdk]);
+    rewriteSdk(temporary.path, (directory) =>
+      appendFileSync(join(directory, "dist/index.js"), "\n// drift\n"),
+    );
+    expect(() => buildReleaseIndex(root, source, expected, [sdk], temporary.path)).toThrow(
+      `${sdk}: packed files → dist/index.js`,
+    );
+  });
+
+  it("rejects a mismatched release manifest API hash and a changed packed declaration", () => {
+    using temporary = tempDirectory("od-release-index-");
+    const expected = releaseManifest(root, source, [sdk]);
+    const changed = structuredClone(expected);
+    changed.packages[sdk]!.api["dist/index.d.ts"] = "0".repeat(64);
+    pack(temporary.path, [sdk]);
+    expect(() => buildReleaseIndex(root, source, changed, [sdk], temporary.path)).toThrow(
+      `${sdk} → api → dist/index.d.ts`,
+    );
+    rewriteSdk(temporary.path, (directory) =>
+      appendFileSync(join(directory, "dist/index.d.ts"), "\n// drift\n"),
+    );
+    expect(() => buildReleaseIndex(root, source, expected, [sdk], temporary.path)).toThrow(
+      `${sdk}: release-manifest.json API → dist/index.d.ts`,
+    );
+  });
+
+  it("rejects packed dependency edges that diverge from the producer graph", () => {
+    using temporary = tempDirectory("od-release-index-");
+    const expected = releaseManifest(root, source, [sdk]);
+    rewriteSdk(temporary.path, (directory) => {
+      const file = join(directory, "package.json");
+      const pkg = JSON.parse(readFileSync(file, "utf8")) as {
+        dependencies: Record<string, string>;
+      };
+      pkg.dependencies["@opendesignai/contracts"] = "0.0.0";
+      writeFileSync(file, json(pkg));
+    });
+    expect(() => buildReleaseIndex(root, source, expected, [sdk], temporary.path)).toThrow(
+      `${sdk}: package/package.json → producer graph dependencies → @opendesignai/contracts`,
+    );
+  });
+});

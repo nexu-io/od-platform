@@ -24,6 +24,8 @@ jobs:
       contracts-sha256: ${{ steps.pack.outputs.contracts-sha256 }}
       shell-sdk-sha256: ${{ steps.pack.outputs.shell-sdk-sha256 }}
       node-version: ${{ steps.node.outputs.node-version }}
+      index-sha256: ${{ steps.pack.outputs.index-sha256 }}
+      manifest-sha256: ${{ steps.pack.outputs.manifest-sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +62,7 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/pack"
           mkdir -p "$dir"
+          node scripts/contract-release.ts manifest "$GITHUB_SHA" "$dir" @opendesignai/contracts @opendesignai/shell-sdk
           for package in contracts shell-sdk; do
             name="@opendesignai/$package"
             tarball="$dir/$package.tgz"
@@ -95,15 +98,32 @@ jobs:
             echo "${package}-sha256=$sha256" >> "$GITHUB_OUTPUT"
           done
 
+          node scripts/contract-release.ts index "$GITHUB_SHA" "$dir" @opendesignai/contracts @opendesignai/shell-sdk
+          {
+            echo "index-sha256=$(sha256sum "$dir/contract-index.json" | cut -d ' ' -f 1)"
+            echo "manifest-sha256=$(sha256sum "$dir/release-manifest.json" | cut -d ' ' -f 1)"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
-          path: ${{ runner.temp }}/pack/*.tgz
+          path: ${{ runner.temp }}/pack/
           if-no-files-found: error
+
+  archive-index:
+    name: Archive contract index
+    needs: verify
+    permissions:
+      contents: write
+    uses: ./.github/workflows/archive-contract-index.yml
+    with:
+      artifact: packages
+      index-sha256: ${{ needs.verify.outputs.index-sha256 }}
+      manifest-sha256: ${{ needs.verify.outputs.manifest-sha256 }}
 
   publish:
     name: Publish
-    needs: verify
+    needs: [verify, archive-index]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: npm
@@ -122,14 +142,27 @@ jobs:
           name: packages
           path: ${{ runner.temp }}/packages
 
-      - name: Verify both tarballs
+      - name: Verify release index and both tarballs
         env:
           CONTRACTS_SHA256: ${{ needs.verify.outputs.contracts-sha256 }}
           SDK_SHA256: ${{ needs.verify.outputs.shell-sdk-sha256 }}
+          INDEX_SHA256: ${{ needs.verify.outputs.index-sha256 }}
+          MANIFEST_SHA256: ${{ needs.verify.outputs.manifest-sha256 }}
         run: |
           cd "$RUNNER_TEMP/packages"
           printf '%s  contracts.tgz\n%s  shell-sdk.tgz\n' "$CONTRACTS_SHA256" "$SDK_SHA256" |
             sha256sum --check --strict -
+          printf '%s  contract-index.json\n%s  release-manifest.json\n' "$INDEX_SHA256" "$MANIFEST_SHA256" |
+            sha256sum --check --strict -
+          for package in contracts shell-sdk; do
+            name="@opendesignai/$package"
+            integrity="sha512-$(openssl dgst -sha512 -binary "$package.tgz" | openssl base64 -A)"
+            expected=$(jq -er --arg name "$name" '.packages[$name].integrity' contract-index.json)
+            if [[ "$integrity" != "$expected" ]]; then
+              echo "::error::$name ($package.tgz) does not match contract-index.json integrity."
+              exit 1
+            fi
+          done
 
       - name: Publish contracts, then shell SDK
         run: |
