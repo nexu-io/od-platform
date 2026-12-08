@@ -162,6 +162,29 @@ Test/spec files are outside its production scope. The dev-runtime build's shell-
 belongs to T1-04; the wider resolved dependency graph, aliases and transitive reachability belong
 to C-02. The lint rule is not a substitute for that graph.
 
+## Published package boundary (FF-22)
+
+Source imports from the SDK into registry are allowed only for these reviewed pure inputs:
+
+| Module                       | Reason                                   |
+| ---------------------------- | ---------------------------------------- |
+| `registry/campaign-types.ts` | Shared campaign placement types          |
+| `registry/release.ts`        | Release metadata names and digest format |
+
+The existing routing-boundaries rule enforces this exact allowlist and rejects registry-to-app
+imports. Neither published package may import app source, and contracts may not depend on
+registry. Adding a pure SDK input requires platform owner review, including its dependencies
+and side effects; other registry modules are not SDK entry points.
+
+FF-22 in `verify.extra` builds contracts and shell-sdk (including their existing attw and publint
+checks), packs both with the same `pnpm pack` used for publishing, and inspects the actual tarball
+members. Literal parent-relative paths in the packaged text, including declarations, comments,
+and source maps, must resolve to paths present inside the package. Internal relative references
+remain allowed. The SDK build omits Rolldown's repository-relative module labels. Run
+`node scripts/check-package-boundary.ts` to repeat the check on a clean checkout without a
+prior build. This is a package isolation check, not a general dependency graph or an evaluator
+of dynamically computed paths.
+
 ## Temporary changes (FF-10)
 
 Register a short-lived patch, migration/expand step, waiver, or flag in

@@ -10,6 +10,8 @@ export default defineConfig({
   platform: "neutral",
   dts: { generator: "oxc" },
   exports: false,
+  // Rolldown's default module labels expose repository-relative source paths.
+  inputOptions: { experimental: { attachDebugInfo: "none" } },
   // Check the package as it will be published, after every build: publint for package.json
   // (exports, files, types), attw for the declarations each entry resolves to under Node's ESM
   // and bundler resolution (the package is ESM only). A problem fails the build.

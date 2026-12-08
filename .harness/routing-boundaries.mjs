@@ -9,6 +9,8 @@ const devAdapters = {
   "packages/dev-runtime/src/vite.ts": ["apps/gateway/src/shell.ts"],
 };
 
+const sdkRegistryModules = new Set(["registry/campaign-types.ts", "registry/release.ts"]);
+
 function repoPath(root, path) {
   return relative(root, path).split(sep).join("/");
 }
@@ -34,6 +36,8 @@ function forbidden(from, to) {
   if (inside(from, shell)) return inside(to, gateway);
   if (inside(from, gateway)) return inside(to, shell);
   if (inside(from, "registry")) return inside(to, "apps");
+  if (inside(from, "packages/shell-sdk")) return inside(to, "apps");
+  if (inside(from, "packages/contracts")) return inside(to, "apps") || inside(to, "registry");
   if (inside(from, "packages/dev-runtime") && inside(to, gateway)) {
     return !devAdapters[from]?.includes(to);
   }
@@ -46,7 +50,9 @@ const rule = {
     schema: [],
     messages: {
       crossLayer:
-        "{{from}} must not depend on {{to}}. Move shared input to registry or reuse a registered dev-runtime adapter.",
+        "{{from}} must not depend on {{to}}. Use the registered shared inputs and dependency directions.",
+      sdkRegistry:
+        "{{from}} must not depend on {{to}}. SDK registry inputs must be reviewed pure modules.",
     },
   },
   create(context) {
@@ -55,9 +61,20 @@ const rule = {
     if (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(from)) return {};
 
     function check(node, source) {
-      if (typeof source?.value !== "string") return;
-      const to = targetPath(root, from, source.value);
-      if (to && forbidden(from, to))
+      const specifier =
+        source?.type === "TemplateLiteral" && source.expressions.length === 0
+          ? source.quasis[0]?.value.cooked
+          : source?.value;
+      if (typeof specifier !== "string") return;
+      const to = targetPath(root, from, specifier);
+      if (!to) return;
+      if (
+        inside(from, "packages/shell-sdk") &&
+        inside(to, "registry") &&
+        !sdkRegistryModules.has(to)
+      ) {
+        context.report({ node, messageId: "sdkRegistry", data: { from, to } });
+      } else if (forbidden(from, to))
         context.report({ node, messageId: "crossLayer", data: { from, to } });
     }
 

@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname, "..");
 
-it("enforces routing boundaries and permits only the three dev gateway adapters", ({
+it("enforces routing boundaries and permits only the registered dev adapters and SDK registry inputs", ({
   onTestFinished,
 }) => {
   const directory = mkdtempSync(join(tmpdir(), "od-route-boundaries-"));
@@ -26,7 +26,24 @@ it("enforces routing boundaries and permits only the three dev gateway adapters"
       'export * from "../../registry/sections.ts";',
     ],
     "apps/shell/src/example.ts": ['export * from "@opendesignai/gateway";'],
-    "registry/sections.ts": ['export * from "../apps/shell/src/sections.ts";'],
+    "registry/sections.ts": [
+      'export * from "../apps/shell/src/sections.ts";',
+      'export const gateway = () => import("@opendesignai/gateway");',
+      "export const shell = () => import(`../apps/shell/src/sections.ts`);",
+    ],
+    "registry/stateful.ts": ["let count = 0;", "export const next = () => ++count;"],
+    "packages/shell-sdk/src/index.ts": [
+      'export type { CampaignPlacement } from "../../../registry/campaign-types.ts";',
+      'export { RELEASE_HEADER } from "../../../registry/release.ts";',
+      'export { next } from "../../../registry/stateful.ts";',
+      'export type Settings = import("../../../registry/shell-settings.ts").ShellRuntimeSettings;',
+      'export * from "../../../apps/shell/src/sections.ts";',
+      'export * from "@opendesignai/gateway";',
+    ],
+    "packages/contracts/src/index.ts": [
+      'export type { CampaignPlacement } from "../../../registry/campaign-types.ts";',
+      'export * from "../../../apps/gateway/src/app.ts";',
+    ],
     "packages/dev-runtime/src/gateway.ts": [
       'export * from "../../../apps/gateway/src/app.ts";',
       'export * from "../../../apps/gateway/src/registry.ts";',
@@ -58,7 +75,7 @@ it("enforces routing boundaries and permits only the three dev gateway adapters"
   expect(
     diagnostics
       .filter(({ code }) => code === "platform(routing-boundaries)")
-      .map(({ message, labels }) => `${message.split(". Move")[0]}:${labels[0]?.span.line}`)
+      .map(({ message, labels }) => `${message.split(/\. (?:Use|SDK)/)[0]}:${labels[0]?.span.line}`)
       .toSorted(),
   ).toEqual(
     [
@@ -68,6 +85,14 @@ it("enforces routing boundaries and permits only the three dev gateway adapters"
       "apps/shell/vite.config.ts must not depend on apps/gateway/src/migration.json:1",
       "apps/shell/src/example.ts must not depend on apps/gateway:1",
       "registry/sections.ts must not depend on apps/shell/src/sections.ts:1",
+      "registry/sections.ts must not depend on apps/gateway:2",
+      "registry/sections.ts must not depend on apps/shell/src/sections.ts:3",
+      "packages/shell-sdk/src/index.ts must not depend on registry/stateful.ts:3",
+      "packages/shell-sdk/src/index.ts must not depend on registry/shell-settings.ts:4",
+      "packages/shell-sdk/src/index.ts must not depend on apps/shell/src/sections.ts:5",
+      "packages/shell-sdk/src/index.ts must not depend on apps/gateway:6",
+      "packages/contracts/src/index.ts must not depend on registry/campaign-types.ts:1",
+      "packages/contracts/src/index.ts must not depend on apps/gateway/src/app.ts:2",
       "packages/dev-runtime/src/gateway.ts must not depend on apps/gateway/src/shell.ts:3",
       "packages/dev-runtime/src/vite.ts must not depend on apps/gateway/src/app.ts:2",
       "packages/dev-runtime/src/other.ts must not depend on apps/gateway/src/app.ts:1",
