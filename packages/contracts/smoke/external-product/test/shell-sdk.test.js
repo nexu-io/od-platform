@@ -4,7 +4,13 @@
 // React copy of its own.
 import { createHostBridge, hostOk, negotiateLocale, SPEC_VERSION } from "@opendesignai/contracts";
 import { createFakeHost, requestFakeLeave } from "@opendesignai/contracts/testing";
-import { confirmLeave, connectShell, withInvokeOptions } from "@opendesignai/shell-sdk";
+import {
+  confirmLeave,
+  connectShell,
+  shellFetch,
+  subscribeReleaseMismatch,
+  withInvokeOptions,
+} from "@opendesignai/shell-sdk";
 import {
   ShellProvider,
   createI18n,
@@ -13,7 +19,7 @@ import {
 } from "@opendesignai/shell-sdk/react";
 import { createElement as h } from "react";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const messages = { "zh-CN": { Hello: "你好" } };
 const { I18nProvider, useI18n } = createI18n({
@@ -113,6 +119,46 @@ describe("acme against the published shell SDK", () => {
     } finally {
       off();
     }
+  });
+
+  it("uses the packed release-aware fetch and mismatch observer", async () => {
+    const sdk = await connectShell(createFakeHost({ product: "acme" }).bridge);
+    const digest = `sha256:${"a".repeat(64)}`;
+    const response = new Response(null, {
+      headers: { "x-od-release": `sha256:${"b".repeat(64)}` },
+    });
+    const send = vi.fn(async () => response);
+    const changed = vi.fn();
+    const off = subscribeReleaseMismatch(changed);
+    try {
+      vi.stubGlobal("document", {
+        baseURI: "https://example.test/",
+        querySelector: () => ({ content: digest }),
+      });
+      vi.stubGlobal("window", { location: { origin: "https://example.test" } });
+      vi.stubGlobal("fetch", send);
+      expect(sdk.fetch).toBe(shellFetch);
+      await expect(sdk.fetch("/acme")).resolves.toBe(response);
+      expect(send.mock.calls[0][1].headers.get("x-od-release")).toBe(digest);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      off();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reports views only to a host that offers the probe", async () => {
+    const report = { href: "/acme", view: { route: "home", params: {} } };
+    const reportView = vi.fn(() => hostOk(null));
+    const host = createHostBridge({
+      info: { product: "acme", hostKind: "test", shellVersion: "1", specVersion: SPEC_VERSION },
+      providers: [{ id: "viewProbe@1", methods: { reportView } }],
+    });
+    const ordinary = await connectShell(createFakeHost({ product: "acme" }).bridge);
+    expect(ordinary.reportView).toBeUndefined();
+    const sdk = await connectShell(host.bridge);
+    await expect(sdk.reportView(report)).resolves.toEqual(hostOk(null));
+    expect(reportView.mock.calls[0][0]).toEqual(report);
   });
 
   it("tracks through the bridge once connected", async () => {

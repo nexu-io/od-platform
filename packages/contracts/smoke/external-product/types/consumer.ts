@@ -8,9 +8,16 @@ import type {
   LegacyStorageKey,
   MountContext,
   MountHandle,
+  ProductApp,
+  ProductLoadingEntry,
   ProductModule,
 } from "@opendesignai/contracts";
-import { isInAppPath, negotiateLocale, validateManifest } from "@opendesignai/contracts";
+import {
+  isInAppPath,
+  isProductLoadingEntry,
+  negotiateLocale,
+  validateManifest,
+} from "@opendesignai/contracts";
 import schema from "@opendesignai/contracts/schema/product-manifest.v1.json" with { type: "json" };
 import {
   assertContract,
@@ -21,9 +28,13 @@ import {
 import {
   confirmLeave,
   connectShell,
+  shellFetch,
+  subscribeReleaseMismatch,
   withInvokeOptions,
   type CampaignPlacement,
+  type CampaignsClient,
   type ShellSdk,
+  type ViewReport,
 } from "@opendesignai/shell-sdk";
 import {
   ShellProvider,
@@ -51,11 +62,13 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
     project: { id: "p_1", href: "/acme/p_1" },
   });
   if (!result.ok) el.dataset.error = result.error.code;
-  const activity = await sdk.campaigns?.list({ placement: "acme:showcase" });
+  const campaigns: CampaignsClient | undefined = sdk.campaigns;
+  const activity = await campaigns?.list({ placement: "acme:showcase" });
   const active: CampaignPlacement | undefined = activity?.ok
     ? activity.data.placements[0]
     : undefined;
   if (active) el.dataset.campaign = active.campaignId;
+  if (active?.href) el.dataset.campaignHref = active.href;
   el.dataset.inApp = String(isInAppPath(ctx.basePath));
   el.lang = negotiateLocale(ctx.locale, ["en", "zh-CN"]) ?? "en";
   el.dataset.tree = typeof createElement(
@@ -88,3 +101,26 @@ export async function contract(): Promise<void> {
 }
 
 export const schemaId: string = String(schema.$id);
+
+export function startupApp(loading: unknown): ProductApp {
+  const app: ProductApp = {
+    mount: { expose: "./AcmeStudio", version: "1" },
+    preload: ["./AcmeStudio"],
+  };
+  if (isProductLoadingEntry(loading)) {
+    const entry: ProductLoadingEntry = loading;
+    app.loading = entry;
+  }
+  return app;
+}
+
+export async function reportAndFetch(sdk: ShellSdk, href: string): Promise<Response> {
+  const report: ViewReport = { href, view: { route: "home", params: {} } };
+  const off = subscribeReleaseMismatch(() => {});
+  try {
+    await sdk.reportView?.(report);
+    return await (sdk.fetch ?? shellFetch)(href);
+  } finally {
+    off();
+  }
+}

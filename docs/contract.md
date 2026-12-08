@@ -707,7 +707,7 @@ them.
 ## 5. Contract tests
 
 Products run the platform's contract tests in their own CI, from the contract package's
-`testing` entry (not published yet, see above): `checkProduct({ manifest, load })` mounts the
+`testing` entry: `checkProduct({ manifest, load })` mounts the
 product in a fake shell, exercises it and unmounts it. After a successful first cycle it
 mounts and unmounts the loaded module again on a fresh element. It returns a `ContractReport`.
 `assertContract()` throws with one line per failed check. See [contract tests](contract-tests.md)
