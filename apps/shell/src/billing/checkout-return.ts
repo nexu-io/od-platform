@@ -62,7 +62,7 @@ export function checkoutReturn(options: {
 
   async function refresh() {
     const checkout = take();
-    if (!checkout || Date.now() - checkout.at >= lifetime) return;
+    if (!checkout || Date.now() - checkout.at >= lifetime) return false;
     const { billing, scope } = await options.summary();
     options.catalogChanged();
     if (
@@ -71,7 +71,7 @@ export function checkoutReturn(options: {
       scope.accountId !== checkout.scope.accountId ||
       scope.workspaceId !== checkout.scope.workspaceId
     )
-      return;
+      return true;
     const plan = billing.plan;
     const success = billing.available && plan && plan !== "cloud" && plan !== "unknown";
     options.track(
@@ -86,6 +86,7 @@ export function checkoutReturn(options: {
         },
       ),
     );
+    return true;
   }
 
   return {
@@ -97,8 +98,10 @@ export function checkoutReturn(options: {
         // fail-open: the in-page copy still works when browser storage is unavailable.
       }
     },
-    start() {
+    refresh,
+    start(watchVisibility: boolean) {
       void refresh();
+      if (!watchVisibility) return;
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") void refresh();
       });

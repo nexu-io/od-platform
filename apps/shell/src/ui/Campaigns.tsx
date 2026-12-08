@@ -200,8 +200,14 @@ export function PricingEntry({
   badge: CampaignView | undefined;
   motion?: boolean;
 }) {
-  const { navigation, openCampaignCheckout, campaignPricingLink, headerPricingLink, session } =
-    useShell();
+  const {
+    navigation,
+    openCampaignCheckout,
+    campaignPricingLink,
+    headerPricingLink,
+    session,
+    desktop,
+  } = useShell();
   const { t } = useShellLanguage();
   const gradient = useId();
   const [entryId, setEntryId] = useState(() => crypto.randomUUID());
@@ -275,21 +281,22 @@ export function PricingEntry({
   );
   const headerLink = (!activeBadge || motion) && headerPricingLink(entryId, activeBadge);
   if (headerLink) {
-    const detached = pricingMode() !== "web";
+    const detached = pricingMode(Boolean(desktop)) !== "web";
+    const native = desktop?.hasMethod("window", "openExternal");
     const open = (event: MouseEvent<HTMLAnchorElement>) => {
       const { button, altKey, ctrlKey, metaKey, shiftKey } = event;
       if (button !== 0 && button !== 1) return;
       const link = headerPricingLink(entryId, activeBadge);
       if (!link) return;
       const sameTab = !detached && button === 0 && !altKey && !ctrlKey && !metaKey && !shiftKey;
-      if (sameTab) {
+      if (sameTab || native) {
         event.preventDefault();
         if (opening.current) return;
         opening.current = true;
       }
       event.currentTarget.href = link.href;
       void link.open(interaction(event), sameTab).finally(() => {
-        if (sameTab) opening.current = false;
+        if (sameTab || native) opening.current = false;
       });
       window.setTimeout(() => setEntryId(crypto.randomUUID()), 0);
     };

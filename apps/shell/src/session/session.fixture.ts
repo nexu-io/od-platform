@@ -40,13 +40,16 @@ export function setup({
   storage = persistence(),
   href = home,
   track,
+  desktop,
 }: {
   storage?: ReturnType<typeof persistence>;
   href?: string;
   track?: Parameters<typeof createSession>[0]["track"];
+  desktop?: Parameters<typeof createSession>[0]["desktop"];
 } = {}) {
   const tracking = createTracking(product, storage);
   const session = createSession({
+    desktop,
     product,
     auth,
     pricing: undefined,

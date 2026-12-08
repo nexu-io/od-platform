@@ -44,9 +44,6 @@ function fixture({
   const browser = {
     open,
     parent: {} as object,
-    ...(desktop && {
-      __OPENMOTION_HOST__: { info() {}, capabilities() {}, invoke() {}, subscribe() {} },
-    }),
   };
   if (!frame) browser.parent = browser;
   vi.stubGlobal("window", browser);
@@ -89,6 +86,13 @@ function fixture({
   vi.spyOn(session, "getAccount").mockImplementation(async () => view.account);
   const track = vi.fn<(product: string, event: TrackEvent) => void>();
   const options: Parameters<typeof createBilling>[0] = {
+    desktop: desktop
+      ? {
+          hasMethod: () => false,
+          invoke: async () => undefined,
+          subscribe: () => undefined,
+        }
+      : undefined,
     service: undefined,
     links: { pricing, billingConsole: "https://console.invalid/dashboard" },
     locale: "zh-CN",

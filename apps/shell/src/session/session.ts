@@ -7,6 +7,8 @@ import {
   type SignInRequest,
   type TrackEvent,
 } from "@opendesignai/contracts";
+import { openDesktopPricing, type DesktopHost } from "../desktop/host.ts";
+import { desktopLogin } from "../desktop/login.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createTracking } from "../tracking/tracking.ts";
 import { accountState, sessionApi, type AccountSummary } from "./api.ts";
@@ -24,6 +26,8 @@ const loginPendingKey = "auth.login-pending";
 type Storage = ReturnType<typeof createPersistence>["shell"];
 
 type SessionOptions = {
+  desktop?: DesktopHost | undefined;
+  onVisible?(): void;
   product: string | undefined;
   auth: string | undefined;
   pricing: string | undefined;
@@ -151,6 +155,7 @@ export function createSession(options: SessionOptions) {
 
   async function trySilent(signal: AbortSignal) {
     if (
+      nativeLogin ||
       !api.silentComplete ||
       optedOut() ||
       typeof document === "undefined" ||
@@ -183,6 +188,7 @@ export function createSession(options: SessionOptions) {
       const expectedAppUserId = appUserId ?? view.appUserId;
       const at = new Date();
       const url = campaignPricingHref({
+        desktop: Boolean(options.desktop),
         pricing: options.pricing,
         authHandoff: !view.dev && view.upgradeHandoff ? api.upgrade : undefined,
         locale: options.locale,
@@ -193,7 +199,10 @@ export function createSession(options: SessionOptions) {
         requireAuth: true,
         ...(expectedAppUserId && { expectedAppUserId }),
       });
-      if (url) openPricing(url);
+      if (!url) return;
+      if (options.desktop?.hasMethod("window", "openExternal")) {
+        void openDesktopPricing(options.desktop, url);
+      } else openPricing(url, Boolean(options.desktop));
     },
     failed: () => update({ message: "One Tap sign-in failed. Please try again." }),
   });
@@ -244,7 +253,7 @@ export function createSession(options: SessionOptions) {
       publish(next, confirmedChange, fromPeer);
       if (!fromPeer && confirmedChange === "login" && next.account.state === "signed-in")
         sync.publish(confirmedChange);
-      if (initial && next.account.state === "signed-out" && !view.busy)
+      if (initial && !nativeLogin && next.account.state === "signed-out" && !view.busy)
         google.start(suppressOneTap || optedOut());
       return view.account;
     })().finally(() => {
@@ -268,9 +277,14 @@ export function createSession(options: SessionOptions) {
     },
     () => optional(intents.reconcile),
     () => {
-      if (!read && !view.busy) void load("revalidate");
+      if (options.onVisible) options.onVisible();
+      else revalidate();
     },
   );
+
+  function revalidate() {
+    if (!read && !view.busy) void load("revalidate");
+  }
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
     if (failure.status === 503 && failure.code?.toLowerCase() === "auth_unavailable") {
@@ -313,6 +327,29 @@ export function createSession(options: SessionOptions) {
     return recovery;
   }
 
+  const nativeLogin = desktopLogin(options.desktop, {
+    pending() {
+      google.cancel();
+      update({ busy: true, message: "" });
+    },
+    async authenticated() {
+      update({ busy: true, message: "" });
+      try {
+        const account = await load(true, "login");
+        if (account.state !== "signed-in")
+          update({ message: "Sign-in is temporarily unavailable." });
+      } finally {
+        update({ busy: false });
+      }
+    },
+    canceled(failed) {
+      optional(() => storage.remove(loginPendingKey, "session"));
+      optional(intents.cancel);
+      update({ busy: false, message: failed ? "Sign-in is temporarily unavailable." : "" });
+      if (view.loading) void load(true);
+    },
+  });
+
   function start() {
     const url = new URL(location.href);
     const cancelled = url.searchParams.get("auth_cancelled") === "1";
@@ -332,6 +369,7 @@ export function createSession(options: SessionOptions) {
     }
     attribution.capture();
     sync.start();
+    void nativeLogin?.start();
     void load();
   }
 
@@ -361,7 +399,8 @@ export function createSession(options: SessionOptions) {
         hook_id: "header_signin",
       },
     });
-    location.assign(url);
+    if (nativeLogin) void nativeLogin.signIn(params.get("returnTo") ?? "/");
+    else location.assign(url);
     return true;
   }
 
@@ -432,12 +471,14 @@ export function createSession(options: SessionOptions) {
     billingHandoff: () => billingHandoff,
     intents,
     start,
+    dispose: () => nativeLogin?.dispose(),
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     snapshot: () => view,
     getAccount: (refresh?: boolean) => load(refresh),
+    revalidate,
     reportAuthFailure,
     requestSignIn,
     signOut,

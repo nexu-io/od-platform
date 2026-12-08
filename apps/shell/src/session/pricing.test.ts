@@ -85,20 +85,14 @@ describe("campaignPricingHref", () => {
   });
 
   it("opens the public pricing page in a detached tab from the desktop host", () => {
-    Reflect.set(browser, "__OPENMOTION_HOST__", {
-      info() {},
-      capabilities() {},
-      invoke() {},
-      subscribe() {},
-    });
-    try {
-      const href = campaignPricingHref({ ...base, authHandoff: "/identity/upgrade-handoff" })!;
-      expect(new URL(href).origin).toBe("https://open-design.ai");
-      openPricing(href);
-      expect(open).toHaveBeenCalledExactlyOnceWith(href, "_blank", "noopener,noreferrer");
-      expect(assign).not.toHaveBeenCalled();
-    } finally {
-      Reflect.deleteProperty(browser, "__OPENMOTION_HOST__");
-    }
+    const href = campaignPricingHref({
+      ...base,
+      desktop: true,
+      authHandoff: "/identity/upgrade-handoff",
+    })!;
+    expect(new URL(href).origin).toBe("https://open-design.ai");
+    openPricing(href, true);
+    expect(open).toHaveBeenCalledExactlyOnceWith(href, "_blank", "noopener,noreferrer");
+    expect(assign).not.toHaveBeenCalled();
   });
 });

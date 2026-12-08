@@ -63,23 +63,13 @@ export function billingUrl(value: string | undefined, origin: string): URL | und
   if (url.protocol === "https:" && !url.username && !url.password) return url;
 }
 
-function desktopHost() {
-  const host = Reflect.get(window, "__OPENMOTION_HOST__") as unknown;
-  return (
-    typeof host === "object" &&
-    host !== null &&
-    ["info", "capabilities", "invoke", "subscribe"].every(
-      (key) => typeof (host as Record<string, unknown>)[key] === "function",
-    )
-  );
-}
-
-export function pricingMode() {
-  if (desktopHost()) return "desktop";
+export function pricingMode(desktop = false) {
+  if (desktop) return "desktop";
   return window.parent === window ? "web" : "embedded";
 }
 
 export function campaignPricingHref(options: {
+  desktop?: boolean;
   pricing: string | URL | undefined;
   authHandoff: string | undefined;
   locale: string;
@@ -134,7 +124,7 @@ export function campaignPricingHref(options: {
   for (const key of attributionKeys) url.searchParams.delete(key);
   if (
     authHandoff &&
-    !desktopHost() &&
+    !options.desktop &&
     isHandoffPath(path) &&
     !url.hash &&
     [...url.searchParams.keys()].every((key) => key === "billing" || forwardedUtmKeys.includes(key))
@@ -162,8 +152,8 @@ export function campaignPricingHref(options: {
   return url.href;
 }
 
-export function openPricing(href: string) {
-  if (pricingMode() === "web") location.assign(href);
+export function openPricing(href: string, desktop = false) {
+  if (pricingMode(desktop) === "web") location.assign(href);
   else window.open(href, "_blank", "noopener,noreferrer");
 }
 
