@@ -2,6 +2,8 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -10,8 +12,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { resolveConfig, type Plugin } from "vite";
+import { assert, describe, expect, it } from "vitest";
+import { build, resolveConfig, type Plugin } from "vite";
+import { STARTUP_ASSET, type DocumentStartup } from "../../../registry/document-startup.ts";
 import { composeProducts } from "./compose.ts";
 
 const composition = fileURLToPath(new URL("../../../e2e/composition.json", import.meta.url));
@@ -71,5 +74,74 @@ describe("composeProducts", () => {
     );
     expect(empty.optimizeDeps.exclude ?? []).not.toContain(packageName);
     expect(empty.server.fs.allow).not.toContain(alpha);
+  });
+
+  it("preloads the mount implementation behind a re-export facade and keeps other preloads", async ({
+    onTestFinished,
+  }) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "od-preload-")));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const packageDir = join(root, "node_modules", "preload-fixture");
+    const file = join(root, "composition.json");
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(file, JSON.stringify({ products: ["preload-fixture"] }));
+    writeFileSync(
+      join(packageDir, "package.json"),
+      JSON.stringify({
+        exports: {
+          "./open-design.json": "./open-design.json",
+          "./App": "./mount.js",
+          "./Extra": "./extra.js",
+        },
+      }),
+    );
+    writeFileSync(
+      join(packageDir, "open-design.json"),
+      JSON.stringify({
+        specVersion: "1",
+        name: "fixture",
+        title: "Fixture",
+        version: "1.0.0",
+        od: {
+          kind: "product",
+          capabilities: [],
+          app: { mount: { expose: "./App", version: "1" }, preload: ["./App", "./Extra"] },
+        },
+      }),
+    );
+    writeFileSync(join(root, "entry.js"), 'export { packageProducts } from "virtual:od-products";');
+    writeFileSync(
+      join(packageDir, "mount.js"),
+      'import "./mount.css"; export function mount() { return "mount fixture"; }',
+    );
+    writeFileSync(join(packageDir, "mount.css"), "body { color: green; }");
+    writeFileSync(join(packageDir, "extra.js"), 'export const extra = "extra fixture";');
+
+    await build({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [composeProducts(file)],
+      build: {
+        rolldownOptions: {
+          input: join(root, "entry.js"),
+          preserveEntrySignatures: "strict",
+          experimental: { chunkOptimization: false },
+          output: {
+            codeSplitting: { groups: [{ name: "implementation", test: /(?:mount|extra)\.js$/ }] },
+          },
+        },
+      },
+    });
+
+    const dist = join(root, "dist");
+    const assets = readdirSync(join(dist, "assets"));
+    const facade = assets.find((name) => name.startsWith("mount-") && name.endsWith(".js"));
+    const implementation = assets.find((name) => name.startsWith("implementation-"));
+    const extra = assets.find((name) => name.startsWith("extra-"));
+    assert(facade && implementation && extra, assets.join(", "));
+    expect(readFileSync(join(dist, "assets", facade), "utf8")).toContain(`./${implementation}`);
+    const startup = JSON.parse(readFileSync(join(dist, STARTUP_ASSET), "utf8")) as DocumentStartup;
+    expect(startup.fixture?.preload).toEqual([`/assets/${implementation}`, `/assets/${extra}`]);
   });
 });
