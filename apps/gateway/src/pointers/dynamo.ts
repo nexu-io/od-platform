@@ -132,7 +132,9 @@ class DynamoPointerStore implements PointerStore {
         error.name === "TransactionCanceledException" &&
         Array.isArray(error.CancellationReasons) &&
         error.CancellationReasons.some(
-          (reason: unknown) => isRecord(reason) && reason.Code === "ConditionalCheckFailed",
+          (reason: unknown) =>
+            isRecord(reason) &&
+            (reason.Code === "ConditionalCheckFailed" || reason.Code === "TransactionConflict"),
         )
       )
         throw new PointerConflict();

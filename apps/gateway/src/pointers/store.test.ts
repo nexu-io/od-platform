@@ -84,6 +84,7 @@ describe.each(["file", "dynamo"] as const)("%s pointer store", (backend) => {
     await expect(
       left.compareAndSwap(3, { ...readState(third), stable: b, candidate: a }, guard),
     ).rejects.toThrow("only reduce");
+    await expect(left.compareAndSwap(3, readState(third), guard)).rejects.toThrow("only reduce");
     const restored = await left.compareAndSwap(3, rollout, change);
     expect(restored.generation).toBe(4);
     expect(selectedRelease(restored)).toBe(a);
@@ -91,6 +92,18 @@ describe.each(["file", "dynamo"] as const)("%s pointer store", (backend) => {
     restored.audit[0]!.state.stable = b;
     expect((await right.read()).audit[0]!.state.stable).toBe(a);
     expect((await right.read()).generation).toBe(4);
+  });
+
+  it("allows the guard to kill generation zero without inventing approval", async () => {
+    using temp = tempDirectory("od-pointer-zero-");
+    const store =
+      backend === "file"
+        ? new FilePointerStore(temp.path, key)
+        : dynamoPointerStore("local", "local-table", key, mockDynamo().client);
+    const zero = initialPointer(key);
+    const killed = await store.compareAndSwap(0, { ...readState(zero), kill: true }, guard);
+    expect(killed).toMatchObject({ generation: 1, kill: true, approval: null });
+    expect(await store.read()).toEqual(killed);
   });
 
   it("rejects malformed state and leaves the pointer unchanged", async () => {
@@ -137,6 +150,56 @@ it("migrates legacy history in place and only reverses a format-only migration",
   await store.compareAndSwap(1, rollout, change);
   await expect(store.migrate(2, true)).rejects.toThrow("after a v2 write");
   expect((await store.read()).generation).toBe(2);
+});
+
+it.each([undefined, [b]])(
+  "allows the guard to kill a migrated release with legacy hosts %j",
+  async (hosts) => {
+    using temp = tempDirectory("od-pointer-legacy-kill-");
+    await writeFile(
+      join(temp.path, "pointer.json"),
+      JSON.stringify({
+        schema: 1,
+        active: a,
+        audit: [
+          { from: null, to: a, at: change.at, actor: change.actor, reason: change.reason, hosts },
+        ],
+      }),
+    );
+    const store = new FilePointerStore(temp.path, key);
+    await store.migrate(1);
+    const before = await store.read();
+    const killed = await store.compareAndSwap(1, { ...readState(before), kill: true }, guard);
+    expect(killed).toMatchObject({
+      generation: 2,
+      kill: true,
+      approval: null,
+      hostFingerprint: hosts ?? [],
+    });
+    expect(selectedRelease(killed)).toBe("b4");
+    expect((await store.read()).audit.slice(0, 1)).toEqual(before.audit);
+    await expect(store.migrate(2, true)).rejects.toThrow("after a v2 write");
+  },
+);
+
+it("maps DynamoDB transaction contention to a CAS conflict", async () => {
+  const db = mockDynamo();
+  const store = dynamoPointerStore("local", "local-table", key, db.client);
+  const current = await store.compareAndSwap(0, rollout, change);
+  const original = db.send.getMockImplementation()!;
+  db.send.mockImplementation((command) => {
+    if (command instanceof TransactWriteItemsCommand) {
+      throw Object.assign(new Error("transaction conflict"), {
+        name: "TransactionCanceledException",
+        CancellationReasons: [{ Code: "TransactionConflict" }],
+      });
+    }
+    return original(command);
+  });
+  await expect(store.compareAndSwap(1, { ...rollout, weight: 5 }, guard)).rejects.toBeInstanceOf(
+    PointerConflict,
+  );
+  expect(await store.read()).toEqual(current);
 });
 
 it("rejects inconsistent audit histories and scope mismatches", async () => {

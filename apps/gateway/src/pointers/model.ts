@@ -193,6 +193,16 @@ function checkTransition(current: ReleaseState, next: ReleaseState, source: Audi
       throw new Error("Invalid legacy release state");
     return;
   }
+  if (source === "guard") {
+    if (
+      next.weight > current.weight ||
+      (current.kill && !next.kill) ||
+      (next.weight === current.weight && next.kill === current.kill) ||
+      !isDeepStrictEqual(next, { ...current, weight: next.weight, kill: next.kill })
+    )
+      throw new Error("Release guard may only reduce weight or set kill");
+    return;
+  }
   if (!next.approval) throw new Error("Release pointer requires an approval reference");
   if (
     [next.stable, next.candidate, next.emergencyFallback].some(
@@ -201,13 +211,6 @@ function checkTransition(current: ReleaseState, next: ReleaseState, source: Audi
     !next.hostFingerprint.length
   )
     throw new Error("Release pointer requires a host fingerprint");
-  if (
-    source === "guard" &&
-    (next.weight > current.weight ||
-      (current.kill && !next.kill) ||
-      !isDeepStrictEqual(next, { ...current, weight: next.weight, kill: next.kill }))
-  )
-    throw new Error("Release guard may only reduce weight or set kill");
 }
 
 export function readPointer(value: unknown, key: PointerKey): Pointer {

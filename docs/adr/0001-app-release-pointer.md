@@ -40,13 +40,15 @@ Use one schema-2 pointer per `(environment, app)`:
   candidate means no rules or weight. Rules are a closed vocabulary: internal
   eligibility and an allowlist of uppercase two-letter country codes.
 - `hostFingerprint` is the set of approved host build fingerprints. All remote
-  targets must have a nonempty set on new writes. Approval is an opaque,
-  nonempty reference on new writes; imported history can lack it. It is not
+  targets must have a nonempty set on manual release writes. Approval is an opaque,
+  nonempty reference on manual release writes; imported history can lack it. It is not
   proof of authorization. Generation 0 represents the empty B4 state.
 - Kill selects emergency fallback before any candidate rule or weight. The
   release guard can only decrease weight or set kill, including when racing a
   manual publisher. Only the manually approved release path can clear kill,
-  increase weight, or change graphs. No Orbit, Kubernetes or Helm writes.
+  increase weight, or change graphs. The guard can kill an unapproved legacy or
+  initial record without inventing approval or host evidence; guard no-ops are
+  rejected. No Orbit, Kubernetes or Helm writes.
 - The public document binds one graph. Existing #104 readers select stable (or
   emergency on kill); they do not yet evaluate candidates, cookies or rules.
   A host mismatch falls back through #104's packaged graph. O-01 will add

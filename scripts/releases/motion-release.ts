@@ -17,7 +17,7 @@ import {
   readMotionRelease,
 } from "../../apps/gateway/src/motion-metadata.ts";
 import { readJson, releaseDirectory } from "../../apps/gateway/src/motion-store.ts";
-import { FilePointerStore } from "../../apps/gateway/src/pointers/file.ts";
+import { FilePointerStore, readMotionFilePointer } from "../../apps/gateway/src/pointers/file.ts";
 import { dynamoPointerStore } from "../../apps/gateway/src/pointers/dynamo.ts";
 import {
   PointerConflict,
@@ -180,8 +180,15 @@ async function validateTargets(root: string, versions: string[], service: string
 
 function pointerStore(): PointerStore {
   const key = { environment: required("environment"), app: MOTION_PRODUCT };
-  if (values.table) return dynamoPointerStore(required("region"), values.table, key);
+  if (values.table !== undefined)
+    return dynamoPointerStore(required("region"), required("table"), key);
   return new FilePointerStore(resolve(required("store")), key);
+}
+
+function readStatus() {
+  return values.environment === undefined && values.table === undefined
+    ? readMotionFilePointer(resolve(required("store")), MOTION_PRODUCT)
+    : pointerStore().read();
 }
 
 function expectedGeneration() {
@@ -254,7 +261,7 @@ try {
     case "check-hosts": {
       const root = resolve(required("store"));
       const registry = await registryForRelease();
-      const state = await pointerStore().read();
+      const state = await readStatus();
       await validateTargets(
         root,
         [state.stable, state.emergencyFallback, ...(state.candidate ? [state.candidate] : [])],
@@ -263,7 +270,7 @@ try {
       break;
     }
     case "status":
-      console.log(JSON.stringify(await pointerStore().read(), null, 2));
+      console.log(JSON.stringify(await readStatus(), null, 2));
       break;
     default:
       throw new Error(

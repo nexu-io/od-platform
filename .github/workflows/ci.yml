@@ -191,7 +191,8 @@ jobs:
           jq '.motionDelivery = "import-map"' e2e/motion-smoke/registry.json > .compose/remote-registry.json
           version=$(node scripts/releases/motion-release.ts install --store .compose/remote-store --artifact .compose/motion-release)
           node scripts/releases/motion-release.ts activate --store .compose/remote-store --registry .compose/remote-registry.json \
-            --host .compose/remote-shell --expect b4 --to "$version" --actor github-ci --reason 'Validate pinned Motion'
+            --host .compose/remote-shell --environment ci --expect-generation 0 --approval github-ci \
+            --expect b4 --to "$version" --actor github-ci --reason 'Validate pinned Motion'
           OD_MOTION_STORE=.compose/remote-store OD_SMOKE_REGISTRY_PATH=.compose/remote-registry.json \
             OD_SMOKE_SHELL_DIR=.compose/remote-shell pnpm e2e:motion --grep 'loads Motion from the document import map'
       - name: Upload independent release and host metadata

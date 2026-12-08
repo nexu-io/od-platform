@@ -54,7 +54,8 @@ leave `.pointer-lock`. Confirm no writer is active before removing the directory
 
 Use an isolated directory per environment and app. For the #104 Motion CLI,
 `status --store <directory> --environment <name>` returns the v2 record even
-when the persisted file is schema 1. Set `--expect-generation` from that read.
+when the persisted file is schema 1. File-store read-only commands may omit
+`--environment`; writes require the explicit scope. Set `--expect-generation` from that read.
 After upgrading every reader and stopping old writers, use
 `migrate --store <directory> --environment <name> --expect-generation <n>`.
 The format-only migration can be reversed using `rollback-migration` with the
