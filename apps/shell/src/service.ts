@@ -1,9 +1,10 @@
-import { shellFetch } from "@opendesignai/shell-sdk";
 import { isInAppPath } from "@opendesignai/contracts";
+import { shellFetch } from "@opendesignai/shell-sdk";
+
+import { serviceEndpoint as resolveServiceEndpoint } from "../../../registry/service-endpoint.ts";
 
 export function serviceEndpoint(prefix: string | undefined, path: string) {
-  if (!prefix || !isInAppPath(prefix) || /[?#]/.test(prefix)) return;
-  return `${prefix.replace(/\/+$/u, "")}/${path}`;
+  return resolveServiceEndpoint(prefix, path, isInAppPath);
 }
 
 export async function readResponse(response: Response | null): Promise<unknown> {
