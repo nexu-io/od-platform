@@ -59,6 +59,10 @@ interface CampaignPlacement {
   cta?: CampaignCta;
   href?: string;
 }
+/** Observes release mismatches seen by this SDK instance, including during shell startup. */
+export declare function subscribeReleaseMismatch(listener: () => void): () => void;
+/** Sends the document's release ID on same-origin gateway requests. */
+export declare function shellFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
 type Params<S extends CapabilitySpec, M extends keyof S["methods"]> = S["methods"][M]["params"];
 type Result<S extends CapabilitySpec, M extends keyof S["methods"]> = Promise<
   HostInvokeResult$1<S["methods"][M]["result"]>
@@ -90,6 +94,8 @@ export interface CampaignsClient {
 }
 export interface ShellSdk {
   bridge: UniversalHostBridge;
+  /** A same-origin gateway fetch carrying the document release ID. */
+  fetch?: typeof shellFetch;
   /** True when the shell offers the capability with status `available` or `degraded`. */
   available(id: CapabilityId$1): boolean;
   session: CapabilityClient<"session@1">;

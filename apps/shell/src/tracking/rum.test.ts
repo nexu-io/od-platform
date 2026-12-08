@@ -32,7 +32,7 @@ function fixture() {
 
 it("starts delivery before reload even if a replacement document never starts", async () => {
   const { shell, sentry, count, flush } = fixture();
-  const preload = installRum(shell, sentry);
+  const preload = installRum(shell, sentry).preloadError;
   await sentry;
   preload("reload");
   expect(count).toHaveBeenCalledExactlyOnceWith("od.shell.preload_error", 1, {
@@ -44,7 +44,7 @@ it("starts delivery before reload even if a replacement document never starts", 
 it("delivers a queued reload count when the SDK becomes ready before pagehide", async () => {
   const { shell, sentry, count, browser } = fixture();
   const ready = Promise.withResolvers<Awaited<typeof sentry>>();
-  installRum(shell, ready.promise)("reload");
+  installRum(shell, ready.promise).preloadError("reload");
   expect(count).not.toHaveBeenCalled();
   ready.resolve(await sentry);
   await ready.promise;
@@ -58,7 +58,7 @@ it("delivers a queued reload count when the SDK becomes ready before pagehide", 
 
 it("does not count a different product mount after the retried mount fails", async () => {
   const { shell, sentry, count } = fixture();
-  const preload = installRum(shell, sentry);
+  const preload = installRum(shell, sentry).preloadError;
   await sentry;
   preload("reload");
   installRum(shell, sentry);

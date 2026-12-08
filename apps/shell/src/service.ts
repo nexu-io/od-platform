@@ -1,3 +1,4 @@
+import { shellFetch } from "@opendesignai/shell-sdk";
 import { isInAppPath } from "@opendesignai/contracts";
 
 export function serviceEndpoint(prefix: string | undefined, path: string) {
@@ -17,7 +18,7 @@ export async function readResponse(response: Response | null): Promise<unknown> 
 export async function requestService(
   url: string | undefined,
   init: RequestInit = {},
-  send: typeof fetch = fetch,
+  send: typeof fetch = shellFetch,
 ) {
   if (!url) return null;
   const timeout = AbortSignal.timeout(15_000);

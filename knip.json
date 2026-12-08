@@ -12,7 +12,6 @@
     "apps/gateway": {},
     "apps/shell": {
       "entry": ["src/styles/theme-before-paint.ts!"],
-      "ignoreDependencies": ["@opendesignai/shell-sdk"],
       "vite": {
         "config": [],
         "entry": ["vite.config.ts", "vite/compose-motion.config.ts", "vite/remote-motion.config.ts"]

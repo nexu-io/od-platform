@@ -2,6 +2,8 @@ import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
 import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-schema.ts";
+import { RELEASE_HEADER } from "../../../registry/release.ts";
+import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import migration from "./migration.json" with { type: "json" };
@@ -16,6 +18,8 @@ export interface GatewayOptions {
   localRouting?: { product?: string; prefixes: readonly string[] };
   shellDir?: string;
   motionStore?: string;
+  assetArchive?: AssetArchive;
+  releaseId?: string;
   shellHeaders?: ShellHeaders;
   campaignsPath?: string | URL;
   campaignClock?: () => number;
@@ -64,6 +68,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const app = new Hono<GatewayEnv>();
   app.use(async (c, next) => {
     await next();
+    if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
   app.notFound((c) => c.text("404 Not Found", 404, NO_STORE));
@@ -193,7 +198,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         options.shellDir,
         publicRegistry,
         campaigns,
-        options.shellHeaders,
+        {
+          ...options.shellHeaders,
+          assetArchive: options.assetArchive,
+          releaseId: options.releaseId,
+        },
         motion,
       ),
     );
@@ -206,6 +215,7 @@ function setForwardedHeaders(headers: Headers, incoming: URL, remoteAddress: str
   const forwardedNames = [...headers.keys()].filter((name) => name.startsWith("x-forwarded-"));
   for (const name of forwardedNames) headers.delete(name);
   headers.delete("forwarded");
+  headers.delete(RELEASE_HEADER);
   if (incoming.pathname === "/mcp") headers.set("host", incoming.host);
   else headers.delete("host");
   if (remoteAddress) headers.set("x-forwarded-for", remoteAddress);

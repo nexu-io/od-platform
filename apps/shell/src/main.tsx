@@ -10,6 +10,7 @@ import { remoteLoader } from "./products/remote-loader.ts";
 import { packageLoader } from "./products/sources.ts";
 import { loadRegistry, readInlineRegistry } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
+import { watchReleaseMismatch } from "./routing/release.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { createShell } from "./shell.ts";
 import { installShellTelemetry } from "./tracking/shell-events.ts";
@@ -90,6 +91,7 @@ telemetry = installShellTelemetry(shell);
 if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
   telemetry.preloadError("abandoned", "motion-release");
 }
+watchReleaseMismatch(shell, telemetry.releaseMismatch);
 currentMessages = () => shell.i18n.getSnapshot().messages;
 const startupProduct = shell.products.find(
   (product) => product.source?.kind === "remote" && hasInjectedStartup(product.name),

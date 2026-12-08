@@ -1,3 +1,4 @@
+import { shellFetch } from "@opendesignai/shell-sdk";
 import { parseTrackingConfig, servicePath } from "./config.ts";
 import type { StudioEvent } from "./posthog.ts";
 
@@ -8,7 +9,7 @@ export interface DiagnosticEvent {
   stack: string;
 }
 
-export function trackingApi(prefix: string | undefined, request: typeof fetch = fetch) {
+export function trackingApi(prefix: string | undefined, request: typeof fetch = shellFetch) {
   const tracking = servicePath(prefix, "/tracking");
   const diagnostics = servicePath(prefix, "/diagnostics/events");
   const get = (url: string, signal: AbortSignal) =>

@@ -2,11 +2,13 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { getRequestListener } from "@hono/node-server";
+import { readAssetArchive } from "./asset-archive.ts";
 import { createGateway } from "./app.ts";
 import {
   campaignsPath,
   motionStore,
   readPort,
+  readReleaseId,
   readShellHeaders,
   readShutdownTimeout,
   registryPath,
@@ -17,11 +19,15 @@ import { parseRegistry } from "./registry.ts";
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let port: number;
 let shutdownTimeout: number;
+let assetArchive: ReturnType<typeof readAssetArchive>;
+let releaseId: ReturnType<typeof readReleaseId>;
 let shellHeaders: ReturnType<typeof readShellHeaders>;
 try {
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
   shellHeaders = readShellHeaders();
+  assetArchive = readAssetArchive();
+  releaseId = readReleaseId();
 } catch (error) {
   console.error(`od-platform gateway: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
@@ -37,6 +43,8 @@ const app = createGateway({
   ...(shellDir ? { shellDir } : {}),
   ...(motionStore ? { motionStore } : {}),
   shellHeaders,
+  ...(assetArchive && { assetArchive }),
+  ...(releaseId && { releaseId }),
   isDraining: () => draining,
 });
 const handleRequest = getRequestListener(app.fetch);

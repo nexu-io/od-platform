@@ -1,3 +1,5 @@
+import { RELEASE_DIGEST } from "../../../registry/release.ts";
+
 /**
  * Environment variables the gateway reads: name, default and meaning, in one place. The rest of
  * the gateway imports the values from here; this is the only module that reads `process.env`
@@ -106,4 +108,25 @@ export function readShutdownTimeout(): number {
   throw new Error(
     `OD_SHUTDOWN_TIMEOUT_MS must be an integer from 1 to 2147483647, got ${JSON.stringify(value)}`,
   );
+}
+
+/** Optional archive bucket and its AWS region. EKS supplies the web identity settings. */
+export function readArchiveSettings() {
+  const bucket = process.env.OD_ASSET_ARCHIVE_BUCKET;
+  if (!bucket) return;
+  const region = process.env.OD_ASSET_ARCHIVE_REGION;
+  const roleArn = process.env.AWS_ROLE_ARN;
+  const webIdentityTokenFile = process.env.AWS_WEB_IDENTITY_TOKEN_FILE;
+  if (!region || !roleArn || !webIdentityTokenFile) {
+    throw new Error("OD_ASSET_ARCHIVE_BUCKET requires OD_ASSET_ARCHIVE_REGION and IRSA");
+  }
+  return { bucket, region, roleArn, webIdentityTokenFile };
+}
+
+/** Optional image digest from the deployment's image reference. */
+export function readReleaseId() {
+  const digest = process.env.OD_RELEASE_DIGEST;
+  if (digest && !RELEASE_DIGEST.test(digest))
+    throw new Error("OD_RELEASE_DIGEST must be a sha256 image digest");
+  return digest || undefined;
 }

@@ -15,3 +15,7 @@ export function compositionEnv(file: string): NodeJS.ProcessEnv {
 export function devRuntimeShellEnv(): NodeJS.ProcessEnv {
   return { ...compositionEnv(""), VITE_OD_DEV_RUNTIME: "1" };
 }
+
+/** The CI asset archive destination. Required by the standalone upload command. */
+export const assetArchiveBucket = process.env.OD_ASSET_ARCHIVE_BUCKET;
+export const assetArchiveRegion = process.env.OD_ASSET_ARCHIVE_REGION;

@@ -136,7 +136,7 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
     }
   }
 
-  return (outcome: PreloadOutcome, source?: PreloadSource) => {
+  const preloadError = (outcome: PreloadOutcome, source?: PreloadSource) => {
     stopObservingMount?.();
     if (!sentry || !allowed()) return;
     const mounted = shell.sessions.mounted();
@@ -182,5 +182,11 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
       // fail-open: use in-page counting when storage is unavailable.
     }
     countPreload(outcome, state, source);
+  };
+  return {
+    preloadError,
+    releaseMismatch() {
+      capture(({ metrics }) => metrics.count("od.shell.release_mismatch", 1));
+    },
   };
 }
