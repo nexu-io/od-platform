@@ -7,13 +7,14 @@ and exports the same React, renderer, Router, contracts, and SDK modules the she
 
 ## Build and stage
 
-Use the same Motion package tarball accepted by B4 and identify the Motion source commit.
+Use the same Motion package tarball accepted by B4, its [private package maps](symbols.md),
+and identify the Motion source commit.
 The `remote` mode builds both the shell and the independent release. Use `artifact` mode
 for subsequent Motion releases. It builds the independent artifact without rebuilding
 the shell. Both modes also accept `--motion-dir` with a built Motion package.
 
 ```sh
-pnpm compose:motion --tarball "$MOTION_TARBALL" --mode remote \
+pnpm compose:motion --tarball "$MOTION_TARBALL" --package-maps "$MOTION_PACKAGE_MAPS" --mode remote \
   --out-dir .compose/remote-shell --artifact .compose/motion-release --source "$MOTION_SOURCE"
 ```
 

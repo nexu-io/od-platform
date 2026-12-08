@@ -21,65 +21,10 @@ concurrency:
   queue: max
 
 jobs:
-  build-motion:
-    name: Build Motion package
-    if: github.event_name == 'push' || inputs.compose_motion
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check out pinned Motion commit
-        env:
-          GIT_CONFIG_NOSYSTEM: "1"
-          GIT_CONFIG_GLOBAL: /dev/null
-          GIT_TERMINAL_PROMPT: "0"
-        run: |
-          commit=$(jq -er 'select(.repo == "nexu-io/openmotion") | .commit |
-            select(type == "string" and length == 40 and test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
-          git init --quiet .cache/openmotion
-          git -C .cache/openmotion fetch --depth=1 https://github.com/nexu-io/openmotion.git "$commit"
-          git -C .cache/openmotion checkout --quiet --detach FETCH_HEAD
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .cache/openmotion/.node-version
-          package-manager-cache: false
-      - name: Build Motion package
-        working-directory: .cache/openmotion
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build:motion
-      - name: Pack Motion
-        run: |
-          mkdir -p .compose
-          npm pack ./.cache/openmotion/packages/motion --ignore-scripts --pack-destination .compose --loglevel error
-          mv .compose/opendesignai-motion-*.tgz .compose/motion.tgz
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: motion-package
-          path: .compose/motion.tgz
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
-          overwrite: true
-
   publish:
     name: Publish to GHCR
-    needs: build-motion
-    if: >-
-      ${{
-        !cancelled() &&
-        (needs.build-motion.result == 'success' ||
-         (needs.build-motion.result == 'skipped' && github.event_name == 'workflow_dispatch' && !inputs.compose_motion))
-      }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       packages: write # Push the gateway image to GHCR.
@@ -95,11 +40,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.build-motion.result == 'success'
+      - name: Check out pinned Motion commit
+        if: github.event_name == 'push' || inputs.compose_motion
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          commit=$(jq -er 'select(.repo == "nexu-io/openmotion") | .commit |
+            select(type == "string" and length == 40 and test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
+          git init --quiet .cache/openmotion
+          git -C .cache/openmotion fetch --depth=1 https://github.com/nexu-io/openmotion.git "$commit"
+          git -C .cache/openmotion checkout --quiet --detach FETCH_HEAD
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name == 'push' || inputs.compose_motion
         with:
-          name: motion-package
-          path: .compose
+          node-version-file: .cache/openmotion/.node-version
+          package-manager-cache: false
+      - name: Build Motion package
+        if: github.event_name == 'push' || inputs.compose_motion
+        working-directory: .cache/openmotion
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:motion
+      - name: Pack Motion
+        if: github.event_name == 'push' || inputs.compose_motion
+        run: |
+          mkdir -p .compose
+          npm pack ./.cache/openmotion/packages/motion --ignore-scripts --pack-destination .compose --loglevel error
+          mv .compose/opendesignai-motion-*.tgz .compose/motion.tgz
+          cp -r .cache/openmotion/.artifacts/motion-package-sourcemaps .compose/
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: Log in to GHCR
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -107,7 +81,7 @@ jobs:
       - name: Build and push gateway image
         id: build
         env:
-          COMPOSE_MOTION: ${{ needs.build-motion.result == 'success' }}
+          COMPOSE_MOTION: ${{ github.event_name == 'push' || inputs.compose_motion }}
         run: |
           build_args=()
           suffix=-standalone
@@ -115,18 +89,30 @@ jobs:
           if [[ "$COMPOSE_MOTION" == true ]]; then
             suffix=
             motion=$(jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
-            build_args+=(--build-arg OD_MOTION_TARBALL=.compose/motion.tgz --build-arg "OD_MOTION_SOURCE=$motion")
+            build_args+=(--set gateway.args.OD_MOTION_TARBALL=.compose/motion.tgz --set "gateway.args.OD_MOTION_SOURCE=$motion")
           fi
           metadata="$RUNNER_TEMP/gateway-image.json"
-          docker buildx build --platform linux/amd64 "${build_args[@]}" \
-            --label org.opencontainers.image.source=https://github.com/nexu-io/od-platform \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "ai.opendesign.motion.revision=$motion" \
-            --tag "$IMAGE:sha-$GITHUB_SHA$suffix" \
-            --tag "$IMAGE:sha-${GITHUB_SHA:0:12}$suffix" \
-            --tag "$IMAGE:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT$suffix" \
-            --metadata-file "$metadata" --push .
-          digest=$(jq -er '."containerimage.digest" | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
+          symbols="$RUNNER_TEMP/gateway-symbols"
+          mkdir -m 700 "$symbols"
+          docker buildx bake --allow="fs.write=$symbols" --file deploy/gateway-build.json "${build_args[@]}" \
+            --set "gateway.args.OD_PLATFORM_SOURCE=$GITHUB_SHA" \
+            --set 'runtime.labels.org.opencontainers.image.source=https://github.com/nexu-io/od-platform' \
+            --set "runtime.labels.org.opencontainers.image.revision=$GITHUB_SHA" \
+            --set "runtime.labels.ai.opendesign.motion.revision=$motion" \
+            --set "runtime.tags=$IMAGE:sha-$GITHUB_SHA$suffix" \
+            --set "runtime.tags+=$IMAGE:sha-${GITHUB_SHA:0:12}$suffix" \
+            --set "runtime.tags+=$IMAGE:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT$suffix" \
+            --set runtime.output=type=registry \
+            --set "symbols.output=type=local,dest=$symbols" \
+            --metadata-file "$metadata"
+          digest=$(jq -er '.runtime."containerimage.digest" | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
+          docker pull "$IMAGE@$digest"
+          container=$(docker create "$IMAGE@$digest")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/app/shell" "$RUNNER_TEMP/gateway-shell"
+          jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion" \
+            '.sources.platform == $platform and (.sources.motion // "none") == $motion' "$symbols/manifest.json" >/dev/null
+          node scripts/bind-symbols.ts "$symbols" "$RUNNER_TEMP/gateway-shell" "$digest"
           printf '### Gateway image\n\n    %s@%s\n\nTag: `sha-%s%s`. Motion revision: `%s`.\n' "$IMAGE" "$digest" "$GITHUB_SHA" "$suffix" "$motion" >> "$GITHUB_STEP_SUMMARY"
           printf 'digest=%s\nmotion=%s\n' "$digest" "$motion" >> "$GITHUB_OUTPUT"
 

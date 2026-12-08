@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createGateway } from "../apps/gateway/src/app.ts";
 import { STARTUP_ASSET } from "../registry/document-startup.ts";
 import { composeMotion } from "./compose-motion.ts";
+import { sha256, readSymbolManifest } from "./lib/symbol-manifest.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 import type { DocumentStartup } from "../registry/document-startup.ts";
 
@@ -122,6 +123,32 @@ function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
   writeFileSync(join(dist, "kernel.wasm"), wasm);
   writeFileSync(join(dist, "task.js"), 'self.postMessage("compose worker");');
+  const maps = join(dir, "motion-package-sourcemaps");
+  mkdirSync(maps);
+  const files = Object.fromEntries(
+    readdirSync(dist)
+      .filter((file) => file.endsWith(".js"))
+      .map((file) => {
+        const source = readFileSync(join(dist, file), "utf8");
+        const map = JSON.stringify({
+          version: 3,
+          file,
+          sources: ["../src/" + file],
+          sourcesContent: [source],
+          names: [],
+          mappings: source
+            .split("\n")
+            .map((_, index) => (index ? "AACA" : "AAAA"))
+            .join(";"),
+        });
+        writeFileSync(join(maps, file + ".map"), map);
+        return [file, { jsSha256: sha256(source), mapSha256: sha256(map) }];
+      }),
+  );
+  writeFileSync(
+    join(maps, "manifest.json"),
+    JSON.stringify({ sourceCommit: "a".repeat(40), files }),
+  );
   const tarball = join(dir, "motion.tgz");
   execFileSync("tar", ["-czf", tarball, "-C", dir, "package"]);
   return { tarball, wasm };
@@ -131,7 +158,12 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   using dir = tempDirectory("compose-motion-");
   const { tarball, wasm } = fixtureTarball(dir.path, true);
   const output = join(dir.path, "shell");
-  composeMotion({ tarball, outDir: output, buildDependencies: false });
+  composeMotion({
+    tarball,
+    outDir: output,
+    buildDependencies: false,
+    symbolsDir: join(dir.path, "symbols"),
+  });
 
   const gateway = createGateway({
     registry: {
@@ -243,6 +275,12 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   expect(appCode).toContain(`/assets/${kernel}`);
   expect(readFileSync(join(assets, kernel!))).toEqual(wasm);
   expect(readFileSync(join(assets, worker!), "utf8")).toContain("compose worker");
+  const manifest = readSymbolManifest(join(dir.path, "symbols"));
+  expect(manifest.files[`assets/${worker}`]?.debugId).toBeDefined();
+  const workerMap = JSON.parse(
+    readFileSync(join(dir.path, "symbols", "assets", worker! + ".map"), "utf8"),
+  );
+  expect(workerMap.sources).toContain("app:///motion/packages/motion/src/task.js");
   expect(JSON.parse(readFileSync(join(output, ".vite/first-load.json"), "utf8"))).toMatchObject({
     firstLoad: {
       files: expect.arrayContaining([expect.objectContaining({ file: `assets/${helper}` })]),
@@ -260,7 +298,13 @@ it("preserves the packed manifest and skips startup hints for a refused capabili
   const { tarball } = fixtureTarball(dir.path, true, true);
   const outDir = join(dir.path, "shell");
   const requireCapability = "fixture.future@17";
-  composeMotion({ tarball, outDir, requireCapability, buildDependencies: false });
+  composeMotion({
+    tarball,
+    outDir,
+    requireCapability,
+    buildDependencies: false,
+    symbolsDir: join(dir.path, "symbols"),
+  });
 
   const { "index.html": entry } = JSON.parse(
     readFileSync(join(outDir, ".vite/manifest.json"), "utf8"),
@@ -283,7 +327,12 @@ it("maps the packed Explore graph to actual composed facade, implementation and 
   using dir = tempDirectory("compose-motion-route-");
   const { tarball } = fixtureTarball(dir.path, true, true);
   const outDir = join(dir.path, "shell");
-  composeMotion({ tarball, outDir, buildDependencies: false });
+  composeMotion({
+    tarball,
+    outDir,
+    buildDependencies: false,
+    symbolsDir: join(dir.path, "symbols"),
+  });
   const startup = JSON.parse(readFileSync(join(outDir, STARTUP_ASSET), "utf8")) as DocumentStartup;
   const graph = startup.motion?.explore;
   assert(graph);
@@ -323,8 +372,10 @@ it("composes route metadata with independent Motion delivery and host shared mod
     outDir,
     artifact,
     mode: "remote",
+    remoteSymbolsDir: join(dir.path, "remote-symbols"),
     source: "a".repeat(40),
     buildDependencies: false,
+    symbolsDir: join(dir.path, "symbols"),
   });
   const startup = JSON.parse(readFileSync(join(outDir, STARTUP_ASSET), "utf8")) as DocumentStartup;
   expect(startup.motion?.explore?.assets.length).toBeGreaterThan(0);
@@ -333,4 +384,45 @@ it("composes route metadata with independent Motion delivery and host shared mod
     release.routes.default.modules.length,
   );
   expect(release.source).toBe("a".repeat(40));
+  const symbols = readSymbolManifest(join(dir.path, "remote-symbols"));
+  expect(symbols.release.name).toBe(`motion@${release.version}`);
+  for (const [file, receipt] of Object.entries(symbols.files)) {
+    expect(receipt.url).toBe(`/__od/motion/${release.version}/${file}`);
+    expect(receipt.jsSha256).toBe(release.files[file]);
+  }
+}, 30_000);
+
+it("rejects a mismatched private package map before writing a composed artifact", () => {
+  using dir = tempDirectory("compose-motion-corrupt-map-");
+  const { tarball } = fixtureTarball(dir.path);
+  writeFileSync(join(dir.path, "motion-package-sourcemaps", "App.js.map"), "{}");
+  const outDir = join(dir.path, "shell");
+  const symbolsDir = join(dir.path, "symbols");
+  expect(() => composeMotion({ tarball, outDir, symbolsDir, buildDependencies: false })).toThrow(
+    "Command failed",
+  );
+  expect(existsSync(outDir)).toBe(false);
+  expect(existsSync(symbolsDir)).toBe(false);
+}, 30_000);
+
+it("stages an artifact-only release explicitly without building a host", () => {
+  using dir = tempDirectory("compose-motion-artifact-only-");
+  const { tarball } = fixtureTarball(dir.path, true, true);
+  const outDir = join(dir.path, "shell");
+  const artifact = join(dir.path, "release");
+  const remoteSymbolsDir = join(dir.path, "remote-symbols");
+  composeMotion({
+    tarball,
+    outDir,
+    artifact,
+    remoteSymbolsDir,
+    mode: "artifact",
+    source: "a".repeat(40),
+    buildDependencies: false,
+  });
+  expect(existsSync(outDir)).toBe(false);
+  const release = JSON.parse(readFileSync(join(artifact, "release.json"), "utf8")) as {
+    version: string;
+  };
+  expect(readSymbolManifest(remoteSymbolsDir).release.digest).toBe(release.version);
 }, 30_000);

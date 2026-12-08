@@ -61,3 +61,6 @@ strictDepBuilds: true
 permissions:
   tsdown:
     skills: false
+
+allowBuilds:
+  "@sentry/cli": false

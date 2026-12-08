@@ -85,6 +85,9 @@ jobs:
           mkdir -p .compose
           npm pack ./.cache/openmotion/packages/motion --ignore-scripts --pack-destination .compose --loglevel error
           mv .compose/opendesignai-motion-*.tgz .compose/motion.tgz
+          if [[ -d .cache/openmotion/.artifacts/motion-package-sourcemaps ]]; then
+            cp -r .cache/openmotion/.artifacts/motion-package-sourcemaps .compose/
+          fi
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -100,6 +103,9 @@ jobs:
           SHELL_WORKSPACE: ${{ matrix.previousShell && '.cache/previous-shell' || '.' }}
         run: |
           args=(--tarball "$PWD/.compose/motion.tgz" --out-dir "$PWD/.compose/compat-shell")
+          if [[ "$SHELL_WORKSPACE" == "." && ! -d .compose/motion-package-sourcemaps ]]; then
+            args+=(--legacy-package-maps)
+          fi
           if [[ -n "$OD_SMOKE_REQUIRE_CAPABILITY" ]]; then
             args+=(--require-capability "$OD_SMOKE_REQUIRE_CAPABILITY")
           fi

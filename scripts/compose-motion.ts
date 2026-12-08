@@ -12,6 +12,12 @@ import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { MOTION_PACKAGE } from "../registry/motion-delivery.ts";
+import {
+  bindMotionSymbols,
+  checkedSymbolStage,
+  newSymbolStage,
+  selectPackageMaps,
+} from "./lib/composition-symbols.ts";
 import { compositionEnv } from "./lib/env.ts";
 import { pnpm } from "./lib/pnpm.ts";
 import { assertPublicTree } from "./lib/public-tree.ts";
@@ -37,6 +43,10 @@ if (import.meta.main) {
         mode: { type: "string", default: "b4" },
         source: { type: "string" },
         artifact: { type: "string" },
+        "package-maps": { type: "string" },
+        "legacy-package-maps": { type: "boolean", default: false },
+        "symbols-dir": { type: "string" },
+        "remote-symbols-dir": { type: "string" },
       },
     });
     const motionDir = values["motion-dir"] ? resolve(values["motion-dir"]) : undefined;
@@ -45,12 +55,6 @@ if (import.meta.main) {
       throw new Error("Expected --mode b4, remote, or artifact.");
     }
     const artifact = values.artifact ? resolve(values.artifact) : undefined;
-    if (values.mode !== "b4" && (!artifact || !/^[a-f0-9]{40}$/.test(values.source ?? ""))) {
-      throw new Error("Remote composition requires --artifact and a 40-character --source commit.");
-    }
-    if (values.mode === "b4" && (artifact || values.source)) {
-      throw new Error("--artifact and --source require remote or artifact mode.");
-    }
     composeMotion({
       motionDir,
       tarball,
@@ -59,6 +63,12 @@ if (import.meta.main) {
       mode: values.mode,
       artifact,
       source: values.source,
+      packageMaps: values["package-maps"],
+      legacyPackageMaps: values["legacy-package-maps"],
+      symbolsDir: values["symbols-dir"] ? resolve(values["symbols-dir"]) : undefined,
+      remoteSymbolsDir: values["remote-symbols-dir"]
+        ? resolve(values["remote-symbols-dir"])
+        : undefined,
     });
   } catch (error) {
     console.error(`compose-motion: ${error instanceof Error ? error.message : String(error)}`);
@@ -75,6 +85,10 @@ export function composeMotion({
   mode = "b4",
   artifact,
   source,
+  packageMaps,
+  legacyPackageMaps = false,
+  symbolsDir,
+  remoteSymbolsDir,
 }: {
   motionDir?: string | undefined;
   tarball?: string | undefined;
@@ -84,9 +98,19 @@ export function composeMotion({
   mode?: "b4" | "remote" | "artifact";
   artifact?: string | undefined;
   source?: string | undefined;
+  packageMaps?: string | undefined;
+  legacyPackageMaps?: boolean;
+  symbolsDir?: string | undefined;
+  remoteSymbolsDir?: string | undefined;
 }) {
   if (Boolean(dir) === Boolean(tarball)) {
     throw new Error("Specify exactly one of --motion-dir <path> or --tarball <path>.");
+  }
+  if (mode !== "b4" && (!artifact || !/^[a-f0-9]{40}$/.test(source ?? ""))) {
+    throw new Error("Remote composition requires --artifact and a 40-character --source commit.");
+  }
+  if (mode === "b4" && (artifact || source)) {
+    throw new Error("--artifact and --source require remote or artifact mode.");
   }
   if (requireCapability !== undefined && contains(defaultOutDir, outDir)) {
     throw new Error("--require-capability is test-only and needs a separate --out-dir.");
@@ -119,6 +143,37 @@ export function composeMotion({
       "--artifact must be a new directory outside the shell output and staging paths.",
     );
   }
+  if (legacyPackageMaps && (mode !== "b4" || contains(defaultOutDir, outDir))) {
+    throw new Error("Legacy package maps are only allowed for separate B4 compatibility outputs");
+  }
+  const maps = selectPackageMaps({
+    motionDir: dir,
+    tarball,
+    packageMaps,
+    legacyPackageMaps,
+    source,
+  });
+  if ((symbolsDir && mode === "artifact") || (remoteSymbolsDir && mode === "b4")) {
+    throw new Error(
+      "Use --symbols-dir for a shell build and --remote-symbols-dir for an independent release",
+    );
+  }
+  const protectedPaths = [
+    outDir,
+    modules,
+    lock,
+    ...[artifact, maps, dir, tarball].filter((path): path is string => Boolean(path)),
+  ];
+  const shellSymbols =
+    mode !== "artifact"
+      ? checkedSymbolStage(protectedPaths, symbolsDir ?? newSymbolStage(outDir))
+      : undefined;
+  const remoteSymbols = artifact
+    ? checkedSymbolStage(
+        [...protectedPaths, ...(shellSymbols ? [shellSymbols] : [])],
+        remoteSymbolsDir ?? newSymbolStage(artifact),
+      )
+    : undefined;
   mkdirSync(work, { recursive: true });
   mkdirSync(lock);
   try {
@@ -136,17 +191,19 @@ export function composeMotion({
     if (buildDependencies) {
       pnpm(["--filter", "@opendesignai/shell^...", "-r", "run", "build"], root);
     }
-    if (mode !== "artifact") {
+    if (shellSymbols) {
       buildMotionVite(
         "compose-motion.config.ts",
         outDir,
+        maps,
+        shellSymbols,
         mode === "remote" ? ["--mode", "motion-remote"] : [],
       );
       checkFirstLoad(outDir);
     }
-    if (artifact && source) {
+    if (artifact && source && remoteSymbols) {
       const build = join(lock, "remote");
-      buildMotionVite("remote-motion.config.ts", build);
+      buildMotionVite("remote-motion.config.ts", build, maps, remoteSymbols);
       execFileSync(
         process.execPath,
         [
@@ -161,6 +218,7 @@ export function composeMotion({
         ],
         { stdio: "inherit" },
       );
+      bindMotionSymbols(remoteSymbols, artifact);
     }
   } finally {
     if (mode === "b4") rmdirSync(lock);
@@ -168,7 +226,13 @@ export function composeMotion({
   }
 }
 
-function buildMotionVite(config: string, outDir: string, options: string[] = []) {
+function buildMotionVite(
+  config: string,
+  outDir: string,
+  maps: string | undefined,
+  symbols: string,
+  options: string[] = [],
+) {
   pnpm(
     [
       "--filter",
@@ -184,7 +248,7 @@ function buildMotionVite(config: string, outDir: string, options: string[] = [])
     ],
     root,
     "inherit",
-    compositionEnv(composition),
+    compositionEnv(composition, maps, symbols),
   );
   assertPublicTree(outDir);
 }

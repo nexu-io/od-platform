@@ -137,6 +137,7 @@ jobs:
           mkdir -p .compose
           npm pack ./.cache/openmotion/packages/motion --ignore-scripts --pack-destination .compose --loglevel error
           mv .compose/opendesignai-motion-*.tgz .compose/motion.tgz
+          cp -r .cache/openmotion/.artifacts/motion-package-sourcemaps .compose/
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -144,7 +145,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Compose shell and check first load
-        run: pnpm compose:motion --tarball .compose/motion.tgz
+        run: |
+          pnpm compose:motion --tarball .compose/motion.tgz --symbols-dir "$RUNNER_TEMP/b4-symbols"
+          node scripts/check-symbol-sentinels.ts "$RUNNER_TEMP/b4-symbols" .compose/dist .cache/openmotion b4
       - name: Check Motion legacy API segments
         run: |
           test -f .cache/openmotion/src/entrypoints/api.ts
@@ -161,10 +164,23 @@ jobs:
         env:
           MOTION_SOURCE: ${{ steps.motion-pin.outputs.commit }}
         run: |
-          docker build --build-arg OD_MOTION_TARBALL=.compose/motion.tgz --build-arg "OD_MOTION_SOURCE=$MOTION_SOURCE" --tag od-platform-gateway:motion-ci .
+          mkdir -m 700 "$RUNNER_TEMP/motion-symbols"
+          docker buildx bake --allow="fs.write=$RUNNER_TEMP/motion-symbols" --file deploy/gateway-build.json \
+            --set gateway.args.OD_MOTION_TARBALL=.compose/motion.tgz \
+            --set "gateway.args.OD_MOTION_SOURCE=$MOTION_SOURCE" \
+            --set "gateway.args.OD_PLATFORM_SOURCE=$GITHUB_SHA" \
+            --set runtime.tags=od-platform-gateway:motion-ci \
+            --set runtime.output=type=docker \
+            --set "symbols.output=type=local,dest=$RUNNER_TEMP/motion-symbols"
           container=$(docker create od-platform-gateway:motion-ci)
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "$container:/app/release-manifest.json" "$RUNNER_TEMP/motion-inventory.json"
+          docker cp "$container:/app/shell" "$RUNNER_TEMP/motion-shell"
+          digest=$(docker image inspect od-platform-gateway:motion-ci --format '{{.Id}}')
+          jq -e --arg platform "$GITHUB_SHA" --arg motion "$MOTION_SOURCE" \
+            '.sources.platform == $platform and .sources.motion == $motion' "$RUNNER_TEMP/motion-symbols/manifest.json" >/dev/null
+          node scripts/bind-symbols.ts "$RUNNER_TEMP/motion-symbols" "$RUNNER_TEMP/motion-shell" "$digest"
+          node scripts/check-symbol-sentinels.ts "$RUNNER_TEMP/motion-symbols" "$RUNNER_TEMP/motion-shell" .cache/openmotion b4
           jq -e --arg revision "$MOTION_SOURCE" '
             .products["@opendesignai/motion"] |
             .source == $revision and (.version | type == "string") and (.tarballSha256 | test("^[0-9a-f]{64}$"))
@@ -183,7 +199,10 @@ jobs:
           MOTION_SOURCE: ${{ steps.motion-pin.outputs.commit }}
         run: |
           pnpm compose:motion --tarball .compose/motion.tgz --mode remote \
-            --out-dir .compose/remote-shell --artifact .compose/motion-release --source "$MOTION_SOURCE"
+            --out-dir .compose/remote-shell --artifact .compose/motion-release --source "$MOTION_SOURCE" \
+            --symbols-dir "$RUNNER_TEMP/host-symbols" --remote-symbols-dir "$RUNNER_TEMP/remote-symbols"
+          node scripts/check-symbol-sentinels.ts "$RUNNER_TEMP/host-symbols" .compose/remote-shell .cache/openmotion host
+          node scripts/check-symbol-sentinels.ts "$RUNNER_TEMP/remote-symbols" .compose/motion-release/files .cache/openmotion remote
       - name: Check the independent Motion startup graph
         run: node scripts/check-motion-startup.ts .compose/motion-release
       - name: Validate and smoke test the independent Motion release

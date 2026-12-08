@@ -38,4 +38,4 @@ const meta: ShellMeta = {
 };
 writeFileSync(join(dist, "shell-meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
 pnpm(["exec", "tsdown"], dir);
-assertPublicTree(join(dist, "shell"));
+assertPublicTree(dist);

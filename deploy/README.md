@@ -53,11 +53,14 @@ docker build --tag od-platform-gateway:empty .
 ```
 
 For a Motion image, build `packages/motion` in OpenMotion and pack it with `npm pack`.
-Place the tarball at `.compose/motion.tgz` in the Docker build context.
+Place the tarball at `.compose/motion.tgz` and the exact build’s
+[private package maps](../docs/symbols.md) at `.compose/motion-package-sourcemaps/`
+in the Docker build context.
 
 ```sh
 mkdir -p .compose
 cp /path/to/opendesignai-motion.tgz .compose/motion.tgz
+cp -r /path/to/openmotion/.artifacts/motion-package-sourcemaps .compose/
 docker build --build-arg OD_MOTION_TARBALL=.compose/motion.tgz \
   --tag od-platform-gateway:motion .
 ```
@@ -223,6 +226,8 @@ simulated expiry. No external product services are needed.
 
 To include the pinned Motion package in the two images, supply
 `OD_RELEASE_TEST_MOTION_TARBALL` and `OD_RELEASE_TEST_MOTION_SOURCE`.
+Keep the exact private package maps next to the tarball in `motion-package-sourcemaps/`
+or set `OD_RELEASE_TEST_MOTION_PACKAGE_MAPS` to that private directory.
 The browser exercise uses an empty local registry to isolate shell releases.
 Motion API deployments can separately identify their own backend revision
 with a product-specific header such as `x-od-motion-release`; the gateway

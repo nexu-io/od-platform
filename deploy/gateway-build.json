@@ -1,0 +1,20 @@
+{
+  "group": {
+    "default": { "targets": ["runtime", "symbols"] }
+  },
+  "target": {
+    "gateway": {
+      "context": ".",
+      "dockerfile": "Dockerfile",
+      "platforms": ["linux/amd64"]
+    },
+    "runtime": {
+      "inherits": ["gateway"],
+      "target": "runtime"
+    },
+    "symbols": {
+      "inherits": ["gateway"],
+      "target": "symbols"
+    }
+  }
+}

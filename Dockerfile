@@ -5,17 +5,22 @@ COPY . .
 RUN pnpm install --frozen-lockfile
 ARG OD_MOTION_TARBALL
 ARG OD_MOTION_SOURCE
+ARG OD_PLATFORM_SOURCE
+ENV OD_PLATFORM_SOURCE=$OD_PLATFORM_SOURCE
 RUN if [ -n "$OD_MOTION_TARBALL" ]; then \
-      pnpm compose:motion --tarball "$OD_MOTION_TARBALL" && \
+      pnpm compose:motion --tarball "$OD_MOTION_TARBALL" --symbols-dir /workspace/.compose/shell-symbols && \
       mv .compose/dist apps/shell/dist && \
       rm -rf apps/shell/dist/.vite && \
       cp compose/registry.motion.json registry/products.json && \
       pnpm --filter @opendesignai/gateway build; \
     else \
-      pnpm --filter '@opendesignai/gateway...' --filter '@opendesignai/shell...' -r run build; \
+      OD_SYMBOLS_DIR=/workspace/.compose/shell-symbols pnpm --filter '@opendesignai/gateway...' --filter '@opendesignai/shell...' -r run build; \
     fi
-RUN node scripts/build-gateway-inventory.ts apps/shell/dist release-manifest.json "$OD_MOTION_TARBALL" "$OD_MOTION_SOURCE"
+RUN node scripts/build-gateway-inventory.ts apps/shell/dist release-manifest.json "$OD_MOTION_TARBALL" "$OD_MOTION_SOURCE" /workspace/.compose/shell-symbols
 RUN pnpm --filter @opendesignai/gateway deploy --prod --legacy /runtime
+
+FROM scratch AS symbols
+COPY --from=build /workspace/.compose/shell-symbols/ /
 
 FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS runtime
 WORKDIR /app
