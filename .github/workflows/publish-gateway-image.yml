@@ -7,6 +7,10 @@ on:
         description: Compose the pinned Motion package into the gateway image
         type: boolean
         default: true
+      register_orbit:
+        description: Register the composed main image in Orbit after smoke and required archive completion
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -77,7 +81,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      actions: read
       contents: read
       packages: write # Push the gateway image to GHCR.
     defaults:
@@ -177,7 +180,8 @@ jobs:
     if: >-
       ${{ needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' &&
           vars.ORBIT_OD_GRA_APP_ID != '' && github.event_name == 'workflow_dispatch' &&
-          vars.OD_ASSET_ARCHIVE_MODE == 'required' }}
+          inputs.register_orbit && vars.OD_ASSET_ARCHIVE_MODE == 'required' &&
+          needs.publish.outputs.digest != '' && needs.archive.outputs.archived_digest == needs.publish.outputs.digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: orbit-test

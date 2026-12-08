@@ -223,12 +223,14 @@ reserves `x-od-release` for its own image digest.
 
 ### gr-a gateway registration
 
-Dispatch a composed main build. The registration job requires
-`OD_ASSET_ARCHIVE_MODE=required` and successful image publication, smoke, and
-archive jobs.
+Explicitly opt into registration in a composed main build. The registration job
+requires `OD_ASSET_ARCHIVE_MODE=required`, successful publication and smoke,
+and an archive completion output matching the published image digest. A
+default manual dispatch builds and archives without registering in Orbit.
 
 ```sh
-gh workflow run publish-gateway-image.yml --ref main -f compose_motion=true
+gh workflow run publish-gateway-image.yml --ref main \
+  -f compose_motion=true -f register_orbit=true
 ```
 
 Before syncing an exact Orbit release ID, read the current healthy observation
