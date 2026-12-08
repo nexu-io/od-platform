@@ -140,3 +140,25 @@ The test products' export subpaths are ignored in `ignoreIssues`. The shell load
 package name through the composition file (`virtual:od-products`), which knip cannot follow.
 The external development runtime smoke test copies the alpha fixture's Vite config, which
 imports both runtime entry points.
+
+## Routing layer boundary (T1-03)
+
+The root lint config runs `platform/routing-boundaries` from
+[`.harness/routing-boundaries.mjs`](../.harness/routing-boundaries.mjs) in the harness lint gate.
+Shell and gateway cannot import each other's implementation, including build configuration.
+Registry modules cannot depend on apps. Shared settings URL rules and migration routing data
+live in `registry/` and are bundled independently into each consumer.
+
+Dev-runtime may reuse these exact gateway modules for its local middleware:
+
+| Importer                              | Target                         | Reason                    |
+| ------------------------------------- | ------------------------------ | ------------------------- |
+| `packages/dev-runtime/src/gateway.ts` | `apps/gateway/src/app.ts`      | Local gateway middleware  |
+| `packages/dev-runtime/src/gateway.ts` | `apps/gateway/src/registry.ts` | Registry validation       |
+| `packages/dev-runtime/src/vite.ts`    | `apps/gateway/src/shell.ts`    | HTTP file service helpers |
+
+Any other dev-runtime-to-gateway edge fails lint. This focused source check includes relative
+paths, host workspace package specifiers, type imports, re-exports and literal dynamic imports.
+Test/spec files are outside its production scope. The dev-runtime build's shell-offer dependency
+belongs to T1-04; the wider resolved dependency graph, aliases and transitive reachability belong
+to C-02. The lint rule is not a substitute for that graph.

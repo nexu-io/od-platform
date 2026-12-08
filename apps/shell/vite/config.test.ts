@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, resolveConfig } from "vite";
 import { expect, it } from "vitest";
+import migration from "../../../registry/migration.json" with { type: "json" };
 import shellPackage from "../package.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -39,4 +40,23 @@ it("resolves all shared product dependencies from the shell", async () => {
     "@opendesignai/shell-sdk",
   ]);
   expect(shellPackage.dependencies).toMatchObject({ "@opendesignai/shell-sdk": "workspace:*" });
+});
+
+it("uses the registry migration routes in both dev and preview proxy tables", async () => {
+  const config = await resolveConfig({ root }, "serve");
+  for (const proxy of [config.server.proxy, config.preview.proxy]) {
+    const patterns = Object.keys(proxy ?? {}).filter((pattern) => pattern.startsWith("^"));
+    const matches = (url: string) => patterns.some((pattern) => new RegExp(pattern).test(url));
+    for (const prefix of migration.prefixes) {
+      expect(matches(prefix)).toBe(true);
+      expect(matches(`${prefix}/child?limit=5`)).toBe(true);
+      expect(matches(`${prefix}-other`)).toBe(false);
+    }
+    for (const path of migration.paths) {
+      expect(matches(path)).toBe(true);
+      expect(matches(`${path}?limit=5`)).toBe(true);
+      expect(matches(`${path}/child`)).toBe(false);
+      expect(matches(`${path}-other`)).toBe(false);
+    }
+  }
 });

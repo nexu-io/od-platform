@@ -12,7 +12,7 @@ import { useShell, useShellLanguage } from "./context.ts";
 import { MotionAccountPreferences } from "./MotionAccountPreferences.tsx";
 import { MotionHeaderIcon } from "./motion-header-icons.tsx";
 import { SessionControls } from "./SessionControls.tsx";
-import { motionResources } from "./settings/sections.ts";
+import { motionResources } from "./settings/motion-resources.ts";
 import { ShellLink } from "./ShellLink.tsx";
 
 const segmenter =

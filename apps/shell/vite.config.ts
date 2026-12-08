@@ -3,7 +3,7 @@ import tailwind from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { Features } from "lightningcss";
 import { defineConfig } from "vite";
-import migration from "../gateway/src/migration.json" with { type: "json" };
+import migration from "../../registry/migration.json" with { type: "json" };
 import { compositionFile, gatewayUrl } from "./env.ts";
 import { composeProducts } from "./vite/compose.ts";
 import { hostStyles } from "./vite/host-styles.ts";

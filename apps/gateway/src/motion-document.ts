@@ -8,7 +8,7 @@ import {
   type SharedSpecifier,
 } from "../../../registry/motion-delivery.ts";
 import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
-import { legacySettingsLocation } from "../../shell/src/ui/settings/sections.ts";
+import { legacySettingsLocation } from "../../../registry/sections.ts";
 import { activeMotion } from "./motion-store.ts";
 import type { PublishedRegistry } from "./registry.ts";
 

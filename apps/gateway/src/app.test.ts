@@ -5,7 +5,7 @@ import { json } from "node:stream/consumers";
 import { serve } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGateway } from "./app.ts";
-import migration from "./migration.json" with { type: "json" };
+import migration from "../../../registry/migration.json" with { type: "json" };
 import { parseRegistry, type GatewayRegistry } from "./registry.ts";
 
 const registry = {
@@ -747,6 +747,21 @@ describe("gateway: Motion migration paths", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
     },
   );
+
+  it.each([
+    ...migration.prefixes.flatMap((prefix) => [prefix, `${prefix}/child`]),
+    ...migration.paths,
+  ])("routes the registered migration path %s without rewriting it", async (path) => {
+    const serviceUrl = "http://motion.example";
+    const gateway = createGateway({
+      registry: { products: [{ name: migration.product, serviceUrl }] },
+      fetch: async (request) => new Response(request.url),
+    });
+    const url = `${path}?limit=5`;
+    const response = await gateway.request(url);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(`${serviceUrl}${url}`);
+  });
 
   it("preserves registered product precedence and limits the migration prefixes", async () => {
     const fetch = vi.fn<(request: Request) => Promise<Response>>(

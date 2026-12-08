@@ -279,7 +279,7 @@ project, and the links of DSH embeds.
 The gateway routes `/api/<product>/*` through the product registry. A registered product without
 a service URL returns 404. For unregistered names, the gateway forwards to Motion only when
 the first segment after `/api/` appears in
-[`migration.json`](../apps/gateway/src/migration.json). The path and query reach Motion as
+[`migration.json`](../registry/migration.json). The path and query reach Motion as
 received. Unknown segments return `{"error":"product_disabled","product":"<segment>"}` with
 status 404. Bare `/api` and `/api/` return the same error without a `product` field.
 

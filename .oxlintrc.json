@@ -5,11 +5,13 @@
     "./node_modules/@opendesignai/harness/presets/platform-boundary.json",
     "./node_modules/@opendesignai/harness/presets/react-compiler.json"
   ],
+  "jsPlugins": [{ "name": "platform", "specifier": "./.harness/routing-boundaries.mjs" }],
   "plugins": ["import", "vitest"],
   "categories": {
     "suspicious": "error"
   },
   "rules": {
+    "platform/routing-boundaries": "error",
     "react/react-in-jsx-scope": "off",
     "typescript/no-explicit-any": "error",
     "no-console": ["error", { "allow": ["log", "warn", "error"] }],
