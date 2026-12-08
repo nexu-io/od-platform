@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "schemaSha256": "f3282e2d317028ed3df71f70f4ca9e559079ea674ed81ef4b8b28b6595c7e47c",
+  "producers": {
+    "@opendesignai/contracts": {
+      "version": "0.1.0-alpha.2",
+      "manifest": "packages/contracts/package.json",
+      "exports": {
+        ".": {
+          "types": "./dist/index.d.ts",
+          "default": "./dist/index.js"
+        },
+        "./testing": {
+          "types": "./dist/testing.d.ts",
+          "default": "./dist/testing.js"
+        },
+        "./schema/product-manifest.v1.json": "./schema/product-manifest.v1.json",
+        "./package.json": "./package.json"
+      },
+      "dependencies": {},
+      "sources": {
+        "packages/contracts/package.json": "1123e122eb3f421a85b283d5f1af32725253397ae076aefd386e371984c4d7ab",
+        "packages/contracts/src/bridge.ts": "cc207cf08000cf2850065c4cd30d88dd09a6ed44f953f1d3d4687ddcf1f2dbff",
+        "packages/contracts/src/capabilities/billing.ts": "69ad15b7f15e33e3eed70f1bbeb348bfc766c67ff299c1113642aeb04a56e94a",
+        "packages/contracts/src/capabilities/catalog.ts": "418558d0c95fd7663bae736af2faa2390cd6327455de5225e27016c56be5f8e9",
+        "packages/contracts/src/capabilities/chrome.ts": "4cd5a2a3755f7a34e93b6903e69459aad10d679f874ad85b885eeaa6631f458d",
+        "packages/contracts/src/capabilities/events.ts": "af17d9f0444428cd71cd4874d1df008e78c3b79952cc99b30c81e20fb240c670",
+        "packages/contracts/src/capabilities/i18n.ts": "7aebaf16fe8d24aa0e403611a68d1f07b1c82526c01318e92060e18d32c85d00",
+        "packages/contracts/src/capabilities/models.ts": "08d84769ed6f5b45a33f74c31b4c4e87e69e72e438aabb39310568b5bc246cff",
+        "packages/contracts/src/capabilities/projects.ts": "7c08024297449b76100714be04428f07fbf56047edd49db1062318e07fab94ae",
+        "packages/contracts/src/capabilities/session.ts": "31c87d4cb9bc654bb66809afbe66379888acf281dce681c47c12a62d160a95a6",
+        "packages/contracts/src/capabilities/storage.ts": "1b5180e0738d95935e30185f208aa4a70360a3ba6445bc07394701dc8e975815",
+        "packages/contracts/src/capabilities/tracking.ts": "c7732daacef13890ae07137520bb4650ae4ea7231aed4873dbc8f4dd614caf25",
+        "packages/contracts/src/capabilities/types.ts": "1593ac8c309a74d30ed16480528202e874942a2fa70e6999b67314cae219aebd",
+        "packages/contracts/src/capability-id.ts": "9fdc5d8daf6db226395b7daba8ca1794af381b0b556d531cf1bfa92516dc86c5",
+        "packages/contracts/src/host-bridge.ts": "c3391aaf2b871488036a58e881cc12614e25a642ca5dfb7ecca3b775a26c1d4f",
+        "packages/contracts/src/index.ts": "de5af4510d19301dd745d2aef8908ef74b1f0a500b8c2867978bc1538d780891",
+        "packages/contracts/src/json-read.ts": "9ed2159b6140b74b79ad60c8d85e5c9620956b416b19ea89a37bea5225f57d40",
+        "packages/contracts/src/json.ts": "5019478518da17741d9b15c0b65aa657fa00bc049581ac308a7c272fc53ac723",
+        "packages/contracts/src/manifest.ts": "1c61724def0c1c369a0e3407fb915693c5d81a8ab325c4392e67a579b221b416",
+        "packages/contracts/src/mount.ts": "5f1a34354d94664712397768779a93a0ececdfe1ce7566859b15be6d84e25f65",
+        "packages/contracts/src/negotiate-locale.ts": "b7250c158859778a667740ba0e3ec6049d6f45cdcaa4b47dfaf9f22c03513e46",
+        "packages/contracts/src/negotiate.ts": "a688bf0c7671c740c7bc704c18e178c6768f297c3047590232a64f7d2d8165bf",
+        "packages/contracts/src/paths.ts": "edaf0bfec44469393833e8f42ce12c87cbdd288baf46643a3ece4205b8e2117c",
+        "packages/contracts/src/product-binding.ts": "a5af4e43b06e18b7f966ad5ac0ee0fb9152933abc31110a643a647cad6b1483c",
+        "packages/contracts/src/registry.ts": "19c43ded295c980734b41509dcb3d3ce3799e4306d5d614255537464132e5f48",
+        "packages/contracts/src/startup-markup.ts": "e83b1b9c2f95813c12dc0687d6636e3e49b65329930640c4e3934f269ab22c46",
+        "packages/contracts/src/testing/check-host.ts": "c248be39c860ae5d51677fc40fc1db01a8211cb2fe72c6c3052f93df77f66fc8",
+        "packages/contracts/src/testing/check-product.ts": "484d742bf25320cc2940cff2ed7e16fefbd9f2c041271e195e69b97eec9d81b0",
+        "packages/contracts/src/testing/css-scan.ts": "2e2a622e800c0391f74d10eeee4cc48a2ee61f0e8f8afcbeef015859f8590d11",
+        "packages/contracts/src/testing/fake-capabilities.ts": "73d88966ba9e5f890be9caa6cf12d0874d8cc8158bec3152caf8d054c1eb2fa8",
+        "packages/contracts/src/testing/fake-host.ts": "babb9e6a9de06edbef6dbfe38eef299e7dce36f9ddd3b3603d685c1c6547a973",
+        "packages/contracts/src/testing/fake-leave.ts": "acd0ee15333beea94208881fb1e6b2a9999fa739c0d0d3e7d251d455cf9440ab",
+        "packages/contracts/src/testing/fake-locales.ts": "c5d4f4500d4c948c51178b90fc98d84b2e367b503c2eee9b02d544af79aa1f14",
+        "packages/contracts/src/testing/global-effects.ts": "e84d99db02a5c333d6cb15bcfd317539c78279a8aeddf4554b0dd042f4a2745f",
+        "packages/contracts/src/testing/index.ts": "1b76925bdd3736cfbbdbe5a3391047ac24a03d4f01aaafbda5f221d081051985",
+        "packages/contracts/src/testing/runtime-effects.ts": "296e2f05d9f4a9fbba4c56cdcc02237695b89ea3c3a423f6af7ce6eec3821a26",
+        "packages/contracts/tsconfig.json": "f8e33b00f728ca64f4190347a5ee489acf5ec5c5a9fea187c5aa9abcc8298dfe",
+        "packages/contracts/tsdown.config.ts": "b9275cda40d947ac5a3eb6d744aee3c43f7fccbea0e16105047744c2198673e4"
+      },
+      "apiSnapshots": {
+        "packages/contracts/api/contracts-capabilities.api.d.ts": "dbb614bb492c7896029e6f86128bf7d3e47ded64d97a008db7dde3f3b28ec9ac",
+        "packages/contracts/api/contracts-testing.api.d.ts": "c4adb3c1d3acfce177edc6d6663563f1fb4dd327554faf6c771de24c995122f0",
+        "packages/contracts/api/contracts.api.d.ts": "5a1bf8aaa4f7de5f7758d4a8634a32c767b38d618187290db5c09425a1f7f9df"
+      },
+      "schemas": {
+        "packages/contracts/schema/product-manifest.v1.json": "167bd6aacb1e9b2e107f7826788e4642acab630aa63486b0442ce259272301cc"
+      }
+    },
+    "@opendesignai/dev-runtime": {
+      "version": "0.1.0-alpha.0",
+      "manifest": "packages/dev-runtime/package.json",
+      "exports": {
+        ".": {
+          "types": "./dist/index.d.ts",
+          "default": "./dist/index.js"
+        },
+        "./vite": {
+          "types": "./dist/vite.d.ts",
+          "default": "./dist/vite.js"
+        },
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "@opendesignai/contracts": "0.1.0-alpha.2"
+      },
+      "sources": {
+        "packages/dev-runtime/package.json": "a5654d7dd3ae2830635a8fcb70aba0d420cd83770a6bc3979f233232f0ceef15",
+        "packages/dev-runtime/scripts/build.ts": "32c3e0f69360ea99052feeeae2885a9aaef848ddde23a5aa6217cad27efaa3ed",
+        "packages/dev-runtime/src/gateway.ts": "7f2794095e4d9af63faeff433954b1ddc9d0611d4588b4de666141ada4bf513d",
+        "packages/dev-runtime/src/index.ts": "26e368502f24c59d9c493473089e5bb0b9e86305465e0816c2aecdcf1563857b",
+        "packages/dev-runtime/src/negotiation.ts": "717f1c8be61aed20e5d6e99f6f4fed0ef6e8702f8fcda653161994411528c4d7",
+        "packages/dev-runtime/src/shell-meta.ts": "fd8e987361b19edfeac8fa12db53da2a52eb7d1c4370d0a1e5c24335ecc5f941",
+        "packages/dev-runtime/src/vite.ts": "9f895b7c12e45ae58c52eb37a1b8e0410e666a1015c6c3ce25223436671a5e40",
+        "packages/dev-runtime/tsconfig.json": "02b63766714406efef5007b340e3c39ef9bfc7a66c4009738fc387731874e6ff",
+        "packages/dev-runtime/tsdown.config.ts": "7bb2ea94432d8e8b0151f16bd6733cd11b2c10678b8545360e399372f88977d5"
+      },
+      "apiSnapshots": {},
+      "schemas": {}
+    },
+    "@opendesignai/shell-sdk": {
+      "version": "0.1.0-alpha.2",
+      "manifest": "packages/shell-sdk/package.json",
+      "exports": {
+        ".": {
+          "types": "./dist/index.d.ts",
+          "default": "./dist/index.js"
+        },
+        "./react": {
+          "types": "./dist/react.d.ts",
+          "default": "./dist/react.js"
+        },
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "@opendesignai/contracts": "0.1.0-alpha.2"
+      },
+      "sources": {
+        "packages/shell-sdk/package.json": "31ffde998a857fd742c6ab5fac4031f9df5269a393511113cbd85e0b7bdf3d94",
+        "packages/shell-sdk/src/fetch.ts": "11c654b0ebf03e0b2239e77b93cff8f40d41a7bf1b8f7bcb990af3702942dee5",
+        "packages/shell-sdk/src/index.ts": "14659ee0109072aeaef9d5262cdeb47a58234e759d8f56e8e913ae586bb59994",
+        "packages/shell-sdk/src/invoke.ts": "2f9cc2f5b4eaf08263039e5194d32ed89ade0acecfebd6c28b2c6e1995094fda",
+        "packages/shell-sdk/src/react/binding.ts": "21b2289eecb40a814ae33393dd0744b868de64fe2cfb8bb580cc117e8db6bb11",
+        "packages/shell-sdk/src/react/core-clients.ts": "04fdf1586fbd2a09e4978ed46cd9018fdbb16c8860310e8b5eb1332105886627",
+        "packages/shell-sdk/src/react/document-title.ts": "839c9f56124cc88d473eef3a23a6c38155f6afee53b36ad2fa9f0f40ab05ba0e",
+        "packages/shell-sdk/src/react/i18n.ts": "cad10ede3c975bbd5227bade08eebcc58465edd7aafad55ed827097c6acb5e53",
+        "packages/shell-sdk/src/react/index.ts": "d95f2b0addbce9632ade979f95e6f71e6e859ef7960b9d381d92d6c0dcc8d092",
+        "packages/shell-sdk/src/react/leave-guard.ts": "d1a896e12aa9423853eee74dda8d338b37d3524521614cede3af9a390bc300ad",
+        "packages/shell-sdk/src/react/leave-guards.ts": "d9c5356a38bcce7c9ac5be4f7d17ce18c1fdf5a6f8d05713ee55f9a79104d60b",
+        "packages/shell-sdk/src/react/shell-provider.ts": "6610daa868b28077db5e1eaabd12815625681f2bc79a18ed0ae886a4a9f13416",
+        "packages/shell-sdk/src/react/tracker.ts": "4f6b22e541a77969fa6e6e401d0e8b9a87afbb693f3eca3ce8398f3aa94978c5",
+        "packages/shell-sdk/tsconfig.json": "e095681a77a3b39625116f7146a044523c89a44675dcb1bf1544d8d57e45e594",
+        "packages/shell-sdk/tsdown.config.ts": "bf4b70274376ba15195c775786d17d533e6397b20242a03040796fdbea62b0b2"
+      },
+      "apiSnapshots": {
+        "packages/shell-sdk/api/shell-sdk-react.api.d.ts": "4c5f80dec226162cb7927bd70a0bbdb42258ededf04fe18eb800524a762c3d43",
+        "packages/shell-sdk/api/shell-sdk.api.d.ts": "243584127ef98f2483053eb21c8df7f8f51405474e13704920e752f04cbe586d"
+      },
+      "schemas": {}
+    }
+  }
+}
