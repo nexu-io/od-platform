@@ -86,7 +86,10 @@ authorization with a server-side signing key. Each preview request must also
 match the designated host and pass the supplied verifier. The future verifier
 must validate the trusted ingress assertion, PR ACL, signed grant, environment
 and audience, and current artifact registration; the registration boundary is
-not a substitute for those checks.
+not a substitute for those checks. The gateway reserves the
+`od_pr_preview` cookie and `x-od-pr-preview` header and strips both from
+ordinary product proxy requests/responses. Future preview-specific proxy
+paths must also strip the ingress assertion/cookie before forwarding.
 
 The regular production/test chart must never emit `OD_DEPLOYMENT_ENV=gr-a`
 or accept preview configuration, mount a preview secret, assign preview

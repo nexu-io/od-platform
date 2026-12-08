@@ -5,7 +5,12 @@ import { join } from "node:path";
 import type { HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
-import { PR_PREVIEW_HOST, PR_PREVIEW_PATH } from "../../../registry/pr-preview.ts";
+import {
+  PR_PREVIEW_COOKIE,
+  PR_PREVIEW_HEADER,
+  PR_PREVIEW_HOST,
+  PR_PREVIEW_PATH,
+} from "../../../registry/pr-preview.ts";
 import { createGateway } from "./app.ts";
 
 const registry = { products: [{ name: "alpha", serviceUrl: "http://alpha.internal" }] };
@@ -16,7 +21,9 @@ const sign = (secret: KeyObject) =>
 
 function fixture() {
   const routes = new Hono<{ Bindings: HttpBindings }>();
-  const handler = vi.fn<() => Response>(() => new Response("authorized preview"));
+  const handler = vi.fn<() => Response>(
+    () => new Response("authorized preview", { headers: { "Cache-Control": "public" } }),
+  );
   routes.get(paths[0]!, handler);
   routes.post(paths[0]!, handler);
   routes.get(paths[1]!, handler);
@@ -24,12 +31,12 @@ function fixture() {
   const grant = sign(key);
   const verify = vi.fn<(request: Request, secret: KeyObject) => Promise<boolean>>(
     async (request: Request, secret: KeyObject) =>
-      request.headers.get("cookie") === `od_pr_preview=${sign(secret)}` ||
-      request.headers.get("x-od-pr-preview") === sign(secret),
+      request.headers.get("cookie") === `${PR_PREVIEW_COOKIE}=${sign(secret)}` ||
+      request.headers.get(PR_PREVIEW_HEADER) === sign(secret),
   );
   return {
     preview: { host: PR_PREVIEW_HOST, authorization: { key, verify }, routes },
-    headers: { Cookie: `od_pr_preview=${grant}`, "X-OD-PR-Preview": grant },
+    headers: { Cookie: `${PR_PREVIEW_COOKIE}=${grant}`, [PR_PREVIEW_HEADER]: grant },
     handler,
     verify,
   };
@@ -53,6 +60,8 @@ it("registers preview handlers only for a gr-a deployment with the dedicated hos
     `https://${PR_PREVIEW_HOST}${PR_PREVIEW_PATH}${paths[0]}`,
   );
   expect(unauthenticated.status).toBe(403);
+  expect(unauthenticated.headers.get("cache-control")).toBe("private, no-store");
+  expect(unauthenticated.headers.get("x-robots-tag")).toBe("noindex");
   expect(handler).toHaveBeenCalledTimes(2);
   const wrongAudience = await gr.request(`https://prod.example${PR_PREVIEW_PATH}${paths[0]}`, {
     headers,
@@ -65,7 +74,7 @@ it("rejects the same valid gr-a grant and configuration in production before aut
   const { preview, headers, handler, verify } = fixture();
   const grants = [
     { Cookie: headers.Cookie },
-    { "X-OD-PR-Preview": headers["X-OD-PR-Preview"] },
+    { [PR_PREVIEW_HEADER]: headers[PR_PREVIEW_HEADER] },
     headers,
   ];
   const gr = createGateway({ registry, deployment: "gr-a", prPreview: preview });
@@ -80,7 +89,14 @@ it("rejects the same valid gr-a grant and configuration in production before aut
   handler.mockClear();
   verify.mockClear();
   const shellDir = await mkdtemp(join(tmpdir(), "od-pr-preview-"));
-  const fetch = vi.fn<() => Promise<Response>>(async () => new Response("stable API"));
+  const fetch = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
+    expect(request.headers.has(PR_PREVIEW_HEADER)).toBe(false);
+    expect(request.headers.get("cookie")).toBe("ordinary_session=fixture");
+    const upstreamHeaders = new Headers({ [PR_PREVIEW_HEADER]: "fixture" });
+    upstreamHeaders.append("set-cookie", `${PR_PREVIEW_COOKIE}=fixture; Path=/`);
+    upstreamHeaders.append("set-cookie", "ordinary_session=fixture; Path=/");
+    return new Response("stable API", { headers: upstreamHeaders });
+  });
   try {
     await writeFile(join(shellDir, "index.html"), "<!doctype html><title>Stable shell</title>");
     const gateway = createGateway({
@@ -102,7 +118,8 @@ it("rejects the same valid gr-a grant and configuration in production before aut
             });
             successes += Number(response.ok);
             expect(response.status).toBe(404);
-            expect(response.headers.get("cache-control")).toContain("no-store");
+            expect(response.headers.get("cache-control")).toBe("private, no-store");
+            expect(response.headers.get("x-robots-tag")).toBe("noindex");
           }
         }
       }
@@ -111,8 +128,13 @@ it("rejects the same valid gr-a grant and configuration in production before aut
     const prodDocument = await gateway.request("https://prod.example/", { headers });
     expect(prodDocument.status).toBe(200);
     expect(await prodDocument.text()).toContain("Stable shell");
-    const prodApi = await gateway.request("https://prod.example/api/alpha/status", { headers });
+    const prodApi = await gateway.request("https://prod.example/api/alpha/status", {
+      headers: { ...headers, Cookie: `ordinary_session=fixture; ${headers.Cookie}` },
+    });
     expect(await prodApi.text()).toBe("stable API");
+    expect(prodApi.headers.has(PR_PREVIEW_HEADER)).toBe(false);
+    expect(prodApi.headers.getSetCookie()).toHaveLength(1);
+    expect(prodApi.headers.getSetCookie()[0]).toContain("ordinary_session=fixture");
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(handler).not.toHaveBeenCalled();
     expect(verify).not.toHaveBeenCalled();
@@ -144,7 +166,7 @@ it("fails closed if the independent preview configuration is absent, wrong-host 
   for (const prPreview of [
     undefined,
     { ...preview, host: "prod.example" },
-    { ...preview, authorization: { key: createSecretKey(randomBytes(16)), verify } },
+    { ...preview, authorization: { key: createSecretKey(randomBytes(31)), verify } },
   ]) {
     const gateway = createGateway({
       registry,
