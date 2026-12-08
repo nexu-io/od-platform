@@ -129,6 +129,42 @@ test("keeps the injected product startup on a legacy settings redirect", async (
   await expect(page.locator(".om-app-header")).toBeVisible();
 });
 
+test("keeps the content crossfade without waiting on the unchanged root group", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    const observer = new PerformanceObserver((list) => {
+      if (!list.getEntries().some(({ name }) => name === "od:transition-ready")) return;
+      const root = document.documentElement;
+      const style = (pseudo: string) => getComputedStyle(root, pseudo);
+      Reflect.set(window, "__odTransitionDurations", {
+        root: style("::view-transition-group(root)").animationDuration,
+        oldRoot: style("::view-transition-old(root)").display,
+        newRoot: style("::view-transition-new(root)").animationName,
+        content: style("::view-transition-group(od-startup-content)").animationDuration,
+      });
+      observer.disconnect();
+    });
+    observer.observe({ type: "mark" });
+  });
+  await page.goto("/motion/explore");
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "__odTransitionDurations")))
+    .toEqual({
+      root: "0s",
+      oldRoot: "none",
+      newRoot: "none",
+      content: "0.15s",
+    });
+  await expect
+    .poll(() => page.evaluate(() => performance.getEntriesByName("od:transition-finished").length))
+    .toBe(1);
+  const menu = page.getByRole("button", { name: "Account menu", exact: true });
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+});
+
 for (const width of [390, 1440, 2000]) {
   test(`Motion keeps a single 46px header through cold startup at ${width}px`, async ({
     page,
