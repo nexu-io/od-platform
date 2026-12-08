@@ -57,10 +57,15 @@ export async function createCluster(http: APIRequestContext) {
       },
       (response) => {
         outgoing.writeHead(response.statusCode ?? 502, response.headers);
+        response.on("error", (error) => outgoing.destroy(error));
         response.pipe(outgoing);
       },
     );
-    remote.on("error", () => {
+    remote.on("error", (error) => {
+      if (outgoing.headersSent) {
+        outgoing.destroy(error);
+        return;
+      }
       outgoing.writeHead(502);
       outgoing.end();
     });

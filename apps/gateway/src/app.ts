@@ -166,6 +166,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
     scopeCookies(response.headers, incoming.pathname, prefix, allowedSharedCookie);
     rewriteLocation(response.headers, target, prefix, incoming);
+    response.headers.delete(RELEASE_HEADER);
     return response;
   }
 

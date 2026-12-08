@@ -59,25 +59,27 @@ describe("gateway", () => {
     expect(await res.json()).toEqual({ products: [{ name: "motion" }] });
   });
 
-  it("identifies the serving gateway alongside an upstream release", async () => {
-    const releaseId = `sha256:${"a".repeat(64)}`;
-    const upstreamRelease = `sha256:${"b".repeat(64)}`;
-    const gateway = createGateway({
-      registry,
-      releaseId,
-      fetch: async () =>
-        Response.json(
-          { ok: true },
-          {
-            headers: { "x-od-release": upstreamRelease, "x-od-motion-release": upstreamRelease },
-          },
-        ),
-    });
-    const response = await gateway.request("/api/motion/projects");
-    expect(response.headers.get("x-od-release")).toBe(releaseId);
-    expect(response.headers.get("x-od-motion-release")).toBe(upstreamRelease);
-    expect(await response.json()).toEqual({ ok: true });
-  });
+  it.each([undefined, `sha256:${"a".repeat(64)}`])(
+    "reserves the gateway release header when configured with %s",
+    async (releaseId) => {
+      const upstreamRelease = `sha256:${"b".repeat(64)}`;
+      const gateway = createGateway({
+        registry,
+        ...(releaseId && { releaseId }),
+        fetch: async () =>
+          Response.json(
+            { ok: true },
+            {
+              headers: { "x-od-release": upstreamRelease, "x-od-motion-release": upstreamRelease },
+            },
+          ),
+      });
+      const response = await gateway.request("/api/motion/projects");
+      expect(response.headers.get("x-od-release")).toBe(releaseId ?? null);
+      expect(response.headers.get("x-od-motion-release")).toBe(upstreamRelease);
+      expect(await response.json()).toEqual({ ok: true });
+    },
+  );
 
   it("does not cache unexpected gateway failures", async () => {
     const error = new Error("campaign clock failed");

@@ -5,7 +5,13 @@ cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 image_a="od-release-e2e:$(basename "$work" | tr "[:upper:]" "[:lower:]")-a"
 image_b="${image_a%-a}-b"
-trap 'docker image rm "$image_a" "$image_b" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+cleanup() {
+  docker image rm "$image_a" "$image_b" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir "$work/source"
 git ls-files --cached --others --exclude-standard -z | tar -cf "$work/source.tar" --null -T -
 tar -xf "$work/source.tar" -C "$work/source"
