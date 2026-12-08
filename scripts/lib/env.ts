@@ -28,3 +28,13 @@ export const assetArchiveRegion = process.env.OD_ASSET_ARCHIVE_REGION;
 export const harnessBaseRef = process.env.HARNESS_BASE_REF;
 export const runningInCi = process.env.CI === "true" || process.env.CI === "1";
 export const githubStepSummary = process.env.GITHUB_STEP_SUMMARY;
+
+export function missingSentryConfig() {
+  return Object.entries({
+    SENTRY_ORG: process.env.SENTRY_ORG,
+    SENTRY_PROJECT: process.env.SENTRY_PROJECT,
+    SENTRY_AUTH_TOKEN: process.env.SENTRY_AUTH_TOKEN,
+  })
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+}

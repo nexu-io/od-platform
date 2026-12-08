@@ -39,6 +39,15 @@ node scripts/releases/motion-release.ts activate --store "$OD_MOTION_STORE" \
   --approval "$APPROVAL_REFERENCE"
 ```
 
+Pass `--symbol-receipts-dir <private-directory>` to `activate` or
+`set-pointer` after obtaining each target's private upload receipt from the
+symbol archive (name it `<release-version>.json`). The CLI compares release
+identity, source, Debug IDs and JS hashes against the installed artifact.
+Missing receipts, metadata, mismatches and incomplete uploads are advisory;
+the pointer change's `symbolWarnings` audit field records any warnings without
+blocking activation. B4 uses the shell publication's receipt rather than a
+separate Motion release receipt. See [symbol uploads](symbols.md).
+
 Pass one `--host` for each serving remote-capable shell build during a rollout.
 The CLI checks the mount and capability offer for the environment, declared dependency
 ranges against each host, and the installed file hashes before moving the pointer.

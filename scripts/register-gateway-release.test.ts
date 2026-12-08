@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { tempDirectory } from "./lib/temp-directory.ts";
@@ -39,6 +39,7 @@ it("registers the same gateway digest with a distinct key per target", async () 
   const sha = "b".repeat(40);
   const script = join(import.meta.dirname, "register-gateway-release.sh");
   const env = {
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
     ALL_PROXY: origin,
     NO_PROXY: "127.0.0.1",
     ORBIT_RELEASE_URL: `${origin}/releases`,
@@ -53,6 +54,15 @@ it("registers the same gateway digest with a distinct key per target", async () 
     GITHUB_STEP_SUMMARY: summary,
   };
 
+  const receipt = join(dir.path, "receipt.json");
+  writeFileSync(
+    receipt,
+    JSON.stringify({
+      schema: 1,
+      release: { product: "shell", digest, source: sha },
+      verification: "map-mismatch",
+    }),
+  );
   for (const [appId, scope] of [
     ["test-app", ""],
     ["production-app", "production-app"],
@@ -62,7 +72,7 @@ it("registers the same gateway digest with a distinct key per target", async () 
         ...env,
         ORBIT_APP_ID: appId,
         ORBIT_BUILD_TOKEN: `${appId}-fixture`,
-        ...(scope && { ORBIT_IDEMPOTENCY_SCOPE: scope }),
+        ...(scope && { ORBIT_IDEMPOTENCY_SCOPE: scope, SYMBOL_RECEIPT: receipt }),
       },
       timeout: 4_000,
     });
@@ -94,7 +104,21 @@ it("registers the same gateway digest with a distinct key per target", async () 
       body: { ...expected.body, appId: "production-app" },
     },
   ]);
+  writeFileSync(receipt, "{}");
+  await run("bash", [script], {
+    env: {
+      ...env,
+      ORBIT_APP_ID: "test-app",
+      ORBIT_BUILD_TOKEN: "test-app-fixture",
+      SYMBOL_RECEIPT: receipt,
+    },
+    timeout: 4_000,
+  });
+  expect(requests).toHaveLength(3);
   const summaryText = readFileSync(summary, "utf8");
+  for (const warning of ["missing-receipt", "map-mismatch", "missing-metadata"]) {
+    expect(summaryText).toContain(`shell@${digest}: ${warning}`);
+  }
   expect(summaryText).toContain(`\`rel_1\` for \`${digest}\`.`);
   expect(summaryText).toContain(`\`rel_2\` for \`${digest}\`.`);
 });

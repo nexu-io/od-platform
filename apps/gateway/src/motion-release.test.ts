@@ -196,8 +196,10 @@ it("binds each document to one release and keeps old URLs available across rollb
       ...extra,
     );
   const switchTo = (from: string, to: string, ...extra: string[]) => {
-    execFileSync(process.execPath, activate(from, to, ...extra));
+    const result = spawnSync(process.execPath, activate(from, to, ...extra), { encoding: "utf8" });
+    expect(result.status).toBe(0);
     generation++;
+    return result.stderr;
   };
   const refused = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
     encoding: "utf8",
@@ -241,7 +243,7 @@ it("binds each document to one release and keeps old URLs available across rollb
     await mkdir(target, { recursive: true });
     await writeFile(join(target, file), payload);
   }
-  switchTo("b4", a.version, "--host", rolling);
+  expect(switchTo("b4", a.version, "--host", rolling)).toContain("missing-receipt");
   const settings = await app.request("/settings");
   const html = await settings.text();
   const map = /<script type="importmap">(.*?)<\/script>/.exec(html)?.[1] ?? "";
@@ -261,7 +263,16 @@ it("binds each document to one release and keeps old URLs available across rollb
   ).toEqual([[cspHash], [cspHash]]);
   expect(await (await app.request("/__od/registry")).text()).not.toContain(a.version);
 
-  switchTo(a.version, b.version);
+  const receiptDir = join(temp.path, "symbol-receipts");
+  await mkdir(receiptDir);
+  await writeJson(join(receiptDir, b.version + ".json"), {
+    schema: 1,
+    release: { product: MOTION_PRODUCT, digest: b.version, source: "b".repeat(40) },
+    verification: "map-mismatch",
+  });
+  expect(switchTo(a.version, b.version, "--symbol-receipts-dir", receiptDir)).toContain(
+    "map-mismatch",
+  );
   const explore = await (await app.request("/motion/explore")).text();
   expect(explore).not.toContain(localExplore);
   expect(explore).not.toContain(localCss);
@@ -288,7 +299,10 @@ it("binds each document to one release and keeps old URLs available across rollb
   const other = createGateway({ registry, shellDir: rolling, motionStore: store });
   expect((await other.request("/assets/shared-12345678.js")).status).toBe(200);
   expect((await app.request("/assets/shared-87654321.js")).status).toBe(200);
-  switchTo(b.version, a.version);
+  await writeJson(join(receiptDir, a.version + ".json"), {});
+  expect(switchTo(b.version, a.version, "--symbol-receipts-dir", receiptDir)).toContain(
+    "missing-metadata",
+  );
   await host(shellDir, "20.0.0");
   const mismatch = await (await app.request("/motion/explore")).text();
   expect(mismatch).toContain("od-motion-release-mismatch");
@@ -305,6 +319,12 @@ it("binds each document to one release and keeps old URLs available across rollb
   const pointer = await readMotionFilePointer(store, MOTION_PRODUCT);
   expect(pointer.generation).toBe(4);
   expect(pointer.schema).toBe(2);
+  expect(pointer.audit.map((entry) => entry.symbolWarnings)).toEqual([
+    [`${MOTION_PRODUCT}@${a.version}: missing-receipt`],
+    [`${MOTION_PRODUCT}@${b.version}: map-mismatch`],
+    [`${MOTION_PRODUCT}@${a.version}: missing-metadata`],
+    undefined,
+  ]);
   const status = JSON.parse(
     execFileSync(process.execPath, release("status", "--environment", "local"), {
       encoding: "utf8",
