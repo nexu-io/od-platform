@@ -293,10 +293,16 @@ importers:
       hono:
         specifier: 'catalog:'
         version: 4.13.23
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      '@types/semver':
+        specifier: 7.7.1
+        version: 7.7.1
       tsdown:
         specifier: 'catalog:'
         version: 0.23.8(@arethetypeswrong/core@0.18.5)(oxc-resolver@11.24.2)(publint@0.3.25)(typescript@7.0.2)
@@ -1358,6 +1364,9 @@ packages:
 
   '@types/react@19.2.7':
     resolution: {integrity: sha512-MWtvHrGZLFttgeEj28VXHxpmwYbor/ATPYbBfSFZEIRK0ecCFLl2Qo55z52Hss+UV9CRN7trSeq1zbgx7YDWWg==}
+
+  '@types/semver@7.7.1':
+    resolution: {integrity: sha512-FmgJfu+MOcQ370SD0ev7EI8TlCAfKYU+B4m5T3yXc1CiRN94g/SZPtsCkk506aUDtlMnFZvasDwHHUcZUEaYuA==}
 
   '@types/whatwg-mimetype@3.0.2':
     resolution: {integrity: sha512-c2AKvDT8ToxLIOUlN51gTiHXflsfIFisS4pO7pDPoKouJCESkhZnEy623gwP9laCy5lnLDAw1vAzu2vM2YLOrA==}
@@ -2733,6 +2742,8 @@ snapshots:
   '@types/react@19.2.7':
     dependencies:
       csstype: 3.2.4
+
+  '@types/semver@7.7.1': {}
 
   '@types/whatwg-mimetype@3.0.2': {}
 

@@ -5,6 +5,9 @@ import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-sch
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import migration from "./migration.json" with { type: "json" };
+import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
+import { motionStartupReader } from "./motion-document.ts";
+import { serveMotionFile } from "./motion-store.ts";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
@@ -12,6 +15,7 @@ export interface GatewayOptions {
   registry: GatewayRegistry;
   localRouting?: { product?: string; prefixes: readonly string[] };
   shellDir?: string;
+  motionStore?: string;
   shellHeaders?: ShellHeaders;
   campaignsPath?: string | URL;
   campaignClock?: () => number;
@@ -89,6 +93,15 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (isPageNavigation(c)) return c.html(unavailablePage, 503, NO_STORE);
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
+  const store = options.motionStore;
+  const motion =
+    options.registry.motionDelivery && store && options.shellDir
+      ? motionStartupReader(store, options.shellDir)
+      : undefined;
+  if (options.registry.motionDelivery && !motion) {
+    throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
+  }
+  if (store) app.get(`${MOTION_RELEASES_PATH}*`, (c) => serveMotionFile(c, store));
   app.get(REGISTRY_PATH, (c) => c.json(publicRegistry, 200, NO_STORE));
   app.get(CAMPAIGNS_PATH, async (c) => {
     const { document, etag, serverTime } = await campaigns();
@@ -176,7 +189,13 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (options.shellDir) {
     app.get(
       "*",
-      serveShell<GatewayEnv>(options.shellDir, publicRegistry, campaigns, options.shellHeaders),
+      serveShell<GatewayEnv>(
+        options.shellDir,
+        publicRegistry,
+        campaigns,
+        options.shellHeaders,
+        motion,
+      ),
     );
   }
 

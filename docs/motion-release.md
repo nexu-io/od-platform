@@ -1,0 +1,65 @@
+# Independent Motion releases
+
+B4 is the default for every registry. An environment can opt in with
+`"motionDelivery": "import-map"` and an enabled Motion product. Build the shell with
+`--mode remote` for this environment. It includes the pinned B4 mount as a rollback target
+and exports the same React, renderer, Router, contracts, and SDK modules the shell uses.
+
+## Build and stage
+
+Use the same Motion package tarball accepted by B4 and identify the Motion source commit.
+The `remote` mode builds both the shell and the independent release. Use `artifact` mode
+for subsequent Motion releases. It builds the independent artifact without rebuilding
+the shell. Both modes also accept `--motion-dir` with a built Motion package.
+
+```sh
+pnpm compose:motion --tarball "$MOTION_TARBALL" --mode remote \
+  --out-dir .compose/remote-shell --artifact .compose/motion-release --source "$MOTION_SOURCE"
+```
+
+The artifact contains `release.json` and `files/`. The descriptor records the source
+commit, a content-addressed release ID, the mount manifest, used shared specifiers and
+their peer ranges, file hashes, and startup resource graphs. The shell's
+`.od-motion-host.json` records its versioned ESM exports, capability offers and shared asset hashes under a
+single fingerprint.
+CI builds and uploads both descriptors and the independent files from the pinned Motion
+package. Each environment's release operator installs and activates a validated artifact.
+
+```sh
+version=$(node scripts/releases/motion-release.ts install --store "$OD_MOTION_STORE" \
+  --artifact .compose/motion-release)
+node scripts/releases/motion-release.ts activate --store "$OD_MOTION_STORE" \
+  --registry "$OD_REGISTRY_PATH" --host .compose/remote-shell \
+  --expect b4 --to "$version" --actor "$OPERATOR" --reason "$CHANGE_REFERENCE"
+```
+
+Pass one `--host` for each serving remote-capable shell build during a rollout. The CLI
+checks the mount and capability offer for the environment, declared dependency ranges
+against each host, and the installed file hashes before moving the pointer. If the
+current value differs from `--expect`, reread it using the `status` command and confirm
+the intended change. Use `activate` with the retained release ID for a rollback to that
+release or `--to b4` to select the packaged Motion. The pointer and its audit history
+are updated in one rename. A process interrupted while holding the write lock can
+leave `.pointer-lock`. Confirm no writer is active before removing the directory.
+
+## Serving and retention
+
+Give every gateway a read-only view of the same store through `OD_MOTION_STORE`. The
+operator uses a writable view on a filesystem with atomic directory creation and rename.
+During rolling gateway updates, retain the previous shell's entire hashed asset graph
+as well as every active or previously active Motion directory. Keep the Motion store
+configured while serving B4 so older import-map documents can still download their files.
+The release commands never delete installed versions.
+
+The document binds the exact Motion release and shared shell exports before the first
+module. The gateway emits only the startup hints for the requested route. Shell navigation
+reuses the document's binding and keeps the mount and unmount lifecycle. Missing or
+incompatible metadata falls back to B4. Module failures show the release ID prefix and
+offer a full reload because the browser can cache a failed module resolution.
+
+Serve `/__od/motion/<sha256>/*` on the shell origin with the gateway's MIME types and
+immutable caching on successful files. Keep misses uncached. Honor the document's CSP
+with the gateway-added import-map script hash when using hash-based CSP. An edge-owned
+CSP must allow that hash and same-origin scripts and styles. Keep document and
+`/__od/registry` caching policy separate from immutable ESM. Session routes and product
+APIs continue using the environment's existing gateway configuration.

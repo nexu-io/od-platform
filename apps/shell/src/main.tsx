@@ -5,6 +5,7 @@ import { packageProducts } from "virtual:od-products";
 import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import { installChunkReload } from "./chunk-reload.ts";
 import { formatShellMessage, type ShellMessages } from "./i18n/messages.ts";
+import { remoteLoader } from "./products/remote-loader.ts";
 import { packageLoader } from "./products/sources.ts";
 import { loadRegistry, readInlineRegistry } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
@@ -66,7 +67,12 @@ const shell = createShell({
           await (await import("./products/dev-loader.ts")).loadDevProducts(),
           packageLoader(packageProducts),
         ]
-      : [packageLoader(packageProducts)],
+      : [remoteLoader(document), packageLoader(packageProducts)],
+  productLoadFailed: () => telemetry?.preloadError("abandoned", "motion-release"),
+  retryProductLoad: () => {
+    telemetry?.preloadError("reload", "motion-release");
+    window.location.reload();
+  },
   history,
   languages: navigator.languages.length > 0 ? navigator.languages : [navigator.language],
   setDocumentLocale(locale) {
@@ -80,6 +86,9 @@ const shell = createShell({
   storage,
 });
 telemetry = installShellTelemetry(shell);
+if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
+  telemetry.preloadError("abandoned", "motion-release");
+}
 currentMessages = () => shell.i18n.getSnapshot().messages;
 await shell.i18n.loadMessages();
 if (shell.session.configured) shell.session.start();

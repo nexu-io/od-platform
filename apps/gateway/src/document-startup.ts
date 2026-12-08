@@ -1,3 +1,5 @@
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isInAppPath, isProductLoadingEntry } from "@opendesignai/contracts";
 import {
@@ -8,6 +10,7 @@ import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import type { DocumentStartup } from "../../../registry/document-startup.ts";
 import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
 import type { campaignSource } from "./campaigns.ts";
+import { motionDocumentHead, type MotionStartupReader } from "./motion-document.ts";
 import type { PublishedRegistry } from "./registry.ts";
 
 const ROOT = '<div id="root"></div>';
@@ -71,6 +74,7 @@ export async function renderDocument(
   redirects: ReturnType<typeof compileRedirects>,
   asset: string | undefined,
   campaigns?: Awaited<ReturnType<ReturnType<typeof campaignSource>>>,
+  motion?: MotionStartupReader,
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;
   const settings = jsonScript("od-public-registry", registry);
@@ -80,14 +84,40 @@ export async function renderDocument(
         serverTime: campaigns.serverTime.toISOString(),
       })
     : "";
-  const startup = await readDocumentStartup(asset);
-  const product = startup ? selectProduct(location, registry, redirects, startup) : undefined;
+  const [startup, motionSnapshot] = await Promise.all([
+    readDocumentStartup(asset),
+    motion?.(registry),
+  ]);
+  const remote = motionDocumentHead(motionSnapshot, registry, location, redirects);
+  const mapped = remote === "mismatch" ? undefined : remote;
+  const product = mapped?.preload.length
+    ? MOTION_PRODUCT
+    : startup && selectProduct(location, registry, redirects, startup);
   const start = product ? startup?.[product] : undefined;
-  const preload = Array.isArray(start?.preload) ? start.preload.filter(isPreloadPath) : [];
+  const preload = mapped?.preload.length
+    ? []
+    : Array.isArray(start?.preload) && !(mapped && product === MOTION_PRODUCT)
+      ? start.preload.filter(isPreloadPath)
+      : [];
   const links = preload.map(
     (href) => `<link rel="modulepreload" href="${href.replaceAll("&", "&amp;")}" crossorigin>`,
   );
-  const loading = start?.loading;
+  const remoteHead = mapped
+    ? [
+        `<script type="importmap">${mapped.map}</script>`,
+        ...mapped.preload.map((href) => `<link rel="modulepreload" href="${href}" crossorigin>`),
+        ...mapped.styles.map((href) => `<link rel="preload" as="style" href="${href}">`),
+        jsonScript(mapped.configId, mapped.config),
+      ].join("")
+    : remote
+      ? '<meta name="od-motion-release-mismatch" content="1">'
+      : "";
+  if (remoteHead)
+    html = html.replace(
+      /<meta charset=[^>]+>/i.test(html) ? /<meta charset=[^>]+>/i : /<head>/i,
+      (tag) => tag + remoteHead,
+    );
+  const loading = mapped?.preload.length ? mapped.loading : start?.loading;
   let css = "";
   if (product && isProductLoadingEntry(loading) && loading.version === "1") {
     css = `<style data-od-host data-od-startup-style>@layer od.startup {${loading.css}}</style>`;
@@ -97,5 +127,6 @@ export async function renderDocument(
   return {
     html: html.replace("</head>", () => `${settings}${offers}${links.join("")}${css}</head>`),
     preload,
+    importMapHash: mapped && createHash("sha256").update(mapped.map).digest("base64"),
   };
 }

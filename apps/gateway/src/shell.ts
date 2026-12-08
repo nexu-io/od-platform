@@ -16,6 +16,7 @@ import {
 } from "../../../registry/shell-routes.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
+import { withImportMapHash, type MotionStartupReader } from "./motion-document.ts";
 import migration from "./migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 
@@ -88,6 +89,7 @@ export function serveShell<E extends Env>(
   registry: PublishedRegistry,
   campaigns: ReturnType<typeof campaignSource>,
   headers?: ShellHeaders,
+  motion?: MotionStartupReader,
 ): MiddlewareHandler<E> {
   const products = new Set(registry.products.map(({ name }) => name));
   const redirects = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
@@ -137,7 +139,15 @@ export function serveShell<E extends Env>(
         readFile(file.real, "utf8"),
         notFound ? undefined : campaigns(),
       ]);
-      rendered = await renderDocument(html, registry, location, redirects, startup?.real, snapshot);
+      rendered = await renderDocument(
+        html,
+        registry,
+        location,
+        redirects,
+        startup?.real,
+        snapshot,
+        notFound ? undefined : motion,
+      );
     }
     let response: Response | void;
     if (rendered) {
@@ -172,7 +182,7 @@ export function serveShell<E extends Env>(
           }
           if (headers.originAgentCluster) response.headers.set("Origin-Agent-Cluster", "?1");
           for (const [name, value] of Object.entries(headers.documentHeaders ?? {})) {
-            response.headers.set(name, value);
+            response.headers.set(name, withImportMapHash(name, value, rendered?.importMapHash));
           }
         }
         const timing = [`odGateway;dur=${(performance.now() - started).toFixed(2)}`];

@@ -15,8 +15,10 @@ export const campaignsPath: string | URL =
   process.env.OD_CAMPAIGNS_PATH ?? new URL("../../../registry/campaigns.json", import.meta.url);
 
 export const shellDir = process.env.OD_SHELL_DIR;
+export const motionStore = process.env.OD_MOTION_STORE;
 
 const DOCUMENT_HEADERS = [
+  ["Content-Security-Policy", "OD_CSP", ""],
   [
     "Content-Security-Policy-Report-Only",
     "OD_CSP_REPORT_ONLY",

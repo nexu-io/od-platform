@@ -5,6 +5,7 @@ import { getRequestListener } from "@hono/node-server";
 import { createGateway } from "./app.ts";
 import {
   campaignsPath,
+  motionStore,
   readPort,
   readShellHeaders,
   readShutdownTimeout,
@@ -34,6 +35,7 @@ const app = createGateway({
   registry,
   campaignsPath,
   ...(shellDir ? { shellDir } : {}),
+  ...(motionStore ? { motionStore } : {}),
   shellHeaders,
   isDraining: () => draining,
 });

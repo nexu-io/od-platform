@@ -1,3 +1,4 @@
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import {
   isInAppPath,
   isProductName,
@@ -27,7 +28,10 @@ interface ShellSettings extends ShellRuntimeSettings {
 
 /** The registry file: the contract's products and app-specific settings. */
 export type GatewayRegistry = ProductRegistry &
-  ShellSettings & { sharedSessionCookies?: Readonly<Record<string, string>> };
+  ShellSettings & {
+    sharedSessionCookies?: Readonly<Record<string, string>>;
+    motionDelivery?: "import-map";
+  };
 
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
 export type PublishedRegistry = PublicRegistry & ShellSettings;
@@ -126,6 +130,18 @@ export function validateRegistry(value: unknown): string[] {
         ...checkMap(entry.features, `${at}.features`, FEATURE_KEY, isBoolean, "a boolean"),
       );
   });
+  if ("motionDelivery" in value) {
+    if (value.motionDelivery !== "import-map") {
+      problems.push('motionDelivery must be "import-map" when set');
+    } else if (
+      !value.products.some(
+        (entry: unknown) =>
+          isObject(entry) && entry.name === MOTION_PRODUCT && typeof entry.serviceUrl === "string",
+      )
+    ) {
+      problems.push("motionDelivery requires an enabled Motion product");
+    }
+  }
   if ("home" in value && !isInAppPath(value.home)) {
     problems.push("home must be an in-app path such as /<product>/<page>");
   }

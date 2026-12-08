@@ -49,7 +49,13 @@ export default defineConfig({
             url: `${localBaseURL}/healthz`,
             env: {
               PORT: String(gatewayPort),
-              OD_REGISTRY_PATH: resolve(root, "e2e/motion-smoke/registry.json"),
+              OD_REGISTRY_PATH: resolve(
+                root,
+                motionSmoke.registryPath ?? "e2e/motion-smoke/registry.json",
+              ),
+              ...(motionSmoke.motionStore && {
+                OD_MOTION_STORE: resolve(root, motionSmoke.motionStore),
+              }),
               OD_CAMPAIGNS_PATH: resolve(root, "e2e/motion-smoke/campaigns.json"),
               ...(!image && shellDir ? { OD_SHELL_DIR: resolve(root, shellDir) } : {}),
             },
