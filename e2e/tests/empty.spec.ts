@@ -47,7 +47,11 @@ test("the gateway serves a 404 document, its assets and reserved paths", async (
   expect(script).toMatch(/^\/assets\//);
   const asset = await request.get(script!);
   expect(asset.status()).toBe(200);
-  expect(asset.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
+  expect(asset.headers()).toMatchObject({
+    "cache-control": "public, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+    "cross-origin-resource-policy": "same-origin",
+  });
 
   const headers = { accept: "text/html" };
   const registry = await request.get("/__od/registry", { headers });
@@ -60,7 +64,7 @@ test("the gateway serves a 404 document, its assets and reserved paths", async (
     expect(
       responseHeaders.filter((name) => name in documentHeaders),
       response.url(),
-    ).toEqual([]);
+    ).toEqual(response === asset ? ["x-content-type-options"] : []);
   }
   for (const method of ["GET", "HEAD"]) {
     const missing = await request.fetch("/assets/missing-12345678.js", { method, headers });
