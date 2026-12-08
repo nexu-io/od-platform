@@ -18,9 +18,15 @@ function position(code: string, index: number): [number, number] {
   return [lines.length - 1, lines.at(-1)!.length];
 }
 
-function checkSentinel(source: string, originalSource: string, token: string) {
+function checkSentinel(
+  source: string,
+  originalSource: string,
+  token: string,
+  expectedFile?: string,
+) {
   const [line, column] = position(source, source.indexOf(`"${token}"`));
   for (const [file, receipt] of Object.entries(manifest.files)) {
+    if (expectedFile && expectedFile !== file) continue;
     const map = JSON.parse(
       readFileSync(join(stage!, file + ".map"), "utf8"),
     ) as SourceMapPayload & {
@@ -68,15 +74,16 @@ if (kind === "host") {
     if (manifest.files[url.slice(1)]?.jsSha256 !== hash)
       throw new Error("Shared inventory hash mismatch");
   }
-  const react = Object.keys(manifest.files).find(
-    (file) => "/" + file in metadata.files && file.includes("/react-"),
-  );
-  if (!react) throw new Error("Missing shared React chunk");
-  const map = JSON.parse(readFileSync(join(stage, react + ".map"), "utf8")) as SourceMapPayload;
-  const source = map.sources.find((name) => name.endsWith("/react/cjs/react.production.js"));
-  if (!source) throw new Error("Missing shared React source");
-  const path = resolve(import.meta.dirname, "..", source.replace("app:///platform/", ""));
-  checkSentinel(readFileSync(path, "utf8"), source, "react.portal");
+  const react = Object.keys(metadata.files)
+    .map((url) => url.slice(1))
+    .flatMap((file) => {
+      const map = JSON.parse(readFileSync(join(stage!, file + ".map"), "utf8")) as SourceMapPayload;
+      const source = map.sources.find((name) => name.endsWith("/react/cjs/react.production.js"));
+      return source ? [{ file, source }] : [];
+    })[0];
+  if (!react) throw new Error("Missing shared React source");
+  const path = resolve(import.meta.dirname, "..", react.source.replace("app:///platform/", ""));
+  checkSentinel(readFileSync(path, "utf8"), react.source, "react.portal", react.file);
 }
 
 console.log(

@@ -3,6 +3,7 @@ import { SourceMap } from "node:module";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { build } from "vite";
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { expect, it } from "vitest";
 import {
   bindSymbols,
@@ -12,7 +13,13 @@ import {
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { finalSymbols } from "./final-symbols.ts";
 
-async function buildVersion(root: string, name: string, source: string, hashed = false) {
+async function buildVersion(
+  root: string,
+  name: string,
+  source: string,
+  hashed = false,
+  product: "shell" | typeof MOTION_PRODUCT = "shell",
+) {
   const input = join(root, "entry.ts");
   writeFileSync(input, source);
   const out = join(root, name);
@@ -21,7 +28,7 @@ async function buildVersion(root: string, name: string, source: string, hashed =
     root,
     configFile: false,
     logLevel: "silent",
-    plugins: finalSymbols("shell", stage),
+    plugins: finalSymbols(product, stage),
     build: {
       outDir: out,
       rolldownOptions: {
@@ -105,4 +112,65 @@ it("includes the injection in hashed names and rejects final byte drift", async 
   expect(a.file).not.toBe(b.file);
   writeFileSync(join(a.out, a.file), "changed");
   expect(() => verifySymbolFiles(a.stage, a.manifest, a.out)).toThrow("Symbol bytes do not match");
+});
+
+it("decodes mixed host and remote stack frames using their own Debug IDs and release tuples", async () => {
+  using dir = tempDirectory("od-symbol-mixed-");
+  const host = await buildVersion(
+    dir.path,
+    "host",
+    'globalThis.hostFrame = () => { throw new Error("mixed"); };\n',
+  );
+  const remote = await buildVersion(
+    dir.path,
+    "remote",
+    "\nglobalThis.remoteFrame = () => globalThis.hostFrame();\n",
+    false,
+    MOTION_PRODUCT,
+  );
+  const hostManifest = bindSymbols(host.stage, host.out, "sha256:" + "a".repeat(64));
+  const remoteManifest = bindSymbols(remote.stage, remote.out, "b".repeat(64));
+  const hostReceipt = hostManifest.files[host.file]!;
+  const remoteReceipt = remoteManifest.files[remote.file]!;
+  expect(hostReceipt.debugId).not.toBe(remoteReceipt.debugId);
+  const context: Record<string, unknown> = {};
+  for (const [artifact, receipt] of [
+    [host, hostReceipt],
+    [remote, remoteReceipt],
+  ] as const) {
+    runInNewContext(readFileSync(join(artifact.out, artifact.file), "utf8"), context, {
+      filename: receipt.url!,
+    });
+  }
+  let stack = "";
+  try {
+    (context.remoteFrame as () => void)();
+  } catch (error) {
+    stack = (error as Error).stack ?? "";
+  }
+  expect(stack).not.toBe("");
+  const registrations = context["_sentryDebugIds"] as Record<string, string>;
+  expect(Object.values(registrations)).toHaveLength(2);
+  const archives = new Map([
+    [hostReceipt.debugId, host],
+    [remoteReceipt.debugId, remote],
+  ]);
+  for (const [artifact, receipt, originalLine, token] of [
+    [host, hostReceipt, 0, "Error"],
+    [remote, remoteReceipt, 1, "hostFrame"],
+  ] as const) {
+    const registration = Object.entries(registrations).find(([registered]) =>
+      registered.includes(receipt.url! + ":"),
+    );
+    const selected = archives.get(registration?.[1] ?? "");
+    expect(selected).toBe(artifact);
+    const frame = new RegExp(receipt.url! + ":(\\d+):(\\d+)").exec(stack);
+    expect(frame).not.toBeNull();
+    const map = JSON.parse(readFileSync(join(selected!.stage, selected!.file + ".map"), "utf8"));
+    const original = new SourceMap(map).findEntry(Number(frame![1]) - 1, Number(frame![2]) - 1);
+    if (!("originalSource" in original)) throw new Error("Unmapped mixed stack frame");
+    expect(map.sourcesContent[map.sources.indexOf(original.originalSource)]).toBe(artifact.source);
+    expect(original.originalLine).toBe(originalLine);
+    expect(original.originalColumn).toBe(artifact.source.split("\n")[originalLine]!.indexOf(token));
+  }
 });
