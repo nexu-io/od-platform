@@ -3,6 +3,10 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import { packageProducts } from "virtual:od-products";
 import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
+import { discoverDesktop } from "./desktop/host.ts";
+import { syncDesktopLocale } from "./desktop/locale.ts";
+import { connectDesktopMenu } from "./desktop/menu.ts";
+import { syncDesktopConsent } from "./desktop/tracking.ts";
 import { installChunkReload } from "./chunk-reload.ts";
 import { formatShellMessage, type ShellMessages } from "./i18n/messages.ts";
 import { loadProductModule } from "./products/load.ts";
@@ -46,7 +50,9 @@ const history = installHistoryCoordinator(window, (traversal) =>
 preserveInjectedStartup(container);
 const root = createRoot(container);
 
+const desktopDiscovery = discoverDesktop(window);
 const registry = readInlineRegistry(document) ?? (await loadRegistry());
+const desktop = await desktopDiscovery;
 const campaignDocument = document.getElementById(CAMPAIGNS_SCRIPT_ID)?.textContent;
 const navigationTiming = performance.getEntriesByType("navigation")[0] as
   | PerformanceNavigationTiming
@@ -56,6 +62,7 @@ const campaignReceipt = navigationTiming?.responseStart;
 const leavePrompt = createLeavePrompt();
 const shell = createShell({
   registry: registry ?? { products: [] },
+  desktop,
   ...(campaignDocument &&
     campaignReceipt && {
       initialCampaigns: {
@@ -91,6 +98,7 @@ const shell = createShell({
   storage,
 });
 telemetry = installShellTelemetry(shell);
+const stopConsent = desktop && syncDesktopConsent(desktop, shell.tracking);
 if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
   telemetry.preloadError("abandoned", "motion-release");
 }
@@ -100,6 +108,7 @@ const startupProduct = shell.products.find(
   (product) => product.source?.kind === "remote" && hasInjectedStartup(product.name),
 );
 if (startupProduct) void loadProductModule(startupProduct);
+const stopLocale = desktop && (await syncDesktopLocale(desktop, shell.i18n));
 await shell.i18n.loadMessages();
 if (shell.session.configured) shell.session.start();
 shell.startBilling();
@@ -119,7 +128,25 @@ window.addEventListener("beforeunload", (event) => {
   const allowed = shell.guards.confirmClose(product, (requestId) =>
     shell.sessions.emit(product, "chrome@1", "leaveRequested", { reason: "close", requestId }),
   );
-  if (!allowed) event.preventDefault();
+  if (!allowed) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+
+const stopMenu = desktop && connectDesktopMenu(desktop, shell.navigation);
+const stopFocus = desktop?.subscribe("window", "focus", (payload) => {
+  if (typeof payload !== "object" || payload === null || Reflect.get(payload, "focused") !== true)
+    return;
+  shell.billing.focus();
+});
+window.addEventListener("pagehide", (event) => {
+  if (event.persisted) return;
+  stopFocus?.();
+  stopMenu?.();
+  stopConsent?.();
+  stopLocale?.();
+  shell.session.dispose();
 });
 
 root.render(
@@ -133,3 +160,5 @@ root.render(
   </StrictMode>,
 );
 shell.campaigns.start();
+
+void desktop?.invoke("window", "rendererReady");

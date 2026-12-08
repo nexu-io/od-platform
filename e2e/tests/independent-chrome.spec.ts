@@ -23,7 +23,18 @@ for (const slow of [false, true]) {
     );
     await page.addInitScript(() => {
       Object.assign(window, {
-        __OPENMOTION_HOST__: { info() {}, capabilities() {}, invoke() {}, subscribe() {} },
+        __OPENMOTION_HOST__: {
+          async info() {
+            return { hostKind: "desktop", contractVersion: "1.0.0", platform: "darwin" };
+          },
+          async capabilities() {
+            return [
+              { name: "window", version: "1.0.0", status: "available", methods: [], events: [] },
+            ];
+          },
+          async invoke() {},
+          subscribe() {},
+        },
       });
     });
     await page.route("**/__od/campaigns", async (route) => {

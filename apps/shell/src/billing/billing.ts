@@ -10,6 +10,7 @@ import {
   type TrackEvent,
   type UpgradeRequest,
 } from "@opendesignai/contracts";
+import { openDesktopPricing, type DesktopHost } from "../desktop/host.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 import {
   billingUrl,
@@ -30,6 +31,7 @@ import { billingEvent, entitlementFields } from "./telemetry.ts";
 type Product = { name?: string; trackingProduct: string };
 type Upgrade = { request: UpgradeRequest; product: Product; entryId: string };
 type Options = {
+  desktop?: DesktopHost | undefined;
   service: string | undefined;
   links: Readonly<Record<string, string>>;
   locale: string;
@@ -96,10 +98,11 @@ function upgradeEvent(event: string, element: string, fields: Record<string, unk
 }
 
 export function createBilling(options: Options) {
-  const { session, links, campaigns } = options;
+  const { session, links, campaigns, desktop } = options;
   const resolutionCap = serviceEndpoint(options.service, "account/resolution-cap");
   const listeners = new Set<() => void>();
   let upgrade: Upgrade | null = null;
+  let lastFocus = -Infinity;
 
   async function summary(refresh?: boolean) {
     await session.getAccount(refresh);
@@ -119,6 +122,11 @@ export function createBilling(options: Options) {
     track: options.track,
   });
 
+  function rememberCheckout(entry: Parameters<typeof checkout.remember>[0]) {
+    lastFocus = -Infinity;
+    checkout.remember(entry);
+  }
+
   function pricingHref(
     target: URL,
     account: ReturnType<typeof session.snapshot>,
@@ -132,6 +140,7 @@ export function createBilling(options: Options) {
       account.account.state === "signed-in" || account.account.state === "reauth-required";
     return campaignPricingHref({
       ...attribution,
+      desktop: Boolean(desktop),
       pricing: target,
       authHandoff: handoff,
       locale: options.locale,
@@ -155,7 +164,7 @@ export function createBilling(options: Options) {
       badge &&
       campaigns.resolve(at, product.name, badge, {
         path: location.pathname,
-        mode: pricingMode(),
+        mode: pricingMode(Boolean(desktop)),
         state: account.account.state,
       });
     const href = pricingHref(target, account, session.billingHandoff(), {
@@ -184,7 +193,7 @@ export function createBilling(options: Options) {
             },
           ),
           remember() {
-            checkout.remember({
+            rememberCheckout({
               at: at.getTime(),
               product: product.trackingProduct,
               fields: entitlementFields(
@@ -228,7 +237,7 @@ export function createBilling(options: Options) {
     if (!pricing && !consoleUrl) return hostOk({ opened: false });
     const at = new Date();
     const path = location.pathname;
-    const mode = pricingMode();
+    const mode = pricingMode(Boolean(desktop));
     const campaignSelection = selection(request, product);
 
     const snapshot = session.snapshot();
@@ -241,8 +250,11 @@ export function createBilling(options: Options) {
       ...request.attribution,
       ...(billing.available && billing.plan && { userPlan: billing.plan }),
     };
+    const native = desktop?.hasMethod("window", "openExternal") ? desktop : undefined;
     const detached =
-      !openLink && (mode !== "web" || campaignSelection.placement === "shell.accountOffer");
+      !native &&
+      !openLink &&
+      (mode !== "web" || campaignSelection.placement === "shell.accountOffer");
     const popup = detached ? reservePricingWindow() : undefined;
     if (detached && !popup) return hostOk({ opened: false });
 
@@ -285,6 +297,8 @@ export function createBilling(options: Options) {
         popup?.close();
         return hostOk({ opened: false });
       }
+      const nativeExternal =
+        native && !(openLink && target.origin === origin && !isPublicPricingPath(target.pathname));
       const fields = entitlementFields(
         request.hookId,
         entryId,
@@ -293,7 +307,25 @@ export function createBilling(options: Options) {
         campaign?.placement,
       );
       const remember = () =>
-        checkout.remember({ at: at.getTime(), product: product.trackingProduct, fields, scope });
+        rememberCheckout({ at: at.getTime(), product: product.trackingProduct, fields, scope });
+      const launched = () => {
+        options.track(
+          product.trackingProduct,
+          fromUpgrade
+            ? upgradeEvent("ui_click", "view_plans", fields)
+            : billingEvent(
+                "ui_click",
+                { page_name: "studio", area: "header", element: "open_pricing" },
+                fields,
+              ),
+        );
+        if (nativeExternal || !openLink) remember();
+        return hostOk({ opened: true });
+      };
+      if (nativeExternal)
+        return openDesktopPricing(native, href).then((opened) =>
+          opened ? launched() : hostOk({ opened: false }),
+        );
       try {
         if (openLink) openLink(href, remember);
         else if (popup) popup.open(href);
@@ -302,18 +334,7 @@ export function createBilling(options: Options) {
         popup?.close();
         return hostOk({ opened: false });
       }
-      options.track(
-        product.trackingProduct,
-        fromUpgrade
-          ? upgradeEvent("ui_click", "view_plans", fields)
-          : billingEvent(
-              "ui_click",
-              { page_name: "studio", area: "header", element: "open_pricing" },
-              fields,
-            ),
-      );
-      if (!openLink) remember();
-      return hostOk({ opened: true });
+      return launched();
     }
 
     const pending = campaigns.refresh();
@@ -366,12 +387,12 @@ export function createBilling(options: Options) {
       { campaignId, placement },
       {
         path: location.pathname,
-        mode: pricingMode(),
+        mode: pricingMode(Boolean(desktop)),
         state: account.state,
       },
     );
     if (campaign) {
-      checkout.remember({
+      rememberCheckout({
         at: at.getTime(),
         product: product.trackingProduct,
         fields: entitlementFields(
@@ -396,7 +417,7 @@ export function createBilling(options: Options) {
     const { request, product, entryId } = current;
     const campaign = campaigns.resolve(new Date(), product.name, selection(request, product), {
       path: location.pathname,
-      mode: pricingMode(),
+      mode: pricingMode(Boolean(desktop)),
       state: session.snapshot().account.state,
     });
     options.track(
@@ -435,8 +456,18 @@ export function createBilling(options: Options) {
     return hostOk({ opened: true });
   }
 
+  function focus() {
+    const now = performance.now();
+    if (now - lastFocus < 250) return;
+    lastFocus = now;
+    void checkout.refresh().then((refreshed) => {
+      if (!refreshed) session.revalidate();
+    });
+  }
+
   return {
-    start: checkout.start,
+    start: () => checkout.start(!desktop),
+    focus,
     getSummary: summary,
     headerPricingLink,
     rememberCampaignCheckout,

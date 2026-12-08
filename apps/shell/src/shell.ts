@@ -21,6 +21,7 @@ import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
 import { storageProvider } from "./bridge/storage.ts";
+import { openDesktopPricing, type DesktopHost } from "./desktop/host.ts";
 import { record } from "./diagnostics.ts";
 import { createI18n, type I18nOptions } from "./i18n/i18n.ts";
 import { createModels } from "./models/models.ts";
@@ -42,6 +43,7 @@ import { resolveSettingsSection } from "./ui/settings/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
 export interface Shell {
+  readonly desktop?: DesktopHost | undefined;
   readonly locale: string;
   i18n: ReturnType<typeof createI18n>;
   products: ShellProduct[];
@@ -97,6 +99,7 @@ export interface Shell {
 }
 
 export interface ShellOptions {
+  desktop?: DesktopHost | undefined;
   registry: ShellRegistry;
   initialCampaigns?: InlineCampaigns;
   loaders: readonly ProductLoader[];
@@ -113,7 +116,7 @@ export interface ShellOptions {
 }
 
 export function createShell(options: ShellOptions): Shell {
-  const { registry } = options;
+  const { registry, desktop } = options;
   const products = buildCatalog(
     registry.products,
     options.loaders,
@@ -164,6 +167,8 @@ export function createShell(options: ShellOptions): Shell {
   const summaryChanged = (summary: BillingSummary) =>
     sessions.broadcast("billing@1", "summaryChanged", summary);
   const session: ReturnType<typeof createSession> = createSession({
+    desktop,
+    ...(desktop && { onVisible: () => billing.focus() }),
     product: registry.services?.product,
     auth: registry.services?.auth,
     pricing: registry.links?.pricing,
@@ -180,7 +185,7 @@ export function createShell(options: ShellOptions): Shell {
     pricingAttribution: (at) =>
       campaigns.resolve(at, currentProduct()?.name, undefined, {
         path: location.pathname,
-        mode: pricingMode(),
+        mode: pricingMode(Boolean(desktop)),
         state: session.snapshot().account.state,
       }),
     track: (event, signal) => shell.trackShell(event, undefined, signal),
@@ -199,6 +204,7 @@ export function createShell(options: ShellOptions): Shell {
       ? { name: product.name, trackingProduct: trackingProduct(product.name) }
       : { trackingProduct: "shell" };
   const billing = createBilling({
+    desktop,
     service: registry.services?.product,
     links: { ...registry.links },
     get locale() {
@@ -218,6 +224,7 @@ export function createShell(options: ShellOptions): Shell {
   });
   let titleOwner: string | null = null;
   const shell: Shell = {
+    desktop,
     get locale() {
       return i18n.getSnapshot().locale;
     },
@@ -254,7 +261,7 @@ export function createShell(options: ShellOptions): Shell {
             : routeProduct(href)
           )?.name,
           path,
-          mode: pricingMode(),
+          mode: pricingMode(Boolean(desktop)),
           state: session.snapshot().account.state,
           locale: i18n.getSnapshot().locale,
         };
@@ -292,11 +299,14 @@ export function createShell(options: ShellOptions): Shell {
               ? "explore"
               : "studio";
           const { event, remember } = link.click(page, method);
-          if (!sameTab) remember();
+          const native = desktop?.hasMethod("window", "openExternal") ? desktop : undefined;
+          if (!sameTab && !native) remember();
           await tracking.flushBeforeLeaving((signal) =>
             tracking.track(billingContext.trackingProduct, event, signal),
           );
-          if (sameTab && location.href === href) {
+          if (native) {
+            if (await openDesktopPricing(native, link.href)) remember();
+          } else if (sameTab && location.href === href) {
             location.assign(link.href);
             remember();
           }
@@ -308,10 +318,11 @@ export function createShell(options: ShellOptions): Shell {
       const product = billingProduct(currentProduct());
       const attribution = campaigns.resolve(at, product.name, badge, {
         path: location.pathname,
-        mode: pricingMode(),
+        mode: pricingMode(Boolean(desktop)),
         state: session.snapshot().account.state,
       });
       const href = campaignPricingHref({
+        desktop: Boolean(desktop),
         pricing,
         authHandoff: undefined,
         locale: i18n.getSnapshot().locale,

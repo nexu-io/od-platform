@@ -2,6 +2,7 @@ import { LEAVE_GUARD_TIMEOUT_MS } from "@opendesignai/contracts";
 import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { at, button, test, visit } from "./billing-fixture.ts";
 import { campaign, campaignDocument, campaignRoute, field } from "./campaign-fixture.ts";
+import { installNativeFixture, nativeCalls } from "./desktop-native.fixture.ts";
 import { consoleLog, expectNotReloaded, markPage, productRoot, storedValues } from "./helpers.ts";
 
 type Telemetry = { telemetry: { event: string; properties: Record<string, unknown> }[] };
@@ -346,53 +347,59 @@ test.describe("Pricing badge entry", () => {
     }
   });
 
-  test("sends internal Pricing through the leave flow and remembers it only after leaving", async ({
-    page,
-    upstream,
-  }) => {
-    upstream.pricing = internal;
-    const log = consoleLog(page);
-    const requests = () => log.filter((line) => line === "[alpha] leaveRequested navigate").length;
-    const question = page.getByRole("dialog", { name: "Leave this page?" });
-    async function askToLeave() {
-      await page.getByLabel("Save when the shell asks to leave").uncheck();
-      await page.getByLabel("Draft").fill("Unsaved draft");
-      await expect(page.getByTestId("alpha-dirty")).toHaveText("unsaved · guarded");
-      const before = requests();
-      await pricingBadge(page).click();
-      await expect.poll(requests).toBe(before + 1);
-      await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
-      await expect(question).toBeVisible();
+  for (const desktop of [false, true]) {
+    test(`sends internal Pricing through the leave flow and remembers it only after leaving (desktop = ${desktop})`, async ({
+      page,
+      upstream,
+    }) => {
+      upstream.pricing = internal;
+      if (desktop) await installNativeFixture(page, { locale: "en" });
+      const log = consoleLog(page);
+      const requests = () =>
+        log.filter((line) => line === "[alpha] leaveRequested navigate").length;
+      const question = page.getByRole("dialog", { name: "Leave this page?" });
+      async function askToLeave() {
+        await page.getByLabel("Save when the shell asks to leave").uncheck();
+        await page.getByLabel("Draft").fill("Unsaved draft");
+        await expect(page.getByTestId("alpha-dirty")).toHaveText("unsaved · guarded");
+        const before = requests();
+        await pricingBadge(page).click();
+        await expect.poll(requests).toBe(before + 1);
+        await page.clock.fastForward(LEAVE_GUARD_TIMEOUT_MS);
+        await expect(question).toBeVisible();
+        expect(await pendingEntry(page)).toBeNull();
+      }
+      await page.clock.install({ time: new Date(at) });
+      await page.goto("/alpha/editor");
+      await expect(button(page, "Sign out")).toBeVisible();
+
+      await askToLeave();
+      await question.getByRole("button", { name: "Stay", exact: true }).click();
+      await expect(page).toHaveURL(/\/alpha\/editor$/u);
       expect(await pendingEntry(page)).toBeNull();
-    }
-    await page.clock.install({ time: new Date(at) });
-    await page.goto("/alpha/editor");
-    await expect(button(page, "Sign out")).toBeVisible();
+      expect(await nativeCalls(page, "openExternal")).toHaveLength(0);
+      const summaries = upstream.summaryCalls.length;
+      await page.getByLabel("Draft").fill("");
+      await page.reload();
+      await expect(button(page, "Sign out")).toBeVisible();
+      expect(upstream.summaryCalls.slice(summaries)).not.toContain("?refresh=true");
+      expect(checkoutReturns(upstream)).toEqual([]);
 
-    await askToLeave();
-    await question.getByRole("button", { name: "Stay", exact: true }).click();
-    await expect(page).toHaveURL(/\/alpha\/editor$/u);
-    expect(await pendingEntry(page)).toBeNull();
-    const summaries = upstream.summaryCalls.length;
-    await page.getByLabel("Draft").fill("");
-    await page.reload();
-    await expect(button(page, "Sign out")).toBeVisible();
-    expect(upstream.summaryCalls.slice(summaries)).not.toContain("?refresh=true");
-    expect(checkoutReturns(upstream)).toEqual([]);
-
-    await askToLeave();
-    await question.getByRole("button", { name: "Leave", exact: true }).click();
-    await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
-    expect(new URL(page.url()).pathname).toBe("/beta/settings");
-    const entryId = entryOf(page.url(), expect.any(String));
-    await expect.poll(() => pendingEntry(page)).toBe(entryId);
-    await expect.poll(() => pricingClicks(upstream, entryId)).toHaveLength(1);
-    upstream.plan = "pro";
-    await page.reload();
-    await expect
-      .poll(() => checkoutReturns(upstream).map(({ properties }) => properties.entry_id))
-      .toEqual([entryId]);
-  });
+      await askToLeave();
+      await question.getByRole("button", { name: "Leave", exact: true }).click();
+      await expect(page.getByTestId("beta-title")).toHaveText("Beta settings");
+      expect(new URL(page.url()).pathname).toBe("/beta/settings");
+      expect(await nativeCalls(page, "openExternal")).toHaveLength(0);
+      const entryId = entryOf(page.url(), expect.any(String));
+      await expect.poll(() => pendingEntry(page)).toBe(entryId);
+      await expect.poll(() => pricingClicks(upstream, entryId)).toHaveLength(1);
+      upstream.plan = "pro";
+      await page.reload();
+      await expect
+        .poll(() => checkoutReturns(upstream).map(({ properties }) => properties.entry_id))
+        .toEqual([entryId]);
+    });
+  }
 
   test("keeps campaign attribution when middle, Shift or Ctrl/Meta clicks open Pricing natively", async ({
     page,
@@ -416,6 +423,33 @@ test.describe("Pricing badge entry", () => {
         await tab.close();
       }
     }
+  });
+
+  test("uses native external Pricing for modified clicks on an active desktop badge", async ({
+    page,
+    context,
+    upstream,
+  }) => {
+    await installNativeFixture(page, { locale: "en" });
+    await visit(page);
+    const clicks: Click[] = [
+      { button: "middle" },
+      { modifiers: ["Shift"] },
+      { modifiers: ["ControlOrMeta"] },
+    ];
+    const entries = new Set<string | null>();
+    for (const [index, click] of clicks.entries()) {
+      await pricingBadge(page).click(click);
+      await expect.poll(() => nativeCalls(page, "openExternal")).toHaveLength(index + 1);
+      const calls = await nativeCalls(page, "openExternal");
+      const entryId = entryOf(String(calls[index]?.params?.url));
+      entries.add(entryId);
+      await expect.poll(() => pendingEntry(page)).toBe(entryId);
+      await expect.poll(() => pricingClicks(upstream, entryId)).toHaveLength(1);
+      expect(context.pages()).toHaveLength(1);
+      await expect(page).toHaveURL(/\/alpha\/explore$/u);
+    }
+    expect(entries.size).toBe(clicks.length);
   });
 
   test("keeps the signed-out Pricing click attributed as before", async ({ page, upstream }) => {

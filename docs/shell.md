@@ -251,6 +251,39 @@ and product preferences share one object, so the storage layer updates their fie
 Build the shell with `VITE_OD_STORAGE_DUAL_WRITE=0` at T0 to stop updating legacy copies.
 One-time reads from legacy storage continue for values without a current copy or migration marker.
 
+### Desktop host
+
+The shell discovers a top-level OpenMotion native bridge via its asynchronous runtime info
+and capability descriptors before mounting a product. Only a compatible desktop host
+(contract major 1 and an available window capability, with matching origin if supplied)
+sets `ctx.env.mode` to `desktop`. Individual methods and events also require an advertised,
+available major-1 descriptor. Missing, incompatible or failed discovery keeps the web path;
+missing individual capabilities use their existing web or detached-window behavior.
+The native bridge is not a new product SDK capability.
+
+The desktop account capability owns the single interactive browser login flow. A completed
+native handoff triggers a forced read of the cloud account summary, rather than supplying
+the account from native event data. The shell does not start its silent or One Tap flow when
+native login is available. Checkout keeps the existing desktop Pricing URL/attribution rules
+and uses the native external browser when offered; native and browser focus notifications
+share the billing refresh path. Product telemetry remains in the existing shell queue.
+Native process launch/crash metrics are independent; the shell does not forward product
+events to native telemetry. An explicit usage-sharing change updates native telemetry as well;
+an unset/default-on shell preference never turns native telemetry on at startup.
+
+At startup, a supported native locale wins over shell storage, browser languages and the
+registry default. An unset/unsupported native locale is initialized from the shell choice
+when writable. Changes synchronize in both directions without echoing a native change.
+Other native preferences remain native-owned.
+
+Storage namespaces and legacy-key migration are unchanged: local/session storage is
+scoped by the document's origin, and its Electron partition. The desktop OD prototype
+uses a distinct per-origin persistent partition, including for a standalone Studio at the
+same origin. Neither old storage keys nor cookies are copied across origins or partitions.
+The locale preference is synchronized via the native bridge, not via a storage migration.
+Native Settings, Help, About and MCP menu actions route to their existing shell pages
+through the standard leave-guarded router.
+
 ### Settings
 
 `chrome@1.openSettings` is a UI control with no business HTTP interface. It opens `/settings`
@@ -566,7 +599,10 @@ Before changing products the shell emits `leaveRequested` with `reason: "navigat
 After `LEAVE_GUARD_TIMEOUT_MS` (10 s), the shell shows the first remaining guard's message
 in an in-page dialog. Staying keeps the product and URL in place. On `beforeunload` the shell
 emits `leaveRequested` with `reason: "close"` and prompts through the browser if any guard
-remains after event delivery and the product did not confirm synchronously.
+remains after event delivery and the product did not confirm synchronously. In desktop mode,
+the native host must honor this unload veto for Close, Quit, Reload, environment change and
+restart, retaining the current document and session on cancellation; OD does not alter editor
+saving or perform native destructive transitions.
 
 ## Redirects
 

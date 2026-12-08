@@ -188,7 +188,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         bridge: bridge.bridge,
         basePath: product.basePath,
         locale: shell.locale,
-        env: { mode: "web", features: { ...product.features } },
+        env: { mode: shell.desktop ? "desktop" : "web", features: { ...product.features } },
       },
       onMounted() {
         if (productProbe) {
