@@ -16,9 +16,11 @@ export function desktopLogin(
     return;
 
   let active = false;
+  let disposed = false;
   let revision = 0;
   let attempt = 0;
   let lastCompletion: unknown;
+  let lastStatus: unknown;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function finish() {
@@ -38,7 +40,9 @@ export function desktopLogin(
   }
 
   function apply(payload: unknown, initial = false) {
-    if (!isPlainObject(payload)) return;
+    if (disposed || !isPlainObject(payload)) return;
+    const previous = lastStatus;
+    lastStatus = payload.status;
     switch (payload.status) {
       case "pending":
       case "exchanging":
@@ -47,7 +51,9 @@ export function desktopLogin(
       case "authenticated":
         if (
           !initial &&
-          (active || (payload.completedAt !== undefined && payload.completedAt !== lastCompletion))
+          (active ||
+            previous !== "authenticated" ||
+            (payload.completedAt !== undefined && payload.completedAt !== lastCompletion))
         ) {
           finish();
           void handlers.authenticated();
@@ -78,7 +84,7 @@ export function desktopLogin(
       if (current === revision) apply(state, true);
     },
     async signIn(returnPath: string) {
-      if (active) return;
+      if (disposed || active) return;
       revision++;
       pending();
       const current = attempt;
@@ -93,6 +99,8 @@ export function desktopLogin(
       }
     },
     dispose() {
+      disposed = true;
+      revision++;
       unsubscribe();
       finish();
     },

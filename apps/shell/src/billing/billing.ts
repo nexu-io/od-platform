@@ -297,6 +297,8 @@ export function createBilling(options: Options) {
         popup?.close();
         return hostOk({ opened: false });
       }
+      const nativeExternal =
+        native && !(openLink && target.origin === origin && !isPublicPricingPath(target.pathname));
       const fields = entitlementFields(
         request.hookId,
         entryId,
@@ -317,10 +319,10 @@ export function createBilling(options: Options) {
                 fields,
               ),
         );
-        if (native || !openLink) remember();
+        if (nativeExternal || !openLink) remember();
         return hostOk({ opened: true });
       };
-      if (native)
+      if (nativeExternal)
         return openDesktopPricing(native, href).then((opened) =>
           opened ? launched() : hostOk({ opened: false }),
         );

@@ -75,3 +75,64 @@ it("retains shell locale when the native write is not supported", async () => {
   expect(f.invoke).toHaveBeenCalledTimes(1);
   dispose();
 });
+
+it("does not react to unrelated native preferences while a newer locale write is pending", async () => {
+  const f = fixture("fr");
+  const dispose = await syncDesktopLocale(f.host, f.i18n);
+  const result = Promise.withResolvers<unknown>();
+  f.invoke.mockImplementationOnce(() => result.promise);
+  await f.i18n.setLocale({ locale: "ja" });
+  f.change("fr");
+  expect(f.i18n.getSnapshot().locale).toBe("ja");
+  f.change("ja");
+  result.resolve({ snapshot: snapshot("ja") });
+  await result.promise;
+  expect(f.i18n.getSnapshot().locale).toBe("ja");
+  expect(f.invoke).toHaveBeenCalledTimes(2);
+  dispose();
+});
+
+it("does not revert the shell after a denied locale write and an unrelated native snapshot", async () => {
+  const f = fixture("fr");
+  const dispose = await syncDesktopLocale(f.host, f.i18n);
+  f.invoke.mockResolvedValueOnce(undefined);
+  await f.i18n.setLocale({ locale: "en" });
+  f.change("fr");
+  expect(f.i18n.getSnapshot().locale).toBe("en");
+  expect(f.invoke).toHaveBeenCalledTimes(2);
+  dispose();
+});
+
+it("uses the latest startup event and initializes a native reset even when getAll is stale", async () => {
+  const f = fixture("fr");
+  const result = Promise.withResolvers<unknown>();
+  f.invoke.mockImplementationOnce(() => result.promise);
+  const sync = syncDesktopLocale(f.host, f.i18n);
+  f.change(null);
+  result.resolve(snapshot("ja"));
+  const dispose = await sync;
+  expect(f.i18n.getSnapshot().locale).toBe("fr");
+  expect(f.invoke).toHaveBeenLastCalledWith("preferences", "set", { key: "locale", value: "fr" });
+  dispose();
+});
+
+it("waits for a buffered startup locale to finish applying before returning", async () => {
+  const f = fixture("fr");
+  const snapshotResult = Promise.withResolvers<unknown>();
+  const saved = Promise.withResolvers<void>();
+  f.invoke.mockImplementationOnce(() => snapshotResult.promise);
+  const save = vi.fn<() => Promise<void>>(() => saved.promise);
+  const i18n = createI18n({ storage: { get: () => "fr", set: save } });
+  const sync = syncDesktopLocale(f.host, i18n);
+  f.change("ja");
+  snapshotResult.resolve(snapshot("fr"));
+  const complete = vi.fn<() => void>();
+  void sync.then(complete);
+  await vi.waitFor(() => expect(save).toHaveBeenCalled());
+  expect(complete).not.toHaveBeenCalled();
+  saved.resolve();
+  const dispose = await sync;
+  expect(i18n.getSnapshot().locale).toBe("ja");
+  expect(f.invoke).toHaveBeenCalledTimes(1);
+  dispose();
+});

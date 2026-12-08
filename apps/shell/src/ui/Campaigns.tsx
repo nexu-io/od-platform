@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { CampaignCta } from "../../../../registry/campaign-types.ts";
 import { campaignCountdownCopy, type CampaignView } from "../campaigns/runtime.ts";
-import { pricingMode } from "../session/pricing.ts";
+import { billingUrl, isPublicPricingPath, pricingMode } from "../session/pricing.ts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
 
@@ -214,6 +214,10 @@ export function PricingEntry({
   const opening = useRef(false);
   useSyncExternalStore(session.subscribe, session.snapshot);
   const local = pricing.startsWith("/");
+  const native = desktop?.hasMethod("window", "openExternal");
+  const target = billingUrl(pricing, location.origin);
+  const nativeExternal =
+    native && target && (target.origin !== location.origin || isPublicPricingPath(target.pathname));
   const activeBadge = badge?.preview ? undefined : badge;
   const attributed = () => (activeBadge ? campaignPricingLink(pricing, activeBadge) : pricing);
   const attribute = ({ currentTarget }: { currentTarget: HTMLAnchorElement }) => {
@@ -221,9 +225,14 @@ export function PricingEntry({
   };
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     const { button, metaKey, ctrlKey, shiftKey, altKey } = event;
-    if (!activeBadge || button !== 0 || metaKey || ctrlKey || shiftKey || altKey) return;
+    if (!activeBadge || (button !== 0 && button !== 1)) return;
+    if (!nativeExternal && (button !== 0 || metaKey || ctrlKey || shiftKey || altKey)) return;
     event.preventDefault();
-    void openCampaignCheckout(
+    if (nativeExternal) {
+      if (opening.current) return;
+      opening.current = true;
+    }
+    const result = openCampaignCheckout(
       {
         hookId: "header_pricing",
         url: pricing,
@@ -239,6 +248,10 @@ export function PricingEntry({
         remember();
       },
     );
+    if (nativeExternal)
+      void Promise.resolve(result).finally(() => {
+        opening.current = false;
+      });
   };
   const styling = {
     "aria-label": badge?.copy["pricing.label"],
@@ -282,7 +295,6 @@ export function PricingEntry({
   const headerLink = (!activeBadge || motion) && headerPricingLink(entryId, activeBadge);
   if (headerLink) {
     const detached = pricingMode(Boolean(desktop)) !== "web";
-    const native = desktop?.hasMethod("window", "openExternal");
     const open = (event: MouseEvent<HTMLAnchorElement>) => {
       const { button, altKey, ctrlKey, metaKey, shiftKey } = event;
       if (button !== 0 && button !== 1) return;
@@ -326,6 +338,7 @@ export function PricingEntry({
       onPointerDown={attribute}
       onKeyDown={attribute}
       onClick={onClick}
+      onAuxClick={onClick}
     >
       {label}
     </a>

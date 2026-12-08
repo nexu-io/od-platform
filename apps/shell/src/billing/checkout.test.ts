@@ -689,3 +689,28 @@ it.each(["workspace changed", "window closed", "navigation denied"])(
     expect(track).not.toHaveBeenCalled();
   },
 );
+
+it("preserves an internal Pricing callback on a native host and remembers only after navigation", async () => {
+  const pricing = "/beta/settings?from=header#plans";
+  const { options, open, assign } = fixture({ pricing });
+  const invoke = vi.fn<() => Promise<unknown>>(async () => ({ ok: true }));
+  options.desktop = { hasMethod: () => true, invoke, subscribe: () => undefined };
+  const callback = vi.fn<(href: string, remember: () => void) => void>();
+  const billing = createBilling(options);
+  const result = await billing.openCheckout(
+    { url: pricing },
+    options.homeProduct(),
+    () => true,
+    undefined,
+    callback,
+  );
+  expect(result).toEqual({ ok: true, data: { opened: true } });
+  expect(callback).toHaveBeenCalledTimes(1);
+  expect(new URL(callback.mock.calls[0]![0]).pathname).toBe("/beta/settings");
+  expect(invoke).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+  expect(assign).not.toHaveBeenCalled();
+  expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+  callback.mock.calls[0]![1]();
+  expect(options.storage.get("billing.pending-checkout", "session")).not.toBeNull();
+});

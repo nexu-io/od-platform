@@ -100,3 +100,44 @@ it("does not trust authenticated status if the account service is still signed o
     f.session.dispose();
   }
 });
+
+it("keeps a newer native login busy while an older cloud summary finishes", async () => {
+  const f = fixture();
+  try {
+    await f.session.getAccount();
+    f.session.requestSignIn();
+    const oldSummary = Promise.withResolvers<Response>();
+    const original = f.service.request.getMockImplementation()!;
+    f.service.request.mockImplementation((input, init) =>
+      String(input).includes("summary?refresh=true") ? oldSummary.promise : original(input, init),
+    );
+    f.emit({ status: "authenticated", completedAt: "attempt-1" });
+    const oldRead = f.session.getAccount();
+    f.emit({ status: "pending" });
+    oldSummary.resolve(Response.json({}, { status: 401 }));
+    await oldRead;
+    expect(f.session.snapshot().busy).toBe(true);
+    expect(f.session.snapshot().message).toBe("");
+    expect(f.session.requestSignIn()).toBe(false);
+    f.emit({ status: "canceled" });
+    expect(f.session.snapshot().busy).toBe(false);
+  } finally {
+    f.session.dispose();
+  }
+});
+
+it("refreshes on an authenticated event without a completion timestamp and ignores duplicates", async () => {
+  const f = fixture();
+  try {
+    await f.session.getAccount();
+    f.service.setAccount({ authenticated: true, user: { id: "cloud-user" } });
+    f.emit({ status: "authenticated" });
+    f.emit({ status: "authenticated" });
+    await vi.waitFor(() => expect(f.session.snapshot().account.user?.id).toBe("cloud-user"));
+    expect(
+      f.service.request.mock.calls.filter(([url]) => String(url).includes("summary?refresh=true")),
+    ).toHaveLength(1);
+  } finally {
+    f.session.dispose();
+  }
+});

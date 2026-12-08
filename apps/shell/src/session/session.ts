@@ -327,22 +327,27 @@ export function createSession(options: SessionOptions) {
     return recovery;
   }
 
+  let nativeLoginGeneration = 0;
   const nativeLogin = desktopLogin(options.desktop, {
     pending() {
+      nativeLoginGeneration++;
+      cancelRead();
       google.cancel();
       update({ busy: true, message: "" });
     },
     async authenticated() {
+      const generation = ++nativeLoginGeneration;
       update({ busy: true, message: "" });
       try {
         const account = await load(true, "login");
-        if (account.state !== "signed-in")
+        if (generation === nativeLoginGeneration && account.state !== "signed-in")
           update({ message: "Sign-in is temporarily unavailable." });
       } finally {
-        update({ busy: false });
+        if (generation === nativeLoginGeneration) update({ busy: false });
       }
     },
     canceled(failed) {
+      nativeLoginGeneration++;
       optional(() => storage.remove(loginPendingKey, "session"));
       optional(intents.cancel);
       update({ busy: false, message: failed ? "Sign-in is temporarily unavailable." : "" });
@@ -471,7 +476,10 @@ export function createSession(options: SessionOptions) {
     billingHandoff: () => billingHandoff,
     intents,
     start,
-    dispose: () => nativeLogin?.dispose(),
+    dispose() {
+      nativeLoginGeneration++;
+      nativeLogin?.dispose();
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
