@@ -50,6 +50,11 @@ describe("release contract index", () => {
     for (const name of names) {
       expect(findReleaseIndex(commit, index.packages[name]!.integrity, [index])).toEqual(index);
     }
+    const corrupted = structuredClone(index);
+    corrupted.releaseManifestSha256 = "0".repeat(64);
+    expect(() => findReleaseIndex(commit, index.packages[sdk]!.integrity, [corrupted])).toThrow(
+      "releaseManifestSha256",
+    );
     expect(() => findReleaseIndex(commit, `sha512-${"A".repeat(86)}==`, [index])).toThrow(
       "found 0",
     );

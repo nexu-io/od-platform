@@ -56,6 +56,7 @@ it("archives hash-verified release evidence without overwriting existing assets"
   expect(archive).toContain("sha256sum --check --strict -");
   expect(archive).toContain("gh release create");
   expect(archive).toContain("gh release download");
+  expect(archive).toContain(".isDraft == false");
   expect(archive).toContain("cmp ");
   expect(archive).not.toContain("--clobber");
 });

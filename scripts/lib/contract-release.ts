@@ -238,5 +238,30 @@ export function findReleaseIndex(commit: string, integrity: string, indexes: unk
     throw new Error(
       `Expected one contract index for ${commit} + ${integrity}; found ${matches.length}`,
     );
-  return matches[0];
+  const index = matches[0];
+  if (!isRecord(index) || !isRecord(index.packages)) throw new Error("Invalid release index");
+  assertIndex(
+    sha256(json(index.sourceIndex)),
+    index.sourceIndexSha256,
+    "contract-index.json sourceIndexSha256",
+  );
+  const packages = Object.fromEntries(
+    Object.entries(index.packages).map(([name, pkg]) => {
+      if (!isRecord(pkg)) throw new Error(`contract-index.json: invalid package ${name}`);
+      const {
+        tarball: _tarball,
+        integrity: _integrity,
+        tarballSha256: _tarballSha256,
+        ...manifest
+      } = pkg;
+      return [name, manifest];
+    }),
+  );
+  const manifest = { schema: 1, commit, sourceIndexSha256: index.sourceIndexSha256, packages };
+  assertIndex(
+    sha256(json(manifest)),
+    index.releaseManifestSha256,
+    "contract-index.json releaseManifestSha256",
+  );
+  return index;
 }

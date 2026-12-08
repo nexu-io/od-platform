@@ -44,7 +44,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/index"
           files=(contract-index.json release-manifest.json)
-          if ! assets=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name'); then
+          if ! release=$(gh release view "$TAG" --repo "$REPO" --json isDraft,assets); then
             version="${TAG#dev-runtime-v}"
             version="${version#v}"
             options=()
@@ -53,6 +53,11 @@ jobs:
               --title "$TAG" --notes 'Verified package contract evidence. npm publication is approved separately.' "${options[@]}"
             exit 0
           fi
+          if ! jq -e '.isDraft == false' <<< "$release" >/dev/null; then
+            echo "::error::$TAG has a draft release; contract evidence must be publicly retrievable before npm publication."
+            exit 1
+          fi
+          assets=$(jq -r '.assets[].name' <<< "$release")
           for file in "${files[@]}"; do
             if grep -Fxq "$file" <<< "$assets"; then
               gh release download "$TAG" --repo "$REPO" --pattern "$file" --output "$RUNNER_TEMP/$file"
