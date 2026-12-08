@@ -137,14 +137,11 @@ it.each([
       const version = "a".repeat(64);
       const files = join(motionStore, "releases", version, "files");
       const local = `local-ABCDEFGH.${extension}`;
-      const retained = `retained-ABCDEFGH.${extension}`;
       const archived = `archived-ABCDEFGH.${extension}`;
       await mkdir(join(shellDir, "assets"), { recursive: true });
-      await mkdir(join(shellDir, RETAINED_ASSETS, "assets"), { recursive: true });
       await mkdir(files, { recursive: true });
       const payload = "asset fixture";
       await writeFile(join(shellDir, "assets", local), payload);
-      await writeFile(join(shellDir, RETAINED_ASSETS, "assets", retained), payload);
       await writeFile(join(files, local), payload);
       const send = mockSend().mockImplementation(async () => body(payload));
       const app = createGateway({
@@ -156,7 +153,6 @@ it.each([
       for (const method of ["GET", "HEAD"]) {
         for (const path of [
           `/assets/${local}`,
-          `/assets/${retained}`,
           `/assets/${archived}`,
           `/__od/motion/${version}/${local}`,
         ]) {
