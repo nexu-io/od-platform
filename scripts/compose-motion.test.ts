@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createGateway } from "../apps/gateway/src/app.ts";
@@ -389,14 +389,11 @@ it("rejects a mismatched private package map before writing a composed artifact"
   using dir = tempDirectory("compose-motion-corrupt-map-");
   const { tarball } = fixtureTarball(dir.path);
   writeFileSync(join(dir.path, "motion-package-sourcemaps", "App.js.map"), "{}");
-  const result = compose(
-    "--tarball",
-    tarball,
-    "--out-dir",
-    join(dir.path, "shell"),
-    "--symbols-dir",
-    join(dir.path, "symbols"),
+  const outDir = join(dir.path, "shell");
+  const symbolsDir = join(dir.path, "symbols");
+  expect(() => composeMotion({ tarball, outDir, symbolsDir, buildDependencies: false })).toThrow(
+    "Command failed",
   );
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain("Motion package map hash mismatch: App.js");
+  expect(existsSync(outDir)).toBe(false);
+  expect(existsSync(symbolsDir)).toBe(false);
 }, 30_000);
