@@ -75,20 +75,15 @@ OD_SHELL_DIR="$PWD/.compose/dist" OD_REGISTRY_PATH="$PWD/compose/registry.motion
 
 ### Shell assets across releases
 
-Composed publications carry the hashed `/assets/` files from the last three successful
-composed main push publications in GHCR and up to three successful composed manual
-publications since the oldest of those pushes. Main publication runs queue through image
-smoke and registration. Each build attempt gets a separate tag for resolving its digest.
-When bootstrapping history from earlier main pushes, the build resolves their full SHA
-tags. The build copies only the source image's current assets and deduplicates them by
-filename and contents. Missing assets return `404` with `Cache-Control: no-store`.
-
-If a lane still serves a release outside that window, list its gateway digest
-(`sha256:…`) or full commit SHA in the `OD_GATEWAY_ASSET_SEEDS` Actions repository
-variable, one per line, before building the replacement image. Rollbacks to an
-earlier image also restore its own retention set. Tabs loaded from a newer release
-can fail to load its chunks after rollback. Check asset coverage against the
-active image before a cutover or rollback.
+Gateway images serve the current shell's hashed `/assets/` files locally. Older
+immutable assets are fetched from the configured archive when a hashed path is
+not in the image. Missing assets return `404` with `Cache-Control: no-store`.
+Before replacing or rolling back a gateway, verify that the archive contains
+the current, target, and any still-supported releases' asset inventories and that every serving
+gateway can read the archive. A rollback to a gateway without archive support
+cannot fetch assets from a newer release; a gateway without the bounded queue
+can reject parallel archive reads. Do not rely on an image-local history of
+older releases.
 
 ### gr-a gateway asset archive
 
@@ -122,7 +117,7 @@ on the gateway, not publication settings). Defaults apply when unset:
 | `OD_ASSET_ARCHIVE_READ_TIMEOUT_MS`  |    5000 |     1–60000 | Read deadline from slot admission through streaming   |
 
 All values must be decimal integers; invalid settings prevent startup when the
-archive is enabled. Local and retained assets bypass these limits. A FIFO queue
+archive is enabled. Local assets bypass these limits. A FIFO queue
 allows a cold module graph (including the 40+ parallel-miss regression target for D8) to use multiple waves of the existing 16 S3 read slots
 without increasing S3 concurrency. The queue has capacity for several such
 waves; 10 seconds of queue waiting plus the existing 5-second read budget
@@ -187,15 +182,15 @@ responses or wire attempts. Counts and samples arrive at HTTP-request
 completion, not in real time: let all probe readers settle before counting,
 and do not infer the occupancy of other pods, or of requests whose terminal
 logs were lost. The hit `Server-Timing: odAssetArchive;desc="hit"` is unchanged;
-local and retained asset hits still produce no archive logs.
+local asset hits still produce no archive logs.
 
 ### Release inventory and consistency exercise
 
 Every gateway image contains `/app/release-manifest.json`. It inventories the
 current shell's immutable asset keys and full SHA-256 hashes, index and document
 startup metadata, packaged Motion revision (when supplied), package version
-and tarball hash, and the contracts version and API snapshot hashes. Retained
-assets are supplied by earlier release inventories. The file is outside the
+and tarball hash, and the contracts version and API snapshot hashes. Older assets are available
+through their archived inventories, not bundled into a newer image. The file is outside the
 served shell directory.
 
 The image digest is assigned after the image is built. The archive step verifies
@@ -228,26 +223,17 @@ reserves `x-od-release` for its own image digest.
 
 ### gr-a gateway registration
 
-Use the Orbit observation to pin the currently deployed gateway, even when that image
-falls outside the publication window. Resolve the healthy digest and pass it to the
-manual publication on main.
+Dispatch a composed main build. The registration job requires
+`OD_ASSET_ARCHIVE_MODE=required` and successful image publication, smoke, and
+archive jobs.
 
 ```sh
-predecessor=$(bash scripts/check-gra-gateway-assets.sh "$GRA_LANE_ID" "$GRA_GATEWAY_APP_ID") &&
-  gh workflow run publish-gateway-image.yml --ref main \
-    -f gra_predecessor_digest="$predecessor"
+gh workflow run publish-gateway-image.yml --ref main -f compose_motion=true
 ```
 
-The workflow registers a gr-a release only when the build includes the required
-predecessor. It records that digest on the candidate image. Use
-`gra_recovery_digests` for any earlier deployments whose assets also need recovery.
-Supply full digests, one per line.
-
-After smoke and registration, compare the candidate against the current Orbit
-observation before syncing its exact release ID. If the preflight fails, rebuild
-against the newly observed digest. Run gr-a gateway syncs sequentially and perform
-the check after the prior sync is healthy.
-
-```sh
-bash scripts/check-gra-gateway-assets.sh "$GRA_LANE_ID" "$GRA_GATEWAY_APP_ID" "$CANDIDATE_DIGEST"
-```
+Before syncing an exact Orbit release ID, read the current healthy observation
+and verify the archive completion manifest for the current and candidate image
+digests, the reader configuration on the target, and archived asset availability.
+Run gr-a gateway syncs sequentially and verify the observed digest and health
+after each sync. The same archive checks apply to a rollback; do not roll back
+to an image without compatible archive support when newer documents are still live.

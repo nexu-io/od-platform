@@ -132,9 +132,9 @@ intended dist-tag points to a tarball with identical integrity.
 ## Registering gateway image releases
 
 The gateway workflow builds and smokes composed images on `main`. To register a release
-in Orbit, manually dispatch a composed main build with the [current gr-a predecessor
-digest](../deploy/README.md#gr-a-gateway-registration). The test application is registered
-first after smoke. Production registration requires a successful test registration and
+in Orbit, manually dispatch a composed main build with the [required asset
+archive](../deploy/README.md#gr-a-gateway-registration). The test application is registered
+first after smoke and archive completion. Production registration requires a successful test registration and
 uses the same source SHA and image digest. Orbit registration makes the release available
 for a later deployment request.
 

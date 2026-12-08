@@ -40,17 +40,19 @@ describe("release-dev-runtime.yml", () => {
   });
 });
 
-it("queues complete main gateway publications so adjacent releases can share history", () => {
+it("queues complete main gateway publications through registration", () => {
   const publish = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
   const concurrency = /^concurrency:\n((?: {2}.*\n)*)/m.exec(publish)?.[1] ?? "";
   expect(concurrency).toContain("github.ref == 'refs/heads/main' && 'main' || github.sha");
   expect(concurrency).toMatch(/^ {2}queue: max$/m);
 });
 
-it("gates gr-a registration on its predecessor and asset archive, including for production", () => {
+it("gates manual gr-a registration on the required asset archive, including for production", () => {
   const publish = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
   const [, register, production] = publish.split(/^  (?:register|register-production):$/m);
-  expect(register?.split(/^    runs-on:/m)[0]).toContain("inputs.gra_predecessor_digest != ''");
+  const condition = register?.split(/^    runs-on:/m)[0];
+  expect(condition).toContain("github.event_name == 'workflow_dispatch'");
+  expect(condition).toContain("vars.OD_ASSET_ARCHIVE_MODE == 'required'");
   expect(register).toMatch(/^    needs: \[publish, smoke, archive\]$/m);
   expect(production).toMatch(/^    needs: \[publish, register\]$/m);
 });

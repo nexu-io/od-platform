@@ -5,7 +5,7 @@ import { PassThrough, Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { type GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IMMUTABLE_ASSET_CACHE, RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
+import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
 import { createGateway } from "./app.ts";
 import type { ArchiveObservation } from "./archive-scheduler.ts";
 import { readAssetArchive } from "./asset-archive.ts";
@@ -536,9 +536,7 @@ it("serves a D8-sized cold module graph through the gateway with at most 16 S3 r
   try {
     await writeFile(join(shellDir, "index.html"), "<!doctype html><title>Shell</title>");
     await mkdir(join(shellDir, "assets"));
-    await mkdir(join(shellDir, RETAINED_ASSETS, "assets"), { recursive: true });
     await writeFile(join(shellDir, "assets/local-ABCDEFGH.js"), "local");
-    await writeFile(join(shellDir, RETAINED_ASSETS, "assets/retained-ABCDEFGH.js"), "retained");
     let active = 0;
     let peak = 0;
     const send = mockSend().mockImplementation(async (command: GetObjectCommand) => {
@@ -563,7 +561,6 @@ it("serves a D8-sized cold module graph through the gateway with at most 16 S3 r
       assetArchive: readAssetArchive()!,
     });
     expect(await (await app.request("/assets/local-ABCDEFGH.js")).text()).toBe("local");
-    expect(await (await app.request("/assets/retained-ABCDEFGH.js")).text()).toBe("retained");
     expect(observations()).toEqual([]);
     expect(send).not.toHaveBeenCalled();
     const paths = Array.from({ length: 48 }, (_, index) => `/assets/chunk${index}-ABCDEFGH.js`);

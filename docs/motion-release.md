@@ -48,18 +48,19 @@ leave `.pointer-lock`. Confirm no writer is active before removing the directory
 
 ## Rolling gateways
 
-Stage the union of shared asset graphs on every serving gateway before admitting a new
-shell build. In-flight documents can come from either build and individual asset requests
-can reach any gateway. Use the existing shell asset retention step with asset history
-from all builds in the rollout. Retain the complete shell asset sets so older documents
-can also load shell chunks on their next navigation.
+Archive the complete shell asset sets before admitting a new shell build.
+In-flight documents can come from either build and individual asset requests
+can reach any gateway. Every gateway must be able to read the archive.
 
-Run `check-hosts` against the actual staged shell directories before the rollout.
-Include a `--retained-host` for every disabled build whose documents are still supported.
-Use the same inventory when activating a Motion release. Both commands check that each
-serving shell can serve every mapped shared asset at the original URL with the original
-bytes, including assets from retained hosts. The preflight also checks that the active
-Motion release can mount against each serving shell.
+Run `check-hosts` against the staged shell directories before the rollout.
+Include a `--retained-host` for every disabled build whose documents are still
+supported. Use the same inventory when activating a Motion release. The offline
+CLI checks the original shared asset URLs and bytes in each supplied host's
+`assets/` directory; it does not read the archive. It also checks that the active
+Motion release can mount against each serving shell. Keep this check intact:
+if a host's on-disk assets do not cover the shared graph, do not activate an
+independent Motion release across that cohort until an archive-aware preflight
+has been reviewed. Verify deployed archive access separately.
 
 ```sh
 node scripts/releases/motion-release.ts check-hosts \
@@ -71,8 +72,8 @@ node scripts/releases/motion-release.ts check-hosts \
 
 Give every gateway a read-only view of the same store through `OD_MOTION_STORE`. The
 operator uses a writable view on a filesystem with atomic directory creation and rename.
-During rolling gateway updates, retain the previous shell's entire hashed asset graph
-as well as every active or previously active Motion directory. Keep the Motion store
+During rolling gateway updates, keep the previous shell's entire hashed asset graph
+in the archive as well as every active or previously active Motion directory in the store. Keep the Motion store
 configured while serving B4 so older import-map documents can still download their files.
 The release commands never delete installed versions.
 
