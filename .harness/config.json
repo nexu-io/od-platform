@@ -48,6 +48,10 @@
       {
         "id": "FF-22",
         "run": "node scripts/check-package-boundary.ts"
+      },
+      {
+        "id": "FF-33",
+        "run": "node scripts/contract-index.ts check"
       }
     ]
   }

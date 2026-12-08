@@ -266,6 +266,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      ajv:
+        specifier: 'catalog:'
+        version: 8.20.0
       knip:
         specifier: 'catalog:'
         version: 6.50.0

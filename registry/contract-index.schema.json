@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenDesign source contract index",
+  "type": "object",
+  "required": ["schema", "schemaSha256", "producers"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1 },
+    "schemaSha256": { "$ref": "#/$defs/sha256" },
+    "producers": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/producer" }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "fingerprints": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/sha256" }
+    },
+    "producer": {
+      "type": "object",
+      "required": [
+        "version",
+        "manifest",
+        "exports",
+        "dependencies",
+        "sources",
+        "apiSnapshots",
+        "schemas"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "type": "string", "minLength": 1 },
+        "manifest": { "type": "string", "pattern": "^packages/[^/]+/package\\.json$" },
+        "exports": { "type": "object" },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "sources": { "$ref": "#/$defs/fingerprints" },
+        "apiSnapshots": { "$ref": "#/$defs/fingerprints" },
+        "schemas": { "$ref": "#/$defs/fingerprints" }
+      }
+    }
+  }
+}

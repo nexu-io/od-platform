@@ -31,6 +31,7 @@
   "devDependencies": {
     "@opendesignai/harness": "0.4.0-alpha.0",
     "@types/node": "catalog:",
+    "ajv": "catalog:",
     "knip": "catalog:",
     "oxc-parser": "0.160.0",
     "oxfmt": "catalog:",
