@@ -1,6 +1,7 @@
 import type { ModelCatalog } from "@opendesignai/contracts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useShell, useShellLanguage } from "../context.ts";
+import { ShellView } from "../ShellView.tsx";
 import { ShellLink } from "../ShellLink.tsx";
 import { SettingsLoading } from "./SettingsLoading.tsx";
 
@@ -37,6 +38,7 @@ export function SubscriptionSettings() {
 
   return (
     <div className="od-settings__card">
+      <ShellView route="settings" section="subscription" ready={!loading} />
       {loading ? (
         <SettingsLoading />
       ) : summary.available ? (
@@ -118,6 +120,7 @@ function Catalog() {
 
   return (
     <div className="od-settings__card">
+      <ShellView route="settings" section="models" ready={Boolean(catalog)} />
       <div className="od-settings__row">
         <h2>{t("Available models")}</h2>
         {models.configured && (

@@ -1,5 +1,6 @@
 import { Navigate, useLocation, useParams } from "react-router";
 import { useShell, useShellLanguage } from "../context.ts";
+import { ShellView } from "../ShellView.tsx";
 import { ShellLink } from "../ShellLink.tsx";
 import { ProductRedirect } from "../ProductRoute.tsx";
 import { AccountSettings } from "./AccountSettings.tsx";
@@ -58,6 +59,9 @@ export function SettingsPage() {
       </nav>
       <div className="od-settings__body">
         <h1>{t(section ? settingsSections[section] : "Settings")}</h1>
+        {section !== "account" && section !== "subscription" && section !== "models" && (
+          <ShellView route="settings" section={section} />
+        )}
         {section && panels[section]}
       </div>
     </div>

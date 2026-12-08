@@ -37,6 +37,7 @@ import { createSession } from "./session/session.ts";
 import { campaignPricingHref, pricingMode } from "./session/pricing.ts";
 import { shellOffer } from "./shell-offer.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
+import { createViewProbe } from "./view-probe.ts";
 import { resolveSettingsSection } from "./ui/settings/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
@@ -51,6 +52,7 @@ export interface Shell {
   services: Readonly<NonNullable<ShellRegistry["services"]>>;
   telemetry: Readonly<NonNullable<ShellRegistry["telemetry"]>>;
   history: HistoryCoordinator;
+  viewProbe?: ReturnType<typeof createViewProbe>;
   sessions: Sessions;
   guards: LeaveGuards;
   projects: ReturnType<typeof createProjects>;
@@ -99,6 +101,7 @@ export interface ShellOptions {
   initialCampaigns?: InlineCampaigns;
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
+  viewDataset?: DOMStringMap;
   productLoadFailed?(): void;
   retryProductLoad?(): void;
   languages?: I18nOptions["languages"];
@@ -117,6 +120,7 @@ export function createShell(options: ShellOptions): Shell {
     shellOffer(registry.services?.product),
   );
   const sessions = createSessions();
+  const viewProbe = options.viewDataset && createViewProbe(options.history, options.viewDataset);
   const guards = createLeaveGuards(options.ask);
   const productsByName = new Map(products.map((product) => [product.name, product]));
   const redirects = compileRedirects(redirectTable as RedirectTable, (product) =>
@@ -226,6 +230,7 @@ export function createShell(options: ShellOptions): Shell {
     services: { ...registry.services },
     telemetry: { ...registry.telemetry },
     history: options.history,
+    ...(viewProbe && { viewProbe }),
     sessions,
     guards,
     projects: createProjects(),

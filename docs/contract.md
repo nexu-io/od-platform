@@ -529,6 +529,60 @@ the bridge, but must not go through `window` either.
 `optionalCapabilities`. Use `gateway: "mock"` and mock implementations of `billing@1` and
 `session@1` only for local development and tests.
 
+### Test-only view probe (`viewProbe@1`)
+
+Build or run the shell with `VITE_OD_VIEW_PROBE=1` explicitly set. Ordinary production builds
+do not offer this capability or write any probe attributes; there is no URL opt-in. Products
+must not list it as a required capability or depend on it to render a page.
+
+The SDK exposes `sdk.reportView?.({ href, view: { route, params } })` when the capability is
+offered. Older SDKs may use `sdk.available("viewProbe@1")` and
+`sdk.bridge.invoke("viewProbe@1", "reportView", { href, view })` for mixed-version
+compositions. `href` is the committed pathname, search and hash, including the product
+basename. `route` is a stable semantic identifier; `params` is a JSON object of route
+parameters, never account data, error messages, or credentials. The shell binds the product
+name to the calling mount; products never write the attributes directly.
+
+Report after the view has committed and its first route-defining data load has settled
+(success or failure). For product views, the shell also waits for the mount and the startup cover to release. Use `view: null` while the same URL is loading again or when the reporting
+surface unmounts. On URL changes the shell clears the previous report synchronously, before
+the destination renders; calls from a departed mount or a different URL are ignored. Stable
+means the route and its initial data state are known, not that every image, animation,
+background request or media asset has finished.
+
+The recorder reads these fields atomically from `document.documentElement.dataset`:
+
+| Dataset property | Meaning                                                |
+| ---------------- | ------------------------------------------------------ |
+| `odViewStable`   | `"true"` iff a settled report is present               |
+| `odViewProduct`  | Product short name (or `shell` for a shell-owned view) |
+| `odViewRoute`    | Semantic route id                                      |
+| `odViewParams`   | JSON object encoded as a string, `"{}"` if empty       |
+
+All four properties are absent while a route is pending or not instrumented. Do not treat a
+missing report as the registry home. The actual registry home redirects to a product; only an
+empty registry renders the shell's own home.
+
+| Owner                | Route                                        | Parameters / settling point                                                                                                                                                        |
+| -------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| shell                | `home`                                       | Empty registry, `{}`                                                                                                                                                               |
+| shell                | `settings`                                   | `section`: account, subscription, models, appearance, privacy, mcp, help, about; `{}` for settings index. Account/subscription wait for account summary; models waits for catalog. |
+| shell                | `not-found`, `registry-unavailable`, `error` | `{}`, committed fallback                                                                                                                                                           |
+| motion               | `editor`                                     | `projectId` (resolved project), or `{}` for a resolved project-less editor; the opening gate has released                                                                          |
+| motion               | `editor-error`                               | `kind` and, if requested, `projectId`; route resolution failed and the recovery UI is rendered                                                                                     |
+| motion               | `home`                                       | `{}`, Motion Studio landing; first template page/catalog or failure                                                                                                                |
+| motion               | `explore`                                    | `{}`, Explore discovery; initial template page or failure                                                                                                                          |
+| motion               | `settings`                                   | `section`: mcp (MCP setup integration data), brand-kit (when enabled; the visible official catalog or private kit list, or failure). Account/billing/etc. belong to the shell.     |
+| alpha (test fixture) | `home`, `editor`                             | `{}` or editor `projectId`                                                                                                                                                         |
+
+Other routes/products do not report yet. To exercise a real Motion composition locally, build
+the Motion package first, then run
+`VITE_OD_VIEW_PROBE=1 pnpm compose:motion --motion-dir /path/to/openmotion --out-dir .compose/probe-dist`.
+Run the local mock tests with
+`OD_SMOKE_VIEW_PROBE=1 OD_SMOKE_SHELL_DIR=.compose/probe-dist pnpm e2e:motion --grep "Motion reports"`.
+Motion uses UUID project IDs (plus its special local `project` ID); sample `p_42` illustrates the
+shape, not a valid Motion project.
+
 ### Using capabilities from product code
 
 How product code reaches these capabilities, with `connectShell`, the React entry and the

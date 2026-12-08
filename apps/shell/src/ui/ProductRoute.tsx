@@ -146,10 +146,12 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       else setPresentedOwner?.(owner);
     };
     let guardActive = true;
-    const bridge = createProductBridge(
-      name,
-      shell.providersFor(name, () => guardActive),
-    );
+    const productProbe = shell.viewProbe?.product(name, () => guardActive);
+    let probeObserver: MutationObserver | undefined;
+    const bridge = createProductBridge(name, [
+      ...shell.providersFor(name, () => guardActive),
+      ...(productProbe ? [productProbe.provider] : []),
+    ]);
     let finish = () => {};
     const disposed = new Promise<void>((resolve) => {
       finish = resolve;
@@ -189,6 +191,19 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         env: { mode: "web", features: { ...product.features } },
       },
       onMounted() {
+        if (productProbe) {
+          const present = () => {
+            if (element.hasAttribute("data-od-preparing")) return;
+            productProbe.present();
+            probeObserver?.disconnect();
+          };
+          probeObserver = new MutationObserver(present);
+          probeObserver.observe(element, {
+            attributes: true,
+            attributeFilter: ["data-od-preparing"],
+          });
+          present();
+        }
         if (!setHeader) {
           markReady();
           return;
@@ -222,6 +237,8 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       disconnectScroll?.();
       stopRestoring?.();
       guardActive = false;
+      probeObserver?.disconnect();
+      productProbe?.dispose();
       shell.guards.clear(name);
       shell.projects.clear(name);
       void session.dispose().finally(() => {
