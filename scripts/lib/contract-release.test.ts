@@ -204,8 +204,9 @@ describe("release contract index", () => {
       "package",
       "package/dist/index.js",
     ]);
+    // GNU tar encodes the repeated member as a hard link; BSD tar emits duplicate entries.
     expect(() => buildReleaseIndex(root, source, expected, [sdk], other.path)).toThrow(
-      "invalid or duplicate tarball member package/dist/index.js",
+      /invalid or duplicate tarball member package\/dist\/index\.js|contains a non-regular package member/,
     );
   });
 });
