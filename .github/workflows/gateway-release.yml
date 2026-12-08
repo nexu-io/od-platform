@@ -1,0 +1,287 @@
+name: Gateway release jobs
+
+on:
+  workflow_call:
+    inputs:
+      compose_motion:
+        type: boolean
+        default: true
+      register_orbit:
+        type: boolean
+        default: false
+    secrets:
+      SENTRY_ORG:
+        required: false
+      SENTRY_PROJECT:
+        required: false
+      SENTRY_AUTH_TOKEN:
+        required: false
+      ORBIT_OD_GRA_BUILD_TOKEN:
+        required: false
+      ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write # Push the gateway image to GHCR.
+      id-token: write # Write private symbols in the test account.
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: ghcr.io/nexu-io/od-platform-gateway
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      motion: ${{ steps.build.outputs.motion }}
+      symbol_manifest_hash: ${{ steps.symbols.outputs.manifest_hash }}
+      symbol_attempt: ${{ steps.build.outputs.symbol_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out pinned Motion commit
+        if: github.event_name == 'push' || inputs.compose_motion
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          commit=$(jq -er 'select(.repo == "nexu-io/openmotion") | .commit |
+            select(type == "string" and length == 40 and test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
+          git init --quiet .cache/openmotion
+          git -C .cache/openmotion fetch --depth=1 https://github.com/nexu-io/openmotion.git "$commit"
+          git -C .cache/openmotion checkout --quiet --detach FETCH_HEAD
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name == 'push' || inputs.compose_motion
+        with:
+          node-version-file: .cache/openmotion/.node-version
+          package-manager-cache: false
+      - name: Build Motion package
+        if: github.event_name == 'push' || inputs.compose_motion
+        working-directory: .cache/openmotion
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:motion
+      - name: Pack Motion
+        if: github.event_name == 'push' || inputs.compose_motion
+        run: |
+          mkdir -p .compose
+          npm pack ./.cache/openmotion/packages/motion --ignore-scripts --pack-destination .compose --loglevel error
+          mv .compose/opendesignai-motion-*.tgz .compose/motion.tgz
+          cp -r .cache/openmotion/.artifacts/motion-package-sourcemaps .compose/
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push gateway image
+        id: build
+        env:
+          COMPOSE_MOTION: ${{ github.event_name == 'push' || inputs.compose_motion }}
+        run: |
+          build_args=()
+          suffix=-standalone
+          motion=none
+          if [[ "$COMPOSE_MOTION" == true ]]; then
+            suffix=
+            motion=$(jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
+            build_args+=(--set gateway.args.OD_MOTION_TARBALL=.compose/motion.tgz --set "gateway.args.OD_MOTION_SOURCE=$motion")
+          fi
+          metadata="$RUNNER_TEMP/gateway-image.json"
+          symbols="$RUNNER_TEMP/gateway-symbols"
+          mkdir -m 700 "$symbols"
+          docker buildx bake --allow="fs.write=$symbols" --file deploy/gateway-build.json "${build_args[@]}" \
+            --set "gateway.args.OD_PLATFORM_SOURCE=$GITHUB_SHA" \
+            --set 'runtime.labels.org.opencontainers.image.source=https://github.com/nexu-io/od-platform' \
+            --set "runtime.labels.org.opencontainers.image.revision=$GITHUB_SHA" \
+            --set "runtime.labels.ai.opendesign.motion.revision=$motion" \
+            --set "runtime.tags=$IMAGE:sha-$GITHUB_SHA$suffix" \
+            --set "runtime.tags+=$IMAGE:sha-${GITHUB_SHA:0:12}$suffix" \
+            --set "runtime.tags+=$IMAGE:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT$suffix" \
+            --set runtime.output=type=registry \
+            --set "symbols.output=type=local,dest=$symbols" \
+            --metadata-file "$metadata"
+          digest=$(jq -er '.runtime."containerimage.digest" | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
+          docker pull "$IMAGE@$digest"
+          container=$(docker create "$IMAGE@$digest")
+          trap 'docker rm "$container" >/dev/null 2>&1 || true' EXIT
+          docker cp "$container:/app/shell" "$RUNNER_TEMP/gateway-shell"
+          jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion" \
+            '.sources.platform == $platform and (.sources.motion // "none") == $motion' "$symbols/manifest.json" >/dev/null
+          node scripts/bind-symbols.ts "$symbols" "$RUNNER_TEMP/gateway-shell" "$digest"
+          printf '### Gateway image\n\n    %s@%s\n\nTag: `sha-%s%s`. Motion revision: `%s`.\n' "$IMAGE" "$digest" "$GITHUB_SHA" "$suffix" "$motion" >> "$GITHUB_STEP_SUMMARY"
+          printf 'digest=%s\nmotion=%s\nsymbol_attempt=%s\n' "$digest" "$motion" "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+      - name: Install locked symbol uploader
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: pnpm install --frozen-lockfile --filter @opendesignai/shell...
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        id: symbol_credentials
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        with:
+          role-to-assume: arn:aws:iam::186593931982:role/refly-test-od-symbol-archive-publisher
+          aws-region: us-east-1
+          role-session-name: symbol-publish-${{ github.run_id }}
+          retry-max-attempts: 2
+          action-timeout-s: 45
+      - name: Upload private symbols and write receipt (advisory)
+        id: symbols
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          MOTION_SOURCE: ${{ steps.build.outputs.motion }}
+          SYMBOL_BUCKET: ${{ steps.symbol_credentials.outcome == 'success' && 'refly-test-od-symbol-archive-186593931982' || '' }}
+          SENTRY_ORG: ${{ github.ref == 'refs/heads/main' && secrets.SENTRY_ORG || '' }}
+          SENTRY_PROJECT: ${{ github.ref == 'refs/heads/main' && secrets.SENTRY_PROJECT || '' }}
+          SENTRY_AUTH_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.SENTRY_AUTH_TOKEN || '' }}
+        run: |
+          umask 077
+          if [[ -z "$SYMBOL_BUCKET" ]]; then
+            echo "::warning::Private symbol archive unavailable or disabled outside main."
+          fi
+          audit=$(node scripts/publish-symbols.ts --stage "$RUNNER_TEMP/gateway-symbols" \
+            --public "$RUNNER_TEMP/gateway-shell" --receipt "$RUNNER_TEMP/symbol-receipt.json" \
+            --product shell --digest "$DIGEST" --source "$GITHUB_SHA" --motion-source "$MOTION_SOURCE" \
+            --sentry-upload --bucket "$SYMBOL_BUCKET" --attempt "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
+            --manifest-hash-output "$GITHUB_OUTPUT") || {
+            audit="Symbol upload warning: shell@$DIGEST: receipt-generation-failed"
+          }
+          if [[ "$audit" != *": uploaded" ]]; then
+            echo "::warning::$audit"
+          fi
+          printf '%s\n' "$audit" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  archive:
+    name: Archive gateway assets
+    needs: publish
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/archive-gateway-assets.yml
+    with:
+      digest: ${{ needs.publish.outputs.digest }}
+
+  smoke:
+    name: Smoke test the published gateway image
+    needs: publish
+    if: needs.publish.outputs.motion != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Install Chromium
+        run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
+      - name: Run Motion smoke tests
+        env:
+          OD_SMOKE_IMAGE: ghcr.io/nexu-io/od-platform-gateway@${{ needs.publish.outputs.digest }}
+        run: pnpm e2e:motion
+      - name: Keep traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: motion-smoke-traces
+          path: e2e/test-results/
+          retention-days: 7
+
+  register:
+    name: Register Orbit release
+    needs: [publish, smoke, archive]
+    if: >-
+      ${{ needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' &&
+          vars.ORBIT_OD_GRA_APP_ID != '' && github.event_name == 'workflow_dispatch' &&
+          inputs.register_orbit && vars.OD_ASSET_ARCHIVE_MODE == 'required' &&
+          needs.publish.outputs.digest != '' && needs.archive.outputs.archived_digest == needs.publish.outputs.digest }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: orbit-test
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        id: receipt_credentials
+        continue-on-error: true
+        with:
+          role-to-assume: arn:aws:iam::186593931982:role/refly-test-od-symbol-archive-receipt-reader
+          aws-region: us-east-1
+          role-session-name: symbol-receipt-${{ github.run_id }}
+          retry-max-attempts: 2
+          action-timeout-s: 45
+      - name: Read private symbol receipt (advisory)
+        if: steps.receipt_credentials.outcome == 'success'
+        env:
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          SYMBOL_ATTEMPT: ${{ needs.publish.outputs.symbol_attempt }}
+          AWS_MAX_ATTEMPTS: 2
+        run: |
+          umask 077
+          aws s3api get-object --bucket refly-test-od-symbol-archive-186593931982 \
+            --cli-connect-timeout 10 --cli-read-timeout 15 \
+            --key "receipts/shell/$DIGEST/$SYMBOL_ATTEMPT/receipt.json" \
+            "$RUNNER_TEMP/symbol-receipt.json" >/dev/null 2>&1 || {
+            rm -f "$RUNNER_TEMP/symbol-receipt.json"
+            echo "::warning::Private symbol receipt unavailable."
+          }
+      - name: Register the gateway image with Orbit
+        env:
+          SYMBOL_RECEIPT: ${{ runner.temp }}/symbol-receipt.json
+          SYMBOL_MANIFEST_SHA256: ${{ needs.publish.outputs.symbol_manifest_hash }}
+          MOTION_SOURCE: ${{ needs.publish.outputs.motion }}
+          ORBIT_APP_ID: ${{ vars.ORBIT_OD_GRA_APP_ID }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_GRA_BUILD_TOKEN }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: bash scripts/register-gateway-release.sh
+
+  register-production:
+    name: Register production Orbit release
+    needs: [publish, register]
+    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: orbit-production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Register the gateway image with Orbit
+        env:
+          ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
+          ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: bash scripts/register-gateway-release.sh

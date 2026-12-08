@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { sha256, type SymbolManifest } from "./lib/symbol-manifest.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const run = promisify(execFile);
@@ -39,6 +41,7 @@ it("registers the same gateway digest with a distinct key per target", async () 
   const sha = "b".repeat(40);
   const script = join(import.meta.dirname, "register-gateway-release.sh");
   const env = {
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
     ALL_PROXY: origin,
     NO_PROXY: "127.0.0.1",
     ORBIT_RELEASE_URL: `${origin}/releases`,
@@ -53,6 +56,15 @@ it("registers the same gateway digest with a distinct key per target", async () 
     GITHUB_STEP_SUMMARY: summary,
   };
 
+  const receipt = join(dir.path, "receipt.json");
+  writeFileSync(
+    receipt,
+    JSON.stringify({
+      schema: 1,
+      release: { product: "shell", digest, source: sha },
+      verification: "map-mismatch",
+    }),
+  );
   for (const [appId, scope] of [
     ["test-app", ""],
     ["production-app", "production-app"],
@@ -62,7 +74,7 @@ it("registers the same gateway digest with a distinct key per target", async () 
         ...env,
         ORBIT_APP_ID: appId,
         ORBIT_BUILD_TOKEN: `${appId}-fixture`,
-        ...(scope && { ORBIT_IDEMPOTENCY_SCOPE: scope }),
+        ...(scope && { ORBIT_IDEMPOTENCY_SCOPE: scope, SYMBOL_RECEIPT: receipt }),
       },
       timeout: 4_000,
     });
@@ -94,7 +106,67 @@ it("registers the same gateway digest with a distinct key per target", async () 
       body: { ...expected.body, appId: "production-app" },
     },
   ]);
+  writeFileSync(receipt, "{}");
+  await run("bash", [script], {
+    env: {
+      ...env,
+      ORBIT_APP_ID: "test-app",
+      ORBIT_BUILD_TOKEN: "test-app-fixture",
+      SYMBOL_RECEIPT: receipt,
+    },
+    timeout: 4_000,
+  });
+  const manifest: SymbolManifest = {
+    schema: 1,
+    buildId: "fixture",
+    sources: { platform: sha, motion: sha },
+    release: { product: "shell", digest, name: `shell@${digest}`, snapshotIds: [] },
+    files: {
+      "App.js": {
+        debugId: randomUUID(),
+        jsSha256: sha256("js"),
+        mapSha256: sha256("map"),
+        owner: "shell",
+        url: "/App.js",
+      },
+    },
+  };
+  const manifestHash = sha256(JSON.stringify(manifest));
+  writeFileSync(
+    receipt,
+    JSON.stringify({
+      schema: 1,
+      release: { product: "shell", digest, source: sha },
+      verification: "verified",
+      manifest,
+      manifestSha256: manifestHash,
+      sentry: "uploaded",
+      archiveSha256: sha256("archive"),
+    }),
+  );
+  for (const [hash, motion, expectedStatus] of [
+    [manifestHash, sha, "uploaded"],
+    ["c".repeat(64), sha, "map-mismatch"],
+    [manifestHash, "d".repeat(40), "release-mismatch"],
+  ]) {
+    const result = await run("bash", [script], {
+      env: {
+        ...env,
+        ORBIT_APP_ID: "test-app",
+        ORBIT_BUILD_TOKEN: "test-app-fixture",
+        SYMBOL_RECEIPT: receipt,
+        SYMBOL_MANIFEST_SHA256: hash,
+        MOTION_SOURCE: motion,
+      },
+      timeout: 4_000,
+    });
+    expect(result.stdout).toContain(`Symbol upload audit: shell@${digest}: ${expectedStatus}`);
+  }
+  expect(requests).toHaveLength(6);
   const summaryText = readFileSync(summary, "utf8");
+  for (const warning of ["missing-receipt", "map-mismatch", "missing-metadata"]) {
+    expect(summaryText).toContain(`shell@${digest}: ${warning}`);
+  }
   expect(summaryText).toContain(`\`rel_1\` for \`${digest}\`.`);
   expect(summaryText).toContain(`\`rel_2\` for \`${digest}\`.`);
 });

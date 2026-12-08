@@ -48,10 +48,16 @@ it("queues complete main gateway publications through registration", () => {
 });
 
 it("gates manual gr-a registration on the required asset archive, including for production", () => {
-  const publish = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
+  const caller = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
+  const publish = readFileSync(join(WORKFLOWS, "gateway-release.yml"), "utf8");
+  expect(caller).toContain("uses: ./.github/workflows/gateway-release.yml");
+  for (const secret of ["ORBIT_OD_GRA_BUILD_TOKEN", "ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN"]) {
+    expect(caller).toContain(`${secret}: \${{ secrets.${secret} }}`);
+    expect(publish).toContain(`${secret}:\n        required: false`);
+  }
   const [, register, production] = publish.split(/^  (?:register|register-production):$/m);
   const condition = register?.split(/^    runs-on:/m)[0];
-  expect(publish).toMatch(
+  expect(caller).toMatch(
     /^ {6}register_orbit:\n {8}description: .+\n {8}type: boolean\n {8}default: false$/m,
   );
   expect(condition).toContain("github.event_name == 'workflow_dispatch'");

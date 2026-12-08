@@ -206,11 +206,24 @@ jobs:
       - name: Check the independent Motion startup graph
         run: node scripts/check-motion-startup.ts .compose/motion-release
       - name: Validate and smoke test the independent Motion release
+        env:
+          MOTION_SOURCE: ${{ steps.motion-pin.outputs.commit }}
         run: |
           jq '.motionDelivery = "import-map"' e2e/motion-smoke/registry.json > .compose/remote-registry.json
           version=$(node scripts/releases/motion-release.ts install --store .compose/remote-store --artifact .compose/motion-release)
+          mkdir -m 700 "$RUNNER_TEMP/symbol-receipts"
+          audit=$(node scripts/publish-symbols.ts --stage "$RUNNER_TEMP/remote-symbols" \
+            --public .compose/motion-release/files --receipt "$RUNNER_TEMP/symbol-receipts/$version.json" \
+            --product motion --digest "$version" --source "$MOTION_SOURCE") || {
+            audit="Symbol upload warning: motion@$version: receipt-generation-failed"
+          }
+          if [[ "$audit" != *": uploaded" ]]; then
+            echo "::warning::$audit"
+          fi
+          printf '%s\n' "$audit" | tee -a "$GITHUB_STEP_SUMMARY"
           node scripts/releases/motion-release.ts activate --store .compose/remote-store --registry .compose/remote-registry.json \
             --host .compose/remote-shell --environment ci --expect-generation 0 --approval github-ci \
+            --symbol-receipts-dir "$RUNNER_TEMP/symbol-receipts" \
             --expect b4 --to "$version" --actor github-ci --reason 'Validate pinned Motion'
           OD_MOTION_STORE=.compose/remote-store OD_SMOKE_REGISTRY_PATH=.compose/remote-registry.json \
             OD_SMOKE_SHELL_DIR=.compose/remote-shell pnpm e2e:motion --grep 'loads Motion from the document import map'

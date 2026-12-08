@@ -25,6 +25,7 @@ export interface AuditChange {
   reason: string;
   at: string;
   source: "release" | "guard";
+  symbolWarnings?: string[];
 }
 
 interface AuditEntry extends Omit<AuditChange, "source"> {
@@ -177,7 +178,12 @@ function checkChange(change: unknown): asserts change is AuditEntry {
     !Number.isFinite(Date.parse(change.at)) ||
     typeof change.source !== "string" ||
     !["legacy", "release", "guard"].includes(change.source) ||
-    (change.source !== "legacy" && (!nonempty(change.actor) || !nonempty(change.reason)))
+    (change.source !== "legacy" && (!nonempty(change.actor) || !nonempty(change.reason))) ||
+    (change.symbolWarnings !== undefined &&
+      (change.source !== "release" ||
+        !Array.isArray(change.symbolWarnings) ||
+        change.symbolWarnings.length > 9 ||
+        !change.symbolWarnings.every(nonempty)))
   )
     throw new Error("Invalid release pointer audit");
 }
@@ -252,6 +258,7 @@ export function readPointer(value: unknown, key: PointerKey): Pointer {
       reason: entry.reason,
       state: next,
       ...(entry.legacyHosts !== undefined && { legacyHosts: entry.legacyHosts }),
+      ...(entry.symbolWarnings !== undefined && { symbolWarnings: entry.symbolWarnings }),
     };
   });
   if (!isDeepStrictEqual(state, previous)) throw new Error("Release pointer and audit disagree");
@@ -284,6 +291,7 @@ export function advancePointer(
         source: change.source,
         generation,
         state: next,
+        ...(change.symbolWarnings !== undefined && { symbolWarnings: change.symbolWarnings }),
       },
     ],
   };

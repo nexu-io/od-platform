@@ -4,6 +4,19 @@ set -euo pipefail
 : "${ORBIT_BUILD_TOKEN:?Configure the Orbit build token in the GitHub environment}"
 [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid gateway image digest" >&2; exit 1; }
 
+if [[ -z "${SYMBOL_RECEIPT:-}" ]]; then
+  symbol_audit="Symbol upload audit: shell@$DIGEST: missing-receipt"
+else
+  symbol_audit=$(node "$(dirname "$0")/check-symbol-receipt.ts" "$DIGEST" "$GITHUB_SHA" \
+    "$SYMBOL_RECEIPT" "${SYMBOL_MANIFEST_SHA256:-}" "${MOTION_SOURCE:-}") || {
+    symbol_audit="Symbol upload warning: shell@$DIGEST: receipt-check-failed"
+  }
+fi
+if [[ "$symbol_audit" != *": uploaded" ]]; then
+  printf '::warning::%s\n' "$symbol_audit"
+fi
+printf '%s\n' "$symbol_audit" | tee -a "$GITHUB_STEP_SUMMARY"
+
 build_id="$GITHUB_REPOSITORY:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
 idempotency_key="$build_id${ORBIT_IDEMPOTENCY_SCOPE:+:$ORBIT_IDEMPOTENCY_SCOPE}"
 payload="$RUNNER_TEMP/release.json"

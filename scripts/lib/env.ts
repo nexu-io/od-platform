@@ -28,3 +28,28 @@ export const assetArchiveRegion = process.env.OD_ASSET_ARCHIVE_REGION;
 export const harnessBaseRef = process.env.HARNESS_BASE_REF;
 export const runningInCi = process.env.CI === "true" || process.env.CI === "1";
 export const githubStepSummary = process.env.GITHUB_STEP_SUMMARY;
+
+export function missingSentryConfig() {
+  return Object.entries({
+    SENTRY_ORG: process.env.SENTRY_ORG,
+    SENTRY_PROJECT: process.env.SENTRY_PROJECT,
+    SENTRY_AUTH_TOKEN: process.env.SENTRY_AUTH_TOKEN,
+  })
+    .filter(([, value]) => !value)
+    .map(([name]) => name);
+}
+
+export function symbolToolEnv(tool: "aws" | "sentry" | "archive"): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) =>
+        (tool === "aws" || !key.startsWith("AWS_")) &&
+        (tool === "sentry" || !key.startsWith("SENTRY_")) &&
+        !key.startsWith("ACTIONS_ID_TOKEN_") &&
+        key !== "GITHUB_TOKEN" &&
+        key !== "GH_TOKEN",
+    ),
+  );
+  if (tool === "aws") env.AWS_MAX_ATTEMPTS = "2";
+  return env;
+}

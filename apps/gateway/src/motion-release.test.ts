@@ -1,16 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   MOTION_RELEASE_SCRIPT,
+  MOTION_RELEASES_PATH,
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
   sharedSpecifiers,
 } from "../../../registry/motion-delivery.ts";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import { shellOffer } from "../../shell/src/shell-offer.ts";
+import { debugIdBanner, type SymbolManifest } from "../../../scripts/lib/symbol-manifest.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
 import { digest } from "./motion-metadata.ts";
@@ -27,7 +29,8 @@ const facade = {
   "react-dom": "/assets/dom-33333333.js",
   "react/jsx-runtime": "/assets/jsx-runtime-44444444.js",
 };
-const payload = "export function mount() {}";
+const debugId = randomUUID();
+const payload = `${debugIdBanner(debugId)}\nexport function mount() {}\n//# debugId=${debugId}\n`;
 const audio = "fixture audio";
 const route = { modules: ["App.js"], styles: ["app.css"], preload: ["App.js"] };
 const body = {
@@ -196,8 +199,10 @@ it("binds each document to one release and keeps old URLs available across rollb
       ...extra,
     );
   const switchTo = (from: string, to: string, ...extra: string[]) => {
-    execFileSync(process.execPath, activate(from, to, ...extra));
+    const result = spawnSync(process.execPath, activate(from, to, ...extra), { encoding: "utf8" });
+    expect(result.status).toBe(0);
     generation++;
+    return result.stderr;
   };
   const refused = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
     encoding: "utf8",
@@ -241,7 +246,7 @@ it("binds each document to one release and keeps old URLs available across rollb
     await mkdir(target, { recursive: true });
     await writeFile(join(target, file), payload);
   }
-  switchTo("b4", a.version, "--host", rolling);
+  expect(switchTo("b4", a.version, "--host", rolling)).toContain("missing-receipt");
   const settings = await app.request("/settings");
   const html = await settings.text();
   const map = /<script type="importmap">(.*?)<\/script>/.exec(html)?.[1] ?? "";
@@ -261,7 +266,16 @@ it("binds each document to one release and keeps old URLs available across rollb
   ).toEqual([[cspHash], [cspHash]]);
   expect(await (await app.request("/__od/registry")).text()).not.toContain(a.version);
 
-  switchTo(a.version, b.version);
+  const receiptDir = join(temp.path, "symbol-receipts");
+  await mkdir(receiptDir);
+  await writeJson(join(receiptDir, b.version + ".json"), {
+    schema: 1,
+    release: { product: MOTION_PRODUCT, digest: b.version, source: "b".repeat(40) },
+    verification: "map-mismatch",
+  });
+  expect(switchTo(a.version, b.version, "--symbol-receipts-dir", receiptDir)).toContain(
+    "map-mismatch",
+  );
   const explore = await (await app.request("/motion/explore")).text();
   expect(explore).not.toContain(localExplore);
   expect(explore).not.toContain(localCss);
@@ -288,7 +302,10 @@ it("binds each document to one release and keeps old URLs available across rollb
   const other = createGateway({ registry, shellDir: rolling, motionStore: store });
   expect((await other.request("/assets/shared-12345678.js")).status).toBe(200);
   expect((await app.request("/assets/shared-87654321.js")).status).toBe(200);
-  switchTo(b.version, a.version);
+  await writeJson(join(receiptDir, a.version + ".json"), {});
+  expect(switchTo(b.version, a.version, "--symbol-receipts-dir", receiptDir)).toContain(
+    "missing-metadata",
+  );
   await host(shellDir, "20.0.0");
   const mismatch = await (await app.request("/motion/explore")).text();
   expect(mismatch).toContain("od-motion-release-mismatch");
@@ -305,6 +322,12 @@ it("binds each document to one release and keeps old URLs available across rollb
   const pointer = await readMotionFilePointer(store, MOTION_PRODUCT);
   expect(pointer.generation).toBe(4);
   expect(pointer.schema).toBe(2);
+  expect(pointer.audit.map((entry) => entry.symbolWarnings)).toEqual([
+    [`${MOTION_PRODUCT}@${a.version}: missing-receipt`],
+    [`${MOTION_PRODUCT}@${b.version}: map-mismatch`],
+    [`${MOTION_PRODUCT}@${a.version}: missing-metadata`],
+    undefined,
+  ]);
   const status = JSON.parse(
     execFileSync(process.execPath, release("status", "--environment", "local"), {
       encoding: "utf8",
@@ -324,10 +347,46 @@ it("binds each document to one release and keeps old URLs available across rollb
     hostFingerprint: [],
     approval: null,
   });
+  for (const [version, source, id] of [
+    [a.version, body.source, debugId],
+    [b.version, "b".repeat(40), randomUUID()],
+  ] as const) {
+    const manifest: SymbolManifest = {
+      schema: 1,
+      buildId: version,
+      sources: { platform: body.source, motion: source },
+      release: {
+        product: MOTION_PRODUCT,
+        digest: version,
+        name: `${MOTION_PRODUCT}@${version}`,
+        snapshotIds: [],
+      },
+      files: {
+        "App.js": {
+          debugId: id,
+          jsSha256: digest(payload),
+          mapSha256: digest("map"),
+          owner: MOTION_PRODUCT,
+          url: `${MOTION_RELEASES_PATH}${version}/App.js`,
+        },
+      },
+    };
+    await writeJson(join(receiptDir, version + ".json"), {
+      schema: 1,
+      release: { product: MOTION_PRODUCT, digest: version, source },
+      verification: "verified",
+      manifest,
+      manifestSha256: digest(JSON.stringify(manifest)),
+      sentry: "uploaded",
+      archiveSha256: digest("archive"),
+    });
+  }
   execFileSync(
     process.execPath,
     release(
       "set-pointer",
+      "--symbol-receipts-dir",
+      receiptDir,
       "--environment",
       "local",
       "--expect-generation",
@@ -353,7 +412,11 @@ it("binds each document to one release and keeps old URLs available across rollb
       'type="importmap"',
     );
   }
-  expect((await readMotionFilePointer(store, MOTION_PRODUCT)).generation).toBe(5);
+  const updated = await readMotionFilePointer(store, MOTION_PRODUCT);
+  expect(updated.generation).toBe(5);
+  expect(updated.audit.at(-1)?.symbolWarnings).toEqual([
+    `${MOTION_PRODUCT}@${b.version}: release-mismatch`,
+  ]);
   expect(pointer.audit.map(({ state }) => state.stable)).toEqual([
     a.version,
     b.version,

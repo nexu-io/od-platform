@@ -34,6 +34,7 @@ import {
 } from "../../registry/motion-delivery.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
 import { assertPublicTree } from "../lib/public-tree.ts";
+import { readReceiptWarnings, warnSymbols, type SymbolRelease } from "../lib/symbol-receipt.ts";
 
 const {
   positionals: [action],
@@ -58,6 +59,7 @@ const {
     pointer: { type: "string" },
     table: { type: "string" },
     region: { type: "string" },
+    "symbol-receipts-dir": { type: "string" },
   },
 });
 
@@ -164,7 +166,12 @@ async function registryForRelease() {
   return registry;
 }
 
-async function validateTargets(root: string, versions: string[], service: string | undefined) {
+async function validateTargets(
+  root: string,
+  versions: string[],
+  service: string | undefined,
+  symbolWarnings?: string[],
+) {
   if (!values.host?.length) throw new Error("Specify --host for every serving shell build");
   const hosts = await readHostCohort(values.host);
   for (const version of new Set(versions)) {
@@ -174,6 +181,18 @@ async function validateTargets(root: string, versions: string[], service: string
       throw new Error("Motion release directory does not match version");
     }
     for (const host of hosts) checkMotionHost(release, host, service);
+    if (symbolWarnings) {
+      const expected: SymbolRelease = {
+        product: MOTION_PRODUCT,
+        digest: version,
+        source: release.source,
+        files: release.files,
+        publicDir: join(releaseDirectory(root, version), "files"),
+      };
+      const dir = values["symbol-receipts-dir"];
+      const warnings = readReceiptWarnings(dir && join(dir, version + ".json"), expected);
+      symbolWarnings.push(...warnSymbols(expected, warnings));
+    }
   }
   return [...new Set(hosts.map(({ fingerprint }) => fingerprint))].toSorted();
 }
@@ -222,9 +241,10 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
     state.emergencyFallback,
     ...(state.candidate ? [state.candidate] : []),
   ];
+  const symbolWarnings: string[] = [];
   const hosts = targets.every((version) => version === "b4")
     ? []
-    : await validateTargets(root, targets, registry.services?.product);
+    : await validateTargets(root, targets, registry.services?.product, symbolWarnings);
   await store.compareAndSwap(
     expected,
     { ...state, hostFingerprint: hosts, approval: required("approval") },
@@ -233,6 +253,7 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
       reason: required("reason"),
       at: new Date().toISOString(),
       source: "release",
+      ...(symbolWarnings.length && { symbolWarnings }),
     },
   );
 }
