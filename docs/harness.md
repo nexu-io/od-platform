@@ -175,7 +175,7 @@ Any later deadline requires a new `extensionReason` and platform CODEOWNER appro
 the original introduction date to extend a deadline is forbidden.
 
 For new temporary source code, place a standalone comment `// @temporary <id>` (or the
-equivalent comment syntax for that language) at the temporary block. The id must exist in the
+equivalent comment syntax, e.g. `{/* @temporary <id> */}` in JSX) at the temporary block. The id must exist in the
 registry and list that file. Configuration-only changes that cannot carry comments must list
 the configuration file in the registry. Reviewers must identify unmarked temporary behavior,
 validate the entry's actual scope, and check that deletion removes the temporary behavior

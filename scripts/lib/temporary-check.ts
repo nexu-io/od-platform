@@ -60,7 +60,7 @@ function checkMarkers(
     const lines = input.read(file).split(/\r?\n/u);
     for (const [index, line] of lines.entries()) {
       const match =
-        /^\s*(?:\/\/|\/\*+|\*|#|<!--)\s*@temporary\b(?:\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|\*\/|-->|$))?/u.exec(
+        /^\s*(?:\/\/|(?:\{\s*)?\/\*+|\*|#|<!--)\s*@temporary\b(?:\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|\*\/|-->|$))?/u.exec(
           line,
         );
       if (!match) continue;

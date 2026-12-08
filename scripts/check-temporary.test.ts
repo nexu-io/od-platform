@@ -136,6 +136,24 @@ describe("FF-10 scope", () => {
     ).toEqual({ applicable: true, problems: [] });
   });
 
+  it("checks standalone JSX-wrapped markers", () => {
+    const file = "src/other.tsx";
+    const options = {
+      files: new Set([file]),
+      changed: new Set([file]),
+      today: "2026-11-14",
+      read: () => "{/* @temporary bridge-rollout */}",
+    };
+    expect(check(options).problems).toEqual([
+      expect.stringContaining("src/other.tsx:1: unregistered"),
+    ]);
+    const registered = { ...item, files: [file] };
+    expect(check({ ...options, items: [registered], previous: [registered] })).toEqual({
+      applicable: true,
+      problems: [],
+    });
+  });
+
   it("detects a marker left behind when the registered file list shrinks", () => {
     const before = { ...item, files: ["src/bridge.ts", "src/other.ts"] };
     expect(
