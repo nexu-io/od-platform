@@ -26,7 +26,12 @@ for (const path of new Set(files)) {
     const location = `${path}:${emission.line} ${emission.name}`;
     if (!definition) errors.push(`${location}: metric is not registered`);
     else {
-      const missing = definition.payloadSchema.filter((label) => !emission.labels.includes(label));
+      const missing = definition.payloadSchema.filter(
+        (label) =>
+          !emission.labels.includes(label) ||
+          (emission.name.startsWith("od.shell.") &&
+            !definition.allowedAttributes.some((allowed) => allowed === label)),
+      );
       if (missing.length)
         observations.push(`${location}: missing or unproven labels ${missing.join(", ")}`);
     }

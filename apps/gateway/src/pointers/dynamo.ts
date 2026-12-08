@@ -31,7 +31,7 @@ function payload(item: Item) {
   return JSON.parse(text) as unknown;
 }
 
-export class DynamoPointerStore implements PointerStore {
+class DynamoPointerStore implements PointerStore {
   readonly client: Pick<DynamoDBClient, "send">;
   readonly table: string;
   readonly key: PointerKey;
@@ -142,6 +142,11 @@ export class DynamoPointerStore implements PointerStore {
   }
 }
 
-export function dynamoPointerStore(region: string, table: string, key: PointerKey) {
-  return new DynamoPointerStore(new DynamoDBClient({ region }), table, key);
+export function dynamoPointerStore(
+  region: string,
+  table: string,
+  key: PointerKey,
+  client: Pick<DynamoDBClient, "send"> = new DynamoDBClient({ region }),
+) {
+  return new DynamoPointerStore(client, table, key);
 }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   MOTION_RELEASE_SCRIPT,
+  MOTION_PRODUCT,
   SHARED_BUILD_FILE,
   sharedSpecifiers,
 } from "../../../registry/motion-delivery.ts";
@@ -12,7 +13,7 @@ import { shellOffer } from "../../shell/src/shell-offer.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
 import { digest } from "./motion-metadata.ts";
-import { readMotionPointer } from "./motion-store.ts";
+import { readMotionFilePointer } from "./pointers/file.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
 const registry: GatewayRegistry = {
@@ -183,7 +184,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   });
   expect(refusedOffer.status).toBe(1);
   expect(refusedOffer.stderr).toContain("missing-required-capabilities");
-  expect((await readMotionPointer(store)).stable).toBe("b4");
+  expect((await readMotionFilePointer(store, MOTION_PRODUCT)).stable).toBe("b4");
 
   const releaseId = `sha256:${"d".repeat(64)}`;
   const releaseMeta = `<meta name="od-release" content="${releaseId}">`;
@@ -266,7 +267,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   expect(mismatch).toContain(releaseMeta);
   switchTo(a.version, "b4");
   expect(await (await app.request("/motion/explore")).text()).not.toContain('type="importmap"');
-  const pointer = await readMotionPointer(store);
+  const pointer = await readMotionFilePointer(store, MOTION_PRODUCT);
   expect(pointer.generation).toBe(4);
   expect(pointer.schema).toBe(2);
   const status = JSON.parse(
@@ -317,7 +318,7 @@ it("binds each document to one release and keeps old URLs available across rollb
       'type="importmap"',
     );
   }
-  expect((await readMotionPointer(store)).generation).toBe(5);
+  expect((await readMotionFilePointer(store, MOTION_PRODUCT)).generation).toBe(5);
   expect(pointer.audit.map(({ state }) => state.stable)).toEqual([
     a.version,
     b.version,

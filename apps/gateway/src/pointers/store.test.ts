@@ -1,10 +1,17 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import {
+  GetItemCommand,
+  QueryCommand,
+  TransactWriteItemsCommand,
+  type AttributeValue,
+  type DynamoDBClient,
+} from "@aws-sdk/client-dynamodb";
+
 import { tempDirectory } from "../../../../scripts/lib/temp-directory.ts";
 import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
-import { mockDynamo } from "./dynamo.mock.ts";
-import { DynamoPointerStore } from "./dynamo.ts";
+import { dynamoPointerStore } from "./dynamo.ts";
 import { FilePointerStore } from "./file.ts";
 import {
   initialPointer,
@@ -48,7 +55,7 @@ describe.each(["file", "dynamo"] as const)("%s pointer store", (backend) => {
     const store = () =>
       backend === "file"
         ? new FilePointerStore(temp.path, key)
-        : new DynamoPointerStore(db.client, "local-table", key);
+        : dynamoPointerStore("local", "local-table", key, db.client);
     const left = store();
     const right = store();
     expect(await left.read()).toEqual(initialPointer(key));
@@ -91,7 +98,7 @@ describe.each(["file", "dynamo"] as const)("%s pointer store", (backend) => {
     const store =
       backend === "file"
         ? new FilePointerStore(temp.path, key)
-        : new DynamoPointerStore(mockDynamo().client, "local-table", key);
+        : dynamoPointerStore("local", "local-table", key, mockDynamo().client);
     for (const state of [
       { ...rollout, stable: "https://untrusted.example" },
       { ...rollout, weight: 101 },
@@ -152,8 +159,13 @@ it("rejects inconsistent audit histories and scope mismatches", async () => {
 
 it("uses distinct DynamoDB scope keys and conditionally creates journal rows", async () => {
   const db = mockDynamo();
-  const store = new DynamoPointerStore(db.client, "local-table", key);
-  const other = new DynamoPointerStore(db.client, "local-table", { ...key, environment: "other" });
+  const store = dynamoPointerStore("local", "local-table", key, db.client);
+  const other = dynamoPointerStore(
+    "local",
+    "local-table",
+    { ...key, environment: "other" },
+    db.client,
+  );
   await store.compareAndSwap(0, rollout, change);
   expect(await other.read()).toMatchObject({ generation: 0, stable: "b4" });
   const old = structuredClone(db.items);
@@ -166,3 +178,56 @@ it("uses distinct DynamoDB scope keys and conditionally creates journal rows", a
     payload: { S: "existing immutable audit" },
   });
 });
+
+type Item = Record<string, AttributeValue>;
+
+function mockDynamo() {
+  const items = new Map<string, Item>();
+  const itemKey = (item: Item) => `${item.pk?.S}/${item.sk?.S}`;
+  const send = vi.fn<
+    (command: GetItemCommand | QueryCommand | TransactWriteItemsCommand) => unknown
+  >((command: GetItemCommand | QueryCommand | TransactWriteItemsCommand) => {
+    if (command instanceof GetItemCommand) {
+      if (!command.input.ConsistentRead) throw new Error("Expected a consistent read");
+      return { Item: structuredClone(items.get(itemKey(command.input.Key!))) };
+    }
+    if (command instanceof QueryCommand) {
+      if (!command.input.ConsistentRead) throw new Error("Expected a consistent read");
+      const values = command.input.ExpressionAttributeValues!;
+      const entries = [...items.values()]
+        .filter(
+          (item) =>
+            item.pk?.S === values[":pk"]?.S &&
+            item.sk!.S! >= values[":first"]!.S! &&
+            item.sk!.S! <= values[":last"]!.S! &&
+            (!command.input.ExclusiveStartKey ||
+              item.sk!.S! > command.input.ExclusiveStartKey.sk!.S!),
+        )
+        .toSorted((left, right) => left.sk!.S!.localeCompare(right.sk!.S!));
+      return {
+        Items: structuredClone(entries.slice(0, 1)),
+        ...(entries.length > 1 && {
+          LastEvaluatedKey: { pk: entries[0]!.pk!, sk: entries[0]!.sk! },
+        }),
+      };
+    }
+    const puts = command.input.TransactItems!.map(({ Put }) => Put!);
+    expect(puts).toHaveLength(2);
+    for (const put of puts) {
+      const existing = items.get(itemKey(put.Item!));
+      const valid =
+        put.ConditionExpression === "attribute_not_exists(pk)"
+          ? !existing
+          : put.ConditionExpression === "generation = :expected" &&
+            existing?.generation?.N === put.ExpressionAttributeValues?.[":expected"]?.N;
+      if (!valid)
+        throw Object.assign(new Error("CAS"), {
+          name: "TransactionCanceledException",
+          CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+        });
+    }
+    for (const put of puts) items.set(itemKey(put.Item!), structuredClone(put.Item!));
+    return {};
+  });
+  return { client: { send } as unknown as Pick<DynamoDBClient, "send">, items, send };
+}

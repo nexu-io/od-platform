@@ -24,13 +24,9 @@ export function releaseDirectory(root: string, version: string): string {
   return join(root, "releases", version);
 }
 
-export function readMotionPointer(root: string) {
-  return readMotionFilePointer(root, MOTION_PRODUCT);
-}
-
 export async function activeMotion(root: string, shell: string, service: string | undefined) {
   try {
-    const pointer = await readMotionPointer(root);
+    const pointer = await readMotionFilePointer(root, MOTION_PRODUCT);
     const active = selectedRelease(pointer);
     if (active === "b4") return;
     const [metadata, hostMetadata] = await Promise.all([

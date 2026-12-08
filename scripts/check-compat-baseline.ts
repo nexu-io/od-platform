@@ -2,10 +2,9 @@ import { readFileSync } from "node:fs";
 import { isRecord } from "../registry/motion-delivery.ts";
 
 const workflow = readFileSync(".github/workflows/compat-matrix.yml", "utf8");
-const filters = workflow
-  .split("\n")
-  .filter((line) => /^\s+- "/u.test(line))
-  .map((line) => line.trim());
+const paths =
+  /^  pull_request:\s*\n    paths:\s*\n((?:      - "[^"\n]+"\s*\n)+)/mu.exec(workflow)?.[1] ?? "";
+const filters = paths.split("\n").map((line) => line.trim());
 const required = ["apps/gateway/**", "registry/**", "scripts/releases/**"];
 const missing = required.filter((path) => !filters.includes(`- "${path}"`));
 const pins: unknown = JSON.parse(readFileSync("compose/compat-matrix.json", "utf8"));
