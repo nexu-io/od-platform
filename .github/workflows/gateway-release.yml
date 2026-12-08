@@ -16,6 +16,10 @@ on:
         required: false
       SENTRY_AUTH_TOKEN:
         required: false
+      ORBIT_OD_GRA_BUILD_TOKEN:
+        required: false
+      ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN:
+        required: false
 
 permissions: {}
 
