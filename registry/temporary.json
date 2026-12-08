@@ -17,7 +17,10 @@
         ".github/workflows/publish-gateway-image.yml",
         "Dockerfile",
         ".dockerignore",
-        "deploy/README.md"
+        "deploy/README.md",
+        "scripts/releases/motion-release.ts",
+        "apps/gateway/src/asset-archive.test.ts",
+        "apps/gateway/src/motion-release.test.ts"
       ],
       "exit": "After required archive mode in gr-a and production, archive miss plus error below 0.1% for 14 days and no retained-only hits, remove the retained seed workflow, scripts/tests, retained directory fallback and associated image inputs; keep normal archive and chunk recovery.",
       "removeBy": "2027-01-21"
@@ -69,7 +72,10 @@
         "apps/shell/src/styles/tokens.css",
         "apps/shell/src/ui/Campaigns.tsx",
         "apps/shell/src/session/pricing.ts",
-        "apps/shell/src/storage/legacy-preferences.ts"
+        "apps/shell/src/storage/legacy-preferences.ts",
+        "apps/shell/src/campaigns/assets/bytedance-color.svg",
+        "apps/shell/src/campaigns/assets/nano-banana-color.svg",
+        "apps/shell/src/campaigns/assets/openai.svg"
       ],
       "exit": "After the configured campaign window ends and active placements are verified inactive, remove campaign-specific copy, art, presentation branches and fixtures; preserve generic campaign placements and still-referenced immutable assets.",
       "removeBy": "2026-12-18"
@@ -130,7 +136,7 @@
         "apps/gateway/src/app.ts",
         "apps/gateway/src/migration.test.ts"
       ],
-      "exit": "After supported consumers use the product API prefix and legacy-route traffic is absent through the rollback window, delete the legacy API segment routing and its compatibility-only tests; preserve intentional public URL redirects.",
+      "exit": "After supported consumers use the product API prefix and app-prefixed static/runtime URLs, and traffic to the old routes is absent through the rollback window, delete legacy API segment/static routing (including the root favicon handoff) and its compatibility-only tests; preserve intentional public URL redirects.",
       "removeBy": "2027-01-21"
     },
     {
@@ -144,7 +150,7 @@
       "removeBy": "2027-01-20"
     },
     {
-      "id": "release-header-dual-identity",
+      "id": "legacy-release-identity",
       "kind": "expand",
       "owner": "platform",
       "introducedBy": "#105, #107",
@@ -233,10 +239,42 @@
         "apps/shell/src/main.tsx",
         "apps/shell/src/vite-env.d.ts",
         "apps/shell/src/view-probe.ts",
-        "e2e/motion-smoke/view-probe.spec.ts"
+        "e2e/motion-smoke/view-probe.spec.ts",
+        "apps/shell/src/shell.ts",
+        "apps/shell/src/ui/ShellView.tsx",
+        "apps/shell/src/ui/ProductRoute.tsx",
+        "apps/shell/src/view-probe.test.ts",
+        "e2e/env.ts",
+        "e2e/playwright.config.ts",
+        "e2e/tests/view-probe.spec.ts",
+        ".github/workflows/ci.yml"
       ],
       "exit": "Once the opt-in migration view-reporting smoke has a stable, reviewed test harness that does not need production source instrumentation, remove the build flag and transitional probe; retain regression coverage.",
       "removeBy": "2027-01-22"
+    },
+    {
+      "id": "api-snapshot-package-rename",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#9",
+      "introducedOn": "2026-12-05",
+      "files": ["scripts/check-api.ts"],
+      "exit": "Once no supported API comparison base predates the package rename, remove RENAMED_PACKAGES and its normalization path while preserving API comparisons against the last published baseline.",
+      "removeBy": "2027-01-19"
+    },
+    {
+      "id": "traversal-diagnostics-bridge",
+      "kind": "patch",
+      "owner": "platform",
+      "introducedBy": "#21",
+      "introducedOn": "2026-12-05",
+      "files": [
+        "apps/shell/src/tracking/shell-events.ts",
+        "apps/shell/src/tracking/schema.test.ts",
+        "registry/tracking/motion-studio.jsonl"
+      ],
+      "exit": "After traversal_without_index is accepted by the Motion tracking schema and consent-aware delivery verified, remove the compatibility-only diagnostics fallback; keep unchecked traversal reporting and normal telemetry.",
+      "removeBy": "2027-01-19"
     }
   ]
 }

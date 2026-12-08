@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, lstatSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { readTemporaryRegistry } from "../registry/temporary-schema.ts";
-import { harnessBaseRef, runningInCi } from "./lib/env.ts";
+import { githubStepSummary, harnessBaseRef, runningInCi } from "./lib/env.ts";
 import {
   checkTemporary,
   lintConfig,
@@ -26,10 +26,15 @@ function read(file: string): string {
 }
 
 function run() {
-  const audit = process.argv.includes("--all");
+  const args = process.argv.slice(2);
+  const audit = args.length === 1 && args[0] === "--all";
+  if (args.length > 0 && !audit) throw new Error("Usage: node scripts/check-temporary.ts [--all]");
   if (!audit && runningInCi && !harnessBaseRef)
     throw new Error("CI requires the trusted HARNESS_BASE_REF supplied by od-harness");
+  if (runningInCi && git("diff", "--name-only", "-z", "HEAD", "--"))
+    throw new Error("CI tracked working tree differs from HEAD");
   const base =
+    !audit &&
     harnessBaseRef &&
     git("rev-parse", "--verify", "--end-of-options", `${harnessBaseRef}^{commit}`).trim();
   const head = runningInCi ? ["HEAD"] : [];
@@ -38,6 +43,9 @@ function run() {
     : paths("ls-files", "--cached", "--others", "--exclude-standard", "-z");
   for (const file of files) {
     if (!existsSync(file) || !lstatSync(file).isFile()) files.delete(file);
+  }
+  for (const file of [temporaryRegistry, lintConfig]) {
+    if (!files.has(file)) throw new Error(`Missing repository file: ${file}`);
   }
   const changed = base
     ? paths("diff", "--no-renames", "--name-only", "-z", base, ...head, "--")
@@ -73,7 +81,11 @@ function run() {
     read,
   });
   if (result.problems.length > 0) throw new Error(result.problems.join("\n"));
-  console.log(result.applicable ? "FF-10: passed" : "FF-10: not applicable (no relevant changes)");
+  const status = result.applicable
+    ? "FF-10: passed"
+    : "FF-10: not applicable (no relevant changes)";
+  console.log(status);
+  if (runningInCi && githubStepSummary) appendFileSync(githubStepSummary, `${status}\n`);
 }
 
 try {

@@ -161,6 +161,7 @@ paths, host workspace package specifiers, type imports, re-exports and literal d
 Test/spec files are outside its production scope. The dev-runtime build's shell-offer dependency
 belongs to T1-04; the wider resolved dependency graph, aliases and transitive reachability belong
 to C-02. The lint rule is not a substitute for that graph.
+
 ## Temporary changes (FF-10)
 
 Register a short-lived patch, migration/expand step, waiver, or flag in
@@ -184,16 +185,18 @@ exemptions must also have a `waiver` entry.
 
 CI runs all `verify.extra` commands regardless of `when`. FF-10 uses the resolved
 `HARNESS_BASE_REF` from od-harness and Git's actual diff (base to checked-out HEAD in CI,
-base to working tree locally, including deletions and unignored untracked files). No
+base to working tree locally, including deletions and unignored untracked files). CI rejects a dirty tracked checkout. No
 PR-supplied path list is accepted. FF-10 checks changed entries, entries whose registered
 files change, source markers in affected files, and override patterns affected by config
 changes or deletions. A gate implementation change or initial registry adoption triggers
 a full audit. A PR unrelated to temporary code reports `FF-10: not applicable` and succeeds,
-even if another owner's unchanged item has expired. Missing CI base or unreadable inputs fail
+even if another owner's unchanged item has expired. The status also appears in the CI step summary.
+Missing CI base or unreadable inputs fail
 rather than silently skipping the check.
 
 Run `node scripts/check-temporary.ts --all` for the independent full inventory and expiry
 audit; all remaining entries and lint overrides are checked even if nothing changed. The
 [scheduled audit](../.github/workflows/temporary-audit.yml) runs the full check daily on main,
-independent of PR gates. The owner reminder and the separate dependency-exception registry are follow-up work,
-not part of the 45-day temporary registry.
+independent of PR gates. The owner reminder and the separate dependency-exception registry are
+follow-up work, not part of the 45-day temporary registry. Keep schema changes compatible with
+the base registry during a migration so FF-10 can still compare old and new entries.

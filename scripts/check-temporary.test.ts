@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,6 +70,13 @@ describe("FF-10 scope", () => {
     });
   });
 
+  it("rejects an introduction date in the future", () => {
+    const future = { ...item, introducedOn: "2026-11-16", removeBy: "2026-12-01" };
+    expect(check({ items: [future], previous: [] }).problems).toEqual([
+      expect.stringContaining("future introducedOn"),
+    ]);
+  });
+
   it("rejects a deleted registered file", () => {
     expect(
       check({ files: new Set(), changed: new Set(item.files), today: "2026-11-14" }).problems,
@@ -78,7 +85,7 @@ describe("FF-10 scope", () => {
 
   it("rejects exact and glob overrides that no longer match a file", () => {
     const result = check({
-      overrides: ["src/bridge.ts", "src/old/**", "src/*.ts"],
+      overrides: ["src/bridge.ts", "src/old/**", "*.ts"],
       changed: new Set(["src/bridge.ts", "src/old/last.ts"]),
       files: new Set(["src/other.ts"]),
       items: [],
@@ -109,6 +116,37 @@ describe("FF-10 scope", () => {
         read: () => `// @temporary ${item.id}`,
       }),
     ).toEqual({ applicable: true, problems: [] });
+  });
+
+  it("recognizes a compact comment terminator and nested Dockerfiles", () => {
+    const files = ["src/index.html", "nested/Dockerfile"];
+    const marked = { ...item, files };
+    expect(
+      check({
+        items: [marked],
+        previous: [marked],
+        files: new Set(files),
+        changed: new Set(files),
+        today: "2026-11-14",
+        read: (file) =>
+          file.endsWith(".html")
+            ? "<!-- @temporary bridge-rollout-->"
+            : "# @temporary bridge-rollout",
+      }),
+    ).toEqual({ applicable: true, problems: [] });
+  });
+
+  it("detects a marker left behind when the registered file list shrinks", () => {
+    const before = { ...item, files: ["src/bridge.ts", "src/other.ts"] };
+    expect(
+      check({
+        items: [item],
+        previous: [before],
+        changed: new Set([temporaryRegistry]),
+        today: "2026-11-14",
+        read: (file) => (file === "src/other.ts" ? "// @temporary bridge-rollout" : ""),
+      }).problems,
+    ).toEqual([expect.stringContaining("src/other.ts:1: unregistered")]);
   });
 
   it("detects a marker left behind when its registry item is removed", () => {
@@ -143,6 +181,14 @@ describe("FF-10 scope", () => {
       }).problems,
     ).toEqual([]);
   });
+
+  it("requires a substantively new reason for a second extension", () => {
+    const old = { ...item, removeBy: "2026-12-01", extensionReason: "rollout delayed" };
+    const extended = { ...old, removeBy: "2026-12-02", extensionReason: " rollout delayed " };
+    expect(check({ previous: [old], items: [extended] }).problems).toEqual([
+      expect.stringContaining("extension requires a new extensionReason"),
+    ]);
+  });
 });
 
 describe("temporary registry schema", () => {
@@ -167,6 +213,7 @@ describe("temporary registry schema", () => {
     }
     expect(() => readTemporaryRegistry({ items: [item, item] })).toThrow("duplicate");
     expect(overridePatterns({ overrides: [{ files: ["src/**"] }] })).toEqual(["src/**"]);
+    expect(overridePatterns({})).toEqual([]);
     expect(() => overridePatterns({ overrides: [{ files: [42] }] })).toThrow("invalid");
   });
 });
@@ -195,11 +242,15 @@ function inRepo(run: (repo: string, git: (...args: string[]) => string, base: st
   }
 }
 
-function ci(repo: string, base?: string) {
-  return spawnSync(process.execPath, [entry], {
+function ci(repo: string, base?: string, args: string[] = []) {
+  return spawnSync(process.execPath, [entry, ...args], {
     cwd: repo,
     encoding: "utf8",
-    env: { CI: "true", ...(base && { HARNESS_BASE_REF: base }) },
+    env: {
+      CI: "true",
+      GITHUB_STEP_SUMMARY: join(repo, "summary.txt"),
+      ...(base && { HARNESS_BASE_REF: base }),
+    },
   });
 }
 
@@ -211,9 +262,15 @@ it("uses the actual CI base/head diff and returns not applicable for unrelated c
     const unrelated = ci(repo, base);
     expect(unrelated.status).toBe(0);
     expect(unrelated.stdout).toContain("not applicable");
+    expect(readFileSync(join(repo, "summary.txt"), "utf8")).toContain("not applicable");
+    writeFileSync(join(repo, item.files[0]!), "dirty checkout");
+    expect(ci(repo, base).stderr).toContain("tracked working tree differs from HEAD");
+    git("restore", item.files[0]!);
+    expect(ci(repo, "invalid-base", ["--all"]).stderr).toContain("expired");
+    expect(ci(repo, base, ["--al"]).stderr).toContain("Usage:");
 
     writeFileSync(join(repo, "src/new.ts"), "// @temporary missing\n");
-    git("add", ".");
+    git("add", "src/new.ts");
     git("commit", "-qm", "new temporary source");
     const unregistered = ci(repo, base);
     expect(unregistered.status).toBe(1);
@@ -221,8 +278,8 @@ it("uses the actual CI base/head diff and returns not applicable for unrelated c
 
     git("rm", "src/new.ts");
     git("commit", "-qm", "remove marker");
-    git("rm", item.files[0]!);
-    git("commit", "-qm", "remove bridge");
+    git("mv", item.files[0]!, "src/renamed.ts");
+    git("commit", "-qm", "rename bridge");
     const deleted = ci(repo, base);
     expect(deleted.status).toBe(1);
     expect(deleted.stderr).toContain("references missing file");

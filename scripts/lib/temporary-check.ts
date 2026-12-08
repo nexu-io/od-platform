@@ -1,4 +1,4 @@
-import { matchesGlob } from "node:path";
+import { basename, matchesGlob } from "node:path/posix";
 import { isDeepStrictEqual } from "node:util";
 import type { TemporaryItem } from "../../registry/temporary-schema.ts";
 
@@ -17,12 +17,10 @@ interface CheckInput {
 }
 
 export function overridePatterns(value: unknown): string[] {
-  if (
-    typeof value !== "object" ||
-    value === null ||
-    !("overrides" in value) ||
-    !Array.isArray(value.overrides)
-  )
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error(`${lintConfig}: expected an object`);
+  if (!("overrides" in value)) return [];
+  if (!Array.isArray(value.overrides))
     throw new Error(`${lintConfig}: expected an overrides array`);
   return value.overrides.flatMap((entry: unknown) => {
     if (
@@ -40,8 +38,14 @@ export function overridePatterns(value: unknown): string[] {
   });
 }
 
+function matchesOverride(file: string, pattern: string): boolean {
+  return matchesGlob(pattern.includes("/") ? file : basename(file), pattern);
+}
+
 function source(file: string): boolean {
-  return /\.(?:[cm]?[jt]sx?|css|sh|ya?ml|html|py|rs|go)$/u.test(file) || file === "Dockerfile";
+  return (
+    /\.(?:[cm]?[jt]sx?|css|sh|ya?ml|html|py|rs|go)$/u.test(file) || basename(file) === "Dockerfile"
+  );
 }
 
 function checkMarkers(
@@ -55,7 +59,10 @@ function checkMarkers(
     if (!input.files.has(file) || !source(file)) continue;
     const lines = input.read(file).split(/\r?\n/u);
     for (const [index, line] of lines.entries()) {
-      const match = /^\s*(?:\/\/|\/\*+|\*|#|<!--)\s*@temporary\b(?:\s+([^\s*]+))?/u.exec(line);
+      const match =
+        /^\s*(?:\/\/|\/\*+|\*|#|<!--)\s*@temporary\b(?:\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|\*\/|-->|$))?/u.exec(
+          line,
+        );
       if (!match) continue;
       applicable = true;
       const id = match[1];
@@ -94,7 +101,7 @@ export function checkTemporary(input: CheckInput) {
     if (
       old &&
       item.removeBy > old.removeBy &&
-      (!item.extensionReason || item.extensionReason === old.extensionReason)
+      (!item.extensionReason || item.extensionReason.trim() === old.extensionReason?.trim())
     )
       problems.push(`${temporaryRegistry}: ${item.id} extension requires a new extensionReason`);
     for (const file of item.files) {
@@ -112,12 +119,12 @@ export function checkTemporary(input: CheckInput) {
     full ||
     changed.has(lintConfig) ||
     [...changed].some(
-      (file) => !files.has(file) && overrides.some((pattern) => matchesGlob(file, pattern)),
+      (file) => !files.has(file) && overrides.some((pattern) => matchesOverride(file, pattern)),
     );
   if (checkOverrides) {
     applicable = true;
     for (const pattern of overrides) {
-      if (![...files].some((file) => matchesGlob(file, pattern)))
+      if (![...files].some((file) => matchesOverride(file, pattern)))
         problems.push(
           `${lintConfig}: overrides.files pattern matches no repository file: ${pattern}`,
         );
