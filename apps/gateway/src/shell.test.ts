@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
+import { MOTION_POSTER_ASSET } from "../../../registry/motion-poster.ts";
 import { RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
 import { createGateway } from "./app.ts";
 import type { GatewayRegistry } from "./registry.ts";
@@ -89,6 +90,64 @@ describe("gateway shell", () => {
 
   afterAll(async () => {
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("preloads the composed poster only on an eligible campaign homepage", async () => {
+    const campaignDir = join(tempDir, "campaign-shell");
+    await mkdir(campaignDir);
+    await writeFile(
+      join(campaignDir, "index.html"),
+      '<!doctype html><head><title>Shell</title></head><body><div id="root"></div></body>',
+    );
+    const metadata = join(campaignDir, MOTION_POSTER_ASSET);
+    const filename = "magi2-planet-poster-12345678.webp";
+    await writeFile(metadata, filename);
+    const poster = join(campaignDir, "assets", filename);
+    await mkdir(dirname(poster));
+    await writeFile(
+      poster,
+      Buffer.from("UklGRiIAAABXRUJQVlA4TBYAAAAvAAAAAAfQ//73v/+BiOh/AAA=", "base64"),
+    );
+    let now = Date.parse("2026-12-07T19:52:00Z");
+    const app = createGateway({
+      registry: { ...registry, home: "/motion/explore" },
+      shellDir: campaignDir,
+      campaignsPath: new URL("../../../registry/campaigns.json", import.meta.url),
+      campaignClock: () => now,
+    });
+    const documentHeaders = { ...accept, "Sec-Fetch-Dest": "document" };
+    const hint = `<link rel="preload" as="image" href="/assets/${filename}" fetchpriority="low">`;
+    const first = await app.request("/", { headers: documentHeaders });
+    const body = await first.text();
+    expect(body).toContain(hint);
+    expect(first.headers.get("Content-Length")).toBe(String(Buffer.byteLength(body)));
+    const image = await app.request(`/assets/${filename}`);
+    expect(image.status).toBe(200);
+    expect(image.headers.get("Content-Type")).toMatch(/^image\/webp/u);
+    const head = await app.request("/", { method: "HEAD", headers: documentHeaders });
+    expect(head.headers.get("Content-Length")).toBe(first.headers.get("Content-Length"));
+    expect(await head.text()).toBe("");
+
+    for (const [path, headers] of [
+      ["/?od_bf_seen=1", documentHeaders],
+      ["/motion/explore", documentHeaders],
+      ["/", { ...documentHeaders, Cookie: "od_bf_magi2_modal_seen=1" }],
+      ["/", { ...documentHeaders, Authorization: "Bearer fixture" }],
+      ["/", accept],
+    ] as const) {
+      expect(await (await app.request(path, { headers })).text()).not.toContain(hint);
+    }
+
+    await writeFile(metadata, 'bad"><script>attack</script>');
+    expect(await (await app.request("/", { headers: documentHeaders })).text()).not.toContain(
+      "<script>attack</script>",
+    );
+    await writeFile(metadata, filename);
+    now = Date.parse("2026-12-11T16:00:00Z");
+    expect(await (await app.request("/", { headers: documentHeaders })).text()).not.toContain(hint);
+    now = Date.parse("2026-12-07T19:52:00Z");
+    await rm(poster);
+    expect(await (await app.request("/", { headers: documentHeaders })).text()).not.toContain(hint);
   });
 
   function gateway() {

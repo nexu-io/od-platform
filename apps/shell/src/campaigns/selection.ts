@@ -1,16 +1,15 @@
-import { negotiateLocale, type SessionAccount } from "@opendesignai/contracts";
+import { negotiateLocale, type RuntimeMode, type SessionAccount } from "@opendesignai/contracts";
 import {
   campaignCycleMs,
   type Campaign,
   type CampaignSlot,
 } from "../../../../registry/campaign-schema.ts";
 import type { CampaignPlacement } from "../../../../registry/campaign-types.ts";
-import type { pricingMode } from "../session/pricing.ts";
 
 export type CampaignAudience = {
   product: string | undefined;
   path: string;
-  mode: ReturnType<typeof pricingMode>;
+  mode: RuntimeMode;
   state: SessionAccount["state"];
 };
 

@@ -2,6 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { basename, dirname, sep } from "node:path";
 import { defineConfig, mergeConfig, type Plugin } from "vite";
+import { MOTION_POSTER_ASSET, MOTION_POSTER_NAME } from "../../../registry/motion-poster.ts";
 import shell from "../vite.config.ts";
 
 export default defineConfig(
@@ -36,6 +37,24 @@ function checkComposition(): Plugin {
     name: "od:check-motion-composition",
     apply: "build",
     generateBundle(_options, bundle) {
+      const posters = Object.values(bundle).filter(
+        (output) =>
+          output.type === "asset" &&
+          dirname(output.fileName) === "assets" &&
+          MOTION_POSTER_NAME.test(basename(output.fileName)) &&
+          output.originalFileNames.some((file) =>
+            file.endsWith("/@opendesignai/motion/dist/magi2-planet-poster.webp"),
+          ),
+      );
+      const [poster] = posters;
+      if (posters.length === 1 && poster) {
+        this.emitFile({
+          type: "asset",
+          fileName: MOTION_POSTER_ASSET,
+          source: basename(poster.fileName),
+        });
+      }
+
       const eager = new Set<string>();
       for (const chunk of Object.values(bundle)) {
         if (chunk.type === "chunk" && chunk.isEntry) eager.add(chunk.fileName);

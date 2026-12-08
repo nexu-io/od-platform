@@ -14,6 +14,7 @@ import {
   matchRedirect,
   type RedirectTable,
 } from "../../../registry/shell-routes.ts";
+import { preloadCampaignPoster, readComposedPoster } from "./campaign-poster.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
 import migration from "./migration.json" with { type: "json" };
@@ -138,6 +139,14 @@ export function serveShell<E extends Env>(
         notFound ? undefined : campaigns(),
       ]);
       rendered = await renderDocument(html, registry, location, redirects, startup?.real, snapshot);
+      if (rendered)
+        rendered.html = await preloadCampaignPoster(
+          rendered.html,
+          c.req.raw,
+          registry,
+          snapshot,
+          () => readComposedPoster(rootDir),
+        );
     }
     let response: Response | void;
     if (rendered) {
