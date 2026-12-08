@@ -1,0 +1,93 @@
+import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { digest, readMotionRelease } from "../../apps/gateway/src/motion-metadata.ts";
+import { readJson } from "../../apps/gateway/src/motion-store.ts";
+import { isReleaseFile } from "../../registry/motion-delivery.ts";
+
+interface Chunk {
+  file: string;
+  isEntry?: boolean;
+  imports?: string[];
+  css?: string[];
+}
+
+export async function artifactFiles(root: string): Promise<Record<string, string>> {
+  const files = Object.create(null) as Record<string, string>;
+  const walk = async (dir: string) => {
+    for (const entry of await readdir(join(root, dir), { withFileTypes: true })) {
+      const file = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isDirectory() && !entry.name.startsWith(".")) await walk(file);
+      else if (entry.isFile() && isReleaseFile(file))
+        files[file] = digest(await readFile(join(root, file)));
+      else if (!(dir === "" && entry.isDirectory() && entry.name === ".vite")) {
+        throw new Error(`Invalid Motion artifact file: ${file}`);
+      }
+    }
+  };
+  await walk("");
+  return Object.fromEntries(
+    Object.entries(files).toSorted(([a], [b]) => (a < b ? -1 : Number(a > b))),
+  );
+}
+
+export async function buildMotionArtifact(build: string, target: string, source: string) {
+  const chunks = (await readJson(join(build, ".vite/manifest.json"))) as Record<string, Chunk>;
+  const { shared, manifest } = (await readJson(join(build, ".vite/motion.json"))) as {
+    shared: unknown;
+    manifest: unknown;
+  };
+  const entry = Object.values(chunks).find((chunk) => chunk.isEntry);
+  if (!entry) throw new Error("Motion build is missing its module entry");
+  const explore = findChunk(chunks, "ExploreStudios");
+  const editor = findChunk(chunks, "MotionStudioHost");
+  const makeRoute = (view?: Chunk) => {
+    const dependencies = new Set([entry, ...(view ? [view] : [])]);
+    const styles = new Set<string>();
+    for (const chunk of dependencies) {
+      for (const stylesheet of chunk.css ?? []) styles.add(stylesheet);
+      for (const imported of chunk.imports ?? []) {
+        const dependency = chunks[imported];
+        if (!dependency) throw new Error(`Missing Motion chunk: ${imported}`);
+        dependencies.add(dependency);
+      }
+    }
+    const preload = [entry.file];
+    const firstImport = entry.imports?.[0];
+    const first = firstImport ? chunks[firstImport] : undefined;
+    if (first && entry.imports?.length === 1 && first.file !== view?.file) preload.push(first.file);
+    if (view) preload.push(view.file);
+    return {
+      modules: [...dependencies].map(({ file }) => file),
+      styles: [...styles],
+      preload,
+    };
+  };
+  const base = makeRoute();
+  const body = {
+    schema: 1,
+    source,
+    manifest,
+    entry: entry.file,
+    entryStyles: base.styles,
+    shared,
+    routes: { default: base, explore: makeRoute(explore), editor: makeRoute(editor) },
+    files: await artifactFiles(build),
+  };
+  const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) });
+  await mkdir(target);
+  const files = join(target, "files");
+  await mkdir(files);
+  for (const file of Object.keys(release.files)) {
+    const path = join(files, file);
+    await mkdir(join(path, ".."), { recursive: true });
+    await cp(join(build, file), path, { errorOnExist: true, force: false });
+  }
+  await writeFile(join(target, "release.json"), JSON.stringify(release, null, 2) + "\n", {
+    flag: "wx",
+  });
+  return release.version;
+}
+
+function findChunk(chunks: Record<string, Chunk>, name: string): Chunk | undefined {
+  return Object.values(chunks).find(({ file }) => file.split("/").at(-1)?.startsWith(`${name}-`));
+}

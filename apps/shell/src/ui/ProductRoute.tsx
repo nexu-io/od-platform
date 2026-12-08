@@ -16,9 +16,9 @@ const PRODUCT_IMPORT_TIMEOUT_MS = 30_000;
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
-  const { navigation } = useShell();
+  const { navigation, productLoadFailed, retryProductLoad } = useShell();
   const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
-  const load = useProductLoad(product);
+  const load = useProductLoad(product, productLoadFailed);
   useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
   if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
   if (!load) {
@@ -33,7 +33,12 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
       <ProductNotice
         product={product}
         title="This product cannot be opened here."
-        detail={load.detail}
+        detail={
+          product.source?.version
+            ? `Motion release ${product.source.version.slice(0, 12)} · ${load.detail}`
+            : load.detail
+        }
+        retry={product.source?.kind === "remote" ? retryProductLoad : undefined}
         reason={load.reason}
       />
     );
@@ -50,23 +55,25 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
   return <ProductHost key={product.name} product={product} module={load.module} />;
 }
 
-function useProductLoad(product: ShellProduct): ProductLoad | null {
+function useProductLoad(product: ShellProduct, onFailure?: () => void): ProductLoad | null {
   const [load, setLoad] = useState<{ product: string; result: ProductLoad } | null>(null);
   useEffect(() => {
     let live = true;
-    const importDeadline = usesProductStartup(product)
-      ? window.setTimeout(() => {
-          complete({
-            status: "failed",
-            reason: "import",
-            detail: "The product module did not finish downloading.",
-          });
-        }, PRODUCT_IMPORT_TIMEOUT_MS)
-      : undefined;
+    const importDeadline =
+      usesProductStartup(product) || product.source?.kind === "remote"
+        ? window.setTimeout(() => {
+            complete({
+              status: "failed",
+              reason: "import",
+              detail: "The product module did not finish downloading.",
+            });
+          }, PRODUCT_IMPORT_TIMEOUT_MS)
+        : undefined;
     function complete(result: ProductLoad) {
       if (!live) return;
       live = false;
       clearTimeout(importDeadline);
+      if (product.source?.kind === "remote" && result.status === "failed") onFailure?.();
       setLoad({ product: product.name, result });
     }
     void loadProductModule(product).then(complete);
@@ -74,7 +81,7 @@ function useProductLoad(product: ShellProduct): ProductLoad | null {
       live = false;
       clearTimeout(importDeadline);
     };
-  }, [product]);
+  }, [product, onFailure]);
   return load?.product === product.name ? load.result : null;
 }
 
@@ -93,7 +100,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const [ready, setReady] = useState(false);
   const [presented, setPresented] = useState(false);
   const [startup] = useState(() => usesProductStartup(product));
-  const requireHeader = product.manifest?.od.app?.loading?.providesHeader === true;
+  const requireHeader = providesHeader(product);
   const activeRoute = useBrowserPathname().split("/")[1] === product.name;
   useLayoutEffect(() => {
     if (!ready || presented) return;
@@ -261,10 +268,14 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   );
 }
 
-function usesProductStartup(product: ShellProduct) {
-  return Boolean(
-    product.manifest?.od.app?.loading?.providesHeader || hasInjectedStartup(product.name),
+function providesHeader(product: ShellProduct): boolean {
+  return (
+    product.source?.providesHeader ?? product.manifest?.od.app?.loading?.providesHeader ?? false
   );
+}
+
+function usesProductStartup(product: ShellProduct) {
+  return providesHeader(product) || hasInjectedStartup(product.name);
 }
 
 function ProductStartup({ product }: { product: string }) {
@@ -293,6 +304,7 @@ function ProductNotice(props: {
   title: string;
   detail?: string;
   reason?: string;
+  retry?: (() => void) | undefined;
 }) {
   const { locale, t } = useShellLanguage();
   return (
@@ -306,6 +318,11 @@ function ProductNotice(props: {
       <p className="od:mt-2">{t(props.title)}</p>
       {props.detail && (
         <p className="od:mt-2 od:text-sm od:text-(--od-color-muted)">{props.detail}</p>
+      )}
+      {props.retry && (
+        <button type="button" className="od:mt-4 od:underline" onClick={props.retry}>
+          {t("Reload this page")}
+        </button>
       )}
     </section>
   );

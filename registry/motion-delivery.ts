@@ -1,0 +1,55 @@
+export const MOTION_PACKAGE = "@opendesignai/motion";
+export const MOTION_PRODUCT = "motion";
+export const MOTION_ENTRY = "@od/motion";
+export const MOTION_RELEASES_PATH = "/__od/motion/";
+export const MOTION_RELEASE_SCRIPT = "od-motion-release";
+export const SHARED_BUILD_FILE = ".od-motion-host.json";
+
+export const sharedSpecifiers = [
+  "react",
+  "react/jsx-runtime",
+  "react/jsx-dev-runtime",
+  "react/compiler-runtime",
+  "react-dom",
+  "react-dom/client",
+  "react-router",
+  "react-router/dom",
+  "@opendesignai/contracts",
+  "@opendesignai/shell-sdk",
+  "@opendesignai/shell-sdk/react",
+] as const;
+
+export type SharedSpecifier = (typeof sharedSpecifiers)[number];
+
+export function sharedPackage(specifier: SharedSpecifier): string {
+  return specifier
+    .split("/")
+    .slice(0, specifier.startsWith("@") ? 2 : 1)
+    .join("/");
+}
+
+export function isReleaseVersion(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+export function isReleaseFile(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 512 &&
+    /^(?:[A-Za-z0-9_-][\w.-]*\/)*[A-Za-z0-9_-][\w.-]*\.[A-Za-z0-9]+$/.test(value)
+  );
+}
+
+export function motionReleaseBase(version: string): string {
+  return `${MOTION_RELEASES_PATH}${version}/`;
+}
+
+export interface MotionDocumentRelease {
+  version: string;
+  manifest: unknown;
+  styles: string[];
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

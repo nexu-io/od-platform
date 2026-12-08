@@ -13,6 +13,7 @@ type RumClient = Pick<Sentry, "flush"> & {
   metrics: Pick<Sentry["metrics"], "count" | "distribution">;
 };
 type PreloadState = { unsaved: boolean; first_in_session: boolean };
+type PreloadSource = "motion-release";
 
 function warnDelivery() {
   if (import.meta.env.DEV) console.warn("[od-shell] RUM delivery failed");
@@ -23,7 +24,9 @@ function takeRecovery(storage: Shell["storage"]) {
     const marker = storage.get(recoveryKey, "session");
     if (!marker) return;
     storage.remove(recoveryKey, "session");
-    const parts = /^(\d+):([01]):([01]):([01]):([a-z0-9-]{0,64})$/.exec(marker);
+    const parts = /^(\d+):([01]):([01]):([01]):([a-z0-9-]{0,64})(?::(motion-release))?$/.exec(
+      marker,
+    );
     if (!parts) return;
     const age = Date.now() - Number(parts[1]);
     if (age >= 0 && age <= recoveryWindow) {
@@ -32,6 +35,7 @@ function takeRecovery(storage: Shell["storage"]) {
         first_in_session: parts[3] === "1",
         deferred: parts[4] === "1",
         product: parts[5],
+        source: parts[6] === "motion-release" ? ("motion-release" as const) : undefined,
       };
     }
   } catch {
@@ -63,10 +67,15 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
     else void sentry?.then(send).catch(warnDelivery);
   }
 
-  function countPreload(outcome: PreloadOutcome, state: PreloadState) {
+  function countPreload(outcome: PreloadOutcome, state: PreloadState, source?: PreloadSource) {
     capture(({ metrics }) =>
       metrics.count("od.shell.preload_error", 1, {
-        attributes: { unsaved: state.unsaved, first_in_session: state.first_in_session, outcome },
+        attributes: {
+          unsaved: state.unsaved,
+          first_in_session: state.first_in_session,
+          outcome,
+          ...(source && { source }),
+        },
       }),
     );
   }
@@ -75,7 +84,7 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
     | PerformanceNavigationTiming
     | undefined;
   if (sentry && allowed()) {
-    if (recovery?.deferred) countPreload("reload", recovery);
+    if (recovery?.deferred) countPreload("reload", recovery, recovery.source);
     if (recovery?.product && nav?.type === "reload") {
       const pathname = location.pathname;
       const stopMount = observeMount(({ product, type }) => {
@@ -88,7 +97,11 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
           return;
         capture(({ metrics }) =>
           metrics.count("od.shell.preload_retry_success", 1, {
-            attributes: { unsaved: recovery.unsaved, outcome: "retry_success" },
+            attributes: {
+              unsaved: recovery.unsaved,
+              outcome: "retry_success",
+              ...(recovery.source && { source: recovery.source }),
+            },
           }),
         );
       });
@@ -123,7 +136,7 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
     }
   }
 
-  return (outcome: PreloadOutcome) => {
+  return (outcome: PreloadOutcome, source?: PreloadSource) => {
     stopObservingMount?.();
     if (!sentry || !allowed()) return;
     const mounted = shell.sessions.mounted();
@@ -142,13 +155,14 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
           )?.name ??
           "";
         const marker = `${Date.now()}:${+unsaved}:${+state.first_in_session}`;
-        const sent = `${marker}:0:${product}`;
+        const suffix = source ? `${product}:${source}` : product;
+        const sent = `${marker}:0:${suffix}`;
         if (sdk) {
           storage.set(recoveryKey, sent, "session");
-          countPreload(outcome, state);
+          countPreload(outcome, state, source);
           return;
         }
-        const pending = `${marker}:1:${product}`;
+        const pending = `${marker}:1:${suffix}`;
         storage.set(recoveryKey, pending, "session");
         let left = false;
         const onHide = () => (left = true);
@@ -159,7 +173,7 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
             if (!client || left || !allowed() || storage.get(recoveryKey, "session") !== pending)
               return;
             storage.set(recoveryKey, sent, "session");
-            countPreload(outcome, state);
+            countPreload(outcome, state, source);
           })
           .catch(warnDelivery);
         return;
@@ -167,6 +181,6 @@ export function installRum(shell: Shell, sentry: Promise<RumClient | undefined> 
     } catch {
       // fail-open: use in-page counting when storage is unavailable.
     }
-    countPreload(outcome, state);
+    countPreload(outcome, state, source);
   };
 }

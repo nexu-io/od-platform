@@ -11,13 +11,14 @@ import {
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { MOTION_PACKAGE } from "../registry/motion-delivery.ts";
 import { compositionEnv } from "./lib/env.ts";
 import { pnpm } from "./lib/pnpm.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const work = join(root, ".compose");
 const defaultOutDir = join(work, "dist");
-const packageName = "@opendesignai/motion";
+const packageName = MOTION_PACKAGE;
 const modules = join(work, "node_modules");
 const packageDir = join(modules, packageName);
 const lock = join(work, "build.lock");
@@ -32,15 +33,31 @@ if (import.meta.main) {
         tarball: { type: "string" },
         "out-dir": { type: "string", default: defaultOutDir },
         "require-capability": { type: "string" },
+        mode: { type: "string", default: "b4" },
+        source: { type: "string" },
+        artifact: { type: "string" },
       },
     });
     const motionDir = values["motion-dir"] ? resolve(values["motion-dir"]) : undefined;
     const tarball = values.tarball ? resolve(values.tarball) : undefined;
+    if (values.mode !== "b4" && values.mode !== "remote" && values.mode !== "artifact") {
+      throw new Error("Expected --mode b4, remote, or artifact.");
+    }
+    const artifact = values.artifact ? resolve(values.artifact) : undefined;
+    if (values.mode !== "b4" && (!artifact || !/^[a-f0-9]{40}$/.test(values.source ?? ""))) {
+      throw new Error("Remote composition requires --artifact and a 40-character --source commit.");
+    }
+    if (values.mode === "b4" && (artifact || values.source)) {
+      throw new Error("--artifact and --source require remote or artifact mode.");
+    }
     composeMotion({
       motionDir,
       tarball,
       outDir: resolve(values["out-dir"]),
       requireCapability: values["require-capability"],
+      mode: values.mode,
+      artifact,
+      source: values.source,
     });
   } catch (error) {
     console.error(`compose-motion: ${error instanceof Error ? error.message : String(error)}`);
@@ -54,12 +71,18 @@ export function composeMotion({
   outDir,
   requireCapability,
   buildDependencies = true,
+  mode = "b4",
+  artifact,
+  source,
 }: {
   motionDir?: string | undefined;
   tarball?: string | undefined;
   outDir: string;
   requireCapability?: string | undefined;
   buildDependencies?: boolean;
+  mode?: "b4" | "remote" | "artifact";
+  artifact?: string | undefined;
+  source?: string | undefined;
 }) {
   if (Boolean(dir) === Boolean(tarball)) {
     throw new Error("Specify exactly one of --motion-dir <path> or --tarball <path>.");
@@ -84,6 +107,17 @@ export function composeMotion({
     throw new Error("Motion input must be outside the staging directory.");
   }
 
+  if (
+    artifact &&
+    (existsSync(artifact) ||
+      contains(outDir, artifact) ||
+      contains(modules, artifact) ||
+      contains(lock, artifact))
+  ) {
+    throw new Error(
+      "--artifact must be a new directory outside the shell output and staging paths.",
+    );
+  }
   mkdirSync(work, { recursive: true });
   mkdirSync(lock);
   try {
@@ -101,26 +135,56 @@ export function composeMotion({
     if (buildDependencies) {
       pnpm(["--filter", "@opendesignai/shell^...", "-r", "run", "build"], root);
     }
-    pnpm(
-      [
-        "--filter",
-        "@opendesignai/shell",
-        "build",
-        "--config",
-        "vite/compose-motion.config.ts",
-        "--manifest",
-        "--outDir",
+    if (mode !== "artifact") {
+      buildMotionVite(
+        "compose-motion.config.ts",
         outDir,
-        "--emptyOutDir",
-      ],
-      root,
-      "inherit",
-      compositionEnv(composition),
-    );
-    checkFirstLoad(outDir);
+        mode === "remote" ? ["--mode", "motion-remote"] : [],
+      );
+      checkFirstLoad(outDir);
+    }
+    if (artifact && source) {
+      const build = join(lock, "remote");
+      buildMotionVite("remote-motion.config.ts", build);
+      execFileSync(
+        process.execPath,
+        [
+          join(root, "scripts/releases/motion-release.ts"),
+          "pack",
+          "--build",
+          build,
+          "--artifact",
+          artifact,
+          "--source",
+          source,
+        ],
+        { stdio: "inherit" },
+      );
+    }
   } finally {
-    rmdirSync(lock);
+    if (mode === "b4") rmdirSync(lock);
+    else rmSync(lock, { recursive: true, force: true });
   }
+}
+
+function buildMotionVite(config: string, outDir: string, options: string[] = []) {
+  pnpm(
+    [
+      "--filter",
+      "@opendesignai/shell",
+      "build",
+      "--config",
+      `vite/${config}`,
+      "--manifest",
+      "--outDir",
+      outDir,
+      "--emptyOutDir",
+      ...options,
+    ],
+    root,
+    "inherit",
+    compositionEnv(composition),
+  );
 }
 
 function contains(parent: string, path: string): boolean {

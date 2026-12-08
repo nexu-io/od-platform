@@ -25,6 +25,8 @@ export const tckOrigin = "http://127.0.0.1:15183";
 export const motionSmoke = {
   baseURL: process.env.OD_SMOKE_BASE_URL,
   shellDir: process.env.OD_SMOKE_SHELL_DIR,
+  registryPath: process.env.OD_SMOKE_REGISTRY_PATH,
+  motionStore: process.env.OD_MOTION_STORE,
   /** `OD_SMOKE_IMAGE`: composed gateway image to run locally when `OD_SMOKE_BASE_URL` is unset. */
   image: process.env.OD_SMOKE_IMAGE,
   projectId: process.env.OD_SMOKE_PROJECT_ID,

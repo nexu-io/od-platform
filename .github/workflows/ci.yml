@@ -138,6 +138,31 @@ jobs:
         run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
       - name: Smoke test the composed gateway image
         run: OD_SMOKE_IMAGE=od-platform-gateway:motion-ci pnpm e2e:motion
+      - name: Build independent Motion release and shared ESM exports
+        env:
+          MOTION_SOURCE: ${{ steps.motion-pin.outputs.commit }}
+        run: |
+          pnpm compose:motion --tarball .compose/motion.tgz --mode remote \
+            --out-dir .compose/remote-shell --artifact .compose/motion-release --source "$MOTION_SOURCE"
+      - name: Check the independent Motion startup graph
+        run: node scripts/check-motion-startup.ts .compose/motion-release
+      - name: Validate and smoke test the independent Motion release
+        run: |
+          jq '.motionDelivery = "import-map"' e2e/motion-smoke/registry.json > .compose/remote-registry.json
+          version=$(node scripts/releases/motion-release.ts install --store .compose/remote-store --artifact .compose/motion-release)
+          node scripts/releases/motion-release.ts activate --store .compose/remote-store --registry .compose/remote-registry.json \
+            --host .compose/remote-shell --expect b4 --to "$version" --actor github-ci --reason 'Validate pinned Motion'
+          OD_MOTION_STORE=.compose/remote-store OD_SMOKE_REGISTRY_PATH=.compose/remote-registry.json \
+            OD_SMOKE_SHELL_DIR=.compose/remote-shell pnpm e2e:motion --grep 'loads Motion from the document import map'
+      - name: Upload independent release and host metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: motion-independent-release
+          path: |
+            .compose/motion-release/
+            .compose/remote-shell/.od-motion-host.json
+          include-hidden-files: true
+          retention-days: 7
       - name: Keep traces of failed tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

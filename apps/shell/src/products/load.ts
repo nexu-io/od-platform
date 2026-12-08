@@ -17,13 +17,14 @@ export function loadProductModule(
   product: ShellProduct,
   cache = moduleCache,
 ): Promise<ProductLoad> {
-  const cached = cache.get(product.name);
+  const key = product.source?.version ? `${product.name}@${product.source.version}` : product.name;
+  const cached = cache.get(key);
   if (cached) return cached;
   const pending = load(product);
-  cache.set(product.name, pending);
+  cache.set(key, pending);
   // A failed import may succeed later (a deploy in progress); do not keep the failure.
   void pending.then((result) => {
-    if (result.status === "failed" && result.reason === "import") cache.delete(product.name);
+    if (result.status === "failed" && result.reason === "import") cache.delete(key);
   });
   return pending;
 }

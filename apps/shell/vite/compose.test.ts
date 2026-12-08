@@ -11,10 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { assert, describe, expect, it } from "vitest";
 import { build, resolveConfig, type Plugin } from "vite";
 import { STARTUP_ASSET, type DocumentStartup } from "../../../registry/document-startup.ts";
+import { packageLoader, type PackageProduct } from "../src/products/sources.ts";
 import { composeProducts } from "./compose.ts";
 
 const composition = fileURLToPath(new URL("../../../e2e/composition.json", import.meta.url));
@@ -76,7 +77,7 @@ describe("composeProducts", () => {
     expect(empty.server.fs.allow).not.toContain(alpha);
   });
 
-  it("preloads the mount implementation behind a re-export facade and keeps other preloads", async ({
+  it("preloads the mount implementation and keeps packaged startup markup in the document data", async ({
     onTestFinished,
   }) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "od-preload-")));
@@ -84,6 +85,12 @@ describe("composeProducts", () => {
     const packageDir = join(root, "node_modules", "preload-fixture");
     const file = join(root, "composition.json");
     mkdirSync(packageDir, { recursive: true });
+    const loading = {
+      version: "1",
+      html: "<div>Fixture startup</div>",
+      css: "[data-od-startup]{color:green}",
+      providesHeader: true,
+    };
     writeFileSync(file, JSON.stringify({ products: ["preload-fixture"] }));
     writeFileSync(
       join(packageDir, "package.json"),
@@ -105,7 +112,11 @@ describe("composeProducts", () => {
         od: {
           kind: "product",
           capabilities: [],
-          app: { mount: { expose: "./App", version: "1" }, preload: ["./App", "./Extra"] },
+          app: {
+            mount: { expose: "./App", version: "1" },
+            preload: ["./App", "./Extra"],
+            loading,
+          },
         },
       }),
     );
@@ -119,10 +130,13 @@ describe("composeProducts", () => {
 
     await build({
       root,
+      mode: "motion-remote",
       configFile: false,
       logLevel: "silent",
       plugins: [composeProducts(file)],
       build: {
+        cssCodeSplit: false,
+        modulePreload: false,
         rolldownOptions: {
           input: join(root, "entry.js"),
           preserveEntrySignatures: "strict",
@@ -143,5 +157,23 @@ describe("composeProducts", () => {
     expect(readFileSync(join(dist, "assets", facade), "utf8")).toContain(`./${implementation}`);
     const startup = JSON.parse(readFileSync(join(dist, STARTUP_ASSET), "utf8")) as DocumentStartup;
     expect(startup.fixture?.preload).toEqual([`/assets/${implementation}`, `/assets/${extra}`]);
+    expect(startup.fixture?.loading).toEqual(loading);
+    const entry = assets.find((name) => name.startsWith("entry-"));
+    assert(entry);
+    const url = pathToFileURL(join(dist, "assets", entry));
+    const { packageProducts } = (await import(url.href)) as {
+      packageProducts: PackageProduct[];
+    };
+    expect(packageProducts[0]?.providesHeader).toBe(true);
+    const fallback = packageLoader(packageProducts).sourceFor({ name: "fixture" });
+    expect(fallback).toMatchObject({
+      kind: "package",
+      providesHeader: true,
+      load: expect.any(Function),
+    });
+    expect(fallback?.manifest).not.toHaveProperty("od.app.loading");
+    assert(fallback);
+    const loaded = (await fallback.load("./App")) as { mount: () => string };
+    expect(loaded.mount()).toBe("mount fixture");
   });
 });

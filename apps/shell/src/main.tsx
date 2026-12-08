@@ -5,6 +5,8 @@ import { packageProducts } from "virtual:od-products";
 import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import { installChunkReload } from "./chunk-reload.ts";
 import { formatShellMessage, type ShellMessages } from "./i18n/messages.ts";
+import { loadProductModule } from "./products/load.ts";
+import { remoteLoader } from "./products/remote-loader.ts";
 import { packageLoader } from "./products/sources.ts";
 import { loadRegistry, readInlineRegistry } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
@@ -15,7 +17,7 @@ import { chunkReloadNotice } from "./ui/chunk-reload-notice.ts";
 import { ShellContext, ThemeContext } from "./ui/context.ts";
 import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
-import { preserveInjectedStartup } from "./ui/product-startup.ts";
+import { hasInjectedStartup, preserveInjectedStartup } from "./ui/product-startup.ts";
 import { createPersistence } from "./storage/persistence.ts";
 import { bindTheme, createTheme } from "./styles/theme.ts";
 import "./styles/shell.css";
@@ -66,7 +68,12 @@ const shell = createShell({
           await (await import("./products/dev-loader.ts")).loadDevProducts(),
           packageLoader(packageProducts),
         ]
-      : [packageLoader(packageProducts)],
+      : [remoteLoader(document), packageLoader(packageProducts)],
+  productLoadFailed: () => telemetry?.preloadError("abandoned", "motion-release"),
+  retryProductLoad: () => {
+    telemetry?.preloadError("reload", "motion-release");
+    window.location.reload();
+  },
   history,
   languages: navigator.languages.length > 0 ? navigator.languages : [navigator.language],
   setDocumentLocale(locale) {
@@ -80,7 +87,14 @@ const shell = createShell({
   storage,
 });
 telemetry = installShellTelemetry(shell);
+if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
+  telemetry.preloadError("abandoned", "motion-release");
+}
 currentMessages = () => shell.i18n.getSnapshot().messages;
+const startupProduct = shell.products.find(
+  (product) => product.source?.kind === "remote" && hasInjectedStartup(product.name),
+);
+if (startupProduct) void loadProductModule(startupProduct);
 await shell.i18n.loadMessages();
 if (shell.session.configured) shell.session.start();
 shell.startBilling();

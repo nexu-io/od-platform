@@ -2,8 +2,12 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.ts"],
-      "project": ["scripts/**/*.ts", "!scripts/**!"]
+      "entry": ["scripts/*.ts", "scripts/releases/*.ts!"],
+      "project": [
+        "scripts/**/*.ts",
+        "!scripts/**!",
+        "scripts/{releases/*.ts,lib/motion-artifact.ts}!"
+      ]
     },
     "apps/gateway": {},
     "apps/shell": {
@@ -11,7 +15,7 @@
       "ignoreDependencies": ["@opendesignai/shell-sdk"],
       "vite": {
         "config": [],
-        "entry": ["vite.config.ts", "vite/compose-motion.config.ts"]
+        "entry": ["vite.config.ts", "vite/compose-motion.config.ts", "vite/remote-motion.config.ts"]
       },
       "project": [
         "**/*.{ts,tsx,css}!",

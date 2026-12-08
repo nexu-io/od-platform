@@ -5,13 +5,10 @@
  * - `package` (B4, build-time composition, implemented here): the product package is part of
  *   the shell's build; its manifest is read at build time (`vite/compose.ts`).
  * - `dev`: the development server supplies the manifest and a same-origin module URL.
- * - `remote` (B7, module federation, not implemented): the registry entry will point at a
- *   remote's entry, and the registry pipeline, which negotiates before it moves a version
- *   pointer, will publish the manifest with it, so the shell still has the manifest before it
- *   loads any product code.
+ * - `remote` (B7): the gateway binds a release to the document and resolves its ESM
+ *   dependencies through an import map. Negotiation uses the manifest in that same document.
  *
- * A loader turns an enabled registry entry into a source. The shell asks its loaders in order
- * and uses the first source; B7 puts the remote loader first.
+ * A loader turns an enabled registry entry into a source. The shell uses the first match.
  */
 /** An enabled product as the registry describes it (`PublicRegistry`). */
 export interface RegistryProduct {
@@ -21,6 +18,8 @@ export interface RegistryProduct {
 
 export interface ProductSource {
   kind: "package" | "remote" | "dev";
+  version?: string;
+  providesHeader?: boolean;
   dev?: {
     devRuntimeVersion: string | undefined;
     contractsVersion: string | undefined;
@@ -39,6 +38,7 @@ export interface ProductLoader {
 /** A composed package, as `virtual:od-products` lists it. */
 export interface PackageProduct {
   packageName: string;
+  providesHeader?: boolean;
   manifest: unknown;
   load: () => Promise<unknown>;
 }
@@ -56,6 +56,7 @@ export function packageLoader(products: readonly PackageProduct[]): ProductLoade
     byName.set(manifest.name, {
       kind: "package",
       manifest: product.manifest,
+      ...(product.providesHeader && { providesHeader: true }),
       load: (requested) =>
         requested === expose
           ? product.load()

@@ -3,10 +3,15 @@ import { findPackageJSON } from "node:module";
 import { basename, dirname, sep } from "node:path";
 import { defineConfig, mergeConfig, type Plugin } from "vite";
 import shell from "../vite.config.ts";
+import { motionShared } from "./motion-shared.ts";
 
-export default defineConfig(
+export default defineConfig(({ mode }) =>
   mergeConfig(shell, {
-    plugins: [motionMetadata(), checkComposition()],
+    plugins: [
+      motionMetadata(),
+      checkComposition(),
+      ...(mode === "motion-remote" ? [motionShared()] : []),
+    ],
   }),
 );
 

@@ -1,0 +1,241 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import {
+  MOTION_RELEASE_SCRIPT,
+  SHARED_BUILD_FILE,
+  sharedSpecifiers,
+} from "../../../registry/motion-delivery.ts";
+import { RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
+import { shellOffer } from "../../shell/src/shell-offer.ts";
+import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
+import { createGateway } from "./app.ts";
+import { digest } from "./motion-metadata.ts";
+import { readMotionPointer } from "./motion-store.ts";
+import type { GatewayRegistry } from "./registry.ts";
+
+const registry: GatewayRegistry = {
+  motionDelivery: "import-map",
+  products: [{ name: "motion", serviceUrl: "http://motion.example" }],
+};
+const facade = {
+  "react-router": "/assets/router-11111111.js",
+  "@opendesignai/shell-sdk/react": "/assets/sdk-react-22222222.js",
+  "react-dom": "/assets/dom-33333333.js",
+  "react/jsx-runtime": "/assets/jsx-runtime-44444444.js",
+};
+const payload = "export function mount() {}";
+const audio = "fixture audio";
+const route = { modules: ["App.js"], styles: ["app.css"], preload: ["App.js"] };
+const body = {
+  schema: 1,
+  source: "a".repeat(40),
+  entry: "App.js",
+  entryStyles: ["app.css"],
+  routes: { default: route, explore: route, editor: route },
+  manifest: {
+    specVersion: "1",
+    name: "motion",
+    title: "Motion",
+    version: "1.0.0",
+    od: {
+      kind: "product",
+      capabilities: ["chrome@1"],
+      app: { mount: { expose: "./App", version: "1" } },
+    },
+  },
+  files: { "App.js": digest(payload), "app.css": digest(""), "clip.m4a": digest(audio) },
+  shared: {
+    react: "^19.0.0",
+    "react-dom/client": "^19.0.0",
+    "react-router": "^19.0.0",
+    "@opendesignai/shell-sdk/react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react/jsx-runtime": "^19.0.0",
+  },
+};
+
+function modulePreloads(markup: string) {
+  return [...markup.matchAll(/rel="modulepreload" href="([^"]+)"/g)].map(([, href]) => href);
+}
+
+async function writeJson(file: string, data: unknown) {
+  await writeFile(file, JSON.stringify(data));
+}
+
+async function artifact(root: string, metadata: typeof body) {
+  const version = digest(JSON.stringify(metadata));
+  const artifactDir = join(root, version);
+  await mkdir(join(artifactDir, "files"), { recursive: true });
+  await writeJson(join(artifactDir, "release.json"), { ...metadata, version });
+  await writeFile(join(artifactDir, "files", "App.js"), payload);
+  await writeFile(join(artifactDir, "files", "app.css"), "");
+  await writeFile(join(artifactDir, "files", "clip.m4a"), audio);
+  return { version, artifactDir };
+}
+
+async function host(
+  shell: string,
+  version: string,
+  offering = shellOffer(),
+  file = "shared-12345678.js",
+) {
+  const url = `/assets/${file}`;
+  await mkdir(join(shell, "assets"), { recursive: true });
+  await writeFile(join(shell, url), payload);
+  const named: Partial<Record<(typeof sharedSpecifiers)[number], string>> = facade;
+  const imports = Object.fromEntries(
+    sharedSpecifiers.map((name) => [name, { url: named[name] ?? url, version }]),
+  );
+  const files = { [url]: digest(payload) };
+  for (const href of Object.values(facade)) {
+    await writeFile(join(shell, href), payload);
+    files[href] = digest(payload);
+  }
+  const metadata = {
+    schema: 1,
+    imports,
+    offers: { connected: offering, standalone: offering },
+    files,
+  };
+  await writeJson(join(shell, SHARED_BUILD_FILE), {
+    ...metadata,
+    fingerprint: digest(JSON.stringify(metadata)),
+  });
+}
+
+it("binds each document to one release and keeps old URLs available across rollbacks", async () => {
+  using temp = tempDirectory("od-motion-");
+  const store = join(temp.path, "store");
+  const shellDir = join(temp.path, "shell");
+  const rolling = join(temp.path, "rolling");
+  const registryFile = join(temp.path, "registry.json");
+  await writeJson(registryFile, registry);
+  await host(shellDir, "19.2.9");
+  await host(rolling, "20.0.0");
+  await writeFile(
+    join(shellDir, "index.html"),
+    '<head><meta charset="UTF-8"><script type="module" src="/assets/main.js"></script></head><div id="root"></div>',
+  );
+  const a = await artifact(temp.path, body);
+  const b = await artifact(temp.path, { ...body, source: "b".repeat(40) });
+  const release = (...args: string[]) => [
+    "scripts/releases/motion-release.ts",
+    ...args,
+    "--store",
+    store,
+  ];
+  for (const { artifactDir } of [a, b]) {
+    execFileSync(process.execPath, release("install", "--artifact", artifactDir));
+  }
+  const activate = (from: string, to: string, ...extra: string[]) =>
+    release(
+      "activate",
+      "--expect",
+      from,
+      "--to",
+      to,
+      "--host",
+      shellDir,
+      "--registry",
+      registryFile,
+      "--actor",
+      "test",
+      "--reason",
+      "verify release lifecycle",
+      ...extra,
+    );
+  const switchTo = (from: string, to: string) => execFileSync(process.execPath, activate(from, to));
+  const refused = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
+    encoding: "utf8",
+  });
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toContain("host provides 20.0.0");
+  await host(rolling, "19.2.9", { ...shellOffer(), capabilities: [] });
+  const refusedOffer = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
+    encoding: "utf8",
+  });
+  expect(refusedOffer.status).toBe(1);
+  expect(refusedOffer.stderr).toContain("missing-required-capabilities");
+  expect((await readMotionPointer(store)).active).toBeNull();
+
+  const app = createGateway({
+    registry,
+    shellDir,
+    motionStore: store,
+    shellHeaders: {
+      preconnectOrigins: [],
+      originAgentCluster: false,
+      documentHeaders: {
+        "Content-Security-Policy": "default-src 'self'; script-src-elem 'self', script-src 'self'",
+      },
+    },
+  });
+  await host(rolling, "19.2.9", shellOffer(), "shared-87654321.js");
+  const missingShared = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
+    encoding: "utf8",
+  });
+  expect(missingShared.status).toBe(1);
+  expect(missingShared.stderr).toContain("missing retained shared asset");
+  for (const [dir, file] of [
+    [shellDir, "shared-87654321.js"],
+    [rolling, "shared-12345678.js"],
+  ] as const) {
+    const target = join(dir, RETAINED_ASSETS, "assets");
+    await mkdir(target, { recursive: true });
+    await writeFile(join(target, file), payload);
+  }
+  execFileSync(process.execPath, activate("b4", a.version, "--host", rolling));
+  const settings = await app.request("/settings");
+  const html = await settings.text();
+  const map = /<script type="importmap">(.*?)<\/script>/.exec(html)?.[1] ?? "";
+  expect(map).toContain(a.version);
+  expect(html.indexOf(map)).toBeLessThan(html.indexOf('type="module"'));
+  expect(html).toContain(MOTION_RELEASE_SCRIPT);
+  expect(html).not.toContain("modulepreload");
+  expect(
+    settings.headers
+      .get("Content-Security-Policy")
+      ?.split(",")
+      .map((value) => value.match(/'sha256-[^']+'/g)?.length),
+  ).toEqual([1, 1]);
+  expect(await (await app.request("/__od/registry")).text()).not.toContain(a.version);
+
+  switchTo(a.version, b.version);
+  const explore = await (await app.request("/motion/explore")).text();
+  expect(modulePreloads(explore)).toEqual([
+    `/__od/motion/${b.version}/App.js`,
+    facade["react-router"],
+    facade["@opendesignai/shell-sdk/react"],
+    facade["react-dom"],
+  ]);
+  const editor = await (await app.request("/motion/editor")).text();
+  expect(modulePreloads(editor)).toEqual([`/__od/motion/${b.version}/App.js`]);
+  const asset = await app.request(`/__od/motion/${a.version}/App.js`);
+  expect(await asset.text()).toBe(payload);
+  expect(asset.headers.get("Content-Type")).toMatch(/^text\/javascript/);
+  expect(asset.headers.get("Cache-Control")).toContain("immutable");
+  expect(
+    (await app.request(`/__od/motion/${a.version}/missing.js`)).headers.get("Cache-Control"),
+  ).toBe("no-store");
+
+  const sound = await app.request(`/__od/motion/${a.version}/clip.m4a`);
+  expect(sound.headers.get("Content-Type")).toBe("audio/mp4");
+  expect(await sound.text()).toBe(audio);
+  const other = createGateway({ registry, shellDir: rolling, motionStore: store });
+  expect((await other.request("/assets/shared-12345678.js")).status).toBe(200);
+  expect((await app.request("/assets/shared-87654321.js")).status).toBe(200);
+  switchTo(b.version, a.version);
+  await host(shellDir, "20.0.0");
+  expect(await (await app.request("/motion/explore")).text()).toContain(
+    "od-motion-release-mismatch",
+  );
+  switchTo(a.version, "b4");
+  expect(await (await app.request("/motion/explore")).text()).not.toContain('type="importmap"');
+  const pointer = await readMotionPointer(store);
+  expect(pointer.audit.map(({ to }) => to)).toEqual([a.version, b.version, a.version, null]);
+  expect(await readFile(join(store, "releases", b.version, "files", "App.js"), "utf8")).toBe(
+    payload,
+  );
+}, 15_000);

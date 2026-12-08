@@ -81,6 +81,8 @@ export interface Shell {
   ): ReturnType<ReturnType<typeof createTracking>["track"]>;
   /** Set by `connectNavigation` once the router exists. */
   navigation: ShellNavigation;
+  productLoadFailed?(): void;
+  retryProductLoad?(): void;
   /** The new URL for an old one, while the product that owns it is enabled. */
   redirect(
     location: { pathname: string; search: string; hash: string },
@@ -97,6 +99,8 @@ export interface ShellOptions {
   initialCampaigns?: InlineCampaigns;
   loaders: readonly ProductLoader[];
   history: HistoryCoordinator;
+  productLoadFailed?(): void;
+  retryProductLoad?(): void;
   languages?: I18nOptions["languages"];
   setDocumentLocale?(locale: string): void;
   ask(message: string): boolean | Promise<boolean>;
@@ -216,6 +220,8 @@ export function createShell(options: ShellOptions): Shell {
     i18n,
     products,
     home,
+    ...(options.productLoadFailed && { productLoadFailed: options.productLoadFailed }),
+    ...(options.retryProductLoad && { retryProductLoad: options.retryProductLoad }),
     links: { ...registry.links },
     services: { ...registry.services },
     telemetry: { ...registry.telemetry },
