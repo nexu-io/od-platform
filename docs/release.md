@@ -54,7 +54,8 @@ matching `v<version>` tag. The [release workflow](../.github/workflows/release.y
 the tag and the commit, runs `pnpm check` and packs both tarballs. Review the versions,
 dist-tags and checks in the verify job before approving the publish job in the `npm`
 environment. The publish job checks both hashes before using npm trusted publishing with
-provenance.
+provenance. The [contract index](contract-index.md#package-release-index-t2-03) binds
+the verified tarballs to the release commit and is archived on the tag release before publication.
 
 If the publish job stops after publishing one package, rerun the failed job to reuse the
 verified artifacts. The job can continue past an existing package when its intended
@@ -124,7 +125,8 @@ git push origin "refs/tags/$tag"
 ```
 
 Review the verify job before approving the publish job in the `npm` environment. The job
-checks the tarball hash and publishes with provenance. If a publish attempt fails, rerun
+checks the tarball hash and publishes with provenance, after archiving the
+[contract index](contract-index.md#package-release-index-t2-03) on the tag release. If a publish attempt fails, rerun
 the failed job to reuse the verified artifact. The job accepts an existing release when the
 intended dist-tag points to a tarball with identical integrity.
 [Dev runtime release workflow](../.github/workflows/release-dev-runtime.yml)
