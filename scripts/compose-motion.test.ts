@@ -7,6 +7,7 @@ import { createGateway } from "../apps/gateway/src/app.ts";
 import { STARTUP_ASSET } from "../registry/document-startup.ts";
 import { composeMotion } from "./compose-motion.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
+import type { DocumentStartup } from "../registry/document-startup.ts";
 
 const root = join(import.meta.dirname, "..");
 const fixtureManifest = join(root, "fixtures/product-alpha/open-design.json");
@@ -33,7 +34,7 @@ it("requires a separate output directory for a test capability override", () => 
   expect(result.stderr).toContain("test-only and needs a separate --out-dir");
 });
 
-function fixtureTarball(dir: string, withStartup = false) {
+function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
   const pkg = join(dir, "package");
   const dist = join(pkg, "dist");
   mkdirSync(dist, { recursive: true });
@@ -48,6 +49,7 @@ function fixtureTarball(dir: string, withStartup = false) {
         "./BootHelper": "./dist/boot.browser.js",
         "./VersionedHelper": "./dist/boot@2.browser.js",
         "./open-design.json": "./dist/open-design.json",
+        ...(withRoute && { "./explore-startup.json": "./dist/explore-startup.json" }),
       },
     }),
   );
@@ -76,12 +78,36 @@ function fixtureTarball(dir: string, withStartup = false) {
         throw new Error("Missing host React");
       }
       export function mount(element) {
+        ${withRoute ? 'element.addEventListener("click", () => import("./Explore.js").then(({ view }) => element.textContent = view));' : ""}
         element.dataset.wasm = new URL("./kernel.wasm?no-inline", import.meta.url).href;
         const worker = new Worker(new URL("./task.js", import.meta.url), { type: "module" });
         return { unmount() { worker.terminate(); } };
       }
     `,
   );
+  if (withRoute) {
+    writeFileSync(
+      join(dist, "Explore.js"),
+      'import "./Explore.css"; import { viewName } from "./route-shared.js"; export const view = viewName;',
+    );
+    writeFileSync(join(dist, "route-shared.js"), 'export const viewName = "Explore fixture";');
+    writeFileSync(join(dist, "Explore.css"), ".explore { color: green; }");
+    writeFileSync(
+      join(dist, "explore-startup.json"),
+      JSON.stringify({
+        graph: {
+          schema: 1,
+          entry: "App.js",
+          explore: "Explore.js",
+          modules: [
+            { file: "App.js", imports: [], css: [] },
+            { file: "Explore.js", imports: ["route-shared.js"], css: ["Explore.css"] },
+            { file: "route-shared.js", imports: [], css: [] },
+          ],
+        },
+      }),
+    );
+  }
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
   writeFileSync(join(dist, "kernel.wasm"), wasm);
   writeFileSync(join(dist, "task.js"), 'self.postMessage("compose worker");');
@@ -220,7 +246,7 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
 
 it("preserves the packed manifest and skips startup hints for a refused capability", async () => {
   using dir = tempDirectory("compose-motion-capability-");
-  const { tarball } = fixtureTarball(dir.path, true);
+  const { tarball } = fixtureTarball(dir.path, true, true);
   const outDir = join(dir.path, "shell");
   const requireCapability = "fixture.future@17";
   composeMotion({ tarball, outDir, requireCapability, buildDependencies: false });
@@ -240,4 +266,34 @@ it("preserves the packed manifest and skips startup hints for a refused capabili
   const refused = await gateway.request("/motion/explore");
   expect(refused.headers.has("link")).toBe(false);
   expect(await refused.text()).not.toContain("data-od-startup=");
+}, 30_000);
+
+it("maps the packed Explore graph to actual composed facade, implementation and style filenames", async () => {
+  using dir = tempDirectory("compose-motion-route-");
+  const { tarball } = fixtureTarball(dir.path, true, true);
+  const outDir = join(dir.path, "shell");
+  composeMotion({ tarball, outDir, buildDependencies: false });
+  const startup = JSON.parse(readFileSync(join(outDir, STARTUP_ASSET), "utf8")) as DocumentStartup;
+  const graph = startup.motion?.explore;
+  assert(graph);
+  expect(graph.explore).toMatch(/^\/assets\/Explore-[\w-]{8}\.js$/);
+  expect(graph.mount).toMatch(/^\/assets\/App-[\w-]{8}\.js$/);
+  expect(graph.assets.some(({ path }) => path.endsWith(".css"))).toBe(true);
+  for (const { path, bytes } of graph.assets) {
+    expect(readFileSync(join(outDir, path)).byteLength).toBe(bytes);
+  }
+  const gateway = createGateway({
+    registry: {
+      home: "/motion/explore",
+      services: { product: "/product-service" },
+      products: [{ name: "motion", serviceUrl: "http://fixture.invalid" }],
+    },
+    shellDir: outDir,
+  });
+  const html = await (await gateway.request("/")).text();
+  expect(html).toContain(`<link rel="modulepreload" href="${graph.explore}" crossorigin>`);
+  const css = graph.assets.find(({ path }) => path.endsWith(".css"));
+  assert(css);
+  expect(html).toContain(`<link rel="preload" as="style" href="${css.path}" crossorigin>`);
+  expect(await (await gateway.request("/motion/editor")).text()).not.toContain(graph.explore);
 }, 30_000);

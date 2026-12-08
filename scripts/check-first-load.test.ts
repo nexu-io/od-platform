@@ -159,3 +159,39 @@ it("rejects Lightning CSS fallbacks even in lazy styles", () => {
     "assets/editor.css contains 1 --lightningcss- occurrences",
   ]);
 });
+
+it("includes only the explicit Explore route hints in the existing document budget", () => {
+  using dir = tempDirectory("check-first-load-motion-explore-");
+  const check = fixture(dir.path);
+  const base = JSON.parse(check().stdout).firstLoad.total.rawBytes;
+  for (const file of ["mount.js", "explore.js", "explore.css", "dependency.js"]) {
+    writeFileSync(join(dir.path, "assets", file), "x".repeat(500));
+  }
+  writeFileSync(
+    join(dir.path, STARTUP_ASSET),
+    JSON.stringify({
+      motion: {
+        preload: ["/assets/mount.js"],
+        explore: {
+          mount: "/assets/mount.js",
+          explore: "/assets/explore.js",
+          assets: ["mount.js", "explore.js", "explore.css", "dependency.js"].map((file) => ({
+            path: `/assets/${file}`,
+          })),
+        },
+      },
+    }),
+  );
+  const limit = base + 1500;
+  const allowed = check("--max-raw-bytes", String(limit));
+  expect(allowed.status).toBe(0);
+  expect(JSON.parse(allowed.stdout)).toMatchObject({
+    firstLoadProduct: "motion/explore",
+    firstLoad: { total: { rawBytes: limit } },
+  });
+  const refused = check("--max-raw-bytes", String(limit - 1));
+  expect(refused.status).toBe(1);
+  expect(JSON.parse(refused.stdout).violations).toEqual([
+    expect.stringContaining("First load raw size on /motion/explore"),
+  ]);
+});

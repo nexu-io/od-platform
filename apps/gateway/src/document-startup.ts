@@ -10,6 +10,7 @@ import type { campaignSource } from "./campaigns.ts";
 import { motionDocumentHead, type MotionStartupReader } from "./motion-document.ts";
 import type { PublishedRegistry } from "./registry.ts";
 import { withDefaultLocale } from "./document-locale.ts";
+import { motionRouteLinks } from "./motion-route-startup.ts";
 
 const ROOT = '<div id="root"></div>';
 
@@ -101,6 +102,19 @@ export async function renderDocument(
   const links = preload.map(
     (href) => `<link rel="modulepreload" href="${href.replaceAll("&", "&amp;")}" crossorigin>`,
   );
+  if (!remote && product === MOTION_PRODUCT) {
+    links.push(
+      ...(await motionRouteLinks(
+        start?.explore,
+        html,
+        preload,
+        asset,
+        location,
+        registry,
+        redirects,
+      )),
+    );
+  }
   const remoteHead = mapped
     ? [
         `<script type="importmap">${mapped.map}</script>`,
