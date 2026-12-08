@@ -207,7 +207,7 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
   const state = setState
     ? readState(await readJson(required("pointer")))
     : {
-        ...readState(current),
+        ...readState(current, true),
         stable: target("to"),
         candidate: null,
         emergencyFallback: "b4",

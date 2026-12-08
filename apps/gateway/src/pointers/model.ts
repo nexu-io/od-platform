@@ -104,7 +104,7 @@ function validRule(value: unknown): value is Rule {
   );
 }
 
-export function readState(value: unknown): ReleaseState {
+export function readState(value: unknown, inherited = false): ReleaseState {
   if (
     !isRecord(value) ||
     Object.keys(value).some(
@@ -143,7 +143,7 @@ export function readState(value: unknown): ReleaseState {
     !value.rules.every(validRule) ||
     new Set(value.rules.map((rule) => rule.kind)).size !== value.rules.length ||
     !Array.isArray(value.hostFingerprint) ||
-    value.hostFingerprint.length > 128 ||
+    (!inherited && value.hostFingerprint.length > 128) ||
     !value.hostFingerprint.every(isReleaseVersion) ||
     new Set(value.hostFingerprint).size !== value.hostFingerprint.length ||
     !(value.approval === null || nonempty(value.approval)) ||
@@ -171,12 +171,13 @@ export function readState(value: unknown): ReleaseState {
 function checkChange(change: unknown): asserts change is AuditEntry {
   if (
     !isRecord(change) ||
-    !nonempty(change.actor) ||
-    !nonempty(change.reason) ||
+    typeof change.actor !== "string" ||
+    typeof change.reason !== "string" ||
     typeof change.at !== "string" ||
     !Number.isFinite(Date.parse(change.at)) ||
     typeof change.source !== "string" ||
-    !["legacy", "release", "guard"].includes(change.source)
+    !["legacy", "release", "guard"].includes(change.source) ||
+    (change.source !== "legacy" && (!nonempty(change.actor) || !nonempty(change.reason)))
   )
     throw new Error("Invalid release pointer audit");
 }
@@ -224,7 +225,7 @@ export function readPointer(value: unknown, key: PointerKey): Pointer {
     value.generation !== value.audit.length
   )
     throw new Error("Invalid release pointer identity or generation");
-  const state = readState(value);
+  const state = readState(value, true);
   let previous = readState(initialPointer(key));
   let v2 = false;
   const audit = value.audit.map((entry: unknown, index) => {
@@ -232,7 +233,7 @@ export function readPointer(value: unknown, key: PointerKey): Pointer {
     if (entry.generation !== index + 1 || (v2 && entry.source === "legacy"))
       throw new Error("Invalid release pointer audit sequence");
     v2 ||= entry.source !== "legacy";
-    const next = readState(entry.state);
+    const next = readState(entry.state, entry.source !== "release");
     if (entry.source === "legacy") {
       if (
         (entry.legacyHosts !== undefined &&
@@ -267,8 +268,8 @@ export function advancePointer(
   if (change.source !== "release" && change.source !== "guard")
     throw new Error("Invalid release pointer writer");
   checkChange(change);
-  const next = readState(state);
-  checkTransition(readState(current), next, change.source);
+  const next = readState(state, change.source === "guard");
+  checkTransition(readState(current, true), next, change.source);
   const generation = current.generation + 1;
   return {
     ...current,

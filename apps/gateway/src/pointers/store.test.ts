@@ -202,6 +202,34 @@ it("maps DynamoDB transaction contention to a CAS conflict", async () => {
   expect(await store.read()).toEqual(current);
 });
 
+it("preserves every accepted legacy audit string and large host cohort", async () => {
+  using temp = tempDirectory("od-pointer-legacy-size-");
+  const file = join(temp.path, "pointer.json");
+  const hosts = Array.from({ length: 129 }, (_, index) => index.toString(16).padStart(64, "0"));
+  const legacy = {
+    schema: 1,
+    active: a,
+    audit: [{ from: null, to: a, at: change.at, actor: "x".repeat(513), reason: "", hosts }],
+  };
+  await writeFile(file, JSON.stringify(legacy));
+  const store = new FilePointerStore(temp.path, key);
+  await store.migrate(1);
+  const projected = await store.read();
+  expect(projected.audit[0]).toMatchObject({ actor: legacy.audit[0]!.actor, reason: "" });
+  expect(projected.hostFingerprint).toEqual(hosts);
+  await store.migrate(1, true);
+  expect(JSON.parse(await readFile(file, "utf8"))).toEqual(legacy);
+  const killed = await store.compareAndSwap(
+    1,
+    { ...readState(projected, true), kill: true },
+    guard,
+  );
+  expect(await store.read()).toEqual(killed);
+  await expect(
+    store.compareAndSwap(2, rollout, { ...change, actor: "x".repeat(513) }),
+  ).rejects.toThrow("Invalid release pointer audit");
+});
+
 it("rejects inconsistent audit histories and scope mismatches", async () => {
   using temp = tempDirectory("od-pointer-scope-");
   const store = new FilePointerStore(temp.path, key);

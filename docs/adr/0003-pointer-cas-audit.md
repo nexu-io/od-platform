@@ -34,7 +34,8 @@ power-loss durability or resilience to out-of-band file edits.
 
 A schema-1 pointer is read as v2 without writing it. Null active maps to B4;
 the old audit sequence maps to consecutive generations, retaining actor,
-time, reason and original host evidence; the current active maps to stable.
+time, reason and original host evidence (even when legacy values exceed the
+new-write bounds); the current active maps to stable.
 No candidacy, weight, kill or approval is invented. The environment comes
 from the operator's scoped directory. Deploy a dual-format reader on all
 serving hosts before migrating; old readers cannot parse v2. Stop old writers
