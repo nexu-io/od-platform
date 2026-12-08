@@ -7,7 +7,7 @@ import { ShellView } from "./ShellView.tsx";
 import { Frame } from "./Frame.tsx";
 import { ProductRedirect, ProductRoute } from "./ProductRoute.tsx";
 import { NotFound, RegistryUnavailable, RouteError } from "./RouteNotice.tsx";
-import { legacySettingsLocation } from "./settings/sections.ts";
+import { legacySettingsLocation } from "../../../../registry/sections.ts";
 import { SettingsPage } from "./settings/SettingsPage.tsx";
 
 /**

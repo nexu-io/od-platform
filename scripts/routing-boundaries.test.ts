@@ -1,0 +1,76 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { expect, it } from "vitest";
+
+const root = resolve(import.meta.dirname, "..");
+
+it("enforces routing boundaries and permits only the three dev gateway adapters", ({
+  onTestFinished,
+}) => {
+  const directory = mkdtempSync(join(tmpdir(), "od-route-boundaries-"));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  const files = {
+    "apps/gateway/src/document-startup.ts": [
+      'export * from "../../shell/src/sections.ts";',
+      'export * from "../../../registry/sections.ts";',
+    ],
+    "apps/gateway/src/motion-document.ts": [
+      'export type { Section } from "../../shell/src/sections.ts";',
+      'export type Section = import("../../shell/src/sections.ts").Section;',
+    ],
+    "apps/gateway/src/motion-release.test.ts": ['export * from "../../shell/src/offer.ts";'],
+    "apps/shell/vite.config.ts": [
+      'export const migration = () => import("../gateway/src/migration.json");',
+      'export * from "../../registry/sections.ts";',
+    ],
+    "apps/shell/src/example.ts": ['export * from "@opendesignai/gateway";'],
+    "registry/sections.ts": ['export * from "../apps/shell/src/sections.ts";'],
+    "packages/dev-runtime/src/gateway.ts": [
+      'export * from "../../../apps/gateway/src/app.ts";',
+      'export * from "../../../apps/gateway/src/registry.ts";',
+      'export * from "../../../apps/gateway/src/shell.ts";',
+    ],
+    "packages/dev-runtime/src/vite.ts": [
+      'export * from "../../../apps/gateway/src/shell.ts";',
+      'export * from "../../../apps/gateway/src/app.ts";',
+    ],
+    "packages/dev-runtime/src/other.ts": ['export * from "../../../apps/gateway/src/app.ts";'],
+    "packages/dev-runtime/scripts/build.ts": [
+      'export * from "../../../apps/shell/src/shell-offer.ts";',
+    ],
+  };
+  for (const [file, lines] of Object.entries(files)) {
+    const path = join(directory, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, lines.join("\n"));
+  }
+  const result = spawnSync(
+    join(root, "node_modules/.bin/oxlint"),
+    ["--config", join(root, ".oxlintrc.json"), "--format", "json", ...Object.keys(files)],
+    { cwd: directory, encoding: "utf8" },
+  );
+  expect(result.status).toBe(1);
+  const { diagnostics } = JSON.parse(result.stdout) as {
+    diagnostics: { code: string; message: string; labels: { span: { line: number } }[] }[];
+  };
+  expect(
+    diagnostics
+      .filter(({ code }) => code === "platform(routing-boundaries)")
+      .map(({ message, labels }) => `${message.split(". Move")[0]}:${labels[0]?.span.line}`)
+      .toSorted(),
+  ).toEqual(
+    [
+      "apps/gateway/src/document-startup.ts must not depend on apps/shell/src/sections.ts:1",
+      "apps/gateway/src/motion-document.ts must not depend on apps/shell/src/sections.ts:1",
+      "apps/gateway/src/motion-document.ts must not depend on apps/shell/src/sections.ts:2",
+      "apps/shell/vite.config.ts must not depend on apps/gateway/src/migration.json:1",
+      "apps/shell/src/example.ts must not depend on apps/gateway:1",
+      "registry/sections.ts must not depend on apps/shell/src/sections.ts:1",
+      "packages/dev-runtime/src/gateway.ts must not depend on apps/gateway/src/shell.ts:3",
+      "packages/dev-runtime/src/vite.ts must not depend on apps/gateway/src/app.ts:2",
+      "packages/dev-runtime/src/other.ts must not depend on apps/gateway/src/app.ts:1",
+    ].toSorted(),
+  );
+});

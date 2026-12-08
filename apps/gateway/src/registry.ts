@@ -11,7 +11,7 @@ import {
   readShellRuntimeSettings,
   type ShellRuntimeSettings,
 } from "../../../registry/shell-settings.ts";
-import migration from "./migration.json" with { type: "json" };
+import migration from "../../../registry/migration.json" with { type: "json" };
 
 /**
  * The shell's own settings for an environment, kept in the registry file next to `products`

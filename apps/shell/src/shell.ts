@@ -39,7 +39,7 @@ import { campaignPricingHref, pricingMode } from "./session/pricing.ts";
 import { shellOffer } from "./shell-offer.ts";
 import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import { createViewProbe } from "./view-probe.ts";
-import { resolveSettingsSection } from "./ui/settings/sections.ts";
+import { resolveSettingsSection } from "../../../registry/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 
 export interface Shell {

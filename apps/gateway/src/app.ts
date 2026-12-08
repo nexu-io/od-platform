@@ -6,7 +6,7 @@ import { RELEASE_HEADER } from "../../../registry/release.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
-import migration from "./migration.json" with { type: "json" };
+import migration from "../../../registry/migration.json" with { type: "json" };
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import { serveMotionFile } from "./motion-store.ts";

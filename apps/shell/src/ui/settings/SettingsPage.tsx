@@ -6,12 +6,8 @@ import { ProductRedirect } from "../ProductRoute.tsx";
 import { AccountSettings } from "./AccountSettings.tsx";
 import { AppearanceSettings, PrivacySettings } from "./Preferences.tsx";
 import { ModelSettings, SubscriptionSettings } from "./ServiceSettings.tsx";
-import {
-  motionRepository,
-  motionResources,
-  resolveSettingsSection,
-  settingsSections,
-} from "./sections.ts";
+import { resolveSettingsSection, settingsSections } from "../../../../../registry/sections.ts";
+import { motionRepository, motionResources } from "./motion-resources.ts";
 
 const panels = {
   account: <AccountSettings />,

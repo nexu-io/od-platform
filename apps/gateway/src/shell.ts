@@ -22,7 +22,7 @@ import type { AssetArchive } from "./asset-archive.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
 import { withImportMapHash, type MotionStartupReader } from "./motion-document.ts";
-import migration from "./migration.json" with { type: "json" };
+import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
 

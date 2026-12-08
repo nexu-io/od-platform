@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RESERVED_PRODUCT_NAMES } from "@opendesignai/contracts";
 import { expect, it } from "vitest";
-import migration from "./migration.json" with { type: "json" };
+import migration from "../../../registry/migration.json" with { type: "json" };
 
 const motionSource = fileURLToPath(new URL("../../../.cache/openmotion/", import.meta.url));
 const entrypoint = "src/entrypoints/api.ts";

@@ -2,10 +2,7 @@ import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isInAppPath, isProductLoadingEntry } from "@opendesignai/contracts";
-import {
-  legacySettingsLocation,
-  resolveSettingsSection,
-} from "../../shell/src/ui/settings/sections.ts";
+import { legacySettingsLocation, resolveSettingsSection } from "../../../registry/sections.ts";
 import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import type { DocumentStartup } from "../../../registry/document-startup.ts";
 import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";

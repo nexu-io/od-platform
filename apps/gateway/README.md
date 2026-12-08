@@ -44,7 +44,7 @@ bookmarks such as `/assets/<uuid>` as pages. The bookmark segment
 uses letters, digits, underscores, tildes or hyphens. Build URLs and their cache policies are
 independent of this fallback.
 
-The migration routing table in `src/migration.json` forwards Motion's static and runtime
+The migration routing table in `../../registry/migration.json` forwards Motion's static and runtime
 paths before serving shell files. The root favicon belongs to Motion during migration. A
 shell-specific icon can use a dedicated asset URL.
 
@@ -64,7 +64,7 @@ and exits.
 
 A registered product owns its `/api/<product>/*` paths. During the Motion migration, the gateway
 forwards unregistered `/api/<segment>` paths to Motion only when the first segment appears in
-[`migration.json`](src/migration.json). Other paths under `/api` return a JSON 404 with
+[`migration.json`](../../registry/migration.json). Other paths under `/api` return a JSON 404 with
 `error: "product_disabled"`. The gateway rejects registry entries that claim a listed segment.
 
 Delete the list and its forwarding rule after Motion's clients and callbacks move to
