@@ -221,8 +221,9 @@ executes the same command. It builds two complete gateway images locally,
 changes real lazily loaded locale resources between builds, publishes their
 asset graphs to a disposable LocalStack bucket and replaces two replicas
 behind one loopback entry. The test verifies byte hashes through both
-replicas, cross-release imports, rollback, and an explicit refresh after
-simulated expiry. No external product services are needed.
+replicas, cross-release imports without a forced refresh, release mismatch
+recovery on the next shell navigation after a real gateway API response,
+rollback, and an explicit refresh after simulated expiry. No external product services are needed.
 
 To include the pinned Motion package in the two images, supply
 `OD_RELEASE_TEST_MOTION_TARBALL` and `OD_RELEASE_TEST_MOTION_SOURCE`.
