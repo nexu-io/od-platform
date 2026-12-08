@@ -19,7 +19,13 @@ tar -xf "$work/source.tar" -C "$work/source"
 args=(--load --provenance=false)
 if [[ -n "${OD_RELEASE_TEST_MOTION_TARBALL:-}" ]]; then
   mkdir "$work/source/.compose"
+  maps="${OD_RELEASE_TEST_MOTION_PACKAGE_MAPS:-$(dirname "$OD_RELEASE_TEST_MOTION_TARBALL")/motion-package-sourcemaps}"
+  if [[ ! -f "$maps/manifest.json" ]]; then
+    echo "Missing private Motion package maps for release consistency" >&2
+    exit 1
+  fi
   cp "$OD_RELEASE_TEST_MOTION_TARBALL" "$work/source/.compose/motion.tgz"
+  cp -r "$maps" "$work/source/.compose/motion-package-sourcemaps"
   args+=(--build-arg OD_MOTION_TARBALL=.compose/motion.tgz)
   if [[ -n "${OD_RELEASE_TEST_MOTION_SOURCE:-}" ]]; then
     args+=(--build-arg "OD_MOTION_SOURCE=$OD_RELEASE_TEST_MOTION_SOURCE")

@@ -19,7 +19,20 @@ interface PackageManifest {
 export function packageMaps() {
   const mappedFiles = new Set<string>();
   const generatedFiles = new Set<string>();
-  if (!motionPackageMaps) return { source: null, plugin: undefined, mappedFiles, generatedFiles };
+  if (!motionPackageMaps)
+    return {
+      source: null,
+      plugin: undefined,
+      mappedFiles,
+      generatedFiles,
+      dist: resolve(
+        import.meta.dirname,
+        "../../..",
+        ".compose/node_modules",
+        MOTION_PACKAGE,
+        "dist",
+      ),
+    };
   if (!compositionFile) throw new Error("Motion package maps require a composition");
   const stage = resolve(motionPackageMaps);
   const dist = resolve(
@@ -53,6 +66,7 @@ export function packageMaps() {
   }
   const plugin: Plugin = {
     name: "od:motion-package-maps",
+    apply: "build",
     enforce: "pre",
     load(id) {
       const input = id.replace(/\?worker_file(?:&.*)?$/, "");
@@ -83,7 +97,7 @@ export function packageMaps() {
       return { code, map };
     },
   };
-  return { source: manifest.sourceCommit, plugin, mappedFiles, generatedFiles };
+  return { source: manifest.sourceCommit, plugin, mappedFiles, generatedFiles, dist };
 }
 
 export function motionOriginalSource(path: string) {

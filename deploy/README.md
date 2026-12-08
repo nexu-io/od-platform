@@ -226,6 +226,8 @@ simulated expiry. No external product services are needed.
 
 To include the pinned Motion package in the two images, supply
 `OD_RELEASE_TEST_MOTION_TARBALL` and `OD_RELEASE_TEST_MOTION_SOURCE`.
+Keep the exact private package maps next to the tarball in `motion-package-sourcemaps/`
+or set `OD_RELEASE_TEST_MOTION_PACKAGE_MAPS` to that private directory.
 The browser exercise uses an empty local registry to isolate shell releases.
 Motion API deployments can separately identify their own backend revision
 with a product-specific header such as `x-od-motion-release`; the gateway

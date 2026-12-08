@@ -5,7 +5,7 @@ import { MOTION_PRODUCT, MOTION_RELEASES_PATH } from "../registry/motion-deliver
 import { readSymbolManifest, verifySymbolFiles } from "./lib/symbol-manifest.ts";
 
 const [stage, publicDir, motionDir, kind] = process.argv.slice(2);
-if (!stage || !publicDir || !motionDir || !kind)
+if (!stage || !publicDir || !motionDir || !kind || !["b4", "remote", "host"].includes(kind))
   throw new Error(
     "Usage: check-symbol-sentinels.ts <stage> <public-dir> <motion-dir> <b4|remote|host>",
   );

@@ -404,3 +404,25 @@ it("rejects a mismatched private package map before writing a composed artifact"
   expect(existsSync(outDir)).toBe(false);
   expect(existsSync(symbolsDir)).toBe(false);
 }, 30_000);
+
+it("stages an artifact-only release explicitly without building a host", () => {
+  using dir = tempDirectory("compose-motion-artifact-only-");
+  const { tarball } = fixtureTarball(dir.path, true, true);
+  const outDir = join(dir.path, "shell");
+  const artifact = join(dir.path, "release");
+  const remoteSymbolsDir = join(dir.path, "remote-symbols");
+  composeMotion({
+    tarball,
+    outDir,
+    artifact,
+    remoteSymbolsDir,
+    mode: "artifact",
+    source: "a".repeat(40),
+    buildDependencies: false,
+  });
+  expect(existsSync(outDir)).toBe(false);
+  const release = JSON.parse(readFileSync(join(artifact, "release.json"), "utf8")) as {
+    version: string;
+  };
+  expect(readSymbolManifest(remoteSymbolsDir).release.digest).toBe(release.version);
+}, 30_000);

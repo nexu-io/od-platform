@@ -89,6 +89,7 @@ export function verifySymbolFiles(stage: string, manifest: SymbolManifest, publi
     const js = readFileSync(join(stage, file));
     const map = readFileSync(join(stage, file + ".map"));
     if (
+      typeof receipt.debugId !== "string" ||
       sha256(js) !== receipt.jsSha256 ||
       sha256(map) !== receipt.mapSha256 ||
       finalDebugId(js.toString()) !== receipt.debugId ||

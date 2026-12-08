@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import SentryCli from "@sentry/cli";
 import { parseAst, type Plugin, type Rolldown } from "vite";
-import { MOTION_PACKAGE, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import {
   debugIdBanner,
@@ -22,7 +22,6 @@ import { hasSourceMapDirective } from "../../../scripts/lib/symbol-comments.ts";
 import { motionOriginalSource, packageMaps } from "./package-maps.ts";
 
 const repository = resolve(import.meta.dirname, "../../..");
-const stagedPackage = `.compose/node_modules/${MOTION_PACKAGE}/dist/`;
 
 function debugIds(): Plugin {
   return {
@@ -61,7 +60,7 @@ function sourceRef() {
 
 type MapJson = Omit<Rolldown.SourceMap, "toString" | "toUrl"> & { sourceRoot?: string };
 
-function sanitizeMap(map: MapJson, path: string, mappedFiles: Set<string>) {
+function sanitizeMap(map: MapJson, path: string, dist: string, mappedFiles: Set<string>) {
   const owners = new Set<string>();
   if (map.sourceRoot) throw new Error("Unexpected final sourceRoot");
   delete map.sourceRoot;
@@ -73,14 +72,14 @@ function sanitizeMap(map: MapJson, path: string, mappedFiles: Set<string>) {
       owners.add(MOTION_PRODUCT);
       return `app:///${MOTION_PRODUCT}/${original}`;
     }
+    if (isWithin(dist, absolute)) {
+      const file = relative(dist, absolute).replace(/\?worker_file(?:&.*)?$/, "");
+      if (mappedFiles.has(file)) throw new Error(`Unchained Motion package map: ${file}`);
+      owners.add(MOTION_PRODUCT);
+      return `app:///${MOTION_PRODUCT}/packages/motion/dist/${file}`;
+    }
     if (isWithin(repository, absolute)) {
       const name = relative(repository, absolute);
-      if (name.startsWith(stagedPackage)) {
-        const file = name.slice(stagedPackage.length);
-        if (mappedFiles.has(file)) throw new Error(`Unchained Motion package map: ${file}`);
-        owners.add(MOTION_PRODUCT);
-        return `app:///${MOTION_PRODUCT}/packages/motion/dist/${file}`;
-      }
       owners.add(name.startsWith("node_modules/") ? "dependency" : "shell");
       return `app:///platform/${name}`;
     }
@@ -93,6 +92,7 @@ function sanitizeMap(map: MapJson, path: string, mappedFiles: Set<string>) {
 function hasOriginalCode(
   chunk: Rolldown.OutputChunk,
   context: Rolldown.PluginContext,
+  dist: string,
   generatedFiles: Set<string>,
 ) {
   return Object.entries(chunk.modules).some(([id, module]) => {
@@ -100,8 +100,7 @@ function hasOriginalCode(
       id.startsWith("\0") ||
       module.renderedLength === 0 ||
       !/\.[cm]?[jt]sx?$/.test(id) ||
-      (generatedFiles.has(relative(repository, id).slice(stagedPackage.length)) &&
-        relative(repository, id).startsWith(stagedPackage))
+      (isWithin(dist, id) && generatedFiles.has(relative(dist, id)))
     )
       return false;
     const code = context.getModuleInfo(id)?.code;
@@ -117,7 +116,7 @@ function hasOriginalCode(
 
 function stageSymbols(
   product: SymbolManifest["release"]["product"],
-  { source: motionSource, mappedFiles, generatedFiles }: ReturnType<typeof packageMaps>,
+  { source: motionSource, dist, mappedFiles, generatedFiles }: ReturnType<typeof packageMaps>,
   stageDirectory?: string,
 ): Plugin {
   const buildId = randomUUID();
@@ -192,10 +191,10 @@ function stageSymbols(
           if (
             !map.sources.length &&
             item.type === "chunk" &&
-            hasOriginalCode(item, this, generatedFiles)
+            hasOriginalCode(item, this, dist, generatedFiles)
           )
             this.error(`Missing original-code map: ${item.fileName}`);
-          const owner = sanitizeMap(map, join(output, mapFile), mappedFiles);
+          const owner = sanitizeMap(map, join(output, mapFile), dist, mappedFiles);
           map.debugId = debugId;
           const content = JSON.stringify(map);
           manifest.files[item.fileName] = {
