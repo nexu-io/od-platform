@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import { packageProducts } from "virtual:od-products";
 import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
+import { assertDesktopPreviewAllowed } from "./desktop/pr-preview.ts";
 import { discoverDesktop } from "./desktop/host.ts";
 import { syncDesktopLocale } from "./desktop/locale.ts";
 import { connectDesktopMenu } from "./desktop/menu.ts";
@@ -27,6 +28,7 @@ import { createPersistence } from "./storage/persistence.ts";
 import { bindTheme, createTheme } from "./styles/theme.ts";
 import "./styles/shell.css";
 
+assertDesktopPreviewAllowed(window);
 const container = document.getElementById("root");
 if (!container) throw new Error("#root is missing from index.html");
 

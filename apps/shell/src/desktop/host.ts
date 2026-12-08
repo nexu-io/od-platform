@@ -1,4 +1,5 @@
 import { isPlainObject } from "@opendesignai/contracts";
+import { isPrPreviewHost } from "../../../../registry/pr-preview.ts";
 
 type Descriptor = {
   methods?: unknown;
@@ -52,6 +53,8 @@ async function bounded<T>(action: () => Promise<T>, timeout: number): Promise<T 
 
 export async function discoverDesktop(browser: Window): Promise<DesktopHost | undefined> {
   if (browser.parent !== browser) return;
+  const origin = browser.location.origin;
+  if (URL.canParse(origin) && isPrPreviewHost(new URL(origin))) return;
   const bridge: unknown = Reflect.get(browser, "__OPENMOTION_HOST__");
   if (!isBridge(bridge)) return;
   const discovery = await bounded(

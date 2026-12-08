@@ -2,6 +2,7 @@ import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
 import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-schema.ts";
+import { isPrPreviewPath } from "../../../registry/pr-preview.ts";
 import { RELEASE_HEADER } from "../../../registry/release.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
@@ -10,12 +11,20 @@ import migration from "../../../registry/migration.json" with { type: "json" };
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import { serveMotionFile } from "./motion-store.ts";
+import {
+  registerPreviewRoutes,
+  stripPrPreviewRequest,
+  stripPrPreviewResponse,
+  type PreviewRoutes,
+} from "./pr-preview.ts";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
 import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
+  deployment?: string;
+  prPreview?: PreviewRoutes<GatewayEnv>;
   localRouting?: { product?: string; prefixes: readonly string[] };
   shellDir?: string;
   motionStore?: string;
@@ -49,6 +58,7 @@ const GATEWAY_RESOURCES = new Set([
 export function gatewayOwnsPath(path: string, prefixes: readonly string[]): boolean {
   return (
     GATEWAY_RESOURCES.has(path) ||
+    isPrPreviewPath(path) ||
     [API_PATH, ...SERVICE_PREFIXES, ...prefixes].some(
       (prefix) => path === prefix || path.startsWith(`${prefix}/`),
     )
@@ -100,6 +110,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (isPageNavigation(c)) return c.html(unavailableDocument, 503, NO_STORE);
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
+  registerPreviewRoutes(app, options.deployment ?? "", options.prPreview);
   const store = options.motionStore;
   const motion =
     options.registry.motionDelivery && store && options.shellDir
@@ -150,6 +161,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         signal,
         customFetch(request) {
           setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
+          stripPrPreviewRequest(request.headers);
           filterSharedCookies(request.headers, sharedCookieNames, allowedSharedCookie);
           return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },
@@ -164,6 +176,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       clearTimeout(timer);
     }
 
+    stripPrPreviewResponse(response.headers);
     scopeCookies(response.headers, incoming.pathname, prefix, allowedSharedCookie);
     rewriteLocation(response.headers, target, prefix, incoming);
     response.headers.delete(RELEASE_HEADER);

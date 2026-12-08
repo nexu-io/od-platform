@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { PR_PREVIEW_HOST } from "../../../../registry/pr-preview.ts";
 import { discoverDesktop, openDesktopPricing } from "./host.ts";
 
 function browserFixture() {
@@ -39,6 +40,15 @@ function browserFixture() {
 }
 
 describe("native discovery", () => {
+  it("never reads the bridge on the reserved PR preview host", async () => {
+    const { browser, bridge } = browserFixture();
+    Object.assign(browser.location, { origin: `https://${PR_PREVIEW_HOST}` });
+    const readBridge = vi.fn<() => unknown>(() => bridge);
+    Object.defineProperty(browser, "__OPENMOTION_HOST__", { get: readBridge });
+    expect(await discoverDesktop(browser)).toBeUndefined();
+    expect(readBridge).not.toHaveBeenCalled();
+  });
+
   it("gates methods and events by negotiated major, availability and descriptor membership", async () => {
     const { browser, bridge, stop } = browserFixture();
     const host = (await discoverDesktop(browser))!;
