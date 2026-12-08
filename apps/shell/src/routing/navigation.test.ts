@@ -50,6 +50,7 @@ function setup(href: string, mounted: string | null, index: number | null = 1) {
     }),
   };
   const goBack = vi.fn<() => void>();
+  const afterProductLeave = vi.fn<() => void>();
   const navigation = createNavigation({
     router,
     history,
@@ -57,13 +58,25 @@ function setup(href: string, mounted: string | null, index: number | null = 1) {
     guards,
     products: ["alpha", "beta"],
     goBack,
+    afterProductLeave,
   });
   const traverse = (to: string, delta = -1) => {
     const attempt: PopAttempt = { from: new URL(current, ORIGIN), to: new URL(to, ORIGIN), delta };
     const resume = vi.fn<() => Promise<boolean>>(async () => true);
     return { decision: popHandler?.(attempt, resume), resume };
   };
-  return { navigation, router, history, guards, ask, emitted, unmount, traverse, goBack };
+  return {
+    navigation,
+    router,
+    history,
+    guards,
+    ask,
+    emitted,
+    unmount,
+    traverse,
+    goBack,
+    afterProductLeave,
+  };
 }
 
 async function settled() {
@@ -80,19 +93,26 @@ describe("createNavigation", () => {
   });
 
   it("tells the mounted product before it leaves, and honours a kept guard", async () => {
-    const { navigation, router, guards, ask, emitted } = setup("/alpha/editor", "alpha");
+    const { navigation, router, guards, ask, emitted, unmount, afterProductLeave } = setup(
+      "/alpha/editor",
+      "alpha",
+    );
     guards.set("alpha", { message: "Unsaved" });
     ask.mockReturnValue(false);
     navigation.navigate("/beta");
     await vi.waitFor(() => expect(ask).toHaveBeenCalledWith("Unsaved"));
     expect(emitted).toEqual(["leaveRequested"]);
     expect(router.navigate).not.toHaveBeenCalled();
+    expect(afterProductLeave).not.toHaveBeenCalled();
 
     ask.mockReturnValue(true);
     navigation.navigate("/beta", { replace: true });
     await vi.waitFor(() =>
       expect(router.navigate).toHaveBeenCalledWith("/beta", { replace: true }),
     );
+    expect(afterProductLeave).not.toHaveBeenCalled();
+    unmount();
+    await vi.waitFor(() => expect(afterProductLeave).toHaveBeenCalledOnce());
   });
 
   it("navigates directly from a shell page", async () => {

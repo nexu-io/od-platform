@@ -4,6 +4,7 @@ import {
   RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
 } from "@opendesignai/contracts";
+import { shellFetch } from "@opendesignai/shell-sdk";
 import {
   readShellRuntimeSettings,
   type ShellRuntimeSettings,
@@ -44,7 +45,7 @@ export function readInlineRegistry(doc: Document): ShellRegistry | undefined {
 }
 
 export async function loadRegistry(
-  fetchImpl: Fetch = fetch,
+  fetchImpl: Fetch = shellFetch,
   timeoutMs: number = REGISTRY_TIMEOUT_MS,
 ): Promise<ShellRegistry | undefined> {
   const registry = await readWithDeadline(fetchImpl, timeoutMs);

@@ -155,6 +155,16 @@ jobs:
           printf '### Gateway image\n\n    %s@%s\n\nTag: `sha-%s%s`. Motion revision: `%s`.\n' "$IMAGE" "$digest" "$GITHUB_SHA" "$suffix" "$motion" >> "$GITHUB_STEP_SUMMARY"
           printf 'digest=%s\nmotion=%s\n' "$digest" "$motion" >> "$GITHUB_OUTPUT"
 
+  archive:
+    name: Archive gateway assets
+    needs: publish
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/archive-gateway-assets.yml
+    with:
+      digest: ${{ needs.publish.outputs.digest }}
+
   smoke:
     name: Smoke test the published gateway image
     needs: publish
@@ -191,7 +201,7 @@ jobs:
 
   register:
     name: Register Orbit release
-    needs: [publish, smoke]
+    needs: [publish, smoke, archive]
     if: >-
       ${{ needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' &&
           vars.ORBIT_OD_GRA_APP_ID != '' && inputs.gra_predecessor_digest != '' }}

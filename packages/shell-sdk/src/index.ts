@@ -28,9 +28,11 @@ import {
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
 import type { CampaignPlacement } from "../../../registry/campaign-types.ts";
+import { shellFetch } from "./fetch.ts";
 import { invoke, invokeLeaveConfirmation } from "./invoke.ts";
 
 export type { CampaignPlacement };
+export { shellFetch, subscribeReleaseMismatch } from "./fetch.ts";
 
 export type {
   CapabilityId,
@@ -77,6 +79,8 @@ export interface CampaignsClient {
 
 export interface ShellSdk {
   bridge: UniversalHostBridge;
+  /** A same-origin gateway fetch carrying the document release ID. */
+  fetch?: typeof shellFetch;
   /** True when the shell offers the capability with status `available` or `degraded`. */
   available(id: CapabilityId): boolean;
   session: CapabilityClient<"session@1">;
@@ -158,6 +162,7 @@ function sdkForBridge(
 ): ShellSdk {
   return Object.freeze({
     bridge,
+    fetch: shellFetch,
     available,
     session: client(bridge, "session@1"),
     billing: client(bridge, "billing@1"),

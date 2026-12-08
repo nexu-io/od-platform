@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -160,10 +161,13 @@ it("binds each document to one release and keeps old URLs available across rollb
   expect(refusedOffer.stderr).toContain("missing-required-capabilities");
   expect((await readMotionPointer(store)).active).toBeNull();
 
+  const releaseId = `sha256:${"d".repeat(64)}`;
+  const releaseMeta = `<meta name="od-release" content="${releaseId}">`;
   const app = createGateway({
     registry,
     shellDir,
     motionStore: store,
+    releaseId,
     shellHeaders: {
       preconnectOrigins: [],
       originAgentCluster: false,
@@ -191,15 +195,19 @@ it("binds each document to one release and keeps old URLs available across rollb
   const html = await settings.text();
   const map = /<script type="importmap">(.*?)<\/script>/.exec(html)?.[1] ?? "";
   expect(map).toContain(a.version);
+  expect(map).not.toContain(releaseId);
+  expect(html).toContain(releaseMeta);
+  expect(settings.headers.get("x-od-release")).toBe(releaseId);
   expect(html.indexOf(map)).toBeLessThan(html.indexOf('type="module"'));
   expect(html).toContain(MOTION_RELEASE_SCRIPT);
   expect(html).not.toContain("modulepreload");
+  const cspHash = `'sha256-${createHash("sha256").update(map).digest("base64")}'`;
   expect(
     settings.headers
       .get("Content-Security-Policy")
       ?.split(",")
-      .map((value) => value.match(/'sha256-[^']+'/g)?.length),
-  ).toEqual([1, 1]);
+      .map((value) => value.match(/'sha256-[^']+'/g)),
+  ).toEqual([[cspHash], [cspHash]]);
   expect(await (await app.request("/__od/registry")).text()).not.toContain(a.version);
 
   switchTo(a.version, b.version);
@@ -228,9 +236,9 @@ it("binds each document to one release and keeps old URLs available across rollb
   expect((await app.request("/assets/shared-87654321.js")).status).toBe(200);
   switchTo(b.version, a.version);
   await host(shellDir, "20.0.0");
-  expect(await (await app.request("/motion/explore")).text()).toContain(
-    "od-motion-release-mismatch",
-  );
+  const mismatch = await (await app.request("/motion/explore")).text();
+  expect(mismatch).toContain("od-motion-release-mismatch");
+  expect(mismatch).toContain(releaseMeta);
   switchTo(a.version, "b4");
   expect(await (await app.request("/motion/explore")).text()).not.toContain('type="importmap"');
   const pointer = await readMotionPointer(store);

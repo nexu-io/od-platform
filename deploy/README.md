@@ -90,6 +90,27 @@ earlier image also restore its own retention set. Tabs loaded from a newer relea
 can fail to load its chunks after rollback. Check asset coverage against the
 active image before a cutover or rollback.
 
+### gr-a gateway asset archive
+
+At rollout, set the `OD_ASSET_ARCHIVE_MODE` Actions repository variable to
+`required`. The main publication then uses the gr-a defaults below. The
+corresponding Actions variables can override those values.
+
+| Setting                           | gr-a value                                                              |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| `OD_ASSET_ARCHIVE_BUCKET`         | `refly-test-od-gateway-assets-186593931982`                             |
+| `OD_ASSET_ARCHIVE_REGION`         | `us-east-1`                                                             |
+| `OD_ASSET_ARCHIVE_WRITE_ROLE_ARN` | `arn:aws:iam::186593931982:role/refly-test-od-gateway-assets-publisher` |
+
+Verify that a main publication has archived the candidate image's assets
+before rolling out the gateway. In Orbit, use the reviewed chart revision and
+the `gateway.assetArchive` values from the gr-a overlay. That binds the
+`od-gra-gateway` ServiceAccount in `orbit-od-gra-7814669a` to the reader role
+`arn:aws:iam::186593931982:role/refly-test-od-gateway-assets-reader` and exposes
+the bucket, region, and pinned release digest to the gateway. Recheck the exact
+namespace before rollout if the lane has been recreated.
+[gr-a chart changes](https://code.powerformer.net/infra/apps/pulls/1666)
+
 ### gr-a gateway registration
 
 Use the Orbit observation to pin the currently deployed gateway, even when that image

@@ -1,3 +1,4 @@
+import { shellFetch } from "@opendesignai/shell-sdk";
 import { isPlainObject, type BillingSummary, type SessionAccount } from "@opendesignai/contracts";
 import { billingSummary } from "../billing/summary.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
@@ -94,7 +95,7 @@ function signedOut(raw: unknown): AccountSummary {
 export function sessionApi(
   product: string | undefined,
   auth: string | undefined,
-  send: typeof fetch = fetch,
+  send: typeof fetch = shellFetch,
 ) {
   const summary = serviceEndpoint(product, "account/summary");
   const workspace = serviceEndpoint(product, "account/workspaces/switch");

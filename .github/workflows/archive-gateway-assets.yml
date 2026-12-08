@@ -1,0 +1,83 @@
+name: Archive gateway assets
+
+on:
+  workflow_call:
+    inputs:
+      digest:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  archive:
+    name: Archive the published image assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DIGEST: ${{ inputs.digest }}
+      OD_ASSET_ARCHIVE_BUCKET: ${{ vars.OD_ASSET_ARCHIVE_BUCKET || (vars.OD_ASSET_ARCHIVE_MODE == 'required' && 'refly-test-od-gateway-assets-186593931982') || '' }}
+      OD_ASSET_ARCHIVE_REGION: ${{ vars.OD_ASSET_ARCHIVE_REGION || (vars.OD_ASSET_ARCHIVE_MODE == 'required' && 'us-east-1') || '' }}
+      ARCHIVE_ROLE: ${{ vars.OD_ASSET_ARCHIVE_WRITE_ROLE_ARN || (vars.OD_ASSET_ARCHIVE_MODE == 'required' && 'arn:aws:iam::186593931982:role/refly-test-od-gateway-assets-publisher') || '' }}
+      ARCHIVE_MODE: ${{ vars.OD_ASSET_ARCHIVE_MODE || 'optional' }}
+    steps:
+      - name: Validate archive configuration
+        id: config
+        env:
+          CALLER: ${{ github.workflow_ref }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "Gateway asset archive skipped outside main." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$CALLER" != nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main ]]; then
+            echo "::error::Only the main gateway publication may archive assets."
+            exit 1
+          fi
+          if [[ "$ARCHIVE_MODE" != optional && "$ARCHIVE_MODE" != required ]]; then
+            echo "::error::OD_ASSET_ARCHIVE_MODE must be optional or required."
+            exit 1
+          fi
+          if [[ -z "$OD_ASSET_ARCHIVE_BUCKET" || -z "$OD_ASSET_ARCHIVE_REGION" || -z "$ARCHIVE_ROLE" ]]; then
+            if [[ "$ARCHIVE_MODE" == required ]]; then
+              echo "::error::Gateway asset archive requires bucket, region and write role."
+              exit 1
+            fi
+            echo "Gateway asset archive skipped (optional mode, missing bucket, region or role)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid gateway image digest."
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Extract the current assets
+        if: steps.config.outputs.enabled == 'true'
+        run: |
+          image="ghcr.io/nexu-io/od-platform-gateway@$DIGEST"
+          docker pull "$image"
+          container=$(docker create "$image")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          mkdir "$RUNNER_TEMP/gateway-assets"
+          docker cp "$container:/app/shell/assets/." "$RUNNER_TEMP/gateway-assets/"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          role-to-assume: ${{ env.ARCHIVE_ROLE }}
+          aws-region: ${{ env.OD_ASSET_ARCHIVE_REGION }}
+          role-session-name: gateway-archive-${{ github.run_id }}
+      - name: Upload immutable assets
+        if: steps.config.outputs.enabled == 'true'
+        run: node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway-assets"

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  isInAppPath,
   negotiate,
   toCapabilityId,
   validateManifest,
@@ -16,7 +17,7 @@ import {
   sharedSpecifiers,
   type SharedSpecifier,
 } from "../../../registry/motion-delivery.ts";
-import { serviceEndpoint } from "../../shell/src/service.ts";
+import { serviceEndpoint } from "../../../registry/service-endpoint.ts";
 import { HASHED_ASSET } from "../../../registry/shell-assets.ts";
 
 interface RouteResources {
@@ -187,7 +188,9 @@ export function checkMotionHost(
   service: string | undefined,
 ) {
   const offer =
-    host.offers[serviceEndpoint(service, "account/summary") ? "connected" : "standalone"];
+    host.offers[
+      serviceEndpoint(service, "account/summary", isInAppPath) ? "connected" : "standalone"
+    ];
   const result = negotiate(release.manifest, offer);
   if (!result.load) {
     throw new Error(

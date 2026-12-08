@@ -11,6 +11,7 @@ import { packageLoader } from "./products/sources.ts";
 import { loadRegistry, readInlineRegistry } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
 import { createNavigation } from "./routing/navigation.ts";
+import { watchReleaseMismatch } from "./routing/release.ts";
 import { createShell } from "./shell.ts";
 import { installShellTelemetry } from "./tracking/shell-events.ts";
 import { chunkReloadNotice } from "./ui/chunk-reload-notice.ts";
@@ -90,6 +91,7 @@ telemetry = installShellTelemetry(shell);
 if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
   telemetry.preloadError("abandoned", "motion-release");
 }
+const release = watchReleaseMismatch(shell, telemetry.releaseMismatch);
 currentMessages = () => shell.i18n.getSnapshot().messages;
 const startupProduct = shell.products.find(
   (product) => product.source?.kind === "remote" && hasInjectedStartup(product.name),
@@ -106,6 +108,7 @@ shell.navigation = createNavigation({
   guards: shell.guards,
   products: shell.products.map((product) => product.name),
   goBack: () => window.history.back(),
+  afterProductLeave: release.afterProductLeave,
 });
 window.addEventListener("beforeunload", (event) => {
   const product = shell.sessions.mounted();

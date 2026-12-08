@@ -7,23 +7,34 @@ import type { Env, MiddlewareHandler } from "hono";
 import { getMimeType } from "hono/utils/mime";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
-import { HASHED_ASSET, RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
+import {
+  HASHED_ASSET,
+  IMMUTABLE_ASSET_CACHE,
+  RETAINED_ASSETS,
+} from "../../../registry/shell-assets.ts";
 import {
   compileRedirects,
   isShellPage,
   matchRedirect,
   type RedirectTable,
 } from "../../../registry/shell-routes.ts";
+import type { AssetArchive } from "./asset-archive.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
 import { withImportMapHash, type MotionStartupReader } from "./motion-document.ts";
 import migration from "./migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
+import { withReleaseMeta } from "./release.ts";
 
 export interface ShellHeaders {
   preconnectOrigins: readonly string[];
   originAgentCluster: boolean;
   documentHeaders?: Readonly<Record<string, string>>;
+}
+
+interface ShellOptions extends Partial<ShellHeaders> {
+  assetArchive?: AssetArchive | undefined;
+  releaseId?: string | undefined;
 }
 
 const RESERVED_PATH =
@@ -88,7 +99,7 @@ export function serveShell<E extends Env>(
   root: string,
   registry: PublishedRegistry,
   campaigns: ReturnType<typeof campaignSource>,
-  headers?: ShellHeaders,
+  headers?: ShellOptions,
   motion?: MotionStartupReader,
 ): MiddlewareHandler<E> {
   const products = new Set(registry.products.map(({ name }) => name));
@@ -112,10 +123,14 @@ export function serveShell<E extends Env>(
     }
     let file =
       path !== "/" && !INVALID_STATIC_PATH.test(path) ? resolveShellFile(rootDir, path) : undefined;
-    if (file === undefined && HASHED_ASSET.test(path) && !INVALID_STATIC_PATH.test(path)) {
+    const hashed = HASHED_ASSET.test(path) && !INVALID_STATIC_PATH.test(path);
+    if (file === undefined && hashed) {
       file = resolveShellFile(rootDir, join(RETAINED_ASSETS, path));
     }
     if (file === null) return next();
+    if (!file && headers?.assetArchive && hashed) {
+      return headers.assetArchive(c.req.raw, path);
+    }
     const indexPath = join(rootDir, "index.html");
     const location = !file || file.filename === indexPath ? new URL(c.req.url) : undefined;
     const documentPath = location?.pathname ?? path;
@@ -148,16 +163,15 @@ export function serveShell<E extends Env>(
         snapshot,
         notFound ? undefined : motion,
       );
+      if (!rendered && headers?.releaseId)
+        rendered = { html, preload: [], importMapHash: undefined };
     }
     let response: Response | void;
     if (rendered) {
-      response = c.newResponse(
-        c.req.method === "HEAD" ? null : rendered.html,
-        notFound ? 404 : 200,
-        {
-          "Content-Length": String(Buffer.byteLength(rendered.html)),
-        },
-      );
+      const html = withReleaseMeta(rendered.html, headers?.releaseId);
+      response = c.newResponse(c.req.method === "HEAD" ? null : html, notFound ? 404 : 200, {
+        "Content-Length": String(Buffer.byteLength(html)),
+      });
       for (const href of rendered.preload) {
         response.headers.append("Link", `<${href}>; rel="modulepreload"; crossorigin`);
       }
@@ -177,7 +191,7 @@ export function serveShell<E extends Env>(
       if (mime.startsWith("text/html")) {
         cache = "no-store";
         if (headers && (response.ok || notFound) && isIndex) {
-          for (const origin of headers.preconnectOrigins) {
+          for (const origin of headers.preconnectOrigins ?? []) {
             response.headers.append("Link", `<${origin}>; rel="preconnect"; crossorigin`);
           }
           if (headers.originAgentCluster) response.headers.set("Origin-Agent-Cluster", "?1");
@@ -192,7 +206,7 @@ export function serveShell<E extends Env>(
         if (country && /^(?:[A-Z]{2}|T1)$/.test(country)) timing.push(`odCountry;desc=${country}`);
         response.headers.append("Server-Timing", timing.join(", "));
       } else if (!response.ok) cache = "no-store";
-      else if (HASHED_ASSET.test(path)) cache = "public, max-age=31536000, immutable";
+      else if (hashed) cache = IMMUTABLE_ASSET_CACHE;
       response.headers.set("Cache-Control", cache);
     }
     return response;

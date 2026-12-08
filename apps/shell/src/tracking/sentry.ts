@@ -6,11 +6,13 @@ type SentryOptions = NonNullable<Parameters<typeof init>[0]>;
 type TransactionEvent = Parameters<NonNullable<SentryOptions["beforeSendTransaction"]>>[0];
 const navigationAttributes = new Set(["country", "colo", "cache_status"]);
 const preloadAttributes = new Set(["unsaved", "outcome", "first_in_session"]);
+const noAttributes = new Set<string>();
 const recoveryAttributes = new Set(["unsaved", "outcome"]);
 
 function rumAttributes(name: string) {
   if (name.startsWith("od.shell.navigation.")) return navigationAttributes;
   if (name === "od.shell.preload_error") return preloadAttributes;
+  if (name === "od.shell.release_mismatch") return noAttributes;
   if (name === "od.shell.preload_retry_success") return recoveryAttributes;
 }
 

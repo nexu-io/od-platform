@@ -43,7 +43,7 @@ export function installShellTelemetry(shell: Shell) {
     void tracking.flushOnHide().catch(warnDelivery);
   };
 
-  const preloadError = installRum(shell, startSentry(shell.telemetry.sentry, tracking.allowed));
+  const rum = installRum(shell, startSentry(shell.telemetry.sentry, tracking.allowed));
   window.addEventListener("storage", (event) => {
     if (event.key === storageKey("shell", CONSENT_KEY) || event.key === null)
       tracking.syncConsent();
@@ -105,7 +105,7 @@ export function installShellTelemetry(shell: Shell) {
 
   capture({ event: "session_start" });
   return {
-    preloadError,
+    ...rum,
     uncheckedTraversal(traversal: { from: string; fromHasIndex: boolean; toHasIndex: boolean }) {
       const { from, fromHasIndex, toHasIndex } = traversal;
       const event = "traversal_without_index";

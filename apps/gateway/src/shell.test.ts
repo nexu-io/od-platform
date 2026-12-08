@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import { RETAINED_ASSETS } from "../../../registry/shell-assets.ts";
 import { createGateway } from "./app.ts";
@@ -45,6 +45,53 @@ describe("gateway shell", () => {
       expect(document).toContain('<div id="root"></div>');
       expect(document).not.toContain("data-od-startup-style");
     }
+  });
+
+  it("checks local and retained assets before looking up a missing hashed asset", async () => {
+    const assetArchive = vi.fn<(request: Request, path: string) => Promise<Response>>(
+      async () => new Response("archived script"),
+    );
+    const app = createGateway({ registry, shellDir, assetArchive });
+    expect(await (await app.request("/assets/app-aB2_cD3-.js")).text()).toBe("fixture script");
+    expect(await (await app.request("/assets/old-12345678.js")).text()).toBe("old chunk");
+    for (const path of [
+      "/assets/unhashed.js",
+      "/assets/other%2Fasset-12345678.js",
+      "/assets/external-12345678.js",
+    ]) {
+      const result = await app.request(path);
+      expect(result.status).toBe(404);
+      expect(result.headers.get("cache-control")).toBe("no-store");
+    }
+    expect(assetArchive).not.toHaveBeenCalled();
+    expect(await (await app.request("/assets/archived-A1234567.js")).text()).toBe(
+      "archived script",
+    );
+    expect(assetArchive).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Request),
+      "/assets/archived-A1234567.js",
+    );
+  });
+
+  it("marks the registry and rendered HTML with the same image digest", async () => {
+    const startupDir = join(tempDir, "release-shell");
+    await mkdir(startupDir);
+    await writeFile(
+      join(startupDir, "index.html"),
+      '<!doctype html><head><title>Shell</title></head><body><div id="root"></div></body>',
+    );
+    const releaseId = `sha256:${"a".repeat(64)}`;
+    const app = createGateway({ registry, shellDir: startupDir, releaseId });
+    const response = await app.request("/");
+    expect(response.headers.get("x-od-release")).toBe(releaseId);
+    expect(await response.text()).toContain(`<meta name="od-release" content="${releaseId}">`);
+    expect((await app.request("/__od/registry")).headers.get("x-od-release")).toBe(releaseId);
+
+    const fallback = createGateway({ registry, shellDir, releaseId });
+    const minimal = await fallback.request("/");
+    expect(await minimal.text()).toBe(
+      `<!doctype html><meta name="od-release" content="${releaseId}"><title>Shell</title>`,
+    );
   });
 
   beforeAll(async () => {
