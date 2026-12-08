@@ -2,7 +2,8 @@
 
 `registry/contract-index.json` records the producer graph for publishable packages under
 `packages/`, including their versions, public exports and resolved inter-package dependencies.
-It fingerprints each producer's non-test source and build configuration, committed API snapshots
+It fingerprints each producer's non-test source and build configuration, transitively imported or
+re-exported repository files and inherited TypeScript configuration, committed API snapshots
 and published schema files by SHA-256. The index also fingerprints its own JSON schema in
 `registry/contract-index.schema.json`.
 
@@ -24,5 +25,7 @@ node scripts/contract-index.ts check <tag-or-commit>
 The generator uses repository-relative paths, sorted file names and raw file bytes. The source
 index contains no timestamps or commit identifier, so it can be committed without a circular
 hash dependency. A release index can bind these bytes, the full commit SHA and the packed
-artifacts once they exist. The graph covers package-owned contract inputs. The commit identifies
-other repository inputs, such as the shell bundled into dev-runtime and the workspace lockfile.
+artifacts once they exist. The graph follows repository-relative module imports, including SDK
+registry inputs, gateway code imported by dev-runtime and the shared shell offer/build helpers.
+The generator validates against the JSON schema. The separately built Vite shell embedded in
+dev-runtime and workspace toolchain inputs are identified by the commit and release artifacts.

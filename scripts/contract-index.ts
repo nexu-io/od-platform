@@ -13,7 +13,7 @@ const [command, ref, ...rest] = process.argv.slice(2);
 if (
   rest.length ||
   !["generate", "update", "check"].includes(command ?? "") ||
-  (ref && command === "update")
+  (ref !== undefined && command === "update")
 ) {
   throw new Error(
     "Usage: node scripts/contract-index.ts generate [tag-or-commit] | update | check [tag-or-commit]",

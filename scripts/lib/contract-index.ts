@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
+import { join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import Ajv2020 from "ajv/dist/2020.js";
+import { parseSync, Visitor } from "oxc-parser";
 import { isRecord } from "../../registry/motion-delivery.ts";
 
 export const sourceIndexPath = "registry/contract-index.json";
@@ -28,14 +30,32 @@ export function repositoryCommit(root: string, ref: string) {
 
 export function repositoryFiles(root: string, ref?: string) {
   const commit = ref === undefined ? undefined : repositoryCommit(root, ref);
+  const records = commit
+    ? git(root, "ls-tree", "-r", "-z", commit).toString().split("\0").filter(Boolean)
+    : [];
+  const modes = new Map(
+    records.map((record) => {
+      const tab = record.indexOf("\t");
+      return [record.slice(tab + 1), record.slice(0, 6)];
+    }),
+  );
   const listing = commit
-    ? git(root, "ls-tree", "-r", "--name-only", "-z", commit)
-    : git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z");
-  const files = [...new Set(listing.toString().split("\0").filter(Boolean))].toSorted();
+    ? [...modes.keys()]
+    : git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        .toString()
+        .split("\0")
+        .filter(Boolean);
+  const files = [...new Set(listing)].toSorted();
   return {
-    files: commit ? files : files.filter((file) => existsSync(join(root, file))),
+    files: commit
+      ? files
+      : files.filter((file) => lstatSync(join(root, file), { throwIfNoEntry: false })),
     read(file: string): Buffer {
-      if (commit) return git(root, "show", `${commit}:${file}`);
+      if (commit) {
+        if (!/^100(?:644|755)$/.test(modes.get(file) ?? ""))
+          throw new Error(`${file}: expected a regular Git file at ${commit}`);
+        return git(root, "show", `${commit}:${file}`);
+      }
       const path = join(root, file);
       if (!lstatSync(path).isFile()) throw new Error(`${file}: expected a regular file`);
       return readFileSync(path);
@@ -56,9 +76,18 @@ function string(value: unknown, file: string) {
   return value;
 }
 
+function readJson(bytes: Buffer | string, path: string): unknown {
+  try {
+    return JSON.parse(bytes.toString()) as unknown;
+  } catch (cause) {
+    throw new Error(`${path}: invalid JSON`, { cause });
+  }
+}
+
 function manifest(repo: RepositoryFiles, file: string) {
-  const pkg = object(JSON.parse(repo.read(file).toString()), file);
-  if (pkg.private === true || !isRecord(pkg.publishConfig)) return undefined;
+  const pkg = object(readJson(repo.read(file), file), file);
+  if (pkg.private === true) return undefined;
+  object(pkg.publishConfig, `${file}: publishConfig`);
   const name = string(pkg.name, `${file}: name`);
   return {
     file,
@@ -74,6 +103,54 @@ function fingerprints(repo: RepositoryFiles, files: string[]) {
   return Object.fromEntries(files.map((file) => [file, sha256(repo.read(file))]));
 }
 
+function sourceImports(file: string, bytes: Buffer): string[] {
+  if (/(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(file)) {
+    const config = object(readJson(bytes, file), file);
+    if (config.extends === undefined) return [];
+    const extended = Array.isArray(config.extends) ? config.extends : [config.extends];
+    return extended.map((value: unknown) => string(value, `${file}: extends`));
+  }
+  if (!/\.[cm]?[jt]sx?$/.test(file)) return [];
+  const { program, module, errors } = parseSync(file, bytes.toString());
+  if (errors.length) throw new Error(`${file}: cannot parse producer source`);
+  const imports = [
+    ...module.staticImports.map((entry) => entry.moduleRequest.value),
+    ...module.staticExports.flatMap((entry) =>
+      entry.entries.flatMap((declaration) =>
+        declaration.moduleRequest ? [declaration.moduleRequest.value] : [],
+      ),
+    ),
+  ];
+  if (module.dynamicImports.length) {
+    new Visitor({
+      ImportExpression(node) {
+        if (node.source.type === "Literal" && typeof node.source.value === "string")
+          imports.push(node.source.value);
+        if (node.source.type === "TemplateLiteral" && node.source.expressions.length === 0) {
+          const value = node.source.quasis[0]?.value.cooked;
+          if (value) imports.push(value);
+        }
+      },
+    }).visit(program);
+  }
+  return imports;
+}
+
+function sourceClosure(repo: RepositoryFiles, roots: string[]) {
+  const available = new Set(repo.files);
+  const sources = new Set(roots);
+  for (const file of sources) {
+    for (const specifier of sourceImports(file, repo.read(file))) {
+      if (!specifier.startsWith(".")) continue;
+      const target = posix.join(posix.dirname(file), specifier);
+      if (!available.has(target))
+        throw new Error(`${file}: unresolved producer input ${specifier} (${target})`);
+      sources.add(target);
+    }
+  }
+  return [...sources].toSorted();
+}
+
 function producerFiles(repo: RepositoryFiles, directory: string) {
   const files = repo.files.filter((file) => file.startsWith(`${directory}/`));
   const under = (prefix: string) =>
@@ -81,14 +158,17 @@ function producerFiles(repo: RepositoryFiles, directory: string) {
   return {
     sources: fingerprints(
       repo,
-      files.filter((file) => {
-        const relative = file.slice(directory.length + 1);
-        return (
-          (/^(?:src|scripts)\//.test(relative) &&
-            !/\.(?:test|fixture)\.[cm]?[jt]sx?$/.test(relative)) ||
-          /^(?:package\.json|tsconfig\.json|tsdown\.config\.ts)$/.test(relative)
-        );
-      }),
+      sourceClosure(
+        repo,
+        files.filter((file) => {
+          const relative = file.slice(directory.length + 1);
+          return (
+            (/^(?:src|scripts)\//.test(relative) &&
+              !/\.(?:test|fixture)\.[cm]?[jt]sx?$/.test(relative)) ||
+            /^(?:package\.json|tsconfig\.json|tsdown\.config\.ts)$/.test(relative)
+          );
+        }),
+      ),
     ),
     apiSnapshots: fingerprints(repo, under("api")),
     schemas: fingerprints(repo, under("schema")),
@@ -132,7 +212,19 @@ export function buildSourceIndex(repo: RepositoryFiles) {
       ];
     }),
   );
-  return { schema: 1, schemaSha256: sha256(repo.read(sourceSchemaPath)), producers };
+  const schemaBytes = repo.read(sourceSchemaPath);
+  const index = { schema: 1, schemaSha256: sha256(schemaBytes), producers };
+  try {
+    const schema = object(readJson(schemaBytes, sourceSchemaPath), sourceSchemaPath);
+    const validate = new Ajv2020({ strict: true, allErrors: true }).compile(schema);
+    if (!validate(index)) throw new Error(JSON.stringify(validate.errors));
+  } catch (cause) {
+    throw new Error(
+      `${sourceSchemaPath}: invalid source index schema or incompatible generated index`,
+      { cause },
+    );
+  }
+  return index;
 }
 
 function assertIndex(expected: unknown, actual: unknown, path: string) {
@@ -141,7 +233,7 @@ function assertIndex(expected: unknown, actual: unknown, path: string) {
       if (!Object.hasOwn(expected, key)) throw new Error(`${path}: stale or unknown key ${key}`);
     }
     for (const [key, value] of Object.entries(expected)) {
-      assertIndex(value, actual[key], `${path} → ${key}`);
+      assertIndex(value, Object.hasOwn(actual, key) ? actual[key] : undefined, `${path} → ${key}`);
     }
     return;
   }
@@ -154,7 +246,7 @@ function assertIndex(expected: unknown, actual: unknown, path: string) {
 export function verifySourceIndex(repo: RepositoryFiles) {
   const expected = buildSourceIndex(repo);
   const stored = repo.read(sourceIndexPath).toString();
-  const actual: unknown = JSON.parse(stored);
+  const actual = readJson(stored, sourceIndexPath);
   assertIndex(
     expected.schemaSha256,
     isRecord(actual) ? actual.schemaSha256 : undefined,
