@@ -4,6 +4,7 @@ import { proxy } from "hono/proxy";
 import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-schema.ts";
 import { isPrPreviewPath } from "../../../registry/pr-preview.ts";
 import { RELEASE_HEADER } from "../../../registry/release.ts";
+import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
@@ -83,6 +84,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
   app.notFound((c) => c.text("404 Not Found", 404, NO_STORE));
+  app.use(async (c, next) => {
+    if (SOURCE_MAP_PATH.test(c.req.path)) return c.notFound();
+    return next();
+  });
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;

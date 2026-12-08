@@ -3,7 +3,7 @@ import { finished } from "node:stream/promises";
 import { GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
 import { getMimeType } from "hono/utils/mime";
-import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
+import { HASHED_ASSET, IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
 import {
   archiveScheduler,
   type ArchiveFlight,
@@ -33,12 +33,14 @@ export function readAssetArchive(): AssetArchive | undefined {
     maxAttempts: 1,
     requestHandler,
   });
-  return archiveScheduler(
+  const archive = archiveScheduler(
     settings,
     (flight, close) => serveFlight(client, bucket, readTimeoutMs, flight, close),
     unavailable,
     report,
   );
+  return (request, path) =>
+    HASHED_ASSET.test(path) ? archive(request, path) : Promise.resolve(unavailable(404));
 }
 
 function report(outcome: string, observation: ArchiveObservation) {

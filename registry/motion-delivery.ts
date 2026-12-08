@@ -1,3 +1,5 @@
+import { SOURCE_MAP_PATH } from "./source-maps.ts";
+
 export const MOTION_PACKAGE = "@opendesignai/motion";
 export const MOTION_PRODUCT = "motion";
 export const MOTION_ENTRY = "@od/motion";
@@ -36,6 +38,7 @@ export function isReleaseFile(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value.length <= 512 &&
+    !SOURCE_MAP_PATH.test(value) &&
     /^(?:[A-Za-z0-9_-][\w.-]*\/)*[A-Za-z0-9_-][\w.-]*\.[A-Za-z0-9]+$/.test(value)
   );
 }

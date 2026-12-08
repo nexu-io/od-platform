@@ -4,6 +4,7 @@ import contracts from "../packages/contracts/package.json" with { type: "json" }
 import { STARTUP_ASSET } from "../registry/document-startup.ts";
 import { MOTION_PACKAGE } from "../registry/motion-delivery.ts";
 import { fileSha256, shellAssetHashes } from "./lib/gateway-inventory.ts";
+import { assertPublicTree } from "./lib/public-tree.ts";
 
 const [shell, target, tarball, source] = process.argv.slice(2);
 if (!shell || !target || (source && (!tarball || !/^[a-f0-9]{40}$/.test(source)))) {
@@ -11,6 +12,8 @@ if (!shell || !target || (source && (!tarball || !/^[a-f0-9]{40}$/.test(source))
     "Usage: build-gateway-inventory.ts <shell> <target> [motion-tarball] [source-sha]",
   );
 }
+
+assertPublicTree(shell);
 
 const api = new URL("../packages/contracts/api/", import.meta.url);
 const startup = join(shell, STARTUP_ASSET);

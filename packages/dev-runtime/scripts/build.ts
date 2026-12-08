@@ -5,6 +5,7 @@ import pkg from "@opendesignai/dev-runtime/package.json" with { type: "json" };
 import { shellOffer } from "../../../apps/shell/src/shell-offer.ts";
 import { devRuntimeShellEnv } from "../../../scripts/lib/env.ts";
 import { pnpm } from "../../../scripts/lib/pnpm.ts";
+import { assertPublicTree } from "../../../scripts/lib/public-tree.ts";
 import type { ShellMeta } from "../src/shell-meta.ts";
 
 const dir = resolve(import.meta.dirname, "..");
@@ -37,3 +38,4 @@ const meta: ShellMeta = {
 };
 writeFileSync(join(dist, "shell-meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
 pnpm(["exec", "tsdown"], dir);
+assertPublicTree(join(dist, "shell"));

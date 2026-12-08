@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { digest, readMotionRelease } from "../../apps/gateway/src/motion-metadata.ts";
 import { readJson } from "../../apps/gateway/src/motion-store.ts";
 import { isReleaseFile } from "../../registry/motion-delivery.ts";
+import { assertPublicTree } from "./public-tree.ts";
 
 interface Chunk {
   file: string;
@@ -12,6 +13,7 @@ interface Chunk {
 }
 
 export async function artifactFiles(root: string): Promise<Record<string, string>> {
+  assertPublicTree(root);
   const files = Object.create(null) as Record<string, string>;
   const walk = async (dir: string) => {
     for (const entry of await readdir(join(root, dir), { withFileTypes: true })) {

@@ -25,6 +25,7 @@ import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import { isReleaseVersion, SHARED_BUILD_FILE } from "../../registry/motion-delivery.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
+import { assertPublicTree } from "../lib/public-tree.ts";
 
 const {
   positionals: [action],
@@ -60,6 +61,7 @@ function target(name: "expect" | "to") {
 }
 
 async function checkedRelease(artifact: string) {
+  assertPublicTree(artifact);
   const release = readMotionRelease(await readJson(join(artifact, "release.json")));
   const files = await artifactFiles(join(artifact, "files"));
   if (
@@ -125,6 +127,7 @@ async function readHostCohort(dirs: string[]) {
 }
 
 async function readHostDirectory(dir: string) {
+  assertPublicTree(dir);
   return readMotionHost(await readJson(join(dir, SHARED_BUILD_FILE)));
 }
 

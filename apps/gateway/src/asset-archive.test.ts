@@ -85,6 +85,14 @@ async function expectUnavailable(response: Response, status = 503) {
   expect(response.headers.get("cache-control")).toBe("no-store");
 }
 
+it("rejects non-public archive keys without contacting S3", async () => {
+  const send = mockSend();
+  const path = "/assets/bundle-12345678.js.map";
+  const archive = readAssetArchive()!;
+  await expectUnavailable(await archive(new Request(`https://gateway.test${path}`), path), 404);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it.each([
   ["NoSuchKey", 404, 404, "miss"],
   ["AccessDenied", 403, 404, "missing_or_denied"],
