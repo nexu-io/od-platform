@@ -75,10 +75,6 @@
     {
       "files": ["apps/shell/src/bridge/chrome.ts"],
       "rules": { "od/no-error-message-match": "off" }
-    },
-    {
-      "files": ["apps/shell/src/bridge/placeholders.ts"],
-      "rules": { "od/no-locale-branch": "off" }
     }
   ],
   "ignorePatterns": ["**/dist/**", "**/node_modules/**"]

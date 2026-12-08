@@ -19,3 +19,6 @@ export function devRuntimeShellEnv(): NodeJS.ProcessEnv {
 /** The CI asset archive destination. Required by the standalone upload command. */
 export const assetArchiveBucket = process.env.OD_ASSET_ARCHIVE_BUCKET;
 export const assetArchiveRegion = process.env.OD_ASSET_ARCHIVE_REGION;
+
+export const harnessBaseRef = process.env.HARNESS_BASE_REF;
+export const runningInCi = process.env.CI === "true" || process.env.CI === "1";

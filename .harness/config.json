@@ -32,6 +32,10 @@
           ".harness/config.json",
           "package.json"
         ]
+      },
+      {
+        "id": "FF-10",
+        "run": "node scripts/check-temporary.ts"
       }
     ]
   }
