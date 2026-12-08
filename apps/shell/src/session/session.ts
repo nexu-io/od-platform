@@ -193,7 +193,7 @@ export function createSession(options: SessionOptions) {
         authHandoff: !view.dev && view.upgradeHandoff ? api.upgrade : undefined,
         locale: options.locale,
         trackingProduct: options.trackingProduct(),
-        source: "openmotion_onetap",
+        source: "onetap",
         at,
         attribution: options.pricingAttribution?.(at),
         requireAuth: true,

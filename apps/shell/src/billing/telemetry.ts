@@ -1,7 +1,6 @@
 import type { TrackEvent, UpgradeAttribution } from "@opendesignai/contracts";
-import { type Properties, matchesEventSpec } from "../tracking/schema-validation.ts";
-
-import { shellEvents } from "../tracking/shell-schema.ts";
+import fields from "../../../../registry/tracking/billing-fields.json" with { type: "json" };
+import { type Properties, validProperty } from "../tracking/schema.ts";
 
 function code(value: string | undefined) {
   return value
@@ -41,6 +40,33 @@ export function entitlementFields(
   };
 }
 
+type FieldRule = string | readonly string[];
+// @temporary legacy-tracking-policy
+const common = new Map<string, FieldRule>(Object.entries(fields.common));
+const byEvent = new Map(
+  Object.entries(fields.optional).map(([event, rules]) => [
+    event,
+    new Map<string, FieldRule>(Object.entries(rules)),
+  ]),
+);
+
+function billingField(event: string, key: string, value: unknown) {
+  if (!validProperty(value) || typeof value !== "string") return false;
+  const rule = byEvent.get(event)?.get(key) ?? common.get(key);
+  if (rule === undefined) return false;
+  if (typeof rule !== "string") return rule.includes(value);
+  switch (rule) {
+    case "uuid":
+      return /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(value);
+    case "slug":
+      return /^(?=.{1,64}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/u.test(value);
+    case "code":
+      return /^[A-Za-z0-9_.-]{1,128}$/u.test(value);
+    default:
+      return false;
+  }
+}
+
 export function billingEvent(
   event: "ui_click" | "surface_view" | "entitlement_refresh_result",
   required: Properties,
@@ -48,7 +74,7 @@ export function billingEvent(
 ): TrackEvent {
   const properties = { ...required };
   for (const [key, value] of Object.entries(optional)) {
-    if (matchesEventSpec(shellEvents.get(event), { ...required, [key]: value })) {
+    if (billingField(event, key, value)) {
       Object.assign(properties, { [key]: value });
     }
   }

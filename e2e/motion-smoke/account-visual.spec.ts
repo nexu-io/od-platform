@@ -83,7 +83,7 @@ for (const width of [390, 1440]) {
           await expect(outline).toBeHidden();
           await expect(avatar).toHaveCSS("background-color", palettes[theme].hover);
         } else {
-          const face = avatar.locator(".od-motion-avatar-face");
+          const face = avatar.locator(".od-chrome-avatar-face");
           await expect(face).toHaveText("N");
           await expect(face).toHaveCSS("width", "22px");
           await expect(avatar).toHaveCSS("border-radius", "50%");
@@ -121,7 +121,7 @@ for (const width of [390, 1440]) {
           const balance = panel.getByRole("link", { name: /Remaining 40%/u });
           await expect(balance).toContainText("$24.50");
           await expect(balance).toHaveCSS("display", "grid");
-          await expect(balance.locator(".od-motion-quota-meter")).toHaveCSS("width", "228px");
+          await expect(balance.locator(".od-chrome-quota-meter")).toHaveCSS("width", "228px");
         }
         await info.attach(`${state}-account-menu`, {
           body: await panel.screenshot(),
@@ -146,7 +146,7 @@ for (const viewport of [
     const trigger = page.getByRole("button", { name: "Account menu", exact: true });
     const panel = page.getByRole("group", { name: "Account menu" });
     await trigger.click();
-    await expect(panel.locator(".od-motion-account-submenu:visible")).toHaveCount(0);
+    await expect(panel.locator(".od-chrome-account-submenu:visible")).toHaveCount(0);
 
     const settings = panel.getByRole("link", { name: "Settings", exact: true });
     const identity = panel.locator('a[href="/settings/account"]');
@@ -159,7 +159,7 @@ for (const viewport of [
     await panel.getByRole("button", { name: /^Appearance/u }).click();
     await expect(page.getByRole("dialog", { name: "Appearance" })).toBeInViewport({ ratio: 1 });
     await page.keyboard.press("Escape");
-    await expect(panel.locator(".od-motion-account-submenu:visible")).toHaveCount(0);
+    await expect(panel.locator(".od-chrome-account-submenu:visible")).toHaveCount(0);
 
     await panel.getByRole("button", { name: /^Language/u }).click();
     const language = page.getByRole("dialog", { name: "Language" });

@@ -1,0 +1,52 @@
+{
+  "entrySource": "openmotion_manage_subscription",
+  "media": {
+    "openmotion_bf_banner": "banner",
+    "openmotion_bf_hero": "hero",
+    "openmotion_bf_hub": "model_hub",
+    "openmotion_header_pricing": "header",
+    "openmotion_onetap": "onetap"
+  },
+  "hooks": {
+    "bf_banner": {
+      "source": "openmotion_bf_banner",
+      "placement": "shell.banner"
+    },
+    "bf_hero": {
+      "source": "openmotion_bf_hero",
+      "placement": "{product}:explore.hero"
+    },
+    "bf_hub": {
+      "source": "openmotion_bf_hub",
+      "placement": "{product}:modelHub.promo"
+    },
+    "bf_modal_image": {
+      "placement": "shell.modal"
+    },
+    "bf_modal_discount": {
+      "placement": "shell.modal"
+    },
+    "studio_free_gate": {
+      "placement": "{product}:studio.upgrade",
+      "normalizePlacement": true
+    }
+  },
+  "modal": {
+    "originParam": "od_bf_source_origin",
+    "pathParam": "od_bf_source_path",
+    "placementParam": "od_bf_placement",
+    "placement": "black_friday_modal",
+    "controlKeys": ["od_bf_seen", "bf_modal_preview", "bf_modal_variant"],
+    "hostedPlacement": "{product}:launchModal"
+  },
+  "legacyCampaignHooks": {
+    "default": "bf_banner",
+    "variants": {
+      "image_unlimited": "bf_modal_image",
+      "annual_discount": "bf_modal_discount"
+    },
+    "placements": {
+      "shell.pricingBadge": "header_pricing"
+    }
+  }
+}

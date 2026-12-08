@@ -46,7 +46,7 @@ for (const signedIn of [false, true]) {
     );
     await page.goto("/motion/explore");
     const header = page.getByRole("banner");
-    const pricing = header.locator("a.od-motion-pricing");
+    const pricing = header.locator("a.od-chrome-pricing");
     await expect(pricing).toHaveText(/50% OFF/u);
     await expect
       .poll(async () => {

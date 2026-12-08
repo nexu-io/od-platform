@@ -53,7 +53,7 @@ it("E2: auth_cancelled=1 strips query, clears non-draft intent, and disables aut
   const intents = pendingIntents(storage);
   intents.save({
     action: "create_project",
-    returnTo: "/alpha/explore",
+    returnTo: "/motion/explore",
     data: { instruction: "keep me", autoResume: true },
   });
 

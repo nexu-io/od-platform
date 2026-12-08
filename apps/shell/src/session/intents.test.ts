@@ -61,6 +61,29 @@ describe("pending intents", () => {
     expect(intents.read()?.savedAt).toBe(draft.savedAt);
   });
 
+  it("round trips a bounded opaque product payload without legacy side effects", () => {
+    const { intents, storage } = setup();
+    const intent = {
+      action: "resume",
+      returnTo: "/alpha/explore",
+      data: {
+        instruction: "literal product field",
+        homeDraftSnapshot: "opaque",
+        nested: { count: 2 },
+      },
+    };
+    intents.save(intent);
+    expect(intents.read()?.intent).toEqual(intent);
+    expect(intents.hasDraft()).toBe(true);
+    intents.restore();
+    expect(storage.get("auth.home-draft")).toBeNull();
+    intents.cancel();
+    expect(intents.read()?.intent).toEqual(intent);
+    expect(() => intents.save({ ...intent, data: { value: "x".repeat(256 * 1024) } })).toThrow(
+      "Invalid pending intent",
+    );
+  });
+
   it("expires the migrated intent without reviving the untouched legacy copy", () => {
     const { intents, stores } = setup();
     const raw = JSON.stringify({

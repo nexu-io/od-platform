@@ -14,6 +14,7 @@
 import {
   BillingSummary,
   BridgeCall,
+  CampaignPlacement,
   CapabilityHandler,
   CapabilityId,
   ChromeV1,
@@ -41,6 +42,10 @@ interface FakeHostState {
   account: SessionAccount;
   billing: BillingSummary;
   models: ModelCatalog;
+  campaigns?: {
+    serverTime: string;
+    placements: CampaignPlacement[];
+  };
   locale: string;
   locales: LocaleOption[];
   /** Storage as the host writes it, keyed by the full `storageKey()`, e.g. `od.motion.v1.drafts`. */

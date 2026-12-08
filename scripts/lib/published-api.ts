@@ -6,7 +6,8 @@ import { get } from "node:https";
 import { isDeepStrictEqual } from "node:util";
 import Ajv2020 from "ajv/dist/2020.js";
 import { isRecord } from "../../registry/motion-delivery.ts";
-import { apiOf, compareApis } from "./api-diff.ts";
+import { apiOf, compareApis, type Api } from "./api-diff.ts";
+import { resolveMovedTypes } from "./api-moved-types.ts";
 import { fileSha256 } from "./gateway-inventory.ts";
 import { tempDirectory } from "./temp-directory.ts";
 import { sharedApiConfig } from "./shared-api-config.ts";
@@ -227,6 +228,8 @@ export async function checkPublishedApi(
 ) {
   using temp = tempDirectory("od-published-api-");
   const packages = [];
+  const built = new Map<string, Api>();
+  const comparisons: { entry: string; before: Api; breaking: string[] }[] = [];
   for (const config of sharedApiConfig(root, configuration)) {
     const { directory } = config;
     const name = `@opendesignai/${directory}`;
@@ -240,12 +243,12 @@ export async function checkPublishedApi(
       const path = join(currentDir, declarations);
       const after = apiOf(readFileSync(path, "utf8"));
       if (!after.size) throw new Error(`Missing built declarations for ${entry}`);
+      built.set(entry, after);
       const existing = publishedEntryExists(published.pkg, current, subpath, bootstrap);
       if (existing) {
         const before = apiOf(published.read(declarations));
         if (!before.size) throw new Error(`Missing published declarations for ${entry}`);
-        const comparison = compareApis(before, after, entry);
-        breaking.push(...comparison.breaking.map((change) => `${entry}: ${change}`));
+        comparisons.push({ entry, before, breaking });
       }
       return { entry, sha256: fileSha256(path), ...(!existing && { comparison: "addition" }) };
     });
@@ -264,6 +267,14 @@ export async function checkPublishedApi(
       candidate: { name, version: current.version, exports: current.exports, entries, schemas },
       breaking,
     });
+  }
+  for (const { entry, before, breaking } of comparisons) {
+    const comparison = compareApis(
+      before,
+      resolveMovedTypes(before, built.get(entry)!, built),
+      entry,
+    );
+    breaking.push(...comparison.breaking.map((change) => `${entry}: ${change}`));
   }
   return { kind: "published-api", packages };
 }

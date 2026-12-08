@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { productApiPrefix, storageKey } from "@opendesignai/contracts";
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
 import registry from "../registry.json" with { type: "json" };
+import { storeValues } from "./helpers.ts";
 
 const product = "alpha";
 const prefix = `${productApiPrefix(product)}/fixture-session`;
@@ -40,6 +41,7 @@ const test = base.extend<{
     silentCalls: number;
     workspace: number;
     oneTap: boolean;
+    quota: number | undefined;
     exchanged: unknown[];
     refreshes: number;
   };
@@ -51,6 +53,7 @@ const test = base.extend<{
       silentCalls: 0,
       workspace: 0,
       oneTap: false,
+      quota: undefined as number | undefined,
       exchanged: [] as unknown[],
       refreshes: 0,
     };
@@ -87,7 +90,13 @@ const test = base.extend<{
           user: { id: "motion-user", appUserId: "platform-user", displayName: "Alice" },
           activeWorkspace: workspaces[upstream.workspace],
           workspaces,
-          billing: { plan: "free", balanceUsd: "24.50" },
+          billing: {
+            plan: "free",
+            balanceUsd: "24.50",
+            ...(upstream.quota !== undefined && {
+              quota: { kind: "5h", remainingPercent: upstream.quota, resetsAt: null },
+            }),
+          },
         });
       } else if (
         url.pathname === `${prefix}/account/workspaces/switch` &&
@@ -255,6 +264,51 @@ test("shows workspace, balance and expired-session actions in the product accoun
   ).toBeVisible();
   await expect(balance).toHaveCount(0);
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`chrome account slots and quota use platform tokens in ${theme} theme`, async ({
+    page,
+    upstream,
+  }) => {
+    upstream.signedIn = true;
+    upstream.quota = 40;
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto("/alpha/explore?productHeader=account-menu");
+    await storeValues(page, "local", { [storageKey("shell", "theme")]: JSON.stringify({ theme }) });
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const header = page.getByRole("banner", { name: "Alpha header" });
+    await expect(header.locator("[stroke-dasharray]")).toHaveAttribute(
+      "stroke-dasharray",
+      "40 100",
+    );
+    await header.getByRole("button", { name: "Account menu", exact: true }).click();
+    const panel = header.getByRole("group", { name: "Account menu", exact: true });
+    await expect(panel).toBeVisible();
+    const quota = panel.locator(".od-chrome-quota-meter");
+    await expect(quota).toHaveCSS("height", "4px");
+    await expect(panel.getByRole("link", { name: /Remaining 40%/u })).toContainText("$24.50");
+    const colors = await panel.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const meter = element.querySelector(".od-chrome-quota-meter")!;
+      const sample = document.createElement("span");
+      sample.style.color = "var(--od-brand)";
+      element.append(sample);
+      const brand = getComputedStyle(sample).color;
+      sample.style.color = "var(--od-raised)";
+      const raised = getComputedStyle(sample).color;
+      sample.remove();
+      return {
+        brand,
+        raised,
+        menu: style.backgroundColor,
+        quota: getComputedStyle(meter, "::before").backgroundColor,
+      };
+    });
+    expect(colors.menu).toBe(colors.raised);
+    expect(colors.quota).toBe(colors.brand);
+  });
+}
 
 test("synchronizes workspace, logout and sign-in across tabs and rotates the tracking device on logout", async ({
   page,

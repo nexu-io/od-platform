@@ -5,9 +5,8 @@ import { trackingApi } from "./api.ts";
 import { browserDiagnostics } from "./browser-diagnostics.ts";
 import type { TrackingConfig } from "./config.ts";
 import { posthogQueue, type StudioEvent } from "./posthog.ts";
-import { loadStudioEvents } from "./schema.ts";
-import { matchesEventSpec } from "./schema-validation.ts";
-import { allowedInCloud, shellEvents } from "./shell-schema.ts";
+import { allowedInCloud, defaultEntrypoint } from "./delivery-policy.ts";
+import { validName, validProperties } from "./schema.ts";
 import { captureTracert, initializeTracert } from "./tracert.ts";
 
 export const CONSENT_KEY = "tracking-consent";
@@ -209,7 +208,7 @@ export function createTracking(
     return loading;
   }
 
-  async function track(product: string, params: unknown, signal?: AbortSignal) {
+  async function track(product: string, params: unknown, signal?: AbortSignal, shellEvent = false) {
     if (signal?.aborted) return hostErr("ABORTED", "Tracking call cancelled");
     if (!api.configured || !allowed()) return hostOk({ accepted: false });
     const current = generation;
@@ -219,31 +218,26 @@ export function createTracking(
       return hostOk({ accepted: false });
     if (
       !isPlainObject(params) ||
-      typeof params.event !== "string" ||
-      Object.keys(params).some((key) => key !== "event" && key !== "properties")
+      !validName(params.event) ||
+      (params.entrypoint !== undefined && !validName(params.entrypoint)) ||
+      Object.keys(params).some(
+        (key) => key !== "event" && key !== "properties" && key !== "entrypoint",
+      )
     ) {
       return hostErr("INVALID_PARAMS", "Expected a tracking event");
     }
     const { event, properties = {} } = params;
-    let spec = shellEvents.get(event);
-    if (!spec) {
-      const schema = await loadStudioEvents();
-      if (signal?.aborted) return hostErr("ABORTED", "Tracking call cancelled");
-      if (!schema || current !== generation || !allowed() || !config?.enabled)
-        return hostOk({ accepted: false });
-      spec = schema.get(event);
+    if (!validProperties(properties)) {
+      return hostErr("INVALID_PARAMS", "Invalid tracking envelope properties");
     }
-    if (!matchesEventSpec(spec, properties)) {
-      return hostErr("INVALID_PARAMS", "Event or properties are outside the tracking schema");
-    }
-    if (config.allowlistEnabled && !allowedInCloud(event, properties)) {
+    if (config.allowlistEnabled && !allowedInCloud(product, shellEvent, event, properties)) {
       return hostOk({ accepted: false });
     }
     const item: StudioEvent = {
       event,
       event_id: crypto.randomUUID(),
       occurred_at: new Date().toISOString(),
-      entrypoint: "studio",
+      entrypoint: params.entrypoint ?? defaultEntrypoint(product, shellEvent),
       device_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
       utc_offset_minutes: -new Date().getTimezoneOffset(),
       properties: { ...properties },

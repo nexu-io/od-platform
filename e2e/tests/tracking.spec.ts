@@ -155,7 +155,7 @@ async function configureRegistry(page: Page, telemetry?: object) {
 }
 
 test.describe("tracking@1 browser delivery", () => {
-  test("flushes on pagehide, migrates the old device id and sends only allowlisted data", async ({
+  test("flushes alpha events on pagehide and migrates the old device id", async ({
     browser,
     baseURL,
     fake,
@@ -178,9 +178,7 @@ test.describe("tracking@1 browser delivery", () => {
       };
       await page.goto("/alpha");
       const receipt = page.getByLabel("Tracking receipt");
-      await page.getByRole("button", { name: "Track event outside the cloud allowlist" }).click();
-      await expect(receipt).toHaveText("false");
-      await page.getByRole("button", { name: "Track unknown property" }).click();
+      await page.getByRole("button", { name: "Track invalid envelope" }).click();
       await expect(receipt).toHaveText("INVALID_PARAMS");
       await page.getByRole("button", { name: "Track allowed event" }).click();
       await expect(receipt).toHaveText("true");
@@ -193,16 +191,17 @@ test.describe("tracking@1 browser delivery", () => {
       expect(fake.batches[0]?.device_id).toBe(device);
       expect(fake.batches[0]?.events).toEqual([
         expect.objectContaining({
-          event: "unhandled_error",
-          properties: { error_name: "TypeError" },
+          event: "alpha_probe_clicked",
+          entrypoint: "alpha_ui",
+          properties: { control: "tracking" },
         }),
       ]);
       expect(fake.tracert).toEqual([
         expect.objectContaining({
-          event: "unhandled_error",
+          event: "alpha_probe_clicked",
           id: fake.batches[0]?.events[0]?.event_id,
           identity: expect.objectContaining({ device_id: device, anonymous_id: device }),
-          properties: expect.objectContaining({ product: "fixture-alpha" }),
+          properties: expect.objectContaining({ product: "fixture-alpha", entrypoint: "alpha_ui" }),
         }),
       ]);
       expect((await context.storageState()).origins[0]?.localStorage).toEqual(
@@ -286,14 +285,14 @@ test.describe("tracking@1 browser delivery", () => {
       .toEqual([
         {
           device_id: expect.any(String),
-          events: [expect.objectContaining({ event: "unhandled_error" })],
+          events: [expect.objectContaining({ event: "alpha_probe_clicked" })],
         },
       ]);
     await expect
       .poll(() => fake.tracert)
       .toEqual([
         expect.objectContaining({
-          event: "unhandled_error",
+          event: "alpha_probe_clicked",
           id: fake.batches[0]?.events[0]?.event_id,
         }),
       ]);

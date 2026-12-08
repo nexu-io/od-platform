@@ -1,4 +1,9 @@
-import type { CampaignCta, CampaignMedia, CampaignSeen } from "./campaign-types.ts";
+import type {
+  CampaignCta,
+  CampaignMedia,
+} from "../packages/contracts/src/capabilities/campaigns.ts";
+import pricingCompatibility from "./pricing-compatibility.json" with { type: "json" };
+import type { CampaignSeen } from "./campaign-types.ts";
 
 export const CAMPAIGNS_PATH = "/__od/campaigns";
 export const CAMPAIGNS_SCRIPT_ID = "od-public-campaigns";
@@ -19,7 +24,7 @@ const campaignId = /^[A-Za-z0-9_-]{1,128}$/u;
 const cookieName = /^od_[A-Za-z0-9_-]{1,128}_seen$/u;
 const cookieDomain = /^\.?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/iu;
 const mediaOrigins = new Set(["https://open-design.ai", "https://r.open-design.ai"]);
-const entrySources = new Set(["openmotion_manage_subscription"]);
+const entrySources = new Set([pricingCompatibility.entrySource]);
 const modes = ["web", "embedded", "desktop"] as const;
 const states = ["any", "signed-in", "signed-out", "reauth-required", "unavailable"] as const;
 const ctaKinds = ["pricing", "console", "checkout", "path"] as const;
@@ -247,6 +252,7 @@ function readPlacement(
           ? { medium: code(medium, `${path}.cta.medium`) }
           : readCta(cta, `${path}.cta`, isInAppPath),
     }),
+    ...optional(raw, "hookId", path, code),
     ...optional(raw, "media", path, (value, key) => array(value, key, readMedia)),
     ...(name === "shell.banner" &&
       optional(raw, "dismiss", path, (value, key) => oneOf(value, key, ["local-day"]))),

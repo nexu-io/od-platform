@@ -1,4 +1,5 @@
 import type { ErrorEvent, StackFrame, init } from "@sentry/browser";
+import { assetPath } from "./asset-path.ts";
 import type { Shell } from "../shell.ts";
 import { metricsRegistry } from "./metrics-registry.ts";
 
@@ -117,7 +118,7 @@ function sanitizeFrame({
   colno,
   in_app,
 }: StackFrame): StackFrame {
-  const asset = assetPath(filename);
+  const asset = assetPath(filename, location.origin);
   return {
     ...(asset ? { filename: asset } : {}),
     ...(name && /^[A-Za-z0-9_.$]{1,128}$/.test(name) ? { function: name } : {}),
@@ -146,12 +147,4 @@ function sanitizeTransaction(event: TransactionEvent): TransactionEvent {
     span.data = {};
   }
   return event;
-}
-
-function assetPath(filename: string | undefined): string | undefined {
-  if (!filename || !URL.canParse(filename, location.origin)) return;
-  const url = new URL(filename, location.origin);
-  if (url.origin === location.origin && /^\/assets\/[A-Za-z0-9._-]+\.[cm]?js$/.test(url.pathname)) {
-    return `${url.origin}${url.pathname}`;
-  }
 }

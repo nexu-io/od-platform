@@ -22,6 +22,7 @@ afterEach(async () => {
 const script = resolve(import.meta.dirname, "../check-api.ts");
 const declaration =
   "export interface Input { required: string; }\nexport declare function call(input: Input): string;\n";
+const movedType = "type Media = { src: string }; export interface Placement { media: Media[]; }";
 const packages = [
   ["contracts", "testing"],
   ["shell-sdk", "react"],
@@ -37,7 +38,8 @@ type BaselineDefect =
   | "changed-export"
   | "new-entry-without-declarations"
   | "new-schema-without-file"
-  | "published-new-entry";
+  | "published-new-entry"
+  | "relocated-type";
 
 async function fixture(root: string, defect?: BaselineDefect) {
   const baseline = join(root, "baseline");
@@ -80,6 +82,17 @@ async function fixture(root: string, defect?: BaselineDefect) {
     const stage = join(baseline, name);
     const packedRoot = join(stage, "package");
     cpSync(directory, packedRoot, { recursive: true });
+    if (defect === "relocated-type") {
+      if (name === "contracts") {
+        writeFileSync(join(directory, "dist/index.d.ts"), declaration + movedType);
+      } else {
+        writeFileSync(join(packedRoot, "dist/index.d.ts"), declaration + movedType);
+        writeFileSync(
+          join(directory, "dist/index.d.ts"),
+          declaration + 'export { Placement } from "@opendesignai/contracts";',
+        );
+      }
+    }
     if (name === "contracts") {
       const declarations = join(packedRoot, "dist/testing.d.ts");
       const schema = join(packedRoot, "schema/product-manifest.v1.json");
@@ -584,6 +597,25 @@ it("compares the actual published export even with a valid current configuration
   const result = await check("--update");
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("changed or removed package export ./testing");
+});
+
+it("proves type relocation against verified published declarations across checked entries", async () => {
+  using workspace = tempDirectory("published-api-");
+  const { check } = await fixture(workspace.path, "relocated-type");
+  const result = await check("--update");
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain(
+    "no breaking changes against @opendesignai/shell-sdk@0.1.0-alpha.1",
+  );
+  const target = join(workspace.path, "packages/contracts/dist/index.d.ts");
+  writeFileSync(target, declaration + movedType.replace("src: string", "src: number"));
+  const changed = await check("--update");
+  expect(changed.status).toBe(1);
+  expect(changed.stderr).toContain("@opendesignai/shell-sdk: (local) Media: removed");
+  writeFileSync(target, declaration);
+  const missing = await check("--update");
+  expect(missing.status).toBe(1);
+  expect(missing.stderr).toContain("@opendesignai/shell-sdk: (local) Media: removed");
 });
 
 it("uses an alpha-only registry record even when the candidate has a newer version", async () => {

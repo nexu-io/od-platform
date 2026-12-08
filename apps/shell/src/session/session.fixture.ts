@@ -12,7 +12,7 @@ export const auth = "/browser-auth";
 const home = "/alpha/explore";
 export const intent: PendingIntent = {
   action: "create_project",
-  returnTo: home,
+  returnTo: "/motion/explore",
   data: { prompt: "Previous user's prompt", homeDraftSnapshot: '{"prompt":"Previous draft"}' },
 };
 

@@ -1,3 +1,4 @@
+import { CHROME_HEADER_SLOTS } from "@opendesignai/contracts";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 
 type ProductHeader = {
@@ -25,7 +26,7 @@ export type ProductHeaderContext = {
   actions: ReactNode;
 };
 
-const slotMarker = "[data-od-header-slot]";
+const slotMarker = `[${CHROME_HEADER_SLOTS.attribute}]`;
 const mainMarker = 'main:not([role]), [role="main"]';
 const contentMarker = "[data-od-content]";
 const inaccessible = '[inert], [aria-hidden="true"]';
@@ -100,8 +101,12 @@ export function connectProductHeader(
   }
 
   function read() {
-    const brand = root.querySelector<HTMLElement>('[data-od-header-slot="brand"]');
-    const actions = root.querySelector<HTMLElement>('[data-od-header-slot="actions"]');
+    const brand = root.querySelector<HTMLElement>(
+      `[${CHROME_HEADER_SLOTS.attribute}="${CHROME_HEADER_SLOTS.brand}"]`,
+    );
+    const actions = root.querySelector<HTMLElement>(
+      `[${CHROME_HEADER_SLOTS.attribute}="${CHROME_HEADER_SLOTS.actions}"]`,
+    );
     const header = brand?.closest("header");
     if (
       !brand ||
@@ -157,7 +162,7 @@ export function connectProductHeader(
     setLandmark(main === fallback ? main : undefined);
     const fallbackChrome = Boolean(covering && !coveredByOverlay && !covering.contains(main));
     setCoveredHeader(fallbackChrome ? header : undefined);
-    const variant = header.dataset.odHeaderVariant;
+    const variant = header.getAttribute(CHROME_HEADER_SLOTS.variantAttribute) ?? undefined;
     if (
       current?.brand === brand &&
       current.actions === actions &&
@@ -180,7 +185,7 @@ export function connectProductHeader(
       pending ||
       changes.some((change) =>
         change.type === "attributes"
-          ? change.attributeName === "data-od-header-slot" ||
+          ? change.attributeName === CHROME_HEADER_SLOTS.attribute ||
             change.target === currentMain ||
             includesMarker(change.target, selector)
           : [...change.addedNodes, ...change.removedNodes].some((node) =>
@@ -194,8 +199,8 @@ export function connectProductHeader(
     childList: true,
     subtree: true,
     attributeFilter: [
-      "data-od-header-slot",
-      "data-od-header-variant",
+      CHROME_HEADER_SLOTS.attribute,
+      CHROME_HEADER_SLOTS.variantAttribute,
       "data-od-content",
       "hidden",
       "inert",

@@ -91,22 +91,22 @@ function TrackingProbe() {
   const { sdk } = useAlpha();
   const [receipt, setReceipt] = useState("");
   const track = async (event: string, properties = {}) => {
-    const result = await sdk.tracking.track({ event, properties });
+    const result = await sdk.tracking.track({ event, properties, entrypoint: "alpha_ui" });
     setReceipt(result.ok ? String(result.data.accepted) : result.error.code);
   };
   return (
     <div>
       <button
         type="button"
-        onClick={() => void track("unhandled_error", { error_name: "TypeError" })}
+        onClick={() => void track("alpha_probe_clicked", { control: "tracking" })}
       >
         Track allowed event
       </button>
-      <button type="button" onClick={() => void track("session_start")}>
-        Track event outside the cloud allowlist
-      </button>
-      <button type="button" onClick={() => void track("unhandled_error", { filename: "private" })}>
-        Track unknown property
+      <button
+        type="button"
+        onClick={() => void track("alpha_probe_clicked", { product: "spoofed" })}
+      >
+        Track invalid envelope
       </button>
       <output aria-label="Tracking receipt">{receipt}</output>
     </div>

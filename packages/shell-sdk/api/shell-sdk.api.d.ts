@@ -19,6 +19,7 @@
  * ```
  */
 import {
+  CampaignPlacement,
   CapabilityId,
   CapabilityId as CapabilityId$1,
   CapabilityRegistry,
@@ -35,31 +36,6 @@ import {
   ProductMount,
   UniversalHostBridge,
 } from "@opendesignai/contracts";
-type CampaignCta =
-  | {
-      kind: "pricing" | "console" | "checkout";
-      medium: string;
-    }
-  | {
-      kind: "path";
-      medium: string;
-      to: string;
-    };
-type CampaignMedia = {
-  kind: "image" | "video";
-  src: string;
-};
-interface CampaignPlacement {
-  campaignId: string;
-  placement: string;
-  startsAt: string;
-  endsAt: string;
-  copy: Record<string, string>;
-  countdownEndsAt?: string;
-  media?: CampaignMedia[];
-  cta?: CampaignCta;
-  href?: string;
-}
 /** Observes release mismatches seen by this SDK instance, including during shell startup. */
 export declare function subscribeReleaseMismatch(listener: () => void): () => void;
 /** Sends the document's release ID on same-origin gateway requests. */

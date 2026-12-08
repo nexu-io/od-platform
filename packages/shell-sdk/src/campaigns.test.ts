@@ -1,3 +1,4 @@
+import { createFakeHost } from "@opendesignai/contracts/testing";
 import {
   createHostBridge,
   hostOk,
@@ -52,4 +53,33 @@ it("offers the typed client only for a host that advertises campaigns@1", async 
     createShellSdk(host.bridge, [{ name: "campaigns", version: "1", status: "unavailable" }])
       .campaigns,
   ).toBeUndefined();
+});
+
+it("lists seeded placements and receives changes through the fake host", async () => {
+  const placement = {
+    campaignId: "winter",
+    placement: "alpha:hero",
+    startsAt: "2026-12-05T08:00:00Z",
+    endsAt: "2026-12-06T08:00:00Z",
+    copy: { title: "Winter" },
+  };
+  const host = createFakeHost({
+    product: "alpha",
+    state: {
+      campaigns: { serverTime: placement.startsAt, placements: [placement] },
+    },
+  });
+  const sdk = await connectShell(host.bridge);
+  const client = sdk.campaigns!;
+  await expect(client.list({ placement: "alpha:hero" })).resolves.toEqual(
+    hostOk(host.state.campaigns),
+  );
+  await expect(client.list({ placement: "alpha:missing" })).resolves.toEqual(
+    hostOk({ serverTime: placement.startsAt, placements: [] }),
+  );
+  const changed = vi.fn<(payload: null) => void>();
+  const off = client.on("changed", changed);
+  host.emit("campaigns@1", "changed", null);
+  off();
+  expect(changed).toHaveBeenCalledExactlyOnceWith(null);
 });

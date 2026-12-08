@@ -10,6 +10,7 @@ import type { CapabilityDefinition } from "./types.ts";
 export type TrackEvent = {
   event: string;
   properties?: JsonObject;
+  entrypoint?: string;
 };
 
 export type TrackingV1 = {

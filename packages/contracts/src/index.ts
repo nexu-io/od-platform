@@ -17,6 +17,7 @@ export * from "./product-binding.ts";
 export * from "./registry.ts";
 export * from "./capabilities/billing.ts";
 export * from "./capabilities/catalog.ts";
+export * from "./capabilities/campaigns.ts";
 export * from "./capabilities/chrome.ts";
 export * from "./capabilities/events.ts";
 export * from "./capabilities/i18n.ts";
