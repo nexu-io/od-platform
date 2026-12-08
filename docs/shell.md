@@ -434,7 +434,12 @@ from the same settings.
 
 The shell sends document timing distributions to Sentry Metrics for 1% of browser tab sessions
 by default. The document's `Server-Timing` can supply gateway and Cloudflare durations, country,
-colo, and cache status. Set `telemetry.navigationSampleRate` to `0` in the registry to pause
+colo, and cache status. To evaluate origin + connection latency, aggregate the
+`od.shell.navigation.cf_origin_connect` distribution, not the individual phase medians.
+It records the same document's Cloudflare origin duration plus `connectEnd - connectStart`
+(including TLS, zero for a reused connection), only when both timings are valid.
+Country counts represent sampled document navigations, not distinct users.
+Set `telemetry.navigationSampleRate` to `0` in the registry to pause
 document timings. Vite preload error and recovery counters use the same Sentry project, with
 the existing tracking preference and Do Not Track applied independently of the timing sample.
 
