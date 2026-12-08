@@ -111,6 +111,42 @@ the bucket, region, and pinned release digest to the gateway. Recheck the exact
 namespace before rollout if the lane has been recreated.
 [gr-a chart changes](https://code.powerformer.net/infra/apps/pulls/1666)
 
+The archive reader has per-gateway-process runtime limits (environment variables
+on the gateway, not publication settings). Defaults apply when unset:
+
+| Environment variable                | Default | Valid range | Meaning                                               |
+| ----------------------------------- | ------: | ----------: | ----------------------------------------------------- |
+| `OD_ASSET_ARCHIVE_CONCURRENCY`      |      16 |       1–256 | Simultaneous S3 reads, including body streaming       |
+| `OD_ASSET_ARCHIVE_QUEUE_LIMIT`      |      64 |      0–1024 | Waiting HTTP requests (0 disables waiting for a slot) |
+| `OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS` |   10000 |     1–60000 | Longest time waiting for a slot                       |
+| `OD_ASSET_ARCHIVE_READ_TIMEOUT_MS`  |    5000 |     1–60000 | Read deadline from slot admission through streaming   |
+
+All values must be decimal integers; invalid settings prevent startup when the
+archive is enabled. Local and retained assets bypass these limits. A FIFO queue
+allows a cold module graph (including the 40+ parallel-miss regression target for D8) to use multiple waves of the existing 16 S3 read slots
+without increasing S3 concurrency. The queue has capacity for several such
+waves; 10 seconds of queue waiting plus the existing 5-second read budget
+keeps the default total below the 25-second gateway shutdown timeout. The
+S3 connection timeout remains 1 second; SDK retries remain disabled.
+
+Requests for the same immutable key share a queued or pre-header S3 read,
+including GET/HEAD. A joining request inherits that read's queue/read deadline.
+After headers arrive, late requests use a new read; there is no persistent
+in-memory asset cache. Streaming uses bounded backpressure rather than buffering
+whole assets; a slow shared reader can delay its peers until the read deadline.
+A disconnected reader is removed without cancelling other readers. In addition
+to the queue limit, at most concurrency + queue limit HTTP readers can be
+admitted at once, including duplicates (80 by default).
+
+A full queue/admission budget or queue/read timeout before response headers
+returns **503** with `Cache-Control: no-store`. A deadline after headers aborts
+the body rather than changing an already-sent status. Archive miss and denial
+remain 404/no-store. The `od.gateway.asset_archive` metric logs one terminal
+outcome per HTTP reader: `saturated` for rejected admission, `queue_timeout` for
+expired waiting, `timeout` for read deadlines, and the existing hit, miss,
+error and abort outcomes. A successful shared read therefore counts each
+successful HTTP reader, not just the S3 GET.
+
 ### Release inventory and consistency exercise
 
 Every gateway image contains `/app/release-manifest.json`. It inventories the
