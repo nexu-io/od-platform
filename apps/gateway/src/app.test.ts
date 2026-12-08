@@ -22,17 +22,27 @@ describe("gateway", () => {
   });
 
   it("shows a reloadable 503 page when a browser opens a bookmark during drain", async () => {
-    const gateway = createGateway({ registry, shellDir: "unused", isDraining: () => true });
+    const releaseId = `sha256:${"a".repeat(64)}`;
+    const gateway = createGateway({
+      registry,
+      shellDir: "unused",
+      isDraining: () => true,
+      releaseId,
+    });
     const res = await gateway.request("/motion/editor/project?source=bookmark", documentRequest);
     expect(res.status).toBe(503);
     expect(res.headers.get("Connection")).toBe("close");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("Content-Type")).toContain("text/html");
-    expect(await res.text()).toContain("Reload this page");
+    expect(res.headers.get("x-od-release")).toBe(releaseId);
+    const html = await res.text();
+    expect(html).toContain("Reload this page");
+    expect(html).toContain(`<meta name="od-release" content="${releaseId}">`);
 
     const api = await gateway.request("/api/motion/runtime-config", documentRequest);
     expect(api.status).toBe(503);
     expect(api.headers.get("Cache-Control")).toBe("no-store");
+    expect(api.headers.get("x-od-release")).toBe(releaseId);
     expect(await api.json()).toEqual({ error: "gateway_draining" });
 
     const asset = await gateway.request("/assets/app-12345678.js", {

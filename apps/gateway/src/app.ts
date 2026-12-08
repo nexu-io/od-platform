@@ -11,6 +11,7 @@ import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import { serveMotionFile } from "./motion-store.ts";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
+import { withReleaseMeta } from "./release.ts";
 import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
@@ -83,6 +84,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     acceptsHtml(c.req.header("Accept")) &&
     !gatewayOwnsPath(c.req.path, prefixes) &&
     !migration.paths.includes(c.req.path);
+  const unavailableDocument = withReleaseMeta(unavailablePage, options.releaseId);
   app.get(HEALTH_PATH, (c) => c.json({ ok: true }));
   app.get(READY_PATH, (c) => {
     c.header("Cache-Control", "no-store");
@@ -95,7 +97,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   app.use(async (c, next) => {
     if (!options.isDraining?.()) return next();
     c.header("Connection", "close");
-    if (isPageNavigation(c)) return c.html(unavailablePage, 503, NO_STORE);
+    if (isPageNavigation(c)) return c.html(unavailableDocument, 503, NO_STORE);
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
   const store = options.motionStore;
@@ -154,7 +156,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       });
     } catch {
       const status = deadline.signal.aborted ? 504 : 502;
-      if (isPageNavigation(c)) return c.html(unavailablePage, status, NO_STORE);
+      if (isPageNavigation(c)) return c.html(unavailableDocument, status, NO_STORE);
       const error = status === 504 ? "upstream_timeout" : "upstream_unavailable";
       return c.json({ error, product }, status, NO_STORE);
     } finally {

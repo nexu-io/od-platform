@@ -77,6 +77,31 @@ jobs:
       - name: Build gateway image
         run: docker build --tag od-platform-gateway:ci .
 
+  release-consistency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
+      - name: Exercise two gateway releases with LocalStack
+        run: bash e2e/release-consistency/run.sh
+      - name: Retain release consistency evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-consistency
+          path: e2e/test-results/release-consistency/
+          retention-days: 7
+
   compose-motion:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -133,7 +158,18 @@ jobs:
           include-hidden-files: true
           retention-days: 7
       - name: Build composed gateway image
-        run: docker build --build-arg OD_MOTION_TARBALL=.compose/motion.tgz --tag od-platform-gateway:motion-ci .
+        env:
+          MOTION_SOURCE: ${{ steps.motion-pin.outputs.commit }}
+        run: |
+          docker build --build-arg OD_MOTION_TARBALL=.compose/motion.tgz --build-arg "OD_MOTION_SOURCE=$MOTION_SOURCE" --tag od-platform-gateway:motion-ci .
+          container=$(docker create od-platform-gateway:motion-ci)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/app/release-manifest.json" "$RUNNER_TEMP/motion-inventory.json"
+          jq -e --arg revision "$MOTION_SOURCE" '
+            .products["@opendesignai/motion"] |
+            .source == $revision and (.version | type == "string") and (.tarballSha256 | test("^[0-9a-f]{64}$"))
+          ' "$RUNNER_TEMP/motion-inventory.json"
+          jq -e '.startup[".od-startup.json"].document.motion.preload | length > 0' "$RUNNER_TEMP/motion-inventory.json"
       - name: Install Chromium
         run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
       - name: Smoke test the composed gateway image

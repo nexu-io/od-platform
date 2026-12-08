@@ -70,8 +70,9 @@ jobs:
           docker pull "$image"
           container=$(docker create "$image")
           trap 'docker rm "$container" >/dev/null' EXIT
-          mkdir "$RUNNER_TEMP/gateway-assets"
-          docker cp "$container:/app/shell/assets/." "$RUNNER_TEMP/gateway-assets/"
+          mkdir "$RUNNER_TEMP/gateway"
+          docker cp "$container:/app/shell/assets" "$RUNNER_TEMP/gateway/"
+          docker cp "$container:/app/release-manifest.json" "$RUNNER_TEMP/gateway/"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         if: steps.config.outputs.enabled == 'true'
         with:
@@ -80,4 +81,4 @@ jobs:
           role-session-name: gateway-archive-${{ github.run_id }}
       - name: Upload immutable assets
         if: steps.config.outputs.enabled == 'true'
-        run: node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway-assets"
+        run: node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST"

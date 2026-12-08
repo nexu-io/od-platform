@@ -135,9 +135,9 @@ jobs:
           suffix=-standalone
           motion=none
           if [[ "$COMPOSE_MOTION" == true ]]; then
-            build_args+=(--build-arg OD_MOTION_TARBALL=.compose/motion.tgz)
             suffix=
             motion=$(jq -er '.commit | strings | select(test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
+            build_args+=(--build-arg OD_MOTION_TARBALL=.compose/motion.tgz --build-arg "OD_MOTION_SOURCE=$motion")
           fi
           if [[ -n "$OD_GATEWAY_GRA_PREDECESSOR" ]]; then
             build_args+=(--label "ai.opendesign.gateway.gra-predecessor=$OD_GATEWAY_GRA_PREDECESSOR")

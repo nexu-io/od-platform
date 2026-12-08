@@ -16,6 +16,25 @@ export const ci = Boolean(process.env.CI);
  */
 export const chromePath = process.env.OD_E2E_CHROME;
 
+export const releaseConsistency = {
+  images: [process.env.OD_RELEASE_TEST_IMAGE_A, process.env.OD_RELEASE_TEST_IMAGE_B],
+  digests: [process.env.OD_RELEASE_TEST_DIGEST_A, process.env.OD_RELEASE_TEST_DIGEST_B],
+};
+
+export function localArchiveEnv(endpoint: string, bucket: string): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH,
+    AWS_ACCESS_KEY_ID: "test",
+    AWS_SECRET_ACCESS_KEY: "test",
+    AWS_CONFIG_FILE: "/dev/null",
+    AWS_SHARED_CREDENTIALS_FILE: "/dev/null",
+    AWS_ENDPOINT_URL_S3: endpoint,
+    AWS_DEFAULT_REGION: "us-east-1",
+    OD_ASSET_ARCHIVE_BUCKET: bucket,
+    OD_ASSET_ARCHIVE_REGION: "us-east-1",
+  };
+}
+
 export const perfGatewaySocket = process.env.OD_PERF_GATEWAY_SOCKET;
 
 export const publicParity = process.env.OD_PUBLIC_PARITY === "1";
