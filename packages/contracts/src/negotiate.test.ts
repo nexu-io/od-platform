@@ -52,6 +52,7 @@ describe("negotiate: the six cases", () => {
     );
     expect(result.load).toBe(true);
     expect(result.ignoredHostCapabilities).toEqual(["billing@1", "session@2"]);
+    expect(result.missingOptional).toEqual([]);
   });
 
   it("4. the manifest has fields or entry points the host does not know: ignored, rest loads", () => {
@@ -137,9 +138,13 @@ describe("negotiate: details", () => {
   });
 
   it("refuses an invalid manifest and lists the problems", () => {
-    const result = negotiate({ specVersion: "1", name: "Motion", od: {} }, host());
+    const result = negotiate({ specVersion: "1", name: "Motion", od: {} }, host("session@1"));
     expect(result.load).toBe(false);
     expect(result.outcome).toBe("invalid-manifest");
+    expect(result.missingRequired).toEqual([]);
+    expect(result.missingOptional).toEqual([]);
+    expect(result.degraded).toEqual([]);
+    expect(result.ignoredHostCapabilities).toEqual([]);
     expect(result.problems.map((problem) => problem.path)).toEqual([
       "name",
       "version",
