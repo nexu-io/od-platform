@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CHUNK_RELOAD_KEY, installChunkReload } from "./chunk-reload.ts";
+import { CHUNK_RELOAD_KEY, installChunkReload, type PreloadOutcome } from "./chunk-reload.ts";
 
 function fakeWindow(storage: Pick<Storage, "getItem" | "setItem">) {
   const target = new EventTarget();
@@ -29,17 +29,28 @@ describe("installChunkReload", () => {
     const storage = memoryStorage();
     const win = fakeWindow(storage);
     const showFailure = vi.fn<() => void>();
-    installChunkReload(showFailure, win);
+    const report = vi.fn<(outcome: PreloadOutcome) => void>();
+    installChunkReload(showFailure, win, report);
 
     expect(preloadError(win).defaultPrevented).toBe(true);
     expect(win.location.reload).toHaveBeenCalledOnce();
     expect(storage.values.get(CHUNK_RELOAD_KEY)).toBe("1");
 
     const reloaded = fakeWindow(storage);
-    installChunkReload(showFailure, reloaded);
+    installChunkReload(showFailure, reloaded, report);
     expect(preloadError(reloaded).defaultPrevented).toBe(false);
     expect(reloaded.location.reload).not.toHaveBeenCalled();
     expect(showFailure).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls).toEqual([["reload"], ["abandoned"]]);
+  });
+
+  it("continues recovery when reporting throws", () => {
+    const win = fakeWindow(memoryStorage());
+    installChunkReload(vi.fn(), win, () => {
+      throw new Error("reporting failed");
+    });
+    expect(preloadError(win).defaultPrevented).toBe(true);
+    expect(win.location.reload).toHaveBeenCalledOnce();
   });
 
   it("never reloads when it cannot remember that it did", () => {

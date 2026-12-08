@@ -1,5 +1,6 @@
 import { storageKey, type TrackEvent } from "@opendesignai/contracts";
 import type { Shell } from "../shell.ts";
+import { installRum } from "./rum.ts";
 import { studioEvents } from "./schema.ts";
 import { startSentry } from "./sentry.ts";
 import { CONSENT_KEY } from "./tracking.ts";
@@ -42,7 +43,7 @@ export function installShellTelemetry(shell: Shell) {
     void tracking.flushOnHide().catch(warnDelivery);
   };
 
-  startSentry(shell.telemetry.sentry, tracking.allowed);
+  const preloadError = installRum(shell, startSentry(shell.telemetry.sentry, tracking.allowed));
   window.addEventListener("storage", (event) => {
     if (event.key === storageKey("shell", CONSENT_KEY) || event.key === null)
       tracking.syncConsent();
@@ -104,6 +105,7 @@ export function installShellTelemetry(shell: Shell) {
 
   capture({ event: "session_start" });
   return {
+    preloadError,
     uncheckedTraversal(traversal: { from: string; fromHasIndex: boolean; toHasIndex: boolean }) {
       const { from, fromHasIndex, toHasIndex } = traversal;
       const event = "traversal_without_index";

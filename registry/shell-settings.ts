@@ -3,7 +3,7 @@ import { isShellLocale, type ShellLocale } from "./shell-locales.ts";
 export interface ShellRuntimeSettings {
   defaultLocale?: ShellLocale;
   services?: Record<string, string>;
-  telemetry?: { sentry?: SentrySettings };
+  telemetry?: { sentry?: SentrySettings; navigationSampleRate?: number };
 }
 
 interface SentrySettings {
@@ -50,13 +50,18 @@ export function readShellRuntimeSettings(
     if (!isObject(value.telemetry)) {
       problems.push("telemetry must be an object");
     } else {
-      for (const name of Object.keys(value.telemetry)) {
-        if (name !== "sentry") problems.push(`unsupported telemetry setting: ${name}`);
+      const telemetry: NonNullable<ShellRuntimeSettings["telemetry"]> = {};
+      for (const [name, entry] of Object.entries(value.telemetry)) {
+        if (name === "sentry") {
+          const sentry = readSentry(entry, problems);
+          if (sentry) telemetry.sentry = sentry;
+        } else if (name === "navigationSampleRate") {
+          if (typeof entry === "number" && entry >= 0 && entry <= 1) {
+            telemetry.navigationSampleRate = entry;
+          } else problems.push("telemetry.navigationSampleRate must be a number from 0 to 1");
+        } else problems.push(`unsupported telemetry setting: ${name}`);
       }
-      if ("sentry" in value.telemetry) {
-        const sentry = readSentry(value.telemetry.sentry, problems);
-        if (sentry) settings.telemetry = { sentry };
-      }
+      if (Object.keys(telemetry).length > 0) settings.telemetry = telemetry;
     }
   }
   return { settings, problems };

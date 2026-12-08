@@ -24,14 +24,18 @@ const container = document.getElementById("root");
 if (!container) throw new Error("#root is missing from index.html");
 
 let currentMessages: (() => ShellMessages | undefined) | undefined;
-installChunkReload(chunkReloadNotice((key) => formatShellMessage(currentMessages?.(), key)));
+let telemetry: ReturnType<typeof installShellTelemetry> | undefined;
+installChunkReload(
+  chunkReloadNotice((key) => formatShellMessage(currentMessages?.(), key)),
+  window,
+  (outcome) => telemetry?.preloadError(outcome),
+);
 const storage = { dualWrite: import.meta.env.VITE_OD_STORAGE_DUAL_WRITE !== "0" };
 const themeStorage = createPersistence(storage).shell;
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 const theme = createTheme(themeStorage, () =>
   bindTheme(document, themeStorage, systemTheme, "web"),
 );
-let telemetry: ReturnType<typeof installShellTelemetry> | undefined;
 // Before any router exists, so it sees every traversal first.
 const history = installHistoryCoordinator(window, (traversal) =>
   telemetry?.uncheckedTraversal(traversal),

@@ -1,9 +1,18 @@
 import type { ErrorEvent, StackFrame, init } from "@sentry/browser";
 import type { Shell } from "../shell.ts";
 
-let initialization: Promise<void> | undefined;
+let initialization: Promise<typeof import("@sentry/browser") | undefined> | undefined;
 type SentryOptions = NonNullable<Parameters<typeof init>[0]>;
 type TransactionEvent = Parameters<NonNullable<SentryOptions["beforeSendTransaction"]>>[0];
+const navigationAttributes = new Set(["country", "colo", "cache_status"]);
+const preloadAttributes = new Set(["unsaved", "outcome", "first_in_session"]);
+const recoveryAttributes = new Set(["unsaved", "outcome"]);
+
+function rumAttributes(name: string) {
+  if (name.startsWith("od.shell.navigation.")) return navigationAttributes;
+  if (name === "od.shell.preload_error") return preloadAttributes;
+  if (name === "od.shell.preload_retry_success") return recoveryAttributes;
+}
 
 export function startSentry(settings: Shell["telemetry"]["sentry"], allowed: () => boolean) {
   if (!settings?.dsn) return;
@@ -12,7 +21,7 @@ export function startSentry(settings: Shell["telemetry"]["sentry"], allowed: () 
   initialization ??= import("@sentry/browser")
     .then((sdk) => {
       let errors = 0;
-      sdk.init({
+      const client = sdk.init({
         dsn,
         ...(environment ? { environment } : {}),
         ...(release ? { release } : {}),
@@ -39,12 +48,40 @@ export function startSentry(settings: Shell["telemetry"]["sentry"], allowed: () 
           return sanitizeError(event);
         },
         beforeSendTransaction: (event) => (allowed() ? sanitizeTransaction(event) : null),
+        beforeSendMetric: (metric) => (allowed() ? metric : null),
+      });
+      client?.on("beforeEnvelope", (envelope) => {
+        for (const [header, payload] of envelope[1]) {
+          if (
+            header.type !== "trace_metric" ||
+            typeof payload !== "object" ||
+            !("items" in payload)
+          )
+            continue;
+          for (const metric of payload.items) {
+            const allowedAttributes = "name" in metric ? rumAttributes(metric.name) : undefined;
+            if (!allowedAttributes) continue;
+            // Sentry adds scope attributes after beforeSendMetric.
+            metric.attributes = {
+              ...Object.fromEntries(
+                Object.entries(metric.attributes ?? {}).filter(([name]) =>
+                  allowedAttributes.has(name),
+                ),
+              ),
+              ...(environment && { "sentry.environment": { value: environment, type: "string" } }),
+              ...(release && { "sentry.release": { value: release, type: "string" } }),
+            };
+          }
+        }
       });
       sdk.setTag("app_surface", "shell-web");
+      return sdk;
     })
     .catch(() => {
       if (import.meta.env.DEV) console.warn("[od-shell] Sentry initialization failed");
+      return undefined;
     });
+  return initialization;
 }
 
 function sanitizeError(event: ErrorEvent): ErrorEvent {
