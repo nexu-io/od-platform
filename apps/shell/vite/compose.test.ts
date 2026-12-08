@@ -135,6 +135,8 @@ describe("composeProducts", () => {
       logLevel: "silent",
       plugins: [composeProducts(file)],
       build: {
+        cssCodeSplit: false,
+        modulePreload: false,
         rolldownOptions: {
           input: join(root, "entry.js"),
           preserveEntrySignatures: "strict",
@@ -162,6 +164,7 @@ describe("composeProducts", () => {
     const { packageProducts } = (await import(url.href)) as {
       packageProducts: PackageProduct[];
     };
+    expect(packageProducts[0]?.providesHeader).toBe(true);
     const fallback = packageLoader(packageProducts).sourceFor({ name: "fixture" });
     expect(fallback).toMatchObject({
       kind: "package",
@@ -169,5 +172,8 @@ describe("composeProducts", () => {
       load: expect.any(Function),
     });
     expect(fallback?.manifest).not.toHaveProperty("od.app.loading");
+    assert(fallback);
+    const loaded = (await fallback.load("./App")) as { mount: () => string };
+    expect(loaded.mount()).toBe("mount fixture");
   });
 });
