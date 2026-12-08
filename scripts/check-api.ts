@@ -2,12 +2,13 @@
 // API guard for the published packages. The contract is additive-only: once published,
 // exports and the shapes behind them never change or disappear (docs/contract.md, "Versioning").
 //
-// Two checks, both in `pnpm check` and CI:
+// Three checks, both in `pnpm check` and CI:
 // 1. Snapshot. The declarations tsdown built must match the committed snapshots in
 //    `packages/*/api/`, so every API change shows up in review. `pnpm api:update` rewrites them.
 // 2. Base. Compared with the snapshots on the base commit, nothing may be removed or changed;
 //    only additions pass under the rules in scripts/lib/api-diff.ts. `--update` refuses to
 //    write a snapshot that breaks the base.
+// 3. Publication. npm is authoritative because a release tag exists before the packages are published.
 //
 // Usage: node scripts/check-api.ts [--update] [--base <commit> | --merge-base <ref>]
 //   --base <commit>     compare with the snapshots at <commit>. CI passes `$HARNESS_BASE_REF`
@@ -33,6 +34,7 @@ import { dirname, join } from "node:path";
 import { format, type FormatConfig } from "oxfmt";
 import { USAGE, parseApiArgs } from "./lib/api-args.ts";
 import { apiOf, compareApis, splitStatements, type Api } from "./lib/api-diff.ts";
+import { checkPublishedApi } from "./lib/published-api.ts";
 
 type Entry = {
   entry: string;
@@ -127,7 +129,26 @@ const stale = [...built.values()]
   );
 const stray = committedFiles.filter((file) => !expected.has(file));
 
-const breaking = checkBase(resolveBase(args));
+const comparisonBase = resolveBase(args);
+const breaking = checkBase(comparisonBase);
+if ("error" in comparisonBase) process.exit(1);
+try {
+  const report = await checkPublishedApi(process.cwd());
+  for (const pkg of report.packages) {
+    const label = `${pkg.baseline.name}@${pkg.baseline.version}`;
+    if (pkg.breaking.length) {
+      console.error(`API published baseline check failed against ${label}:
+  ${pkg.breaking.join("\n  ")}`);
+      breaking.push(...pkg.breaking);
+    } else {
+      console.log(`API published baseline check: no breaking changes against ${label}.`);
+    }
+  }
+} catch (error) {
+  const message = `API published baseline check failed: ${error instanceof Error ? error.message : String(error)}`;
+  console.error(message);
+  breaking.push(message);
+}
 
 if (args.update) {
   if (breaking.length > 0) {

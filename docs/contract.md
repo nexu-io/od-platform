@@ -730,8 +730,10 @@ physical key, the copied value and removal.
   `Math.sign(Number(a) - Number(b))` for positive decimal integer strings and `NaN` for
   malformed strings. Rounding can equate adjacent integers, and two infinities return `NaN`.
   Exact integer comparison would change negotiation at those boundaries (see [follow-ups](#follow-ups)).
-- **Packages:** pre-release (`0.x-alpha`) during the pilot. Not published yet; they will be
-  published as `@opendesignai/*` under the `alpha` dist-tag.
+- **Packages:** pre-release (`0.x-alpha`) during the pilot, published as `@opendesignai/*`
+  under the `alpha` dist-tag. Each API change needs a new prerelease; never reuse a published
+  version to identify different package contents. Verify exact shared-package peer ranges
+  with the old and new hosts before activating a product on the new version.
 - **API guard:** `packages/*/api/*.api.d.ts` hold the built declarations of every published
   entry point (`@opendesignai/contracts`, `@opendesignai/contracts/testing`,
   `@opendesignai/shell-sdk`, `@opendesignai/shell-sdk/react`), formatted, one file per entry and
@@ -753,8 +755,18 @@ physical key, the copied value and removal.
      become `items: { id: string; label?: string }[]`. Other types, and the parameters and
      return types of functions and methods, are compared as written; so are a function type in a
      union, as an array element, as a parameter or as a return type, and the methods of a class.
-     `pnpm api:update` refuses to write snapshots that fail this check, so breaking
-     changes are blocked by CI, not by review; `api:update` is only for additions.
+  3. Independently, retrieve the most recently published version of **each** package from
+     the public npm registry by publication time (including prereleases), and compare with
+     the declarations in its exact tarball using the same additive-only rules. A local tag
+     does not count as publication, so the release workflow cannot compare an unpublished
+     candidate with itself. Missing publication records, unavailable tarballs or missing
+     declarations fail the check. Existing package export mappings must remain unchanged;
+     the manifest schema may gain optional properties in open objects and new definitions,
+     but existing constraints must be preserved. A first publication requires an explicit
+     reviewed bootstrap procedure rather than skipping this gate.
+
+  `pnpm api:update` refuses to write snapshots if either compatibility check fails, so
+  breaking changes are blocked by CI, not by review. `api:update` is only for additions.
 
   Consequences: a method, event or field added to an existing capability within its major is
   declared optional (`name?:`), since older shells and products do not have it.
