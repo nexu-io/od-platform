@@ -50,12 +50,12 @@ describe("confirmLeave", () => {
     expect(invokes).toEqual([]);
   });
 
-  it("rejects a successful reply with non-null data", async () => {
+  it("rejects a successful reply with non-null data and a diagnostic", async () => {
     const { bridge } = recordingBridge(hostOk("unexpected"));
     const sdk = createShellSdk(bridge, [advertisedChrome]);
     await expect(confirmLeave(sdk, "pending")).resolves.toMatchObject({
       ok: false,
-      error: { code: "INTERNAL_ERROR" },
+      error: { code: "INTERNAL_ERROR", message: expect.stringMatching(/\S/u) },
     });
   });
 });
@@ -201,7 +201,7 @@ describe("createShellSdk", () => {
     );
     await expect(malformed.session.getAccount()).resolves.toMatchObject({
       ok: false,
-      error: { code: "INTERNAL_ERROR" },
+      error: { code: "INTERNAL_ERROR", message: expect.stringMatching(/\S/u) },
     });
   });
 
