@@ -1,6 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../registry/campaign-schema.ts";
 import { RELEASE_HEADER, RELEASE_META } from "../../registry/release.ts";
+import { expectNotReloaded, markPage } from "../tests/helpers.ts";
 import { createCluster } from "./cluster.ts";
 
 async function expectLocaleHint(page: Page, locale: string, asset?: string) {
@@ -46,8 +48,9 @@ test("serves both release asset graphs across a rolling deployment and rollback"
         assetFailures.push(`${failed.failure()?.errorText} ${failed.url()}`);
     });
 
-    async function open(digest: string) {
+    async function open(digest: string, installClock = false) {
       const page = await context.newPage();
+      if (installClock) await page.clock.install();
       const response = await page.goto(`${cluster.origin}/settings/appearance`);
       expect(response?.headers()[RELEASE_HEADER]).toBe(digest);
       await expect(page.locator(`meta[name="${RELEASE_META}"]`)).toHaveAttribute("content", digest);
@@ -76,7 +79,8 @@ test("serves both release asset graphs across a rolling deployment and rollback"
     await cluster.replace(0, "A");
     await cluster.replace(1, "A");
     cluster.route(undefined);
-    const oldTab = await open(a.digest);
+    const oldTab = await open(a.digest, true);
+    await markPage(oldTab);
 
     // Stage the candidate graph before serving its first document.
     cluster.publish("B");
@@ -90,12 +94,40 @@ test("serves both release asset graphs across a rolling deployment and rollback"
     const retainedAssets = await cluster.checkAssets();
     cluster.route(1, 0);
     const secondTab = await open(a.digest);
-    await cluster.replace(1, "B");
-    cluster.route(undefined);
+    await oldTab.bringToFront();
     await switchLocale(oldTab, frA, "fr", "Apparence", b.digest);
     await cluster.checkAssets();
-    const upgraded = await oldTab.reload();
-    expect(upgraded?.headers()[RELEASE_HEADER]).toBe(b.digest);
+    await oldTab.locator('a[href="/settings/help"]').click();
+    await expect(oldTab).toHaveURL(`${cluster.origin}/settings/help`);
+    await expectNotReloaded(oldTab);
+
+    const refresh = oldTab.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === CAMPAIGNS_PATH &&
+        response.headers()[RELEASE_HEADER] === b.digest,
+    );
+    await cluster.replace(1, "B");
+    cluster.route(undefined);
+    await oldTab.clock.fastForward(CAMPAIGNS_TTL_MS + 1);
+    const changed = await refresh;
+    expect(changed.ok()).toBe(true);
+    expect(changed.request().headers()[RELEASE_HEADER]).toBe(a.digest);
+    expect(changed.headers()[RELEASE_HEADER]).toBe(b.digest);
+    expect(await changed.finished()).toBeNull();
+    await expectNotReloaded(oldTab);
+
+    const navigation = oldTab.waitForResponse(
+      (response) =>
+        response.request().isNavigationRequest() &&
+        new URL(response.url()).pathname === "/settings/appearance",
+    );
+    await oldTab.locator('a[href="/settings/appearance"]').click();
+    const upgraded = await navigation;
+    expect(upgraded.headers()[RELEASE_HEADER]).toBe(b.digest);
+    await expect(oldTab.locator(`meta[name="${RELEASE_META}"]`)).toHaveAttribute(
+      "content",
+      b.digest,
+    );
     await expect(oldTab.getByRole("heading", { name: "Apparence B", exact: true })).toBeVisible();
     await expectLocaleHint(oldTab, "fr", frB);
     await oldTab.locator("#od-settings-language").selectOption("en");
@@ -148,6 +180,11 @@ test("serves both release asset graphs across a rolling deployment and rollback"
       assetFailures,
       preloadErrors,
       expired: deA,
+      mismatchRecovery: {
+        request: a.digest,
+        response: b.digest,
+        navigation: upgraded.headers()[RELEASE_HEADER],
+      },
     };
     writeFileSync(info.outputPath("release-consistency.json"), JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
