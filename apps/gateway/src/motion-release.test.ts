@@ -105,6 +105,21 @@ async function host(
   });
 }
 
+it("rejects installation of a release with an accidental source map", async () => {
+  using temp = tempDirectory("od-motion-public-map-");
+  const { artifactDir } = await artifact(temp.path, body);
+  const store = join(temp.path, "store");
+  await writeFile(join(artifactDir, "files", "App.js.map"), "fixture");
+  const result = spawnSync(
+    process.execPath,
+    ["scripts/releases/motion-release.ts", "install", "--artifact", artifactDir, "--store", store],
+    { encoding: "utf8" },
+  );
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("Source map in public artifact");
+  expect((await readMotionPointer(store)).active).toBeNull();
+});
+
 it("binds each document to one release and keeps old URLs available across rollbacks", async () => {
   using temp = tempDirectory("od-motion-");
   const store = join(temp.path, "store");

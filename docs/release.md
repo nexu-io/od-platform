@@ -129,6 +129,17 @@ the failed job to reuse the verified artifact. The job accepts an existing relea
 intended dist-tag points to a tarball with identical integrity.
 [Dev runtime release workflow](../.github/workflows/release-dev-runtime.yml)
 
+## Public artifact boundary
+
+Source maps must stay outside all publishable frontend output directories, including
+the shell, independent Motion artifacts and the bundled shell in dev-runtime. Compose,
+gateway inventory, archive publication and Motion
+installation reject public trees containing a `.map` file (including uppercase suffixes).
+The gateway returns `404` with `Cache-Control: no-store` for public source map requests.
+
+Future symbol generation must stage maps separately, outside these public trees, before
+inventory or artifact packing. The public asset archive is not a symbol store.
+
 ## Registering gateway image releases
 
 The gateway workflow builds and smokes composed images on `main`. To register a release

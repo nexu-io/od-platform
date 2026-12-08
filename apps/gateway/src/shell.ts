@@ -14,6 +14,7 @@ import {
   matchRedirect,
   type RedirectTable,
 } from "../../../registry/shell-routes.ts";
+import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
@@ -84,6 +85,7 @@ function resolveShellFile(root: string, path: string) {
       if (!isWithinRoot(root, real)) return null;
       stats = statSync(real);
     }
+    if (SOURCE_MAP_PATH.test(relative(root, real))) return null;
     if (stats.isFile()) return { filename, real, stats };
   } catch {
     // fail-open: a missing static file can fall through to the shell index.

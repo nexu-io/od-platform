@@ -14,6 +14,7 @@ import { parseArgs } from "node:util";
 import { MOTION_PACKAGE } from "../registry/motion-delivery.ts";
 import { compositionEnv } from "./lib/env.ts";
 import { pnpm } from "./lib/pnpm.ts";
+import { assertPublicTree } from "./lib/public-tree.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const work = join(root, ".compose");
@@ -185,6 +186,7 @@ function buildMotionVite(config: string, outDir: string, options: string[] = [])
     "inherit",
     compositionEnv(composition),
   );
+  assertPublicTree(outDir);
 }
 
 function contains(parent: string, path: string): boolean {

@@ -6,6 +6,7 @@ import { isRecord } from "../registry/motion-delivery.ts";
 import { RELEASE_DIGEST } from "../registry/release.ts";
 import { assetArchiveBucket as bucket, assetArchiveRegion as region } from "./lib/env.ts";
 import { shellAssetHashes } from "./lib/gateway-inventory.ts";
+import { assertPublicTree } from "./lib/public-tree.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const exec = promisify(execFile);
@@ -31,6 +32,8 @@ const aws = [
   "--if-none-match",
   "*",
 ];
+
+assertPublicTree(imageFiles);
 
 const inventory: unknown = JSON.parse(
   await readFile(join(imageFiles, "release-manifest.json"), "utf8"),
