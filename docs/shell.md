@@ -743,7 +743,8 @@ The Motion measurement includes the legacy Game bookmark redirects.
 
 Run `pnpm compose:motion --tarball /path/to/opendesignai-motion.tgz` with an npm-packed
 Motion package, or use `--motion-dir` with a built `packages/motion` directory or
-its OpenMotion checkout. The command uses `.compose/` for staging and writes the shell
+its OpenMotion checkout. Provide the matching [private package maps](symbols.md)
+with the tarball, by `--package-maps` or next to the tarball. The command uses `.compose/` for staging and writes the shell
 to `.compose/dist`. It checks the shared dependency paths and keeps editor modules
 outside the entry graph. The size report is `.compose/dist/.vite/first-load.json`.
 Use `--out-dir` to choose a different output directory. The build clears that directory.

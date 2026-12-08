@@ -20,6 +20,7 @@
     "react-router": "catalog:"
   },
   "devDependencies": {
+    "@sentry/cli": "2.58.6",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",

@@ -12,6 +12,12 @@ import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { MOTION_PACKAGE } from "../registry/motion-delivery.ts";
+import {
+  bindMotionSymbols,
+  checkedSymbolStage,
+  newSymbolStage,
+  selectPackageMaps,
+} from "./lib/composition-symbols.ts";
 import { compositionEnv } from "./lib/env.ts";
 import { pnpm } from "./lib/pnpm.ts";
 import { assertPublicTree } from "./lib/public-tree.ts";
@@ -37,6 +43,9 @@ if (import.meta.main) {
         mode: { type: "string", default: "b4" },
         source: { type: "string" },
         artifact: { type: "string" },
+        "package-maps": { type: "string" },
+        "legacy-package-maps": { type: "boolean", default: false },
+        "symbols-dir": { type: "string" },
       },
     });
     const motionDir = values["motion-dir"] ? resolve(values["motion-dir"]) : undefined;
@@ -59,6 +68,9 @@ if (import.meta.main) {
       mode: values.mode,
       artifact,
       source: values.source,
+      packageMaps: values["package-maps"],
+      legacyPackageMaps: values["legacy-package-maps"],
+      symbolsDir: values["symbols-dir"] ? resolve(values["symbols-dir"]) : undefined,
     });
   } catch (error) {
     console.error(`compose-motion: ${error instanceof Error ? error.message : String(error)}`);
@@ -75,6 +87,9 @@ export function composeMotion({
   mode = "b4",
   artifact,
   source,
+  packageMaps,
+  legacyPackageMaps = false,
+  symbolsDir,
 }: {
   motionDir?: string | undefined;
   tarball?: string | undefined;
@@ -84,6 +99,9 @@ export function composeMotion({
   mode?: "b4" | "remote" | "artifact";
   artifact?: string | undefined;
   source?: string | undefined;
+  packageMaps?: string | undefined;
+  legacyPackageMaps?: boolean;
+  symbolsDir?: string | undefined;
 }) {
   if (Boolean(dir) === Boolean(tarball)) {
     throw new Error("Specify exactly one of --motion-dir <path> or --tarball <path>.");
@@ -119,6 +137,17 @@ export function composeMotion({
       "--artifact must be a new directory outside the shell output and staging paths.",
     );
   }
+  if (legacyPackageMaps && (mode !== "b4" || contains(defaultOutDir, outDir))) {
+    throw new Error("Legacy package maps are only allowed for separate B4 compatibility outputs");
+  }
+  const maps = selectPackageMaps({
+    motionDir: dir,
+    tarball,
+    packageMaps,
+    legacyPackageMaps,
+    source,
+  });
+  const shellSymbols = checkedSymbolStage(outDir, symbolsDir ?? newSymbolStage(outDir));
   mkdirSync(work, { recursive: true });
   mkdirSync(lock);
   try {
@@ -140,13 +169,16 @@ export function composeMotion({
       buildMotionVite(
         "compose-motion.config.ts",
         outDir,
+        maps,
+        shellSymbols,
         mode === "remote" ? ["--mode", "motion-remote"] : [],
       );
       checkFirstLoad(outDir);
     }
     if (artifact && source) {
       const build = join(lock, "remote");
-      buildMotionVite("remote-motion.config.ts", build);
+      const remoteSymbols = newSymbolStage(artifact);
+      buildMotionVite("remote-motion.config.ts", build, maps, remoteSymbols);
       execFileSync(
         process.execPath,
         [
@@ -161,6 +193,7 @@ export function composeMotion({
         ],
         { stdio: "inherit" },
       );
+      bindMotionSymbols(remoteSymbols, artifact);
     }
   } finally {
     if (mode === "b4") rmdirSync(lock);
@@ -168,7 +201,13 @@ export function composeMotion({
   }
 }
 
-function buildMotionVite(config: string, outDir: string, options: string[] = []) {
+function buildMotionVite(
+  config: string,
+  outDir: string,
+  maps: string | undefined,
+  symbols: string,
+  options: string[] = [],
+) {
   pnpm(
     [
       "--filter",
@@ -184,7 +223,7 @@ function buildMotionVite(config: string, outDir: string, options: string[] = [])
     ],
     root,
     "inherit",
-    compositionEnv(composition),
+    compositionEnv(composition, maps, symbols),
   );
   assertPublicTree(outDir);
 }

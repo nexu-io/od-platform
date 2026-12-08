@@ -53,11 +53,14 @@ docker build --tag od-platform-gateway:empty .
 ```
 
 For a Motion image, build `packages/motion` in OpenMotion and pack it with `npm pack`.
-Place the tarball at `.compose/motion.tgz` in the Docker build context.
+Place the tarball at `.compose/motion.tgz` and the exact build’s
+[private package maps](../docs/symbols.md) at `.compose/motion-package-sourcemaps/`
+in the Docker build context.
 
 ```sh
 mkdir -p .compose
 cp /path/to/opendesignai-motion.tgz .compose/motion.tgz
+cp -r /path/to/openmotion/.artifacts/motion-package-sourcemaps .compose/
 docker build --build-arg OD_MOTION_TARBALL=.compose/motion.tgz \
   --tag od-platform-gateway:motion .
 ```

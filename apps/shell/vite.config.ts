@@ -6,6 +6,7 @@ import { defineConfig } from "vite";
 import migration from "../../registry/migration.json" with { type: "json" };
 import { compositionFile, gatewayUrl } from "./env.ts";
 import { composeProducts } from "./vite/compose.ts";
+import { finalSymbols } from "./vite/final-symbols.ts";
 import { hostStyles } from "./vite/host-styles.ts";
 import { initialTheme } from "./vite/initial-theme.ts";
 import { tailwindPropertiesFallback } from "./vite/tailwind-polyfill.ts";
@@ -26,6 +27,7 @@ const proxy = {
 
 export default defineConfig({
   plugins: [
+    ...finalSymbols(),
     react(),
     tailwind(),
     tailwindPropertiesFallback(),

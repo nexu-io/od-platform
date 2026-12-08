@@ -8,8 +8,13 @@ export const npmExecPath = process.env.npm_execpath;
 /** `OD_KEEP_SMOKE=1` keeps the temporary directory of `pnpm contract:pack` after a pass. */
 export const keepSmoke = process.env.OD_KEEP_SMOKE === "1";
 
-export function compositionEnv(file: string): NodeJS.ProcessEnv {
-  return { ...process.env, OD_COMPOSE: file };
+export function compositionEnv(file: string, maps?: string, symbols?: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    OD_COMPOSE: file,
+    OD_MOTION_PACKAGE_MAPS: maps,
+    OD_SYMBOLS_DIR: symbols,
+  };
 }
 
 export function devRuntimeShellEnv(): NodeJS.ProcessEnv {

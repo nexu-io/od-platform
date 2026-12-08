@@ -14,3 +14,6 @@ e2e/.output
 .cache
 .compose/*
 !.compose/motion.tgz
+!.compose/motion-package-sourcemaps/
+**/.symbols-*
+**/.artifacts
