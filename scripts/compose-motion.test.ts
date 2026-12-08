@@ -44,6 +44,13 @@ function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
       name: "@opendesignai/motion",
       private: true,
       type: "module",
+      peerDependencies: {
+        react: "^19.2.0",
+        "react-dom": "^19.2.0",
+        "react-router": "^8.5.0",
+        "@opendesignai/contracts": "0.1.0-alpha.1",
+        "@opendesignai/shell-sdk": "0.1.0-alpha.1",
+      },
       exports: {
         "./App": "./dist/App.js",
         "./BootHelper": "./dist/boot.browser.js",
@@ -78,7 +85,7 @@ function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
         throw new Error("Missing host React");
       }
       export function mount(element) {
-        ${withRoute ? 'element.addEventListener("click", () => import("./Explore.js").then(({ view }) => element.textContent = view));' : ""}
+        ${withRoute ? 'element.addEventListener("click", () => import("./ExploreStudios-fixture.js").then(({ view }) => element.textContent = view));' : ""}
         element.dataset.wasm = new URL("./kernel.wasm?no-inline", import.meta.url).href;
         const worker = new Worker(new URL("./task.js", import.meta.url), { type: "module" });
         return { unmount() { worker.terminate(); } };
@@ -87,7 +94,7 @@ function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
   );
   if (withRoute) {
     writeFileSync(
-      join(dist, "Explore.js"),
+      join(dist, "ExploreStudios-fixture.js"),
       'import "./Explore.css"; import { viewName } from "./route-shared.js"; export const view = viewName;',
     );
     writeFileSync(join(dist, "route-shared.js"), 'export const viewName = "Explore fixture";');
@@ -98,10 +105,14 @@ function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
         graph: {
           schema: 1,
           entry: "App.js",
-          explore: "Explore.js",
+          explore: "ExploreStudios-fixture.js",
           modules: [
             { file: "App.js", imports: [], css: [] },
-            { file: "Explore.js", imports: ["route-shared.js"], css: ["Explore.css"] },
+            {
+              file: "ExploreStudios-fixture.js",
+              imports: ["route-shared.js"],
+              css: ["Explore.css"],
+            },
             { file: "route-shared.js", imports: [], css: [] },
           ],
         },
@@ -276,7 +287,7 @@ it("maps the packed Explore graph to actual composed facade, implementation and 
   const startup = JSON.parse(readFileSync(join(outDir, STARTUP_ASSET), "utf8")) as DocumentStartup;
   const graph = startup.motion?.explore;
   assert(graph);
-  expect(graph.explore).toMatch(/^\/assets\/Explore-[\w-]{8}\.js$/);
+  expect(graph.explore).toMatch(/^\/assets\/ExploreStudios-fixture-[\w-]{8}\.js$/);
   expect(graph.mount).toMatch(/^\/assets\/App-[\w-]{8}\.js$/);
   expect(graph.assets.some(({ path }) => path.endsWith(".css"))).toBe(true);
   for (const { path, bytes } of graph.assets) {
@@ -296,4 +307,26 @@ it("maps the packed Explore graph to actual composed facade, implementation and 
   assert(css);
   expect(html).toContain(`<link rel="preload" as="style" href="${css.path}" crossorigin>`);
   expect(await (await gateway.request("/motion/editor")).text()).not.toContain(graph.explore);
+}, 30_000);
+
+it("composes route metadata with independent Motion delivery and host shared modules", async () => {
+  using dir = tempDirectory("compose-motion-remote-route-");
+  const { tarball } = fixtureTarball(dir.path, true, true);
+  const outDir = join(dir.path, "shell");
+  const artifact = join(dir.path, "release");
+  composeMotion({
+    tarball,
+    outDir,
+    artifact,
+    mode: "remote",
+    source: "a".repeat(40),
+    buildDependencies: false,
+  });
+  const startup = JSON.parse(readFileSync(join(outDir, STARTUP_ASSET), "utf8")) as DocumentStartup;
+  expect(startup.motion?.explore?.assets.length).toBeGreaterThan(0);
+  const release = JSON.parse(readFileSync(join(artifact, "release.json"), "utf8"));
+  expect(release.routes.explore.modules.length).toBeGreaterThan(
+    release.routes.default.modules.length,
+  );
+  expect(release.source).toBe("a".repeat(40));
 }, 30_000);

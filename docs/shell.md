@@ -710,8 +710,8 @@ For a packed Motion package with Explore startup metadata, composition resolves 
 mount facade and lazy Explore entry against the emitted shell bundle, recording their
 static JS/CSS closure. The gateway adds download-only hints for the two entry points
 and route styles on confirmed Explore documents, not for other routes. The closure
-must fit 12 requests, 850,000 gzip bytes, 3,500,000 raw bytes and six static dependency
-levels; otherwise the optional route hints are omitted. The explicit hints also count
+must fit 20 requests, 850,000 gzip bytes, 3,500,000 raw bytes and six static dependency
+levels; otherwise composition fails its startup budget and the gateway omits mismatched or oversized metadata. The explicit hints also count
 towards the existing document budget above. The graph's shell-entry and mount anchors
 bind it to the current composed build; every referenced file must exist in that build
 at its emitted size. Its metadata is included in the same release inventory as the

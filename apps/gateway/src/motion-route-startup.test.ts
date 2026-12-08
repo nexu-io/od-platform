@@ -33,6 +33,7 @@ function fixture(root: string, revision: string) {
     mount,
     mountPreload: mount,
     explore,
+    explorePreload: explore,
     assets,
   };
   mkdirSync(join(root, "assets"), { recursive: true });
@@ -121,6 +122,7 @@ it("fails open for count, byte, depth, version, missing and malformed graph data
     assets: graph.assets.map((asset) => ({ ...asset, depth: MOTION_ROUTE_BUDGET.depth + 1 })),
   });
   await noHints({ ...graph, shellEntry: "/assets/index-BBBBBBBB.js" });
+  await noHints({ ...graph, explorePreload: "/assets/other-BBBBBBBB.js" });
   await noHints({ ...graph, mountPreload: "/assets/other-BBBBBBBB.js" });
   await noHints({
     ...graph,

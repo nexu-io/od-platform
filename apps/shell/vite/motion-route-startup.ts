@@ -4,7 +4,11 @@ import { basename, dirname, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { normalizePath, type Rolldown } from "vite";
 import { MOTION_PACKAGE } from "../../../registry/motion-delivery.ts";
-import type { MotionRouteStartup } from "../../../registry/motion-route-startup.ts";
+import {
+  motionRouteWithinBudget,
+  type MotionRouteStartup,
+} from "../../../registry/motion-route-startup.ts";
+import { composedImplementation } from "./composed-entry.ts";
 
 type PackageGraph = {
   schema: 1;
@@ -116,16 +120,22 @@ export function composeMotionRoute(
     return {
       path: `/${file}`,
       bytes: Buffer.byteLength(content),
-      gzipBytes: gzipSync(content).byteLength,
+      gzipBytes: gzipSync(content, { level: 9 }).byteLength,
       depth,
     };
   });
-  return {
+  const startup: MotionRouteStartup = {
     schema: 1,
     shellEntry: `/${shell.fileName}`,
     mount: `/${mount.fileName}`,
     mountPreload,
     explore: `/${explore.fileName}`,
+    explorePreload: `/${composedImplementation(bundle, explore, normalizePath(resolve(directory, graph.explore))).fileName}`,
     assets,
   };
+  if (!motionRouteWithinBudget(startup))
+    throw new Error(
+      `Motion Explore static closure exceeds startup budget (${assets.length} assets, ${assets.reduce((total, asset) => total + asset.gzipBytes, 0)} gzip bytes)`,
+    );
+  return startup;
 }

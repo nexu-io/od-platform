@@ -4,6 +4,7 @@ import { isInAppPath } from "@opendesignai/contracts";
 import {
   MOTION_ROUTE_BUDGET,
   motionRouteHints,
+  motionRouteWithinBudget,
   type MotionRouteStartup,
 } from "../../../registry/motion-route-startup.ts";
 import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
@@ -53,8 +54,6 @@ function validGraph(graph: MotionRouteStartup, html: string, preload: string[]) 
   )
     return false;
   const paths = new Set<string>();
-  let bytes = 0;
-  let compressed = 0;
   for (const item of graph.assets) {
     if (
       !item ||
@@ -71,16 +70,14 @@ function validGraph(graph: MotionRouteStartup, html: string, preload: string[]) 
     )
       return false;
     paths.add(item.path);
-    bytes += item.bytes;
-    compressed += item.gzipBytes;
   }
   return (
     paths.has(graph.mount) &&
     paths.has(graph.explore) &&
+    paths.has(graph.explorePreload) &&
     paths.has(graph.mountPreload) &&
     preload.includes(graph.mountPreload) &&
-    bytes <= MOTION_ROUTE_BUDGET.bytes &&
-    compressed <= MOTION_ROUTE_BUDGET.gzipBytes
+    motionRouteWithinBudget(graph)
   );
 }
 

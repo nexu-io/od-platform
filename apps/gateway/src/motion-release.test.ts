@@ -9,6 +9,7 @@ import {
   SHARED_BUILD_FILE,
   sharedSpecifiers,
 } from "../../../registry/motion-delivery.ts";
+import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import { shellOffer } from "../../shell/src/shell-offer.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
@@ -132,8 +133,32 @@ it("binds each document to one release and keeps old URLs available across rollb
   await host(rolling, "20.0.0");
   await writeFile(
     join(shellDir, "index.html"),
-    '<head><meta charset="UTF-8"><script type="module" src="/assets/main.js"></script></head><div id="root"></div>',
+    '<head><meta charset="UTF-8"><script type="module" src="/assets/main-AAAAAAAA.js"></script></head><div id="root"></div>',
   );
+  const localMount = "/assets/App-AAAAAAAA.js";
+  const localExplore = "/assets/Explore-AAAAAAAA.js";
+  const localCss = "/assets/Explore-AAAAAAAA.css";
+  for (const path of [localMount, localExplore, localCss])
+    await writeFile(join(shellDir, path), payload);
+  await writeJson(join(shellDir, STARTUP_ASSET), {
+    motion: {
+      preload: [localMount],
+      explore: {
+        schema: 1,
+        shellEntry: "/assets/main-AAAAAAAA.js",
+        mount: localMount,
+        mountPreload: localMount,
+        explore: localExplore,
+        explorePreload: localExplore,
+        assets: [localMount, localExplore, localCss].map((path, index) => ({
+          path,
+          bytes: Buffer.byteLength(payload),
+          gzipBytes: 40,
+          depth: index < 2 ? 0 : 1,
+        })),
+      },
+    },
+  });
   const a = await artifact(temp.path, body);
   const b = await artifact(temp.path, { ...body, source: "b".repeat(40) });
   const release = (...args: string[]) => [
@@ -237,6 +262,8 @@ it("binds each document to one release and keeps old URLs available across rollb
 
   switchTo(a.version, b.version);
   const explore = await (await app.request("/motion/explore")).text();
+  expect(explore).not.toContain(localExplore);
+  expect(explore).not.toContain(localCss);
   expect(modulePreloads(explore)).toEqual([
     `/__od/motion/${b.version}/App.js`,
     facade["react-router"],
@@ -265,8 +292,13 @@ it("binds each document to one release and keeps old URLs available across rollb
   const mismatch = await (await app.request("/motion/explore")).text();
   expect(mismatch).toContain("od-motion-release-mismatch");
   expect(mismatch).toContain(releaseMeta);
+  expect(mismatch).not.toContain(localExplore);
+  expect(mismatch).not.toContain(localCss);
   switchTo(a.version, "b4");
-  expect(await (await app.request("/motion/explore")).text()).not.toContain('type="importmap"');
+  const fallback = await (await app.request("/motion/explore")).text();
+  expect(fallback).not.toContain('type="importmap"');
+  expect(modulePreloads(fallback)).toContain(localExplore);
+  expect(fallback).toContain(`<link rel="preload" as="style" href="${localCss}" crossorigin>`);
   const pointer = await readMotionFilePointer(store, MOTION_PRODUCT);
   expect(pointer.generation).toBe(4);
   expect(pointer.schema).toBe(2);

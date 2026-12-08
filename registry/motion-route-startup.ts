@@ -11,11 +11,12 @@ export interface MotionRouteStartup {
   mount: string;
   mountPreload: string;
   explore: string;
+  explorePreload: string;
   assets: MotionRouteAsset[];
 }
 
 export const MOTION_ROUTE_BUDGET = {
-  requests: 12,
+  requests: 20,
   gzipBytes: 850_000,
   bytes: 3_500_000,
   depth: 6,
@@ -23,6 +24,19 @@ export const MOTION_ROUTE_BUDGET = {
 
 export function motionRouteHints(graph: MotionRouteStartup) {
   return graph.assets.filter(
-    ({ path }) => path === graph.mount || path === graph.explore || path.endsWith(".css"),
+    ({ path }) =>
+      path === graph.mount ||
+      path === graph.explore ||
+      path === graph.explorePreload ||
+      path.endsWith(".css"),
+  );
+}
+
+export function motionRouteWithinBudget(graph: MotionRouteStartup) {
+  return (
+    graph.assets.length <= MOTION_ROUTE_BUDGET.requests &&
+    graph.assets.every(({ depth }) => depth <= MOTION_ROUTE_BUDGET.depth) &&
+    graph.assets.reduce((sum, asset) => sum + asset.bytes, 0) <= MOTION_ROUTE_BUDGET.bytes &&
+    graph.assets.reduce((sum, asset) => sum + asset.gzipBytes, 0) <= MOTION_ROUTE_BUDGET.gzipBytes
   );
 }
