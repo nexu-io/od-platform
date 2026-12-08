@@ -2,14 +2,14 @@ import { addAbortSignal, PassThrough, Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
-import { getMimeType } from "hono/utils/mime";
-import { HASHED_ASSET, IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
+import { HASHED_ASSET } from "../../../registry/shell-assets.ts";
 import {
   archiveScheduler,
   type ArchiveFlight,
   type ArchiveObservation,
   type ArchiveReader,
 } from "./archive-scheduler.ts";
+import { assetMimeType, setAssetHeaders } from "./asset-headers.ts";
 import { readArchiveSettings } from "./env.ts";
 
 export type AssetArchive = (request: Request, path: string) => Promise<Response>;
@@ -100,10 +100,9 @@ async function serveFlight(
       return;
     }
     const headers = new Headers({
-      "Cache-Control": IMMUTABLE_ASSET_CACHE,
-      "Content-Type": getMimeType(flight.path) || "application/octet-stream",
       "Server-Timing": 'odAssetArchive;desc="hit"',
     });
+    setAssetHeaders(headers, assetMimeType(flight.path) || "application/octet-stream");
     if (ContentLength !== undefined) headers.set("Content-Length", String(ContentLength));
     await streamReaders(flight, Body, headers, deadline, signal);
   } catch (error) {

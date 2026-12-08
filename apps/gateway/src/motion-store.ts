@@ -2,7 +2,6 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context } from "hono";
-import { getMimeType } from "hono/utils/mime";
 import {
   isReleaseFile,
   isReleaseVersion,
@@ -10,6 +9,7 @@ import {
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
 } from "../../../registry/motion-delivery.ts";
+import { assetMimeType, setAssetHeaders } from "./asset-headers.ts";
 import { readMotionFilePointer } from "./pointers/file.ts";
 import { selectedRelease } from "./pointers/model.ts";
 import { checkMotionHost, readMotionHost, readMotionRelease } from "./motion-metadata.ts";
@@ -53,7 +53,7 @@ export async function serveMotionFile(c: Context, root: string) {
   const [version, ...segments] = c.req.path.slice(MOTION_RELEASES_PATH.length).split("/");
   const file = segments.join("/");
   if (!isReleaseVersion(version) || !isReleaseFile(file)) return c.notFound();
-  const mime = motionMimeType(file);
+  const mime = assetMimeType(file);
   if (!mime || /^(?:text\/html|application\/(?:xhtml|xml)|text\/xml)/i.test(mime)) {
     return c.notFound();
   }
@@ -67,18 +67,6 @@ export async function serveMotionFile(c: Context, root: string) {
   }
   const response = await serveStatic({ path })(c, async () => {});
   if (!response?.ok) return c.text("404 Not Found", 404, noStore);
-  response.headers.set("Content-Type", mime);
-  response.headers.set("Cache-Control", "public, max-age=31536000, immutable");
-  response.headers.set("X-Content-Type-Options", "nosniff");
-  response.headers.set("Cross-Origin-Resource-Policy", "same-origin");
-  if (mime.startsWith("image/svg+xml")) {
-    response.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
-  }
+  setAssetHeaders(response.headers, mime);
   return response;
-}
-
-function motionMimeType(file: string) {
-  if (file.endsWith(".js")) return "text/javascript; charset=utf-8";
-  if (file.endsWith(".m4a")) return "audio/mp4";
-  return getMimeType(file);
 }
