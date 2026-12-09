@@ -25,12 +25,20 @@ function readSnapshot(bytes: string, registration: Registration, now: number) {
     throw new Error("Unregistered snapshot");
   const snapshot: unknown = JSON.parse(bytes);
   if (
+    !Number.isFinite(now) ||
     !isRecord(snapshot) ||
     Object.keys(snapshot).some(
       (key) =>
-        !["environment", "plane", "generation", "expiresAt", "tree", "flags", "scopes"].includes(
-          key,
-        ),
+        ![
+          "environment",
+          "plane",
+          "generation",
+          "expiresAt",
+          "tree",
+          "flags",
+          "scopes",
+          "kills",
+        ].includes(key),
     ) ||
     snapshot.environment !== "test" ||
     (registration.plane !== "workbench" && registration.plane !== "runtime") ||
@@ -51,16 +59,29 @@ function readSnapshot(bytes: string, registration: Registration, now: number) {
   const scopes = readFeatureScopes(snapshot.scopes, registration.plane);
   if ([...scopes.keys()].some((key) => !flags.has(key)))
     throw new Error("Scope without node policy");
-  for (const [key, value] of flags) {
-    const node = nodes.get(key);
-    if (
-      !node ||
-      (node.controlPlane !== "group" && node.controlPlane !== snapshot.plane) ||
-      typeof value !== "boolean"
-    )
-      throw new Error("Invalid node policy");
+  function belongs(id: string) {
+    const node = nodes.get(id);
+    return node && (node.controlPlane === "group" || node.controlPlane === registration.plane);
   }
-  return { nodes, flags, scopes, expiresAt: snapshot.expiresAt, plane: registration.plane };
+  for (const [key, value] of flags) {
+    if (!belongs(key) || typeof value !== "boolean") throw new Error("Invalid node policy");
+  }
+  const killed: unknown = snapshot.kills === undefined ? [] : snapshot.kills;
+  if (
+    !Array.isArray(killed) ||
+    killed.some((id) => typeof id !== "string" || (id !== "*" && !belongs(id)))
+  )
+    throw new Error("Invalid kill policy");
+  const kills = new Set<string>(killed);
+  if (kills.size !== killed.length) throw new Error("Duplicate kill target");
+  return {
+    nodes,
+    flags,
+    scopes,
+    kills,
+    expiresAt: snapshot.expiresAt,
+    plane: registration.plane,
+  };
 }
 
 export function createTestFlagProvider(bytes: string, registration: Registration, now = Date.now) {
@@ -85,6 +106,7 @@ export function createTestFlagProvider(bytes: string, registration: Registration
         !isRecord(context) ||
         !isRecord(context.coarseFlags) ||
         !Array.isArray(context.capabilities) ||
+        snapshot.kills.has("*") ||
         context.environment !== "test" ||
         context.plane !== snapshot.plane ||
         context.productEnabled !== true
@@ -98,6 +120,7 @@ export function createTestFlagProvider(bytes: string, registration: Registration
         if (
           node.productId !== context.productId ||
           (node.controlPlane !== "group" && node.controlPlane !== snapshot.plane) ||
+          snapshot.kills.has(node.nodeId) ||
           snapshot.flags.get(node.nodeId) !== true ||
           (scope
             ? !permitsFeatureScope(node.nodeId, scope, context.identity)

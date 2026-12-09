@@ -1,57 +1,6 @@
-import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-import { featureTreeFixture } from "../fixtures/feature-tree.ts";
+import { context, fixture, key, registered, time } from "../fixtures/feature-evaluation.ts";
 import { createTestFlagProvider } from "./feature-evaluation.ts";
-
-const time = Date.parse("2027-01-01T00:00:00Z");
-const key = "example.get";
-const context = {
-  environment: "test",
-  plane: "runtime" as const,
-  productId: "example",
-  productEnabled: true,
-  coarseFlags: { save: true },
-  capabilities: ["cloudSave@1"],
-  identity: { accountId: "qa-1", organizations: ["org-1"], work: { id: "work-1", version: "v1" } },
-};
-
-function fixture(plane: "runtime" | "workbench" = "runtime") {
-  const tree = featureTreeFixture("2027-01-31");
-  tree.nodes[0]!.coarseFlagRef = "save";
-  for (const node of tree.nodes) {
-    if (node.controlPlane !== "group") node.controlPlane = plane;
-  }
-  const scope = {
-    accounts: ["qa-1"],
-    organizations: ["org-1"],
-    rolloutId: "rollout-1",
-    percentage: 100,
-    ...(plane === "runtime" && { works: [{ id: "work-1", version: "v1" }] }),
-  };
-  return {
-    environment: "test",
-    plane,
-    generation: 1,
-    expiresAt: time + 60_000,
-    tree,
-    flags: Object.fromEntries(tree.nodes.map((node) => [node.nodeId, true])),
-    scopes: Object.fromEntries(
-      tree.nodes
-        .filter((node) => node.controlPlane !== "group")
-        .map((node) => [node.nodeId, structuredClone(scope)]),
-    ),
-  };
-}
-
-function registered(snapshot = fixture(), clock = () => time) {
-  const bytes = JSON.stringify(snapshot);
-  const registration = {
-    digest: createHash("sha256").update(bytes).digest("hex"),
-    generation: snapshot.generation,
-    plane: snapshot.plane,
-  };
-  return { bytes, registration, provider: createTestFlagProvider(bytes, registration, clock) };
-}
 
 it.each(["runtime", "workbench"] as const)("evaluates the isolated %s plane", (plane) => {
   const { provider } = registered(fixture(plane));
@@ -272,4 +221,55 @@ it.each([
   const snapshot = fixture();
   Object.assign(snapshot.scopes[key]!, patch);
   expect(decide(snapshot)).toEqual(invalid);
+});
+
+it.each(["*", "example", "example.save", "example.persist", key])(
+  "kill denies affected descendants: %s",
+  (nodeId) => {
+    const snapshot = fixture();
+    snapshot.kills.push(nodeId);
+    expect(decide(snapshot)).toEqual(disabled);
+    expect(
+      registered(snapshot).provider.resolveBooleanEvaluation("example.persist", false, context)
+        .value,
+    ).toBe(nodeId === key);
+  },
+);
+
+it.each([null, {}, "*", ["missing"], [key, key], ["*", "*"], [true]])(
+  "rejects malformed registered kill policy %j",
+  (kills) => {
+    expect(decide({ ...fixture(), kills: kills as never })).toEqual(invalid);
+  },
+);
+
+it("retains earlier registered snapshots without a kill field", () => {
+  expect(decide({ ...fixture(), kills: undefined as never }).value).toBe(true);
+});
+
+it("can kill a known default-off node without invalidating other nodes", () => {
+  const snapshot = fixture();
+  delete snapshot.flags[key];
+  delete snapshot.scopes[key];
+  snapshot.kills.push(key);
+  expect(decide(snapshot)).toEqual(disabled);
+  expect(
+    registered(snapshot).provider.resolveBooleanEvaluation("example.persist", true, context).value,
+  ).toBe(true);
+});
+
+it("rejects a kill for the other control plane", () => {
+  const snapshot = fixture();
+  snapshot.tree.nodes[3]!.controlPlane = "workbench";
+  delete snapshot.flags[key];
+  delete snapshot.scopes[key];
+  snapshot.kills.push(key);
+  expect(decide(snapshot)).toEqual(invalid);
+});
+
+it("applies the registered workbench kill independently", () => {
+  const snapshot = fixture("workbench");
+  snapshot.kills.push("*");
+  expect(decide(snapshot, { ...context, plane: "workbench" })).toEqual(disabled);
+  expect(decide(fixture()).value).toBe(true);
 });
