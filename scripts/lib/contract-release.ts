@@ -140,7 +140,7 @@ function tar(contents: Buffer, ...args: string[]) {
   });
 }
 
-function packedFiles(tarball: string, name: string) {
+export function inspectPackedPackage(tarball: string, name: string) {
   const contents = readFileSync(tarball);
   const types = tar(contents, "-tvzf", "-").toString().split("\n").filter(Boolean);
   if (types.some((entry) => !/^[-d]/.test(entry)))
@@ -149,6 +149,7 @@ function packedFiles(tarball: string, name: string) {
   const seen = new Set<string>();
   const files: Hashes = {};
   let manifest: unknown;
+  let packageJsonSha256 = "";
   for (const member of members) {
     const directory = member.endsWith("/");
     const path = directory ? member.slice(0, -1) : member;
@@ -163,12 +164,15 @@ function packedFiles(tarball: string, name: string) {
     if (directory) continue;
     const file = member.slice("package/".length);
     const bytes = tar(contents, "-xOzf", "-", member);
-    if (file === "package.json") manifest = JSON.parse(bytes.toString());
-    else files[file] = sha256(bytes);
+    if (file === "package.json") {
+      manifest = JSON.parse(bytes.toString());
+      packageJsonSha256 = sha256(bytes);
+    } else files[file] = sha256(bytes);
   }
   if (!isRecord(manifest)) throw new Error(`${name}: missing packed package.json`);
   return {
     manifest,
+    packageJsonSha256,
     files,
     integrity: `sha512-${createHash("sha512").update(contents).digest("base64")}`,
     tarballSha256: sha256(contents),
@@ -204,7 +208,7 @@ export function buildReleaseIndex(
   const packages = Object.fromEntries(
     Object.entries(expected.packages).map(([name, pkg]) => {
       const tarball = `${posix.basename(name)}.tgz`;
-      const packed = packedFiles(join(packDirectory, tarball), name);
+      const packed = inspectPackedPackage(join(packDirectory, tarball), name);
       verifyProducer(source.index, name, packed.manifest);
       assertIndex(pkg.packageJson, packed.manifest, `${name}: package/package.json`);
       assertIndex(pkg.api, apiFiles(packed.files), `${name}: release-manifest.json API`);
