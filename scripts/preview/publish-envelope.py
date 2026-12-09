@@ -106,6 +106,18 @@ def access_binding(app_id, host, approved, reserved):
     require(re.fullmatch(r"[a-f0-9]{64}", audience) and audience not in reserved,
             "Access audience not valid for preview")
     return audience, digest(canonical(snapshot))
+def registered(pr, sha):
+    enabled = gh("actions/variables/OD_PR_PREVIEW_REVOCATION_ENABLED")["value"]
+    pairs = json.loads(gh("actions/variables/OD_PR_PREVIEW_PILOT_RECEIPTS")["value"])
+    workflow = gh("actions/workflows/pr-preview-revoke.yml")
+    require(enabled == "true" and workflow["state"] == "active" and
+            workflow["path"] == ".github/workflows/pr-preview-revoke.yml" and isinstance(pairs, list) and 0 < len(pairs) <= 50 and
+            all(type(pair) is dict and set(pair) == {"pr", "sha"} and type(pair["pr"]) is int and
+                0 < pair["pr"] <= 9007199254740991 and isinstance(pair["sha"], str) and
+                re.fullmatch(r"[a-f0-9]{40}", pair["sha"]) for pair in pairs) and
+            len({(pair["pr"], pair["sha"]) for pair in pairs}) == len(pairs) and
+            {"pr": pr, "sha": sha} in pairs, "Receipt pair is not registered for revocation")
+
 def baseline(expected):
     app = json.loads(call("orbit", "apps", "get", FIXED_TEST_APP))
     target, = [item for item in app["targets"] if item["environment_id"] == "test"]
@@ -176,6 +188,7 @@ def main():
     audience, policy_hash = access_binding(
         args.access_app_id, host, json.loads(args.approved_access.read_text()),
         reserved)
+    registered(args.pr, args.sha)
     files = {name: digest(data) for name, data in graph.items()}
     issued_at = int(time.time() * 1000)
     payload = canonical(dict(

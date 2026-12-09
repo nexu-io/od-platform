@@ -45,6 +45,9 @@ class PublisherTests(unittest.TestCase):
             ("cf","zero-trust","access","applications","get",app_id,"--quiet"): access,
         }
         github = {
+            "actions/variables/OD_PR_PREVIEW_REVOCATION_ENABLED": dict(value="true"),
+            "actions/variables/OD_PR_PREVIEW_PILOT_RECEIPTS": dict(value=json.dumps([dict(pr=42,sha=sha)])),
+            "actions/workflows/pr-preview-revoke.yml": dict(state="active",path=".github/workflows/pr-preview-revoke.yml"),
             "pulls/42": dict(number=42,state="open",merged=False,changed_files=1,head=dict(sha=sha,repo={"full_name":repo}),
                              base=dict(sha=source,ref="main",repo={"full_name":repo})),
             f"compare/{source}...{sha}": dict(files=[dict(filename="fixtures/pr-preview/index.html")]),
@@ -71,6 +74,8 @@ class PublisherTests(unittest.TestCase):
                   "--test-base-digest",digest,"--access-app-id",app_id,"--gateway-config",str(root/"config"),
                   "--approved-access",str(root/"access"),"--private-key",str(root/"key"),"--output",str(root/"envelope")]
             with patch.object(sys,"argv",args),patch.object(p,"call",side_effect=call):
+                with self.assertRaises(ValueError): p.registered(43,sha)
+                with self.assertRaises(ValueError): p.registered(42,"0"*40)
                 p.main()
                 self.assertEqual((root/"envelope").stat().st_mode & 0o777,0o600)
                 with self.assertRaises(FileExistsError): p.main()

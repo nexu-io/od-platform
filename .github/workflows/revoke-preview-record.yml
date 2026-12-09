@@ -4,56 +4,84 @@ on:
   workflow_call:
 
 permissions:
+  pull-requests: read
   id-token: write
 
 jobs:
   revoke:
-    if: github.event_name == 'pull_request_target' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/pr-preview-revoke.yml@refs/heads/main'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/pr-preview-revoke.yml@refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Validate immutable event identity
-        id: marker
+      - name: Check registered receipt identities
+        id: checks
         env:
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          RECEIPTS: ${{ vars.OD_PR_PREVIEW_PILOT_RECEIPTS }}
         run: |
           set -euo pipefail
-          jq -e --arg repo "$REPO" '
-            .pull_request.head.repo.full_name == $repo and
-            .pull_request.base.repo.full_name == $repo and .pull_request.base.ref == "main" and
-            (.number == .pull_request.number) and (.action == "closed" or
-              (.action == "synchronize" and .before != .pull_request.head.sha))
-          ' "$GITHUB_EVENT_PATH" >/dev/null
-          pr=$(jq -er '.number | tostring | select(test("^[1-9][0-9]*$"))' "$GITHUB_EVENT_PATH")
-          sha=$(jq -er 'if .action == "closed" then .pull_request.head.sha else .before end |
-            select(test("^[a-f0-9]{40}$"))' "$GITHUB_EVENT_PATH")
-          event=$(jq -er '.action' "$GITHUB_EVENT_PATH")
-          key="revocations/od-pr-platform-$pr.powerformer.net/$sha"
-          jq -n --arg repo "$REPO" --argjson pr "$pr" --arg sha "$sha" \
-            --arg event "$event" --arg run "$RUN_ID" --arg at "$(date -u +%FT%TZ)" \
-            '{repo:$repo,pr:$pr,sha:$sha,event:$event,run:$run,at:$at}' >"$RUNNER_TEMP/preview-revocation.json"
-          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+          jq -es '
+            length == 1 and (.[0] | type == "array" and length <= 50 and
+              all(.[]; keys == ["pr", "sha"] and
+                (.pr | type == "number" and . == floor and . > 0 and . <= 9007199254740991 and
+                  (tostring | test("^[1-9][0-9]*$"))) and
+                (.sha | type == "string" and length == 40 and test("^[a-f0-9]{40}$"))) and
+              length == (unique_by([.pr, .sha]) | length))
+          ' <<< "$RECEIPTS" >/dev/null
+          jq -sc '.[0][]' <<< "$RECEIPTS" > "$RUNNER_TEMP/preview-receipts.jsonl"
+          pending="$RUNNER_TEMP/preview-revocations.jsonl"
+          : > "$pending"
+          while IFS= read -r receipt; do
+            pr=$(jq -er '.pr' <<< "$receipt")
+            sha=$(jq -er '.sha' <<< "$receipt")
+            metadata=$(gh api "repos/$REPO/pulls/$pr")
+            jq -e --argjson pr "$pr" --arg repo "$REPO" '
+              .number == $pr and .head.repo.full_name == $repo and
+              .base.repo.full_name == $repo and
+              (.state == "open" or .state == "closed") and
+              (.head.sha | type == "string" and length == 40 and test("^[a-f0-9]{40}$"))
+            ' <<< "$metadata" >/dev/null
+            reason=$(jq -r --arg sha "$sha" '
+              if .state == "closed" then "closed"
+              elif .head.sha != $sha then "head-changed" else "" end
+            ' <<< "$metadata")
+            if [[ -n "$reason" ]]; then
+              jq -nc --arg repo "$REPO" --argjson pr "$pr" --arg sha "$sha" \
+                --arg reason "$reason" --arg run "$RUN_ID" --arg at "$(date -u +%FT%TZ)" \
+                '{repo:$repo,pr:$pr,sha:$sha,reason:$reason,run:$run,at:$at}' >> "$pending"
+            fi
+          done < "$RUNNER_TEMP/preview-receipts.jsonl"
+          if [[ -s "$pending" ]]; then
+            echo 'pending=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: steps.checks.outputs.pending == 'true'
         with:
           aws-region: us-east-1
           role-to-assume: arn:aws:iam::186593931982:role/refly-test-od-pr-preview-revoker
           role-duration-seconds: 900
           role-session-name: preview-revoke-${{ github.run_id }}
           allowed-account-ids: "186593931982"
-      - name: Create immutable marker
-        env:
-          MARKER_KEY: ${{ steps.marker.outputs.key }}
+      - name: Create immutable markers
+        if: steps.checks.outputs.pending == 'true'
         run: |
           set -euo pipefail
-          if aws s3api put-object --bucket refly-test-od-pr-preview-186593931982 \
-            --expected-bucket-owner 186593931982 --key "$MARKER_KEY" \
-            --if-none-match '*' --body "$RUNNER_TEMP/preview-revocation.json" \
-            --no-cli-pager > /dev/null 2>"$RUNNER_TEMP/preview-revoke-error"; then
-            printf 'Created %s\n' "$MARKER_KEY"
-          elif grep -q 'PreconditionFailed' "$RUNNER_TEMP/preview-revoke-error"; then
-            printf 'Marker already exists: %s\n' "$MARKER_KEY"
-          else
-            echo "Preview revocation failed" >&2
-            exit 1
-          fi
+          while IFS= read -r marker; do
+            pr=$(jq -er '.pr' <<< "$marker")
+            sha=$(jq -er '.sha' <<< "$marker")
+            key="revocations/od-pr-platform-$pr.powerformer.net/$sha"
+            printf '%s\n' "$marker" > "$RUNNER_TEMP/preview-revocation.json"
+            if aws s3api put-object --bucket refly-test-od-pr-preview-186593931982 \
+              --expected-bucket-owner 186593931982 --key "$key" \
+              --if-none-match '*' --body "$RUNNER_TEMP/preview-revocation.json" \
+              --no-cli-pager > /dev/null 2>"$RUNNER_TEMP/preview-revoke-error"; then
+              printf 'Created %s\n' "$key"
+            elif grep -q 'PreconditionFailed' "$RUNNER_TEMP/preview-revoke-error"; then
+              printf 'Marker already exists: %s\n' "$key"
+            else
+              echo "Preview revocation failed" >&2
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/preview-revocations.jsonl"

@@ -1,15 +1,16 @@
 name: Revoke frontend PR preview (Test)
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [closed, synchronize]
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
   revoke:
-    if: vars.OD_PR_PREVIEW_REVOCATION_ENABLED == 'true' && contains(fromJSON(vars.OD_PR_PREVIEW_PILOT_PRS || '[]'), github.event.number) && github.repository == 'nexu-io/od-platform' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository
+    if: vars.OD_PR_PREVIEW_REVOCATION_ENABLED == 'true' && vars.OD_PR_PREVIEW_PILOT_RECEIPTS != '' && vars.OD_PR_PREVIEW_PILOT_RECEIPTS != '[]' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
     permissions:
+      pull-requests: read
       id-token: write
     uses: ./.github/workflows/revoke-preview-record.yml
