@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { fileSha256 } from "./gateway-inventory.ts";
 import { tempDirectory } from "./temp-directory.ts";
+import { publishedEntryExists } from "./published-api.ts";
 
 let registryServer: Server | undefined;
 afterEach(async () => {
@@ -26,7 +27,14 @@ const packages = [
   ["shell-sdk", "react"],
 ] as const;
 
-async function fixture(root: string) {
+type BaselineDefect =
+  | "missing-declarations"
+  | "empty-declarations"
+  | "missing-schema"
+  | "bad-schema"
+  | "missing-export";
+
+async function fixture(root: string, defect?: BaselineDefect) {
   const baseline = join(root, "baseline");
   mkdirSync(baseline);
   cpSync(resolve(import.meta.dirname, "../../.oxfmtrc.json"), join(root, ".oxfmtrc.json"));
@@ -41,6 +49,9 @@ async function fixture(root: string) {
       ]),
     );
     if (name === "contracts") {
+      Object.assign(exports, {
+        "./schema/product-manifest.v1.json": "./schema/product-manifest.v1.json",
+      });
       mkdirSync(join(directory, "schema"));
       writeFileSync(
         join(directory, "schema/product-manifest.v1.json"),
@@ -58,7 +69,27 @@ async function fixture(root: string) {
     writeFileSync(join(directory, "dist/index.d.ts"), declaration);
     writeFileSync(join(directory, `dist/${entry}.d.ts`), declaration);
     const stage = join(baseline, name);
-    cpSync(directory, join(stage, "package"), { recursive: true });
+    const packedRoot = join(stage, "package");
+    cpSync(directory, packedRoot, { recursive: true });
+    if (name === "contracts") {
+      const declarations = join(packedRoot, "dist/testing.d.ts");
+      const schema = join(packedRoot, "schema/product-manifest.v1.json");
+      if (defect === "missing-declarations") rmSync(declarations);
+      if (defect === "empty-declarations") writeFileSync(declarations, "");
+      if (defect === "missing-schema") rmSync(schema);
+      if (defect === "bad-schema") writeFileSync(schema, '{"type":42}');
+      if (defect === "missing-export") {
+        const { ["./testing"]: _removed, ...remaining } = exports;
+        writeFileSync(
+          join(packedRoot, "package.json"),
+          JSON.stringify({
+            name: "@opendesignai/contracts",
+            version: "0.1.0-alpha.1",
+            exports: remaining,
+          }),
+        );
+      }
+    }
     const packed = join(baseline, `${name}.tgz`);
     execFileSync("tar", ["-czf", packed, "-C", stage, "package"]);
     const version = "0.1.0-alpha.1";
@@ -136,6 +167,62 @@ syncBuiltinESMExports();
     record: join(baseline, "contracts.json"),
   };
 }
+
+it("requires explicit permission to bootstrap a genuinely new published subpath", () => {
+  const before = {
+    name: "@opendesignai/contracts",
+    version: "0.1.0-alpha.1",
+    exports: { ".": { types: "./dist/index.d.ts" }, "./testing": { types: "./dist/testing.d.ts" } },
+  };
+  const entry = "./runtime";
+  const after = {
+    ...before,
+    exports: { ...before.exports, [entry]: { types: "./dist/runtime.d.ts" } },
+  };
+  expect(publishedEntryExists(before, after, entry, true)).toBe(false);
+  expect(publishedEntryExists(before, after, "./testing", true)).toBe(true);
+  expect(() => publishedEntryExists(before, after, entry)).toThrow("Missing published export");
+  expect(() => publishedEntryExists(before, before, entry, true)).toThrow(
+    "Missing published export",
+  );
+  expect(() => publishedEntryExists({ ...before, exports: {} }, after, entry, true)).toThrow(
+    "Invalid published package manifest",
+  );
+  expect(() =>
+    publishedEntryExists(
+      { ...before, exports: { ...before.exports, "./*": "./dist/*.js" } },
+      after,
+      entry,
+      true,
+    ),
+  ).toThrow("Missing published export");
+  expect(() =>
+    publishedEntryExists(
+      { ...before, exports: { ...before.exports, [entry]: null } },
+      after,
+      entry,
+      true,
+    ),
+  ).toThrow("Invalid published export");
+});
+
+it.each([
+  ["missing-declarations", "dist/testing.d.ts"],
+  ["empty-declarations", "Missing published declarations"],
+  ["missing-schema", "schema/product-manifest.v1.json"],
+  ["bad-schema", "schema is invalid"],
+  ["missing-export", "Missing published export"],
+] as const)(
+  "fails closed on an integrity-verified old package with %s",
+  async (defect, diagnostic) => {
+    using workspace = tempDirectory("published-api-");
+    const { check } = await fixture(workspace.path, defect);
+    const result = await check("--update");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(diagnostic);
+    expect(result.stderr).toContain("Not writing the API snapshots");
+  },
+);
 
 it.each([
   [

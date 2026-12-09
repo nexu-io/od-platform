@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { get } from "node:https";
 import { isDeepStrictEqual } from "node:util";
+import Ajv2020 from "ajv/dist/2020.js";
 import { isRecord } from "../../registry/motion-delivery.ts";
 import { apiOf, compareApis } from "./api-diff.ts";
 import { fileSha256 } from "./gateway-inventory.ts";
@@ -33,7 +34,9 @@ function manifest(text: string, name: string): Package {
     !isRecord(pkg) ||
     pkg.name !== name ||
     typeof pkg.version !== "string" ||
-    !isRecord(pkg.exports)
+    !isRecord(pkg.exports) ||
+    !Object.hasOwn(pkg.exports, ".") ||
+    Object.keys(pkg.exports).some((key) => key !== "." && !key.startsWith("./"))
   ) {
     throw new Error(`Missing package identity or exports for ${name}`);
   }
@@ -142,6 +145,37 @@ function compareExports(before: Package, after: Package) {
   );
 }
 
+export function publishedEntryExists(
+  before: Package,
+  after: Package,
+  subpath: string,
+  allowAddition = false,
+) {
+  if (before.name !== after.name || !Object.hasOwn(before.exports, "."))
+    throw new Error(`Invalid published package manifest for ${after.name}`);
+  if (Object.hasOwn(before.exports, subpath)) {
+    if (before.exports[subpath] === null)
+      throw new Error(`Invalid published export ${before.name} ${subpath}`);
+    return true;
+  }
+  if (
+    !allowAddition ||
+    subpath === "." ||
+    Object.keys(before.exports).some((key) => key.includes("*")) ||
+    !Object.hasOwn(after.exports, subpath) ||
+    after.exports[subpath] === null
+  )
+    throw new Error(`Missing published export ${before.name} ${subpath}`);
+  return false;
+}
+
+function schemaOf(text: string, path: string) {
+  const schema: unknown = JSON.parse(text);
+  if (!isRecord(schema)) throw new Error(`Invalid JSON schema at ${path}`);
+  new Ajv2020({ strict: true }).compile(schema);
+  return schema;
+}
+
 function compareSchema(before: unknown, after: unknown, path: string): string[] {
   if (!isRecord(before) || !isRecord(after)) {
     return isDeepStrictEqual(before, after) ? [] : [`Changed schema at ${path}`];
@@ -193,22 +227,24 @@ export async function checkPublishedApi(root: string) {
     const entries = Object.entries(config.entries).map(([subpath, declarations]) => {
       const entry = subpath === "." ? name : `${name}/${subpath.slice(2)}`;
       const path = join(currentDir, declarations);
-      const before = apiOf(published.read(declarations));
-      if (!before.size) throw new Error(`Missing published declarations for ${entry}`);
-      const comparison = compareApis(before, apiOf(readFileSync(path, "utf8")), entry);
-      breaking.push(...comparison.breaking.map((change) => `${entry}: ${change}`));
-      return { entry, sha256: fileSha256(path) };
+      const after = apiOf(readFileSync(path, "utf8"));
+      if (!after.size) throw new Error(`Missing built declarations for ${entry}`);
+      const existing = publishedEntryExists(published.pkg, current, subpath);
+      if (existing) {
+        const before = apiOf(published.read(declarations));
+        if (!before.size) throw new Error(`Missing published declarations for ${entry}`);
+        const comparison = compareApis(before, after, entry);
+        breaking.push(...comparison.breaking.map((change) => `${entry}: ${change}`));
+      }
+      return { entry, sha256: fileSha256(path), ...(!existing && { comparison: "addition" }) };
     });
     const schemas = config.schemas.map((schema) => {
       const path = join(currentDir, schema);
-      breaking.push(
-        ...compareSchema(
-          JSON.parse(published.read(schema)) as unknown,
-          JSON.parse(readFileSync(path, "utf8")) as unknown,
-          schema,
-        ),
-      );
-      return { schema, sha256: fileSha256(path) };
+      const after = schemaOf(readFileSync(path, "utf8"), schema);
+      const existing = publishedEntryExists(published.pkg, current, `./${schema}`);
+      if (existing)
+        breaking.push(...compareSchema(schemaOf(published.read(schema), schema), after, schema));
+      return { schema, sha256: fileSha256(path), ...(!existing && { comparison: "addition" }) };
     });
     packages.push({
       baseline: published.source,
