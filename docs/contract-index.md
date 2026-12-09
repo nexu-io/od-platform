@@ -203,10 +203,10 @@ they do not grant publication or rollout approval or authenticate arbitrary loca
 - `node scripts/check-consumer-build.ts consumer.json approved-build.json release-index.json measurements.json [candidate.json]`
   combines the above with consumer artifact and test report byte verification and
   complete host/service matrix coverage. `approved-build.json` contains `producer`
-  (the approved tuple), `source` (sourceRef, commit, optional pr, hostKind,
+  (the approved tuple), `source` (sourceRef, commit, optional pr, hostKind, environment (test),
   distributionSurface, deliveries, successful conclusion, startedAt and completedAt)
   and `compatibility` (required exact hostId/hostVersion/hostSha256/serviceDigests rows).
-  `measurements.json` contains `root`, `tarball`, `consumerArtifact`, `testReport`
+  `measurements.json` contains `environment` (test), `root`, `tarball`, `consumerArtifact`, `testReport`
   and executed `compatibility` rows with hostId, hostVersion, hostArtifact path,
   service ID to OCI manifest file paths, testReport path and verdict. The consumer
   runner must retain these bytes and supply the measured paths and verdict from
