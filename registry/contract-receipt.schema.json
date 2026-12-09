@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Contract delivery receipt v1",
-  "$ref": "#/$defs/candidate",
+  "oneOf": [{ "$ref": "#/$defs/candidate" }, { "$ref": "#/$defs/consumer" }],
   "$defs": {
     "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "commit": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
@@ -20,7 +20,7 @@
         "required": ["nodeId", "deliveryId"],
         "additionalProperties": false,
         "properties": {
-          "nodeId": { "$ref": "#/$defs/id" },
+          "nodeId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$" },
           "deliveryId": { "$ref": "#/$defs/id" }
         }
       }
@@ -61,7 +61,7 @@
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
         },
-        "integrity": { "type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{86}==$" },
+        "integrity": { "$ref": "#/$defs/integrity" },
         "tarballSha256": { "$ref": "#/$defs/sha256" }
       }
     },
@@ -132,6 +132,145 @@
           "propertyNames": { "pattern": "^@opendesignai/[a-z0-9-]+$" },
           "additionalProperties": { "$ref": "#/$defs/package" }
         }
+      }
+    },
+    "integrity": { "type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{86}==$" },
+    "producer": {
+      "type": "object",
+      "required": [
+        "repo",
+        "commit",
+        "sourceIndexSha256",
+        "releaseIndexSha256",
+        "releaseManifestSha256"
+      ],
+      "properties": {
+        "repo": { "const": "nexu-io/od-platform" },
+        "commit": { "$ref": "#/$defs/commit" },
+        "sourceIndexSha256": { "$ref": "#/$defs/sha256" },
+        "releaseIndexSha256": { "$ref": "#/$defs/sha256" },
+        "releaseManifestSha256": { "$ref": "#/$defs/sha256" }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["mode", "artifact", "receiptArtifact", "candidateReceiptSha256"],
+          "properties": {
+            "mode": { "const": "candidate" },
+            "artifact": { "$ref": "#/$defs/artifact" },
+            "receiptArtifact": { "$ref": "#/$defs/artifact" },
+            "candidateReceiptSha256": { "$ref": "#/$defs/sha256" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["mode", "releaseId", "indexAssetId", "npmPublishedAt"],
+          "properties": {
+            "mode": { "const": "published" },
+            "releaseId": { "$ref": "#/$defs/numericId" },
+            "indexAssetId": { "$ref": "#/$defs/numericId" },
+            "npmPublishedAt": { "$ref": "#/$defs/utc" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "verdict": { "enum": ["pass", "fail", "indeterminate"] },
+    "compatibility": {
+      "type": "object",
+      "required": [
+        "hostId",
+        "hostVersion",
+        "hostSha256",
+        "serviceDigests",
+        "testReportSha256",
+        "verdict"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hostId": { "$ref": "#/$defs/id" },
+        "hostVersion": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]*$" },
+        "hostSha256": { "$ref": "#/$defs/sha256" },
+        "serviceDigests": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/sha256" }
+        },
+        "testReportSha256": { "$ref": "#/$defs/sha256" },
+        "verdict": { "$ref": "#/$defs/verdict" }
+      }
+    },
+    "consumer": {
+      "type": "object",
+      "allOf": [
+        { "$ref": "#/$defs/common" },
+        {
+          "if": {
+            "properties": { "hostKind": { "const": "workbench" } },
+            "required": ["hostKind"]
+          },
+          "then": { "properties": { "distributionSurface": { "const": "workbench-product" } } },
+          "else": {
+            "properties": { "distributionSurface": { "enum": ["npm-sdk", "inline-iife"] } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "gateVerdict": { "const": "pass" } },
+            "required": ["gateVerdict"]
+          },
+          "then": {
+            "properties": {
+              "compatibility": {
+                "type": "array",
+                "items": { "type": "object", "properties": { "verdict": { "const": "pass" } } }
+              }
+            }
+          }
+        }
+      ],
+      "required": [
+        "kind",
+        "commit",
+        "hostKind",
+        "distributionSurface",
+        "packageName",
+        "package",
+        "producer",
+        "lockfileSha256",
+        "resolvedIntegrity",
+        "installedFilesSha256",
+        "consumerArtifactSha256",
+        "compatibility",
+        "testReportSha256",
+        "gateVerdict"
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "kind": { "const": "consumer" },
+        "sourceRecordId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[a-z0-9-]+:(workbench-product|npm-sdk|inline-iife):[a-f0-9]{64}$"
+        },
+        "commit": { "$ref": "#/$defs/commit" },
+        "pr": { "$ref": "#/$defs/numericId" },
+        "hostKind": { "enum": ["workbench", "runtime"] },
+        "distributionSurface": { "enum": ["workbench-product", "npm-sdk", "inline-iife"] },
+        "packageName": { "type": "string", "pattern": "^@opendesignai/[a-z0-9-]+$" },
+        "package": { "$ref": "#/$defs/package" },
+        "producer": { "$ref": "#/$defs/producer" },
+        "lockfileSha256": { "$ref": "#/$defs/sha256" },
+        "resolvedIntegrity": { "$ref": "#/$defs/integrity" },
+        "installedFilesSha256": { "$ref": "#/$defs/sha256" },
+        "consumerArtifactSha256": { "$ref": "#/$defs/sha256" },
+        "compatibility": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/compatibility" }
+        },
+        "testReportSha256": { "$ref": "#/$defs/sha256" },
+        "gateVerdict": { "$ref": "#/$defs/verdict" }
       }
     }
   }
