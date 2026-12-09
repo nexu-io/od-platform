@@ -7,6 +7,7 @@ import {
   releaseSource,
 } from "./lib/contract-release.ts";
 import { json } from "./lib/contract-index.ts";
+import { buildCandidateReceipt } from "./lib/candidate-receipt.ts";
 
 function readCanonical(path: string): unknown {
   const stored = readFileSync(path, "utf8");
@@ -24,7 +25,7 @@ const root = resolve(import.meta.dirname, "..");
 const [command, ref, target, ...args] = process.argv.slice(2);
 if (!ref || !target || !args.length)
   throw new Error(
-    "Usage: contract-release.ts manifest|index <tag-or-commit> <pack-dir> <package>... | lookup <commit> <integrity> <index.json>...",
+    "Usage: contract-release.ts manifest|index <tag-or-commit> <pack-dir> <package>... | candidate <commit> <pack-dir> <metadata.json> | lookup <commit> <integrity> <index.json>...",
   );
 if (command === "lookup") {
   process.stdout.write(json(findReleaseIndex(ref, target, args.map(readCanonical))));
@@ -38,5 +39,16 @@ if (command === "lookup") {
       join(target, "contract-index.json"),
       json(buildReleaseIndex(root, source, manifest, args, target)),
     );
+  } else if (command === "candidate") {
+    if (args.length !== 1) throw new Error("Specify a single candidate metadata file");
+    const receipt = buildCandidateReceipt(
+      root,
+      source,
+      readCanonical(path),
+      readCanonical(join(target, "contract-index.json")),
+      target,
+      readCanonical(args[0]!),
+    );
+    process.stdout.write(json(receipt));
   } else throw new Error(`Unknown command ${command}`);
 }

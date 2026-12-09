@@ -113,6 +113,13 @@ run/job identity, registered delivery binding, event times and approved source. 
 comment, or locally generated fixture cannot approve a candidate or prove it was
 published. Missing facts remain unknown, not successful measurement samples.
 
+After generating the release manifest, tarballs and index, the internal
+`contract-release.ts candidate <commit> <pack-dir> <metadata.json>` command
+revalidates package contents against the current build and commit and emits a
+canonical candidate receipt. The command accepts only event metadata, never
+pack-derived identity. Its local output is not a trusted receipt; only the
+authorized workflow may supply real API-verified event and archive metadata.
+
 ### Consumer receipt (internal v1)
 
 The same schema accepts `kind: "consumer"` evidence per producer package, consumer artifact
