@@ -1,0 +1,159 @@
+name: Contract candidate
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+
+jobs:
+  candidate:
+    name: Build verified candidate
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+      CI_RUN_ID: ${{ github.event.workflow_run.id }}
+      CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      PACK_NAME: contract-candidate-${{ github.event.workflow_run.head_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      RECEIPT_NAME: contract-candidate-receipt-${{ github.event.workflow_run.head_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify a reviewed contract change
+        id: source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          if git diff --quiet "$SOURCE_SHA^1" "$SOURCE_SHA" -- registry/contract-index.json; then
+            echo "No producer index change in the final main commit." >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.source.outputs.changed == 'true'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.source.outputs.changed == 'true'
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.source.outputs.changed == 'true'
+      - name: Verify shared producer eligibility
+        if: steps.source.outputs.changed == 'true'
+        id: eligibility
+        run: |
+          changed=$(node scripts/contract-candidate-source.ts eligible "$SOURCE_SHA")
+          [[ "$changed" == true || "$changed" == false ]]
+          echo "eligible=$changed" >> "$GITHUB_OUTPUT"
+      - name: Verify main CI and reviewed delivery association
+        if: steps.eligibility.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/source"
+          mkdir -p "$dir"
+          attempt="repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/attempts/$CI_ATTEMPT"
+          gh api "$attempt" > "$dir/run.json"
+          gh api "$attempt/jobs?per_page=100" > "$dir/jobs.json"
+          jq -er '.jobs[].id' "$dir/jobs.json" | while read -r id; do
+            gh api "repos/$GITHUB_REPOSITORY/check-runs/$id"
+          done | jq -s '.' > "$dir/checks.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/rules/branches/main" | jq 'add' > "$dir/rules.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls?per_page=100" | jq 'add' > "$dir/pulls.json"
+          node scripts/contract-candidate-source.ts metadata "$SOURCE_SHA" "$CI_RUN_ID" "$CI_ATTEMPT" "$dir" > "$RUNNER_TEMP/source-metadata.json"
+      - name: Build and verify shared tarballs
+        if: steps.eligibility.outputs.eligible == 'true'
+        run: |
+          pnpm --filter @opendesignai/contracts --filter @opendesignai/shell-sdk build
+          dir="$RUNNER_TEMP/pack"
+          mkdir -p "$dir"
+          names=(@opendesignai/contracts @opendesignai/shell-sdk)
+          node scripts/contract-release.ts manifest "$SOURCE_SHA" "$dir" "${names[@]}"
+          for package in contracts shell-sdk; do
+            pnpm --filter "@opendesignai/$package" pack --out "$dir/$package.tgz"
+          done
+          node scripts/contract-release.ts index "$SOURCE_SHA" "$dir" "${names[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.eligibility.outputs.eligible == 'true'
+        id: pack
+        with:
+          name: ${{ env.PACK_NAME }}
+          path: ${{ runner.temp }}/pack/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Verify retrieved pack and create candidate receipt
+        if: steps.eligibility.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACK_ID: ${{ steps.pack.outputs.artifact-id }}
+          PACK_DIGEST: ${{ steps.pack.outputs.artifact-digest }}
+        run: |
+          zip="$RUNNER_TEMP/pack.zip"
+          bash scripts/verify-candidate-archive.sh "$PACK_ID" "$PACK_DIGEST" "$PACK_NAME" "$zip"
+          dir="$RUNNER_TEMP/retrieved"
+          mkdir -p "$dir" "$RUNNER_TEMP/receipt"
+          members=(contract-index.json contracts.tgz release-manifest.json shell-sdk.tgz)
+          diff <(printf '%s\n' "${members[@]}") <(unzip -Z1 "$zip" | LC_ALL=C sort)
+          for member in "${members[@]}"; do unzip -p "$zip" "$member" > "$dir/$member"; done
+          attempt="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          gh api "$attempt" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '
+            .repository.full_name == $repo and .head_repository.full_name == $repo and
+            .head_branch == "main" and .head_sha == $sha and .event == "workflow_run" and
+            .id == $run and .run_attempt == $attempt and .path == ".github/workflows/contract-candidate.yml"'
+          job=$(gh api "$attempt/jobs?per_page=100" | jq -er --argjson run "$GITHUB_RUN_ID" \
+            --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg sha "$GITHUB_SHA" '
+            select(.total_count == (.jobs | length)) | [.jobs[] |
+            select(.name == "Build verified candidate" and .run_id == $run and .run_attempt == $attempt
+            and .head_sha == $sha and .status == "in_progress")] | select(length == 1) | .[0].id')
+          jq --arg repo "$GITHUB_REPOSITORY" --argjson run "$GITHUB_RUN_ID" \
+            --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson job "$job" \
+            --argjson id "$PACK_ID" --arg hash "${PACK_DIGEST#sha256:}" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+            . + {sourceSystem: "github-actions", sourceRecordId: "\($run):\($attempt):\($job)",
+              sourceRef: {repo: $repo, workflow: ".github/workflows/contract-candidate.yml",
+                runId: $run, runAttempt: $attempt, jobId: $job},
+              occurredAt: $time, artifact: {id: $id, sha256: $hash}}' \
+            "$RUNNER_TEMP/source-metadata.json" > "$RUNNER_TEMP/candidate-metadata.json"
+          node scripts/contract-release.ts candidate "$SOURCE_SHA" "$dir" "$RUNNER_TEMP/candidate-metadata.json" \
+            > "$RUNNER_TEMP/receipt/candidate.json"
+          cp "$RUNNER_TEMP/source/rules.json" "$RUNNER_TEMP/receipt/required-policy.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.eligibility.outputs.eligible == 'true'
+        id: receipt
+        with:
+          name: ${{ env.RECEIPT_NAME }}
+          path: ${{ runner.temp }}/receipt/
+          if-no-files-found: error
+      - name: Confirm immutable receipt availability
+        if: steps.eligibility.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT_ID: ${{ steps.receipt.outputs.artifact-id }}
+          RECEIPT_DIGEST: ${{ steps.receipt.outputs.artifact-digest }}
+        run: |
+          zip="$RUNNER_TEMP/receipt.zip"
+          bash scripts/verify-candidate-archive.sh "$RECEIPT_ID" "$RECEIPT_DIGEST" "$RECEIPT_NAME" "$zip"
+          diff <(printf '%s\n' candidate.json required-policy.json) <(unzip -Z1 "$zip" | LC_ALL=C sort)
+          cmp <(unzip -p "$zip" candidate.json) "$RUNNER_TEMP/receipt/candidate.json"
+          cmp <(unzip -p "$zip" required-policy.json) "$RUNNER_TEMP/receipt/required-policy.json"
+          printf 'Nonpublishable candidate %s: receipt artifact %s SHA-256 %s verified at %s\n' \
+            "$SOURCE_SHA" "$RECEIPT_ID" "${RECEIPT_DIGEST#sha256:}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_STEP_SUMMARY"

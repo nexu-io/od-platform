@@ -1,0 +1,104 @@
+name: Build frontend PR preview (Test pilot)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open same-repository PR number
+        required: true
+        type: number
+      sha:
+        description: Exact PR head SHA
+        required: true
+        type: string
+      test_base_digest:
+        description: Reviewed fixed Test baseline image digest (sha256:...)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify approved pilot PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.sha }}
+          TEST_BASE_DIGEST: ${{ inputs.test_base_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$TEST_BASE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          metadata=$(gh api "repos/$REPO/pulls/$PR")
+          jq -e --arg sha "$HEAD_SHA" --arg repo "$REPO" '
+            .state == "open" and .merged == false and .head.sha == $sha
+            and .head.repo.full_name == $repo and .base.repo.full_name == $repo
+            and .base.ref == "main"
+          ' <<< "$metadata" >/dev/null
+          base=$(jq -er '.base.sha | select(test("^[a-f0-9]{40}$"))' <<< "$metadata")
+          count=$(jq -er '.changed_files | select(. > 0 and . <= 100)' <<< "$metadata")
+          gh api "repos/$REPO/compare/$base...$HEAD_SHA" |
+            jq -e --argjson count "$count" '
+              def allowed: (startswith("docs/") and endswith(".md")) or
+                . == "fixtures/pr-preview/index.html" or . == "fixtures/pr-preview/preview.css";
+              .files | length == $count and
+                all(.[]; (.filename | allowed) and
+                  (.previous_filename == null or (.previous_filename | allowed)))
+            ' >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: candidate
+          sparse-checkout: fixtures/pr-preview
+          submodules: false
+          lfs: false
+          persist-credentials: false
+      - name: Compose immutable mock graph without executing PR code
+        env:
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.sha }}
+          TEST_BASE_DIGEST: ${{ inputs.test_base_digest }}
+          SOURCE_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$HEAD_SHA"
+          mkdir -p artifact/graph
+          for file in index.html preview.css; do
+            path="fixtures/pr-preview/$file"
+            [[ "$(git -C candidate ls-tree "$HEAD_SHA" -- "$path")" == "100644 blob "* ]]
+            git -C candidate show "$HEAD_SHA:$path" >"artifact/graph/$file"
+          done
+          total=$(wc -c artifact/graph/* | tail -1 | awk '{print $1}')
+          (( total <= 16777216 ))
+          jq -n --arg repo "$REPO" --argjson pr "$PR" --arg sha "$HEAD_SHA" \
+            --arg sourceSha "$SOURCE_SHA" --arg testBaseDigest "${TEST_BASE_DIGEST#sha256:}" \
+            '{repo:$repo,pr:$pr,sha:$sha,sourceSha:$sourceSha,testBaseDigest:$testBaseDigest}' \
+            >artifact/provenance.json
+      - name: Recheck current PR head before upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.sha }}
+        run: |
+          gh api "repos/$REPO/pulls/$PR" |
+            jq -e --arg sha "$HEAD_SHA" --arg repo "$REPO" '
+              .state == "open" and .merged == false and .head.sha == $sha
+              and .head.repo.full_name == $repo and .base.repo.full_name == $repo
+              and .base.ref == "main"
+            ' >/dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: od-frontend-preview
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 4
