@@ -658,6 +658,13 @@ console.log(JSON.stringify(await buildGatewayInventory(${JSON.stringify(workspac
   expect(incomplete.status).toBe(1);
   expect(incomplete.stderr).toContain("Missing contracts API snapshots");
   writeFileSync(missingSnapshot, contents);
+  const extraSnapshot = join(workspace.path, "packages/contracts/api/contracts-extra.api.d.ts");
+  writeFileSync(extraSnapshot, contents);
+  const stray = await run(driver);
+  expect(stray.status).toBe(1);
+  expect(stray.stderr).toContain("contracts API snapshots");
+  expect(stray.stderr).toContain("contracts-extra.api.d.ts");
+  rmSync(extraSnapshot);
   rmSync(join(workspace.path, "baseline/shell-sdk.tgz"));
   const unavailable = await run(driver);
   expect(unavailable.status).toBe(1);

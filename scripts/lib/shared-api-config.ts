@@ -42,6 +42,8 @@ export function sharedApiConfig(root: string, config = packages) {
     if (!isRecord(manifest) || manifest.name !== `@opendesignai/${pkg.directory}`)
       throw new Error(`Invalid shared API manifest ${path}`);
     for (const { subpath, stem, sources, bootstrap } of pkg.entries) {
+      if (pkg.directory === "contracts" && stem === "capabilities")
+        throw new Error("Reserved contracts capability snapshot stem");
       if (
         !/^[a-z][a-z0-9-]*$/.test(stem) ||
         (subpath === "." ? stem !== "index" || bootstrap : subpath !== `./${stem}`) ||
@@ -86,7 +88,9 @@ export function entrySnapshotName(pkg: PackageConfig, entry: Entry) {
 export function sharedSnapshotFiles(pkg: PackageConfig) {
   return [
     ...pkg.entries.map((entry) => entrySnapshotName(pkg, entry)),
-    ...(pkg.directory === "contracts" ? ["contracts-capabilities.api.d.ts"] : []),
+    ...(pkg.directory === "contracts" && pkg.entries.some((entry) => entry.subpath === ".")
+      ? ["contracts-capabilities.api.d.ts"]
+      : []),
   ].toSorted();
 }
 

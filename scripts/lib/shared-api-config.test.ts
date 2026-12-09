@@ -157,6 +157,26 @@ describe("shared package API configuration", () => {
       }),
     ).toContain("contracts-runtime.api.d.ts");
   });
+  it("reserves the root capability snapshot stem", () => {
+    const [contracts] = sharedApiConfig(root);
+    expect(() =>
+      sharedApiConfig(root, [
+        {
+          ...contracts!,
+          entries: [
+            ...contracts!.entries,
+            { subpath: "./capabilities", stem: "capabilities", sources: "src" },
+          ],
+        },
+      ]),
+    ).toThrow("Reserved contracts capability snapshot stem");
+    expect(
+      sharedSnapshotFiles({
+        ...contracts!,
+        entries: contracts!.entries.filter((entry) => entry.subpath !== "."),
+      }),
+    ).toEqual(["contracts-testing.api.d.ts"]);
+  });
   it("rejects missing or redirected existing exports", () => {
     using temporary = tempDirectory("od-api-config-");
     const { edit } = fixture(temporary.path);
