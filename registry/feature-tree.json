@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "parentDeny": "deny-descendants",
+  "nodes": [],
+  "tombstones": []
+}
