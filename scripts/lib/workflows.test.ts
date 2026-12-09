@@ -95,6 +95,18 @@ it("gates independent gr-a and fixed Test registration on smoke and required ass
   expect(fixed).toContain("needs.archive.outputs.archived_digest == needs.publish.outputs.digest");
   expect(fixed).toContain("vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID");
   expect(fixed).not.toContain("ORBIT_OD_GRA_APP_ID");
+  const [, manual, auto] =
+    fixed?.split(
+      /^      - name: (?:Register the gateway image with Orbit|Publish the archived image to fixed Test)$/m,
+    ) ?? [];
+  expect(manual).toContain("if: github.event_name == 'workflow_dispatch'");
+  expect(manual).toContain("run: bash scripts/register-gateway-release.sh");
+  expect(auto).toContain("if: github.event_name == 'push'");
+  expect(auto).toContain("run: bash scripts/publish-fixed-test-release.sh");
+  expect(auto).toContain("ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}");
+  expect(auto).toContain("ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}");
+  expect(auto).toContain("ARCHIVED_DIGEST: ${{ needs.archive.outputs.archived_digest }}");
+  expect(register).not.toContain("publish-fixed-test-release.sh");
   expect(caller).toContain(
     "github.event_name == 'push' && vars.ORBIT_FIXED_TEST_AUTO_REGISTER == 'true'",
   );
@@ -121,6 +133,7 @@ it("bootstraps fixed Test with the original verified RC and no rebuild", () => {
   );
   expect(register).toContain(`DIGEST: ${digest}`);
   expect(register).not.toContain("ORBIT_OD_GRA_APP_ID");
+  expect(register).not.toContain("publish-fixed-test-release.sh");
 });
 
 it("exposes the archived digest only after a successful immutable asset upload", () => {

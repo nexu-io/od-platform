@@ -3,34 +3,22 @@ import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { sha256, type SymbolManifest } from "./lib/symbol-manifest.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
+import { orbitRequestServer } from "./lib/orbit-request-fixture.ts";
 
 const run = promisify(execFile);
 
 it("registers the same gateway digest with a distinct key per target", async () => {
   using dir = tempDirectory("gateway-release-");
   const requests: unknown[] = [];
-  await using server = createServer((request, response) => {
-    let body = "";
-    request.setEncoding("utf8");
-    request.on("data", (chunk: string) => (body += chunk));
-    request.on("end", () => {
-      requests.push({
-        method: request.method,
-        url: request.url,
-        authorization: request.headers.authorization,
-        key: request.headers["idempotency-key"],
-        contentType: request.headers["content-type"],
-        body: JSON.parse(body) as unknown,
-      });
-      response.writeHead(201).end(JSON.stringify({ id: `rel_${requests.length}` }));
-    });
-  }).listen(0, "127.0.0.1");
+  await using server = orbitRequestServer(requests, (count) => ({
+    status: 201,
+    body: { id: `rel_${count}` },
+  }));
   await once(server, "listening");
   const address = server.address();
   assert(address && typeof address !== "string");

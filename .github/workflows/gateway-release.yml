@@ -286,9 +286,18 @@ jobs:
         with:
           persist-credentials: false
       - name: Register the gateway image with Orbit
+        if: github.event_name == 'workflow_dispatch'
         env:
           ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
           ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
           DIGEST: ${{ needs.publish.outputs.digest }}
         run: bash scripts/register-gateway-release.sh
+      - name: Publish the archived image to fixed Test
+        if: github.event_name == 'push'
+        env:
+          ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          ARCHIVED_DIGEST: ${{ needs.archive.outputs.archived_digest }}
+        run: bash scripts/publish-fixed-test-release.sh
