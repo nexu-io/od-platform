@@ -26,7 +26,9 @@
     "contract:pack": "node scripts/check-contract-pack.ts",
     "dev-runtime:pack": "node scripts/check-dev-runtime-pack.ts",
     "license:check": "node scripts/check-license.ts",
-    "compose:motion": "node scripts/compose-motion.ts"
+    "compose:motion": "node scripts/compose-motion.ts",
+    "env:status": "node scripts/env/cli.ts status",
+    "env:promote-check": "node scripts/env/cli.ts promote-check"
   },
   "devDependencies": {
     "@opendesignai/harness": "0.4.0-alpha.0",
