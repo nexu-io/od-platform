@@ -42,6 +42,8 @@ export function sharedApiConfig(root: string, config = packages) {
     if (!isRecord(manifest) || manifest.name !== `@opendesignai/${pkg.directory}`)
       throw new Error(`Invalid shared API manifest ${path}`);
     for (const { subpath, stem, sources, bootstrap } of pkg.entries) {
+      if (pkg.directory === "contracts" && stem === "capabilities")
+        throw new Error("Reserved contracts capability snapshot stem");
       if (
         !/^[a-z][a-z0-9-]*$/.test(stem) ||
         (subpath === "." ? stem !== "index" || bootstrap : subpath !== `./${stem}`) ||
@@ -77,4 +79,38 @@ export function sharedPackFiles(pkg: PackageConfig): [string, ...string[]] {
   ];
   if (!pkg.entries.length) throw new Error(`No typed entries configured for ${pkg.directory}`);
   return [files[0]!, ...files.slice(1)];
+}
+
+export function entrySnapshotName(pkg: PackageConfig, entry: Entry) {
+  return `${pkg.directory}${entry.subpath === "." ? "" : `-${entry.stem}`}.api.d.ts`;
+}
+
+export function sharedSnapshotFiles(pkg: PackageConfig) {
+  return [
+    ...pkg.entries.map((entry) => entrySnapshotName(pkg, entry)),
+    ...(pkg.directory === "contracts" && pkg.entries.some((entry) => entry.subpath === ".")
+      ? ["contracts-capabilities.api.d.ts"]
+      : []),
+  ].toSorted();
+}
+
+export function packedImports(shared: readonly PackageConfig[]) {
+  const entries = shared.flatMap((pkg) => {
+    const name = `@opendesignai/${pkg.directory}`;
+    return [
+      ...pkg.entries.map(({ subpath }) => ({
+        specifier: subpath === "." ? name : `${name}/${subpath.slice(2)}`,
+        schema: false,
+      })),
+      ...pkg.schemas.map(({ path }) => ({ specifier: `${name}/${path}`, schema: true })),
+    ];
+  });
+  return (
+    entries
+      .map(({ specifier, schema }, index) => {
+        const binding = `entry${index}`;
+        return `import ${schema ? binding : `* as ${binding}`} from ${JSON.stringify(specifier)}${schema ? ' with { type: "json" }' : ""};\nvoid ${binding};`;
+      })
+      .join("\n") + "\n"
+  );
 }

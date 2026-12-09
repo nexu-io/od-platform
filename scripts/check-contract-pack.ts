@@ -8,8 +8,8 @@
 //    workspace and installs the tarballs there, plus react, react-dom, vitest and happy-dom
 //    from the registry at the versions pinned in the workspace catalog. No workspace links;
 //    an override points the SDK's dependency on the contracts at the packed tarball too.
-// 3. Runs that project's tests.
-// 4. Type-checks its TypeScript consumer (types/consumer.ts) against the packed declarations
+// 3. Loads every configured public JavaScript/schema export and runs that project's tests.
+// 4. Type-checks its TypeScript consumer and configured exports against the packed declarations
 //    with the catalog's TypeScript, strict and without skipLibCheck, under bundler resolution
 //    and under Node's (nodenext): the published `.d.ts` files of every entry must resolve and
 //    type-check in a product.
@@ -22,30 +22,18 @@ import { keepSmoke } from "./lib/env.ts";
 import { pack, readCatalog, type PackageToPack } from "./lib/packed-fixture.ts";
 import { pnpm } from "./lib/pnpm.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
+import { packedImports, sharedApiConfig, sharedPackFiles } from "./lib/shared-api-config.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const contracts = join(root, "packages/contracts");
 const fixture = join(contracts, "smoke/external-product");
 
-/** Packages to pack, with the files their tarball must contain. */
-const PACKAGES: PackageToPack[] = [
-  {
-    name: "@opendesignai/contracts",
-    dir: contracts,
-    files: [
-      "dist/index.js",
-      "dist/index.d.ts",
-      "dist/testing.js",
-      "dist/testing.d.ts",
-      "schema/product-manifest.v1.json",
-    ],
-  },
-  {
-    name: "@opendesignai/shell-sdk",
-    dir: join(root, "packages/shell-sdk"),
-    files: ["dist/index.js", "dist/index.d.ts", "dist/react.js", "dist/react.d.ts"],
-  },
-];
+const shared = sharedApiConfig(root);
+const PACKAGES: PackageToPack[] = shared.map((pkg) => ({
+  name: `@opendesignai/${pkg.directory}`,
+  dir: join(root, "packages", pkg.directory),
+  files: sharedPackFiles(pkg),
+}));
 using smoke = smokeDirectory();
 checkPack(smoke.path);
 smoke.complete();
@@ -81,6 +69,9 @@ function checkPack(work: string) {
   step(`create an external product in ${work}`);
   const product = join(work, "product");
   cpSync(fixture, product, { recursive: true });
+  const imports = packedImports(shared);
+  writeFileSync(join(product, "types/exports.ts"), imports);
+  writeFileSync(join(product, "exports.mjs"), imports);
   const catalog = readCatalog([
     "vitest",
     "happy-dom",
@@ -131,6 +122,9 @@ function checkPack(work: string) {
     console.log(`${name} installed at ${path}`);
   }
 
+  step("load every public JavaScript and schema entry from the installed tarballs");
+  execFileSync(process.execPath, ["exports.mjs"], { cwd: product, stdio: "inherit" });
+
   step("run the contract and SDK tests");
   execFileSync(join(product, "node_modules/.bin/vitest"), ["run"], {
     cwd: product,
@@ -139,7 +133,9 @@ function checkPack(work: string) {
 
   const tsc = join(product, "node_modules/.bin/tsc");
   for (const resolution of ["bundler", "nodenext"]) {
-    step(`type-check types/consumer.ts against the packed declarations (${resolution})`);
+    step(
+      `type-check consumer and configured exports against the packed declarations (${resolution})`,
+    );
     const options =
       resolution === "bundler" ? [] : ["--module", "nodenext", "--moduleResolution", "nodenext"];
     execFileSync(tsc, ["--version"], { cwd: product, stdio: "inherit" });

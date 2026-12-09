@@ -35,7 +35,7 @@ import { format, type FormatConfig } from "oxfmt";
 import { USAGE, parseApiArgs } from "./lib/api-args.ts";
 import { apiOf, compareApis, splitStatements, type Api } from "./lib/api-diff.ts";
 import { checkPublishedApi } from "./lib/published-api.ts";
-import { sharedApiConfig } from "./lib/shared-api-config.ts";
+import { entrySnapshotName, sharedApiConfig } from "./lib/shared-api-config.ts";
 
 type Entry = {
   entry: string;
@@ -60,12 +60,13 @@ try {
 }
 const ENTRIES: Entry[] = sharedApiConfig(process.cwd()).flatMap((pkg) => {
   const root = `packages/${pkg.directory}`;
-  return pkg.entries.map(({ subpath, stem, sources }) => {
+  return pkg.entries.map((configured) => {
+    const { subpath, stem, sources } = configured;
     const entry =
       subpath === "."
         ? `@opendesignai/${pkg.directory}`
         : `@opendesignai/${pkg.directory}/${subpath.slice(2)}`;
-    const snapshot = `${root}/api/${pkg.directory}${subpath === "." ? "" : `-${stem}`}.api.d.ts`;
+    const snapshot = `${root}/api/${entrySnapshotName(pkg, configured)}`;
     const parts =
       pkg.directory === "contracts" && subpath === "."
         ? [

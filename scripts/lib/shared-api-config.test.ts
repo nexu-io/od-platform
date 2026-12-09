@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { json } from "./contract-index.ts";
 import { pack } from "./packed-fixture.ts";
-import { sharedApiConfig, sharedPackFiles } from "./shared-api-config.ts";
+import { sharedApiConfig, sharedPackFiles, sharedSnapshotFiles } from "./shared-api-config.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -142,6 +142,41 @@ describe("shared package API configuration", () => {
       );
     },
   );
+  it("derives exact snapshot inventory for the legacy and configured new entry", () => {
+    const [contracts, sdk] = sharedApiConfig(root);
+    expect(sharedSnapshotFiles(contracts!)).toEqual([
+      "contracts-capabilities.api.d.ts",
+      "contracts-testing.api.d.ts",
+      "contracts.api.d.ts",
+    ]);
+    expect(sharedSnapshotFiles(sdk!)).toEqual(["shell-sdk-react.api.d.ts", "shell-sdk.api.d.ts"]);
+    expect(
+      sharedSnapshotFiles({
+        ...contracts!,
+        entries: [...contracts!.entries, { subpath: "./runtime", stem: "runtime", sources: "src" }],
+      }),
+    ).toContain("contracts-runtime.api.d.ts");
+  });
+  it("reserves the root capability snapshot stem", () => {
+    const [contracts] = sharedApiConfig(root);
+    expect(() =>
+      sharedApiConfig(root, [
+        {
+          ...contracts!,
+          entries: [
+            ...contracts!.entries,
+            { subpath: "./capabilities", stem: "capabilities", sources: "src" },
+          ],
+        },
+      ]),
+    ).toThrow("Reserved contracts capability snapshot stem");
+    expect(
+      sharedSnapshotFiles({
+        ...contracts!,
+        entries: contracts!.entries.filter((entry) => entry.subpath !== "."),
+      }),
+    ).toEqual(["contracts-testing.api.d.ts"]);
+  });
   it("rejects missing or redirected existing exports", () => {
     using temporary = tempDirectory("od-api-config-");
     const { edit } = fixture(temporary.path);
