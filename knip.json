@@ -54,6 +54,7 @@
         "perf/{compare,gateway-probe,smoke}.ts",
         "playwright.visual.config.ts",
         "playwright.release.config.ts",
+        "playwright.rehearsal.config.ts",
         "visual/report.ts"
       ]
     }

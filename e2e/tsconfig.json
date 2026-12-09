@@ -5,5 +5,5 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["*.ts", "tests", "motion-smoke", "perf", "release-consistency", "visual"]
+  "include": ["*.ts", "tests", "motion-smoke", "perf", "release-consistency", "rehearsal", "visual"]
 }
