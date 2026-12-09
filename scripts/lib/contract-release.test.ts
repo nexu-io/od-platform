@@ -87,6 +87,33 @@ describe("release contract index", () => {
     expect(() => findReleaseIndex(commit, integrity, [corruptedPackage])).toThrow(
       `invalid tarball identity for ${sdk}`,
     );
+    expect(() => findReleaseIndex(commit, integrity, [{ ...index, extra: true }])).toThrow(
+      "release index fields",
+    );
+    const graph = structuredClone(index);
+    graph.sourceIndex.producers[sdk]!.version = "9.9.9";
+    graph.sourceIndexSha256 = sha256(json(graph.sourceIndex));
+    expect(() => findReleaseIndex(commit, integrity, [graph])).toThrow("version");
+    const invalid = structuredClone(index);
+    invalid.packages[sdk]!.api = {};
+    const {
+      tarball: _tar,
+      integrity: _sri,
+      tarballSha256: _digest,
+      ...entry
+    } = invalid.packages[sdk]!;
+    invalid.releaseManifestSha256 = sha256(
+      json({
+        ...manifest,
+        packages: { ...manifest.packages, [sdk]: entry },
+      }),
+    );
+    expect(() => findReleaseIndex(commit, integrity, [invalid])).toThrow("release API");
+    const missingLicense = structuredClone(index);
+    delete missingLicense.packages[sdk]!.files.LICENSE;
+    expect(() => findReleaseIndex(commit, integrity, [missingLicense])).toThrow(
+      "missing release API or license",
+    );
     const corrupted = structuredClone(index);
     corrupted.releaseManifestSha256 = "0".repeat(64);
     expect(() => findReleaseIndex(commit, index.packages[sdk]!.integrity, [corrupted])).toThrow(
