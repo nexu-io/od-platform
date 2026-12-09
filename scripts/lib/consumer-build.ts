@@ -66,6 +66,8 @@ export function verifyConsumerBuild(
   );
   const source = record(approval.source, "trusted consumer source");
   const actual = record(measured, "consumer build measurements");
+  if (source.environment !== "test" || actual.environment !== source.environment)
+    throw new Error("Expected approved Test consumer environment");
   for (const key of ["sourceRef", "commit", "pr", "hostKind", "distributionSurface", "deliveries"])
     assertIndex(source[key], receipt[key], `approved consumer ${key}`);
   const occurred = receiptTimestamp(receipt.occurredAt);

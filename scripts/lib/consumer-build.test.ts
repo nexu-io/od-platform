@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalReceiptValue } from "./candidate-receipt.ts";
 import { verifyConsumerBuild } from "./consumer-build.ts";
 import { json, sha256 } from "./contract-index.ts";
+import { releaseEvidenceFixture } from "./consumer-producer-fixture.ts";
 import { inspectPackedPackage } from "./contract-release.ts";
 import { npmConsumptionFixture } from "./npm-consumption-fixture.ts";
 import { verifyNpmConsumption } from "./npm-consumption.ts";
@@ -11,7 +12,6 @@ import { tempDirectory } from "./temp-directory.ts";
 
 const name = "@opendesignai/contracts";
 const version = "1.0.0";
-const sdk = "@opendesignai/shell-sdk";
 const time = "2026-12-09T00:00:00Z";
 const bytes = (value: unknown) => Buffer.from(json(value));
 
@@ -23,62 +23,11 @@ function fixture(root: string) {
   };
   const { consumer, approved: identity, tarball } = npmConsumptionFixture(root, name, version);
   const packed = inspectPackedPackage(tarball, name);
-  const entries = [
-    { name, packageJson: packed.manifest, identity, dependencies: {} },
-    {
-      name: sdk,
-      packageJson: { ...packed.manifest, name: sdk, dependencies: { [name]: version } },
-      identity: { ...identity, tarballSha256: "d".repeat(64) },
-      dependencies: { [name]: version },
-    },
-  ].map((item) => {
-    const base = item.name.split("/").at(-1);
-    const producer = {
-      version,
-      manifest: `packages/${base}/package.json`,
-      exports: item.packageJson.exports,
-      dependencies: item.dependencies,
-      sources: {},
-      apiSnapshots: {},
-      schemas: {},
-    };
-    const entry = {
-      version,
-      packageJson: item.packageJson,
-      apiSnapshots: {},
-      api: { "dist/index.d.ts": packed.files["dist/index.d.ts"] },
-      files: packed.files,
-    };
-    return {
-      ...item,
-      producer,
-      entry,
-      release: { ...entry, ...item.identity, tarball: `${base}.tgz` },
-    };
-  });
-  const graph = {
-    schema: 1,
-    schemaSha256: "a".repeat(64),
-    producers: Object.fromEntries(entries.map((e) => [e.name, e.producer])),
-  };
-  const manifest = {
-    schema: 1,
-    commit: "b".repeat(40),
-    sourceIndexSha256: sha256(json(graph)),
-    packages: Object.fromEntries(entries.map((e) => [e.name, e.entry])),
-  };
-  const index = {
-    ...manifest,
-    releaseManifestSha256: sha256(json(manifest)),
-    sourceIndex: graph,
-    packages: Object.fromEntries(entries.map((e) => [e.name, e.release])),
-  };
-  const origin = {
-    commit: manifest.commit,
-    sourceIndexSha256: manifest.sourceIndexSha256,
-    releaseManifestSha256: index.releaseManifestSha256,
-    releaseIndexSha256: sha256(json(index)),
-  };
+  const { index, origin, identities } = releaseEvidenceFixture(
+    identity,
+    packed.manifest,
+    packed.files,
+  );
   const sourceRef = {
     repo: "example/consumer",
     workflow: ".github/workflows/ci.yml",
@@ -105,7 +54,7 @@ function fixture(root: string) {
       mergeAt: time,
       requiredCheckRunIds: [2],
       artifact,
-      packages: Object.fromEntries(entries.map((e) => [e.name, e.identity])),
+      packages: identities,
     }),
   );
   const producer = {
@@ -126,10 +75,27 @@ function fixture(root: string) {
   const testReport = file("test.log", "fixture test pass");
   const consumerArtifact = file("build.js", "fixture");
   const artifactDigest = sha256(readFileSync(consumerArtifact));
-  const host = { hostId: "shell", hostVersion: "1.0.0" };
-  const matrix = { ...host, hostSha256: artifactDigest, serviceDigests: {} };
+  const service = file("service.json", "fixture service manifest");
   const report = sha256(readFileSync(testReport));
-  const compatibility = [{ ...matrix, testReportSha256: report, verdict: "pass" }];
+  const rows = ["1.0.0", "2.0.0"].map((hostVersion) => ({
+    hostId: "shell",
+    hostVersion,
+    hostArtifact: file(`host-${hostVersion}.js`, hostVersion),
+    services: { echo: service },
+    testReport,
+    verdict: "pass",
+  }));
+  const matrix = rows.map((row) => ({
+    hostId: row.hostId,
+    hostVersion: row.hostVersion,
+    hostSha256: sha256(readFileSync(row.hostArtifact)),
+    serviceDigests: { echo: sha256(readFileSync(service)) },
+  }));
+  const compatibility = matrix.map((row) => ({
+    ...row,
+    testReportSha256: report,
+    verdict: "pass",
+  }));
   const receipt = {
     ...common,
     ...source,
@@ -146,17 +112,22 @@ function fixture(root: string) {
   };
   const approval = {
     producer: { packageName: name, package: identity, producer },
-    source: { ...source, conclusion: "success", startedAt: time, completedAt: time },
-    compatibility: [matrix],
+    source: {
+      ...source,
+      environment: "test",
+      conclusion: "success",
+      startedAt: time,
+      completedAt: time,
+    },
+    compatibility: matrix,
   };
   const measured = {
     root: consumer,
     tarball,
     consumerArtifact,
     testReport,
-    compatibility: [
-      { ...host, hostArtifact: consumerArtifact, services: {}, testReport, verdict: "pass" },
-    ],
+    environment: "test",
+    compatibility: rows,
   };
   return {
     receipt,
@@ -171,10 +142,13 @@ describe("consumer build evidence", () => {
     using temporary = tempDirectory("od-consumer-build-");
     const { verify, receipt, approval, measured } = fixture(temporary.path);
     expect(verify()).toEqual(receipt);
+    measured.environment = "production";
+    expect(verify).toThrow("approved Test consumer environment");
+    measured.environment = "test";
     approval.source.conclusion = "failure";
     expect(verify).toThrow("outside successful trusted job");
     approval.source.conclusion = "success";
-    measured.compatibility[0]!.hostVersion = "2.0.0";
+    measured.compatibility[0]!.hostVersion = "3.0.0";
     expect(verify).toThrow("approved compatibility coverage");
     measured.compatibility[0]!.hostVersion = "1.0.0";
     measured.compatibility.push(measured.compatibility[0]!);
