@@ -21,6 +21,7 @@ export type ProductHeaderContext = {
   setMain: Dispatch<SetStateAction<ProductMain | null>>;
   setPresentedOwner(owner: string): void;
   scrollPositions: Map<string, number>;
+  presentedEntries: Set<string>;
   brand: ReactNode;
   actions: ReactNode;
 };

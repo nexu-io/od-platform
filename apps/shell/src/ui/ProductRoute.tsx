@@ -17,14 +17,18 @@ const PRODUCT_IMPORT_TIMEOUT_MS = 30_000;
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
-  const { navigation, productLoadFailed, retryProductLoad } = useShell();
+  const { navigation, history, productLoadFailed, retryProductLoad } = useShell();
+  const frame = useOutletContext<ProductHeaderContext | null>();
+  const [warmRestore] = useState(() =>
+    Boolean(frame?.presentedEntries.has(`${product.name}:${history.entryKey()}`)),
+  );
   const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
   const load = useProductLoad(product, productLoadFailed);
   useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
   if (leaving === product.name) return <section className="od-product-host" aria-busy="true" />;
   if (!load) {
     return usesProductStartup(product) ? (
-      <ProductStartup product={product.name} />
+      <ProductStartup product={product.name} warmRestore={warmRestore} />
     ) : (
       <ProductNotice product={product} title="Loading…" />
     );
@@ -53,7 +57,14 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
     }
     return notice;
   }
-  return <ProductHost key={product.name} product={product} module={load.module} />;
+  return (
+    <ProductHost
+      key={product.name}
+      product={product}
+      module={load.module}
+      warmRestore={warmRestore}
+    />
+  );
 }
 
 function useProductLoad(product: ShellProduct, onFailure?: () => void): ProductLoad | null {
@@ -86,13 +97,22 @@ function useProductLoad(product: ShellProduct, onFailure?: () => void): ProductL
   return load?.product === product.name ? load.result : null;
 }
 
-function ProductHost({ product, module }: { product: ShellProduct; module: ProductModule }) {
+function ProductHost({
+  product,
+  module,
+  warmRestore,
+}: {
+  product: ShellProduct;
+  module: ProductModule;
+  warmRestore: boolean;
+}) {
   const shell = useShell();
   const frame = useOutletContext<ProductHeaderContext | null>();
   const setHeader = frame?.setHeader;
   const setMain = frame?.setMain;
   const setPresentedOwner = frame?.setPresentedOwner;
   const scrollPositions = frame?.scrollPositions;
+  const presentedEntries = frame?.presentedEntries;
   const owner = useId();
   const header = frame?.header?.owner === owner ? frame.header : null;
   const mountedMain = frame?.main?.owner === owner ? frame.main.element : undefined;
@@ -100,10 +120,12 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
   const [failure, setFailure] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [presented, setPresented] = useState(false);
+  const hasPresented = useRef(false);
   const [startup] = useState(() => usesProductStartup(product));
   const requireHeader = providesHeader(product);
   const activeRoute = useBrowserPathname().split("/")[1] === product.name;
   useLayoutEffect(() => {
+    hasPresented.current = presented;
     if (presented) markStartup("product-visible-commit");
   }, [presented]);
   useLayoutEffect(() => {
@@ -128,7 +150,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       });
     }
     const font = '12px "Albert Sans"';
-    if (document.fonts?.check(font) === false) {
+    if (!warmRestore && document.fonts?.check(font) === false) {
       markStartup("font-wait-start");
       fontTimeout = window.setTimeout(schedulePresentation, 1200);
       void document.fonts.load(font).then(schedulePresentation, schedulePresentation);
@@ -140,7 +162,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       clearTimeout(fontTimeout);
       cancelAnimationFrame(frameId);
     };
-  }, [header, mountedMain, owner, presented, product.name, ready, setPresentedOwner]);
+  }, [header, mountedMain, owner, presented, product.name, ready, setPresentedOwner, warmRestore]);
   useEffect(() => {
     const element = container.current;
     if (!element || !activeRoute || failure !== null) return;
@@ -181,6 +203,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
       captureScroll() {
         if (!guardActive || !scrollPositions || !scrollTarget) return;
         const key = scrollKey();
+        if (hasPresented.current) presentedEntries?.add(key);
         if (scrollTarget.scrollTop > 0) scrollPositions.set(key, scrollTarget.scrollTop);
         else scrollPositions.delete(key);
       },
@@ -265,6 +288,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
     setMain,
     setPresentedOwner,
     scrollPositions,
+    presentedEntries,
     startup,
     requireHeader,
     activeRoute,
@@ -279,7 +303,7 @@ function ProductHost({ product, module }: { product: ShellProduct; module: Produ
         data-od-preparing={preparing ? "" : undefined}
         hidden={failure !== null}
       />
-      {preparing && <ProductStartup product={product.name} />}
+      {preparing && <ProductStartup product={product.name} warmRestore={warmRestore} />}
       {header && !header.fallback && frame && createPortal(frame.brand, header.brand)}
       {header && !header.fallback && frame && createPortal(frame.actions, header.actions)}
       {failure !== null && (
@@ -304,11 +328,17 @@ function usesProductStartup(product: ShellProduct) {
   return providesHeader(product) || hasInjectedStartup(product.name);
 }
 
-function ProductStartup({ product }: { product: string }) {
+function ProductStartup({
+  product,
+  warmRestore = false,
+}: {
+  product: string;
+  warmRestore?: boolean;
+}) {
   return (
     <div
       className="od-product-loading"
-      data-od-header-startup=""
+      data-od-header-startup={warmRestore ? undefined : ""}
       data-od-product-pending={product}
       aria-hidden="true"
     />
