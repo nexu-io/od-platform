@@ -155,6 +155,16 @@ describe("approved consumer producer consistency", () => {
     [{ requiredCheckRunIds: [10, 9] }, "Noncanonical candidate receipt order"],
     [{ mergeAt: "2026-12-10T00:00:00Z" }, "timestamps are out of order"],
     [{ sourceRecordId: "10:2:11" }, "candidate sourceRecordId"],
+    [{ kind: "consumer" }, "Invalid candidate receipt"],
+    [
+      { deliveries: [{ nodeId: "example.other", deliveryId: "z" }, ...common.deliveries] },
+      "Noncanonical candidate receipt order",
+    ],
+    [{ sourceRef: { ...sourceRef, repo: "example/other" } }, "candidate repository"],
+    [{ sourceRef: { ...sourceRef, workflow: ".github/workflows/ci.yml" } }, "candidate workflow"],
+    [{ commit: "d".repeat(40) }, "producer commit"],
+    [{ sourceIndexSha256: "e".repeat(64) }, "producer sourceIndexSha256"],
+    [{ releaseManifestSha256: "e".repeat(64) }, "producer releaseManifestSha256"],
   ])("rejects candidate drift %j", (change, reason) => {
     expect(() => verify({}, bytes(canonicalReceiptValue({ ...candidate, ...change })))).toThrow(
       reason,
@@ -174,15 +184,24 @@ describe("approved consumer producer consistency", () => {
     expect(() => verifyConsumerProducer(bytes(verified), approval(producer), bytes(index))).toThrow(
       "Missing approved candidate",
     );
-    const drift = { ...producer, receiptArtifact: { id: 15, sha256: sha256(evidence) } };
-    expect(() =>
-      verifyConsumerProducer(
-        bytes({ ...verified, producer: drift }),
-        approval(drift),
-        bytes(index),
-        evidence,
-      ),
-    ).toThrow("archives must be distinct");
+    function reject(change: Record<string, unknown>, reason: string) {
+      const drift = { ...producer, ...change };
+      expect(() =>
+        verifyConsumerProducer(
+          bytes({ ...verified, producer: drift }),
+          approval(drift),
+          bytes(index),
+          evidence,
+        ),
+      ).toThrow(reason);
+    }
+    for (const receiptArtifact of [
+      { id: 15, sha256: sha256(evidence) },
+      { id: candidate.artifact.id, sha256: "f".repeat(64) },
+      { id: 15, sha256: candidate.artifact.sha256 },
+    ])
+      reject({ receiptArtifact }, "archives must be distinct");
+    reject({ candidateReceiptSha256: "e".repeat(64) }, "candidate receipt digest");
     expect(() => verify({ occurredAt: "2026-12-08T00:00:00Z" }, evidence)).toThrow(
       "predates candidate",
     );
@@ -228,6 +247,47 @@ describe("approved consumer producer consistency", () => {
         evidence,
       ),
     ).toThrow("archives must be distinct");
+  });
+  it.each([
+    ["missing", "candidate shared packages"],
+    ["extra", "candidate shared packages"],
+    ["version", "candidate shared versions"],
+    ["edge", "candidate SDK contracts edge"],
+  ] as const)("rejects internally hashed index with %s drift", (drift, reason) => {
+    const fixture = releaseEvidenceFixture(identity, undefined, undefined, drift);
+    const evidence = bytes(
+      canonicalReceiptValue({ ...candidate, ...fixture.origin, packages: fixture.identities }),
+    );
+    const verified = verify({}, bytes(canonicalReceiptValue(candidate)));
+    const producer = {
+      ...(verified.producer as Record<string, unknown>),
+      ...fixture.origin,
+      candidateReceiptSha256: sha256(evidence),
+    };
+    expect(() =>
+      verifyConsumerProducer(
+        bytes({ ...verified, producer }),
+        approval(producer),
+        bytes(fixture.index),
+        evidence,
+      ),
+    ).toThrow(reason);
+  });
+  it("requires canonical candidate bytes at the CLI", () => {
+    using temporary = tempDirectory("od-candidate-cli-");
+    const evidence = bytes(canonicalReceiptValue(candidate));
+    const verified = verify({}, evidence);
+    const inputs = [bytes(verified), bytes(approval(verified.producer)), bytes(index), evidence];
+    const paths = inputs.map((data, n) => {
+      const path = join(temporary.path, `${n}.json`);
+      writeFileSync(path, data);
+      return path;
+    });
+    const command = "scripts/check-consumer-receipt.ts";
+    const run = (args: string[]) =>
+      execFileSync(process.execPath, [command, ...args], { stdio: "pipe" });
+    expect(run(paths).toString()).toContain("Producer evidence is consistent");
+    expect(() => run(paths.slice(0, 3))).toThrow("Missing approved candidate");
   });
   it("requires independent approval", () => {
     expect(() => verifyConsumerProducer(bytes(consumer), {}, bytes(index))).toThrow(
