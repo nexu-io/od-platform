@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { json } from "./lib/contract-index.ts";
+import { assertIndex, json } from "./lib/contract-index.ts";
 import { shadowControls, summarizeShadowControls } from "./lib/http-shadow-controls.ts";
 import { compareHttpShadow } from "./lib/http-shadow.ts";
 
@@ -24,6 +24,12 @@ const samples = cases.map(({ spec, ...control }) => {
   return {
     ...control,
     actual: report.verdict,
+    tool: {
+      name: report.tool.name,
+      version: report.tool.version,
+      binarySha256: report.tool.binarySha256,
+      configSha256: report.tool.configSha256,
+    },
     reason: report.reason,
     findings: report.findings.map((finding) => finding.id),
     elapsedMs: report.elapsedMs,
@@ -31,10 +37,13 @@ const samples = cases.map(({ spec, ...control }) => {
     headSha256: report.head.sha256,
   };
 });
+const tool = samples[0]!.tool;
+for (const sample of samples) assertIndex(tool, sample.tool, "control tool identity");
 const result = {
   schemaVersion: 1,
   kind: "synthetic-controls",
   sourceCommit,
+  tool,
   samples,
   metrics: summarizeShadowControls(samples),
 };

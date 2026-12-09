@@ -1,6 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { json } from "./contract-index.ts";
+import { json, sha256 } from "./contract-index.ts";
 import { shadowControls, summarizeShadowControls } from "./http-shadow-controls.ts";
+import { tempDirectory } from "./temp-directory.ts";
 
 describe("shadow calibration controls", () => {
   it("has nine independently labeled mutations in each direction", () => {
@@ -14,12 +18,39 @@ describe("shadow calibration controls", () => {
   });
   it("keeps request-only mutations independent from response schemas", () => {
     const { base, cases } = shadowControls();
-    for (const id of ["B02", "B05", "B06", "C04", "C05", "C06", "C07", "C08"]) {
+    for (const id of ["B02", "B05", "B06", "B07", "C04", "C05", "C06", "C07", "C08"]) {
       expect(
         cases.find((row) => row.id === id)!.spec.paths["/fixture/echo"].post.responses,
       ).toEqual(base.paths["/fixture/echo"].post.responses);
     }
   });
+  it("keeps response-only controls independent from the request", () => {
+    const { base, cases } = shadowControls();
+    for (const id of ["B08", "B09"])
+      expect(
+        cases.find((row) => row.id === id)!.spec.paths["/fixture/echo"].post.requestBody,
+      ).toEqual(base.paths["/fixture/echo"].post.requestBody);
+  });
+  it("retains CLI control samples and tool identity with a subprocess fixture", () => {
+    using temporary = tempDirectory("od-shadow-controls-");
+    const executable = join(temporary.path, "tool");
+    writeFileSync(
+      executable,
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "oasdiff version 1.42.0"; else echo "[]"; fi\n',
+    );
+    chmodSync(executable, 0o700);
+    const output = join(temporary.path, "samples");
+    execFileSync(
+      process.execPath,
+      ["scripts/measure-http-shadow.ts", executable, "a".repeat(40), output],
+      { stdio: "pipe" },
+    );
+    expect(JSON.parse(readFileSync(join(output, "samples.json"), "utf8"))).toMatchObject({
+      kind: "synthetic-controls",
+      tool: { version: "1.42.0", binarySha256: sha256(readFileSync(executable)) },
+      metrics: { falseAllows: 9, indeterminate: 0 },
+    });
+  }, 30_000);
   it("separates incorrect comparisons from indeterminate evidence", () => {
     expect(
       summarizeShadowControls([

@@ -1,3 +1,4 @@
+import type { compareHttpShadow } from "./http-shadow.ts";
 import fixture from "../fixtures/http-contract/openapi.v1.json" with { type: "json" };
 
 const echo = "/fixture/echo";
@@ -59,7 +60,7 @@ function control(id: string, description: string, mutate: Control["mutate"]): Co
 }
 
 const cases = [
-  control("B01", "Remove existing operation", (s) => {
+  control("B01", "Remove existing echo path", (s) => {
     Reflect.deleteProperty(s.paths, echo);
   }),
   control("B02", "Require previously optional request locale", (s) => {
@@ -114,7 +115,7 @@ const cases = [
   control("C08", "Add optional request field", (s) => {
     Object.assign(request(s).properties, { clientLabel: { type: "string" } });
   }),
-  control("C09", "Revise operation description only", (s) => {
+  control("C09", "Revise operation summary only", (s) => {
     operation(s).summary += " with a label";
   }),
 ];
@@ -130,7 +131,9 @@ export function shadowControls() {
   };
 }
 
-export function summarizeShadowControls(rows: { expected: Label; actual: string }[]) {
+export function summarizeShadowControls(
+  rows: { expected: Label; actual: ReturnType<typeof compareHttpShadow>["verdict"] }[],
+) {
   const count = (expected: Label, actual: string) =>
     rows.filter((row) => row.expected === expected && row.actual === actual).length;
   return {
