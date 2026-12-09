@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { json } from "./contract-index.ts";
+import { canonicalReceiptValue } from "./candidate-receipt.ts";
+import { json, sha256 } from "./contract-index.ts";
 import { releaseEvidenceFixture } from "./consumer-producer-fixture.ts";
 import { readEvidenceJson, verifyConsumerProducer } from "./consumer-producer.ts";
 import { tempDirectory } from "./temp-directory.ts";
@@ -13,7 +14,7 @@ const time = "2026-12-09T00:00:00Z";
 const version = "1.0.0";
 const identity = { version, integrity: `sha512-${"A".repeat(86)}==`, tarballSha256: hash };
 const bytes = (value: unknown) => Buffer.from(json(value));
-const { index, origin } = releaseEvidenceFixture(identity);
+const { index, origin, identities } = releaseEvidenceFixture(identity);
 const repo = "nexu-io/od-platform";
 const sourceRef = {
   repo,
@@ -27,6 +28,19 @@ const common = {
   deliveries: [{ nodeId: "example.contract", deliveryId: "fixture" }],
   sourceSystem: "github-actions",
   occurredAt: time,
+};
+const candidate = {
+  ...common,
+  ...origin,
+  kind: "candidate",
+  sourceRef,
+  sourceRecordId: "10:1:11",
+  nonpublishable: true,
+  mergedPr: 1,
+  mergeAt: time,
+  requiredCheckRunIds: [9],
+  artifact: { id: 12, sha256: "c".repeat(64) },
+  packages: identities,
 };
 const published = {
   ...origin,
@@ -65,11 +79,22 @@ const consumer = {
   gateVerdict: "pass",
 };
 
-function verify(change: Record<string, unknown> = {}) {
+function verify(change: Record<string, unknown> = {}, evidence?: Buffer) {
+  const producer = evidence
+    ? {
+        ...origin,
+        repo,
+        mode: "candidate",
+        artifact: candidate.artifact,
+        receiptArtifact: { id: 15, sha256: "f".repeat(64) },
+        candidateReceiptSha256: sha256(evidence),
+      }
+    : published;
   return verifyConsumerProducer(
-    bytes({ ...consumer, ...change }),
-    { packageName: name, package: identity, producer: published },
+    bytes({ ...consumer, producer, ...change }),
+    { packageName: name, package: identity, producer },
     bytes(index),
+    evidence,
   );
 }
 
@@ -116,6 +141,48 @@ describe("approved consumer producer consistency", () => {
     expect(() => run("")).toThrow("Usage:");
     writeFileSync(paths[1]!, '{"duplicate":1,"duplicate":2}');
     expect(() => run()).toThrow("Noncanonical approved producer");
+  });
+  it.each([
+    [{ packages: { [name]: identity } }, "candidate package identities"],
+    [{ requiredCheckRunIds: [10, 9] }, "Noncanonical candidate receipt order"],
+    [{ mergeAt: "2026-12-10T00:00:00Z" }, "timestamps are out of order"],
+    [{ sourceRecordId: "10:2:11" }, "candidate sourceRecordId"],
+  ])("rejects candidate drift %j", (change, reason) => {
+    expect(() => verify({}, bytes(canonicalReceiptValue({ ...candidate, ...change })))).toThrow(
+      reason,
+    );
+  });
+  it("accepts canonical candidate identity and refuses uncanonical key order", () => {
+    expect(verify({}, bytes(canonicalReceiptValue(candidate)))).toHaveProperty("packageName", name);
+    expect(() => verify({}, bytes(candidate))).toThrow("Noncanonical candidate receipt order");
+  });
+  it("rejects candidate/published confusion, missing receipt and raw file hashes", () => {
+    const evidence = bytes(canonicalReceiptValue(candidate));
+    const verified = verify({}, evidence);
+    const producer = verified.producer as Record<string, unknown>;
+    const approval = (value: unknown) => ({
+      packageName: name,
+      package: identity,
+      producer: value,
+    });
+    expect(() =>
+      verifyConsumerProducer(bytes(consumer), approval(published), bytes(index), evidence),
+    ).toThrow("Published provenance");
+    expect(() => verifyConsumerProducer(bytes(verified), approval(producer), bytes(index))).toThrow(
+      "Missing approved candidate",
+    );
+    const drift = { ...producer, receiptArtifact: { id: 15, sha256: sha256(evidence) } };
+    expect(() =>
+      verifyConsumerProducer(
+        bytes({ ...verified, producer: drift }),
+        approval(drift),
+        bytes(index),
+        evidence,
+      ),
+    ).toThrow("archives must be distinct");
+    expect(() => verify({ occurredAt: "2026-12-08T00:00:00Z" }, evidence)).toThrow(
+      "predates candidate",
+    );
   });
   it("requires independent approval", () => {
     expect(() => verifyConsumerProducer(bytes(consumer), {}, bytes(index))).toThrow(
