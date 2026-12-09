@@ -17,7 +17,7 @@ class FakeWindow extends EventTarget {
   entries: { url: URL; state: unknown }[] = [{ url: new URL(`${ORIGIN}/`), state: { idx: 0 } }];
   position = 0;
   navigation?: {
-    currentEntry: { key: string };
+    currentEntry: { key: string; id?: string };
     traverseTo(key: string): { committed: Promise<void>; finished: Promise<void> };
   };
   readonly location = {
@@ -97,6 +97,20 @@ afterEach(() => {
 });
 
 describe("installHistoryCoordinator", () => {
+  it("distinguishes replaced entries without changing the scroll key of a Navigation API slot", () => {
+    const currentEntry = { key: "slot", id: "first" };
+    const { history } = setup([], {
+      currentEntry,
+      traverseTo: () => ({ committed: Promise.resolve(), finished: Promise.resolve() }),
+    });
+    expect(history.entryKey()).toBe("slot");
+    expect(history.entryId()).toBe("first");
+    currentEntry.id = "replacement";
+    view.history.replaceState({ idx: 0 }, "", "/");
+    expect(history.entryKey()).toBe("slot");
+    expect(history.entryId()).toBe("replacement");
+  });
+
   it("sees pushes and replaces from any router", () => {
     const { history, router: alpha } = setup();
     const listener = vi.fn<() => void>();

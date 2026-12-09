@@ -16,6 +16,7 @@ export function Frame() {
   const [productMain, setMain] = useState<ProductHeaderContext["main"]>(null);
   const [presentedOwner, setPresentedOwner] = useState<string | null>(null);
   const [scrollPositions] = useState(() => new Map<string, number>());
+  const [presentedEntries] = useState(() => new Set<string>());
   const content = useRef<HTMLDivElement>(null);
   const views = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot);
   const banner = views["shell.banner"];
@@ -85,6 +86,7 @@ export function Frame() {
     setMain,
     setPresentedOwner,
     scrollPositions,
+    presentedEntries,
     brand:
       availableHeader?.variant === "account-menu" ? (
         switcher || null
