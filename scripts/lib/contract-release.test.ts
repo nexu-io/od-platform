@@ -2,7 +2,13 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { json, repositoryCommit, repositoryFiles, verifySourceIndex } from "./contract-index.ts";
+import {
+  json,
+  repositoryCommit,
+  repositoryFiles,
+  sha256,
+  verifySourceIndex,
+} from "./contract-index.ts";
 import {
   buildReleaseIndex,
   findReleaseIndex,
@@ -123,15 +129,47 @@ describe("release contract index", () => {
       commit,
       sourceIndexSha256: index.sourceIndexSha256,
       releaseManifestSha256: index.releaseManifestSha256,
-      packages: {
-        [sdk]: {
-          version: index.packages[sdk]!.version,
-          integrity: index.packages[sdk]!.integrity,
-          tarballSha256: index.packages[sdk]!.tarballSha256,
-        },
-      },
+      releaseIndexSha256: sha256(json(index)),
+      packages: Object.fromEntries(
+        Object.entries(index.packages).map(([name, pkg]) => [
+          name,
+          { version: pkg.version, integrity: pkg.integrity, tarballSha256: pkg.tarballSha256 },
+        ]),
+      ),
     });
-    expect(receipt()).toEqual(receipt());
+    const reordered = Object.fromEntries(Object.entries(metadata).toReversed());
+    expect(json(receipt(reordered))).toBe(json(receipt()));
+    const second = { nodeId: "example.other", deliveryId: "fixture-2" };
+    expect(
+      json(
+        receipt({
+          ...metadata,
+          deliveries: [second, ...metadata.deliveries],
+          requiredCheckRunIds: [12, 11],
+        }),
+      ),
+    ).toBe(
+      json(
+        receipt({
+          ...metadata,
+          deliveries: [...metadata.deliveries, second],
+          requiredCheckRunIds: [11, 12],
+        }),
+      ),
+    );
+    expect(() => receipt(metadata, Object.fromEntries(Object.entries(index).toReversed()))).toThrow(
+      "noncanonical key order",
+    );
+    const badSource = structuredClone(source);
+    badSource.index.producers[sdk]!.version = "9.9.9";
+    expect(() =>
+      buildCandidateReceipt(root, badSource, builtManifest, index, temporary.path, metadata),
+    ).toThrow("candidate shared package version");
+    badSource.index.producers[sdk]!.version = source.index.producers[sdk]!.version;
+    badSource.index.producers[sdk]!.dependencies["@opendesignai/contracts"] = "9.9.9";
+    expect(() =>
+      buildCandidateReceipt(root, badSource, builtManifest, index, temporary.path, metadata),
+    ).toThrow("candidate shell SDK contracts dependency");
     expect(() => receipt(metadata, { ...index, commit: "a".repeat(40) })).toThrow(
       "candidate contract-index.json → commit",
     );
@@ -144,6 +182,9 @@ describe("release contract index", () => {
     );
     expect(() => receipt({ ...metadata, ingestedAt: "2026-12-08T00:00:00Z" })).toThrow(
       "out of order",
+    );
+    expect(() => receipt({ ...metadata, occurredAt: "2026-12-09T00:00:00.1234Z" })).toThrow(
+      "millisecond precision",
     );
     expect(() => receipt({ ...metadata, occurredAt: "2026-02-30T00:00:00Z" })).toThrow(
       "Invalid receipt timestamp",
@@ -159,6 +200,20 @@ describe("release contract index", () => {
     );
     expect(() => receipt()).toThrow("packed files → dist/index.js");
   }, 30_000);
+
+  it.each([
+    [["HEAD", "metadata.json"], "full Git commit SHA"],
+    [[commit.slice(0, 12), "metadata.json"], "full Git commit SHA"],
+    [[commit, "metadata.json", "extra"], "single candidate metadata file"],
+  ] as const)("refuses ambiguous candidate CLI arguments %j", ([ref, ...args], diagnostic) => {
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        ["scripts/contract-release.ts", "candidate", ref, "/tmp", ...args],
+        { cwd: root, stdio: "pipe" },
+      ),
+    ).toThrow(diagnostic);
+  });
 
   it("rejects changed runtime bytes against the build manifest", () => {
     using temporary = tempDirectory("od-release-index-");

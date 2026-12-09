@@ -116,8 +116,10 @@ published. Missing facts remain unknown, not successful measurement samples.
 After generating the release manifest, tarballs and index, the internal
 `contract-release.ts candidate <commit> <pack-dir> <metadata.json>` command
 revalidates package contents against the current build and commit and emits a
-canonical candidate receipt. The command accepts only event metadata, never
-pack-derived identity. Its local output is not a trusted receipt; only the
+canonical candidate receipt: recursively sorted object keys, delivery ID order
+and numeric check-run ID order. Supply a full commit SHA and event metadata as two-space
+JSON with a final newline, timestamps at second or millisecond precision. The command
+accepts only event metadata, never pack-derived identity. Its local output is not a trusted receipt; only the
 authorized workflow may supply real API-verified event and archive metadata.
 
 ### Consumer receipt (internal v1)

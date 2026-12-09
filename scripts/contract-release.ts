@@ -27,6 +27,10 @@ if (!ref || !target || !args.length)
   throw new Error(
     "Usage: contract-release.ts manifest|index <tag-or-commit> <pack-dir> <package>... | candidate <commit> <pack-dir> <metadata.json> | lookup <commit> <integrity> <index.json>...",
   );
+if (command === "candidate") {
+  if (!/^[a-f0-9]{40}$/.test(ref)) throw new Error("Expected a full Git commit SHA");
+  if (args.length !== 1) throw new Error("Specify a single candidate metadata file");
+}
 if (command === "lookup") {
   process.stdout.write(json(findReleaseIndex(ref, target, args.map(readCanonical))));
 } else {
@@ -40,7 +44,6 @@ if (command === "lookup") {
       json(buildReleaseIndex(root, source, manifest, args, target)),
     );
   } else if (command === "candidate") {
-    if (args.length !== 1) throw new Error("Specify a single candidate metadata file");
     const receipt = buildCandidateReceipt(
       root,
       source,

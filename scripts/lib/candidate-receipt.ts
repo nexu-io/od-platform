@@ -8,11 +8,23 @@ import { buildReleaseIndex, releaseSource } from "./contract-release.ts";
 const names = ["@opendesignai/contracts", "@opendesignai/shell-sdk"];
 
 function timestamp(value: unknown) {
-  if (typeof value !== "string") throw new Error("Expected a UTC receipt timestamp");
+  if (typeof value !== "string" || /\.\d{4,}Z$/.test(value))
+    throw new Error("Expected a UTC receipt timestamp with millisecond precision or less");
   const time = Date.parse(value);
   if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 19) !== value.slice(0, 19))
     throw new Error("Invalid receipt timestamp");
   return time;
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (isRecord(value))
+    return Object.fromEntries(
+      Object.keys(value)
+        .toSorted()
+        .map((key) => [key, canonical(value[key])]),
+    );
+  return value;
 }
 
 function checkEvent(receipt: Record<string, unknown>) {
@@ -21,12 +33,12 @@ function checkEvent(receipt: Record<string, unknown>) {
     throw new Error("Expected source and delivery identity");
   const sourceId = `${sourceRef.runId}:${sourceRef.runAttempt}:${sourceRef.jobId}`;
   assertIndex(sourceId, receipt.sourceRecordId, "candidate sourceRecordId");
-  const ids = new Set<string>();
+  const pairs = new Map<string, unknown>();
   for (const delivery of deliveries) {
     if (!isRecord(delivery) || typeof delivery.deliveryId !== "string")
       throw new Error("Invalid delivery pair");
-    if (ids.has(delivery.deliveryId)) throw new Error("Duplicate deliveryId");
-    ids.add(delivery.deliveryId);
+    if (pairs.has(delivery.deliveryId)) throw new Error("Duplicate deliveryId");
+    pairs.set(delivery.deliveryId, delivery);
   }
   if (
     timestamp(receipt.mergeAt) > timestamp(receipt.occurredAt) ||
@@ -34,6 +46,7 @@ function checkEvent(receipt: Record<string, unknown>) {
       timestamp(receipt.occurredAt) > timestamp(receipt.ingestedAt))
   )
     throw new Error("Candidate receipt timestamps are out of order");
+  return [...pairs.keys()].toSorted().map((id) => pairs.get(id));
 }
 
 export function buildCandidateReceipt(
@@ -44,16 +57,17 @@ export function buildCandidateReceipt(
   packDirectory: string,
   metadata: unknown,
 ) {
-  const index = buildReleaseIndex(root, source, manifest, names, packDirectory);
-  assertIndex(index, storedIndex, "candidate contract-index.json");
-  assertIndex(json(index), json(storedIndex), "candidate contract-index.json canonical bytes");
-  const [contracts, sdk] = names.map((name) => index.packages[name]!);
+  const [contracts, sdk] = names.map((name) => source.index.producers[name]!);
   assertIndex(contracts!.version, sdk!.version, "candidate shared package version");
   assertIndex(
     contracts!.version,
-    index.sourceIndex.producers[names[1]!]!.dependencies[names[0]!],
+    sdk!.dependencies[names[0]!],
     "candidate shell SDK contracts dependency",
   );
+  const index = buildReleaseIndex(root, source, manifest, names, packDirectory);
+  assertIndex(index, storedIndex, "candidate contract-index.json");
+  if (json(index) !== json(storedIndex))
+    throw new Error("candidate contract-index.json: noncanonical key order");
 
   const derived = {
     schemaVersion: 1,
@@ -79,6 +93,10 @@ export function buildCandidateReceipt(
   const validate = new Ajv2020({ strict: true, allErrors: true }).compile(schema);
   if (!validate(receipt))
     throw new Error(`Invalid candidate receipt: ${JSON.stringify(validate.errors)}`);
-  checkEvent(receipt);
-  return receipt;
+  const orderedDeliveries = checkEvent(receipt);
+  return canonical({
+    ...receipt,
+    deliveries: orderedDeliveries,
+    requiredCheckRunIds: (receipt.requiredCheckRunIds as number[]).toSorted((a, b) => a - b),
+  });
 }
