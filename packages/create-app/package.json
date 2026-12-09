@@ -1,0 +1,41 @@
+{
+  "name": "@opendesignai/create-app",
+  "version": "0.1.0-alpha.0",
+  "description": "Scaffold a product for the OpenDesign shell.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nexu-io/od-platform.git",
+    "directory": "packages/create-app"
+  },
+  "bin": {
+    "create-app": "./dist/create-app.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "tag": "alpha"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@opendesignai/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

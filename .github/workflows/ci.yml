@@ -33,6 +33,7 @@ jobs:
         pnpm typecheck
         pnpm test
         pnpm contract:pack
+        pnpm app-scaffold:pack
         pnpm license:check
         pnpm knip
 
