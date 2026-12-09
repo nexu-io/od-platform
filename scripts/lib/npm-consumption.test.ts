@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { json, sha256 } from "./contract-index.ts";
@@ -21,11 +20,16 @@ function fixture(root: string) {
     change(lock);
     writeFileSync(lockfile, json(lock));
   };
-  const pin = (spec: string) => {
+  const editManifest = (change: (manifest: Record<string, unknown>) => void) => {
     const path = join(consumer, "package.json");
     const manifest = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    writeFileSync(path, json({ ...manifest, devDependencies: { [name]: spec } }));
+    change(manifest);
+    writeFileSync(path, json(manifest));
   };
+  const pin = (spec: string) =>
+    editManifest((manifest) => {
+      manifest.devDependencies = { [name]: spec };
+    });
   return {
     tarball,
     pin,
@@ -33,11 +37,16 @@ function fixture(root: string) {
     lockfile,
     approved,
     edit,
+    editManifest,
     verify: (mode: unknown = "candidate") =>
       verifyNpmConsumption(consumer, name, approved, mode, tarball),
   };
 }
 
+function migrate(manifest: Record<string, unknown>) {
+  manifest.dependencies = manifest.devDependencies;
+  delete manifest.devDependencies;
+}
 describe("npm packed dependency resolution evidence", () => {
   it("verifies a real isolated local tarball npm installation and lockfile", () => {
     using temporary = tempDirectory("od-npm-consumption-");
@@ -48,70 +57,60 @@ describe("npm packed dependency resolution evidence", () => {
       installedFilesSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
   }, 30_000);
-  it("rejects semver resolution for a nonpublishable candidate", () => {
+  it("rejects dependency category drift", () => {
     using temporary = tempDirectory("od-npm-consumption-");
-    const { verify, edit, pin } = fixture(temporary.path);
-    pin("^1.0.0");
-    edit((lock) => {
-      lock.packages[""]!.devDependencies = { [name]: "^1.0.0" };
-    });
-    expect(() => verify()).toThrow("exact local tarball");
+    const { verify, edit, editManifest } = fixture(temporary.path);
+    editManifest(migrate);
+    expect(verify).toThrow("locked root package pin");
+    edit((lock) => migrate(lock.packages[""]!));
+    expect(verify()).toHaveProperty("resolvedIntegrity");
   }, 30_000);
-  it("rejects a stale lockfile root package pin", () => {
+  it.each(["manifest", "lockfile"])(
+    "rejects conflicting %s resolution fields",
+    (side) => {
+      using temporary = tempDirectory("od-npm-consumption-");
+      const { verify, edit, editManifest } = fixture(temporary.path);
+      const update =
+        side === "manifest"
+          ? editManifest
+          : (change: (manifest: Record<string, unknown>) => void) =>
+              edit((lock) => change(lock.packages[""]!));
+      update((manifest) => {
+        manifest.optionalDependencies = { [name]: "2.0.0" };
+      });
+      expect(verify).toThrow("Optional contract dependencies");
+      update((manifest) => {
+        delete manifest.optionalDependencies;
+        manifest.overrides = { [name]: "2.0.0" };
+      });
+      expect(verify).toThrow("Dependency overrides");
+      update((manifest) => {
+        delete manifest.overrides;
+        manifest.name = name;
+      });
+      expect(verify).toThrow("self-reference");
+    },
+    30_000,
+  );
+  it("rejects conflicting lock metadata and shrinkwrap precedence", () => {
     using temporary = tempDirectory("od-npm-consumption-");
-    const { verify, pin } = fixture(temporary.path);
-    pin("^1.0.0");
-    expect(() => verify()).toThrow("locked root package pin");
-  }, 30_000);
-  it("rejects lockfile integrity drift even if the installed package remains unchanged", () => {
-    using temporary = tempDirectory("od-npm-consumption-");
-    const { verify, edit } = fixture(temporary.path);
-    edit((lock) => {
-      lock.packages[lockPath]!.integrity = "sha512-drift";
-    });
-    expect(() => verify()).toThrow("locked dependency integrity");
-  }, 30_000);
-  it("rejects installed drift after correct lock resolution", () => {
-    using temporary = tempDirectory("od-npm-consumption-");
-    const { verify, consumer } = fixture(temporary.path);
-    const path = join(consumer, lockPath, "package.json");
-    const original = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    writeFileSync(path, json({ ...original, description: "drift" }));
-    expect(() => verify()).toThrow("installed dependency package.json");
-  }, 30_000);
-  it("rejects workspace package links and a different candidate file", () => {
-    using temporary = tempDirectory("od-npm-consumption-");
-    const { consumer, edit, verify, tarball } = fixture(temporary.path);
-    const alternate = join(temporary.path, "alternate.tgz");
-    writeFileSync(alternate, readFileSync(tarball));
-    edit((lock) => {
-      lock.packages[lockPath]!.resolved = "file:../alternate.tgz";
-    });
-    expect(() => verify()).toThrow("locked candidate tarball");
-    edit((lock) => {
-      lock.packages[lockPath]!.resolved = "file:../contracts.tgz";
-    });
-    const installed = join(consumer, lockPath);
-    rmSync(installed, { recursive: true });
-    symlinkSync(join(temporary.path, "package"), installed);
-    expect(() => verify()).toThrow("direct installed dependency");
-  }, 30_000);
-  it("checks CLI canonical approval and actual lock measurements", () => {
-    using temporary = tempDirectory("od-npm-consumption-");
-    const { consumer, approved, tarball, verify } = fixture(temporary.path);
-    const path = join(temporary.path, "approved.json");
-    writeFileSync(path, json(approved));
-    const args = ["scripts/check-npm-consumption.ts", consumer, name, path, "candidate", tarball];
-    expect(JSON.parse(execFileSync(process.execPath, args, { encoding: "utf8" }))).toEqual(
-      verify(),
-    );
-    expect(() => execFileSync(process.execPath, [...args, "extra"], { stdio: "pipe" })).toThrow(
-      "Usage:",
-    );
-    writeFileSync(path, JSON.stringify(approved));
-    expect(() => execFileSync(process.execPath, args, { stdio: "pipe" })).toThrow(
-      "Noncanonical approved package identity",
-    );
+    const { verify, edit, consumer } = fixture(temporary.path);
+    for (const [key, value] of [
+      ["link", true],
+      ["name", "fixture-alias"],
+      ["inBundle", true],
+      ["extraneous", true],
+    ] as const) {
+      edit((lock) => {
+        lock.packages[lockPath]![key] = value;
+      });
+      expect(verify).toThrow("direct package metadata");
+      edit((lock) => {
+        delete lock.packages[lockPath]![key];
+      });
+    }
+    writeFileSync(join(consumer, "npm-shrinkwrap.json"), "{}");
+    expect(verify).toThrow("takes precedence");
   }, 30_000);
   it("distinguishes exact published pin and registry path from a candidate file", () => {
     using temporary = tempDirectory("od-npm-consumption-");

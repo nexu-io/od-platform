@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { json, sha256 } from "./contract-index.ts";
 
 export function npmConsumptionFixture(root: string, name: string, version: string) {
@@ -32,10 +32,22 @@ export function npmConsumptionFixture(root: string, name: string, version: strin
       devDependencies: { [name]: "file:../contracts.tgz" },
     }),
   );
+  const userconfig = join(root, "user.npmrc");
+  const globalconfig = join(root, "global.npmrc");
+  for (const path of [userconfig, globalconfig]) writeFileSync(path, "");
+  const options = ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund"];
   execFileSync(
-    "bash",
-    ["-e", "-c", "npm install --offline --ignore-scripts --no-audit --no-fund"],
-    { cwd: consumer, stdio: "pipe" },
+    "npm",
+    [
+      ...options,
+      "--userconfig",
+      userconfig,
+      "--globalconfig",
+      globalconfig,
+      "--cache",
+      join(root, "cache"),
+    ],
+    { cwd: consumer, stdio: "pipe", env: { PATH: dirname(process.execPath), HOME: root } },
   );
   return { consumer, approved, tarball };
 }
