@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { json } from "./lib/contract-index.ts";
+import { readEvidenceJson } from "./lib/consumer-producer.ts";
 import { verifyConsumerBuild } from "./lib/consumer-build.ts";
 
 const [receipt, approval, index, measurements, candidate, ...extra] = process.argv.slice(2);
@@ -11,9 +12,9 @@ process.stdout.write(
   json(
     verifyConsumerBuild(
       readFileSync(receipt),
-      JSON.parse(readFileSync(approval, "utf8")) as unknown,
+      readEvidenceJson(readFileSync(approval), "approved build"),
       readFileSync(index),
-      JSON.parse(readFileSync(measurements, "utf8")) as unknown,
+      readEvidenceJson(readFileSync(measurements), "build measurements"),
       candidate ? readFileSync(candidate) : undefined,
     ),
   ),
