@@ -15,16 +15,18 @@ function records(value: unknown, label: string) {
   return value.map((entry: unknown) => record(entry, label));
 }
 
-function digest(path: unknown) {
-  if (typeof path !== "string" || !path) throw new Error("Missing evidence file");
-  return sha256(readFileSync(path));
+function evidencePath(path: unknown, label: string) {
+  if (typeof path !== "string" || !path) throw new Error(`Missing ${label}`);
+  return path;
 }
 
-function uniqueKeys(
-  rows: Record<string, unknown>[],
-  key: (row: Record<string, unknown>) => string,
-) {
-  if (new Set(rows.map(key)).size !== rows.length) throw new Error("Duplicate evidence identity");
+function digest(path: unknown) {
+  return sha256(readFileSync(evidencePath(path, "evidence file")));
+}
+
+function uniqueKeys(rows: Record<string, unknown>[]) {
+  if (new Set(rows.map(matrixKey)).size !== rows.length)
+    throw new Error("Duplicate evidence identity");
 }
 
 function matrixKey(row: Record<string, unknown>) {
@@ -32,7 +34,7 @@ function matrixKey(row: Record<string, unknown>) {
 }
 
 function matrixOrder(a: Record<string, unknown>, b: Record<string, unknown>) {
-  return matrixKey(a).localeCompare(matrixKey(b));
+  return Number(matrixKey(a) > matrixKey(b)) - Number(matrixKey(a) < matrixKey(b));
 }
 
 function matrixRow(row: Record<string, unknown>) {
@@ -82,21 +84,19 @@ export function verifyConsumerBuild(
   const artifact = digest(actual.consumerArtifact);
   assertIndex(artifact, receipt.consumerArtifactSha256, "measured consumer artifact");
   assertIndex(digest(actual.testReport), receipt.testReportSha256, "measured test report");
-  if (typeof actual.root !== "string" || typeof actual.tarball !== "string")
-    throw new Error("Missing actual npm installation or tarball");
   const dependency = verifyNpmConsumption(
-    actual.root,
+    evidencePath(actual.root, "actual npm installation"),
     name,
     receipt.package,
     producer.mode,
-    actual.tarball,
+    evidencePath(actual.tarball, "actual npm tarball"),
   );
   for (const key of Object.keys(dependency) as (keyof typeof dependency)[])
     assertIndex(dependency[key], receipt[key], `measured ${key}`);
   const rows = records(actual.compatibility, "executed compatibility matrix").map(matrixRow);
-  uniqueKeys(rows, matrixKey);
+  uniqueKeys(rows);
   const permitted = records(approval.compatibility, "approved compatibility matrix");
-  uniqueKeys(permitted, matrixKey);
+  uniqueKeys(permitted);
   const identities = rows.map(
     ({ testReportSha256: _report, verdict: _verdict, ...identity }) => identity,
   );
