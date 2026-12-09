@@ -6,7 +6,9 @@ import { json, sha256 } from "./contract-index.ts";
 
 export function npmConsumptionFixture(root: string, name: string, version: string) {
   const packed = join(root, "package");
-  mkdirSync(packed);
+  mkdirSync(join(packed, "dist"), { recursive: true });
+  writeFileSync(join(packed, "dist/index.d.ts"), "export declare const fixture: string;\n");
+  writeFileSync(join(packed, "LICENSE"), "fixture license\n");
   writeFileSync(
     join(packed, "package.json"),
     json({ name, version, exports: { "./package.json": "./package.json" } }),
