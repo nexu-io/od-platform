@@ -4,6 +4,8 @@ import type { HostOffer } from "@opendesignai/contracts";
 export interface ShellMeta {
   devRuntimeVersion: string;
   contractsVersion: string;
+  contractIndexSha256?: string;
+  sdkVersion?: string;
   offer: HostOffer;
   offerWithProductService: HostOffer;
 }

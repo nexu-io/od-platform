@@ -9,6 +9,9 @@
     "url": "git+https://github.com/nexu-io/od-platform.git",
     "directory": "packages/dev-runtime"
   },
+  "bin": {
+    "od-app": "./dist/od-app.js"
+  },
   "files": [
     "dist"
   ],
@@ -36,11 +39,17 @@
   "dependencies": {
     "@hono/node-server": "catalog:",
     "@opendesignai/contracts": "workspace:*",
-    "hono": "catalog:"
+    "ajv": "catalog:",
+    "happy-dom": "catalog:",
+    "hono": "catalog:",
+    "lightningcss-wasm": "1.33.0",
+    "oxc-parser": "0.160.0",
+    "semver": "7.8.6"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "catalog:",
     "@types/node": "catalog:",
+    "@types/semver": "7.7.1",
     "publint": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",

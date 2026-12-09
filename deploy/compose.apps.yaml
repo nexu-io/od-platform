@@ -1,0 +1,11 @@
+name: od-platform-apps-local
+services:
+  gateway:
+    build:
+      context: ..
+      args:
+        OD_APP_COMPOSITION: "1"
+    ports:
+      - "127.0.0.1:${OD_STACK_PORT:-8787}:8787"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

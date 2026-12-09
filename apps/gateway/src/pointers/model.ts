@@ -41,6 +41,8 @@ export interface Pointer extends PointerKey, ReleaseState {
   audit: AuditEntry[];
 }
 
+export type CurrentPointer = Omit<Pointer, "audit">;
+
 export interface PointerStore {
   read(): Promise<Pointer>;
   compareAndSwap(expected: number, state: ReleaseState, change: AuditChange): Promise<Pointer>;
@@ -298,6 +300,6 @@ export function advancePointer(
 }
 
 // #104 has no cohort evaluation; candidate selection remains disabled until O-01.
-export function selectedRelease(pointer: Pointer): string {
+export function selectedRelease(pointer: ReleaseState): string {
   return pointer.kill ? pointer.emergencyFallback : pointer.stable;
 }

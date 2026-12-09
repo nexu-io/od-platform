@@ -2,6 +2,11 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { getRequestListener } from "@hono/node-server";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { fromIni } from "@aws-sdk/credential-provider-ini";
+import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { createGateway } from "./app.ts";
 import {
@@ -9,6 +14,7 @@ import {
   deployment,
   motionStore,
   readPort,
+  readPointerSettings,
   readReleaseId,
   readShellHeaders,
   readShutdownTimeout,
@@ -22,6 +28,7 @@ let port: number;
 let shutdownTimeout: number;
 let assetArchive: ReturnType<typeof readAssetArchive>;
 let releaseId: ReturnType<typeof readReleaseId>;
+let pointerSettings: ReturnType<typeof readPointerSettings>;
 let shellHeaders: ReturnType<typeof readShellHeaders>;
 try {
   port = readPort();
@@ -29,6 +36,7 @@ try {
   shellHeaders = readShellHeaders();
   assetArchive = readAssetArchive();
   releaseId = readReleaseId();
+  pointerSettings = readPointerSettings();
 } catch (error) {
   console.error(`od-platform gateway: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
@@ -37,6 +45,31 @@ try {
 // A bad registry stops the gateway here, with every problem listed.
 const registry = parseRegistry(await readFile(registryPath, "utf8"));
 
+const motionPointer = pointerSettings && createPointerReader(pointerSettings);
+
+function createPointerReader(settings: NonNullable<ReturnType<typeof readPointerSettings>>) {
+  const { table, region, roleArn, webIdentityTokenFile, profile } = settings;
+  const requestHandler = {
+    connectionTimeout: 1_000,
+    requestTimeout: 2_000,
+    throwOnRequestTimeout: true,
+  };
+  const client = new DynamoDBClient({
+    region,
+    maxAttempts: 1,
+    requestHandler,
+    credentials:
+      profile !== undefined
+        ? fromIni({ profile })
+        : fromTokenFile({
+            roleArn,
+            webIdentityTokenFile,
+            clientConfig: { region, maxAttempts: 1, requestHandler },
+          }),
+  });
+  return dynamoCurrentReader(client, table, { environment: deployment, app: MOTION_PRODUCT });
+}
+
 let draining = false;
 const app = createGateway({
   registry,
@@ -44,6 +77,7 @@ const app = createGateway({
   campaignsPath,
   ...(shellDir ? { shellDir } : {}),
   ...(motionStore ? { motionStore } : {}),
+  ...(motionPointer && { motionPointer }),
   shellHeaders,
   ...(assetArchive && { assetArchive }),
   ...(releaseId && { releaseId }),

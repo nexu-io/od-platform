@@ -9,7 +9,9 @@ import {
 } from "../../../registry/motion-delivery.ts";
 import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
 import { legacySettingsLocation } from "../../../registry/sections.ts";
-import { activeMotion } from "./motion-store.ts";
+import { activeMotion, resolveMotion } from "./motion-store.ts";
+import type { CurrentPointerReader } from "./pointers/dynamo.ts";
+import { refreshingPointer } from "./pointers/refresh.ts";
 import type { PublishedRegistry } from "./registry.ts";
 
 const EXPLORE_SHARED_HINTS: readonly SharedSpecifier[] = [
@@ -18,8 +20,17 @@ const EXPLORE_SHARED_HINTS: readonly SharedSpecifier[] = [
   "react-dom",
 ];
 
-export function motionStartupReader(store: string, shell: string) {
-  return (registry: PublishedRegistry) => activeMotion(store, shell, registry.services?.product);
+export function motionStartupReader(
+  store: string,
+  shell: string,
+  registry: PublishedRegistry,
+  pointer?: CurrentPointerReader,
+) {
+  const service = registry.services?.product;
+  const read =
+    pointer &&
+    refreshingPointer(pointer, (current) => resolveMotion(store, shell, service, current));
+  return read ?? (() => activeMotion(store, shell, service));
 }
 
 export type MotionStartupReader = ReturnType<typeof motionStartupReader>;

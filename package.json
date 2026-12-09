@@ -18,7 +18,7 @@
     "size": "od-harness size",
     "ratchet": "od-harness ratchet --base origin/main",
     "verify": "od-harness verify",
-    "check": "pnpm verify --ci --base origin/main && pnpm format:check && pnpm build && pnpm size:first-load && pnpm campaigns:check && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm dev-runtime:pack && pnpm license:check && pnpm knip",
+    "check": "pnpm verify --ci --base origin/main && pnpm format:check && pnpm build && pnpm size:first-load && pnpm campaigns:check && pnpm api:check && pnpm typecheck && pnpm test && pnpm contract:pack && pnpm dev-runtime:pack && pnpm app-scaffold:pack && pnpm license:check && pnpm knip",
     "size:first-load": "node scripts/check-first-load.ts",
     "campaigns:check": "node scripts/check-campaigns.ts",
     "api:check": "node scripts/check-api.ts --merge-base origin/main",
@@ -27,6 +27,7 @@
     "dev-runtime:pack": "node scripts/check-dev-runtime-pack.ts",
     "license:check": "node scripts/check-license.ts",
     "compose:motion": "node scripts/compose-motion.ts",
+    "app-scaffold:pack": "node scripts/check-app-scaffold.ts",
     "env:status": "node scripts/env/cli.ts status",
     "env:promote-check": "node scripts/env/cli.ts promote-check"
   },

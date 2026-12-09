@@ -32,6 +32,7 @@ export interface ShellHeaders {
 interface ShellOptions extends Partial<ShellHeaders> {
   assetArchive?: AssetArchive | undefined;
   releaseId?: string | undefined;
+  requirePointer?: boolean;
 }
 
 const RESERVED_PATH =
@@ -156,13 +157,22 @@ export function serveShell<E extends Env>(
         redirects,
         startup?.real,
         snapshot,
-        notFound ? undefined : motion,
+        notFound && !headers?.requirePointer ? undefined : motion,
       );
-      if (!rendered && headers?.releaseId)
-        rendered = { html, preload: [], importMapHash: undefined };
+      if (!rendered && (headers?.requirePointer || headers?.releaseId))
+        rendered = {
+          html,
+          preload: [],
+          unavailable: Boolean(headers.requirePointer),
+          importMapHash: undefined,
+        };
     }
     let response: Response | void;
     if (rendered) {
+      if (rendered.unavailable)
+        return c.html(withReleaseMeta(unavailablePage, headers?.releaseId), 503, {
+          "Cache-Control": "no-store",
+        });
       const html = withReleaseMeta(rendered.html, headers?.releaseId);
       response = c.newResponse(c.req.method === "HEAD" ? null : html, notFound ? 404 : 200, {
         "Content-Length": String(Buffer.byteLength(html)),

@@ -6,6 +6,8 @@ const product = registry.services.product;
 const studioPath = (resource: string) => ["", "api", resource].join("/");
 
 export const motionPaths = {
+  ready: studioPath("health/ready"),
+  missing: studioPath("rehearsal-nonexistent"),
   account: `${product}/account/summary`,
   integration: `${product}/account/integration`,
   phaseCall: `${product}/phase1/call`,
