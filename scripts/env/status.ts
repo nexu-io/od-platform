@@ -1,6 +1,6 @@
 import { readOrbit } from "./orbit.ts";
 import { readArchive, readRelease } from "./release.ts";
-import { aggregate, digest, layer } from "./types.ts";
+import { aggregate, digest, identifier, layer, record, rows } from "./types.ts";
 import type { Environment, Readers, Scope } from "./types.ts";
 import { readArgo, readWorkload } from "./workload.ts";
 
@@ -19,12 +19,13 @@ async function readStatus(readers: Readers, scope: Scope, config: Environment | 
   if (orbit.state === "unconfigured") {
     return { ...identity, state: orbit.state, reason: orbit.reason, orbit, evidence: null };
   }
-  const [backendOrbit, gateway, header, argo, archive] = await Promise.all([
+  const [backendOrbit, gateway, header, argo, archive, registry] = await Promise.all([
     product.orbitApp ? readOrbit(readers, config, product.orbitApp) : Promise.resolve(null),
     readWorkload(readers, config, config.gateway, "gateway", orbit.desired),
     readers.header(config.url).then(digest),
     readArgo(readers, config, config.argo, orbit),
     readArchive(readers, config, orbit.desired, product.package),
+    readers.registry(config.url),
   ]);
   const archiveImages = [
     ...new Set(gateway.pods.flatMap((pod) => (pod.desired ? [pod.desired] : []))),
@@ -57,11 +58,33 @@ async function readStatus(readers: Readers, scope: Scope, config: Environment | 
     ),
     digest: header,
   };
+  const configured = Object.keys(config.apps).toSorted();
+  const published = record(registry).products;
+  const observed = rows(published).map((item) => identifier(item.name));
+  const registryValid =
+    Array.isArray(published) &&
+    observed.every(Boolean) &&
+    new Set(observed).size === observed.length;
+  const registryMatched =
+    registryValid && JSON.stringify(observed.toSorted()) === JSON.stringify(configured);
+  const products = {
+    ...layer(
+      !registryValid ? "unavailable" : registryMatched ? "matched" : "drift",
+      !registryValid
+        ? "public product scope unreadable"
+        : registryMatched
+          ? "public product scope matches catalog"
+          : "public product scope differs from catalog",
+    ),
+    configuredCount: configured.length,
+    observedCount: registryValid ? observed.length : null,
+  };
   const evidence = {
     orbit,
     argo,
     gateway,
     ingress,
+    products,
     backendOrbit,
     backendArgo,
     backend,
@@ -72,7 +95,7 @@ async function readStatus(readers: Readers, scope: Scope, config: Environment | 
     ...Object.values(evidence).filter((value) => value !== null),
     ...archives,
   ]);
-  const coveredApps = Object.keys(config.apps).toSorted();
+  const coveredApps = configured;
   return {
     ...identity,
     state,

@@ -42,7 +42,8 @@ and archive must be supplied once the rehearsal topology is ready. A lane is
 not a promotion source. No implicit fallback to the current kube context or
 to another environment is allowed. Use `--catalog <file>` for a reviewed
 environment directory with the same schema (for example, to name the job's
-read-only kube context or to add a staging binding). Archive bucket/region are
+read-only kube context or to add a staging binding). A rehearsal entry may explicitly set `orbitTargetUrl` to the
+registered Orbit target URL when its HTTPS probe uses a different host. Archive bucket/region are
 non-secret configuration; the production archive is deliberately not populated
 until its owner provisions it. The optional product `expectedDigest` is for
 an independently reviewed lane backend image pin when no separate Orbit app exists.
@@ -52,6 +53,7 @@ The readers join the Orbit desired generation's deployment/release, observed
 digest and observation time; Argo sync, health and generation; Deployment
 generation, pinned container digest and all its ReplicaSet-owned Pods (including
 surge and terminating Pods); the entrypoint's successful HTTPS release header;
+the public product scope (only counts and a match result are output),
 and the S3 immutable image release inventory. A release listed in Orbit is not
 proof that it was deployed. The observation and Argo reconciliation must be at
 most 15 minutes old. The same applies to live job receipts. A Pod's imageID is
@@ -94,8 +96,8 @@ empty compatibility matrix, or last-known-good snapshot can pass.
   `environment`, `app`, `observedAt`, `from`, and the requested full image
   `digest`. `source` and `target` must equal the identities emitted by an
   earlier promote-check (gateway/backend digest, manifest digest, Orbit and
-  pointer generation, backend Deployment generation, active/stable/fallback
-  graphs, host fingerprints). The tool refreshes these before evaluating the
+  pointer generation, gateway/backend Deployment generation,
+  active/stable/candidate/fallback graphs, kill state, host fingerprints). The tool refreshes these before evaluating the
   receipt. The other fields are:
   - `matrix`: one `{host,graph,backend,result,reference}` per combination
     of live/retained host fingerprints, stable/candidate/fallback graph

@@ -28,6 +28,25 @@ async function json(command: string, args: string[]): Promise<unknown> {
   }
 }
 
+async function http(url: string, path: string, options: string[]) {
+  const text = await output("curl", [
+    "-q",
+    "--silent",
+    "--fail",
+    "--max-time",
+    "15",
+    "--proto",
+    "=https",
+    "--write-out",
+    "\n%{http_code}",
+    "--header",
+    "Cache-Control: no-cache",
+    ...options,
+    new URL(path, url).href,
+  ]);
+  return typeof text === "string" && text.endsWith("\n200") ? text.slice(0, -4) : null;
+}
+
 export function liveReaders(directory: string | undefined): Readers {
   return {
     orbit: (args) => json("orbit", args),
@@ -44,24 +63,17 @@ export function liveReaders(directory: string | undefined): Readers {
         "--request-timeout=15s",
       ]),
     async header(url) {
-      const text = await output("curl", [
-        "-q",
-        "--silent",
-        "--fail",
-        "--max-time",
-        "15",
-        "--head",
-        "--proto",
-        "=https",
-        "--write-out",
-        "%{http_code}",
-        "--header",
-        "Cache-Control: no-cache",
-        new URL("/readyz", url).href,
-      ]);
-      return typeof text === "string" && text.endsWith("200")
-        ? (text.match(/^x-od-release:\s*(sha256:[a-f0-9]{64})\s*$/im)?.[1] ?? null)
-        : null;
+      const text = await http(url, "/readyz", ["--head"]);
+      return text?.match(/^x-od-release:\s*(sha256:[a-f0-9]{64})\s*$/im)?.[1] ?? null;
+    },
+    async registry(url) {
+      const text = await http(url, "/__od/registry", []);
+      if (text === null) return null;
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        return { failed: true };
+      }
     },
     archive: (config, digest) =>
       json("aws", [

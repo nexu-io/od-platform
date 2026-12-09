@@ -31,11 +31,15 @@ function identity(status: Status) {
     generation: e?.release.pointer?.generation ?? null,
     orbitGeneration: e?.orbit.generation ?? null,
     manifest: e?.archive.inventory?.manifestDigest ?? null,
+    gatewayGeneration: e?.gateway.generation ?? null,
     backendGeneration: e?.backend.generation ?? null,
+    backendOrbitGeneration: e?.backendOrbit?.generation ?? null,
     hosts: e?.release.hosts ?? null,
     active: e?.release.pointer?.active ?? null,
     stable: e?.release.pointer?.stable ?? null,
     fallback: e?.release.pointer?.fallback ?? null,
+    candidate: e?.release.pointer?.candidate ?? null,
+    kill: e?.release.pointer?.kill ?? null,
   };
 }
 
@@ -67,8 +71,8 @@ export async function promote(
     scoped(raw, scope, readers.now()) &&
     raw.from === source.environment &&
     raw.digest === candidate &&
-    Object.values(from).every((value) => value !== null) &&
-    Object.values(to).every((value) => value !== null) &&
+    Object.entries(from).every(([key, value]) => key === "candidate" || value !== null) &&
+    Object.entries(to).every(([key, value]) => key === "candidate" || value !== null) &&
     isDeepStrictEqual(raw.source, from) &&
     isDeepStrictEqual(raw.target, to);
   const hostRows = rows(raw.matrix);
@@ -136,6 +140,7 @@ export async function promote(
     candidate: archive?.inventory?.apiBaseline ?? null,
     versionIndex: valid ? digest(raw.versionIndex) : null,
     backendBaseline: valid ? digest(raw.backendBaseline) : null,
+    sharedPackages: archive?.inventory?.apiPackages ?? null,
   };
   const approvals = {
     kase: valid ? ref(raw.kase) : null,

@@ -50,6 +50,8 @@ type Options = {
   missingArchive?: boolean;
   unconfigured?: boolean;
   badReceipt?: boolean;
+  extraProduct?: boolean;
+  argoDrift?: boolean;
   promotion?: unknown;
 };
 
@@ -139,7 +141,10 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
       if (options.unavailable) return null;
       if (args[0] === "application")
         return {
-          metadata: { name: workload, annotations: { "orbit.powerformer.net/generation": "1" } },
+          metadata: {
+            name: workload,
+            annotations: { "orbit.powerformer.net/generation": options.argoDrift ? "0" : "1" },
+          },
           spec: {
             destination: { namespace: "fixture" },
             sources: [
@@ -201,6 +206,12 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
       };
     },
     header: async () => gw,
+    registry: async () => ({
+      products: [
+        { name: MOTION_PRODUCT },
+        ...(options.extraProduct ? [{ name: "fixture-extra" }] : []),
+      ],
+    }),
     archive: async (_config, digest) =>
       options.missingArchive ? null : { ...(manifest as object), releaseId: digest },
     async evidence(_scope, name) {
@@ -251,6 +262,8 @@ describe("environment status", () => {
 
   it.each([
     [{ drift: true }, "drift", 1],
+    [{ extraProduct: true }, "drift", 1],
+    [{ argoDrift: true }, "drift", 1],
     [{ rolling: true }, "rolling", 1],
     [{ observedAt: staleAt }, "stale", 2],
     [{ unavailable: true }, "unavailable", 2],
@@ -264,6 +277,15 @@ describe("environment status", () => {
     expect(result.state).toBe(state);
     expect(statusExit([result], true)).toBe(code);
     expect(statusExit([result], false)).toBe(code === 1 ? 0 : code);
+  });
+
+  it("allows an explicitly configured distinct probe host for the same Orbit target", async () => {
+    const result = await collect(fakeReaders("staging"), scope("staging"), {
+      ...config,
+      url: "https://staging.example",
+      orbitTargetUrl: config.url,
+    });
+    expect(result.state).toBe("matched");
   });
 
   it("does not assume staging aliases prod or print provider payloads", async () => {

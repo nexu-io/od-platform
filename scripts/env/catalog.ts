@@ -17,9 +17,8 @@ function optionalName(value: unknown) {
   return value === undefined ? {} : { argo: name(value) };
 }
 
-function environment(value: unknown): Environment {
-  const data = record(value);
-  const url = new URL(text(data.url));
+function httpsOrigin(value: unknown) {
+  const url = new URL(text(value));
   if (
     url.protocol !== "https:" ||
     url.username ||
@@ -29,6 +28,11 @@ function environment(value: unknown): Environment {
     url.hash
   )
     throw new Error("invalid catalog URL");
+  return url.origin;
+}
+
+function environment(value: unknown): Environment {
+  const data = record(value);
   const archive = record(data.archive);
   return {
     orbitApp: name(data.orbitApp),
@@ -37,7 +41,10 @@ function environment(value: unknown): Environment {
     namespace: name(data.namespace),
     ...optionalName(data.argo),
     gateway: name(data.gateway),
-    url: url.origin,
+    url: httpsOrigin(data.url),
+    ...(data.orbitTargetUrl === undefined
+      ? {}
+      : { orbitTargetUrl: httpsOrigin(data.orbitTargetUrl) }),
     ...(data.archive === undefined
       ? {}
       : { archive: { bucket: name(archive.bucket), region: name(archive.region) } }),

@@ -30,6 +30,7 @@ export interface Environment {
   argo?: string;
   gateway: string;
   url: string;
+  orbitTargetUrl?: string;
   archive?: Archive;
   apps: Record<string, Product>;
 }
@@ -43,6 +44,7 @@ export interface Readers {
   orbit(args: string[]): Promise<unknown>;
   kube(config: Environment, namespace: string, args: string[]): Promise<unknown>;
   header(url: string): Promise<unknown>;
+  registry(url: string): Promise<unknown>;
   archive(config: Archive, digest: string): Promise<unknown>;
   evidence(scope: Scope, name: string): Promise<unknown>;
   now(): number;

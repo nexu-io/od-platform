@@ -16,6 +16,7 @@ export interface OrbitEvidence extends Layer {
   observed: string | null;
   release: string | null;
   observedAt: string | null;
+  desiredAt: string | null;
   generation: number | null;
   deployment: string | null;
   testVerified: boolean;
@@ -65,6 +66,9 @@ export async function readOrbit(
     observed: actual,
     release: identifier(release?.id),
     observedAt,
+    desiredAt: timestamp(
+      lane ? revision?.updated_at : (revision?.created_at ?? deployment.created_at),
+    ),
     generation: integer(revision?.generation),
     deployment: deploymentId,
     testVerified: release?.test_verified === true || release?.test_verified === 1,
@@ -88,7 +92,7 @@ export async function readOrbit(
     );
   } else if (
     binding.namespace !== config.namespace ||
-    (app === config.orbitApp && binding.url !== config.url)
+    (app === config.orbitApp && binding.url !== (config.orbitTargetUrl ?? config.url))
   ) {
     status = layer("drift", "orbit target differs from catalog");
   } else if (lane && (!laneExpires || Date.parse(laneExpires) <= readers.now())) {
@@ -110,6 +114,13 @@ export async function readOrbit(
     status = layer("unavailable", "desired release unavailable");
   } else if (!fresh(observedAt, readers.now())) {
     status = layer("stale", "orbit observation expired");
+  } else if (
+    expected !== actual &&
+    ["queued", "approved", "deploying", "running", "executing", "verifying"].includes(
+      String(lane ? revision?.app_status : deployment.status),
+    )
+  ) {
+    status = layer("rolling", "approved rollout has not converged");
   } else if (expected !== actual) {
     status = layer("drift", "orbit desired and observed digest differ");
   } else if (
