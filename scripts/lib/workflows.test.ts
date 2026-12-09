@@ -68,7 +68,7 @@ it("queues complete main gateway publications through registration", () => {
   expect(concurrency).toMatch(/^ {2}queue: max$/m);
 });
 
-it("gates manual gr-a registration on the required asset archive, including for production", () => {
+it("gates independent gr-a and fixed Test registration on smoke and required asset archive", () => {
   const caller = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
   const publish = readFileSync(join(WORKFLOWS, "gateway-release.yml"), "utf8");
   expect(caller).toContain("uses: ./.github/workflows/gateway-release.yml");
@@ -76,7 +76,7 @@ it("gates manual gr-a registration on the required asset archive, including for 
     expect(caller).toContain(`${secret}: \${{ secrets.${secret} }}`);
     expect(publish).toContain(`${secret}:\n        required: false`);
   }
-  const [, register, production] = publish.split(/^  (?:register|register-production):$/m);
+  const [, register, fixed] = publish.split(/^  (?:register|register-fixed-test):$/m);
   const condition = register?.split(/^    runs-on:/m)[0];
   expect(caller).toMatch(
     /^ {6}register_orbit:\n {8}description: .+\n {8}type: boolean\n {8}default: false$/m,
@@ -89,7 +89,38 @@ it("gates manual gr-a registration on the required asset archive, including for 
     "needs.archive.outputs.archived_digest == needs.publish.outputs.digest",
   );
   expect(register).toMatch(/^    needs: \[publish, smoke, archive\]$/m);
-  expect(production).toMatch(/^    needs: \[publish, register\]$/m);
+  expect(fixed).toMatch(/^    needs: \[publish, smoke, archive\]$/m);
+  expect(fixed).toContain("inputs.register_fixed_test");
+  expect(fixed).toContain("vars.OD_ASSET_ARCHIVE_MODE == 'required'");
+  expect(fixed).toContain("needs.archive.outputs.archived_digest == needs.publish.outputs.digest");
+  expect(fixed).toContain("vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID");
+  expect(fixed).not.toContain("ORBIT_OD_GRA_APP_ID");
+  expect(caller).toContain(
+    "github.event_name == 'push' && vars.ORBIT_FIXED_TEST_AUTO_REGISTER == 'true'",
+  );
+});
+
+it("bootstraps fixed Test with the original verified RC and no rebuild", () => {
+  const caller = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
+  const [, normal, archive, register] = caller.split(
+    /^  (?:release|archive-bootstrap|register-bootstrap):$/m,
+  );
+  const digest = "sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c";
+  expect(normal).toContain("!inputs.bootstrap_fixed_test");
+  expect(archive).toContain("github.ref == 'refs/heads/main'");
+  expect(archive).toContain("inputs.bootstrap_fixed_test");
+  expect(archive).toContain("vars.OD_ASSET_ARCHIVE_MODE == 'required'");
+  expect(archive).toContain("uses: ./.github/workflows/archive-gateway-assets.yml");
+  expect(archive).toContain(`digest: ${digest}`);
+  expect(register).toContain("needs: archive-bootstrap");
+  expect(register).toContain(`needs.archive-bootstrap.outputs.archived_digest == '${digest}'`);
+  expect(register).toContain("ORBIT_RELEASE_SOURCE_SHA: 2274dbfe032efbcfb602c6eb1011eed13a6ee287");
+  expect(register).toContain("ORBIT_RELEASE_BUILD_ID: nexu-io/od-platform:48018245129.1");
+  expect(register).toContain(
+    "ORBIT_RELEASE_BUILD_URL: https://github.com/nexu-io/od-platform/actions/runs/48018245129",
+  );
+  expect(register).toContain(`DIGEST: ${digest}`);
+  expect(register).not.toContain("ORBIT_OD_GRA_APP_ID");
 });
 
 it("exposes the archived digest only after a successful immutable asset upload", () => {

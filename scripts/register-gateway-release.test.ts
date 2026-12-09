@@ -163,6 +163,31 @@ it("registers the same gateway digest with a distinct key per target", async () 
     expect(result.stdout).toContain(`Symbol upload audit: shell@${digest}: ${expectedStatus}`);
   }
   expect(requests).toHaveLength(6);
+  const priorSha = "d".repeat(40);
+  await run("bash", [script], {
+    env: {
+      ...env,
+      ORBIT_APP_ID: "fixed-app",
+      ORBIT_BUILD_TOKEN: "fixed-app-fixture",
+      ORBIT_IDEMPOTENCY_SCOPE: "fixed-app",
+      ORBIT_RELEASE_SOURCE_SHA: priorSha,
+      ORBIT_RELEASE_BUILD_ID: "example/gateway:17.1",
+      ORBIT_RELEASE_BUILD_URL: "https://github.com/example/gateway/actions/runs/17",
+    },
+    timeout: 4_000,
+  });
+  expect(requests[6]).toEqual({
+    ...expected,
+    authorization: "Bearer fixed-app-fixture",
+    key: "example/gateway:17.1:fixed-app",
+    body: {
+      ...expected.body,
+      appId: "fixed-app",
+      sourceSha: priorSha,
+      buildId: "example/gateway:17.1",
+      buildUrl: "https://github.com/example/gateway/actions/runs/17",
+    },
+  });
   const summaryText = readFileSync(summary, "utf8");
   for (const warning of ["missing-receipt", "map-mismatch", "missing-metadata"]) {
     expect(summaryText).toContain(`shell@${digest}: ${warning}`);
