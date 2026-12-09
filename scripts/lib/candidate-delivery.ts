@@ -36,7 +36,11 @@ export function candidateDeliveries(
     throw new Error("Invalid reviewed delivery pairs");
   const deliveries = binding.deliveries as Delivery[];
   assertIndex(
-    { sourceIndexSha256: sha256(json(current)), deliveries },
+    {
+      previousSourceIndexSha256: sha256(json(previous)),
+      sourceIndexSha256: sha256(json(current)),
+      deliveries,
+    },
     binding,
     "reviewed delivery mapping",
   );

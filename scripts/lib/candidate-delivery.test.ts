@@ -10,7 +10,11 @@ const previous = structuredClone(current);
 previous.producers["@opendesignai/contracts"]!.version = "0.0.0";
 const time = "2026-12-09T00:00:00Z";
 const pair = { nodeId: "example", deliveryId: "fixture-1" };
-const binding = { sourceIndexSha256: sha256(json(current)), deliveries: [pair] };
+const binding = {
+  previousSourceIndexSha256: sha256(json(previous)),
+  sourceIndexSha256: sha256(json(current)),
+  deliveries: [pair],
+};
 const node = {
   nodeId: "example",
   productId: "example",
@@ -41,6 +45,7 @@ describe("reviewed candidate delivery binding", () => {
   });
   it.each([
     { ...binding, sourceIndexSha256: "a".repeat(64) },
+    { ...binding, previousSourceIndexSha256: "a".repeat(64) },
     { ...binding, unexpected: true },
     { ...binding, deliveries: [] },
     { ...binding, deliveries: [{ ...pair, deliveryId: " " }] },
@@ -74,6 +79,7 @@ describe("reviewed candidate delivery binding", () => {
   it.each([
     ["eligible", "HEAD"],
     ["metadata", "a".repeat(40), "1e2", "2", "/tmp"],
+    ["eligible", "a".repeat(40), "extra"],
   ])("rejects ambiguous candidate source CLI arguments %j", (...args) => {
     expect(() =>
       execFileSync(process.execPath, ["scripts/contract-candidate-source.ts", ...args], {

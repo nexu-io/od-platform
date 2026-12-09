@@ -130,8 +130,9 @@ from rules/branches/main and pulls.json from commits/{commit}/pulls (both comple
 This verifies the active check policy at collection, not historical merge approvals.
 
 For an eligible shared producer change, commit `registry/contract-delivery.json`
-with `sourceIndexSha256` and `deliveries` pairs in that reviewed PR. The digest
-binds the mapping to its exact producer graph without a circular commit hash.
+with `previousSourceIndexSha256`, `sourceIndexSha256` and `deliveries` pairs in that
+reviewed PR. The digest pair binds the mapping to the exact graph change without a
+circular commit hash, including when a previous graph is restored.
 The source command verifies both Git source indexes (commit and first parent)
 and refuses inherited mappings for unrelated commits. Use reviewed squash or merge
 commits for this pilot; a multi-commit rebase with only earlier changes is not qualified.

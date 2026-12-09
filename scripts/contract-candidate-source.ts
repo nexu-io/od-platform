@@ -22,18 +22,26 @@ if (!eligible && !metadata)
     "Usage: contract-candidate-source.ts eligible <full-commit> | metadata <full-commit> <run-id> <attempt> <api-dir>",
   );
 const source = releaseSource(root, commit!);
+if (source.commit !== commit) throw new Error("Candidate source must match the exact commit");
+function parseJson(contents: string, path: string): unknown {
+  try {
+    return JSON.parse(contents) as unknown;
+  } catch (cause) {
+    throw new Error(`Invalid candidate JSON at ${path}`, { cause });
+  }
+}
 const previous = verifySourceIndex(repositoryFiles(root, `${source.commit}^1`));
 if (eligible) {
   console.log(sharedProducerChanged(previous, source.index));
 } else {
   const api = Object.fromEntries(
-    ["run", "jobs", "checks", "rules", "pulls"].map((key) => [
-      key,
-      JSON.parse(readFileSync(join(input!, `${key}.json`), "utf8")) as unknown,
-    ]),
+    ["run", "jobs", "checks", "rules", "pulls"].map((key) => {
+      const path = join(input!, `${key}.json`);
+      return [key, parseJson(readFileSync(path, "utf8"), path)];
+    }),
   );
   const files = repositoryFiles(root, source.commit);
-  const read = (name: string): unknown => JSON.parse(files.read(name).toString());
+  const read = (name: string) => parseJson(files.read(name).toString(), name);
   const ci = candidateCiMetadata(source.commit, Number(run), Number(attempt), api);
   const deliveries = candidateDeliveries(
     previous,
