@@ -1,6 +1,7 @@
 # Test mock preview publisher
 
 Only from reviewed main, run `python3 scripts/preview/publish-envelope.py --help`.
+Register the exact PR/SHA pair in the reviewed lifecycle allowlist before signing.
 Use the main `pr-preview-build.yml` dispatch and immutable `od-frontend-preview`
 artifact ID, healthy fixed Test digest with `sha256:` prefix, approved gateway
 config, and exact Cloudflare Access app JSON read-back excluding its top-level

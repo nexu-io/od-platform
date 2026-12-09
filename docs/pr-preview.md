@@ -164,18 +164,27 @@ routes or inherit stable browser storage. No Test or production stable pointer
 operation runs on this path. Private store latency must be measured in the Test pilot before wider use.
 Revocation checks do not use a positive authorization cache.
 
-The trusted main `pull_request_target` workflow handles allocated same-repository
-PR `closed` and `synchronize` events without checking out candidate code. It is off
-by default: only after the Test lifecycle role exists, set the repository variable
-`OD_PR_PREVIEW_REVOCATION_ENABLED=true` and explicitly list numeric pilot PRs
-in the JSON array `OD_PR_PREVIEW_PILOT_PRS`. Keep them listed through cleanup. It writes
-an immutable `revocations/<host>/<old-sha>` marker with a Test-only OIDC role.
-The next serving or publication request after marker creation is denied; the
-delay includes workflow queue and execution time. If the workflow fails or is
-delayed, the remaining signed TTL bounds access (24 hours by default), and
-the exact-host Access policy still applies. This is deliberately not an
-instant GitHub-state guarantee. Operators can explicitly revoke the exact SHA
-through the control CLI for earlier removal.
+The trusted main workflow polls registered same-repository PRs every five
+minutes (best effort) and also supports dispatch on main. It reads PR metadata
+with the workflow's ephemeral read-only token, never checks out candidate code,
+and uses the dedicated Test-only OIDC role only to create immutable
+`revocations/<host>/<issued-sha>` markers if a PR closes or its head changes.
+It is off by default: only after the Test lifecycle role exists, set
+`OD_PR_PREVIEW_REVOCATION_ENABLED=true` and register exact issued pairs in
+`OD_PR_PREVIEW_PILOT_RECEIPTS` (JSON array of up to 50 distinct
+`{"pr":123,"sha":"<40 lowercase hex>"}` objects). The publisher checks this
+registration and active workflow state before signing; keep every issued pair until its cleanup completes.
+
+The next serving or publication request after marker creation is denied.
+Schedule cadence, runner queue and execution may delay revocation, and a
+transient head change or close/reopen between polls may not be observed. GitHub
+disables scheduled workflows in public repos after 60 days of inactivity. A
+failed metadata check aborts that poll; the next scheduled or dispatched
+check retries.
+The signed TTL (24 hours by default) and exact-host Access policy are the
+backstop, not a guarantee of instant GitHub-state revocation. Operators can
+dispatch the trusted check on main or explicitly revoke the exact SHA through
+the control CLI for earlier removal.
 
 The minute sweep CAS-revokes expired/marked records and deletes retired graphs.
 Keep current records, audience bindings and revocation markers as tombstones

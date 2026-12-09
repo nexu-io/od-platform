@@ -181,22 +181,28 @@ describe(".github/dependabot.yml", () => {
 it("writes only immutable Test preview revocation markers from trusted lifecycle events", () => {
   const caller = readFileSync(join(WORKFLOWS, "pr-preview-revoke.yml"), "utf8");
   const writer = readFileSync(join(WORKFLOWS, "revoke-preview-record.yml"), "utf8");
-  expect(caller).toContain("pull_request_target:");
+  expect(caller).toContain('cron: "*/5 * * * *"');
+  expect(caller).toContain("workflow_dispatch:");
+  expect(caller + writer).not.toContain("pull_request_target");
   expect(caller).toContain("name: Revoke frontend PR preview (Test)");
   expect(caller).toContain("vars.OD_PR_PREVIEW_REVOCATION_ENABLED == 'true'");
-  expect(caller).toContain(
-    "contains(fromJSON(vars.OD_PR_PREVIEW_PILOT_PRS || '[]'), github.event.number)",
-  );
+  expect(caller).toContain("vars.OD_PR_PREVIEW_PILOT_RECEIPTS != ''");
   expect(caller).toContain("permissions: {}");
   expect(caller + writer).not.toContain("environment:");
   expect(caller + writer).not.toContain("contents: write");
-  expect(caller).toContain("branches: [main]");
-  expect(caller).toContain("types: [closed, synchronize]");
-  expect(caller).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+  expect(caller).toContain("github.ref == 'refs/heads/main'");
+  for (const workflow of [caller, writer]) {
+    expect(workflow).toContain("pull-requests: read");
+    expect(workflow).toContain("id-token: write");
+    expect(workflow).not.toContain("contents:");
+  }
   expect(caller).toContain("uses: ./.github/workflows/revoke-preview-record.yml");
-  expect(writer).toContain("github.event_name == 'pull_request_target'");
+  expect(writer).toContain("github.event_name == 'schedule'");
+  expect(writer).toContain("github.event_name == 'workflow_dispatch'");
   expect(writer).toContain("github.ref == 'refs/heads/main'");
-  expect(writer).toContain('if .action == "closed" then .pull_request.head.sha else .before end');
+  expect(writer).toContain('if .state == "closed" then "closed"');
+  expect(writer).toContain('elif .head.sha != $sha then "head-changed"');
+  expect(writer).toContain("vars.OD_PR_PREVIEW_PILOT_RECEIPTS");
   expect(writer).toContain('key="revocations/od-pr-platform-$pr.powerformer.net/$sha"');
   expect(writer).toContain("--if-none-match '*'");
   expect(writer).toContain("--expected-bucket-owner 186593931982");
