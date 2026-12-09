@@ -129,6 +129,16 @@ checks.json as an array of individually retrieved check-runs/{job-id}, rules.jso
 from rules/branches/main and pulls.json from commits/{commit}/pulls (both complete).
 This verifies the active check policy at collection, not historical merge approvals.
 
+For an eligible shared producer change, commit `registry/contract-delivery.json`
+with `sourceIndexSha256` and `deliveries` pairs in that reviewed PR. The digest
+binds the mapping to its exact producer graph without a circular commit hash.
+The source command verifies both Git source indexes (commit and first parent)
+and refuses inherited mappings for unrelated commits. Use reviewed squash or merge
+commits for this pilot; a multi-commit rebase with only earlier changes is not qualified.
+Each node must exist in
+the validated tree with its card reference; a delivery ID cannot bind multiple nodes.
+Missing bindings block candidate evidence rather than inventing IDs from mutable PR text.
+
 ### Consumer receipt (internal v1)
 
 The same schema accepts `kind: "consumer"` evidence per producer package, consumer artifact
