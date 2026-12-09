@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGateway } from "../app.ts";
 import { digest } from "../motion-metadata.ts";
 import { accessVerifier } from "./access.ts";
-import type { Selection } from "./model.ts";
 import { createPreviewService, type PreviewServiceOptions } from "./service.ts";
 import { filePreviewStore } from "./store.ts";
 
@@ -29,14 +28,9 @@ const jwk = {
 };
 let root: string;
 let now: number;
-let head: Map<number, string>;
 let service: ReturnType<typeof createPreviewService>;
 let peer: ReturnType<typeof createPreviewService>;
 let options: PreviewServiceOptions;
-let source: {
-  current: ReturnType<typeof vi.fn<(selection: Selection) => Promise<boolean>>>;
-  trustedRun: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
-};
 
 function host(pr: number) {
   return `od-pr-product-${pr}.${domain}`;
@@ -53,6 +47,7 @@ function receipt(pr: number, sha = first, content = `preview ${pr} ${sha}`, over
     pr,
     sha,
     run: 12,
+    workflowId: 77,
     artifact: 13,
     artifactHash: digest("artifact"),
     sourceSha,
@@ -61,6 +56,7 @@ function receipt(pr: number, sha = first, content = `preview ${pr} ${sha}`, over
     accessAppId: `00000000-0000-0000-0000-${String(pr).padStart(12, "0")}`,
     accessPolicyHash: digest("policy"),
     testBaseDigest: digest("stable"),
+    issuedAt: now,
     expiresAt: now + 10_000,
     graphHash: digest(
       JSON.stringify(Object.entries(files).toSorted(([a], [b]) => (a < b ? -1 : a === b ? 0 : 1))),
@@ -119,16 +115,6 @@ function asset(pr: number, sha = first, token = accessToken(pr), path = "index.h
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "preview-service-"));
   now = Date.now();
-  head = new Map([
-    [1, first],
-    [2, first],
-  ]);
-  source = {
-    current: vi.fn<(selection: Selection) => Promise<boolean>>(
-      async (selection: Selection) => head.get(selection.pr) === selection.sha,
-    ),
-    trustedRun: vi.fn<() => Promise<boolean>>(async () => true),
-  };
   const access = accessVerifier(
     issuer,
     async () => Response.json({ keys: [jwk] }),
@@ -141,7 +127,6 @@ beforeEach(async () => {
     publicKey: signing.publicKey.export({ type: "spki", format: "pem" }).toString(),
     controlToken,
     reservedAudiences: [digest("stable-audience")],
-    source,
     access,
     clock: () => now,
     store: filePreviewStore(root),
@@ -178,7 +163,6 @@ describe("isolated preview lifecycle", () => {
     const retry = await peer(control("publish", receipt(1)));
     expect(retry.status).toBe(200);
     expect(await retry.json()).toEqual(firstResult);
-    expect(source.trustedRun).toHaveBeenCalledTimes(2);
     const gateway = createGateway({
       registry: { products: [] },
       deployment: "test",
@@ -196,22 +180,27 @@ describe("isolated preview lifecycle", () => {
   it("revokes an old SHA, rejects stale writes and deletes retired graphs", async () => {
     expect((await service(control("publish", receipt(1)))).status).toBe(201);
     expect((await filePreviewStore(root).keys(`graphs/${host(1)}/${first}/`)).length).toBe(2);
-    head.set(1, second);
-    expect((await peer(asset(1))).status).toBe(404);
+    const read = options.store.read;
+    const spy = vi.spyOn(options.store, "read").mockImplementation(async (key) => {
+      if (key.startsWith("graphs/"))
+        await options.store.write(`revocations/${host(1)}/${first}`, Buffer.from("closed"));
+      return read(key);
+    });
+    expect((await service(asset(1))).status).toBe(404);
+    spy.mockRestore();
     expect((await peer(control("publish", receipt(1)))).status).toBe(409);
     expect((await service(control("publish", receipt(1, second)))).status).toBe(201);
     expect((await service(control("revoke", { repo, pr: 1, sha: first }))).status).toBe(404);
     expect((await peer(asset(1, second))).status).toBe(200);
     await peer.sweep();
     expect(await filePreviewStore(root).keys(`graphs/${host(1)}/${first}/`)).toEqual([]);
-    head.set(1, first);
     expect((await service(control("publish", receipt(1)))).status).toBe(409);
   });
 
   it("clears closed and expired PR graphs automatically and never resurrects same SHA", async () => {
     await service(control("publish", receipt(1)));
     await peer(control("publish", receipt(2)));
-    head.delete(1);
+    await options.store.write(`revocations/${host(1)}/${first}`, Buffer.from("closed"));
     await peer.sweep();
     expect((await service(asset(1))).status).toBe(404);
     expect((await service(asset(2))).status).toBe(200);
@@ -259,9 +248,19 @@ describe("preview trust boundary", () => {
     expect(
       (await service(control("publish", receipt(1, first, "preview", { environment: "gr-a" })))).ok,
     ).toBe(false);
-    source.trustedRun.mockResolvedValueOnce(false);
-    expect((await service(control("publish", original))).status).toBe(403);
-    expect((await service(asset(1))).status).toBe(404);
+    expect(
+      (await service(control("publish", receipt(1, first, "preview", { workflowId: 78 })))).ok,
+    ).toBe(false);
+    const write = options.store.write;
+    const spy = vi
+      .spyOn(options.store, "write")
+      .mockImplementation(async (key, bytes, revision) => {
+        if (key.startsWith("graphs/"))
+          await write(`revocations/${host(2)}/${first}`, Buffer.from("closed"));
+        return write(key, bytes, revision);
+      });
+    expect((await service(control("publish", receipt(2)))).status).toBe(409);
+    spy.mockRestore();
     expect((await service(control("publish", original))).status).toBe(201);
     expect((await service(control("publish", receipt(1, first, "another graph")))).status).toBe(
       409,
@@ -324,8 +323,15 @@ describe("preview trust boundary", () => {
     expect((await service(valid)).status).toBe(200);
     valid.headers.set("Service-Worker", "script");
     expect((await service(valid)).status).toBe(404);
-    source.current.mockRejectedValueOnce(new Error("source unavailable"));
+    const read = options.store.read;
+    vi.spyOn(options.store, "read").mockImplementation(async (key) => {
+      if (key.startsWith("revocations/")) throw new Error("store unavailable");
+      return read(key);
+    });
     expect((await service(asset(1))).status).toBe(503);
+    expect((await service(control("publish", receipt(2)))).status).toBe(503);
+    await service.sweep();
+    expect((await peer(asset(1))).status).toBe(200);
   });
 
   it.each(["prod", "production", "staging", "", "TEST"])(

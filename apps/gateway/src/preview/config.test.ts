@@ -70,19 +70,16 @@ describe("preview config loader", () => {
     file = join(root, "config.json");
     const publicKeyPath = join(root, "publisher.pem");
     const controlTokenPath = join(root, "control");
-    const githubTokenPath = join(root, "github");
     await writeFile(
       publicKeyPath,
       generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }),
     );
     await writeFile(controlTokenPath, randomBytes(32).toString("hex"));
-    await writeFile(githubTokenPath, randomBytes(32).toString("hex"));
     config = {
       domain: "powerformer.net",
       accessIssuer: "https://fixture.cloudflareaccess.com",
       publicKeyPath,
       controlTokenPath,
-      githubTokenPath,
       reservedAudiences: ["a".repeat(64)],
       sources: [{ repo: "owner/product", app: "alpha", workflowId: 123, hostLabel: "alpha" }],
     };

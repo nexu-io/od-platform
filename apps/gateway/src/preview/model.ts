@@ -18,6 +18,7 @@ export type Receipt = {
   pr: number;
   sha: string;
   run: number;
+  workflowId: number;
   artifact: number;
   artifactHash: string;
   sourceSha: string;
@@ -26,6 +27,7 @@ export type Receipt = {
   accessAppId: string;
   accessPolicyHash: string;
   testBaseDigest: string;
+  issuedAt: number;
   expiresAt: number;
   graphHash: string;
   files: Record<string, string>;
@@ -109,6 +111,7 @@ export function verifyReceipt(
     raw.app !== source.app ||
     raw.host !== previewHost(source, selection.pr, domain) ||
     !positiveInteger(raw.run) ||
+    raw.workflowId !== source.workflowId ||
     !positiveInteger(raw.artifact) ||
     !matches(raw.artifactHash, hashPattern) ||
     !matches(raw.sourceSha, shaPattern) ||
@@ -116,6 +119,7 @@ export function verifyReceipt(
     !matches(raw.accessAppId, /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u) ||
     !matches(raw.accessPolicyHash, hashPattern) ||
     !matches(raw.testBaseDigest, hashPattern) ||
+    !positiveInteger(raw.issuedAt) ||
     !positiveInteger(raw.expiresAt) ||
     !matches(raw.graphHash, hashPattern)
   )
@@ -135,6 +139,7 @@ export function verifyReceipt(
       app: source.app,
       host: raw.host,
       run: raw.run,
+      workflowId: source.workflowId,
       artifact: raw.artifact,
       artifactHash: raw.artifactHash,
       sourceSha: raw.sourceSha,
@@ -142,6 +147,7 @@ export function verifyReceipt(
       accessAppId: raw.accessAppId,
       accessPolicyHash: raw.accessPolicyHash,
       testBaseDigest: raw.testBaseDigest,
+      issuedAt: raw.issuedAt,
       expiresAt: raw.expiresAt,
       graphHash: raw.graphHash,
       files,
@@ -150,7 +156,12 @@ export function verifyReceipt(
 }
 
 export function checkExpiry(receipt: Receipt, now: number) {
-  if (receipt.expiresAt <= now || receipt.expiresAt > now + MAX_TTL_MS)
+  if (
+    receipt.issuedAt > now + 30_000 ||
+    receipt.expiresAt <= now ||
+    receipt.expiresAt <= receipt.issuedAt ||
+    receipt.expiresAt > receipt.issuedAt + MAX_TTL_MS
+  )
     throw new Error("Invalid preview expiry");
 }
 
