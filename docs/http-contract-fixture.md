@@ -25,3 +25,34 @@ The comparator uses the same absolute binary for version, validation and diff, i
 isolated directory with an empty inherited environment and explicit default policy.
 It records exact supplied Git commits and spec SHA-256, binary/config SHA-256, verdict,
 diagnostics and elapsed time. Missing/invalid evidence is indeterminate, never compatible.
+
+### Shadow reporting and calibration
+
+The separate HTTP contract shadow workflow reads exact Git PR base/head parents or
+main push before/after snapshots. It validates the checkout and records both commits,
+both snapshot hashes, the tool source commit, run and attempt, pinned tool version,
+binary digest, verdict, reason, execution output and wall duration in a run-scoped
+artifact. Reports are read-only and advisory; even an incompatible outcome is not
+an enforced rejection. Infrastructure errors and missing historical bases yield
+indeterminate evidence. The workflow never uses a mutable branch ref as an input.
+
+The synthetic control suite fixes nine compatible and nine breaking labels before
+executing the comparator. It retains generated specs and result bytes separately from
+the exact Git snapshot report. False blocks are incompatible results on compatible
+controls; false allows are compatible results on breaking controls; indeterminate
+results are counted separately. Compare the observed wall time and control counts
+without excluding unknown outcomes.
+
+Run the controls locally with the approved binary:
+
+```sh
+bash scripts/install-oasdiff.sh /tmp/od-http-shadow-tool
+node scripts/measure-http-shadow.ts /tmp/od-http-shadow-tool/oasdiff "$(git rev-parse HEAD)" /tmp/od-http-shadow-controls
+```
+
+Do not count synthetic controls, identical snapshot hashes, missing-base reports or
+the neutral fixture itself as real product/API candidate cycles. Real service contract
+changes and independently approved candidate/consumer delivery evidence are required.
+Record at least two weeks and three real candidate cycles with these control metrics
+before proposing enforce. Enforce, required-check changes and any production scope
+need separate owner approval; this workflow does not implement them.

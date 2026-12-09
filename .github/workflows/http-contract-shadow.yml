@@ -1,0 +1,111 @@
+name: HTTP contract shadow
+
+on:
+  pull_request:
+    paths:
+      - scripts/fixtures/http-contract/**
+      - scripts/lib/http-shadow*.ts
+      - scripts/*http-shadow*.ts
+      - scripts/install-oasdiff.sh
+      - scripts/read-http-shadow-inputs.sh
+      - .github/workflows/http-contract-shadow.yml
+  push:
+    branches: [main]
+    paths:
+      - scripts/fixtures/http-contract/**
+      - scripts/lib/http-shadow*.ts
+      - scripts/*http-shadow*.ts
+      - scripts/install-oasdiff.sh
+      - scripts/read-http-shadow-inputs.sh
+      - .github/workflows/http-contract-shadow.yml
+
+permissions:
+  contents: read
+
+jobs:
+  comparison:
+    name: HTTP compatibility (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Record exact source identities
+        run: |
+          SHADOW_DIR="$RUNNER_TEMP/http-shadow"
+          printf "SHADOW_DIR=%s\n" "$SHADOW_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$SHADOW_DIR"
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" \
+            --arg base "$BASE_SHA" --arg head "$HEAD_SHA" --arg toolCommit "$GITHUB_SHA" \
+            --arg runId "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+            {schemaVersion:1,kind:"fixture-shadow",repo:$repo,event:$event,baseCommit:$base,
+              headCommit:$head,toolCommit:$toolCommit,runId:$runId,runAttempt:$attempt,job:"comparison"}' > "$SHADOW_DIR/source.json"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read exact Git base and head snapshots
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash scripts/read-http-shadow-inputs.sh "$BASE_SHA" "$HEAD_SHA" "$GITHUB_EVENT_NAME" "$SHADOW_DIR"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install the checksum-pinned comparison tool
+        run: |
+          bash scripts/install-oasdiff.sh "$RUNNER_TEMP/oasdiff"
+          (cd "$RUNNER_TEMP/oasdiff" && sha256sum oasdiff_*.tar.gz) > "$SHADOW_DIR/tool-archive.sha256"
+      - name: Compare exact contract bytes
+        run: |
+          node scripts/check-http-shadow.ts "$SHADOW_DIR/base.json" "$SHADOW_DIR/head.json" \
+            "$BASE_SHA" "$HEAD_SHA" "$RUNNER_TEMP/oasdiff/oasdiff" > "$SHADOW_DIR/result.tmp"
+          jq -e '.mode == "shadow" and (.verdict == "compatible" or .verdict == "incompatible" or .verdict == "indeterminate")' "$SHADOW_DIR/result.tmp"
+          jq --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {occurredAt:$time}' "$SHADOW_DIR/result.tmp" > "$SHADOW_DIR/result.json"
+          rm "$SHADOW_DIR/result.tmp"
+          jq -r '"HTTP fixture compatibility: **\(.verdict)** (advisory, not a gate). \(.reason)"' "$SHADOW_DIR/result.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Measure labeled synthetic controls separately
+        run: |
+          node scripts/measure-http-shadow.ts "$RUNNER_TEMP/oasdiff/oasdiff" "$GITHUB_SHA" \
+            "$SHADOW_DIR/controls" > "$SHADOW_DIR/controls-metrics.json"
+          jq -r '"Synthetic controls: \(.compatibleControls) compatible, \(.breakingControls) breaking; false blocks \(.falseBlocks), false allows \(.falseAllows), indeterminate \(.indeterminate). Not real candidate or service samples."' "$SHADOW_DIR/controls-metrics.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record unavailable shadow evidence
+        if: failure()
+        run: |
+          SHADOW_DIR="$RUNNER_TEMP/http-shadow"
+          mkdir -p "$SHADOW_DIR"
+          rm -f "$SHADOW_DIR/result.tmp"
+          if [[ ! -s "$SHADOW_DIR/result.json" ]]; then
+            digest() {
+              if [[ -f "$1" ]]; then sha256sum "$1" | cut -d ' ' -f 1; fi
+            }
+            jq -n --arg base "$BASE_SHA" --arg head "$HEAD_SHA" \
+              --arg before "$(digest "$SHADOW_DIR/base.json")" --arg after "$(digest "$SHADOW_DIR/head.json")" \
+              --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+              def hash: if . == "" then null else . end;
+              {schemaVersion:1,mode:"shadow",base:{commit:$base,sha256:($before|hash)},
+              head:{commit:$head,sha256:($after|hash)},tool:{name:"oasdiff",version:"1.42.0",binarySha256:null},
+              occurredAt:$time,elapsedMs:null,verdict:"indeterminate",
+              reason:"Shadow infrastructure failed; see job log"}' > "$SHADOW_DIR/result.json"
+          fi
+          echo 'HTTP shadow infrastructure or control measurement failed; inspect retained artifacts. No enforce action.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: report
+        if: always()
+        with:
+          name: http-shadow-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/http-shadow/
+          if-no-files-found: error
+      - name: Link retained shadow evidence
+        if: always() && steps.report.outcome == 'success'
+        env:
+          REPORT_ID: ${{ steps.report.outputs.artifact-id }}
+          REPORT_DIGEST: ${{ steps.report.outputs.artifact-digest }}
+        run: printf 'Shadow report artifact %s, archive digest %s (advisory).\n' "$REPORT_ID" "$REPORT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
