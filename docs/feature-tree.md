@@ -34,6 +34,12 @@ Test pack at build time, not by copying registry source. The registry instance m
 distributed separately in a future trusted source/index/digest snapshot; it is not in
 the package. Public runtime decision types and enablement remain separate work.
 
+This schema-only distribution does not register product nodes or tracker cards. The
+contract candidate workflow intentionally fails closed for a qualifying producer
+graph change without a real registered node, frozen delivery ID and matching
+reviewed contract-delivery mapping. Until the product owner registers those inputs,
+no real candidate receipt is expected; this is the intended pre-registration state.
+
 ## Delivery identity
 
 Use nodeId as slice ID. Freeze a globally unique deliveryId per independent delivery on
