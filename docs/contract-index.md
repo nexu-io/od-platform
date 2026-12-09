@@ -148,6 +148,13 @@ Each node must exist in
 the validated tree with its card reference; a delivery ID cannot bind multiple nodes.
 Missing bindings block candidate evidence rather than inventing IDs from mutable PR text.
 
+The Contract candidate workflow runs only after successful main push CI and a shared
+producer graph change. Pack and receipt archives have separate run/attempt-specific
+names and immutable IDs; each is retrieved and checked against the provider SHA-256.
+It has read-only repository permissions and no npm environment. Reruns retain old
+archives subject to repository artifact retention; record the verified receipt ID/digest
+and completion time from the job summary. Never install based on the artifact name alone.
+
 ### Consumer receipt (internal v1)
 
 The same schema accepts `kind: "consumer"` evidence per producer package, consumer artifact
