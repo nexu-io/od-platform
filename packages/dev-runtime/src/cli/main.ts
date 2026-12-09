@@ -3,7 +3,13 @@ import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { registrationDraft, generateRegistration } from "./register.ts";
 
-try {
+async function run() {
+  const args = process.argv.slice(2);
+  if (args[0] === "preview") {
+    const { previewCommand } = await import("./preview.ts");
+    console.log(JSON.stringify(await previewCommand(args.slice(1)), null, 2));
+    return;
+  }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -13,9 +19,10 @@ try {
       tier: { type: "string", default: "L2" },
       budget: { type: "string", default: "102400" },
     },
+    args,
   });
   const [command] = positionals;
-  if (positionals.length !== 1) throw new Error("expected register, generate or check");
+  if (positionals.length !== 1) throw new Error("expected register, generate, check or preview");
   const root = resolve(values.platform);
   if (command === "generate") {
     console.log(
@@ -41,6 +48,10 @@ try {
       );
     }
   }
+}
+
+try {
+  await run();
 } catch (error) {
   console.error(`od-app: ${error instanceof Error ? error.message : "check failed"}`);
   process.exitCode = 1;

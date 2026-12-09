@@ -4,7 +4,11 @@ export const PR_PREVIEW_COOKIE = "od_pr_preview";
 export const PR_PREVIEW_HEADER = "x-od-pr-preview";
 
 export function isPrPreviewHost(url: URL): boolean {
-  return url.hostname.replace(/\.$/u, "") === PR_PREVIEW_HOST;
+  const hostname = url.hostname.replace(/\.$/u, "");
+  return (
+    hostname === PR_PREVIEW_HOST ||
+    /^od-pr-[a-z0-9-]+\.(?:[a-z0-9-]+\.)*powerformer\.net$/u.test(hostname)
+  );
 }
 
 export function isPrPreviewPath(path: string): boolean {

@@ -21,6 +21,18 @@ export const deployment = process.env.OD_DEPLOYMENT_ENV ?? "";
 export const shellDir = process.env.OD_SHELL_DIR;
 export const motionStore = process.env.OD_MOTION_STORE;
 
+export function readPreviewSettings() {
+  if (deployment !== "test" && deployment !== "gr-a") return;
+  const path = process.env.OD_PR_PREVIEW_CONFIG;
+  if (!path) return;
+  return {
+    deployment: deployment as "test" | "gr-a",
+    path,
+    roleArn: process.env.AWS_ROLE_ARN,
+    webIdentityTokenFile: process.env.AWS_WEB_IDENTITY_TOKEN_FILE,
+  };
+}
+
 const DOCUMENT_HEADERS = [
   ["Content-Security-Policy", "OD_CSP", ""],
   [

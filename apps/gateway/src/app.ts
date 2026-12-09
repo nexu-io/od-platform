@@ -27,6 +27,7 @@ export interface GatewayOptions {
   registry: GatewayRegistry;
   deployment?: string;
   prPreview?: PreviewRoutes<GatewayEnv>;
+  prFrontendPreview?: (request: Request) => Promise<Response>;
   localRouting?: { product?: string; prefixes: readonly string[] };
   shellDir?: string;
   motionStore?: string;
@@ -102,6 +103,12 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     !gatewayOwnsPath(c.req.path, prefixes) &&
     !migration.paths.includes(c.req.path);
   const unavailableDocument = withReleaseMeta(unavailablePage, options.releaseId);
+  registerPreviewRoutes(
+    app,
+    options.deployment ?? "",
+    options.prPreview,
+    options.prFrontendPreview,
+  );
   app.get(HEALTH_PATH, (c) => c.json({ ok: true }));
   app.get(READY_PATH, (c) => {
     c.header("Cache-Control", "no-store");
@@ -117,7 +124,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (isPageNavigation(c)) return c.html(unavailableDocument, 503, NO_STORE);
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
-  registerPreviewRoutes(app, options.deployment ?? "", options.prPreview);
+
   const store = options.motionStore;
   const motion =
     options.registry.motionDelivery && store && options.shellDir

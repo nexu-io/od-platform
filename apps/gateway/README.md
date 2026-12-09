@@ -8,7 +8,8 @@ from the same origin. Local development uses Vite's proxy with `OD_SHELL_DIR` un
 | ------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PORT`                    | `8787`                                                                             | HTTP listener port, an integer from 1 to 65535.                                                                                                                      |
 | `OD_REGISTRY_PATH`        | Repository `registry/products.json`, or `/app/registry/products.json` in the image | Registry file. The image includes an empty product registry for smoke tests.                                                                                         |
-| `OD_DEPLOYMENT_ENV`       | Unset                                                                              | Only the exact deployment identity `gr-a` can admit PR preview routes. Unknown or missing values disable preview.                                                    |
+| `OD_DEPLOYMENT_ENV`       | Unset                                                                              | Only `test` and `gr-a` can admit configured PR preview routes. Unknown or missing values disable preview.                                                            |
+| `OD_PR_PREVIEW_CONFIG`    | Unset (off)                                                                        | Test/gr-a only: path to the reviewed preview service configuration. Ignored elsewhere.                                                                               |
 | `OD_SHELL_DIR`            | Unset, or `/app/shell` in the image                                                | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                                              |
 | `OD_PRECONNECT_ORIGINS`   | Unset                                                                              | Comma-separated HTTPS origins to advertise in `Link` preconnect headers.                                                                                             |
 | `OD_ORIGIN_AGENT_CLUSTER` | Unset                                                                              | Set to `1` to send `Origin-Agent-Cluster: ?1`. All other values leave the header disabled.                                                                           |
@@ -75,30 +76,12 @@ to update the list.
 ## PR frontend preview boundary
 
 PR frontend preview is distinct from Motion's existing work preview services.
-The gateway reserves `/__od/preview` and the proposed dedicated host
-`pr-ui.gr-a.powerformer.net`. This does not provision DNS, an ingress, or a
-preview service. The image has no PR preview authorization or asset store yet.
-
-Future preview handlers must be registered through the gateway's `prPreview`
-option, not as independent routes. Registration requires the exact deployment
-identity `gr-a`, the dedicated host, and independently configured preview
-authorization with a server-side signing key. Each preview request must also
-match the designated host and pass the supplied verifier. The future verifier
-must validate the trusted ingress assertion, PR ACL, signed grant, environment
-and audience, and current artifact registration; the registration boundary is
-not a substitute for those checks. The gateway reserves the
-`od_pr_preview` cookie and `x-od-pr-preview` header and strips both from
-ordinary product proxy requests/responses. Future preview-specific proxy
-paths must also strip the ingress assertion/cookie before forwarding.
-
-The regular production/test chart must never emit `OD_DEPLOYMENT_ENV=gr-a`
-or accept preview configuration, mount a preview secret, assign preview
-storage permissions, or expose the preview host. This identity comes from the
-deployment, never from a request or the image build. The gr-a-only chart and
-native desktop navigation policy must be reviewed with infrastructure and
-desktop owners before the preview pilot is enabled. The shell also rejects
-startup on the reserved host when a desktop bridge is present; that is defense
-in depth, not a replacement for blocking native navigation before preload.
+The reserved host namespace and `/__od/preview` never fall through to the
+stable application. Only exact deployment identities `test` and `gr-a` may
+activate the separately configured PR service. Production, staging and unknown
+deployments never read preview configuration or register preview handlers.
+For the publish/status/revoke protocol, trust inputs, private storage, Access
+binding and rollout prerequisites, see [PR frontend preview](../../docs/pr-preview.md).
 
 ## Run the container locally
 

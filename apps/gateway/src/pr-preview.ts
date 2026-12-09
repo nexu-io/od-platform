@@ -24,6 +24,7 @@ export function registerPreviewRoutes<E extends Env>(
   app: Hono<E>,
   deployment: string,
   preview?: PreviewRoutes<E>,
+  frontend?: (request: Request) => Promise<Response>,
 ): void {
   const active =
     deployment === "gr-a" &&
@@ -36,7 +37,19 @@ export function registerPreviewRoutes<E extends Env>(
   app.use(async (c, next) => {
     const url = new URL(c.req.url);
     const reserved = isPrPreviewPath(c.req.path);
-    if (!reserved && !isPrPreviewHost(url)) return next();
+    const previewHost = isPrPreviewHost(url);
+    if (!reserved && !previewHost) return next();
+    if (/\bElectron\//iu.test(c.req.header("User-Agent") ?? ""))
+      return c.text("404 Not Found", 404, PRIVATE_HEADERS);
+    if (
+      frontend &&
+      (deployment === "test" || deployment === "gr-a") &&
+      previewHost &&
+      url.host !== PR_PREVIEW_HOST
+    ) {
+      if (!reserved) return c.text("404 Not Found", 404, PRIVATE_HEADERS);
+      return frontend(c.req.raw);
+    }
 
     if (
       !active ||
