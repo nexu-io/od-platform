@@ -122,6 +122,13 @@ JSON with a final newline, timestamps at second or millisecond precision. The co
 accepts only event metadata, never pack-derived identity. Its local output is not a trusted receipt; only the
 authorized workflow may supply real API-verified event and archive metadata.
 
+The internal source metadata command verifies the CI event's exact run and attempt,
+and the uniquely associated merged main PR, against API records. Collect run.json
+from the run-attempt endpoint, jobs.json from its jobs endpoint (complete page),
+checks.json as an array of individually retrieved check-runs/{job-id}, rules.json
+from rules/branches/main and pulls.json from commits/{commit}/pulls (both complete).
+This verifies the active check policy at collection, not historical merge approvals.
+
 ### Consumer receipt (internal v1)
 
 The same schema accepts `kind: "consumer"` evidence per producer package, consumer artifact
