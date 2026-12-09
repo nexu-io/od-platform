@@ -101,9 +101,12 @@ the built API/schema hashes; the receipt binds that index and manifest by digest
 The artifact ID and SHA-256 identify the uploaded pack archive, not the receipt's own
 artifact. Generate the receipt after checking that archive is retrievable and verified,
 then retain the receipt separately. A trusted main workflow must establish the source
-commit, successful required check, merged PR and its registered delivery pairs from
-authoritative records. Use run ID, attempt and job ID in the source record ID; retain
-the original merge and archive availability times in UTC. Record ingestion separately.
+commit, successful required check run IDs, merged PR and its registered delivery pairs
+from authoritative records. For this GitHub Actions v1 receipt, use run ID, attempt
+and job ID in the source record ID. Record the authoritative PR merge as `mergeAt`,
+and verified pack archive availability as `occurredAt`, in UTC. The ledger records
+`ingestedAt` separately without altering an immutable CI artifact. Measure candidate
+availability only after the separate receipt artifact is also retrievable and verified.
 
 Schema conformance only checks shape. A verifier must also check the actual bytes, exact
 run/job identity, registered delivery binding, event times and approved source. A PR,

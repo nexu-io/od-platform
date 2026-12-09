@@ -7,7 +7,7 @@
     "commit": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
     "utc": {
       "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?Z$"
     },
     "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]*$" },
     "numericId": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
@@ -30,8 +30,14 @@
       "required": ["repo", "workflow", "runId", "runAttempt", "jobId"],
       "additionalProperties": false,
       "properties": {
-        "repo": { "type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$" },
-        "workflow": { "type": "string", "pattern": "^\\.github/workflows/[\\w.-]+\\.ya?ml$" },
+        "repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "workflow": {
+          "type": "string",
+          "pattern": "^\\.github/workflows/[A-Za-z0-9][A-Za-z0-9._-]*\\.ya?ml$"
+        },
         "runId": { "$ref": "#/$defs/numericId" },
         "runAttempt": { "$ref": "#/$defs/numericId" },
         "jobId": { "$ref": "#/$defs/numericId" }
@@ -53,7 +59,7 @@
       "properties": {
         "version": {
           "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
         },
         "integrity": { "type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{86}==$" },
         "tarballSha256": { "$ref": "#/$defs/sha256" }
@@ -67,8 +73,7 @@
         "sourceSystem",
         "sourceRecordId",
         "sourceRef",
-        "occurredAt",
-        "ingestedAt"
+        "occurredAt"
       ],
       "properties": {
         "schemaVersion": { "const": 1 },
@@ -77,7 +82,10 @@
         "sourceRecordId": { "$ref": "#/$defs/id" },
         "sourceRef": { "$ref": "#/$defs/sourceRef" },
         "occurredAt": { "$ref": "#/$defs/utc" },
-        "ingestedAt": { "$ref": "#/$defs/utc" }
+        "ingestedAt": {
+          "$ref": "#/$defs/utc",
+          "description": "Ledger ingestion time, when recorded separately from the immutable source receipt."
+        }
       }
     },
     "candidate": {
@@ -89,7 +97,7 @@
         "commit",
         "mergedPr",
         "mergeAt",
-        "checkRunId",
+        "requiredCheckRunIds",
         "sourceIndexSha256",
         "releaseIndexSha256",
         "releaseManifestSha256",
@@ -99,11 +107,21 @@
       "unevaluatedProperties": false,
       "properties": {
         "kind": { "const": "candidate" },
+        "sourceRecordId": { "type": "string", "pattern": "^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$" },
+        "occurredAt": {
+          "$ref": "#/$defs/utc",
+          "description": "Time the immutable pack archive is retrievable and verified."
+        },
         "nonpublishable": { "const": true },
         "commit": { "$ref": "#/$defs/commit" },
         "mergedPr": { "$ref": "#/$defs/numericId" },
-        "mergeAt": { "$ref": "#/$defs/utc" },
-        "checkRunId": { "$ref": "#/$defs/numericId" },
+        "mergeAt": { "$ref": "#/$defs/utc", "description": "Authoritative PR merge time." },
+        "requiredCheckRunIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/numericId" }
+        },
         "sourceIndexSha256": { "$ref": "#/$defs/sha256" },
         "releaseIndexSha256": { "$ref": "#/$defs/sha256" },
         "releaseManifestSha256": { "$ref": "#/$defs/sha256" },
