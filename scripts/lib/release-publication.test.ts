@@ -16,7 +16,10 @@ function simulate(mode: string) {
   const dir = temporary.path;
   mkdirSync(join(dir, "package"));
   mkdirSync(join(dir, "bin"));
-  writeFileSync(join(dir, "package/package.json"), JSON.stringify({ name, version }));
+  writeFileSync(
+    join(dir, "package/package.json"),
+    JSON.stringify({ name, version: mode === "build-metadata" ? `${version}+build` : version }),
+  );
   const tarball = join(dir, "contracts.tgz");
   execFileSync("tar", ["-czf", tarball, "-C", dir, "package"]);
   const integrity = `sha512-${createHash("sha512").update(readFileSync(tarball)).digest("base64")}`;
@@ -76,12 +79,27 @@ describe("exact release publication preflight", () => {
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(expected);
   });
-  it.each(["different", "unpublished", "wrong-package", "offline", "empty"])(
+  it.each(["different", "unpublished", "wrong-package", "offline", "empty", "build-metadata"])(
     "fails closed for %s",
     (mode) => {
       expect(simulate(mode).status).not.toBe(0);
     },
   );
+  it.each([
+    [false, ["contract-index.json", "release-manifest.json"], 0],
+    [false, ["fake-contract-index.json.bak", "not-release-manifest.json"], 1],
+    [false, ["contract-index.json"], 1],
+    [true, ["contract-index.json", "release-manifest.json"], 1],
+  ] as const)("requires exact archived assets: draft=%s names=%j", (isDraft, names, status) => {
+    const filter = /jq -e '(\.isDraft == false[^']+)'/.exec(release)?.[1];
+    expect(filter).toBeDefined();
+    const result = spawnSync("bash", ["-e", "-c", 'jq -e "$1"', "fixture", filter!], {
+      input: JSON.stringify({ isDraft, assets: names.map((assetName) => ({ name: assetName })) }),
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(status);
+  });
+
   it("checks exact publication before archiving and never republishes a verified version", () => {
     expect(release).toContain("Reject reused npm versions before archiving");
     expect(release).toContain("Existing npm version has no prior immutable release evidence");

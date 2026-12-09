@@ -58,8 +58,11 @@ provenance. The [contract index](contract-index.md#package-release-index-t2-03) 
 the verified tarballs to the release commit and is archived on the tag release before publication.
 
 If the publish job stops after publishing one package, rerun the failed job to reuse the
-verified artifacts. The job can continue past an existing package when its intended
-dist-tag points to a tarball with identical integrity.
+verified artifacts. The shared release rejects reused versions before archiving unless
+the exact registry version has identical integrity and prior immutable archive evidence.
+After approval, an exact verified existing version is skipped, never published again.
+If registry visibility is pending, the job fails closed; retry only the same verified
+artifacts once the exact version is visible.
 
 ## Releasing `@opendesignai/dev-runtime`
 

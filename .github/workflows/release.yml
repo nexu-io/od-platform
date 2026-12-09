@@ -120,7 +120,7 @@ jobs:
           done
           if [[ "$retry" == true ]]; then
             gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
-              jq -e '.isDraft == false and ([.assets[].name] | contains(["contract-index.json", "release-manifest.json"]))' ||
+              jq -e '.isDraft == false and ([.assets[].name] as $names | ($names | index("contract-index.json") != null) and ($names | index("release-manifest.json") != null))' ||
               { echo "::error::Existing npm version has no prior immutable release evidence; refusing reuse."; exit 1; }
           fi
 

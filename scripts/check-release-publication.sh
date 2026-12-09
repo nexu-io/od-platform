@@ -4,7 +4,7 @@ set -euo pipefail
 tarball=$1
 manifest=$(tar -xzOf "$tarball" package/package.json)
 name=$(jq -er '.name | select(. == "@opendesignai/contracts" or . == "@opendesignai/shell-sdk")' <<< "$manifest")
-version=$(jq -er '.version | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"))' <<< "$manifest")
+version=$(jq -er '.version | strings | select(test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"))' <<< "$manifest")
 integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
 registry=$(curl --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 30 \
   --header "Cache-Control: no-cache" --header "Accept: application/json" \
