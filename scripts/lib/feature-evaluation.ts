@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FeatureTree } from "../../registry/feature-tree-types.ts";
 import { isRecord } from "../../registry/motion-delivery.ts";
+import { permitsFeatureScope, readFeatureScopes, type VerifiedIdentity } from "./feature-scope.ts";
 import { validateFeatureTree } from "./feature-tree.ts";
 
 type Plane = "workbench" | "runtime";
@@ -12,6 +13,7 @@ type Context = {
   productEnabled: boolean;
   coarseFlags: Readonly<Record<string, boolean>>;
   capabilities: readonly string[];
+  identity?: VerifiedIdentity;
 };
 
 function decision(reason: "STATIC" | "DISABLED" | "FLAG_NOT_FOUND" | "ERROR") {
@@ -25,7 +27,10 @@ function readSnapshot(bytes: string, registration: Registration, now: number) {
   if (
     !isRecord(snapshot) ||
     Object.keys(snapshot).some(
-      (key) => !["environment", "plane", "generation", "expiresAt", "tree", "flags"].includes(key),
+      (key) =>
+        !["environment", "plane", "generation", "expiresAt", "tree", "flags", "scopes"].includes(
+          key,
+        ),
     ) ||
     snapshot.environment !== "test" ||
     (registration.plane !== "workbench" && registration.plane !== "runtime") ||
@@ -43,6 +48,9 @@ function readSnapshot(bytes: string, registration: Registration, now: number) {
   const tree = snapshot.tree as FeatureTree;
   const nodes = new Map(tree.nodes.map((node) => [node.nodeId, node]));
   const flags = new Map(Object.entries(snapshot.flags));
+  const scopes = readFeatureScopes(snapshot.scopes, registration.plane);
+  if ([...scopes.keys()].some((key) => !flags.has(key)))
+    throw new Error("Scope without node policy");
   for (const [key, value] of flags) {
     const node = nodes.get(key);
     if (
@@ -52,7 +60,7 @@ function readSnapshot(bytes: string, registration: Registration, now: number) {
     )
       throw new Error("Invalid node policy");
   }
-  return { nodes, flags, expiresAt: snapshot.expiresAt, plane: registration.plane };
+  return { nodes, flags, scopes, expiresAt: snapshot.expiresAt, plane: registration.plane };
 }
 
 export function createTestFlagProvider(bytes: string, registration: Registration, now = Date.now) {
@@ -86,10 +94,14 @@ export function createTestFlagProvider(bytes: string, registration: Registration
       if (!node) return decision("FLAG_NOT_FOUND");
       if (node.controlPlane !== snapshot.plane) return decision("DISABLED");
       while (node) {
+        const scope = snapshot.scopes.get(node.nodeId);
         if (
           node.productId !== context.productId ||
           (node.controlPlane !== "group" && node.controlPlane !== snapshot.plane) ||
           snapshot.flags.get(node.nodeId) !== true ||
+          (scope
+            ? !permitsFeatureScope(node.nodeId, scope, context.identity)
+            : node.controlPlane !== "group") ||
           (node.coarseFlagRef !== undefined &&
             (!Object.hasOwn(context.coarseFlags, node.coarseFlagRef) ||
               context.coarseFlags[node.coarseFlagRef] !== true)) ||
