@@ -137,6 +137,7 @@ describe("gateway pointer settings", () => {
   });
 
   it("requires Test and a separate reader role with the projected identity token", () => {
+    vi.stubEnv("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/archive-reader");
     vi.stubEnv("OD_POINTER_DDB_ENABLED", "1");
     vi.stubEnv("OD_POINTER_DDB_TABLE", "test-table");
     vi.stubEnv("OD_POINTER_DDB_REGION", "us-east-1");
@@ -146,7 +147,62 @@ describe("gateway pointer settings", () => {
     expect(() => readPointerSettings()).toThrow("test deployment");
     vi.stubEnv("OD_DEPLOYMENT_ENV", "test");
     expect(readPointerSettings()).toMatchObject({ table: "test-table", region: "us-east-1" });
+    vi.stubEnv("OD_POINTER_DDB_READ_ROLE_ARN", "arn:aws:iam::123456789012:role/archive-reader");
+    expect(() => readPointerSettings()).toThrow("must differ from AWS_ROLE_ARN");
     vi.stubEnv("OD_POINTER_DDB_READ_ROLE_ARN", undefined);
     expect(() => readPointerSettings()).toThrow("dedicated IRSA");
   });
+
+  it("requires a nonblank explicit local profile and does not use an ambient archive role", () => {
+    vi.stubEnv("OD_POINTER_DDB_ENABLED", "1");
+    vi.stubEnv("OD_POINTER_DDB_TABLE", "test-table");
+    vi.stubEnv("OD_POINTER_DDB_REGION", "us-east-1");
+    vi.stubEnv("OD_DEPLOYMENT_ENV", "test");
+    vi.stubEnv("AWS_ROLE_ARN", undefined);
+    vi.stubEnv("AWS_WEB_IDENTITY_TOKEN_FILE", undefined);
+    vi.stubEnv("OD_POINTER_DDB_READ_ROLE_ARN", undefined);
+    vi.stubEnv("AWS_PROFILE", "  ");
+    expect(() => readPointerSettings()).toThrow("dedicated IRSA");
+    vi.stubEnv("AWS_PROFILE", "local-test");
+    expect(readPointerSettings()).toEqual({
+      table: "test-table",
+      region: "us-east-1",
+      profile: "local-test",
+    });
+  });
+});
+
+it("retains B4 as a known undefined value and rejects same-generation mutation", async () => {
+  let now = 0;
+  const read = vi
+    .fn<() => Promise<CurrentPointer>>()
+    .mockResolvedValueOnce(initial)
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValueOnce({ ...initial, kill: true });
+  const validate = vi
+    .fn<(pointer: CurrentPointer) => Promise<undefined>>()
+    .mockResolvedValue(undefined);
+  const refresh = refreshingPointer(read, validate, () => now);
+  expect(await refresh()).toBeUndefined();
+  now = 2_000;
+  expect(await refresh()).toBeUndefined();
+  now = 4_000;
+  expect(await refresh()).toBeUndefined();
+  expect(validate).toHaveBeenCalledTimes(1);
+});
+
+it("rejects generation mismatch, illegal JSON and missing payload, and accepts an initial guard kill", async () => {
+  const current = { ...initial, generation: 1, kill: true };
+  const send = vi
+    .fn<(command: GetItemCommand, options?: unknown) => Promise<unknown>>()
+    .mockResolvedValueOnce({ Item: { ...item(current).Item, generation: { N: "2" } } })
+    .mockResolvedValueOnce({ Item: { generation: { N: "1" }, payload: { S: "invalid" } } })
+    .mockResolvedValueOnce({ Item: { generation: { N: "1" } } })
+    .mockResolvedValueOnce(item(current));
+  const read = dynamoCurrentReader({ send } as unknown as DynamoDBClient, "test-table", key);
+  await expect(read()).rejects.toThrow("Invalid DynamoDB current pointer");
+  await expect(read()).rejects.toThrow(SyntaxError);
+  await expect(read()).rejects.toThrow("Missing release pointer payload");
+  expect(await read()).toEqual(current);
+  expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ abortSignal: expect.any(AbortSignal) });
 });

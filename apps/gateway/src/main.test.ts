@@ -360,3 +360,15 @@ it("stops accepting connections on SIGTERM, drains HTTP and closes a stuck SSE a
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+it("refuses to enable the DynamoDB pointer reader in production before listening", async () => {
+  const run = await startGateway({
+    OD_POINTER_DDB_ENABLED: "1",
+    OD_POINTER_DDB_TABLE: "test-table",
+    OD_POINTER_DDB_REGION: "us-east-1",
+    OD_DEPLOYMENT_ENV: "prod",
+  });
+  expect(run.stdout).toBe("");
+  expect(run.stderr).toContain("DynamoDB pointers require test deployment");
+  expect(run.code).toBe(1);
+});

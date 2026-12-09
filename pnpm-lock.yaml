@@ -296,6 +296,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 3.1185.0
         version: 3.1185.0
+      '@aws-sdk/credential-provider-ini':
+        specifier: 3.973.34
+        version: 3.973.34
       '@aws-sdk/credential-provider-web-identity':
         specifier: 3.972.93
         version: 3.972.93

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { fromIni } from "@aws-sdk/credential-provider-ini";
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
@@ -47,7 +48,7 @@ const registry = parseRegistry(await readFile(registryPath, "utf8"));
 const motionPointer = pointerSettings && createPointerReader(pointerSettings);
 
 function createPointerReader(settings: NonNullable<ReturnType<typeof readPointerSettings>>) {
-  const { table, region, roleArn, webIdentityTokenFile } = settings;
+  const { table, region, roleArn, webIdentityTokenFile, profile } = settings;
   const requestHandler = {
     connectionTimeout: 1_000,
     requestTimeout: 2_000,
@@ -57,14 +58,14 @@ function createPointerReader(settings: NonNullable<ReturnType<typeof readPointer
     region,
     maxAttempts: 1,
     requestHandler,
-    ...(roleArn &&
-      webIdentityTokenFile && {
-        credentials: fromTokenFile({
-          roleArn,
-          webIdentityTokenFile,
-          clientConfig: { region, maxAttempts: 1, requestHandler },
-        }),
-      }),
+    credentials:
+      profile !== undefined
+        ? fromIni({ profile })
+        : fromTokenFile({
+            roleArn,
+            webIdentityTokenFile,
+            clientConfig: { region, maxAttempts: 1, requestHandler },
+          }),
   });
   return dynamoCurrentReader(client, table, { environment: deployment, app: MOTION_PRODUCT });
 }

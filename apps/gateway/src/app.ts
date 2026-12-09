@@ -123,7 +123,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     options.registry.motionDelivery && store && options.shellDir
       ? motionStartupReader(store, options.shellDir, publicRegistry, options.motionPointer)
       : undefined;
-  if ((options.registry.motionDelivery || options.motionPointer) && !motion) {
+  if (options.motionPointer && !options.registry.motionDelivery) {
+    throw new Error("DynamoDB pointers require motionDelivery: import-map in the registry");
+  }
+  if (options.registry.motionDelivery && !motion) {
     throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
   }
   if (store) app.get(`${MOTION_RELEASES_PATH}*`, (c) => serveMotionFile(c, store));
@@ -223,6 +226,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         campaigns,
         {
           ...options.shellHeaders,
+          requirePointer: Boolean(options.motionPointer),
           assetArchive: options.assetArchive,
           releaseId: options.releaseId,
         },

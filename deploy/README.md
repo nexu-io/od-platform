@@ -276,6 +276,8 @@ The DynamoDB client assumes the dedicated reader role with the existing
 use its own archive reader role. Permit HTTPS egress to the regional STS and
 DynamoDB endpoints. For a local Test-only read integration, omit the role ARN
 and projected token settings and use an explicit authorized `AWS_PROFILE`.
+The profile is resolved explicitly without the default ECS/EC2 credential
+fallback; a configured archive role cannot double as the pointer reader.
 
 The document path refreshes on demand, at most once per two seconds per
 process, coalescing simultaneous reads. It uses a strongly consistent GetItem
@@ -285,6 +287,9 @@ are never selected even at weight 100. The latest compatible graph (including
 B4) remains available in memory on read failure. A cold failure or a valid
 new generation whose selected graph cannot be validated returns a non-cacheable 503. Once the latter is observed, the previous graph is no longer considered
 safe. Generation regressions cannot replace the last validated graph.
+The import map applies to the whole shell document (including later SPA
+navigation), so without a safe selection the shell document fails closed,
+while API and immutable asset endpoints continue normally.
 There is no guarantee of observing a kill during a storage/STS partition;
 measure propagation and implement candidate lease/fallback before enabling
 candidate routing. A process restart loses its in-memory last-known graph.

@@ -43,6 +43,7 @@ export function dynamoCurrentReader(
   client: Pick<DynamoDBClient, "send">,
   table: string,
   key: PointerKey,
+  timeoutMs: number | null = 4_000,
 ): CurrentPointerReader {
   checkKey(key);
   return async () => {
@@ -52,7 +53,7 @@ export function dynamoCurrentReader(
         Key: itemKey(key, "current"),
         ConsistentRead: true,
       }),
-      { abortSignal: AbortSignal.timeout(2_000) },
+      timeoutMs === null ? {} : { abortSignal: AbortSignal.timeout(timeoutMs) },
     );
     if (!Item) {
       const { audit: _, ...current } = initialPointer(key);
@@ -96,7 +97,7 @@ class DynamoPointerStore implements PointerStore {
   }
 
   async read() {
-    const record = await dynamoCurrentReader(this.client, this.table, this.key)();
+    const record = await dynamoCurrentReader(this.client, this.table, this.key, null)();
     const generation = record.generation;
     if (generation === 0) return initialPointer(this.key);
     const audit: unknown[] = [];
