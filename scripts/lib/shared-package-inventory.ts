@@ -14,6 +14,7 @@ function snapshots(root: string, directory: string, expected: string[]) {
       .toSorted()
       .map((file) => [file, fileSha256(join(api, file))]),
   );
+  if (expected.some((file) => !hashes[file])) throw new Error(`Missing ${directory} API snapshots`);
   assertIndex(expected, Object.keys(hashes).toSorted(), `${directory} API snapshots`);
   return hashes;
 }
