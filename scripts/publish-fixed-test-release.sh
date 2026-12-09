@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+evidence="$RUNNER_TEMP/fixed-test-publication-evidence.json"
+rm -f "$evidence"
 
 : "${ORBIT_BUILD_TOKEN:?Configure the fixed Test Orbit build token in the GitHub environment}"
 : "${ORBIT_APP_ID:?Configure the fixed platform Orbit application ID}"
@@ -42,3 +44,9 @@ fi
 IFS=$'\t' read -r release deployment state generation <<< "$receipt"
 printf '### Orbit fixed Test publication\n\nRelease `%s` for `%s`; deployment `%s`, receipt `%s`, generation `%s`.\n\nActual deployment health must be checked in Orbit.\n' \
   "$release" "$DIGEST" "$deployment" "$state" "$generation" | tee -a "$GITHUB_STEP_SUMMARY"
+
+jq -c --arg registeredAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg releaseId "$release" \
+  --arg deploymentId "$deployment" --arg status "$state" --argjson generation "$generation" \
+  '. + {schema: 1, $registeredAt, $releaseId, $deploymentId, $status, $generation}' "$payload" \
+  > "$evidence"
+printf 'Fixed Test publication receipt: %s\n' "$(cat "$evidence")"
