@@ -26,6 +26,7 @@ permissions: {}
 
 concurrency:
   group: publish-gateway-image-${{ github.ref == 'refs/heads/main' && 'main' || github.sha }}
+  # A late older event must not evict the latest main publication.
   queue: max
 
 jobs:

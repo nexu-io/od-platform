@@ -66,6 +66,26 @@ it("queues complete main gateway publications through registration", () => {
   const concurrency = /^concurrency:\n((?: {2}.*\n)*)/m.exec(publish)?.[1] ?? "";
   expect(concurrency).toContain("github.ref == 'refs/heads/main' && 'main' || github.sha");
   expect(concurrency).toMatch(/^ {2}queue: max$/m);
+  expect(concurrency).not.toContain("cancel-in-progress:");
+});
+
+it("runs only a lightweight freshness check for a superseded push", () => {
+  const release = readFileSync(join(WORKFLOWS, "gateway-release.yml"), "utf8");
+  const [, publish, archive, smoke] = release.split(/^  (?:publish|archive|smoke|register):$/m);
+  const [, gate] = publish?.split("      - name: Admit the current main publication") ?? [];
+  const [admission, admitted] = gate?.split("run: bash scripts/check-main-publication.sh") ?? [];
+  expect(admission).toContain("id: freshness");
+  expect(admission).toContain("timeout-minutes: 2");
+  expect(admission).toContain("GH_TOKEN: ${{ github.token }}");
+  expect(admitted).toBeDefined();
+  const steps = admitted?.split(/^      - /m).slice(1) ?? [];
+  expect(steps.length).toBeGreaterThan(0);
+  for (const step of steps) {
+    expect(step).toContain("if: steps.freshness.outputs.current == 'true'");
+  }
+  for (const job of [archive, smoke]) {
+    expect(job).toContain("if: needs.publish.outputs.digest != ''");
+  }
 });
 
 it("gates independent gr-a and fixed Test registration on smoke and required asset archive", () => {
@@ -95,13 +115,28 @@ it("gates independent gr-a and fixed Test registration on smoke and required ass
   expect(fixed).toContain("needs.archive.outputs.archived_digest == needs.publish.outputs.digest");
   expect(fixed).toContain("vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID");
   expect(fixed).not.toContain("ORBIT_OD_GRA_APP_ID");
-  const [, manual, auto] =
+  const [, manual, freshness, auto, artifact] =
     fixed?.split(
-      /^      - name: (?:Register the gateway image with Orbit|Publish the archived image to fixed Test)$/m,
+      /^      - (?:name: (?:Register the gateway image with Orbit|Recheck main before fixed Test publication|Publish the archived image to fixed Test)|uses: actions\/upload-artifact@.*)$/m,
     ) ?? [];
   expect(manual).toContain("if: github.event_name == 'workflow_dispatch'");
   expect(manual).toContain("run: bash scripts/register-gateway-release.sh");
-  expect(auto).toContain("if: github.event_name == 'push'");
+  expect(freshness).toContain("if: github.event_name == 'push'");
+  expect(freshness).toContain("id: freshness");
+  expect(freshness).toContain("timeout-minutes: 2");
+  expect(freshness).toContain("GH_TOKEN: ${{ github.token }}");
+  expect(freshness).toContain("run: bash scripts/check-main-publication.sh");
+  expect(auto).toContain(
+    "if: github.event_name == 'push' && steps.freshness.outputs.current == 'true'",
+  );
+  expect(artifact).toContain(
+    "if: github.event_name == 'push' && steps.freshness.outputs.current == 'true'",
+  );
+  expect(artifact).toContain(
+    "name: fixed-test-publication-${{ github.run_id }}-${{ github.run_attempt }}",
+  );
+  expect(artifact).toContain("path: ${{ runner.temp }}/fixed-test-publication-evidence.json");
+  expect(artifact).toContain("if-no-files-found: error");
   expect(auto).toContain("run: bash scripts/publish-fixed-test-release.sh");
   expect(auto).toContain("ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}");
   expect(auto).toContain("ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}");

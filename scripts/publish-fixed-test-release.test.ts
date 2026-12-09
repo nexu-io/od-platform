@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
@@ -31,6 +31,7 @@ it("publishes only the exact archived digest to the Test target and records the 
   const origin = `http://127.0.0.1:${address.port}`;
   const endpoint = new URL(`${origin}/api/automation/v1/publications`);
   const summary = join(dir.path, "summary.md");
+  const evidence = join(dir.path, "fixed-test-publication-evidence.json");
   const env = {
     PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
     ALL_PROXY: origin,
@@ -51,6 +52,7 @@ it("publishes only the exact archived digest to the Test target and records the 
     GITHUB_STEP_SUMMARY: summary,
   };
 
+  writeFileSync(evidence, "{}");
   // No deployment request or summary when the image, archive, or event is wrong.
   for (const overrides of [
     { ARCHIVED_DIGEST: "" },
@@ -66,6 +68,7 @@ it("publishes only the exact archived digest to the Test target and records the 
   }
   expect(requests).toHaveLength(0);
   expect(existsSync(summary)).toBe(false);
+  expect(existsSync(evidence)).toBe(false);
 
   const request = {
     method: "POST",
@@ -109,12 +112,24 @@ it("publishes only the exact archived digest to the Test target and records the 
   ).toBe(true);
   expect(requests[0]).toEqual(request);
   expect(existsSync(summary)).toBe(false);
+  expect(existsSync(evidence)).toBe(false);
 
   reply = { status: 202, body: accepted };
   const result = await run("bash", [script], { env, timeout: 4_000 });
   expect(requests).toHaveLength(9);
   expect(requests[8]).toEqual(request);
   expect(result.stdout).toContain("deployment `dep_fixture`, receipt `queued`, generation `2`");
+  const receipt = JSON.parse(readFileSync(evidence, "utf8"));
+  expect(receipt).toEqual({
+    ...request.body,
+    schema: 1,
+    releaseId: accepted.releaseId,
+    deploymentId: accepted.deploymentId,
+    status: accepted.status,
+    generation: accepted.generation,
+    registeredAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/),
+  });
+  expect(result.stdout).toContain(`Fixed Test publication receipt: ${JSON.stringify(receipt)}`);
   const text = readFileSync(summary, "utf8");
   expect(text).toContain(`Release \`rel_fixture\` for \`${digest}\``);
   expect(text).toContain("Actual deployment health must be checked in Orbit.");

@@ -184,3 +184,52 @@ immutable gr-a RC archive (source `2274dbfe032efbcfb602c6eb1011eed13a6ee287`,
 Only a fresh successful archive output of the exact pinned image permits
 registration; its original source and build identities are retained.
 [Gateway image workflow](../.github/workflows/publish-gateway-image.yml)
+
+### Coalescing main image publications
+
+Main runs (including main dispatches) share a workflow-level concurrency group
+through registration. It retains queued runs, rather than using GitHub's
+single-pending replacement: [queue order is not guaranteed](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency),
+so an older event or rerun could evict the latest pending commit.
+
+A main push checks the live main ref before composing or building anything.
+Superseded runs do only this lightweight check and report the observed successor
+SHA only after confirming it is a descendant; an unavailable or inconsistent
+ref/compare result fails closed. No build, symbol upload, archive, smoke or
+registration follows a skip. A build
+that has started is not canceled. After its smoke and archive, a second ref
+check skips the Test request if main has advanced. A request already admitted
+is allowed to finish. Because the lock spans both checks and the request, a
+newer workflow cannot register and then be overwritten by an older guarded push.
+Continuous main pushes faster than build and smoke can defer registration
+until main settles.
+Manual release-only dispatches and bootstrap retain their existing behavior.
+Do not rerun pre-guard historical workflows after migration.
+
+After an accepted fixed Test publication, the registration step emits a
+`Fixed Test publication receipt: <JSON>` log and uploads
+`fixed-test-publication-<runId>-<runAttempt>` containing
+`fixed-test-publication-evidence.json` (schema 1). Its fields include the exact
+`sourceSha`, `buildId` (repository, run and attempt), `buildUrl`, artifact digest,
+Orbit release and deployment IDs, generation, status and UTC `registeredAt`.
+Orbit's release/deployment record remains the durable source after Actions
+artifacts expire. The receipt proves registration, not deployment health. If
+artifact upload fails, inspect the logged receipt and Orbit before rerunning a
+registration job.
+
+For delivery metrics, trust receipts only from the publication workflow
+(`publish-gateway-image.yml`), main push runs of this repository; verify the
+run/attempt, source SHA and fixed Test app ID match the artifact and receipt.
+Select the earliest accepted Test receipt (sort by registration time, then
+generation) whose
+`sourceSha` equals or descends from the merged commit on main (use
+`git merge-base --is-ancestor <mergedSha> <sourceSha>` with complete history).
+Attribute that commit to the receipt's source, run, digest and registration time,
+not the skipped run's completion time. A green registration job alone is not
+evidence of a publication: its request step may have been skipped. A commit
+with no covering receipt is still pending or failed, not delivered.
+
+Contract candidates remain independent, triggered by successful main CI for
+each eligible producer index change, and retain their exact source CI,
+candidate and consumer receipt identities. Tag/npm releases are unchanged.
+Sentry symbols and immutable assets are generated for each image actually built.
