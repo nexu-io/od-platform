@@ -70,6 +70,14 @@ are rejected. GitHub creates a temporary draft when uploading assets to a new re
 interrupted creation can leave a draft; the release owner must inspect and resolve that specific
 draft before rerunning the archive job.
 
+Shared package publication checks the exact npm version and tarball SRI before
+archiving and again after npm environment approval. An already published version
+requires prior immutable tag archive evidence; the archive job must match its
+bytes. An exact verified retry skips npm publish rather than republishing, and
+a missing/unverifiable registry record or previously unpublished version fails
+closed. The preflight script travels with the verified archive and its SHA-256
+is checked by the approved publish job.
+
 ### Consumer lookup
 
 Obtain the full producer commit from npm provenance and `dist.integrity` from the package's
