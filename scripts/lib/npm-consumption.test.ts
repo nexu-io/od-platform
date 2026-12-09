@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { json, sha256 } from "./contract-index.ts";
@@ -26,6 +27,7 @@ function fixture(root: string) {
     writeFileSync(path, json({ ...manifest, devDependencies: { [name]: spec } }));
   };
   return {
+    tarball,
     pin,
     consumer,
     lockfile,
@@ -76,6 +78,40 @@ describe("npm packed dependency resolution evidence", () => {
     const original = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     writeFileSync(path, json({ ...original, description: "drift" }));
     expect(() => verify()).toThrow("installed dependency package.json");
+  }, 30_000);
+  it("rejects workspace package links and a different candidate file", () => {
+    using temporary = tempDirectory("od-npm-consumption-");
+    const { consumer, edit, verify, tarball } = fixture(temporary.path);
+    const alternate = join(temporary.path, "alternate.tgz");
+    writeFileSync(alternate, readFileSync(tarball));
+    edit((lock) => {
+      lock.packages[lockPath]!.resolved = "file:../alternate.tgz";
+    });
+    expect(() => verify()).toThrow("locked candidate tarball");
+    edit((lock) => {
+      lock.packages[lockPath]!.resolved = "file:../contracts.tgz";
+    });
+    const installed = join(consumer, lockPath);
+    rmSync(installed, { recursive: true });
+    symlinkSync(join(temporary.path, "package"), installed);
+    expect(() => verify()).toThrow("direct installed dependency");
+  }, 30_000);
+  it("checks CLI canonical approval and actual lock measurements", () => {
+    using temporary = tempDirectory("od-npm-consumption-");
+    const { consumer, approved, tarball, verify } = fixture(temporary.path);
+    const path = join(temporary.path, "approved.json");
+    writeFileSync(path, json(approved));
+    const args = ["scripts/check-npm-consumption.ts", consumer, name, path, "candidate", tarball];
+    expect(JSON.parse(execFileSync(process.execPath, args, { encoding: "utf8" }))).toEqual(
+      verify(),
+    );
+    expect(() => execFileSync(process.execPath, [...args, "extra"], { stdio: "pipe" })).toThrow(
+      "Usage:",
+    );
+    writeFileSync(path, JSON.stringify(approved));
+    expect(() => execFileSync(process.execPath, args, { stdio: "pipe" })).toThrow(
+      "Noncanonical approved package identity",
+    );
   }, 30_000);
   it("distinguishes exact published pin and registry path from a candidate file", () => {
     using temporary = tempDirectory("od-npm-consumption-");

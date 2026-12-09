@@ -7,14 +7,8 @@ if (!root || !name || !approval || !mode || !tarball || extra.length)
   throw new Error(
     "Usage: check-npm-consumption.ts <consumer-root> <package-name> <approved-package.json> <mode> <tarball>",
   );
-process.stdout.write(
-  json(
-    verifyNpmConsumption(
-      root,
-      name,
-      JSON.parse(readFileSync(approval, "utf8")) as unknown,
-      mode,
-      tarball,
-    ),
-  ),
-);
+const bytes = readFileSync(approval);
+const identity: unknown = JSON.parse(bytes.toString());
+if (!bytes.equals(Buffer.from(json(identity))))
+  throw new Error("Noncanonical approved package identity");
+process.stdout.write(json(verifyNpmConsumption(root, name, identity, mode, tarball)));
