@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { json } from "./contract-index.ts";
-import { sharedApiConfig } from "./shared-api-config.ts";
+import { sharedApiConfig, sharedPackFiles } from "./shared-api-config.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -76,6 +76,25 @@ describe("shared package API configuration", () => {
         },
       ]),
     ).toThrow("Invalid shared API schema path");
+  });
+  it("requires every configured entry and schema file in the packed package", () => {
+    const contracts = sharedApiConfig(root)[0]!;
+    const runtime = {
+      ...contracts,
+      entries: [...contracts.entries, { subpath: "./runtime", stem: "runtime", sources: "src" }],
+      schemas: [...contracts.schemas, { path: "schema/runtime.v1.json" }],
+    };
+    expect(sharedPackFiles(runtime)).toEqual([
+      "dist/index.js",
+      "dist/index.d.ts",
+      "dist/testing.js",
+      "dist/testing.d.ts",
+      "dist/runtime.js",
+      "dist/runtime.d.ts",
+      "schema/product-manifest.v1.json",
+      "schema/runtime.v1.json",
+      "package.json",
+    ]);
   });
   it("rejects missing or redirected existing exports", () => {
     using temporary = tempDirectory("od-api-config-");
