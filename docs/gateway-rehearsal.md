@@ -1,60 +1,68 @@
 # Gateway cutover rehearsal
 
-The same opt-in suite runs against a disposable lane, fixed Test, and the private
-production rehearsal host. It changes no routing or deployment, does not create
-projects, does not call payment or model generation, and uses read-only browser
-navigation. Never use the public Motion Test host for a platform rehearsal.
+The separate, opt-in Playwright config targets a disposable lane, fixed Test,
+or private production rehearsal host. It is never selected by the ordinary
+Motion smoke runner. No routing/deployment, project writes, payments, or model
+generation are performed, and traces/screenshots/video are disabled.
 
 ```sh
-OD_SMOKE_BASE_URL=https://gr-a.powerformer.net \
+OD_REHEARSAL_BASE_URL=https://gr-a.powerformer.net \
 OD_REHEARSAL_DIGEST=sha256:<64-hex-index-digest> \
-pnpm e2e:motion rehearsal.spec.ts
+pnpm --filter @opendesignai/e2e exec playwright test -c playwright.rehearsal.config.ts
 ```
 
-Supply the digest from the approved deployment observation (not from the page
-being tested). Run from a private machine with access to the host, using
-`OD_SMOKE_STORAGE_STATE` only for Access authentication if needed; the product
-must be anonymous for the 19-path and MCP challenge checks. Never commit browser
-state or capture traces with credentials. A nonzero exit is a failed gate; skipped
-tests are missing evidence, not passes.
+Supply the digest from the approved deployment observation (not from the page).
+Only gr-a, apps-test, and apps-staging are allowed. The suite refuses missing or
+invalid target/digest. Use the independent `OD_REHEARSAL_ACCESS_STATE` (absolute
+path or repository relative) for Access authentication only if needed; the
+product must be anonymous for public HTTP/MCP probes. Do not commit any state.
+A nonzero exit is a failed check. Diagnostic runs may skip tests with missing
+inputs; skipped means unverified. For an acceptance run set
+`OD_REHEARSAL_STRICT=1`, which requires the phase-specific external evidence
+and fails closed on missing prerequisites.
 
 - Split phase (default): checks 19 representative HTTP routes, exact release
-  header/meta, API error shape, same-origin OAuth discovery and MCP challenge,
-  current immutable bytes, negative cache behavior, an original deferred document,
-  and tracking configuration. HTTP ownership is indirect; separately compare
-  the live Ingress and TargetGroupBindings to the 19-path matrix.
-- Archive: specify `OD_REHEARSAL_ORIGIN_URL` (approved pod/Service forward),
-  `OD_REHEARSAL_ARCHIVE_MANIFEST` (prior immutable release JSON) and
-  `OD_REHEARSAL_ARCHIVE_ASSET` (a verified archived-only JS/CSS key). Repeat for
-  each serving Pod and supported release. Header hit and SHA-256 must both match;
-  an edge hit cannot prove a cold origin read.
+  metadata, API error shape, same-origin OAuth discovery and MCP challenge,
+  current immutable bytes, negative cache behavior, an original deferred
+  document, and tracking configuration. HTTP ownership is indirect; separately
+  compare live Ingress and TargetGroupBindings to the 19-path matrix.
+- Archive: specify `OD_REHEARSAL_ORIGIN_URL` (approved loopback pod/Service
+  port-forward), `OD_REHEARSAL_ARCHIVE_MANIFEST` (prior immutable release JSON)
+  and `OD_REHEARSAL_ARCHIVE_ASSET` (verified archived-only JS/CSS key). Repeat
+  for each serving Pod and supported release. Origin digest, header hit and
+  SHA-256 must all match; an edge hit cannot prove a cold origin read.
 - Legacy phase: `OD_REHEARSAL_PHASE=legacy` checks all 22 same-origin 302
-  redirects, original query order, and no-store. For the live private rehearsal
+  redirects, original query order, and no-store. For a live private rehearsal
   set `OD_REHEARSAL_SPLIT_SIGNAL` and `OD_REHEARSAL_CUTBACK_SIGNAL` to fresh local
-  file paths. A separate authorized operator makes the entrance-only PR changes,
-  verifies live state, then creates each signal. The test keeps the original
-  legacy and shell tabs alive, then verifies explicit safe reload after cutback.
-  It cannot deploy or change the entrance itself. Also use the actual original
-  tabs to check editor/settings lazy modules, project revision and export before
-  and after cutback; do not claim original module success from a fresh reload.
-- Session: with explicit `OD_REHEARSAL_AUTH_STATE` and `OD_SMOKE_PROJECT_ID`
-  for an isolated authorized fixture, verify session-cookie attributes, project
-  read and an editor EventSource. Real OIDC/One Tap, refresh/logout, payment
-  return, long-lived SSE and MCP session continuity across the operator window
-  need authorized QA evidence in addition to the public protocol probes.
-- Tracking: `OD_REHEARSAL_TRACKING_READBACK` is a sanitized array of aggregate
-  records (event, rows, unique_events, matching_event_ids) from the approved
-  collector filtered by this run ID, environment, product and UTC interval.
-  The QA operator independently verifies event fields and sends only aggregate
-  evidence. Configuration enabled alone is not proof of delivery.
+  file paths. The separately authorized operator verifies each entrance-only
+  PR and live state before creating the corresponding signal. Test holds the
+  original legacy and shell docs, navigates to editor without a new document,
+  and separately validates safe reload after cutback. To check existing MCP
+  stream and tools/list during the same window, give
+  `OD_REHEARSAL_MCP_SESSION_FILE` (private JSON with exact origin, authorization,
+  sessionId, optional cookie, acquired by QA out of band); no registration,
+  token exchange or tool invocation is done. Stream end or any RPC failure fails
+  the check. Keep credentials outside the repository.
+- Session: explicit `OD_REHEARSAL_AUTH_STATE` (combined Access and product
+  state) and `OD_REHEARSAL_PROJECT_ID` for an isolated authorized read-only
+  fixture verify cookie attributes, project read and the editor SSE stream. In
+  the legacy round-trip the same connection is held across both signals without
+  reconnecting. Real OIDC/One Tap, refresh/logout, payment return and actual
+  project save/export require approved QA evidence.
+- Tracking: `OD_REHEARSAL_TRACKING_READBACK` is sanitized collector JSON
+  containing origin, runId, environment, startUtc, endUtc, rows (array of event,
+  rows, unique_events, matching_event_ids). Set `OD_REHEARSAL_TRACKING_RUN_ID`
+  and `OD_REHEARSAL_TRACKING_ENV` to the approved run. Collector query must
+  restrict product, run ID, environment and UTC interval; QA independently
+  checks accepted counts, event fields and actual delivery. Configuration
+  enabled alone is not proof.
 
-Before any production window, require fixed Test evidence and Orbit
-`test_verified`, archive receipts matching the exact digest, two ready pods,
-approved private origin and Access, API/auth/payment compatibility and separate
-pre-reviewed entry and inverse PRs. Freeze gateway, API, workers, campaign and
-configuration versions until the round-trip completes. Compare live manifests,
-actual imageIDs, Pod UIDs, readiness and shared API semantics; no release or
-database migration may coincide with the entrance change (P-07). Check origin
-and edge cache behavior for document/API/503 responses; do not induce an outage.
-Record any unobserved 503 as unverified. Preserve old assets through the supported
-rollback horizon and leave the gateway serving until old-tab acceptance finishes.
+Before production require fixed Test acceptance and Orbit test_verified,
+required archive receipts matching exact digest, two ready pods, private Access
+and origin isolation, per-host API/auth/payment compatibility, and separate
+pre-reviewed entrance and inverse PRs. Freeze gateway, API, workers, campaign
+and config versions. Compare actual manifests, imageIDs, Pod UIDs, readiness
+and common API semantics. No release or DB migration may coincide with entrance
+change (P-07). Inspect origin and edge cache behavior for document/API/503
+responses; never induce outage, mark unobserved 503 unverified. Retain old assets
+and gateway through the supported rollback horizon and old-tab acceptance.

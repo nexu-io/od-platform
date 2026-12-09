@@ -77,6 +77,12 @@ export const visualRegression = {
 };
 
 export const rehearsal = {
+  baseURL: process.env.OD_REHEARSAL_BASE_URL,
+  accessState: process.env.OD_REHEARSAL_ACCESS_STATE,
+  projectId: process.env.OD_REHEARSAL_PROJECT_ID,
+  strict: process.env.OD_REHEARSAL_STRICT === "1",
+  trackingRunId: process.env.OD_REHEARSAL_TRACKING_RUN_ID,
+  trackingEnv: process.env.OD_REHEARSAL_TRACKING_ENV,
   digest: process.env.OD_REHEARSAL_DIGEST,
   phase: process.env.OD_REHEARSAL_PHASE ?? "split",
   archiveManifest: process.env.OD_REHEARSAL_ARCHIVE_MANIFEST,
@@ -86,4 +92,5 @@ export const rehearsal = {
   cutbackSignal: process.env.OD_REHEARSAL_CUTBACK_SIGNAL,
   trackingReadback: process.env.OD_REHEARSAL_TRACKING_READBACK,
   authState: process.env.OD_REHEARSAL_AUTH_STATE,
+  mcpSessionFile: process.env.OD_REHEARSAL_MCP_SESSION_FILE,
 };
