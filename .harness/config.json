@@ -52,6 +52,10 @@
       {
         "id": "FF-33",
         "run": "node scripts/contract-index.ts check"
+      },
+      {
+        "id": "feature-tree",
+        "run": "node scripts/check-feature-tree.ts"
       }
     ]
   }

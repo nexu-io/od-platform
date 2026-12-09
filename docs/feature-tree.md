@@ -1,0 +1,48 @@
+# Feature tree metadata
+
+`registry/feature-tree.json` is the platform-owned registry; its adjacent JSON Schema and
+internal TypeScript types define version 1. Product owners propose nodes for platform review.
+The initial registry is empty; the four-level example lives only in tests.
+
+- A globally unique, frozen `nodeId` identifies a product, capability, feature or subfeature.
+  `productId` is the root's nodeId; `parentId` is null at that root, otherwise a registered
+  node in the same product at the preceding level. Dotted IDs are opaque: renaming or moving
+  within the level and product does not change the ID.
+- `controlPlane` is workbench or runtime; group is only for grouping parents. The required
+  `parentDeny: "deny-descendants"` declares that a denied parent denies every descendant,
+  irrespective of child state. No evaluator or live flag value is defined in this metadata.
+- `coarseFlagRef` names an existing product registry environment feature key (resolved
+  against the target environment, not copied into this registry). `capabilityRef` is an
+  exact name@major. Capability nodes reference only new capabilities and freeze their
+  capability binding; pure grouping capability parents may omit the reference. The original
+  nine host capabilities retain their contracts and behavior. References on feature nodes
+  denote dependencies, not authority to redefine existing capabilities.
+- `owner`, optional `team` and `cardRef` identify responsibility and the registration card.
+  The card reference is `plane:<uuid>` or `linear:<uuid>` with a lowercase UUID; validation
+  checks syntax, not tracker existence. Status development/rollout/full/retiring describes
+  lifecycle, not authorization. Review or cleanup dates are real UTC calendar dates,
+  inclusive through that day. New or changed overdue nodes fail validation. Unchanged
+  overdue nodes warn, require owner review and must not receive new enablement/elevation.
+  Calendar passage must not interrupt existing business. Retire permanently (no new
+  enablement), drain callers, then remove with a permanent tombstone and Git audit history.
+
+`pnpm verify` checks the instance and compares IDs against the trusted CI base. Overdue
+unchanged nodes are prominently listed in the GitHub Actions step summary without failing
+unrelated changes. For public distribution, migrate the schema and types to the contracts
+package once approved; ship the instance separately in a trusted source/index/digest
+snapshot, not by copying registry source. Neither distribution nor enablement is implemented
+by the metadata checker.
+
+## Delivery identity
+
+Use nodeId as slice ID. Freeze a globally unique deliveryId per independent delivery on
+its authoritative Plane/Linear card, reuse it across retries, and allocate a new one for
+a later delivery. Each delivery has one authority card (UUID, display key for humans only);
+the other tracker, if used, links to that card. PRs, artifact manifests and QA receipts
+carry `deliveries: [{nodeId, deliveryId}]` and the delivery's cardRef. Link PR repo/number
+and merge SHA to immutable artifact source/digest, then to QA execution/receipt and the
+actual tested versions. Preserve historical tree paths. Aggregate leaf and parent deliveries
+by unique deliveryId, actions by unique actionId/changeId and rollbacks by unique
+rollbackAttemptId; recompute statistics from samples, do not add child durations or count
+PRs as slices. This is a linkage convention, not an implemented receipt collector or real
+QA evidence.

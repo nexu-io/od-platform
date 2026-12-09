@@ -1,9 +1,13 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import source from "../../registry/feature-tree.json";
 import schema from "../../registry/feature-tree.schema.json";
 import { CAPABILITY_ID_PATTERN } from "../../packages/contracts/src/capability-id.ts";
 import type { FeatureNode, FeatureTree } from "../../registry/feature-tree-types.ts";
 import { validateFeatureTree } from "./feature-tree.ts";
+import { tempDirectory } from "./temp-directory.ts";
 
 const today = "2027-01-31";
 const ids = ["example", "example.save", "example.persist", "example.get"] as const;
@@ -32,8 +36,7 @@ function fixture(): FeatureTree {
 const empty = { ...fixture(), nodes: [] };
 
 it("accepts an empty registry and a four-level metadata tree without configuring live flags", () => {
-  expect(source.nodes).toEqual([]);
-  expect(validateFeatureTree(source, empty, today)).toEqual([]);
+  expect(validateFeatureTree(empty, empty, today)).toEqual([]);
   expect(validateFeatureTree(fixture(), empty, today)).toEqual([]);
   expect(schema.$defs.node.properties.capabilityRef.pattern).toBe(CAPABILITY_ID_PATTERN);
 });
@@ -122,4 +125,52 @@ it("requires retirement and permanent tombstones", () => {
   expect(() =>
     validateFeatureTree({ ...before, tombstones: after.tombstones }, after, today),
   ).toThrow("tombstoned ID");
+});
+
+it("checks the committed CI tree against its base and surfaces overdue nodes in step summary", () => {
+  using temp = tempDirectory("od-feature-tree-");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: temp.path, encoding: "utf8" });
+  git("init", "-q");
+  const commit = () => {
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "fixture",
+    );
+    return git("rev-parse", "HEAD").trim();
+  };
+  const initial = commit();
+  const entry = fileURLToPath(new URL("../check-feature-tree.ts", import.meta.url));
+  const summary = join(temp.path, "summary.md");
+  const run = (base?: string) =>
+    spawnSync(process.execPath, [entry], {
+      cwd: temp.path,
+      encoding: "utf8",
+      env: { CI: "true", GITHUB_STEP_SUMMARY: summary, ...(base && { HARNESS_BASE_REF: base }) },
+    });
+  const tree = fixture();
+  for (const node of tree.nodes) node.reviewAt = "2000-01-01";
+  mkdirSync(join(temp.path, "registry"));
+  const file = join(temp.path, "registry/feature-tree.json");
+  const write = () => writeFileSync(file, JSON.stringify(tree));
+  write();
+  const registered = commit();
+  expect(run(initial).status).toBe(1);
+  expect(run(registered).status).toBe(0);
+  expect(readFileSync(summary, "utf8")).toContain("example.get: overdue 2000-01-01");
+  expect(run().stderr).toContain("Missing HARNESS_BASE_REF");
+  expect(run("nonexistent").status).toBe(1);
+  tree.nodes[3]!.name = "Changed";
+  write();
+  commit();
+  expect(run(registered).stderr).toContain("expired date");
 });
