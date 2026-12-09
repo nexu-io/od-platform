@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDirectory } from "./temp-directory.ts";
@@ -45,7 +45,7 @@ describe("exact HTTP shadow input extraction", () => {
     expect(workflow).toContain("continue-on-error: true");
     expect(workflow).toContain("persist-credentials: false");
     expect(workflow).not.toContain("pull_request_target");
-    expect(workflow).not.toMatch(/permissions:[^\n]*write|secrets\.|environment:/);
+    expect(workflow).not.toMatch(/:\s*(?:write|write-all)\b|secrets\.|environment:/);
     expect(workflow).toContain("if: always()");
     expect(workflow).toContain('kind:"fixture-shadow"');
   });
@@ -60,10 +60,32 @@ describe("exact HTTP shadow input extraction", () => {
     expect(readFileSync(join(out, "head.json"), "utf8")).toBe("new\n");
     expect(() => read(base, head, "push", out)).toThrow("Command failed");
     expect(() => read(head, base, "push", join(temporary.path, "wrong"))).toThrow("Command failed");
+    for (const [before, after] of [
+      ["main", head],
+      [base, "HEAD"],
+      [base.slice(0, 12), head],
+    ]) {
+      expect(() => read(before!, after!, "push", join(temporary.path, "mutable"))).toThrow(
+        "Expected exact base and head Git commits",
+      );
+    }
     const noBase = join(temporary.path, "missing");
     read(missing, head, "push", noBase);
     expect(existsSync(join(noBase, "base.json"))).toBe(false);
     expect(readFileSync(join(noBase, "head.json"), "utf8")).toBe("new\n");
+  });
+  it("refuses a Git symlink instead of a regular spec", () => {
+    using temporary = tempDirectory("od-shadow-link-");
+    const { git, snapshot, read } = repository(temporary.path);
+    const base = snapshot("old\n");
+    const path = join(temporary.path, spec);
+    rmSync(path);
+    symlinkSync("other.json", path);
+    git("add", spec);
+    git("commit", "-m", "linked snapshot");
+    expect(() =>
+      read(base, git("rev-parse", "HEAD"), "push", join(temporary.path, "report")),
+    ).toThrow("Expected a regular Git snapshot");
   });
   it("binds pull request snapshots to the exact merge parents", () => {
     using temporary = tempDirectory("od-shadow-pr-");

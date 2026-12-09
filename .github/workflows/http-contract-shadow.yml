@@ -81,6 +81,7 @@ jobs:
         run: |
           SHADOW_DIR="$RUNNER_TEMP/http-shadow"
           mkdir -p "$SHADOW_DIR"
+          rm -f "$SHADOW_DIR/result.tmp"
           if [[ ! -s "$SHADOW_DIR/result.json" ]]; then
             digest() {
               if [[ -f "$1" ]]; then sha256sum "$1" | cut -d ' ' -f 1; fi
