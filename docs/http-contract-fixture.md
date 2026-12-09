@@ -20,3 +20,8 @@ The shadow tool is oasdiff 1.42.0, the same version as Motion's M10.
 [the official v1.42.0 release checksums](https://github.com/oasdiff/oasdiff/releases/tag/v1.42.0).
 It installs only to a caller-supplied isolated tool directory; no runtime dependency,
 global install or production service is added.
+
+The comparator uses the same absolute binary for version, validation and diff, in an
+isolated directory with an empty inherited environment and explicit default policy.
+It records exact supplied Git commits and spec SHA-256, binary/config SHA-256, verdict,
+diagnostics and elapsed time. Missing/invalid evidence is indeterminate, never compatible.
