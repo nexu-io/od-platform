@@ -79,6 +79,11 @@ const consumer = {
   gateVerdict: "pass",
 };
 
+const approval = (value: unknown) => ({
+  packageName: name,
+  package: identity,
+  producer: value,
+});
 function verify(change: Record<string, unknown> = {}, evidence?: Buffer) {
   const producer = evidence
     ? {
@@ -160,11 +165,6 @@ describe("approved consumer producer consistency", () => {
     const evidence = bytes(canonicalReceiptValue(candidate));
     const verified = verify({}, evidence);
     const producer = verified.producer as Record<string, unknown>;
-    const approval = (value: unknown) => ({
-      packageName: name,
-      package: identity,
-      producer: value,
-    });
     expect(() =>
       verifyConsumerProducer(bytes(consumer), approval(published), bytes(index), evidence),
     ).toThrow("Published provenance");
