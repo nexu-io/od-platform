@@ -75,3 +75,15 @@ export const visualRegression = {
     content: process.env.OD_VISUAL_LEGACY_CONTENT,
   },
 };
+
+export const rehearsal = {
+  digest: process.env.OD_REHEARSAL_DIGEST,
+  phase: process.env.OD_REHEARSAL_PHASE ?? "split",
+  archiveManifest: process.env.OD_REHEARSAL_ARCHIVE_MANIFEST,
+  archiveAsset: process.env.OD_REHEARSAL_ARCHIVE_ASSET,
+  originURL: process.env.OD_REHEARSAL_ORIGIN_URL,
+  splitSignal: process.env.OD_REHEARSAL_SPLIT_SIGNAL,
+  cutbackSignal: process.env.OD_REHEARSAL_CUTBACK_SIGNAL,
+  trackingReadback: process.env.OD_REHEARSAL_TRACKING_READBACK,
+  authState: process.env.OD_REHEARSAL_AUTH_STATE,
+};
