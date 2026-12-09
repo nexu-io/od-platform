@@ -39,6 +39,7 @@ class PublisherTests(unittest.TestCase):
         responses = {
             ("orbit","apps","get",fixed): dict(app={"id":fixed}, targets=[target], observations=[obs]),
             ("orbit","apps","desired-revisions",fixed,"test"): dict(items=[dict(generation=1, digest=digest, deploymentId="dep", status="succeeded")]),
+            ("orbit","releases","list",fixed,"--query","limit=100","--query","offset=0"): dict(items=[dict(id="release",app_id=fixed,digest=digest)]),
             ("orbit","deployments","get","dep"): dict(deployment=dict(id="dep", app_id=fixed, environment_id="test", release_id="release", status="succeeded")),
             ("cf","zero-trust","organization","get","--quiet"): dict(auth_domain=p.ISSUER[8:]),
             ("cf","zero-trust","access","applications","get",app_id,"--quiet"): access,
@@ -73,6 +74,8 @@ class PublisherTests(unittest.TestCase):
                 p.main()
                 self.assertEqual((root/"envelope").stat().st_mode & 0o777,0o600)
                 with self.assertRaises(FileExistsError): p.main()
+                responses[("orbit","apps","desired-revisions",fixed,"test")]=dict(items=[dict(generation=1,deployment_id="dep",release_id="release")])
+                p.baseline(digest)
                 with self.assertRaises(ValueError): p.access_binding(app_id,host,access,[access["aud"]])
                 with self.assertRaises(ValueError): p.access_binding(app_id,host,dict(access,allowed_idps=[]),config["reservedAudiences"])
                 github["actions/artifacts/18"]["digest"]="sha256:"+"0"*64

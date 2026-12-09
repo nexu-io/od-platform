@@ -21,22 +21,17 @@ ISSUER = "https://refly-ai.cloudflareaccess.com"
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
 def canonical(value):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True).encode()
-
 def digest(data):
     return hashlib.sha256(data).hexdigest()
-
 def call(*args, data=None):
     result = subprocess.run(args, input=data, capture_output=True, timeout=90,
                             env={k: v for k, v in os.environ.items() if k != "NODE_OPTIONS"})
     require(result.returncode == 0, f"{args[0]} failed; inspect trusted tool status")
     return result.stdout
-
 def gh(path):
     return json.loads(call("gh", "api", "--hostname", "github.com", f"repos/{REPO}/{path}"))
-
 def accepted_artifact(pr, sha, run, artifact, workflow_id):
     pull = gh(f"pulls/{pr}")
     require(pull["number"] == pr and pull["state"] == "open" and pull["merged"] is False and
@@ -72,7 +67,6 @@ def accepted_artifact(pr, sha, run, artifact, workflow_id):
     require(metadata["digest"] == f"sha256:{archive_hash}" and len(archive) <= MAX_BYTES + 65536,
             "Artifact archive digest or size mismatch")
     return archive, archive_hash, build["head_sha"]
-
 def read_graph(archive, expected):
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
         require(all(not entry.is_dir() or entry.filename == "graph/" for entry in bundle.infolist()),
@@ -86,7 +80,6 @@ def read_graph(archive, expected):
         graph = {name.removeprefix("graph/"): bundle.read(name) for name in sorted(GRAPH)}
         require(sum(map(len, graph.values())) <= MAX_BYTES, "Invalid graph size")
         return graph
-
 def access_binding(app_id, host, approved, reserved):
     current = json.loads(call("cf", "zero-trust", "access", "applications", "get", app_id, "--quiet"))
     snapshot = {key: value for key, value in current.items() if key not in {"created_at", "updated_at"}}
@@ -113,7 +106,6 @@ def access_binding(app_id, host, approved, reserved):
     require(re.fullmatch(r"[a-f0-9]{64}", audience) and audience not in reserved,
             "Access audience not valid for preview")
     return audience, digest(canonical(snapshot))
-
 def baseline(expected):
     app = json.loads(call("orbit", "apps", "get", FIXED_TEST_APP))
     target, = [item for item in app["targets"] if item["environment_id"] == "test"]
@@ -123,14 +115,17 @@ def baseline(expected):
     age = (datetime.now(timezone.utc) - datetime.fromisoformat(obs["observed_at"])).total_seconds()
     revisions = json.loads(call("orbit", "apps", "desired-revisions", FIXED_TEST_APP, "test"))
     desired = max(revisions["items"], key=lambda item: item["generation"])
-    deployment = json.loads(call("orbit", "deployments", "get", desired["deploymentId"]))["deployment"]
+    deployment_id = desired.get("deploymentId") or desired["deployment_id"]
+    deployment = json.loads(call("orbit", "deployments", "get", deployment_id))["deployment"]
+    releases = json.loads(call("orbit", "releases", "list", FIXED_TEST_APP, "--query", "limit=100", "--query", "offset=0"))
+    release, = [item for item in releases["items"] if item["id"] == deployment["release_id"] and item["app_id"] == FIXED_TEST_APP]
     require(app["app"]["id"] == target["app_id"] == deployment["app_id"] == FIXED_TEST_APP and
             config["namespace"] == "openmotion" and config["cluster"] == "refly-test-eks" and
             config["url"] == "http://od-platform-gateway.openmotion.svc.cluster.local" and
             0 <= age <= 900 and obs["health"] == "healthy" and
-            obs["observed_digest"] == desired["digest"] == expected and
-            deployment["environment_id"] == "test" and deployment["status"] == desired["status"] == "succeeded" and
-            deployment["release_id"] == obs["release_id"] and deployment["id"] == desired["deploymentId"],
+            obs["observed_digest"] == release["digest"] == desired.get("digest", expected) == expected and
+            deployment["environment_id"] == "test" and deployment["status"] == desired.get("status", "succeeded") == "succeeded" and
+            deployment["release_id"] == obs["release_id"] == desired.get("release_id", obs["release_id"]) and deployment["id"] == deployment_id,
             "Reviewed Test baseline is not fresh, healthy and converged")
 
 def sign(payload, key):
@@ -146,7 +141,8 @@ def sign(payload, key):
 
 def main():
     parser = argparse.ArgumentParser(description="Build a signed Test-only preview envelope")
-    for name in ("pr", "run", "artifact", "ttl-minutes"):
+    parser.add_argument("--ttl-minutes", type=int, default=1440)
+    for name in ("pr", "run", "artifact"):
         parser.add_argument(f"--{name}", type=int, required=True)
     for name in ("sha", "test-base-digest", "access-app-id"):
         parser.add_argument(f"--{name}", required=True)
@@ -181,11 +177,12 @@ def main():
         args.access_app_id, host, json.loads(args.approved_access.read_text()),
         reserved)
     files = {name: digest(data) for name, data in graph.items()}
+    issued_at = int(time.time() * 1000)
     payload = canonical(dict(
         **identity, environment="test", app=source["app"], host=host, run=args.run,
-        artifact=args.artifact, artifactHash=artifact_hash, accessAudience=audience,
+        artifact=args.artifact, workflowId=source["workflowId"], artifactHash=artifact_hash, accessAudience=audience,
         accessAppId=args.access_app_id, accessPolicyHash=policy_hash,
-        expiresAt=int(time.time() * 1000) + args.ttl_minutes * 60000,
+        issuedAt=issued_at, expiresAt=issued_at + args.ttl_minutes * 60000,
         graphHash=digest(canonical(sorted(files.items()))), files=files,
     ))
     envelope = dict(receipt=dict(payload=payload.decode(), signature=sign(payload, args.private_key)),
