@@ -8,7 +8,15 @@ on:
         type: boolean
         default: true
       register_orbit:
-        description: Register the composed main image in Orbit after smoke and required archive completion
+        description: Register the composed main image for temporary gr-a lanes
+        type: boolean
+        default: false
+      register_fixed_test:
+        description: Register the composed main image in the fixed platform application
+        type: boolean
+        default: false
+      bootstrap_fixed_test:
+        description: Re-verify and register the pinned gr-a RC without rebuilding it
         type: boolean
         default: false
   push:
@@ -22,6 +30,7 @@ concurrency:
 
 jobs:
   release:
+    if: github.event_name == 'push' || !inputs.bootstrap_fixed_test
     permissions:
       contents: read
       packages: write
@@ -30,9 +39,44 @@ jobs:
     with:
       compose_motion: ${{ github.event_name == 'push' || inputs.compose_motion }}
       register_orbit: ${{ github.event_name == 'workflow_dispatch' && inputs.register_orbit }}
+      register_fixed_test: ${{ (github.event_name == 'workflow_dispatch' && inputs.register_fixed_test) || (github.event_name == 'push' && vars.ORBIT_FIXED_TEST_AUTO_REGISTER == 'true') }}
     secrets:
       SENTRY_ORG: ${{ github.ref == 'refs/heads/main' && secrets.SENTRY_ORG || '' }}
       SENTRY_PROJECT: ${{ github.ref == 'refs/heads/main' && secrets.SENTRY_PROJECT || '' }}
       SENTRY_AUTH_TOKEN: ${{ github.ref == 'refs/heads/main' && secrets.SENTRY_AUTH_TOKEN || '' }}
       ORBIT_OD_GRA_BUILD_TOKEN: ${{ secrets.ORBIT_OD_GRA_BUILD_TOKEN }}
       ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
+
+  archive-bootstrap:
+    name: Re-verify the fixed Test bootstrap RC archive
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && vars.OD_ASSET_ARCHIVE_MODE == 'required'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/archive-gateway-assets.yml
+    with:
+      digest: sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c
+
+  register-bootstrap:
+    name: Register the original gr-a RC in the fixed platform application
+    needs: archive-bootstrap
+    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != '' && needs.archive-bootstrap.outputs.archived_digest == 'sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: orbit-test
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Register the previously smoke-tested and archived digest
+        env:
+          ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
+          ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          DIGEST: sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c
+          ORBIT_RELEASE_SOURCE_SHA: 2274dbfe032efbcfb602c6eb1011eed13a6ee287
+          ORBIT_RELEASE_BUILD_ID: nexu-io/od-platform:48018245129.1
+          ORBIT_RELEASE_BUILD_URL: https://github.com/nexu-io/od-platform/actions/runs/48018245129
+        run: bash scripts/register-gateway-release.sh

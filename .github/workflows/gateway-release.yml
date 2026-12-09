@@ -9,6 +9,9 @@ on:
       register_orbit:
         type: boolean
         default: false
+      register_fixed_test:
+        type: boolean
+        default: false
     secrets:
       SENTRY_ORG:
         required: false
@@ -265,13 +268,17 @@ jobs:
           DIGEST: ${{ needs.publish.outputs.digest }}
         run: bash scripts/register-gateway-release.sh
 
-  register-production:
-    name: Register production Orbit release
-    needs: [publish, register]
-    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != ''
+  register-fixed-test:
+    name: Register fixed platform Orbit release
+    needs: [publish, smoke, archive]
+    if: >-
+      ${{ needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' &&
+          vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != '' && inputs.register_fixed_test &&
+          vars.OD_ASSET_ARCHIVE_MODE == 'required' && needs.publish.outputs.digest != '' &&
+          needs.archive.outputs.archived_digest == needs.publish.outputs.digest }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: orbit-production
+    environment: orbit-test
     permissions:
       contents: read
     steps:

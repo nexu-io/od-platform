@@ -144,19 +144,32 @@ inventory or artifact packing. The public asset archive is not a symbol store.
 
 ## Registering gateway image releases
 
-The gateway workflow builds and smokes composed images on `main`. To register a release
-in Orbit, explicitly opt in with `register_orbit=true` on a composed main
-dispatch with the [required asset archive](../deploy/README.md#gr-a-gateway-registration). The test application is registered
-first after smoke and archive completion. Production registration requires a successful test registration and
-uses the same source SHA and image digest. Orbit registration makes the release available
-for a later deployment request.
+The gateway workflow builds and smokes composed images on `main`. Registration
+requires the [required asset archive](../deploy/README.md#gr-a-gateway-registration)
+completion digest to match the built image. The fixed platform application owns
+both Test and Prod targets; one release is registered for both, with production
+promotion still requiring Test verification and approval in Orbit. The gr-a
+application remains independent for temporary lanes.
 
 | Orbit application | GitHub repository variable         | GitHub environment | Environment secret                      |
 | ----------------- | ---------------------------------- | ------------------ | --------------------------------------- |
-| Test              | `ORBIT_OD_GRA_APP_ID`              | `orbit-test`       | `ORBIT_OD_GRA_BUILD_TOKEN`              |
-| Production        | `ORBIT_OD_PLATFORM_GATEWAY_APP_ID` | `orbit-production` | `ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN` |
+| Temporary gr-a    | `ORBIT_OD_GRA_APP_ID`              | `orbit-test`       | `ORBIT_OD_GRA_BUILD_TOKEN`              |
+| Fixed Test/Prod   | `ORBIT_OD_PLATFORM_GATEWAY_APP_ID` | `orbit-test`       | `ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN` |
 
-If a repository variable is unset, its registration job is skipped. The test idempotency
-key remains the build ID. The production key appends the production application ID to the
-same build ID. Each job records its release ID and image digest in its step summary.
+Use a composed main dispatch with `register_orbit=true` for gr-a, or
+`register_fixed_test=true` for the fixed platform application. Set
+`ORBIT_FIXED_TEST_AUTO_REGISTER=true` only after the fixed Test target is healthy
+on the bootstrap RC. Main pushes then register after smoke and archive;
+Orbit Test's on-release policy performs deployment. Registration does not deploy
+to Prod. Leaving the variable unset or false keeps main registration off.
+If an application ID is unset, its job is skipped. The fixed idempotency key
+appends the app ID to the original build ID.
+
+For the initial fixed Test release, dispatch `bootstrap_fixed_test=true` from main
+after the new app ID, scoped build credential and pull/observer infrastructure
+are provisioned. This skips the normal build and re-verifies the original
+immutable gr-a RC archive (source `2274dbfe032efbcfb602c6eb1011eed13a6ee287`,
+[successful publish, smoke, archive and registration run](https://github.com/nexu-io/od-platform/actions/runs/48018245129)).
+Only a fresh successful archive output of the exact pinned image permits
+registration; its original source and build identities are retained.
 [Gateway image workflow](../.github/workflows/publish-gateway-image.yml)

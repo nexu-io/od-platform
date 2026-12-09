@@ -4,10 +4,13 @@ set -euo pipefail
 : "${ORBIT_BUILD_TOKEN:?Configure the Orbit build token in the GitHub environment}"
 [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid gateway image digest" >&2; exit 1; }
 
+source_sha="${ORBIT_RELEASE_SOURCE_SHA:-$GITHUB_SHA}"
+[[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid release source SHA" >&2; exit 1; }
+
 if [[ -z "${SYMBOL_RECEIPT:-}" ]]; then
   symbol_audit="Symbol upload audit: shell@$DIGEST: missing-receipt"
 else
-  symbol_audit=$(node "$(dirname "$0")/check-symbol-receipt.ts" "$DIGEST" "$GITHUB_SHA" \
+  symbol_audit=$(node "$(dirname "$0")/check-symbol-receipt.ts" "$DIGEST" "$source_sha" \
     "$SYMBOL_RECEIPT" "${SYMBOL_MANIFEST_SHA256:-}" "${MOTION_SOURCE:-}") || {
     symbol_audit="Symbol upload warning: shell@$DIGEST: receipt-check-failed"
   }
@@ -17,12 +20,13 @@ if [[ "$symbol_audit" != *": uploaded" ]]; then
 fi
 printf '%s\n' "$symbol_audit" | tee -a "$GITHUB_STEP_SUMMARY"
 
-build_id="$GITHUB_REPOSITORY:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+build_id="${ORBIT_RELEASE_BUILD_ID:-$GITHUB_REPOSITORY:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT}"
+build_url="${ORBIT_RELEASE_BUILD_URL:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID}"
 idempotency_key="$build_id${ORBIT_IDEMPOTENCY_SCOPE:+:$ORBIT_IDEMPOTENCY_SCOPE}"
 payload="$RUNNER_TEMP/release.json"
 response="$RUNNER_TEMP/release-response.json"
-jq -n --arg appId "$ORBIT_APP_ID" --arg sourceRef "$GITHUB_REF" --arg sourceSha "$GITHUB_SHA" \
-  --arg buildId "$build_id" --arg buildUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+jq -n --arg appId "$ORBIT_APP_ID" --arg sourceRef "$GITHUB_REF" --arg sourceSha "$source_sha" \
+  --arg buildId "$build_id" --arg buildUrl "$build_url" \
   --arg uri "ghcr.io/nexu-io/od-platform-gateway@$DIGEST" --arg digest "$DIGEST" \
   '{$appId, $sourceRef, $sourceSha, $buildId, $buildUrl, artifact: {kind: "container", $uri, $digest}}' > "$payload"
 status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
