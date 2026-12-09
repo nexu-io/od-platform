@@ -11,6 +11,7 @@ function providers(product: string | undefined) {
       subscribe: () => () => {},
       index: () => null,
       entryKey: () => "default",
+      entryId: () => "default",
       syncRouters() {},
       setPopHandler() {},
       whenRestored: () => Promise.resolve(true),

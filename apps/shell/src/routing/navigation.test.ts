@@ -18,6 +18,7 @@ function setup(href: string, mounted: string | null, index: number | null = 1) {
     href: () => current,
     index: () => index,
     entryKey: () => "default",
+    entryId: () => "default",
     syncRouters: vi.fn<() => void>(),
     whenRestored: async () => true,
     setPopHandler(handler) {

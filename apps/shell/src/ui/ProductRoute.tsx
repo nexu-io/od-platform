@@ -19,9 +19,7 @@ const PRODUCT_IMPORT_TIMEOUT_MS = 30_000;
 export function ProductRoute({ product }: { product: ShellProduct }) {
   const { navigation, history, productLoadFailed, retryProductLoad } = useShell();
   const frame = useOutletContext<ProductHeaderContext | null>();
-  const [warmRestore] = useState(() =>
-    Boolean(frame?.presentedEntries.has(`${product.name}:${history.entryKey()}`)),
-  );
+  const warmRestore = Boolean(frame?.presentedEntries.has(`${product.name}:${history.entryId()}`));
   const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
   const load = useProductLoad(product, productLoadFailed);
   useEffect(() => () => navigation.left(product.name), [navigation, product.name]);
@@ -100,7 +98,7 @@ function useProductLoad(product: ShellProduct, onFailure?: () => void): ProductL
 function ProductHost({
   product,
   module,
-  warmRestore,
+  warmRestore: restoring,
 }: {
   product: ShellProduct;
   module: ProductModule;
@@ -122,6 +120,7 @@ function ProductHost({
   const [presented, setPresented] = useState(false);
   const hasPresented = useRef(false);
   const [startup] = useState(() => usesProductStartup(product));
+  const [warmRestore] = useState(restoring);
   const requireHeader = providesHeader(product);
   const activeRoute = useBrowserPathname().split("/")[1] === product.name;
   useLayoutEffect(() => {
@@ -201,9 +200,10 @@ function ProductHost({
       emit: bridge.emit,
       disposed,
       captureScroll() {
-        if (!guardActive || !scrollPositions || !scrollTarget) return;
+        if (!guardActive) return;
+        if (hasPresented.current) presentedEntries?.add(`${name}:${shell.history.entryId()}`);
+        if (!scrollPositions || !scrollTarget) return;
         const key = scrollKey();
-        if (hasPresented.current) presentedEntries?.add(key);
         if (scrollTarget.scrollTop > 0) scrollPositions.set(key, scrollTarget.scrollTop);
         else scrollPositions.delete(key);
       },

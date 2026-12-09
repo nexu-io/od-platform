@@ -41,17 +41,17 @@ async function setup() {
   });
   const load = vi.fn<() => Promise<ProductModule>>(async () => ({ mount }));
   const shell = createShell({
-    registry: { products: [{ name: "alpha" }] },
+    registry: { products: [{ name: "alpha" }, { name: "beta" }] },
     loaders: [
       {
-        sourceFor: () => ({
+        sourceFor: ({ name }) => ({
           kind: "package",
           version: String(++version),
           providesHeader: true,
           manifest: {
             specVersion: "1",
-            name: "alpha",
-            title: "Alpha",
+            name,
+            title: name,
             version: "1.0.0",
             od: {
               kind: "product",
@@ -75,7 +75,7 @@ async function setup() {
     history,
     sessions: shell.sessions,
     guards: shell.guards,
-    products: ["alpha"],
+    products: ["alpha", "beta"],
     goBack: () => window.history.back(),
   });
   const container = document.createElement("div");
@@ -84,7 +84,7 @@ async function setup() {
   const cold = () => container.querySelector("[data-od-header-startup]") !== null;
   const preparing = () => container.querySelector("[data-od-preparing]") !== null;
   const render = () =>
-    act(() =>
+    act(async () =>
       root.render(
         <ShellContext value={shell}>
           <RouterProvider router={router} />
@@ -131,6 +131,7 @@ async function setup() {
     container,
     router,
     reloadFrame,
+    shell,
   };
 }
 
@@ -147,7 +148,9 @@ it.each([0, 720])(
       expect(fixture.preparing()).toBe(false);
       expect(fixture.fontLoad).toHaveBeenCalled();
 
-      fixture.container.querySelector("main")!.scrollTop = top;
+      await act(() => {
+        fixture.container.querySelector("main")!.scrollTop = top;
+      });
       await fixture.leave();
       expect(fixture.unmount).toHaveBeenCalledOnce();
       fixture.fontLoad.mockClear();
@@ -166,7 +169,7 @@ it.each([0, 720])(
       fixture.fontLoad.mockClear();
 
       await fixture.leave();
-      await act(() => fixture.router.navigate("/alpha/explore"));
+      await act(async () => fixture.router.navigate("/alpha/explore"));
       expect(fixture.cold()).toBe(true);
       expect(fixture.preparing()).toBe(true);
       expect(fixture.fontLoad).toHaveBeenCalled();
@@ -219,3 +222,81 @@ it.each(["failure", "timeout"] as const)(
     }
   },
 );
+
+it("waits for warm header and content without displaying the cold startup", async () => {
+  const fixture = await setup();
+  try {
+    await fixture.advance(1300);
+    await fixture.leave();
+    fixture.mount.mockImplementationOnce((element) => {
+      element.innerHTML = "<main></main>";
+      return { unmount: () => element.replaceChildren() };
+    });
+    await fixture.back();
+    expect(fixture.preparing()).toBe(true);
+    expect(fixture.cold()).toBe(false);
+    await act(async () => {
+      fixture.container
+        .querySelector("[data-od-product]")!
+        .insertAdjacentHTML(
+          "afterbegin",
+          '<header><div data-od-header-slot="brand"></div><div data-od-header-slot="actions"></div></header>',
+        );
+    });
+    await fixture.advance(100);
+    expect(fixture.preparing()).toBe(true);
+    expect(fixture.cold()).toBe(false);
+    await act(async () => {
+      fixture.container.querySelector("[data-od-product] main")!.textContent = "Explore";
+    });
+    await fixture.advance(100);
+    expect(fixture.preparing()).toBe(false);
+    expect(fixture.cold()).toBe(false);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+it("isolates entry warmth across products and restores from traversal", async () => {
+  const fixture = await setup();
+  try {
+    await fixture.advance(1300);
+    await act(async () => fixture.shell.navigation.navigate("/beta/explore"));
+    expect(fixture.cold()).toBe(true);
+    expect(fixture.preparing()).toBe(true);
+    await fixture.advance(1300);
+    const capture = vi.spyOn(fixture.shell.sessions, "captureScroll");
+    fixture.shell.guards.set("beta", { message: "Unsaved" });
+    await act(async () => window.history.back());
+    await fixture.advance(5000);
+    expect(capture).not.toHaveBeenCalled();
+    expect(fixture.container.querySelector('[data-od-product="beta"]')).not.toBeNull();
+    fixture.shell.guards.clear("beta");
+    await fixture.back();
+    expect(fixture.cold()).toBe(false);
+    expect(fixture.preparing()).toBe(false);
+    expect(fixture.container.querySelector('[data-od-product="alpha"]')).not.toBeNull();
+    await act(async () => window.history.forward());
+    await fixture.advance(100);
+    expect(fixture.cold()).toBe(false);
+    expect(fixture.preparing()).toBe(false);
+    expect(fixture.container.querySelector('[data-od-product="beta"]')).not.toBeNull();
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+it("remembers presentation even if a product has temporarily removed its scroll target", async () => {
+  const fixture = await setup();
+  try {
+    await fixture.advance(1300);
+    await act(async () => fixture.container.querySelector("[data-od-product] main")!.remove());
+    await fixture.advance(50);
+    await fixture.leave();
+    await fixture.back();
+    expect(fixture.cold()).toBe(false);
+    expect(fixture.preparing()).toBe(false);
+  } finally {
+    await fixture.dispose();
+  }
+});
