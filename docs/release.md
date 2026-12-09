@@ -164,8 +164,9 @@ Main pushes then use Orbit's cluster-pull publication endpoint
 (`/api/automation/v1/publications`) after smoke and the matching required archive.
 The publication explicitly targets `test`, using a build token scoped to this
 application and Test. Unlike release-only registration, this contract supports
-an artifact source repository distinct from the GitOps repository. Its receipt
-must identify an unblocked deployment with a generation; the receipt is not a
+an artifact source repository distinct from the GitOps repository. Orbit enforces
+the target auto-deploy setting, artifact repository, approval and active-operation
+lock. Its receipt must identify an unblocked deployment with a generation; the receipt is not a
 health observation. Check the actual Orbit deployment and observed digest.
 Manual registration remains release-only, and Prod still requires Test verification
 and normal approval. Leaving the variable unset or false keeps main publication off.

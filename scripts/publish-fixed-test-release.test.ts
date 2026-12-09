@@ -84,7 +84,6 @@ it("publishes only the exact archived digest to the Test target and records the 
     },
   };
 
-  // A 2xx registration-only or blocked receipt cannot make the job green.
   // A busy HTTP response is not retried; an operator can inspect the real lock.
   for (const body of [
     { id: accepted.releaseId },

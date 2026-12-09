@@ -21,10 +21,7 @@ jq -n --arg app "$ORBIT_APP_ID" --arg sourceRef "$GITHUB_REF" --arg sourceSha "$
   --arg uri "ghcr.io/nexu-io/od-platform-gateway@$DIGEST" --arg digest "$DIGEST" \
   '{$app, environment: "test", $sourceRef, $sourceSha, $buildId, $buildUrl, artifact: {kind: "container", $uri, $digest}}' > "$payload"
 
-# /releases only schedules auto-deploy when the configured source repository's
-# HEAD matches the artifact source SHA. Here the GitOps and image repos differ.
-# The scoped cluster-pull publication contract enforces the target's autoDeploy,
-# artifact repository, approval policy, and active-operation lock on the server.
+# GitOps and artifact source repositories differ, so release-only HEAD matching cannot schedule deployment.
 status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
   curl --config - --silent --show-error --max-time 30 \
   --header "Idempotency-Key: $build_id:$ORBIT_APP_ID" \
@@ -32,8 +29,6 @@ status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
   --data-binary "@$payload" "${ORBIT_PUBLICATION_URL:-https://orbit.powerformer.com/api/automation/v1/publications}")
 [[ "$status" == 2?? ]] || { echo "Orbit fixed Test publication returned HTTP $status" >&2; exit 1; }
 
-# An accepted receipt can still be pending approval or blocked. Fail closed
-# rather than turning a successful release registration into a green deploy job.
 if ! receipt=$(jq -ers 'select(length == 1) | .[0] |
   select((.releaseId | type == "string" and test("\\Arel_[A-Za-z0-9_-]+\\z")) and
     (.deploymentId | type == "string" and test("\\Adep_[A-Za-z0-9_-]+\\z")) and
