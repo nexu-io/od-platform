@@ -26,7 +26,6 @@ binding; credentials are mounted as files, never embedded in the config):
   "accessIssuer": "https://<approved-team>.cloudflareaccess.com",
   "publicKeyPath": "/preview-config/publisher-public.pem",
   "controlTokenPath": "/preview-secrets/control-token",
-  "githubTokenPath": "/preview-secrets/github-reader",
   "reservedAudiences": ["<fixed Test Access AUD, 64 hex characters>"],
   "sources": [
     { "repo": "owner/product", "app": "alpha", "workflowId": 12345, "hostLabel": "alpha" },
@@ -39,10 +38,10 @@ The config requires an allowlist of exact repository, app, trusted numeric
 GitHub workflow ID and unique DNS label; reserve all non-preview Access
 application audiences, including fixed Test. The signing key is Ed25519 and its
 private half never enters the gateway, the CLI package or a PR build. The
-control token is generated with at least 256 bits of entropy. The GitHub token
-has read-only pull-request and Actions metadata permissions for the allowlisted
-repositories and can rotate at the mounted path. No cloud write identity or
-control token is given to PR jobs. The control origin must be restricted to a
+control token is generated with at least 256 bits of entropy. The trusted publisher verifies GitHub pull-request and Actions metadata with
+its own approved read access. The gateway holds no GitHub token and makes no
+GitHub API calls. No cloud write identity or control token is given to PR
+build jobs. The control origin must be restricted to a
 trusted CI/operations network and serve HTTPS. The separate per-PR Access
 applications use exact hosts and the approved QA/company IdP policy. No wildcard
 application, bypass rule, public policy or shared audience is permitted.
@@ -59,9 +58,11 @@ routing still need to be provisioned and verified by infrastructure owners.
 
 For a shared Test deployment, use a new private bucket, encryption, scoped
 IRSA (`OD_PR_PREVIEW_ROLE_ARN` and a projected `AWS_WEB_IDENTITY_TOKEN_FILE`), no public access, no website endpoint, and strongly consistent S3 reads
-and conditional writes. The gateway may list and read `records/`, `audiences/`,
-and `graphs/`, conditionally put records, audience bindings and immutable
-assets, and delete **only** `graphs/`. Require an S3 lifecycle on `graphs/`
+and conditional writes. The gateway may list and read `records/`, `audiences/`, `graphs/` and
+`revocations/`, conditionally put records, audience bindings and immutable
+assets, and delete **only** `graphs/`. A separate trusted main lifecycle role
+can conditionally create only SHA-specific `revocations/` markers; it cannot
+modify or delete graph objects, records, audiences or stable resources. Require an S3 lifecycle on `graphs/`
 that removes failed/abandoned uploads (including noncurrent object versions if versioning is enabled) after the maximum preview lifetime (72
 hours, plus cleanup margin). Do not lifecycle-delete records or audience
 bindings while they can be used for idempotency or prevent replay; define a
@@ -92,10 +93,11 @@ back the exact PR host's approved Access application, IdP policy, audience,
 and its policy hash. It must ensure that host, Access app ID, policy and audience
 are paired; the gateway trusts these signed controller observations, not metadata
 supplied by a PR. Per-PR DNS/TLS/Access creation and removal remain the control
-plane's responsibility. The gateway independently verifies the receipt signature,
-allowlisted source and workflow metadata from GitHub, successful immutable run
-and artifact digest, current PR head, file hashes and graph hash before making
-a mapping visible. An expired or superseded PR can never gain a valid mapping.
+plane's responsibility. The gateway verifies the signed receipt, allowlisted source/workflow ID,
+issuance and expiry, immutable artifact identity, file hashes and graph hash.
+The trusted publisher, not the gateway, verifies the current open PR, successful
+main run and artifact digest from GitHub. Expiry or an existing SHA-specific
+revocation marker prevents publication.
 
 The input to `od-app preview publish` is an envelope with the shape:
 
@@ -108,17 +110,17 @@ The input to `od-app preview publish` is an envelope with the shape:
 
 Receipt payload fields:
 
-| Field                                               | Meaning                                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `environment`                                       | Exact `test` or `gr-a` deployment identity                                                                   |
-| `repo`, `app`, `pr`, `sha`                          | Allowlisted repository/app, numeric PR, full 40-hex PR head                                                  |
-| `run`, `artifact`, `sourceSha`, `artifactHash`      | Numeric trusted workflow run/artifact IDs, exact workflow main commit, SHA-256 archive digest without prefix |
-| `host`                                              | Exact allocated PR hostname under the configured domain                                                      |
-| `accessAudience`, `accessAppId`, `accessPolicyHash` | Exact Access AUD, app UUID and SHA-256 of the approved read-back policy                                      |
-| `testBaseDigest`                                    | SHA-256 of the reviewed Test baseline (no environment pointer change)                                        |
-| `expiresAt`                                         | Unix milliseconds, at most 72 hours from publication                                                         |
-| `files`                                             | Map of relative file path to lowercase SHA-256 of raw content (maximum 500 files and 16 MiB total)           |
-| `graphHash`                                         | SHA-256 of UTF-8 `JSON.stringify(Object.entries(files).toSorted(([a],[b]) => a < b ? -1 : a === b ? 0 : 1))` |
+| Field                                                        | Meaning                                                                                                      |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `environment`                                                | Exact `test` or `gr-a` deployment identity                                                                   |
+| `repo`, `app`, `pr`, `sha`                                   | Allowlisted repository/app, numeric PR, full 40-hex PR head                                                  |
+| `workflowId`, `run`, `artifact`, `sourceSha`, `artifactHash` | Numeric trusted workflow/run/artifact IDs, exact workflow main commit, SHA-256 archive digest without prefix |
+| `host`                                                       | Exact allocated PR hostname under the configured domain                                                      |
+| `accessAudience`, `accessAppId`, `accessPolicyHash`          | Exact Access AUD, app UUID and SHA-256 of the approved read-back policy                                      |
+| `testBaseDigest`                                             | SHA-256 of the reviewed Test baseline (no environment pointer change)                                        |
+| `issuedAt`, `expiresAt`                                      | Unix milliseconds; default 24 hours, at most 72 hours from issuance                                          |
+| `files`                                                      | Map of relative file path to lowercase SHA-256 of raw content (maximum 500 files and 16 MiB total)           |
+| `graphHash`                                                  | SHA-256 of UTF-8 `JSON.stringify(Object.entries(files).toSorted(([a],[b]) => a < b ? -1 : a === b ? 0 : 1))` |
 
 Sign the exact UTF-8 `payload` bytes with Ed25519, storing the base64 signature
 alongside the opaque payload string. The publisher private key must stay in the
@@ -152,24 +154,40 @@ a replacement or become active again.
 ## Serving and cleanup
 
 Every document and asset request requires a valid Access assertion, the current
-record, matching host and SHA path, current open PR head and file hash. A source
-API failure denies that request rather than serving an unverified preview. The
+record, matching host and SHA path, unexpired signed receipt, absence of a
+revocation marker and matching file hash. A private-store failure denies that
+request rather than serving an unverified preview. The
 response is private, no-store, noindex, and has a restrictive preview-only CSP;
 worker scripts are refused. Maps and paths outside the signed graph are never
 served. Preview pages use a distinct host and do not fall through to stable
 routes or inherit stable browser storage. No Test or production stable pointer
-operation runs on this path. GitHub request volume and private store latency
-must be measured in the Test pilot before wider use; this first version favors
-immediate lifecycle checks over a stale positive cache.
+operation runs on this path. Private store latency must be measured in the Test pilot before wider use.
+Revocation checks do not use a positive authorization cache.
 
-On PR close/merge, SHA change or expiry, the mapping becomes unusable on the
-next request. A per-replica minute sweep rechecks records, CAS-revokes invalid
-records and deletes retired graph objects. Revocations remain as tombstones
-so repeat publication cannot resurrect the same SHA. A failed sweep retries on
-its next cycle. The trusted controller independently removes the associated DNS
-and Access resources after close/TTL, and the bucket lifecycle removes orphaned
-uploads from interrupted publication. Already downloaded code is not remotely
-revocable; QA must close obsolete tabs.
+The trusted main `pull_request_target` workflow handles allocated same-repository
+PR `closed` and `synchronize` events without checking out candidate code. It is off
+by default: only after the Test lifecycle role exists, set the repository variable
+`OD_PR_PREVIEW_REVOCATION_ENABLED=true` and explicitly list numeric pilot PRs
+in the JSON array `OD_PR_PREVIEW_PILOT_PRS`. Keep them listed through cleanup. It writes
+an immutable `revocations/<host>/<old-sha>` marker with a Test-only OIDC role.
+The next serving or publication request after marker creation is denied; the
+delay includes workflow queue and execution time. If the workflow fails or is
+delayed, the remaining signed TTL bounds access (24 hours by default), and
+the exact-host Access policy still applies. This is deliberately not an
+instant GitHub-state guarantee. Operators can explicitly revoke the exact SHA
+through the control CLI for earlier removal.
+
+The minute sweep CAS-revokes expired/marked records and deletes retired graphs.
+Keep current records, audience bindings and revocation markers as tombstones
+so repeat publication cannot resurrect the same SHA; never expire current marker
+objects. Before enabling, ensure the dedicated bucket has no legacy records
+that lack the new signed fields. A future workflow-ID rotation requires a
+reviewed record migration. Publication and revocation are separate conditional
+writes: publication may finish concurrently with marker creation, but subsequent
+serving fails closed. A failed sweep retries.
+The trusted controller independently removes associated DNS and Access
+resources after close/TTL; bucket lifecycle removes orphaned graph uploads.
+Already downloaded code is not remotely revocable; QA must close obsolete tabs.
 
 ## Rollout gates
 

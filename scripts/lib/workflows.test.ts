@@ -177,3 +177,31 @@ describe(".github/dependabot.yml", () => {
     ]);
   });
 });
+
+it("writes only immutable Test preview revocation markers from trusted lifecycle events", () => {
+  const caller = readFileSync(join(WORKFLOWS, "pr-preview-revoke.yml"), "utf8");
+  const writer = readFileSync(join(WORKFLOWS, "revoke-preview-record.yml"), "utf8");
+  expect(caller).toContain("pull_request_target:");
+  expect(caller).toContain("name: Revoke frontend PR preview (Test)");
+  expect(caller).toContain("vars.OD_PR_PREVIEW_REVOCATION_ENABLED == 'true'");
+  expect(caller).toContain(
+    "contains(fromJSON(vars.OD_PR_PREVIEW_PILOT_PRS || '[]'), github.event.number)",
+  );
+  expect(caller).toContain("permissions: {}");
+  expect(caller + writer).not.toContain("environment:");
+  expect(caller + writer).not.toContain("contents: write");
+  expect(caller).toContain("branches: [main]");
+  expect(caller).toContain("types: [closed, synchronize]");
+  expect(caller).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+  expect(caller).toContain("uses: ./.github/workflows/revoke-preview-record.yml");
+  expect(writer).toContain("github.event_name == 'pull_request_target'");
+  expect(writer).toContain("github.ref == 'refs/heads/main'");
+  expect(writer).toContain('if .action == "closed" then .pull_request.head.sha else .before end');
+  expect(writer).toContain('key="revocations/od-pr-platform-$pr.powerformer.net/$sha"');
+  expect(writer).toContain("--if-none-match '*'");
+  expect(writer).toContain("--expected-bucket-owner 186593931982");
+  expect(writer).toContain("refly-test-od-pr-preview-revoker");
+  expect(caller + writer).not.toContain("actions/checkout");
+  expect(writer).not.toContain("s3api delete");
+  expect(writer).not.toContain("secrets.");
+});
