@@ -182,3 +182,39 @@ For published packages, check the approved release archive and npm exact-version
 metadata/provenance; `npmPublishedAt` is registry time[version], not tag or GitHub Release time.
 A failed/indeterminate verdict or missing/unchecked producer identity cannot establish
 Test acceptance. Shape validation is not approval or trusted evidence verification.
+
+#### Verify consumer evidence (Test pilot)
+
+Use separate, independently obtained inputs. A consumer must not choose its own approved
+producer, source job, required matrix, or test verdict. These commands compare evidence;
+they do not grant publication or rollout approval or authenticate arbitrary local files.
+
+- `node scripts/check-consumer-receipt.ts consumer.json approved-producer.json release-index.json [candidate.json]`
+  compares canonical receipt/index bytes against the approved producer tuple
+  `{packageName, package, producer}`. Approval comes from the verified candidate
+  pack/receipt archive IDs and SHA-256 or the reviewed release archive and exact npm
+  metadata.
+- `node scripts/check-npm-consumption.ts consumer-root @opendesignai/contracts approved-package.json candidate contracts.tgz`
+  measures an actual installed package and npm v2/v3 lockfile. Pass the exact approved
+  local tarball; use mode `published` only for an exact version and npm registry URL.
+  Workspace links, semver candidate resolution, wrong installed bytes and missing
+  package files fail. This initial adapter supports a direct npm dependency only,
+  not pnpm/yarn workspace or transitive resolution.
+- `node scripts/check-consumer-build.ts consumer.json approved-build.json release-index.json measurements.json [candidate.json]`
+  combines the above with consumer artifact and test report byte verification and
+  complete host/service matrix coverage. `approved-build.json` contains `producer`
+  (the approved tuple), `source` (sourceRef, commit, optional pr, hostKind,
+  distributionSurface, deliveries, successful conclusion, startedAt and completedAt)
+  and `compatibility` (required exact hostId/hostVersion/hostSha256/serviceDigests rows).
+  `measurements.json` contains `root`, `tarball`, `consumerArtifact`, `testReport`
+  and executed `compatibility` rows with hostId, hostVersion, hostArtifact path,
+  service ID to OCI manifest file paths, testReport path and verdict. The consumer
+  runner must retain these bytes and supply the measured paths and verdict from
+  its actual test execution. A controller must verify the source repo, run, job,
+  commit, environment and artifact provenance independently before accepting
+  the approval input; no local JSON file or successful comparator is sufficient
+  proof of authority.
+
+An application-specific trusted build/approval adapter and actual N/N-1 Test matrix
+remain required. Inline IIFE and npm SDK are distinct runtime receipt surfaces.
+Fixture receipts and local comparator success are not real Test acceptance.
