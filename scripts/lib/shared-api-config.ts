@@ -78,3 +78,14 @@ export function sharedPackFiles(pkg: PackageConfig): [string, ...string[]] {
   if (!pkg.entries.length) throw new Error(`No typed entries configured for ${pkg.directory}`);
   return [files[0]!, ...files.slice(1)];
 }
+
+export function entrySnapshotName(pkg: PackageConfig, entry: Entry) {
+  return `${pkg.directory}${entry.subpath === "." ? "" : `-${entry.stem}`}.api.d.ts`;
+}
+
+export function sharedSnapshotFiles(pkg: PackageConfig) {
+  return [
+    ...pkg.entries.map((entry) => entrySnapshotName(pkg, entry)),
+    ...(pkg.directory === "contracts" ? ["contracts-capabilities.api.d.ts"] : []),
+  ].toSorted();
+}
