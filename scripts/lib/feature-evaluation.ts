@@ -5,7 +5,7 @@ import { permitsFeatureScope, readFeatureScopes, type VerifiedIdentity } from ".
 import { validateFeatureTree } from "./feature-tree.ts";
 
 type Plane = "workbench" | "runtime";
-type Registration = { digest: string; generation: number; plane: Plane };
+export type Registration = { digest: string; generation: number; plane: Plane };
 type Context = {
   environment: string;
   plane: Plane;
@@ -20,7 +20,7 @@ function decision(reason: "STATIC" | "DISABLED" | "FLAG_NOT_FOUND" | "ERROR") {
   return { value: reason === "STATIC", reason };
 }
 
-function readSnapshot(bytes: string, registration: Registration, now: number) {
+export function readSnapshot(bytes: string, registration: Registration, now: number) {
   if (createHash("sha256").update(bytes).digest("hex") !== registration.digest)
     throw new Error("Unregistered snapshot");
   const snapshot: unknown = JSON.parse(bytes);
@@ -75,6 +75,8 @@ function readSnapshot(bytes: string, registration: Registration, now: number) {
   const kills = new Set<string>(killed);
   if (kills.size !== killed.length) throw new Error("Duplicate kill target");
   return {
+    raw: snapshot,
+    belongs,
     nodes,
     flags,
     scopes,
