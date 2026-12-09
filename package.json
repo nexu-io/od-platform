@@ -27,7 +27,9 @@
     "dev-runtime:pack": "node scripts/check-dev-runtime-pack.ts",
     "license:check": "node scripts/check-license.ts",
     "compose:motion": "node scripts/compose-motion.ts",
-    "app-scaffold:pack": "node scripts/check-app-scaffold.ts"
+    "app-scaffold:pack": "node scripts/check-app-scaffold.ts",
+    "env:status": "node scripts/env/cli.ts status",
+    "env:promote-check": "node scripts/env/cli.ts promote-check"
   },
   "devDependencies": {
     "@opendesignai/harness": "0.4.0-alpha.0",

@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "environments": {
+    "test": {
+      "orbitApp": "app_3c25fc36b31149c5a31a993e0ab9ba64",
+      "orbitEnvironment": "test",
+      "context": "refly-test-eks",
+      "namespace": "openmotion",
+      "argo": "test-od-platform-gateway",
+      "gateway": "od-platform-gateway",
+      "url": "https://apps-test.powerformer.net",
+      "archive": {
+        "bucket": "refly-test-od-gateway-assets-186593931982",
+        "region": "us-east-1"
+      },
+      "apps": {
+        "motion": {
+          "orbitApp": "app_ee75a8b6ab0d4bd3ada51ea53ec908db",
+          "argo": "test-openmotion",
+          "workload": "openmotion-api",
+          "package": "@opendesignai/motion"
+        }
+      },
+      "cluster": "refly-test-eks"
+    },
+    "staging": null,
+    "prod": {
+      "orbitApp": "app_3c25fc36b31149c5a31a993e0ab9ba64",
+      "orbitEnvironment": "prod",
+      "context": "refly-prod-eks",
+      "namespace": "openmotion",
+      "argo": "prod-od-platform-gateway",
+      "gateway": "od-platform-gateway",
+      "url": "https://apps.open-design.ai",
+      "apps": {
+        "motion": {
+          "orbitApp": "app_ee75a8b6ab0d4bd3ada51ea53ec908db",
+          "argo": "prod-openmotion",
+          "workload": "openmotion-api",
+          "package": "@opendesignai/motion"
+        }
+      },
+      "cluster": "refly-prod-eks"
+    },
+    "gr-a": {
+      "orbitApp": "app_19184d8544dd454b8222877434c1c5e4",
+      "orbitEnvironment": "lane_fb743316157143319e16cb777814669a",
+      "context": "refly-test-eks",
+      "namespace": "orbit-od-gra-7814669a",
+      "gateway": "od-gra-gateway",
+      "url": "https://gr-a.powerformer.net",
+      "archive": {
+        "bucket": "refly-test-od-gateway-assets-186593931982",
+        "region": "us-east-1"
+      },
+      "apps": {
+        "motion": {
+          "workload": "openmotion-api",
+          "package": "@opendesignai/motion"
+        }
+      },
+      "cluster": "refly-test-eks"
+    }
+  }
+}
