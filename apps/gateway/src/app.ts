@@ -11,6 +11,7 @@ import { fetchWithHost } from "./fetch-with-host.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
+import type { CurrentPointerReader } from "./pointers/dynamo.ts";
 import { serveMotionFile } from "./motion-store.ts";
 import {
   registerPreviewRoutes,
@@ -29,6 +30,7 @@ export interface GatewayOptions {
   localRouting?: { product?: string; prefixes: readonly string[] };
   shellDir?: string;
   motionStore?: string;
+  motionPointer?: CurrentPointerReader;
   assetArchive?: AssetArchive;
   releaseId?: string;
   shellHeaders?: ShellHeaders;
@@ -119,9 +121,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const store = options.motionStore;
   const motion =
     options.registry.motionDelivery && store && options.shellDir
-      ? motionStartupReader(store, options.shellDir)
+      ? motionStartupReader(store, options.shellDir, publicRegistry, options.motionPointer)
       : undefined;
-  if (options.registry.motionDelivery && !motion) {
+  if ((options.registry.motionDelivery || options.motionPointer) && !motion) {
     throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
   }
   if (store) app.get(`${MOTION_RELEASES_PATH}*`, (c) => serveMotionFile(c, store));

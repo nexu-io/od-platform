@@ -252,3 +252,50 @@ digests, the reader configuration on the target, and archived asset availability
 Run gr-a gateway syncs sequentially and verify the observed digest and health
 after each sync. The same archive checks apply to a rollback; do not roll back
 to an image without compatible archive support when newer documents are still live.
+
+### Test-only DynamoDB release pointer
+
+The independent Motion import-map delivery path can read the schema-2 pointer
+from the regional table provisioned in infra/cloud's Test stack. This does not
+install App artifacts, turn on candidate traffic, or change the default B4
+deployment. Keep the switch off until the compatible local immutable artifact
+store, host fingerprints, projected identity and network paths are verified.
+
+| Setting                           | Meaning                                                                                                          |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `OD_POINTER_DDB_ENABLED`          | `0` (default) or `1`. Test only.                                                                                 |
+| `OD_POINTER_DDB_TABLE`            | `refly-test-od-release-pointers`                                                                                 |
+| `OD_POINTER_DDB_REGION`           | `us-east-1`                                                                                                      |
+| `OD_POINTER_DDB_READ_ROLE_ARN`    | Dedicated Test pointer reader role (not the archive role).                                                       |
+| `OD_DEPLOYMENT_ENV`               | Must be `test` when enabled.                                                                                     |
+| `OD_MOTION_STORE`, `OD_SHELL_DIR` | Installed immutable release files and compatible shell; the registry must enable `motionDelivery: "import-map"`. |
+
+On EKS, use the fixed Test `openmotion/od-platform-gateway` service account.
+The DynamoDB client assumes the dedicated reader role with the existing
+`AWS_WEB_IDENTITY_TOKEN_FILE` projected for STS. The S3 client continues to
+use its own archive reader role. Permit HTTPS egress to the regional STS and
+DynamoDB endpoints. For a local Test-only read integration, omit the role ARN
+and projected token settings and use an explicit authorized `AWS_PROFILE`.
+
+The document path refreshes on demand, at most once per two seconds per
+process, coalescing simultaneous reads. It uses a strongly consistent GetItem
+on `test#motion / current`, not the audit history or a cached file pointer.
+Stable and kill-selected fallback are the only eligible graphs; candidates
+are never selected even at weight 100. The latest compatible graph (including
+B4) remains available in memory on read failure. A cold failure or a valid
+new generation whose selected graph cannot be validated returns a non-cacheable 503. Once the latter is observed, the previous graph is no longer considered
+safe. Generation regressions cannot replace the last validated graph.
+There is no guarantee of observing a kill during a storage/STS partition;
+measure propagation and implement candidate lease/fallback before enabling
+candidate routing. A process restart loses its in-memory last-known graph.
+
+The existing release CLI can target the real table with `--table`,
+`--region`, `--environment test` and the authorized publisher identity, using
+generation CAS and transactional audit append. Run `status` for management
+reads; the gateway does not need Query or any write permission. Never
+bootstrap by copying a mutable pointer into the shell asset archive.
+
+For production, provision a separate table and dedicated roles only after
+Test verification, external audit delivery and the approval/activation gate;
+review network access, PITR restore, deletion protection and rollout recovery.
+No production table or runtime enablement is included here.

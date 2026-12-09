@@ -13,6 +13,8 @@ import {
   initialPointer,
   PointerConflict,
   readPointer,
+  readState,
+  type CurrentPointer,
   type AuditChange,
   type PointerKey,
   type PointerStore,
@@ -31,6 +33,56 @@ function payload(item: Item) {
   return JSON.parse(text) as unknown;
 }
 
+function itemKey(key: PointerKey, sk: string): Item {
+  return { pk: { S: `${key.environment}#${key.app}` }, sk: { S: sk } };
+}
+
+export type CurrentPointerReader = () => Promise<CurrentPointer>;
+
+export function dynamoCurrentReader(
+  client: Pick<DynamoDBClient, "send">,
+  table: string,
+  key: PointerKey,
+): CurrentPointerReader {
+  checkKey(key);
+  return async () => {
+    const { Item } = await client.send(
+      new GetItemCommand({
+        TableName: table,
+        Key: itemKey(key, "current"),
+        ConsistentRead: true,
+      }),
+      { abortSignal: AbortSignal.timeout(2_000) },
+    );
+    if (!Item) {
+      const { audit: _, ...current } = initialPointer(key);
+      return current;
+    }
+    const record = payload(Item);
+    const generation = Number(Item.generation?.N);
+    if (
+      !isRecord(record) ||
+      record.schema !== 2 ||
+      record.environment !== key.environment ||
+      record.app !== key.app ||
+      "audit" in record ||
+      !Number.isSafeInteger(generation) ||
+      generation <= 0 ||
+      record.generation !== generation
+    )
+      throw new Error("Invalid DynamoDB current pointer");
+    const state = readState(record);
+    if (
+      [state.stable, state.candidate, state.emergencyFallback].some(
+        (version) => version !== null && version !== "b4",
+      ) &&
+      (!state.approval || !state.hostFingerprint.length)
+    )
+      throw new Error("DynamoDB pointer requires approval and host fingerprints");
+    return { ...key, schema: 2, generation, ...state };
+  };
+}
+
 class DynamoPointerStore implements PointerStore {
   readonly client: Pick<DynamoDBClient, "send">;
   readonly table: string;
@@ -43,28 +95,10 @@ class DynamoPointerStore implements PointerStore {
     this.key = key;
   }
 
-  private itemKey(sk: string): Item {
-    return { pk: { S: `${this.key.environment}#${this.key.app}` }, sk: { S: sk } };
-  }
-
   async read() {
-    const { Item } = await this.client.send(
-      new GetItemCommand({
-        TableName: this.table,
-        Key: this.itemKey("current"),
-        ConsistentRead: true,
-      }),
-    );
-    if (!Item) return initialPointer(this.key);
-    const record = payload(Item);
-    const generation = Number(Item.generation?.N);
-    if (
-      !isRecord(record) ||
-      !Number.isSafeInteger(generation) ||
-      generation <= 0 ||
-      record.generation !== generation
-    )
-      throw new Error("Invalid DynamoDB pointer generation");
+    const record = await dynamoCurrentReader(this.client, this.table, this.key)();
+    const generation = record.generation;
+    if (generation === 0) return initialPointer(this.key);
     const audit: unknown[] = [];
     let cursor: QueryCommandInput["ExclusiveStartKey"];
     do {
@@ -74,7 +108,7 @@ class DynamoPointerStore implements PointerStore {
           ConsistentRead: true,
           KeyConditionExpression: "pk = :pk AND sk BETWEEN :first AND :last",
           ExpressionAttributeValues: {
-            ":pk": this.itemKey("current").pk!,
+            ":pk": itemKey(this.key, "current").pk!,
             ":first": { S: auditKey(1) },
             ":last": { S: auditKey(generation) },
           },
@@ -102,7 +136,7 @@ class DynamoPointerStore implements PointerStore {
               Put: {
                 TableName: this.table,
                 Item: {
-                  ...this.itemKey("current"),
+                  ...itemKey(this.key, "current"),
                   generation: { N: String(next.generation) },
                   payload: { S: JSON.stringify(record) },
                 },
@@ -117,7 +151,7 @@ class DynamoPointerStore implements PointerStore {
               Put: {
                 TableName: this.table,
                 Item: {
-                  ...this.itemKey(auditKey(next.generation)),
+                  ...itemKey(this.key, auditKey(next.generation)),
                   payload: { S: JSON.stringify(audit.at(-1)) },
                 },
                 ConditionExpression: "attribute_not_exists(pk)",

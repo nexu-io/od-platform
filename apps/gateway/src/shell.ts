@@ -159,10 +159,14 @@ export function serveShell<E extends Env>(
         notFound ? undefined : motion,
       );
       if (!rendered && headers?.releaseId)
-        rendered = { html, preload: [], importMapHash: undefined };
+        rendered = { html, preload: [], unavailable: false, importMapHash: undefined };
     }
     let response: Response | void;
     if (rendered) {
+      if (rendered.unavailable)
+        return c.html(withReleaseMeta(unavailablePage, headers?.releaseId), 503, {
+          "Cache-Control": "no-store",
+        });
       const html = withReleaseMeta(rendered.html, headers?.releaseId);
       response = c.newResponse(c.req.method === "HEAD" ? null : html, notFound ? 404 : 200, {
         "Content-Length": String(Buffer.byteLength(html)),

@@ -1,0 +1,56 @@
+import { isDeepStrictEqual } from "node:util";
+import type { CurrentPointerReader } from "./dynamo.ts";
+import type { CurrentPointer } from "./model.ts";
+
+const refreshMs = 2_000;
+const mismatch = { mismatch: true, unavailable: true } as const;
+
+export function refreshingPointer<T>(
+  read: CurrentPointerReader,
+  validate: (pointer: CurrentPointer) => Promise<T>,
+  clock = () => performance.now(),
+) {
+  let observed: CurrentPointer | undefined;
+  let lastSafe: { value: T } | undefined;
+  let nextRefresh = -Infinity;
+  let inFlight: Promise<T | typeof mismatch> | undefined;
+
+  async function refresh() {
+    let pointer: CurrentPointer;
+    try {
+      pointer = await read();
+    } catch {
+      console.warn("od-platform gateway: DynamoDB pointer read failed");
+      return lastSafe ? lastSafe.value : mismatch;
+    }
+    if (
+      observed &&
+      (pointer.generation < observed.generation ||
+        (pointer.generation === observed.generation && !isDeepStrictEqual(pointer, observed)))
+    ) {
+      console.warn("od-platform gateway: DynamoDB pointer regression rejected");
+      return lastSafe ? lastSafe.value : mismatch;
+    }
+    observed = pointer;
+    try {
+      const value = await validate(pointer);
+      lastSafe = { value };
+      return value;
+    } catch {
+      // A confirmed newer pointer may revoke the previous graph, especially on kill.
+      lastSafe = undefined;
+      console.warn("od-platform gateway: DynamoDB pointer selected graph unavailable");
+      return mismatch;
+    }
+  }
+
+  return () => {
+    if (inFlight) return inFlight;
+    if (clock() < nextRefresh) return Promise.resolve(lastSafe ? lastSafe.value : mismatch);
+    inFlight = refresh().finally(() => {
+      nextRefresh = clock() + refreshMs;
+      inFlight = undefined;
+    });
+    return inFlight;
+  };
+}
