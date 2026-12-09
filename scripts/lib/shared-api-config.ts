@@ -11,7 +11,7 @@ type Entry = {
 };
 type Schema = { path: string; bootstrap?: true };
 type PackageConfig = {
-  directory: string;
+  directory: "contracts" | "shell-sdk";
   entries: readonly Entry[];
   schemas: readonly Schema[];
 };
@@ -41,6 +41,19 @@ export function sharedApiConfig(root: string, config = packages) {
     const manifest: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!isRecord(manifest) || manifest.name !== `@opendesignai/${pkg.directory}`)
       throw new Error(`Invalid shared API manifest ${path}`);
+    for (const { subpath, stem, sources, bootstrap } of pkg.entries) {
+      if (
+        !/^[a-z][a-z0-9-]*$/.test(stem) ||
+        (subpath === "." ? stem !== "index" || bootstrap : subpath !== `./${stem}`) ||
+        !/^src(?:\/[A-Za-z0-9_-]+)*$/.test(sources)
+      )
+        throw new Error(`Invalid shared API entry configuration ${subpath}`);
+    }
+    if (new Set(pkg.entries.map(({ stem }) => stem)).size !== pkg.entries.length)
+      throw new Error(`Duplicate shared API declaration stem ${path}`);
+    for (const { path: schema } of pkg.schemas)
+      if (!/^schema\/[a-z0-9][a-z0-9.-]*\.json$/.test(schema))
+        throw new Error(`Invalid shared API schema path ${schema}`);
     const exports = Object.fromEntries([
       ...pkg.entries.map(({ subpath, stem }) => [
         subpath,

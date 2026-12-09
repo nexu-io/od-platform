@@ -58,6 +58,25 @@ describe("shared package API configuration", () => {
       ]),
     ).toHaveLength(2);
   });
+  it("rejects ambiguous entry stems and schema paths", () => {
+    const [contracts] = sharedApiConfig(root);
+    expect(() =>
+      sharedApiConfig(root, [
+        {
+          ...contracts!,
+          entries: [...contracts!.entries, { subpath: "./index", stem: "index", sources: "src" }],
+        },
+      ]),
+    ).toThrow("Duplicate shared API declaration stem");
+    expect(() =>
+      sharedApiConfig(root, [
+        {
+          ...contracts!,
+          schemas: [{ path: "schema/../other.json" }],
+        },
+      ]),
+    ).toThrow("Invalid shared API schema path");
+  });
   it("rejects missing or redirected existing exports", () => {
     using temporary = tempDirectory("od-api-config-");
     const { edit } = fixture(temporary.path);

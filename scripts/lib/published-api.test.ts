@@ -33,7 +33,8 @@ type BaselineDefect =
   | "missing-schema"
   | "bad-schema"
   | "non-object-schema"
-  | "missing-export";
+  | "missing-export"
+  | "changed-export";
 
 async function fixture(root: string, defect?: BaselineDefect) {
   const baseline = join(root, "baseline");
@@ -84,6 +85,19 @@ async function fixture(root: string, defect?: BaselineDefect) {
       if (defect === "missing-schema") rmSync(schema);
       if (defect === "bad-schema") writeFileSync(schema, '{"type":42}');
       if (defect === "non-object-schema") writeFileSync(schema, "42");
+      if (defect === "changed-export") {
+        writeFileSync(
+          join(packedRoot, "package.json"),
+          JSON.stringify({
+            name: "@opendesignai/contracts",
+            version: "0.1.0-alpha.1",
+            exports: {
+              ...exports,
+              "./testing": { types: "./dist/testing.d.ts", default: "./dist/old-testing.js" },
+            },
+          }),
+        );
+      }
       if (defect === "missing-export") {
         const { ["./testing"]: _removed, ...remaining } = exports;
         writeFileSync(
@@ -451,6 +465,14 @@ it("checks published package exports and manifest schema constraints", async () 
   const removed = await check();
   expect(removed.status).toBe(1);
   expect(removed.stderr).toContain("shared API exports → ./testing");
+});
+
+it("compares the actual published export even with a valid current configuration", async () => {
+  using workspace = tempDirectory("published-api-");
+  const { check } = await fixture(workspace.path, "changed-export");
+  const result = await check("--update");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("changed or removed package export ./testing");
 });
 
 it("uses an alpha-only registry record even when the candidate has a newer version", async () => {

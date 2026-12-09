@@ -39,3 +39,14 @@ it("reports an unknown explicit base as a failed API comparison", () => {
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(`API base check failed: base commit ${base} not found`);
 });
+
+it("reports invalid CLI arguments before reading package manifests", () => {
+  using workspace = tempDirectory("check-api-args-");
+  const script = fileURLToPath(new URL("./check-api.ts", import.meta.url));
+  const result = spawnSync(process.execPath, [script, "--unknown"], {
+    cwd: workspace.path,
+    encoding: "utf8",
+  });
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain("usage:");
+});

@@ -51,6 +51,13 @@ type Base = { skip: string } | { error: string } | { sha: string; label: string 
  * size budget (800 lines) is split into parts by the source module each declaration comes
  * from; the first part also takes anything it cannot place.
  */
+let args;
+try {
+  args = parseApiArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(`check-api: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
+  process.exit(2);
+}
 const ENTRIES: Entry[] = sharedApiConfig(process.cwd()).flatMap((pkg) => {
   const root = `packages/${pkg.directory}`;
   return pkg.entries.map(({ subpath, stem, sources }) => {
@@ -93,13 +100,6 @@ const RENAMED_PACKAGES: [string, string][] = [
 const API_DIRS = [...new Set(ENTRIES.flatMap((e) => e.parts.map((p) => dirname(p.snapshot))))];
 const SNAPSHOT_FILE = /\.api\.d\.ts$/;
 
-let args;
-try {
-  args = parseApiArgs(process.argv.slice(2));
-} catch (error) {
-  console.error(`check-api: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
-  process.exit(2);
-}
 let failed = false;
 
 const built = new Map<string, { parts: Snapshot[]; api: Api }>();
