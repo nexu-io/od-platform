@@ -137,7 +137,11 @@ od-app preview revoke --endpoint https://od-pr-control.powerformer.net \
   --repo owner/product --pr 42 --sha "$PR_SHA" --token-file "$CONTROL_TOKEN_FILE"
 ```
 
-The CLI never sends credentials to arbitrary URLs or follows redirects. The
+The CLI never sends credentials to arbitrary URLs or follows redirects.
+When the control origin is protected by an exact-host Access service-auth
+policy, provide both `--access-client-id-file` and
+`--access-client-secret-file` from the trusted controller's credential store.
+The gateway control token remains mandatory and independent. The
 same PR and SHA with the same signed graph/Access/base binding returns the
 existing URL and original expiry; bytes are not overwritten. A different SHA
 requires a new valid receipt and a compare-and-swap of that PR's record.
