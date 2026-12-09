@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { json, sha256 } from "./contract-index.ts";
 
 type Identity = { version: string; integrity: string; tarballSha256: string };
@@ -10,18 +11,29 @@ export function releaseEvidenceFixture(
     exports: {},
   },
   files: Record<string, string> = { "dist/index.d.ts": "a".repeat(64), LICENSE: "a".repeat(64) },
+  drift?: "missing" | "extra" | "version" | "edge",
 ) {
   const name = "@opendesignai/contracts";
   const sdk = "@opendesignai/shell-sdk";
   const { version } = identity;
   const hash = "a".repeat(64);
   const commit = "b".repeat(40);
-  const identities = { [name]: identity, [sdk]: { ...identity, tarballSha256: "d".repeat(64) } };
+  const identities: Record<string, Identity> = {
+    [name]: identity,
+    [sdk]: {
+      ...identity,
+      version: drift === "version" ? "2.0.0" : version,
+      integrity: `sha512-${createHash("sha512").update("fixture-sdk").digest("base64")}`,
+      tarballSha256: "d".repeat(64),
+    },
+  };
+  if (drift === "missing") delete identities[sdk];
+  if (drift === "extra") identities["@opendesignai/extra"] = identity;
   const entries = Object.entries(identities).map(([pkg, details]) => {
     const basename = pkg.split("/").at(-1);
-    const dependencies = pkg === sdk ? { [name]: version } : {};
+    const dependencies = pkg === sdk ? { [name]: drift === "edge" ? "2.0.0" : version } : {};
     const producer = {
-      version,
+      version: details.version,
       manifest: `packages/${basename}/package.json`,
       exports: packageJson.exports,
       dependencies,
@@ -31,8 +43,11 @@ export function releaseEvidenceFixture(
     };
     const api = { "dist/index.d.ts": files["dist/index.d.ts"] };
     const manifest = {
-      version,
-      packageJson: pkg === name ? packageJson : { ...packageJson, name: pkg, dependencies },
+      version: details.version,
+      packageJson:
+        pkg === name
+          ? packageJson
+          : { ...packageJson, name: pkg, dependencies, version: details.version },
       apiSnapshots: {},
       api,
       files,

@@ -16,18 +16,18 @@ export function receiptTimestamp(value: unknown) {
   return time;
 }
 
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
+export function canonicalReceiptValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalReceiptValue);
   if (isRecord(value))
     return Object.fromEntries(
       Object.keys(value)
         .toSorted()
-        .map((key) => [key, canonical(value[key])]),
+        .map((key) => [key, canonicalReceiptValue(value[key])]),
     );
   return value;
 }
 
-function checkEvent(receipt: Record<string, unknown>) {
+export function checkCandidateEvent(receipt: Record<string, unknown>) {
   const { sourceRef, deliveries } = receipt;
   if (!isRecord(sourceRef) || !Array.isArray(deliveries))
     throw new Error("Expected source and delivery identity");
@@ -93,8 +93,8 @@ export function buildCandidateReceipt(
   const validate = new Ajv2020({ strict: true, allErrors: true }).compile(schema);
   if (!validate(receipt))
     throw new Error(`Invalid candidate receipt: ${JSON.stringify(validate.errors)}`);
-  const orderedDeliveries = checkEvent(receipt);
-  return canonical({
+  const orderedDeliveries = checkCandidateEvent(receipt);
+  return canonicalReceiptValue({
     ...receipt,
     deliveries: orderedDeliveries,
     requiredCheckRunIds: (receipt.requiredCheckRunIds as number[]).toSorted((a, b) => a - b),
