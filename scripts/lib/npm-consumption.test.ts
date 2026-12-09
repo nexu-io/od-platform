@@ -1,9 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { json, sha256 } from "./contract-index.ts";
+import { npmConsumptionFixture } from "./npm-consumption-fixture.ts";
 import { verifyNpmConsumption } from "./npm-consumption.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
@@ -12,36 +11,7 @@ const version = "1.0.0";
 const lockPath = `node_modules/${name}`;
 
 function fixture(root: string) {
-  const packed = join(root, "package");
-  mkdirSync(packed);
-  writeFileSync(
-    join(packed, "package.json"),
-    json({ name, version, exports: { "./package.json": "./package.json" } }),
-  );
-  const tarball = join(root, "contracts.tgz");
-  execFileSync("env", ["COPYFILE_DISABLE=1", "tar", "-czf", tarball, "-C", root, "package"]);
-  const bytes = readFileSync(tarball);
-  const approved = {
-    version,
-    integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
-    tarballSha256: sha256(bytes),
-  };
-  const consumer = join(root, "consumer");
-  mkdirSync(consumer);
-  writeFileSync(
-    join(consumer, "package.json"),
-    json({
-      name: "fixture-consumer",
-      version: "1.0.0",
-      private: true,
-      devDependencies: { [name]: "file:../contracts.tgz" },
-    }),
-  );
-  execFileSync(
-    "bash",
-    ["-e", "-c", "npm install --offline --ignore-scripts --no-audit --no-fund"],
-    { cwd: consumer, stdio: "pipe" },
-  );
+  const { consumer, approved, tarball } = npmConsumptionFixture(root, name, version);
   const lockfile = join(consumer, "package-lock.json");
   const edit = (change: (lock: { packages: Record<string, Record<string, unknown>> }) => void) => {
     const lock = JSON.parse(readFileSync(lockfile, "utf8")) as {
