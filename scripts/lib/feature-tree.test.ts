@@ -5,33 +5,13 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import schema from "../../registry/feature-tree.schema.json";
 import { CAPABILITY_ID_PATTERN } from "../../packages/contracts/src/capability-id.ts";
-import type { FeatureNode, FeatureTree } from "../../registry/feature-tree-types.ts";
+import type { FeatureNode } from "../../registry/feature-tree-types.ts";
+import { featureTreeFixture } from "../fixtures/feature-tree.ts";
 import { validateFeatureTree } from "./feature-tree.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
 const today = "2027-01-31";
-const ids = ["example", "example.save", "example.persist", "example.get"] as const;
-function fixture(): FeatureTree {
-  const kinds = ["product", "capability", "feature", "subfeature"] as const;
-  return {
-    schemaVersion: 1,
-    parentDeny: "deny-descendants",
-    tombstones: [],
-    nodes: ids.map((nodeId, i) => ({
-      nodeId,
-      productId: "example",
-      parentId: ids[i - 1] ?? null,
-      kind: kinds[i]!,
-      name: nodeId,
-      controlPlane: i < 2 ? "group" : "runtime",
-      ...(i === 1 ? { capabilityRef: "cloudSave@1" as const } : {}),
-      owner: "fixture-team",
-      cardRef: "plane:00000000-0000-4000-8000-000000000001",
-      reviewAt: today,
-      status: "development",
-    })),
-  };
-}
+const fixture = () => featureTreeFixture(today);
 
 const empty = { ...fixture(), nodes: [] };
 
