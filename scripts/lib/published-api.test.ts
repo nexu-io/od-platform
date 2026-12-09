@@ -658,17 +658,27 @@ console.log(JSON.stringify(await buildGatewayInventory(${JSON.stringify(workspac
   expect(incomplete.status).toBe(1);
   expect(incomplete.stderr).toContain("Missing contracts API snapshots");
   writeFileSync(missingSnapshot, contents);
-  const extraSnapshot = join(workspace.path, "packages/contracts/api/contracts-extra.api.d.ts");
-  writeFileSync(extraSnapshot, contents);
-  const stray = await run(driver);
-  expect(stray.status).toBe(1);
-  expect(stray.stderr).toContain("contracts API snapshots");
-  expect(stray.stderr).toContain("contracts-extra.api.d.ts");
-  rmSync(extraSnapshot);
   rmSync(join(workspace.path, "baseline/shell-sdk.tgz"));
   const unavailable = await run(driver);
   expect(unavailable.status).toBe(1);
   expect(unavailable.stderr).toContain(
     "Cannot retrieve published tarball for @opendesignai/shell-sdk@0.1.0-alpha.1",
   );
+});
+
+it("rejects a stray snapshot in the configured shared package inventory", async () => {
+  using workspace = tempDirectory("published-api-");
+  const { check, run } = await fixture(workspace.path);
+  expect((await check("--update")).status).toBe(0);
+  const extraSnapshot = join(workspace.path, "packages/contracts/api/contracts-extra.api.d.ts");
+  writeFileSync(extraSnapshot, declaration);
+  const driver = join(workspace.path, "inventory.mjs");
+  writeFileSync(
+    driver,
+    `import { sharedPackageInventory } from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, "shared-package-inventory.ts")).href)};\nawait sharedPackageInventory(${JSON.stringify(workspace.path)});\n`,
+  );
+  const stray = await run(driver);
+  expect(stray.status).toBe(1);
+  expect(stray.stderr).toContain("contracts API snapshots");
+  expect(stray.stderr).toContain("contracts-extra.api.d.ts");
 });
