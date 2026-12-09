@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
+import sourceSchema from "../../registry/contract-index.schema.json" with { type: "json" };
 import { isRecord } from "../../registry/motion-delivery.ts";
 import {
   assertIndex,
@@ -16,6 +18,7 @@ import { readCatalog } from "./packed-fixture.ts";
 type SourceIndex = ReturnType<typeof verifySourceIndex>;
 type Producer = SourceIndex["producers"][string];
 type Hashes = Record<string, string>;
+const sourceShape = new Ajv2020({ strict: true }).compile<SourceIndex>(sourceSchema);
 
 function tree(root: string, relative: string): string[] {
   return readdirSync(join(root, relative), { withFileTypes: true }).flatMap((entry) => {
@@ -226,6 +229,53 @@ function validIntegrity(value: unknown) {
   return typeof value === "string" && /^sha512-[A-Za-z0-9+/]{86}==$/.test(value);
 }
 
+function hashes(value: unknown, label: string): Hashes {
+  if (
+    !isRecord(value) ||
+    Object.entries(value).some(
+      ([path, hash]) =>
+        !/^(?:LICENSE|(?:dist|schema)\/(?:[\w.@+-]+\/)*[\w.@+-]+)$/.test(path) ||
+        path.split("/").some((part) => part === "." || part === "..") ||
+        typeof hash !== "string" ||
+        !/^[a-f0-9]{64}$/.test(hash),
+    )
+  )
+    throw new Error(`Invalid release hashes: ${label}`);
+  return value as Hashes;
+}
+
+function validateManifestEntry(source: SourceIndex, name: string, entry: Record<string, unknown>) {
+  assertIndex(
+    ["api", "apiSnapshots", "files", "packageJson", "version"],
+    Object.keys(entry).toSorted(),
+    `${name}: release manifest fields`,
+  );
+  const producer = source.producers[name];
+  if (!Object.hasOwn(source.producers, name) || !producer || !isRecord(entry.packageJson))
+    throw new Error(`${name}: invalid source producer or manifest`);
+  verifyProducer(source, name, entry.packageJson);
+  assertIndex(producer.version, entry.version, `${name}: release manifest version`);
+  assertIndex(producer.apiSnapshots, entry.apiSnapshots, `${name}: API snapshots`);
+  const files = hashes(entry.files, name);
+  const api = apiFiles(files);
+  if (!Object.keys(api).length || !Object.hasOwn(files, "LICENSE"))
+    throw new Error(`${name}: missing release API or license`);
+  assertIndex(api, entry.api, `${name}: release API`);
+  const prefix = `${posix.dirname(producer.manifest)}/`;
+  const schemas = Object.fromEntries(
+    Object.entries(producer.schemas).map(([path, hash]) => {
+      if (!path.startsWith(`${prefix}schema/`))
+        throw new Error(`${name}: invalid source schema path ${path}`);
+      return [path.slice(prefix.length), hash];
+    }),
+  );
+  assertIndex(
+    schemas,
+    Object.fromEntries(Object.entries(files).filter(([file]) => file.startsWith("schema/"))),
+    `${name}: release schemas`,
+  );
+}
+
 export function findReleaseIndex(commit: string, integrity: string, indexes: unknown[]) {
   if (!/^[a-f0-9]{40}$/.test(commit) || !validIntegrity(integrity))
     throw new Error("Expected a full Git commit SHA and npm SHA-512 integrity");
@@ -242,8 +292,14 @@ export function findReleaseIndex(commit: string, integrity: string, indexes: unk
       `Expected one contract index for ${commit} + ${integrity}; found ${matches.length}`,
     );
   const index = matches[0];
-  if (!isRecord(index) || !isRecord(index.packages) || !isRecord(index.sourceIndex))
+  if (!isRecord(index) || !isRecord(index.packages) || !sourceShape(index.sourceIndex))
     throw new Error("contract-index.json: invalid release index or sourceIndex");
+  const source = index.sourceIndex;
+  assertIndex(
+    ["commit", "packages", "releaseManifestSha256", "schema", "sourceIndex", "sourceIndexSha256"],
+    Object.keys(index).toSorted(),
+    "release index fields",
+  );
   assertIndex(
     sha256(json(index.sourceIndex)),
     index.sourceIndexSha256,
@@ -266,6 +322,7 @@ export function findReleaseIndex(commit: string, integrity: string, indexes: unk
         tarballSha256: _tarballSha256,
         ...manifest
       } = pkg;
+      validateManifestEntry(source, name, manifest);
       return [name, manifest];
     }),
   );
