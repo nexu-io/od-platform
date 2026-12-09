@@ -1,0 +1,92 @@
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { json } from "./contract-index.ts";
+import { sharedApiConfig } from "./shared-api-config.ts";
+import { tempDirectory } from "./temp-directory.ts";
+
+const root = resolve(import.meta.dirname, "../..");
+
+function fixture(path: string) {
+  for (const { directory } of sharedApiConfig(root)) {
+    const target = join(path, "packages", directory);
+    mkdirSync(target, { recursive: true });
+    cpSync(join(root, "packages", directory, "package.json"), join(target, "package.json"));
+  }
+  const manifestPath = join(path, "packages/contracts/package.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    exports: Record<string, unknown>;
+  };
+  return {
+    edit(change: (exports: Record<string, unknown>) => void) {
+      change(manifest.exports);
+      writeFileSync(manifestPath, json(manifest));
+    },
+  };
+}
+
+describe("shared package API configuration", () => {
+  it("matches all existing exports exactly", () => {
+    expect(sharedApiConfig(root).flatMap((pkg) => pkg.entries.map((entry) => entry.stem))).toEqual([
+      "index",
+      "testing",
+      "index",
+      "react",
+    ]);
+  });
+  it("requires an explicit configuration for a new typed entry and schema", () => {
+    using temporary = tempDirectory("od-api-config-");
+    const { edit } = fixture(temporary.path);
+    const config = sharedApiConfig(temporary.path);
+    edit((exports) => {
+      exports["./runtime"] = { types: "./dist/runtime.d.ts", default: "./dist/runtime.js" };
+      exports["./schema/runtime.v1.json"] = "./schema/runtime.v1.json";
+    });
+    expect(() => sharedApiConfig(temporary.path)).toThrow("stale or unknown key ./runtime");
+    const [contracts, sdk] = config;
+    expect(
+      sharedApiConfig(temporary.path, [
+        {
+          ...contracts!,
+          entries: [
+            ...contracts!.entries,
+            { subpath: "./runtime", stem: "runtime", sources: "src", bootstrap: true },
+          ],
+          schemas: [...contracts!.schemas, { path: "schema/runtime.v1.json", bootstrap: true }],
+        },
+        sdk!,
+      ]),
+    ).toHaveLength(2);
+  });
+  it("rejects ambiguous entry stems and schema paths", () => {
+    const [contracts] = sharedApiConfig(root);
+    expect(() =>
+      sharedApiConfig(root, [
+        {
+          ...contracts!,
+          entries: [...contracts!.entries, { subpath: "./index", stem: "index", sources: "src" }],
+        },
+      ]),
+    ).toThrow("Duplicate shared API declaration stem");
+    expect(() =>
+      sharedApiConfig(root, [
+        {
+          ...contracts!,
+          schemas: [{ path: "schema/../other.json" }],
+        },
+      ]),
+    ).toThrow("Invalid shared API schema path");
+  });
+  it("rejects missing or redirected existing exports", () => {
+    using temporary = tempDirectory("od-api-config-");
+    const { edit } = fixture(temporary.path);
+    edit((exports) => {
+      delete exports["./testing"];
+    });
+    expect(() => sharedApiConfig(temporary.path)).toThrow("shared API exports → ./testing");
+    edit((exports) => {
+      exports["./testing"] = { types: "./dist/elsewhere.d.ts", default: "./dist/testing.js" };
+    });
+    expect(() => sharedApiConfig(temporary.path)).toThrow("./testing → types");
+  });
+});

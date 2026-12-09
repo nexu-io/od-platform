@@ -137,7 +137,11 @@ od-app preview revoke --endpoint https://od-pr-control.powerformer.net \
   --repo owner/product --pr 42 --sha "$PR_SHA" --token-file "$CONTROL_TOKEN_FILE"
 ```
 
-The CLI never sends credentials to arbitrary URLs or follows redirects. The
+The CLI never sends credentials to arbitrary URLs or follows redirects.
+When the control origin is protected by an exact-host Access service-auth
+policy, provide both `--access-client-id-file` and
+`--access-client-secret-file` from the trusted controller's credential store.
+The gateway control token remains mandatory and independent. The
 same PR and SHA with the same signed graph/Access/base binding returns the
 existing URL and original expiry; bytes are not overwritten. A different SHA
 requires a new valid receipt and a compare-and-swap of that PR's record.
@@ -183,3 +187,16 @@ non-mutation, and desktop/production negative controls. The local tests use
 synthetic signatures and source metadata; they are not evidence of a deployed
 Access binding. A real Access sign-in and origin protection test is a separate
 acceptance gate.
+
+## Initial mock graph build
+
+The main-only `pr-preview-build.yml` workflow accepts a same-repository open
+PR, its exact SHA and the reviewed fixed Test baseline digest (with `sha256:` prefix). The first pilot
+allows at most 100 changed files, only Markdown documentation and the standalone mock frontend under
+`fixtures/pr-preview/`. It copies the two regular graph files at that SHA
+without executing candidate code; the graph has no external application
+dependencies or service calls. It emits a single immutable artifact with
+`graph/` and trusted `provenance.json` metadata. The workflow has no signing,
+publication or cloud write credentials. This narrow allowlist is not a general
+product build; wider frontend PR composition requires its own reviewed build
+and pinned dependency graph.

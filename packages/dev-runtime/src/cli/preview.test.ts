@@ -52,6 +52,32 @@ it("passes only the selected signed CI artifact to the approved control origin",
       "approved HTTPS",
     );
     expect(controller).toHaveBeenCalledTimes(3);
+    const serviceFiles = [
+      "--access-client-id-file",
+      tokenPath,
+      "--access-client-secret-file",
+      tokenPath,
+    ];
+    await expect(
+      previewCommand(["status", ...args, ...serviceFiles.slice(0, 2)], controller),
+    ).rejects.toThrow("both file paths");
+    await expect(
+      previewCommand(["status", ...broken, ...serviceFiles], controller),
+    ).rejects.toThrow("approved HTTPS");
+    const alternate = args.map((arg) =>
+      arg === endpoint ? "https://od-pr-control.other.powerformer.net" : arg,
+    );
+    await expect(
+      previewCommand(["status", ...alternate, ...serviceFiles], controller),
+    ).rejects.toThrow("fixed Test control origin");
+    await previewCommand(["status", ...args, ...serviceFiles], controller);
+    const serviceRequest = controller.mock.lastCall?.[1];
+    const serviceHeaders = new Headers(serviceRequest?.headers);
+    expect(serviceHeaders.get("CF-Access-Client-Id")).toBe(token);
+    expect(serviceHeaders.get("CF-Access-Client-Secret")).toBe(token);
+    expect(serviceHeaders.get("Authorization")).toBe(`Bearer ${token}`);
+    expect(serviceRequest?.redirect).toBe("error");
+    expect(controller).toHaveBeenCalledTimes(4);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

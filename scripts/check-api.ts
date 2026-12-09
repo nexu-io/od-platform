@@ -35,6 +35,7 @@ import { format, type FormatConfig } from "oxfmt";
 import { USAGE, parseApiArgs } from "./lib/api-args.ts";
 import { apiOf, compareApis, splitStatements, type Api } from "./lib/api-diff.ts";
 import { checkPublishedApi } from "./lib/published-api.ts";
+import { sharedApiConfig } from "./lib/shared-api-config.ts";
 
 type Entry = {
   entry: string;
@@ -50,42 +51,43 @@ type Base = { skip: string } | { error: string } | { sha: string; label: string 
  * size budget (800 lines) is split into parts by the source module each declaration comes
  * from; the first part also takes anything it cannot place.
  */
-const ENTRIES: Entry[] = [
-  {
-    entry: "@opendesignai/contracts",
-    declarations: "packages/contracts/dist/index.d.ts",
-    sources: "packages/contracts/src",
-    parts: [
-      {
-        snapshot: "packages/contracts/api/contracts.api.d.ts",
-        title: "declarations from src/ outside src/capabilities/",
-      },
-      {
-        snapshot: "packages/contracts/api/contracts-capabilities.api.d.ts",
-        title: "declarations from src/capabilities/",
-        match: (file) => file.startsWith("packages/contracts/src/capabilities/"),
-      },
-    ],
-  },
-  {
-    entry: "@opendesignai/contracts/testing",
-    declarations: "packages/contracts/dist/testing.d.ts",
-    sources: "packages/contracts/src/testing",
-    parts: [{ snapshot: "packages/contracts/api/contracts-testing.api.d.ts" }],
-  },
-  {
-    entry: "@opendesignai/shell-sdk",
-    declarations: "packages/shell-sdk/dist/index.d.ts",
-    sources: "packages/shell-sdk/src",
-    parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk.api.d.ts" }],
-  },
-  {
-    entry: "@opendesignai/shell-sdk/react",
-    declarations: "packages/shell-sdk/dist/react.d.ts",
-    sources: "packages/shell-sdk/src/react",
-    parts: [{ snapshot: "packages/shell-sdk/api/shell-sdk-react.api.d.ts" }],
-  },
-];
+let args;
+try {
+  args = parseApiArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(`check-api: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
+  process.exit(2);
+}
+const ENTRIES: Entry[] = sharedApiConfig(process.cwd()).flatMap((pkg) => {
+  const root = `packages/${pkg.directory}`;
+  return pkg.entries.map(({ subpath, stem, sources }) => {
+    const entry =
+      subpath === "."
+        ? `@opendesignai/${pkg.directory}`
+        : `@opendesignai/${pkg.directory}/${subpath.slice(2)}`;
+    const snapshot = `${root}/api/${pkg.directory}${subpath === "." ? "" : `-${stem}`}.api.d.ts`;
+    const parts =
+      pkg.directory === "contracts" && subpath === "."
+        ? [
+            {
+              snapshot,
+              title: "declarations from src/ outside src/capabilities/",
+            },
+            {
+              snapshot: `${root}/api/contracts-capabilities.api.d.ts`,
+              title: "declarations from src/capabilities/",
+              match: (file: string) => file.startsWith("packages/contracts/src/capabilities/"),
+            },
+          ]
+        : [{ snapshot }];
+    return {
+      entry,
+      declarations: `${root}/dist/${stem}.d.ts`,
+      sources: `${root}/${sources}`,
+      parts,
+    };
+  });
+});
 /**
  * Packages renamed before their first publication. Snapshots on a base from before the rename
  * spell the old names; the base is read under the new ones, so every declaration is still
@@ -98,13 +100,6 @@ const RENAMED_PACKAGES: [string, string][] = [
 const API_DIRS = [...new Set(ENTRIES.flatMap((e) => e.parts.map((p) => dirname(p.snapshot))))];
 const SNAPSHOT_FILE = /\.api\.d\.ts$/;
 
-let args;
-try {
-  args = parseApiArgs(process.argv.slice(2));
-} catch (error) {
-  console.error(`check-api: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
-  process.exit(2);
-}
 let failed = false;
 
 const built = new Map<string, { parts: Snapshot[]; api: Api }>();
