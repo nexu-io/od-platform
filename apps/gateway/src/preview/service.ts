@@ -17,7 +17,6 @@ import {
   type Selection,
   type Source,
 } from "./model.ts";
-import type { PreviewSource } from "./source.ts";
 import type { PreviewObjectStore } from "./store.ts";
 
 export interface PreviewServiceOptions {
@@ -28,7 +27,6 @@ export interface PreviewServiceOptions {
   controlToken: string;
   reservedAudiences: readonly string[];
   store: PreviewObjectStore;
-  source: PreviewSource;
   access: AccessVerifier;
   clock: () => number;
 }
@@ -74,10 +72,12 @@ function summary(receipt: Receipt, status: string) {
     pr,
     sha,
     run,
+    workflowId,
     artifact,
     artifactHash,
     sourceSha,
     host,
+    issuedAt,
     expiresAt,
     graphHash,
     accessAppId,
@@ -87,6 +87,7 @@ function summary(receipt: Receipt, status: string) {
   return {
     status,
     url: `https://${host}${PR_PREVIEW_PATH}/${sha}/index.html`,
+    issuedAt,
     expiresAt,
     audit: {
       environment,
@@ -95,6 +96,7 @@ function summary(receipt: Receipt, status: string) {
       pr,
       sha,
       run,
+      workflowId,
       artifact,
       artifactHash,
       sourceSha,
@@ -116,7 +118,6 @@ export function createPreviewService(options: PreviewServiceOptions) {
     controlToken,
     reservedAudiences,
     store,
-    source,
     access,
     clock,
   } = options;
@@ -178,12 +179,15 @@ export function createPreviewService(options: PreviewServiceOptions) {
       current.revision,
     );
   }
+  async function revoked(receipt: Receipt) {
+    return (await store.read(`revocations/${receipt.host}/${receipt.sha}`)) !== undefined;
+  }
   async function live(current: NonNullable<Awaited<ReturnType<typeof read>>>) {
     if (current.state.revoked) return false;
     if (
       !reservedAudiences.includes(current.receipt.accessAudience) &&
       current.receipt.expiresAt > clock() &&
-      (await source.current(current.receipt))
+      !(await revoked(current.receipt))
     )
       return true;
     await retire(current);
@@ -204,7 +208,7 @@ export function createPreviewService(options: PreviewServiceOptions) {
       return denied(409);
     return reply(summary(current.receipt, "active"));
   }
-  async function publish(selection: Selection, publisher: Source, value: Record<string, unknown>) {
+  async function publish(selection: Selection, value: Record<string, unknown>) {
     const { signed, receipt } = decode(value.receipt);
     if (
       receipt.repo !== selection.repo ||
@@ -218,8 +222,7 @@ export function createPreviewService(options: PreviewServiceOptions) {
     if (current?.receipt.sha === receipt.sha) return matching(current, receipt);
     if (current?.state.retired.includes(receipt.sha)) return denied(409);
     checkExpiry(receipt, clock());
-    if (!(await source.trustedRun(receipt, publisher)) || !(await source.current(receipt)))
-      return denied(403);
+    if (await revoked(receipt)) return denied(409);
     const audienceKey = `audiences/${receipt.accessAudience}`;
     const binding = Buffer.from(receipt.host);
     if (!(await store.write(audienceKey, binding))) {
@@ -240,7 +243,7 @@ export function createPreviewService(options: PreviewServiceOptions) {
       if (written.some((ok) => !ok)) return denied(409);
     }
     checkExpiry(receipt, clock());
-    if (!(await source.current(receipt))) return denied(409);
+    if (await revoked(receipt)) return denied(409);
     const retired = current ? [...current.state.retired, current.receipt.sha] : [];
     if (retired.length > 2_000) return denied(409);
     const cleanup = current ? [...new Set([...current.state.cleanup, current.receipt.sha])] : [];
@@ -264,7 +267,7 @@ export function createPreviewService(options: PreviewServiceOptions) {
     const selection = readSelection(value);
     const publisher = sources.find((item) => item.repo === selection.repo);
     if (!publisher) return denied(403);
-    if (path === "publish") return publish(selection, publisher, value);
+    if (path === "publish") return publish(selection, value);
     const current = await read(previewHost(publisher, selection.pr, domain));
     if (!current || current.receipt.sha !== selection.sha) return denied(404);
     if (path === "status")
@@ -303,6 +306,7 @@ export function createPreviewService(options: PreviewServiceOptions) {
       !object ||
       digest(object.bytes) !== hash ||
       receipt.expiresAt <= clock() ||
+      (await revoked(receipt)) ||
       (await store.read(recordKey(host)))?.revision !== current.revision
     )
       return denied(404);

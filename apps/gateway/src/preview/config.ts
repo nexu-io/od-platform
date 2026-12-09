@@ -7,7 +7,6 @@ import type { readPreviewSettings } from "../env.ts";
 import { accessVerifier } from "./access.ts";
 import { positiveInteger } from "./model.ts";
 import { createPreviewService } from "./service.ts";
-import { githubPreviewSource } from "./source.ts";
 import { filePreviewStore, s3PreviewStore } from "./store.ts";
 
 export async function loadPreview(settings: ReturnType<typeof readPreviewSettings>) {
@@ -19,7 +18,6 @@ export async function loadPreview(settings: ReturnType<typeof readPreviewSetting
     typeof raw.accessIssuer !== "string" ||
     typeof raw.publicKeyPath !== "string" ||
     typeof raw.controlTokenPath !== "string" ||
-    typeof raw.githubTokenPath !== "string" ||
     !Array.isArray(raw.sources) ||
     !Array.isArray(raw.reservedAudiences) ||
     !raw.reservedAudiences.every((value) => typeof value === "string") ||
@@ -90,7 +88,6 @@ export async function loadPreview(settings: ReturnType<typeof readPreviewSetting
     publicKey,
     controlToken: (await readFile(raw.controlTokenPath, "utf8")).trim(),
     store: objects ?? remote(),
-    source: githubPreviewSource(raw.githubTokenPath, fetch),
     access: accessVerifier(raw.accessIssuer, fetch, clock),
     clock,
   });
