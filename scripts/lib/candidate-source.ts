@@ -138,7 +138,7 @@ export function candidateCiMetadata(
   receiptTimestamp(pr.merged_at);
   return {
     mergedPr: numericId(pr.number),
-    mergeAt: pr.merged_at,
+    mergeAt: String(pr.merged_at),
     requiredCheckRunIds: verifiedCheckIds(
       commit,
       run,

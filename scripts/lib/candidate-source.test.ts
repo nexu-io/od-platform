@@ -100,4 +100,19 @@ describe("candidate source provenance", () => {
   ])("rejects invalid origin evidence %j", (change, diagnostic) => {
     expect(() => metadata({ ...input, ...change })).toThrow(diagnostic);
   });
+  it("validates trigger IDs and accepts organization-scoped required rules", () => {
+    expect(() => candidateCiMetadata("HEAD", 12, 2, input)).toThrow("full candidate commit SHA");
+    expect(() => candidateCiMetadata(commit, 0, 2, input)).toThrow("Invalid provider ID");
+    expect(() => candidateCiMetadata(commit, 12, Number.MAX_SAFE_INTEGER + 1, input)).toThrow(
+      "Invalid provider ID",
+    );
+    expect(
+      metadata({
+        ...input,
+        rules: [
+          { ...input.rules[0], ruleset_source_type: "Organization", ruleset_source: "nexu-io" },
+        ],
+      }),
+    ).toMatchObject({ requiredCheckRunIds: [20, 21] });
+  });
 });
