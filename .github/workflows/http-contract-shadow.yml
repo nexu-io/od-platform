@@ -60,7 +60,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install the checksum-pinned comparison tool
-        run: bash scripts/install-oasdiff.sh "$RUNNER_TEMP/oasdiff"
+        run: |
+          bash scripts/install-oasdiff.sh "$RUNNER_TEMP/oasdiff"
+          (cd "$RUNNER_TEMP/oasdiff" && sha256sum oasdiff_*.tar.gz) > "$SHADOW_DIR/tool-archive.sha256"
       - name: Compare exact contract bytes
         run: |
           node scripts/check-http-shadow.ts "$SHADOW_DIR/base.json" "$SHADOW_DIR/head.json" \
@@ -94,8 +96,15 @@ jobs:
           fi
           echo 'HTTP shadow infrastructure or control measurement failed; inspect retained artifacts. No enforce action.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: report
         if: always()
         with:
           name: http-shadow-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/http-shadow/
           if-no-files-found: error
+      - name: Link retained shadow evidence
+        if: always() && steps.report.outcome == 'success'
+        env:
+          REPORT_ID: ${{ steps.report.outputs.artifact-id }}
+          REPORT_DIGEST: ${{ steps.report.outputs.artifact-digest }}
+        run: printf 'Shadow report artifact %s, archive digest %s (advisory).\n' "$REPORT_ID" "$REPORT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
