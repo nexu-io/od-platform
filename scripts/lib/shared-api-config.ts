@@ -68,3 +68,13 @@ export function sharedApiConfig(root: string, config = packages) {
   }
   return config;
 }
+
+export function sharedPackFiles(pkg: PackageConfig): [string, ...string[]] {
+  const files = [
+    ...pkg.entries.flatMap(({ stem }) => [`dist/${stem}.js`, `dist/${stem}.d.ts`]),
+    ...pkg.schemas.map(({ path }) => path),
+    "package.json",
+  ];
+  if (!pkg.entries.length) throw new Error(`No typed entries configured for ${pkg.directory}`);
+  return [files[0]!, ...files.slice(1)];
+}
