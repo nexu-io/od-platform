@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { digest, identifier, record } from "./types.ts";
+import { digest, httpsOrigin, identifier, record } from "./types.ts";
 import type { Environment } from "./types.ts";
 
 function text(value: unknown): string {
@@ -17,18 +17,17 @@ function optionalName(value: unknown) {
   return value === undefined ? {} : { argo: name(value) };
 }
 
-function httpsOrigin(value: unknown) {
-  const url = new URL(text(value));
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  )
-    throw new Error("invalid catalog URL");
-  return url.origin;
+function origin(value: unknown) {
+  const url = httpsOrigin(value);
+  if (!url) throw new Error("invalid catalog URL");
+  return url;
+}
+
+function pin(value: unknown) {
+  if (value === undefined) return {};
+  const expectedDigest = digest(value);
+  if (!expectedDigest) throw new Error("invalid catalog digest");
+  return { expectedDigest };
 }
 
 function environment(value: unknown): Environment {
@@ -38,13 +37,12 @@ function environment(value: unknown): Environment {
     orbitApp: name(data.orbitApp),
     orbitEnvironment: name(data.orbitEnvironment),
     context: text(data.context),
+    cluster: name(data.cluster),
     namespace: name(data.namespace),
     ...optionalName(data.argo),
     gateway: name(data.gateway),
-    url: httpsOrigin(data.url),
-    ...(data.orbitTargetUrl === undefined
-      ? {}
-      : { orbitTargetUrl: httpsOrigin(data.orbitTargetUrl) }),
+    url: origin(data.url),
+    ...(data.orbitTargetUrl === undefined ? {} : { orbitTargetUrl: origin(data.orbitTargetUrl) }),
     ...(data.archive === undefined
       ? {}
       : { archive: { bucket: name(archive.bucket), region: name(archive.region) } }),
@@ -58,7 +56,7 @@ function environment(value: unknown): Environment {
             ...optionalName(app.argo),
             workload: name(app.workload),
             package: text(app.package),
-            ...(digest(app.expectedDigest) ? { expectedDigest: digest(app.expectedDigest)! } : {}),
+            ...pin(app.expectedDigest),
           },
         ];
       }),

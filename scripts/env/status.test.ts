@@ -1,9 +1,19 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDirectory } from "../lib/temp-directory.ts";
+import { loadCatalog } from "./catalog.ts";
 import { describe, expect, it } from "vitest";
-import { initialPointer } from "../../apps/gateway/src/pointers/model.ts";
+import {
+  advancePointer,
+  initialPointer,
+  readState,
+} from "../../apps/gateway/src/pointers/model.ts";
 import { MOTION_PRODUCT, MOTION_PACKAGE } from "../../registry/motion-delivery.ts";
 import { collect, differences, statusExit } from "./status.ts";
 import { promote } from "./promotion.ts";
+import { readArchive, readRelease } from "./release.ts";
+import { readWorkload } from "./workload.ts";
+import { record } from "./types.ts";
 import type { Environment, Readers, Scope } from "./types.ts";
 
 const image = "sha256:" + "a".repeat(64);
@@ -24,6 +34,7 @@ const config: Environment = {
   orbitApp: gatewayApp,
   orbitEnvironment: "test",
   context: "fixture",
+  cluster: "fixture-test",
   namespace: "fixture",
   argo: "gateway",
   gateway: "gateway",
@@ -37,6 +48,19 @@ const config: Environment = {
       package: MOTION_PACKAGE,
     },
   },
+};
+
+const prodConfig: Environment = {
+  ...config,
+  orbitEnvironment: "prod",
+  context: "fixture-prod",
+  cluster: "fixture-prod",
+  url: "https://prod.example",
+};
+const stageConfig: Environment = {
+  ...prodConfig,
+  url: "https://staging.example",
+  orbitTargetUrl: prodConfig.url,
 };
 
 type Options = {
@@ -53,6 +77,11 @@ type Options = {
   extraProduct?: boolean;
   argoDrift?: boolean;
   promotion?: unknown;
+  badArchiveDigest?: string;
+  badContractDigest?: string;
+  malformedArtifact?: boolean;
+  paged?: boolean;
+  trailingSlash?: boolean;
 };
 
 const metadata = (name: string) => ({
@@ -70,6 +99,9 @@ const owner = (kind: string, uid: string) => [{ kind, uid, controller: true }];
 function fakeReaders(environment: string, options: Options = {}): Readers {
   const gw = options.gatewayDigest ?? image;
   const scope = { environment, app: MOTION_PRODUCT };
+  const entity =
+    environment === "test" ? config : environment === "staging" ? stageConfig : prodConfig;
+  const orbitEnvironment = entity.orbitEnvironment;
   const observedAt = options.observedAt ?? at;
   return {
     now: () => now,
@@ -82,14 +114,21 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
         return {
           app: { id: app },
           targets: [
-            { environment_id: "test", config_json: { namespace: "fixture", url: config.url } },
+            {
+              environment_id: orbitEnvironment,
+              config_json: {
+                namespace: "fixture",
+                cluster: entity.cluster,
+                url: (entity.orbitTargetUrl ?? entity.url) + (options.trailingSlash ? "/" : ""),
+              },
+            },
           ],
           observations: options.unconfigured
             ? []
             : [
                 {
                   app_id: app,
-                  environment_id: "test",
+                  environment_id: orbitEnvironment,
                   health: "healthy",
                   observed_at: observedAt,
                   observed_digest: digest,
@@ -116,9 +155,14 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
             id: args[2],
             release_id: backend ? "rel_backend" : "rel_gateway",
             app_id: backend ? backendApp : gatewayApp,
-            environment_id: "test",
+            environment_id: orbitEnvironment,
             status: "succeeded",
           },
+        };
+      }
+      if (options.paged && args.includes("offset=0")) {
+        return {
+          items: Array.from({ length: 100 }, (_, i) => ({ id: "rel_old_" + i, app_id: app })),
         };
       }
       return {
@@ -129,7 +173,9 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
             digest,
             available: 1,
             test_verified: 1,
-            artifact_json: { images: { api: { digest: backendImage } } },
+            artifact_json: options.malformedArtifact
+              ? ""
+              : { images: { api: { digest: backendImage } } },
           },
         ],
       };
@@ -213,7 +259,14 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
       ],
     }),
     archive: async (_config, digest) =>
-      options.missingArchive ? null : { ...(manifest as object), releaseId: digest },
+      options.missingArchive
+        ? null
+        : {
+            ...(manifest as object),
+            releaseId: digest,
+            ...(options.badArchiveDigest === digest ? { products: {} } : {}),
+            ...(options.badContractDigest === digest ? { contractReport: image } : {}),
+          },
     async evidence(_scope, name) {
       if (name === "pointer")
         return options.pointerMissing
@@ -246,7 +299,7 @@ describe("environment status", () => {
     const b = await collect(
       fakeReaders("staging", { gatewayDigest: oldImage }),
       scope("staging"),
-      config,
+      stageConfig,
     );
     expect(a.state).toBe("matched");
     expect(a.evidence?.gateway.pods).toHaveLength(1);
@@ -280,20 +333,168 @@ describe("environment status", () => {
   });
 
   it("allows an explicitly configured distinct probe host for the same Orbit target", async () => {
-    const result = await collect(fakeReaders("staging"), scope("staging"), {
-      ...config,
-      url: "https://staging.example",
-      orbitTargetUrl: config.url,
-    });
+    const result = await collect(fakeReaders("staging"), scope("staging"), stageConfig);
     expect(result.state).toBe("matched");
+  });
+
+  it("rejects invalid configured backend digests", () => {
+    using temp = tempDirectory("od-env-catalog-");
+    const path = join(temp.path, "catalog.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        schema: 1,
+        environments: {
+          test: {
+            ...config,
+            apps: { [MOTION_PRODUCT]: { ...config.apps[MOTION_PRODUCT], expectedDigest: "bad" } },
+          },
+        },
+      }),
+    );
+    expect(() => loadCatalog(path)).toThrow("invalid catalog digest");
+  });
+
+  it("paginates releases and normalizes the target URL", async () => {
+    const result = await collect(
+      fakeReaders("test", { paged: true, trailingSlash: true }),
+      scope(),
+      config,
+    );
+    expect(result.state).toBe("matched");
+    expect(result.evidence?.orbit.release).toBe("rel_gateway");
+  });
+
+  it("keeps partial digest evidence for malformed Orbit artifacts", async () => {
+    const result = await collect(fakeReaders("test", { malformedArtifact: true }), scope(), config);
+    expect(result.state).toBe("unavailable");
+    expect(result.evidence?.orbit.desired).toBe(image);
+    expect(result.evidence?.backend.expected).toBeNull();
+  });
+
+  it("never compares stale or missing runtime evidence as matching", async () => {
+    const a = await collect(
+      fakeReaders("test", { pointerMissing: true, observedAt: staleAt }),
+      scope(),
+      config,
+    );
+    const b = await collect(
+      fakeReaders("staging", { pointerMissing: true, observedAt: staleAt }),
+      scope("staging"),
+      stageConfig,
+    );
+    const fields = differences([a, b])[0]?.fields;
+    for (const field of ["gateway", "hostFingerprints", "generation", "frontend"]) {
+      expect(fields?.find((item) => item.field === field)?.state).toBe("unavailable");
+    }
+  });
+
+  it("prioritizes missing desired identity over rolling", async () => {
+    const result = await readWorkload(
+      fakeReaders("test", { rolling: true }),
+      config,
+      "gateway",
+      "gateway",
+      null,
+    );
+    expect(result.state).toBe("unavailable");
+  });
+
+  it("accepts live hosts as a subset of the approved N/N-1 pointer cohort", async () => {
+    const env = scope();
+    const current = initialPointer(env);
+    const graph = "7".repeat(64);
+    const next = advancePointer(
+      current,
+      0,
+      {
+        ...readState(current),
+        stable: graph,
+        hostFingerprint: [host, "8".repeat(64)],
+        approval: "KASE-1",
+      },
+      { source: "release", actor: "fixture", reason: "fixture", at },
+    );
+    const base = fakeReaders("test");
+    const readers: Readers = {
+      ...base,
+      async evidence(s, name) {
+        if (name === "pointer") return { ...env, observedAt: at, pointer: next };
+        const runtime = record(await base.evidence(s, name));
+        return {
+          ...runtime,
+          pods: [{ ...record((runtime.pods as unknown[])[0]), generation: 1, active: graph }],
+        };
+      },
+    };
+    const result = await collect(readers, env, config);
+    expect(result.state).toBe("matched");
+    expect(result.evidence?.release.hosts).toEqual([host]);
+    expect(result.evidence?.release.pointer?.hostFingerprints).toHaveLength(2);
+  });
+
+  it("rejects conflicting B4 host fingerprints for the same image", async () => {
+    const base = fakeReaders("test");
+    const runtime = record(await base.evidence(scope(), "runtime"));
+    const entry = record((runtime.pods as unknown[])[0]);
+    const workload = await readWorkload(base, config, "gateway", "gateway", image);
+    const pod = workload.pods[0]!;
+    const readers: Readers = {
+      ...base,
+      evidence: async (s, name) =>
+        name === "runtime"
+          ? {
+              ...runtime,
+              pods: [entry, { ...entry, uid: "second-pod", hostFingerprint: "8".repeat(64) }],
+            }
+          : base.evidence(s, name),
+    };
+    const archived = await readArchive(readers, config, image, MOTION_PACKAGE);
+    const result = await readRelease(
+      readers,
+      scope(),
+      MOTION_PACKAGE,
+      [pod, { ...pod, uid: "second-pod", name: "second-pod" }],
+      [archived],
+    );
+    expect(result.state).toBe("drift");
   });
 
   it("does not assume staging aliases prod or print provider payloads", async () => {
     const result = await collect(fakeReaders("staging"), scope("staging"), null);
     expect(result.state).toBe("unconfigured");
     expect(JSON.stringify(result)).not.toContain("registry.example");
+    expect(
+      (await collect(fakeReaders("test"), { environment: "test", app: "constructor" }, config))
+        .state,
+    ).toBe("unconfigured");
   });
 });
+
+function promotionReceipt(
+  before: Awaited<ReturnType<typeof promote>>,
+  from = "test",
+  to = "staging",
+) {
+  return {
+    ...scope(to),
+    observedAt: at,
+    from,
+    digest: image,
+    source: before.source,
+    target: before.target,
+    retained: [],
+    matrix: [{ host, graph: bundle, backend: backendImage, result: "pass", reference: "KASE-1" }],
+    gates: Object.fromEntries(
+      before.gates.map(({ gate }) => [gate, { result: "pass", reference: "KASE-1" }]),
+    ),
+    versionIndex: image,
+    backendBaseline: backendImage,
+    kase: "KASE-1",
+    approval: "KASE-2",
+    restore: "KASE-3",
+  };
+}
 
 describe("gateway promotion", () => {
   it("fails closed without scoped evidence, and allows only a fully bound gate receipt", async () => {
@@ -301,7 +502,7 @@ describe("gateway promotion", () => {
     const target = await collect(
       fakeReaders("staging", { gatewayDigest: oldImage }),
       scope("staging"),
-      config,
+      stageConfig,
     );
     const before = await promote(
       fakeReaders("staging"),
@@ -309,40 +510,54 @@ describe("gateway promotion", () => {
       source,
       target,
       config,
+      stageConfig,
       image,
     );
     expect(before.exitCode).toBe(2);
     expect(before.canPromote).toBe(false);
-    const receipt = {
-      ...scope("staging"),
-      observedAt: at,
-      from: "test",
-      digest: image,
-      source: before.source,
-      target: before.target,
-      retained: [],
-      matrix: [{ host, graph: bundle, backend: backendImage, result: "pass", reference: "KASE-1" }],
-      gates: Object.fromEntries(
-        before.gates.map(({ gate }) => [gate, { result: "pass", reference: "KASE-1" }]),
-      ),
-      versionIndex: image,
-      backendBaseline: backendImage,
-      kase: "KASE-1",
-      approval: "KASE-2",
-      restore: "KASE-3",
-    };
-    const check = async (promotion: unknown) =>
+    const receipt = promotionReceipt(before);
+    const check = async (promotion: unknown, options: Options = {}, destination = stageConfig) =>
       promote(
-        fakeReaders("staging", { promotion }),
+        fakeReaders("staging", { ...options, promotion }),
         scope("staging"),
         source,
         target,
         config,
+        destination,
         image,
       );
     const result = await check(receipt);
     expect(result.canPromote).toBe(true);
     expect(result.exitCode).toBe(0);
+    expect((await check(receipt, {}, config)).checks.topology).toBe(false);
+    const advisory = await check({ ...receipt, shadow: "fail", symbols: "warn" });
+    expect(advisory.canPromote).toBe(true);
+    expect(advisory.advisory).toEqual({ shadow: "fail", symbols: "warn" });
+    const retained = [
+      {
+        gateway: oldImage,
+        host,
+        graph: bundle,
+        kind: "b4",
+        manifest: before.target.manifest,
+        reference: "KASE-4",
+      },
+    ];
+    expect((await check({ ...receipt, retained })).canPromote).toBe(true);
+    expect(
+      (await check({ ...receipt, retained }, { badContractDigest: oldImage })).canPromote,
+    ).toBe(false);
+    expect((await check({ ...receipt, retained }, { badArchiveDigest: oldImage })).canPromote).toBe(
+      false,
+    );
+    expect(
+      (await check({ ...receipt, retained: [{ ...retained[0], manifest: image }] })).canPromote,
+    ).toBe(false);
+    expect(
+      (await check({ ...receipt, retained: [{ ...retained[0], graph: "8".repeat(64) }] }))
+        .canPromote,
+    ).toBe(false);
+
     expect((await check({ ...receipt, observedAt: staleAt })).canPromote).toBe(false);
     expect(
       (await check({ ...receipt, target: { ...receipt.target, generation: 3 } })).canPromote,
@@ -356,5 +571,47 @@ describe("gateway promotion", () => {
     expect((await check({ ...receipt, retained: [{ host, graph: bundle }] })).canPromote).toBe(
       false,
     );
+  });
+  it("does not let staging alias the production probe, even with matching digests and receipts", async () => {
+    const source = await collect(fakeReaders("staging"), scope("staging"), stageConfig);
+    const target = await collect(fakeReaders("prod"), scope("prod"), prodConfig);
+    const before = await promote(
+      fakeReaders("prod"),
+      scope("prod"),
+      source,
+      target,
+      stageConfig,
+      prodConfig,
+      image,
+    );
+    const receipt = {
+      ...promotionReceipt(before, "staging", "prod"),
+      retained: [
+        {
+          gateway: oldImage,
+          host,
+          graph: bundle,
+          kind: "b4",
+          manifest: before.target.manifest,
+          reference: "KASE-4",
+        },
+      ],
+    };
+    const readers = fakeReaders("prod", { promotion: receipt });
+    expect(
+      (await promote(readers, scope("prod"), source, target, stageConfig, prodConfig, image))
+        .canPromote,
+    ).toBe(true);
+    const aliased = await promote(
+      readers,
+      scope("prod"),
+      source,
+      target,
+      prodConfig,
+      prodConfig,
+      image,
+    );
+    expect(aliased.checks.topology).toBe(false);
+    expect(aliased.exitCode).toBe(1);
   });
 });

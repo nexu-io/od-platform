@@ -27,6 +27,8 @@ async function main(args: string[]) {
   const app = identifier(values.app);
   if (!app) throw new Error("invalid app");
   const catalog = loadCatalog(values.catalog);
+  const lookup = (environment: string) =>
+    Object.hasOwn(catalog, environment) ? catalog[environment] : null;
   const readers = liveReaders(values.evidence);
   if (mode === "status") {
     const envs = values.env?.split(",") ?? [];
@@ -40,7 +42,7 @@ async function main(args: string[]) {
     )
       throw new Error("invalid status scope");
     const statuses = await Promise.all(
-      envs.map((environment) => collect(readers, { environment, app }, catalog[environment])),
+      envs.map((environment) => collect(readers, { environment, app }, lookup(environment))),
     );
     const exitCode = statusExit(statuses, values["require-converged"] ?? false);
     return { schema: 1, statuses, differences: differences(statuses), exitCode };
@@ -51,12 +53,20 @@ async function main(args: string[]) {
   if (!from || !to || from === to || !candidate || values.env || values["require-converged"])
     throw new Error("invalid promotion scope");
   const [source, target] = await Promise.all(
-    [from, to].map((environment) => collect(readers, { environment, app }, catalog[environment])),
+    [from, to].map((environment) => collect(readers, { environment, app }, lookup(environment))),
   );
   if (!source || !target) throw new Error("missing status");
   return {
     schema: 1,
-    ...(await promote(readers, { environment: to, app }, source, target, catalog[to], candidate)),
+    ...(await promote(
+      readers,
+      { environment: to, app },
+      source,
+      target,
+      lookup(from),
+      lookup(to),
+      candidate,
+    )),
   };
 }
 

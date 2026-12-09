@@ -26,6 +26,7 @@ export interface Environment {
   orbitApp: string;
   orbitEnvironment: string;
   context: string;
+  cluster: string;
   namespace: string;
   argo?: string;
   gateway: string;
@@ -63,7 +64,24 @@ export function rows(value: unknown): Record<string, unknown>[] {
 }
 
 export function decode(value: unknown): Record<string, unknown> {
-  return record(typeof value === "string" ? JSON.parse(value) : value);
+  try {
+    return record(typeof value === "string" ? JSON.parse(value) : value);
+  } catch {
+    return { failed: true };
+  }
+}
+
+export function httpsOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    url.pathname === "/" &&
+    !url.search &&
+    !url.hash
+    ? url.origin
+    : null;
 }
 
 export function digest(value: unknown): string | null {

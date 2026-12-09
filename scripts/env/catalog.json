@@ -9,7 +9,10 @@
       "argo": "test-od-platform-gateway",
       "gateway": "od-platform-gateway",
       "url": "https://apps-test.powerformer.net",
-      "archive": { "bucket": "refly-test-od-gateway-assets-186593931982", "region": "us-east-1" },
+      "archive": {
+        "bucket": "refly-test-od-gateway-assets-186593931982",
+        "region": "us-east-1"
+      },
       "apps": {
         "motion": {
           "orbitApp": "app_ee75a8b6ab0d4bd3ada51ea53ec908db",
@@ -17,7 +20,8 @@
           "workload": "openmotion-api",
           "package": "@opendesignai/motion"
         }
-      }
+      },
+      "cluster": "refly-test-eks"
     },
     "staging": null,
     "prod": {
@@ -35,7 +39,8 @@
           "workload": "openmotion-api",
           "package": "@opendesignai/motion"
         }
-      }
+      },
+      "cluster": "refly-prod-eks"
     },
     "gr-a": {
       "orbitApp": "app_19184d8544dd454b8222877434c1c5e4",
@@ -44,13 +49,17 @@
       "namespace": "orbit-od-gra-7814669a",
       "gateway": "od-gra-gateway",
       "url": "https://gr-a.powerformer.net",
-      "archive": { "bucket": "refly-test-od-gateway-assets-186593931982", "region": "us-east-1" },
+      "archive": {
+        "bucket": "refly-test-od-gateway-assets-186593931982",
+        "region": "us-east-1"
+      },
       "apps": {
         "motion": {
           "workload": "openmotion-api",
           "package": "@opendesignai/motion"
         }
-      }
+      },
+      "cluster": "refly-test-eks"
     }
   }
 }

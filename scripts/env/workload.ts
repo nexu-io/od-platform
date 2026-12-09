@@ -93,7 +93,20 @@ export async function readWorkload(
     replicas === 0
   ) {
     state = layer("unavailable", "missing deployment or pod inventory");
-  } else if (expected && expected !== desired) {
+  } else if (
+    !expected ||
+    !pods.every((pod) => pod.uid && pod.name && pod.image && pod.startedAt && pod.desired)
+  ) {
+    state = layer(
+      "unavailable",
+      !expected ? "no independent expected digest" : "pod image identity incomplete",
+    );
+  } else if (pods.some((pod) => pod.image !== pod.desired)) {
+    state = layer(
+      "unavailable",
+      "runtime image digest differs; platform manifest mapping required",
+    );
+  } else if (expected !== desired) {
     state = layer("drift", "deployment differs from release");
   } else if (
     generation !== observedGeneration ||
@@ -104,15 +117,6 @@ export async function readWorkload(
     pods.some((pod) => !pod.ready || pod.deleting || pod.desired !== desired)
   ) {
     state = layer("rolling", "deployment not fully rolled out");
-  } else if (!pods.every((pod) => pod.uid && pod.name && pod.image && pod.startedAt)) {
-    state = layer("unavailable", "pod image identity incomplete");
-  } else if (pods.some((pod) => pod.image !== desired)) {
-    state = layer(
-      "unavailable",
-      "runtime image digest differs; platform manifest mapping required",
-    );
-  } else if (!expected) {
-    state = layer("unavailable", "no independent expected digest");
   } else {
     state = layer("matched", "all replicas run desired digest");
   }

@@ -2,6 +2,7 @@ import {
   decode,
   digest,
   fresh,
+  httpsOrigin,
   identifier,
   integer,
   layer,
@@ -23,6 +24,34 @@ export interface OrbitEvidence extends Layer {
   backend: string | null;
 }
 
+async function findRelease(readers: Readers, app: string, releaseId: unknown) {
+  if (!identifier(releaseId)) return null;
+  const seen = new Set<string>();
+  for (let offset = 0; offset < 100_000; offset += 100) {
+    const response = record(
+      await readers.orbit([
+        "releases",
+        "list",
+        app,
+        "--query",
+        "limit=100",
+        "--query",
+        `offset=${offset}`,
+      ]),
+    );
+    const items = rows(response.items);
+    const found = items.find((item) => item.id === releaseId && item.app_id === app);
+    if (found) return found;
+    if (
+      items.length < 100 ||
+      items.some((item) => !identifier(item.id) || seen.has(String(item.id)))
+    )
+      return null;
+    for (const item of items) seen.add(String(item.id));
+  }
+  return { failed: true };
+}
+
 export async function readOrbit(
   readers: Readers,
   config: Environment,
@@ -30,10 +59,9 @@ export async function readOrbit(
 ): Promise<OrbitEvidence> {
   const env = config.orbitEnvironment;
   const lane = env.startsWith("lane_");
-  const [detail, desired, releases] = await Promise.all([
+  const [detail, desired] = await Promise.all([
     readers.orbit(["apps", "get", app]),
     readers.orbit(lane ? ["environments", "get", env] : ["apps", "desired-revisions", app, env]),
-    readers.orbit(["releases", "list", app, "--query", "limit=100"]),
   ]);
   const data = record(detail);
   const target = rows(data.targets).find((item) => item.environment_id === env);
@@ -51,9 +79,7 @@ export async function readOrbit(
     ? record(record(await readers.orbit(["deployments", "get", deploymentId])).deployment)
     : {};
   const releaseId = lane ? revision?.release_id : deployment.release_id;
-  const release = rows(record(releases).items).find(
-    (item) => item.id === releaseId && item.app_id === app,
-  );
+  const release = await findRelease(readers, app, releaseId);
   const binding = decode(target?.config_json);
   const laneEnvironment = record(revisions.environment);
   const laneExpires = timestamp(laneEnvironment.expires_at);
@@ -82,7 +108,8 @@ export async function readOrbit(
     !(lane
       ? Array.isArray(revisions.laneApps) && laneEnvironment.id === env
       : Array.isArray(revisions.items)) ||
-    !Array.isArray(record(releases).items)
+    binding.failed === true ||
+    artifact.failed === true
   ) {
     status = layer("unavailable", "orbit read failed");
   } else if (!target || (!revision && !observation)) {
@@ -92,7 +119,8 @@ export async function readOrbit(
     );
   } else if (
     binding.namespace !== config.namespace ||
-    (app === config.orbitApp && binding.url !== (config.orbitTargetUrl ?? config.url))
+    binding.cluster !== config.cluster ||
+    (app === config.orbitApp && httpsOrigin(binding.url) !== (config.orbitTargetUrl ?? config.url))
   ) {
     status = layer("drift", "orbit target differs from catalog");
   } else if (lane && (!laneExpires || Date.parse(laneExpires) <= readers.now())) {

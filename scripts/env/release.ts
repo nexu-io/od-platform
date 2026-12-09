@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { migrateLegacy } from "../../apps/gateway/src/pointers/legacy.ts";
 import { readPointer, selectedRelease } from "../../apps/gateway/src/pointers/model.ts";
 import { digest, fresh, hash, integer, layer, record, rows, timestamp } from "./types.ts";
@@ -77,7 +76,9 @@ export async function readArchive(
 ) {
   const raw = image && config.archive ? record(await readers.archive(config.archive, image)) : {};
   const inventory = manifest(raw, pkg);
-  const valid = Boolean(image && raw.releaseId === image && inventory);
+  const valid = Boolean(
+    image && raw.releaseId === image && inventory?.frontend && inventory.apiBaseline,
+  );
   return {
     ...layer(
       valid ? "matched" : "unavailable",
@@ -155,7 +156,7 @@ export async function readRelease(
       image: pod.image,
       inventory,
       archivedManifest:
-        archives.find((archive) => archive.release === pod.desired)?.inventory?.manifestDigest ??
+        archives.find((archive) => archive.release === pod.image)?.inventory?.manifestDigest ??
         null,
       hostFingerprint: hash(item?.hostFingerprint),
       generation: integer(item?.generation),
@@ -189,8 +190,14 @@ export async function readRelease(
         item.active === state.active &&
         item.generation === state.generation,
     ) &&
-    ((state.active === "b4" && !state.hostFingerprints.length) ||
-      isDeepStrictEqual(hosts, state.hostFingerprints.toSorted()));
+    (state.hostFingerprints.length > 0
+      ? hosts.every((host) => state.hostFingerprints.includes(host))
+      : state.active === "b4" &&
+        identities.every((item) =>
+          identities
+            .filter((other) => item.image === other.image)
+            .every((other) => item.hostFingerprint === other.hostFingerprint),
+        ));
   const stale = [pointer, runtime].some(
     (item) =>
       item.environment === scope.environment &&

@@ -6,7 +6,8 @@ import { readArgo, readWorkload } from "./workload.ts";
 
 async function readStatus(readers: Readers, scope: Scope, config: Environment | null | undefined) {
   const identity = { ...scope, observedAt: new Date(readers.now()).toISOString() };
-  const product = config?.apps[scope.app];
+  const product =
+    config && Object.hasOwn(config.apps, scope.app) ? config.apps[scope.app] : undefined;
   if (!config || !product) {
     return {
       ...identity,
@@ -28,7 +29,7 @@ async function readStatus(readers: Readers, scope: Scope, config: Environment | 
     readers.registry(config.url),
   ]);
   const archiveImages = [
-    ...new Set(gateway.pods.flatMap((pod) => (pod.desired ? [pod.desired] : []))),
+    ...new Set(gateway.pods.flatMap((pod) => (pod.image ? [pod.image] : []))),
   ].filter((image) => image !== orbit.desired);
   const archives = [
     archive,
@@ -42,7 +43,9 @@ async function readStatus(readers: Readers, scope: Scope, config: Environment | 
       config,
       product.workload,
       "api",
-      backendOrbit?.backend ?? product.expectedDigest ?? orbit.backend,
+      product.orbitApp
+        ? (backendOrbit?.backend ?? null)
+        : (product.expectedDigest ?? orbit.backend),
     ),
     readArgo(readers, config, product.argo, backendOrbit),
     readRelease(readers, scope, product.package, gateway.pods, archives),
@@ -137,18 +140,19 @@ export function statusExit(statuses: Status[], requireConverged: boolean) {
 function versions(status: Status) {
   const e = status.evidence;
   return {
-    gateway: e?.orbit.observed ?? null,
-    frontend:
-      e?.release.pointer?.active === "b4"
-        ? (e.archive.inventory?.frontend ?? null)
-        : (e?.release.pointer?.active ?? null),
+    gateway:
+      e?.gateway.state === "matched" && e.orbit.state === "matched"
+        ? (e.gateway.pods[0]?.image ?? null)
+        : null,
+    frontend: e?.release.state === "matched" ? e.release.frontend : null,
     backend:
-      e?.backend.pods.length && new Set(e.backend.pods.map((pod) => pod.image)).size === 1
+      e?.backend.state === "matched" && (!e.backendOrbit || e.backendOrbit.state === "matched")
         ? (e.backend.pods[0]?.image ?? null)
         : null,
-    hostFingerprints: e?.release.hosts ?? null,
-    generation: e?.release.pointer?.generation ?? null,
-    archive: e?.archive.release ?? null,
+    hostFingerprints:
+      e?.release.state === "matched" && e.release.hosts.length > 0 ? e.release.hosts : null,
+    generation: e?.release.state === "matched" ? (e.release.pointer?.generation ?? null) : null,
+    archive: e?.archive.state === "matched" ? e.archive.release : null,
   };
 }
 

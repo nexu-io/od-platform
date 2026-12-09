@@ -52,11 +52,54 @@ function graphVersions(status: Status) {
   });
 }
 
+function topology(
+  source: Status,
+  target: Status,
+  from: Environment | null | undefined,
+  to: Environment | null | undefined,
+) {
+  if (!from || !to) return null;
+  const sourceProduct = from.apps[source.app];
+  const targetProduct = to.apps[target.app];
+  if (
+    from.orbitApp !== to.orbitApp ||
+    from.url === to.url ||
+    !sourceProduct ||
+    !targetProduct ||
+    sourceProduct.package !== targetProduct.package ||
+    sourceProduct.orbitApp !== targetProduct.orbitApp
+  )
+    return false;
+  if (source.environment === "test" && target.environment === "staging") {
+    return (
+      from.orbitEnvironment === "test" &&
+      to.orbitEnvironment === "prod" &&
+      from.context !== to.context &&
+      from.cluster !== to.cluster &&
+      Boolean(to.orbitTargetUrl && to.orbitTargetUrl !== to.url)
+    );
+  }
+  return (
+    source.environment === "staging" &&
+    target.environment === "prod" &&
+    from.orbitEnvironment === "prod" &&
+    to.orbitEnvironment === "prod" &&
+    from.context === to.context &&
+    from.cluster === to.cluster &&
+    from.orbitTargetUrl === to.url
+  );
+}
+
+function advisory(value: unknown) {
+  return value === "pass" || value === "warn" || value === "fail" ? value : "unknown";
+}
+
 export async function promote(
   readers: Readers,
   scope: Scope,
   source: Status,
   target: Status,
+  sourceConfig: Environment | null | undefined,
   config: Environment | null | undefined,
   candidate: string,
 ) {
@@ -64,7 +107,8 @@ export async function promote(
   const te = target.evidence;
   const from = identity(source);
   const to = identity(target);
-  const pkg = config?.apps[scope.app]?.package;
+  const pkg =
+    config && Object.hasOwn(config.apps, scope.app) ? config.apps[scope.app]?.package : null;
   const archive = config && pkg ? await readArchive(readers, config, candidate, pkg) : null;
   const raw = record(await readers.evidence(scope, "promotion"));
   const valid =
@@ -83,7 +127,17 @@ export async function promote(
           retained.map(async (item) => {
             const image = digest(item.gateway);
             const inventory = await readArchive(readers, config, image, pkg);
-            return { host: hash(item.host), graph: hash(item.graph), archive: inventory };
+            const graph = hash(item.graph);
+            const reference = ref(item.reference);
+            const bound = Boolean(
+              reference &&
+              inventory.inventory &&
+              digest(item.manifest) === inventory.inventory.manifestDigest &&
+              (item.kind === "b4"
+                ? graph === inventory.inventory.frontend
+                : item.kind === "independent" && graph),
+            );
+            return { host: hash(item.host), graph, archive: inventory, bound, reference };
           }),
         )
       : [];
@@ -91,6 +145,8 @@ export async function promote(
     ...new Set([
       ...(se?.release.hosts ?? []),
       ...(te?.release.hosts ?? []),
+      ...(se?.release.pointer?.hostFingerprints ?? []),
+      ...(te?.release.pointer?.hostFingerprints ?? []),
       ...retainedArchives.flatMap((item) => (item.host ? [item.host] : [])),
     ]),
   ].toSorted();
@@ -156,7 +212,15 @@ export async function promote(
     valid &&
     Array.isArray(raw.retained) &&
     retainedArchives.length === retained.length &&
-    retainedArchives.every((item) => item.host && item.graph && item.archive.state === "matched") &&
+    retainedArchives.every(
+      (item) => item.host && item.graph && item.bound && item.archive.state === "matched",
+    ) &&
+    hosts.every(
+      (host) =>
+        se?.release.hosts.includes(host) ||
+        te?.release.hosts.includes(host) ||
+        retainedArchives.some((item) => item.host === host && item.bound),
+    ) &&
     (to.gateway !== candidate ||
       retainedArchives.some((item) => item.archive.release !== candidate));
   const baselineVerified = Boolean(
@@ -169,8 +233,10 @@ export async function promote(
   const scopeAllowed =
     (source.environment === "test" && target.environment === "staging") ||
     (source.environment === "staging" && target.environment === "prod");
+  const topologyVerified = topology(source, target, sourceConfig, config);
   const checks = {
     scope: scopeAllowed,
+    topology: topologyVerified === true,
     coverage:
       "coveredApps" in source &&
       "coveredApps" in target &&
@@ -190,6 +256,7 @@ export async function promote(
   const canPromote = Object.values(checks).every(Boolean);
   const blocked =
     !scopeAllowed ||
+    topologyVerified === false ||
     (from.gateway !== null && from.gateway !== candidate) ||
     matrix.some((row) => row.result === "fail") ||
     gates.some((gate) => gate.result === "fail") ||
@@ -223,8 +290,14 @@ export async function promote(
     },
     approvals,
     advisory: {
-      shadow: valid && raw.shadow === "pass" ? "pass" : "unknown",
-      symbols: valid && hash(raw.symbolReceipt) ? "receipt-present" : "unknown",
+      shadow: valid ? advisory(raw.shadow) : "unknown",
+      symbols: valid
+        ? advisory(raw.symbols) !== "unknown"
+          ? advisory(raw.symbols)
+          : hash(raw.symbolReceipt)
+            ? "receipt-present"
+            : "unknown"
+        : "unknown",
     },
     canPromote,
     determinate: canPromote || blocked,

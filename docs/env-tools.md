@@ -43,7 +43,12 @@ not a promotion source. No implicit fallback to the current kube context or
 to another environment is allowed. Use `--catalog <file>` for a reviewed
 environment directory with the same schema (for example, to name the job's
 read-only kube context or to add a staging binding). A rehearsal entry may explicitly set `orbitTargetUrl` to the
-registered Orbit target URL when its HTTPS probe uses a different host. Archive bucket/region are
+registered prod Orbit target URL when its HTTPS probe uses a different host.
+Promotion requires distinct probe origins, test → prod Orbit bindings and distinct
+clusters/contexts for test → staging, and the same prod binding/cluster/context with an explicitly
+separate rehearsal origin for staging → prod. The post-cutover independent
+rehearsal workload needs its own approved desired-digest evidence source; until
+that is wired, a rehearsal differing from Orbit’s formal prod digest cannot pass. Archive bucket/region are
 non-secret configuration; the production archive is deliberately not populated
 until its owner provisions it. The optional product `expectedDigest` is for
 an independently reviewed lane backend image pin when no separate Orbit app exists.
@@ -55,12 +60,15 @@ generation, pinned container digest and all its ReplicaSet-owned Pods (including
 surge and terminating Pods); the entrypoint's successful HTTPS release header;
 the public product scope (only counts and a match result are output),
 and the S3 immutable image release inventory. A release listed in Orbit is not
-proof that it was deployed. The observation and Argo reconciliation must be at
+proof that it was deployed. Release lookup follows pages until the exact desired
+release ID is found, with repeated/missing pages treated as unknown. The observation and Argo reconciliation must be at
 most 15 minutes old. The same applies to live job receipts. A Pod's imageID is
 checked independently of spec.image. If it is a platform manifest digest rather
 than the pinned index digest, the tool blocks until an authoritative mapping is
 available; it never assumes these different hashes correspond. Archive reads
-cover both the desired and any still-serving image versions. Presence of a valid
+cover both the desired and any still-serving image versions. Inventories must
+contain the configured packaged product digest and a valid published API report.
+Presence of a valid
 archive manifest is evidence of the completed write-once archive step, not a
 new per-object or per-Pod restore exercise.
 
@@ -91,7 +99,9 @@ empty compatibility matrix, or last-known-good snapshot can pass.
   document. For packaged-only hosts use a producer-verified content
   fingerprint and record the packaged tarball identity. A receipt must be
   newer than the Pod's container start. The tool hashes inventories and
-  checks each against the archive of that Pod's pinned image.
+  checks each against the archive of that Pod’s observed image. Live host
+  fingerprints may be a subset of the pointer’s approved N/N-1 host cohort;
+  packaged-only Pods of the same image must agree on their fingerprint.
 - `promotion.json` lives under the destination scope. Its envelope consists of
   `environment`, `app`, `observedAt`, `from`, and the requested full image
   `digest`. `source` and `target` must equal the identities emitted by an
@@ -103,15 +113,22 @@ empty compatibility matrix, or last-known-good snapshot can pass.
     of live/retained host fingerprints, stable/candidate/fallback graph
     hashes (B4 resolves to its bundled tarball hash, not the word "b4"),
     and destination backend digest; `result` is `pass` or `fail`.
-  - `retained`: explicit list of `{gateway,host,graph}` for other retained
-    host/graph pairs; their archives are independently looked up in the
-    target bucket. The current target version is the minimum predecessor
+  - `retained`: explicit list of `{gateway,host,graph,kind,manifest,reference}`
+    for other retained host/graph pairs. The producer validates the host/graph
+    relation and references its checked receipt; the CLI independently rereads
+    each gateway archive in the target bucket, compares its manifest hash,
+    verifies its packaged product/API evidence, and for `kind: "b4"` checks the
+    graph equals the archive’s bundled tarball hash. For `kind: "independent"`
+    the producer must validate the separate graph inventory. Every pointer-approved
+    non-serving host must be represented by a retained row. The current target version is the minimum predecessor
     when the digest changes. If the target already runs the candidate,
     another retained image is required.
   - `gates`: objects `{result,reference}` for contract, boundaries, backend-api,
     runtime-wiring, assets, business-config, session, rollback, model-identity
     (G0 through G8). Feed enforced gate results only; shadow (optional
-    `shadow`) and symbol receipt digest (optional `symbolReceipt`) are advisory.
+    `shadow`) and symbol receipt digest (optional `symbolReceipt`) are advisory;
+    preserve `pass`, `warn` and `fail` grades from these producers (optional
+    `symbols`).
   - `versionIndex` and `backendBaseline`: full SHA-256 identities of the
     verified contract version index and product API baseline for this
     exact promotion. Both must be supplied by the respective gate producers.
