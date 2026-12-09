@@ -108,7 +108,7 @@ const consumer = {
   kind: "consumer",
   deliveries: [delivery],
   sourceSystem: "github-actions",
-  sourceRecordId: "13:1:36:contracts-inline",
+  sourceRecordId: `13:1:36:contracts:inline-iife:${sha256}`,
   sourceRef: { ...candidate.sourceRef, repo: "example/consumer", runId: 13, jobId: 36 },
   occurredAt: timestamp,
   ingestedAt: timestamp,
@@ -120,6 +120,7 @@ const consumer = {
   package: pkg,
   producer: {
     mode: "candidate",
+    repo: "nexu-io/od-platform",
     commit: candidate.commit,
     sourceIndexSha256: sha256,
     releaseIndexSha256: sha256,
@@ -134,6 +135,8 @@ const consumer = {
   consumerArtifactSha256: sha256,
   compatibility: [
     {
+      hostId: "example.runtime",
+      hostVersion: "1.0.0",
       hostSha256: sha256,
       serviceDigests: { example: sha256 },
       testReportSha256: sha256,
@@ -145,37 +148,65 @@ const consumer = {
 };
 const published = {
   mode: "published",
+  repo: "nexu-io/od-platform",
   commit: candidate.commit,
   sourceIndexSha256: sha256,
   releaseIndexSha256: sha256,
   releaseManifestSha256: sha256,
   releaseId: 47,
   indexAssetId: 48,
-  publishedAt: timestamp,
+  npmPublishedAt: timestamp,
 };
 
 describe("consumer contract receipt schema", () => {
   it("distinguishes candidate and published producer sources", () => {
     expect(validate(consumer)).toBe(true);
     expect(validate({ ...consumer, producer: published })).toBe(true);
-    expect(validate({ ...consumer, distributionSurface: "npm-sdk" })).toBe(true);
     expect(
-      validate({ ...consumer, hostKind: "workbench", distributionSurface: "workbench-product" }),
+      validate({
+        ...consumer,
+        distributionSurface: "npm-sdk",
+        sourceRecordId: `13:1:36:contracts:npm-sdk:${sha256}`,
+      }),
+    ).toBe(true);
+    expect(
+      validate({
+        ...consumer,
+        hostKind: "workbench",
+        distributionSurface: "workbench-product",
+        sourceRecordId: `13:1:36:contracts:workbench-product:${sha256}`,
+      }),
     ).toBe(true);
     expect(validate({ ...consumer, gateVerdict: "indeterminate" })).toBe(true);
+    const withoutPr = Object.fromEntries(Object.entries(consumer).filter(([key]) => key !== "pr"));
+    expect(validate(withoutPr)).toBe(true);
   });
 
   it.each([
     { producer: { ...consumer.producer, mode: "published" } },
     { producer: { ...published, artifact: candidate.artifact } },
     { producer: { ...consumer.producer, receiptArtifact: undefined } },
+    { producer: { ...consumer.producer, releaseId: 47 } },
+    { producer: { ...published, npmPublishedAt: undefined } },
+    { producer: { ...consumer.producer, candidateReceiptSha256: undefined } },
+    { producer: { ...published, repo: "example/other" } },
     { hostKind: "workbench" },
+    { distributionSurface: "workbench-product" },
+    { sourceRecordId: "13:1:36" },
+    { packageName: "contracts" },
+    { deliveries: [{ ...delivery, nodeId: "Example" }] },
+    { nonpublishable: true },
     { package: undefined },
     { producer: { ...published, mode: "unknown" } },
     { lockfileSha256: undefined },
     { installedFilesSha256: "" },
     { resolvedIntegrity: "alpha" },
     { compatibility: [] },
+    { compatibility: [consumer.compatibility[0], consumer.compatibility[0]] },
+    { compatibility: [{ ...consumer.compatibility[0], verdict: "fail" }] },
+    { compatibility: [{ ...consumer.compatibility[0], verdict: "indeterminate" }] },
+    { compatibility: [{ ...consumer.compatibility[0], hostId: undefined }] },
+    { compatibility: [{ ...consumer.compatibility[0], unexpected: true }] },
     { compatibility: [{ ...consumer.compatibility[0], hostSha256: "main" }] },
     { gateVerdict: "success" },
     { consumerArtifactSha256: "latest" },

@@ -115,20 +115,28 @@ published. Missing facts remain unknown, not successful measurement samples.
 
 ### Consumer receipt (internal v1)
 
-The same schema accepts `kind: "consumer"` evidence for one resolved producer package and
-one consumer artifact/distribution surface. If an artifact consumes several producer packages,
-emit a receipt per package; append a stable subject suffix to the run/attempt/job source
-record ID so one job can emit multiple receipts without conflicting deduplication keys. Distinguish workbench products, runtime npm SDKs and inline
-runtime builds; a package-level test alone cannot establish the inline artifact's behavior.
+The same schema accepts `kind: "consumer"` evidence per producer package, consumer artifact
+and distribution surface (workbench product, runtime npm SDK or inline runtime build).
+Use a source record ID of `runId:attempt:jobId:unscopedPackage:distributionSurface:consumerArtifactSha256`.
+One job combines its tests for the same subject into one receipt. `pr` is optional if no
+single PR owns the build; an unmerged PR receipt is not Test acceptance.
 
-Record the lockfile digest and actually resolved SRI, a digest of the installed package's
-canonical sorted file/hash inventory, the consumer artifact digest and the host/service
-digests tested. Bind each matrix case to its test report digest and verdict. Receipt
-generation and verification must use the real installed files, lockfile, reports and
-build artifact, not copy expected hashes from PR inputs.
+Hash the actual lockfile bytes, record the resolved SRI and require it to equal the package
+SRI. Hash the installed inventory as a UTF-8 JSON array of [POSIX relative path, SHA-256]
+pairs, sorted by path (lexicographic code units), two-space indentation and final newline.
+Include all regular tarball files including package.json, using actual installed bytes,
+not dependency directories or package manager metadata. Hash the final consumer product/SDK
+tarball or the actual inline JS bytes in the published artifact, not source inputs.
 
-Candidate and published producer references are mutually exclusive. Resolve the candidate
-pack and separate receipt by immutable artifact IDs and digests; for published packages,
-verify exact-version registry metadata/provenance and the approved release's archive.
-No failed/indeterminate verdict or missing/unchecked producer identity can establish
-Test acceptance. The schema is necessary shape validation, not approval or acceptance.
+Record each tested host ID, exact version/commit and deployed graph or runtime artifact
+SHA-256. Service digests are exact OCI manifest SHA-256 hex by service ID; an empty map
+means no services under test. Test report SHA-256 identifies retained report bytes.
+`occurredAt` is the trusted CI verdict time; ingestion is separate. A passing gate requires
+all matrix cases to pass, and the verifier must check the approved matrix is complete.
+
+Producer refs are mutually exclusive and scoped to nexu-io/od-platform. For candidates,
+verify distinct immutable pack and receipt artifact IDs/digests and the receipt bytes.
+For published packages, check the approved release archive and npm exact-version
+metadata/provenance; `npmPublishedAt` is registry time[version], not tag or GitHub Release time.
+A failed/indeterminate verdict or missing/unchecked producer identity cannot establish
+Test acceptance. Shape validation is not approval or trusted evidence verification.

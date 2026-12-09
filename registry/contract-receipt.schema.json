@@ -20,7 +20,7 @@
         "required": ["nodeId", "deliveryId"],
         "additionalProperties": false,
         "properties": {
-          "nodeId": { "$ref": "#/$defs/id" },
+          "nodeId": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*$" },
           "deliveryId": { "$ref": "#/$defs/id" }
         }
       }
@@ -137,8 +137,15 @@
     "integrity": { "type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{86}==$" },
     "producer": {
       "type": "object",
-      "required": ["commit", "sourceIndexSha256", "releaseIndexSha256", "releaseManifestSha256"],
+      "required": [
+        "repo",
+        "commit",
+        "sourceIndexSha256",
+        "releaseIndexSha256",
+        "releaseManifestSha256"
+      ],
       "properties": {
+        "repo": { "const": "nexu-io/od-platform" },
         "commit": { "$ref": "#/$defs/commit" },
         "sourceIndexSha256": { "$ref": "#/$defs/sha256" },
         "releaseIndexSha256": { "$ref": "#/$defs/sha256" },
@@ -157,12 +164,12 @@
         },
         {
           "type": "object",
-          "required": ["mode", "releaseId", "indexAssetId", "publishedAt"],
+          "required": ["mode", "releaseId", "indexAssetId", "npmPublishedAt"],
           "properties": {
             "mode": { "const": "published" },
             "releaseId": { "$ref": "#/$defs/numericId" },
             "indexAssetId": { "$ref": "#/$defs/numericId" },
-            "publishedAt": { "$ref": "#/$defs/utc" }
+            "npmPublishedAt": { "$ref": "#/$defs/utc" }
           }
         }
       ],
@@ -171,9 +178,18 @@
     "verdict": { "enum": ["pass", "fail", "indeterminate"] },
     "compatibility": {
       "type": "object",
-      "required": ["hostSha256", "serviceDigests", "testReportSha256", "verdict"],
+      "required": [
+        "hostId",
+        "hostVersion",
+        "hostSha256",
+        "serviceDigests",
+        "testReportSha256",
+        "verdict"
+      ],
       "additionalProperties": false,
       "properties": {
+        "hostId": { "$ref": "#/$defs/id" },
+        "hostVersion": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]*$" },
         "hostSha256": { "$ref": "#/$defs/sha256" },
         "serviceDigests": {
           "type": "object",
@@ -197,12 +213,25 @@
           "else": {
             "properties": { "distributionSurface": { "enum": ["npm-sdk", "inline-iife"] } }
           }
+        },
+        {
+          "if": {
+            "properties": { "gateVerdict": { "const": "pass" } },
+            "required": ["gateVerdict"]
+          },
+          "then": {
+            "properties": {
+              "compatibility": {
+                "type": "array",
+                "items": { "type": "object", "properties": { "verdict": { "const": "pass" } } }
+              }
+            }
+          }
         }
       ],
       "required": [
         "kind",
         "commit",
-        "pr",
         "hostKind",
         "distributionSurface",
         "packageName",
@@ -219,6 +248,10 @@
       "unevaluatedProperties": false,
       "properties": {
         "kind": { "const": "consumer" },
+        "sourceRecordId": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[a-z0-9-]+:(workbench-product|npm-sdk|inline-iife):[a-f0-9]{64}$"
+        },
         "commit": { "$ref": "#/$defs/commit" },
         "pr": { "$ref": "#/$defs/numericId" },
         "hostKind": { "enum": ["workbench", "runtime"] },
