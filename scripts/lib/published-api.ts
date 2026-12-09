@@ -9,18 +9,9 @@ import { isRecord } from "../../registry/motion-delivery.ts";
 import { apiOf, compareApis } from "./api-diff.ts";
 import { fileSha256 } from "./gateway-inventory.ts";
 import { tempDirectory } from "./temp-directory.ts";
+import { sharedApiConfig } from "./shared-api-config.ts";
 
 const REGISTRY = "https://registry.npmjs.org/";
-const PACKAGES = {
-  contracts: {
-    entries: { ".": "dist/index.d.ts", "./testing": "dist/testing.d.ts" },
-    schemas: ["schema/product-manifest.v1.json"],
-  },
-  "shell-sdk": {
-    entries: { ".": "dist/index.d.ts", "./react": "dist/react.d.ts" },
-    schemas: [],
-  },
-} as const;
 
 type Package = {
   name: string;
@@ -230,21 +221,26 @@ function compareSchema(before: unknown, after: unknown, path: string): string[] 
   return errors;
 }
 
-export async function checkPublishedApi(root: string) {
+export async function checkPublishedApi(
+  root: string,
+  configuration?: ReturnType<typeof sharedApiConfig>,
+) {
   using temp = tempDirectory("od-published-api-");
   const packages = [];
-  for (const [directory, config] of Object.entries(PACKAGES)) {
+  for (const config of sharedApiConfig(root, configuration)) {
+    const { directory } = config;
     const name = `@opendesignai/${directory}`;
     const currentDir = join(root, "packages", directory);
     const current = manifest(readFileSync(join(currentDir, "package.json"), "utf8"), name);
     const published = await publishedTarball(name, temp.path);
     const breaking = compareExports(published.pkg, current);
-    const entries = Object.entries(config.entries).map(([subpath, declarations]) => {
+    const entries = config.entries.map(({ subpath, stem, bootstrap }) => {
+      const declarations = `dist/${stem}.d.ts`;
       const entry = subpath === "." ? name : `${name}/${subpath.slice(2)}`;
       const path = join(currentDir, declarations);
       const after = apiOf(readFileSync(path, "utf8"));
       if (!after.size) throw new Error(`Missing built declarations for ${entry}`);
-      const existing = publishedEntryExists(published.pkg, current, subpath);
+      const existing = publishedEntryExists(published.pkg, current, subpath, bootstrap);
       if (existing) {
         const before = apiOf(published.read(declarations));
         if (!before.size) throw new Error(`Missing published declarations for ${entry}`);
@@ -253,10 +249,10 @@ export async function checkPublishedApi(root: string) {
       }
       return { entry, sha256: fileSha256(path), ...(!existing && { comparison: "addition" }) };
     });
-    const schemas = config.schemas.map((schema) => {
+    const schemas = config.schemas.map(({ path: schema, bootstrap }) => {
       const path = join(currentDir, schema);
       const after = schemaOf(readFileSync(path, "utf8"), schema, "candidate");
-      const existing = publishedEntryExists(published.pkg, current, `./${schema}`);
+      const existing = publishedEntryExists(published.pkg, current, `./${schema}`, bootstrap);
       if (existing)
         breaking.push(
           ...compareSchema(schemaOf(published.read(schema), schema, "published"), after, schema),

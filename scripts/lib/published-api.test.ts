@@ -34,7 +34,10 @@ type BaselineDefect =
   | "bad-schema"
   | "non-object-schema"
   | "missing-export"
-  | "changed-export";
+  | "changed-export"
+  | "new-entry-without-declarations"
+  | "new-schema-without-file"
+  | "published-new-entry";
 
 async function fixture(root: string, defect?: BaselineDefect) {
   const baseline = join(root, "baseline");
@@ -85,6 +88,35 @@ async function fixture(root: string, defect?: BaselineDefect) {
       if (defect === "missing-schema") rmSync(schema);
       if (defect === "bad-schema") writeFileSync(schema, '{"type":42}');
       if (defect === "non-object-schema") writeFileSync(schema, "42");
+      if (
+        defect === "new-entry-without-declarations" ||
+        defect === "new-schema-without-file" ||
+        defect === "published-new-entry"
+      ) {
+        const additional = {
+          ...(defect !== "new-schema-without-file" && {
+            "./runtime": { types: "./dist/runtime.d.ts", default: "./dist/runtime.js" },
+          }),
+          ...(defect !== "new-entry-without-declarations" && {
+            "./schema/runtime.v1.json": "./schema/runtime.v1.json",
+          }),
+        };
+        if (defect === "published-new-entry") {
+          writeFileSync(join(packedRoot, "dist/runtime.d.ts"), declaration);
+          writeFileSync(
+            join(packedRoot, "schema/runtime.v1.json"),
+            '{"type":"object","properties":{"name":{"type":"string"}}}',
+          );
+        }
+        writeFileSync(
+          join(packedRoot, "package.json"),
+          JSON.stringify({
+            name: "@opendesignai/contracts",
+            version: "0.1.0-alpha.1",
+            exports: { ...exports, ...additional },
+          }),
+        );
+      }
       if (defect === "changed-export") {
         writeFileSync(
           join(packedRoot, "package.json"),
@@ -390,6 +422,85 @@ it("checks publication and a valid PR base independently", async () => {
   expect(publishedRegression.stderr).toContain(
     "API published baseline check failed against @opendesignai/shell-sdk@0.1.0-alpha.1",
   );
+});
+
+const moduleUrl = (name: string) =>
+  JSON.stringify(pathToFileURL(resolve(import.meta.dirname, name)).href);
+
+async function bootstrapFixture(root: string, defect?: BaselineDefect) {
+  const { run } = await fixture(root, defect);
+  const contracts = join(root, "packages/contracts");
+  const path = join(contracts, "package.json");
+  const pkg = JSON.parse(readFileSync(path, "utf8")) as { exports: Record<string, unknown> };
+  pkg.exports["./runtime"] = { types: "./dist/runtime.d.ts", default: "./dist/runtime.js" };
+  pkg.exports["./schema/runtime.v1.json"] = "./schema/runtime.v1.json";
+  writeFileSync(path, JSON.stringify(pkg));
+  writeFileSync(
+    join(contracts, "dist/runtime.d.ts"),
+    defect === "published-new-entry"
+      ? declaration.replace("): string;", "): number;")
+      : declaration,
+  );
+  writeFileSync(join(contracts, "schema/runtime.v1.json"), '{"type":"object"}');
+  const driver = join(root, "bootstrap.mjs");
+  writeFileSync(
+    driver,
+    `
+import { checkPublishedApi } from ${moduleUrl("published-api.ts")};
+import { sharedApiConfig } from ${moduleUrl("shared-api-config.ts")};
+const config = sharedApiConfig(${JSON.stringify(resolve(import.meta.dirname, "../.."))}).map((pkg) =>
+  pkg.directory === "contracts" ? { ...pkg, entries: [...pkg.entries, {
+    subpath: "./runtime", stem: "runtime", sources: "src", bootstrap: true,
+  }], schemas: [...pkg.schemas, { path: "schema/runtime.v1.json", bootstrap: true }] } : pkg);
+console.log(JSON.stringify(await checkPublishedApi(${JSON.stringify(root)}, config)));
+`,
+  );
+  return run(driver);
+}
+
+it("reports addition for a genuinely absent new entry and schema", async () => {
+  using workspace = tempDirectory("published-api-");
+  const result = await bootstrapFixture(workspace.path);
+  expect(result.status).toBe(0);
+  const report = JSON.parse(result.stdout) as Awaited<
+    ReturnType<typeof import("./published-api.ts").checkPublishedApi>
+  >;
+  expect(report.packages[0]?.candidate.entries.at(-1)).toMatchObject({
+    comparison: "addition",
+    entry: "@opendesignai/contracts/runtime",
+  });
+  expect(report.packages[0]?.candidate.schemas.at(-1)).toMatchObject({
+    comparison: "addition",
+    schema: "schema/runtime.v1.json",
+  });
+  expect(report.packages[0]?.breaking).toEqual([]);
+});
+
+it.each([
+  ["new-entry-without-declarations", "dist/runtime.d.ts"],
+  ["new-schema-without-file", "schema/runtime.v1.json"],
+] as const)("fails closed for a previously exported but missing %s", async (defect, diagnostic) => {
+  using workspace = tempDirectory("published-api-");
+  const result = await bootstrapFixture(workspace.path, defect);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(diagnostic);
+});
+
+it("compares a previously published entry even when addition is configured", async () => {
+  using workspace = tempDirectory("published-api-");
+  const result = await bootstrapFixture(workspace.path, "published-new-entry");
+  expect(result.status).toBe(0);
+  const report = JSON.parse(result.stdout) as Awaited<
+    ReturnType<typeof import("./published-api.ts").checkPublishedApi>
+  >;
+  expect(report.packages[0]?.breaking).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("@opendesignai/contracts/runtime"),
+      expect.stringContaining("schema/runtime.v1.json"),
+    ]),
+  );
+  expect(report.packages[0]?.candidate.entries.at(-1)).not.toHaveProperty("comparison");
+  expect(report.packages[0]?.candidate.schemas.at(-1)).not.toHaveProperty("comparison");
 });
 
 it("rejects empty built declarations before updating snapshots", async () => {
