@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { expect, it } from "vitest";
+import { tempDirectory } from "./lib/temp-directory.ts";
+import { orbitRequestServer } from "./lib/orbit-request-fixture.ts";
+
+const run = promisify(execFile);
+const accepted = {
+  releaseId: "rel_fixture",
+  deploymentId: "dep_fixture",
+  status: "queued",
+  generation: 2,
+  blockedReason: null,
+};
+const digest = `sha256:${"a".repeat(64)}`;
+const sha = "b".repeat(40);
+const script = join(import.meta.dirname, "publish-fixed-test-release.sh");
+
+it("publishes only the exact archived digest to the Test target and records the receipt", async () => {
+  using dir = tempDirectory("gateway-publication-");
+  const requests: unknown[] = [];
+  let reply: { status: number; body: unknown } = { status: 202, body: accepted };
+  await using server = orbitRequestServer(requests, () => reply);
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const endpoint = new URL(`${origin}/api/automation/v1/publications`);
+  const summary = join(dir.path, "summary.md");
+  const env = {
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    ALL_PROXY: origin,
+    NO_PROXY: "127.0.0.1",
+    ORBIT_PUBLICATION_URL: endpoint.href,
+    ORBIT_APP_ID: "app_fixed_test",
+    ORBIT_BUILD_TOKEN: "fixture-only",
+    DIGEST: digest,
+    ARCHIVED_DIGEST: digest,
+    RUNNER_TEMP: dir.path,
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_SHA: sha,
+    GITHUB_SERVER_URL: "https://github.com",
+    GITHUB_REPOSITORY: "nexu-io/od-platform",
+    GITHUB_RUN_ID: "42",
+    GITHUB_RUN_ATTEMPT: "2",
+    GITHUB_STEP_SUMMARY: summary,
+  };
+
+  // No deployment request or summary when the image, archive, or event is wrong.
+  for (const overrides of [
+    { ARCHIVED_DIGEST: "" },
+    { ARCHIVED_DIGEST: `sha256:${"f".repeat(64)}` },
+    { DIGEST: "main", ARCHIVED_DIGEST: "main" },
+    { GITHUB_EVENT_NAME: "workflow_dispatch" },
+    { GITHUB_REF: "refs/heads/not-main" },
+    { GITHUB_SHA: "not-a-commit" },
+  ]) {
+    await expect(
+      run("bash", [script], { env: { ...env, ...overrides }, timeout: 4_000 }),
+    ).rejects.toThrow(/Fixed Test auto-publication requires|Invalid release source SHA/);
+  }
+  expect(requests).toHaveLength(0);
+  expect(existsSync(summary)).toBe(false);
+
+  const request = {
+    method: "POST",
+    url: endpoint.pathname,
+    contentType: "application/json",
+    authorization: "Bearer fixture-only",
+    key: "nexu-io/od-platform:42.2:app_fixed_test",
+    body: {
+      app: "app_fixed_test",
+      environment: "test",
+      sourceRef: "refs/heads/main",
+      sourceSha: sha,
+      buildId: "nexu-io/od-platform:42.2",
+      buildUrl: "https://github.com/nexu-io/od-platform/actions/runs/42",
+      artifact: { kind: "container", uri: `ghcr.io/nexu-io/od-platform-gateway@${digest}`, digest },
+    },
+  };
+
+  // A 2xx registration-only or blocked receipt cannot make the job green.
+  // A busy HTTP response is not retried; an operator can inspect the real lock.
+  for (const body of [
+    { id: accepted.releaseId },
+    { ...accepted, status: "pending", generation: null, blockedReason: "Diff incomplete" },
+    { ...accepted, status: "failed" },
+    { ...accepted, status: "unknown" },
+    { ...accepted, generation: 0 },
+    { ...accepted, deploymentId: "<invalid>" },
+    { ...accepted, blockedReason: "blocked" },
+  ]) {
+    reply = { status: 202, body };
+    await expect(run("bash", [script], { env, timeout: 4_000 })).rejects.toThrow(
+      "Orbit fixed Test did not return an unblocked deployment receipt",
+    );
+  }
+  reply = { status: 503, body: { message: "target_busy" } };
+  await expect(run("bash", [script], { env, timeout: 4_000 })).rejects.toThrow(
+    "Orbit fixed Test publication returned HTTP 503",
+  );
+  expect(requests).toHaveLength(8);
+  expect(
+    requests.every((received) => JSON.stringify(received) === JSON.stringify(requests[0])),
+  ).toBe(true);
+  expect(requests[0]).toEqual(request);
+  expect(existsSync(summary)).toBe(false);
+
+  reply = { status: 202, body: accepted };
+  const result = await run("bash", [script], { env, timeout: 4_000 });
+  expect(requests).toHaveLength(9);
+  expect(requests[8]).toEqual(request);
+  expect(result.stdout).toContain("deployment `dep_fixture`, receipt `queued`, generation `2`");
+  const text = readFileSync(summary, "utf8");
+  expect(text).toContain(`Release \`rel_fixture\` for \`${digest}\``);
+  expect(text).toContain("Actual deployment health must be checked in Orbit.");
+  expect(text).not.toContain(env.ORBIT_BUILD_TOKEN);
+});

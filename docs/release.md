@@ -159,9 +159,16 @@ application remains independent for temporary lanes.
 Use a composed main dispatch with `register_orbit=true` for gr-a, or
 `register_fixed_test=true` for the fixed platform application. Set
 `ORBIT_FIXED_TEST_AUTO_REGISTER=true` only after the fixed Test target is healthy
-on the bootstrap RC. Main pushes then register after smoke and archive;
-Orbit Test's on-release policy performs deployment. Registration does not deploy
-to Prod. Leaving the variable unset or false keeps main registration off.
+on the bootstrap RC and its Orbit Test target has `autoDeploy: on_release`.
+Main pushes then use Orbit's cluster-pull publication endpoint
+(`/api/automation/v1/publications`) after smoke and the matching required archive.
+The publication explicitly targets `test`, using a build token scoped to this
+application and Test. Unlike release-only registration, this contract supports
+an artifact source repository distinct from the GitOps repository. Its receipt
+must identify an unblocked deployment with a generation; the receipt is not a
+health observation. Check the actual Orbit deployment and observed digest.
+Manual registration remains release-only, and Prod still requires Test verification
+and normal approval. Leaving the variable unset or false keeps main publication off.
 If an application ID is unset, its job is skipped. The fixed idempotency key
 appends the app ID to the original build ID.
 
