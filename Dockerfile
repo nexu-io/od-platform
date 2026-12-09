@@ -3,11 +3,16 @@ WORKDIR /workspace
 RUN npm install --global pnpm@12.26.0
 COPY . .
 RUN pnpm install --frozen-lockfile
+ARG OD_APP_COMPOSITION
 ARG OD_MOTION_TARBALL
 ARG OD_MOTION_SOURCE
 ARG OD_PLATFORM_SOURCE
 ENV OD_PLATFORM_SOURCE=$OD_PLATFORM_SOURCE
-RUN if [ -n "$OD_MOTION_TARBALL" ]; then \
+RUN if [ "$OD_APP_COMPOSITION" = "1" ]; then \
+      test -z "$OD_MOTION_TARBALL" && \
+      pnpm --filter '@opendesignai/shell^...' --filter '@opendesignai/gateway...' -r run build && \
+      node scripts/compose-apps.ts --out-dir /workspace/apps/shell/dist --registry-out /workspace/registry/products.json --symbols-dir /workspace/.compose/shell-symbols; \
+    elif [ -n "$OD_MOTION_TARBALL" ]; then \
       pnpm compose:motion --tarball "$OD_MOTION_TARBALL" --symbols-dir /workspace/.compose/shell-symbols && \
       mv .compose/dist apps/shell/dist && \
       rm -rf apps/shell/dist/.vite && \

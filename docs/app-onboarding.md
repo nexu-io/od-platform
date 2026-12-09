@@ -1,0 +1,156 @@
+# Local product onboarding
+
+This is the pre-T1-02, local-only K1/K3/K4 path. It leaves the current Motion
+composition, release pointers, and environment registry untouched. The product
+owns its code; the platform owns the reviewed registration data.
+
+## Create and check
+
+After the matching packages are published:
+
+```sh
+npm create @opendesignai/app alpha
+cd alpha
+npm install
+npm run dev
+npm run check
+```
+
+Until publication, use `pnpm build && pnpm app-scaffold:pack` in this repository
+to exercise the same commands from external, installed tarballs. The generator
+uses the plain-DOM mount pattern of the external-product contract fixture and
+the Vite dev shell of the alpha fixture. It does not install or publish anything,
+or overwrite an existing directory.
+
+`od-app check --manifest open-design.json --tier L2` expects a built product
+(`dist/`, with the manifest's mount exposed by package.json). It reports:
+
+- Manifest validation and declaration coverage of L0 (mount), L1 (session, i18n,
+  chrome, tracking), and L2 (billing including entitlements, storage, projects).
+  Capabilities can be required or optional. These are onboarding profiles, not
+  new capability ids or a change to the negotiated contract.
+- Negotiation with the packaged shell the installed contracts version and declared shared-package ranges,
+  and the TCK (including mount, unmount and remount) at each smoke route using
+  the signed-in fake host. The development shell without a backend can offer
+  degraded capabilities; a degraded offer is reported, not a production pass.
+- Source and emitted-code import boundaries, strict parsing and root-scoping of
+  all emitted CSS, and a conservative gzip budget over **all** non-map files
+  in dist (default 102,400 bytes, lowered by a reviewed registration budget
+  or `--budget <bytes>`). For this first profile, CSS selectors must explicitly
+  start in the product root and may not escape it through a sibling combinator;
+  flatten nested selectors before emitting. Document-wide at-rules are refused.
+- Manifest and **source** contract-index SHA-256, packaged runtime/contract
+  versions, per-route TCK checks, artifact byte counts and content hashes. Nonpassing checks exit
+  nonzero. This is a local check of trusted product code, not a sandbox for
+  untrusted packages.
+
+A mount smoke at a deep path is not proof of that page's business behavior.
+The budget is not a measured host+product first-load budget. CSS injected at
+runtime is inspected by the existing TCK; the stricter emitted CSS profile
+does not replace the future K10 TCK changes. Neither this CLI nor a passing
+report authorizes an environment promotion (G2–G8, actual browser/API,
+release-index integrity, version matrices, and Kase evidence remain separate).
+
+## Register (draft only)
+
+When the product has a real build, add a sibling **product.json** (K1 draft;
+the shape has not yet been finalized by T1-02). Example fields:
+
+```jsonc
+{
+  "name": "alpha",
+  "appId": "alpha-cloud",
+  "repo": "example/alpha",
+  "owner": ["alpha-team"],
+  "aliases": {
+    "sourceProduct": "alpha",
+    "clientSource": "alpha-cloud",
+    "hostFamily": "alpha-cloud",
+    "od_origin": "alpha-cloud",
+  },
+  "tier": "L2",
+  "pin": {
+    "repo": "example/alpha",
+    "commit": "<full producer commit>",
+    "package": "alpha",
+    "version": "0.1.0",
+    "integrity": "<npm sha512 integrity of the actual tarball>",
+  },
+  "delivery": "bundled",
+  "env": {
+    "local": { "serviceUrl": "http://host.docker.internal:4174", "features": {} },
+  },
+  "session": {},
+  "legacyRoutes": [],
+  "smoke": {
+    "routes": ["/alpha"],
+    "firstLoadBudget": { "gzip": 102400 },
+  },
+  "kase": {},
+}
+```
+
+The manifest name and version must match; the manifest tracking product must
+match sourceProduct. A product's base route and legacy claims may not overlap
+another product or an existing reserved platform path. Legacy claims are
+reserved for review, not installed as redirects. The four alias fields are
+explicit and never inferred as billing credentials. Do not put credentials
+in any of these files. A service URL must be HTTP(S), without userinfo, query
+or fragment; only an approved environment with a service URL enables a
+product. Approval, environment allowlists and deployment belong to the
+subsequent reviewed environment configuration.
+
+```sh
+od-app register --manifest ./open-design.json --platform /path/to/od-platform --check
+```
+
+The command validates both schemas, name/appId/path/package and alias
+conflicts, manifest tier and navigation coverage, and checks the existing
+generated file for drift. Its JSON output contains the before/after registry
+fragments, apps dictionary and local composition inputs. It writes nothing
+and does not submit a PR or contact a runtime. Missing pin integrity fails
+even for a disabled product. A registration is a request, not a verified
+artifact provenance claim.
+
+Apply the reviewed data in the platform checkout as
+`products/<name>/product.json` and the resulting
+`compose/apps.generated.json`. To regenerate to a **separate** file and review
+the diff:
+
+```sh
+od-app generate --platform /path/to/od-platform > /tmp/apps.generated.json
+diff -u compose/apps.generated.json /tmp/apps.generated.json
+# After review, copy the generated file into compose/ and check for drift:
+od-app generate --platform /path/to/od-platform --check
+```
+
+The current legacy registries remain reserved and are not migrated by this
+tool. Environment registry fragments and app identity mappings are reviewed
+inputs only until T1-02 defines the final schema and deployment generation.
+
+## Data-only local Compose
+
+Build the actual product package once and retain its tarball. Copy the pinned
+tarball into the platform checkout at `.compose/app-pins/<name>.tgz` (ignored
+by git). The local compose entry point accepts only bundled delivery for
+enabled local products. It verifies SHA-512 and the installed package/manifest
+identity, then builds the existing B4 shell composition with the declared
+packages, using the generated local registry. It never reads a production
+registry or changes the existing Motion compose path.
+
+```sh
+docker compose -f deploy/compose.apps.yaml up --build
+```
+
+Start the product's local backend at its declared URL if it has one; the
+seed can render without a backend through the degraded shell offer. The port
+defaults to 8787 on loopback. The image uses the opt-in `OD_APP_COMPOSITION=1`
+build argument; the normal image remains unchanged. No product-specific
+code, Dockerfile entry, shell route, or Compose service is needed to add another
+bundled app whose backend is reachable from the local network.
+
+The packed scaffold test creates an alpha app, pins its actual tarball,
+generates the registration in a temporary platform data root, runs positive
+and negative checks, and builds an alpha-containing shell with the very same
+composition command used by the image. Run `pnpm app-scaffold:pack --docker` to additionally build the local Compose image and verify its registry, startup graph and deep-link HTTP responses. No fixture is enabled in the checked-in
+registry and no real deployment or npm publication is performed.

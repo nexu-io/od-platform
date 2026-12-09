@@ -68,6 +68,25 @@
         "packages/contracts/schema/product-manifest.v1.json": "167bd6aacb1e9b2e107f7826788e4642acab630aa63486b0442ce259272301cc"
       }
     },
+    "@opendesignai/create-app": {
+      "version": "0.1.0-alpha.0",
+      "manifest": "packages/create-app/package.json",
+      "exports": {
+        "./package.json": "./package.json"
+      },
+      "dependencies": {
+        "@opendesignai/contracts": "0.1.0-alpha.2"
+      },
+      "sources": {
+        "packages/create-app/package.json": "34643abd390ed5aebc0c1bed53bb0aca5d6a6e290577553412c2c0753942bd04",
+        "packages/create-app/src/main.ts": "e521838db944e58df7865886fa78f50aa1fd2eed843f47cc2f72d748ca5aebc9",
+        "packages/create-app/tsconfig.json": "6f57755bb4b70ddfc76a4d3e8d87e17e4730e9d1aa68efeaca01b33faf5be71c",
+        "packages/create-app/tsdown.config.ts": "bbd6f2bb5b6841034c56d92fa696e6cb69cfc114eb73f6340bdd38089ad47a3b",
+        "tsconfig.base.json": "2b8e3dcb8915ef378ef2c82a73453dee15a329c55d3450289b88386601e2615c"
+      },
+      "apiSnapshots": {},
+      "schemas": {}
+    },
     "@opendesignai/dev-runtime": {
       "version": "0.1.0-alpha.0",
       "manifest": "packages/dev-runtime/package.json",
@@ -120,15 +139,21 @@
         "packages/contracts/src/manifest.ts": "1c61724def0c1c369a0e3407fb915693c5d81a8ab325c4392e67a579b221b416",
         "packages/contracts/src/registry.ts": "19c43ded295c980734b41509dcb3d3ce3799e4306d5d614255537464132e5f48",
         "packages/contracts/src/startup-markup.ts": "e83b1b9c2f95813c12dc0687d6636e3e49b65329930640c4e3934f269ab22c46",
-        "packages/dev-runtime/package.json": "a5654d7dd3ae2830635a8fcb70aba0d420cd83770a6bc3979f233232f0ceef15",
-        "packages/dev-runtime/scripts/build.ts": "32c3e0f69360ea99052feeeae2885a9aaef848ddde23a5aa6217cad27efaa3ed",
+        "packages/dev-runtime/package.json": "17c65db7f9a4aa04edc795dab8991dd92021bc51f5ff4708f47f5785ac0833e0",
+        "packages/dev-runtime/scripts/build.ts": "f0b4a3d92d80a33b1ebad0e9d117d2f56e0465af05cc111a725920b61b6c20cd",
+        "packages/dev-runtime/src/cli/artifact.ts": "2f21cabc659d5749d13e07a277af6487bb7ade48f794bff9a40345265869415e",
+        "packages/dev-runtime/src/cli/check.ts": "c89e7fbdb6704e56cae0683b0873f536551b43b5fc781dacb53bc3bbb3f9c2bc",
+        "packages/dev-runtime/src/cli/main.ts": "9adb780d1fb8bdaf28224814f0d77114e7ff11611a769b6e04594803a32dd821",
+        "packages/dev-runtime/src/cli/product.ts": "e6260b45ea3dee27ffef6075f7cd80bc0c44286e2bedac790e52e1be100d5a14",
+        "packages/dev-runtime/src/cli/register.ts": "5cca3731058784b3593609719acf49a6e980a9eb192c21b558e9ae0ff6b3fbb0",
         "packages/dev-runtime/src/gateway.ts": "7f2794095e4d9af63faeff433954b1ddc9d0611d4588b4de666141ada4bf513d",
         "packages/dev-runtime/src/index.ts": "26e368502f24c59d9c493473089e5bb0b9e86305465e0816c2aecdcf1563857b",
         "packages/dev-runtime/src/negotiation.ts": "717f1c8be61aed20e5d6e99f6f4fed0ef6e8702f8fcda653161994411528c4d7",
-        "packages/dev-runtime/src/shell-meta.ts": "fd8e987361b19edfeac8fa12db53da2a52eb7d1c4370d0a1e5c24335ecc5f941",
+        "packages/dev-runtime/src/shell-meta.ts": "f07fbc80387e564ecc2aa431f6c40e2a64af799d4b5afb3fdc0886745ca452ce",
         "packages/dev-runtime/src/vite.ts": "9f895b7c12e45ae58c52eb37a1b8e0410e666a1015c6c3ce25223436671a5e40",
         "packages/dev-runtime/tsconfig.json": "02b63766714406efef5007b340e3c39ef9bfc7a66c4009738fc387731874e6ff",
-        "packages/dev-runtime/tsdown.config.ts": "7bb2ea94432d8e8b0151f16bd6733cd11b2c10678b8545360e399372f88977d5",
+        "packages/dev-runtime/tsdown.config.ts": "1bb2dae549245e55256b06f64d603d5770a5d63e0b40146d5fd7bcd648c0eb73",
+        "packages/shell-sdk/package.json": "31ffde998a857fd742c6ab5fac4031f9df5269a393511113cbd85e0b7bdf3d94",
         "registry/campaign-schema.ts": "f3f7d9b8f9eb8fba77b8b9264a77cfd59c4efd9a97c0f19145299bffe110666f",
         "registry/campaign-types.ts": "f8bf28fd4f9060bf17779a6e669057b0a3321d624af6b402b6b37bf5ee7b26b0",
         "registry/document-startup.ts": "249716d0378234a82ee8f0f594a19ba14b12a76401483f4e003ae7946540f675",

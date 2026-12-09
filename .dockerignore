@@ -17,3 +17,5 @@ e2e/.output
 !.compose/motion-package-sourcemaps/
 **/.symbols-*
 **/.artifacts
+!.compose/app-pins/
+!.compose/app-pins/*.tgz

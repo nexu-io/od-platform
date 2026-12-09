@@ -1,7 +1,7 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  entry: { index: "src/index.ts", vite: "src/vite.ts" },
+  entry: { index: "src/index.ts", vite: "src/vite.ts", "od-app": "src/cli/main.ts" },
   format: "esm",
   platform: "node",
   fixedExtension: false,
