@@ -22,6 +22,7 @@ import { readMotionFilePointer } from "./pointers/file.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
 const loading = { version: "1", html: '<div role="status">Opening…</div>', css: "" };
+const remoteLoading = { ...loading, html: '<div role="status">Remote opening…</div>' };
 const registry: GatewayRegistry = {
   motionDelivery: "import-map",
   products: [{ name: "motion", serviceUrl: "http://motion.example" }],
@@ -177,7 +178,7 @@ it("binds each document to one release and keeps old URLs available across rollb
     source: "b".repeat(40),
     manifest: {
       ...body.manifest,
-      od: { ...body.manifest.od, app: { ...body.manifest.od.app, loading } },
+      od: { ...body.manifest.od, app: { ...body.manifest.od.app, loading: remoteLoading } },
     },
   });
   const release = (...args: string[]) => [
@@ -299,10 +300,13 @@ it("binds each document to one release and keeps old URLs available across rollb
   const products = [...registry.products, { name: "other", serviceUrl: "http://other.example" }];
   const home = "/motion/explore";
   const routeMarker = '<div data-od-startup="motion" data-od-startup-route="explore">';
-  for (const gateway of [
-    createGateway({ registry: { products, home }, shellDir }),
-    createGateway({ registry: { ...registry, products, home }, shellDir, motionStore: store }),
-  ]) {
+  for (const [gateway, expectedLoading] of [
+    [createGateway({ registry: { products, home }, shellDir }), loading],
+    [
+      createGateway({ registry: { ...registry, products, home }, shellDir, motionStore: store }),
+      remoteLoading,
+    ],
+  ] as const) {
     for (const path of [
       "/",
       "/motion/explore",
@@ -310,13 +314,16 @@ it("binds each document to one release and keeps old URLs available across rollb
       "/explore",
       "/explore/",
       "/?utm_source=fixture",
+      "/?od_entry_source=fixture",
+      "/?checkout=success",
+      "/?checkout=cancel",
       "/motion/explore?lang=ja",
       "/explore?checkout=success",
     ]) {
       const response = await gateway.request(path, { headers: { accept: "text/html" } });
       const markup = await response.text();
       expect(response.status).toBe(200);
-      expect(markup).toContain(routeMarker + loading.html + "</div>");
+      expect(markup).toContain(routeMarker + expectedLoading.html + "</div>");
       expect(markup.match(/<div data-od-startup=/g)).toHaveLength(1);
     }
     for (const path of [
@@ -345,6 +352,9 @@ it("binds each document to one release and keeps old URLs available across rollb
       "/motion/explore?template=t1",
       "/motion/explore?templates=1",
       "/motion/explore?embed=1",
+      "/motion/explore?embed=0&embed=1",
+      "/motion/explore?hostChrome=0&hostChrome=1",
+      "/motion/explore?templates=0&templates=1",
       "/explore?hostChrome=1",
       "/?utm_source=fixture&embed=1",
       "/?unknown=1",
@@ -354,16 +364,19 @@ it("binds each document to one release and keeps old URLs available across rollb
       ).text();
       expect({
         path,
-        wrapper: markup.includes('<div data-od-startup="motion">' + loading.html),
+        wrapper: markup.includes('<div data-od-startup="motion">' + expectedLoading.html),
       }).toEqual({ path, wrapper: true });
       expect(markup).not.toContain("data-od-startup-route");
     }
-    for (const path of ["/settings", "/settings/account", "/?page=settings"]) {
-      const markup = await (
-        await gateway.request(path, { headers: { accept: "text/html" } })
-      ).text();
-      expect(markup).not.toContain("data-od-startup-route");
+    for (const path of ["/settings", "/settings/account"]) {
+      const markup = await (await gateway.request(path)).text();
+      expect(markup).not.toContain("<div data-od-startup=");
     }
+    const legacySettings = await (await gateway.request("/?page=settings")).text();
+    expect(legacySettings).not.toContain("data-od-startup-route");
+    expect(legacySettings.includes('<div data-od-startup="motion">')).toBe(
+      expectedLoading === remoteLoading,
+    );
     const otherProduct = await (await gateway.request("/other/explore")).text();
     expect(otherProduct).toContain('<div data-od-startup="other">');
     expect(otherProduct).not.toContain("data-od-startup-route");
@@ -387,6 +400,22 @@ it("binds each document to one release and keeps old URLs available across rollb
       expect(markup).not.toContain("data-od-startup-route");
     }
   }
+  const defaultHome = await (await app.request("/")).text();
+  expect(defaultHome).toContain('<div data-od-startup="motion">' + remoteLoading.html);
+  expect(defaultHome).not.toContain("data-od-startup-route");
+
+  const exploreProduct = createGateway({
+    registry: {
+      ...registry,
+      products: [...products, { name: "explore", serviceUrl: "http://explore.example" }],
+      home,
+    },
+    shellDir,
+    motionStore: store,
+  });
+  expect(await (await exploreProduct.request("/explore")).text()).not.toContain(
+    "<div data-od-startup=",
+  );
   const explore = await (await app.request("/motion/explore")).text();
   expect(explore).toContain(routeMarker);
   expect(explore).not.toContain(localExplore);

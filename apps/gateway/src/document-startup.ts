@@ -82,7 +82,7 @@ function isExploreHome(location: URL, registry: PublishedRegistry, redirect: Red
     [location.searchParams, target.searchParams].every(
       (query) =>
         !["page", "editor", "project", "session", "template"].some((name) => query.has(name)) &&
-        !["embed", "hostChrome", "templates"].some((name) => query.get(name) === "1"),
+        !["embed", "hostChrome", "templates"].some((name) => query.getAll(name).includes("1")),
     )
   );
 }

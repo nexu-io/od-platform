@@ -114,7 +114,7 @@
         "apps/gateway/src/campaign-file.ts": "199323dd385067d3608e137edb22f63735b81b0fcea21397a700a19e4aa6464c",
         "apps/gateway/src/campaigns.ts": "c878de32f5429b2683c76f8e80628aca7683aa8b2ce3f1cb0182f437101d0df4",
         "apps/gateway/src/document-locale.ts": "8fc55355f02371f913c8f9ed72eb372e561fff27453488f6ed1db644f42e52b5",
-        "apps/gateway/src/document-startup.ts": "a00dd0531c1dc15874dcf01ea474dc521a344192e45fbe149d6fdceb03ad41af",
+        "apps/gateway/src/document-startup.ts": "464e8dee51787b3f5317684f8e8f8920212ba9fd3eaf2fb8ca7695c28f479f85",
         "apps/gateway/src/env.ts": "3fa78816c88d1801ce73005da6ff82743439a1bf95b21ffa32cab95a64ce6113",
         "apps/gateway/src/fetch-with-host.ts": "bd2413feb44745cc3f3752c19e470cd7bfc690eccbca6a174714469903d3fef5",
         "apps/gateway/src/motion-document.ts": "190d36c9538ebf92505f59ad40e6dc016858b2a2d1f690873bcdeb69a685246d",
