@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import schema from "../../registry/feature-tree.schema.json";
+import schema from "../../packages/contracts/schema/feature-tree.v1.json";
 import { CAPABILITY_ID_PATTERN } from "../../packages/contracts/src/capability-id.ts";
 import type { FeatureNode } from "../../registry/feature-tree-types.ts";
 import { featureTreeFixture } from "../fixtures/feature-tree.ts";
@@ -19,6 +19,16 @@ it("accepts an empty registry and a four-level metadata tree without configuring
   expect(validateFeatureTree(empty, empty, today)).toEqual([]);
   expect(validateFeatureTree(fixture(), empty, today)).toEqual([]);
   expect(schema.$defs.node.properties.capabilityRef.pattern).toBe(CAPABILITY_ID_PATTERN);
+});
+
+it("accepts cleanup-only dates but still validates any provided review date", () => {
+  const tree = fixture();
+  const node = tree.nodes[3]!;
+  delete node.reviewAt;
+  node.cleanupAt = today;
+  expect(validateFeatureTree(tree, empty, today)).toEqual([]);
+  node.reviewAt = "2027-02-29";
+  expect(() => validateFeatureTree(tree, empty, today)).toThrow("invalid UTC date");
 });
 
 it.each([

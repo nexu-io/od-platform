@@ -24,6 +24,7 @@
       "default": "./dist/testing.js"
     },
     "./schema/product-manifest.v1.json": "./schema/product-manifest.v1.json",
+    "./schema/feature-tree.v1.json": "./schema/feature-tree.v1.json",
     "./package.json": "./package.json"
   },
   "publishConfig": {

@@ -23,7 +23,10 @@ const packages: readonly PackageConfig[] = [
       { subpath: ".", stem: "index", sources: "src" },
       { subpath: "./testing", stem: "testing", sources: "src/testing" },
     ],
-    schemas: [{ path: "schema/product-manifest.v1.json" }],
+    schemas: [
+      { path: "schema/product-manifest.v1.json" },
+      { path: "schema/feature-tree.v1.json", bootstrap: true },
+    ],
   },
   {
     directory: "shell-sdk",
