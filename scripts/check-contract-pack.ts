@@ -22,7 +22,7 @@ import { keepSmoke } from "./lib/env.ts";
 import { pack, readCatalog, type PackageToPack } from "./lib/packed-fixture.ts";
 import { pnpm } from "./lib/pnpm.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
-import { sharedApiConfig, sharedPackFiles } from "./lib/shared-api-config.ts";
+import { packedImports, sharedApiConfig, sharedPackFiles } from "./lib/shared-api-config.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const contracts = join(root, "packages/contracts");
@@ -59,27 +59,6 @@ function smokeDirectory() {
   };
 }
 
-function packedImports() {
-  const entries = shared.flatMap((pkg) => {
-    const name = `@opendesignai/${pkg.directory}`;
-    return [
-      ...pkg.entries.map(({ subpath }) => ({
-        specifier: subpath === "." ? name : `${name}/${subpath.slice(2)}`,
-        schema: false,
-      })),
-      ...pkg.schemas.map(({ path }) => ({ specifier: `${name}/${path}`, schema: true })),
-    ];
-  });
-  return (
-    entries
-      .map(({ specifier, schema }, index) => {
-        const binding = `entry${index}`;
-        return `import ${schema ? binding : `* as ${binding}`} from ${JSON.stringify(specifier)}${schema ? ' with { type: "json" }' : ""};\nvoid ${binding};`;
-      })
-      .join("\n") + "\n"
-  );
-}
-
 function checkPack(work: string) {
   const tarballs = join(work, "tarballs");
   mkdirSync(tarballs);
@@ -90,7 +69,7 @@ function checkPack(work: string) {
   step(`create an external product in ${work}`);
   const product = join(work, "product");
   cpSync(fixture, product, { recursive: true });
-  const imports = packedImports();
+  const imports = packedImports(shared);
   writeFileSync(join(product, "types/exports.ts"), imports);
   writeFileSync(join(product, "exports.mjs"), imports);
   const catalog = readCatalog([

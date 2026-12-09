@@ -89,3 +89,24 @@ export function sharedSnapshotFiles(pkg: PackageConfig) {
     ...(pkg.directory === "contracts" ? ["contracts-capabilities.api.d.ts"] : []),
   ].toSorted();
 }
+
+export function packedImports(shared: readonly PackageConfig[]) {
+  const entries = shared.flatMap((pkg) => {
+    const name = `@opendesignai/${pkg.directory}`;
+    return [
+      ...pkg.entries.map(({ subpath }) => ({
+        specifier: subpath === "." ? name : `${name}/${subpath.slice(2)}`,
+        schema: false,
+      })),
+      ...pkg.schemas.map(({ path }) => ({ specifier: `${name}/${path}`, schema: true })),
+    ];
+  });
+  return (
+    entries
+      .map(({ specifier, schema }, index) => {
+        const binding = `entry${index}`;
+        return `import ${schema ? binding : `* as ${binding}`} from ${JSON.stringify(specifier)}${schema ? ' with { type: "json" }' : ""};\nvoid ${binding};`;
+      })
+      .join("\n") + "\n"
+  );
+}
