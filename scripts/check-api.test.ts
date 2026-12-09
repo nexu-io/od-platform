@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -9,6 +9,14 @@ it("fails before rendering snapshots when the source path is missing or is a fil
   using workspace = tempDirectory("check-api-");
   const contracts = join(workspace.path, "packages/contracts");
   mkdirSync(join(contracts, "dist"), { recursive: true });
+  for (const pkg of ["contracts", "shell-sdk"]) {
+    const directory = join(workspace.path, "packages", pkg);
+    mkdirSync(directory, { recursive: true });
+    cpSync(
+      new URL(`../packages/${pkg}/package.json`, import.meta.url),
+      join(directory, "package.json"),
+    );
+  }
   writeFileSync(join(contracts, "dist/index.d.ts"), "export declare const example: string;\n");
   const script = fileURLToPath(new URL("./check-api.ts", import.meta.url));
   const checkApi = () =>

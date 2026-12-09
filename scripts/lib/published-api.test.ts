@@ -46,9 +46,13 @@ async function fixture(root: string, defect?: BaselineDefect) {
     const exports = Object.fromEntries(
       [".", `./${entry}`].map((key) => [
         key,
-        { types: `./dist/${key === "." ? "index" : entry}.d.ts` },
+        {
+          types: `./dist/${key === "." ? "index" : entry}.d.ts`,
+          default: `./dist/${key === "." ? "index" : entry}.js`,
+        },
       ]),
     );
+    Object.assign(exports, { "./package.json": "./package.json" });
     if (name === "contracts") {
       Object.assign(exports, {
         "./schema/product-manifest.v1.json": "./schema/product-manifest.v1.json",
@@ -446,7 +450,7 @@ it("checks published package exports and manifest schema constraints", async () 
   writeFileSync(path, JSON.stringify(pkg));
   const removed = await check();
   expect(removed.status).toBe(1);
-  expect(removed.stderr).toContain("changed or removed package export ./testing");
+  expect(removed.stderr).toContain("shared API exports → ./testing");
 });
 
 it("uses an alpha-only registry record even when the candidate has a newer version", async () => {
