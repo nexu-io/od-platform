@@ -58,15 +58,14 @@ bound to one host in the private store. Edge Access and protected origin
 routing still need to be provisioned and verified by infrastructure owners.
 
 For a shared Test deployment, use a new private bucket, encryption, scoped
-IRSA, no public access, no website endpoint, and strongly consistent S3 reads
+IRSA (`OD_PR_PREVIEW_ROLE_ARN` and a projected `AWS_WEB_IDENTITY_TOKEN_FILE`), no public access, no website endpoint, and strongly consistent S3 reads
 and conditional writes. The gateway may list and read `records/`, `audiences/`,
 and `graphs/`, conditionally put records, audience bindings and immutable
 assets, and delete **only** `graphs/`. Require an S3 lifecycle on `graphs/`
 that removes failed/abandoned uploads (including noncurrent object versions if versioning is enabled) after the maximum preview lifetime (72
 hours, plus cleanup margin). Do not lifecycle-delete records or audience
 bindings while they can be used for idempotency or prevent replay; define a
-retention policy in the trusted control plane. Do not use the stable asset
-archive or release-pointer bucket/table. Two gateway replicas see the same
+retention policy in the trusted control plane. The gateway rejects a preview role equal to either the stable archive `AWS_ROLE_ARN` or the pointer reader `OD_POINTER_DDB_READ_ROLE_ARN`, and rejects a bucket equal to `OD_ASSET_ARCHIVE_BUCKET`. Do not use the stable asset archive or release-pointer bucket/table. Two gateway replicas see the same
 record immediately; no replica-local positive authorization cache is used.
 For local Compose only, `"store": {"type":"file","directory":"/preview-data"}`
 uses a dedicated writable volume and atomic file replacement. It requires a

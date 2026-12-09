@@ -7,7 +7,7 @@ import { createGateway } from "../app.ts";
 import { digest } from "../motion-metadata.ts";
 import { accessVerifier } from "./access.ts";
 import type { Selection } from "./model.ts";
-import { createPreviewService } from "./service.ts";
+import { createPreviewService, type PreviewServiceOptions } from "./service.ts";
 import { filePreviewStore } from "./store.ts";
 
 const domain = "powerformer.net";
@@ -32,6 +32,7 @@ let now: number;
 let head: Map<number, string>;
 let service: ReturnType<typeof createPreviewService>;
 let peer: ReturnType<typeof createPreviewService>;
+let options: PreviewServiceOptions;
 let source: {
   current: ReturnType<typeof vi.fn<(selection: Selection) => Promise<boolean>>>;
   trustedRun: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
@@ -133,7 +134,7 @@ beforeEach(async () => {
     async () => Response.json({ keys: [jwk] }),
     () => now,
   );
-  const options = {
+  options = {
     environment: "test" as const,
     domain,
     sources,
@@ -143,8 +144,9 @@ beforeEach(async () => {
     source,
     access,
     clock: () => now,
+    store: filePreviewStore(root),
   };
-  service = createPreviewService({ ...options, store: filePreviewStore(root) });
+  service = createPreviewService(options);
   peer = createPreviewService({ ...options, store: filePreviewStore(root) });
 });
 afterEach(async () => {
@@ -289,6 +291,20 @@ describe("preview trust boundary", () => {
       ).status,
     ).toBe(403);
     expect((await peer(asset(2))).status).toBe(404);
+  });
+
+  it("fails closed for existing records when a formerly omitted audience becomes reserved", async () => {
+    expect((await service(control("publish", receipt(1)))).status).toBe(201);
+    expect((await peer(asset(1))).status).toBe(200);
+    const rotated = createPreviewService({
+      ...options,
+      reservedAudiences: [...options.reservedAudiences, audience(1)],
+    });
+    expect((await rotated(asset(1))).status).toBe(403);
+    const status = await rotated(control("status", { repo, pr: 1, sha: first }));
+    expect(await status.json()).toMatchObject({ status: "revoked" });
+    await rotated.sweep();
+    expect(await filePreviewStore(root).keys(`graphs/${host(1)}/${first}/`)).toEqual([]);
   });
 
   it("checks signed Access claims on every file and refuses worker scripts", async () => {

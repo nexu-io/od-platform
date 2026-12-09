@@ -52,25 +52,37 @@ export async function loadPreview(settings: ReturnType<typeof readPreviewSetting
       : undefined;
   const clock = Date.now;
   const remote = () => {
+    const bucket = typeof store.bucket === "string" ? store.bucket.trim() : "";
+    const region = typeof store.region === "string" ? store.region.trim() : "";
     if (
       store.type !== "s3" ||
-      typeof store.bucket !== "string" ||
-      typeof store.region !== "string" ||
+      !bucket ||
+      !region ||
       !settings.roleArn ||
       !settings.webIdentityTokenFile
-    )
+    ) {
       throw new Error("Preview S3 requires a dedicated bucket and IRSA");
+    }
+    if (bucket === settings.archiveBucket)
+      throw new Error("Preview bucket must differ from the stable asset archive");
+    const requestHandler = {
+      connectionTimeout: 1_000,
+      requestTimeout: 10_000,
+      throwOnRequestTimeout: true,
+    };
     const client = new S3Client({
-      region: store.region,
+      region,
       credentials: fromTokenFile({
         roleArn: settings.roleArn,
         webIdentityTokenFile: settings.webIdentityTokenFile,
+        clientConfig: { region, maxAttempts: 1, requestHandler },
       }),
       maxAttempts: 1,
+      requestHandler,
     });
-    return s3PreviewStore(client, store.bucket);
+    return s3PreviewStore(client, bucket);
   };
-  const preview = createPreviewService({
+  return createPreviewService({
     environment: settings.deployment,
     domain: raw.domain,
     sources,
@@ -82,6 +94,9 @@ export async function loadPreview(settings: ReturnType<typeof readPreviewSetting
     access: accessVerifier(raw.accessIssuer, fetch, clock),
     clock,
   });
+}
+
+export function startPreviewCleanup(preview: ReturnType<typeof createPreviewService>) {
   let cleaning = false;
   async function sweep() {
     if (cleaning) return;
@@ -98,5 +113,4 @@ export async function loadPreview(settings: ReturnType<typeof readPreviewSetting
   setInterval(() => {
     void sweep();
   }, 60_000).unref();
-  return preview;
 }

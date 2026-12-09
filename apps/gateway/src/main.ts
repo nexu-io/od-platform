@@ -22,7 +22,7 @@ import {
   registryPath,
   shellDir,
 } from "./env.ts";
-import { loadPreview } from "./preview/config.ts";
+import { loadPreview, startPreviewCleanup } from "./preview/config.ts";
 import { parseRegistry } from "./registry.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
@@ -88,6 +88,7 @@ const app = createGateway({
   ...(releaseId && { releaseId }),
   isDraining: () => draining,
 });
+if (preview) startPreviewCleanup(preview);
 const handleRequest = getRequestListener(app.fetch);
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const server = createServer((request, response) => {
