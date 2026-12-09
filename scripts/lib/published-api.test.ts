@@ -32,6 +32,7 @@ type BaselineDefect =
   | "empty-declarations"
   | "missing-schema"
   | "bad-schema"
+  | "non-object-schema"
   | "missing-export";
 
 async function fixture(root: string, defect?: BaselineDefect) {
@@ -78,6 +79,7 @@ async function fixture(root: string, defect?: BaselineDefect) {
       if (defect === "empty-declarations") writeFileSync(declarations, "");
       if (defect === "missing-schema") rmSync(schema);
       if (defect === "bad-schema") writeFileSync(schema, '{"type":42}');
+      if (defect === "non-object-schema") writeFileSync(schema, "42");
       if (defect === "missing-export") {
         const { ["./testing"]: _removed, ...remaining } = exports;
         writeFileSync(
@@ -183,7 +185,7 @@ it("requires explicit permission to bootstrap a genuinely new published subpath"
   expect(publishedEntryExists(before, after, "./testing", true)).toBe(true);
   expect(() => publishedEntryExists(before, after, entry)).toThrow("Missing published export");
   expect(() => publishedEntryExists(before, before, entry, true)).toThrow(
-    "Missing published export",
+    "Missing candidate export",
   );
   expect(() => publishedEntryExists({ ...before, exports: {} }, after, entry, true)).toThrow(
     "Invalid published package manifest",
@@ -195,7 +197,7 @@ it("requires explicit permission to bootstrap a genuinely new published subpath"
       entry,
       true,
     ),
-  ).toThrow("Missing published export");
+  ).toThrow("pattern or folder exports");
   expect(() =>
     publishedEntryExists(
       { ...before, exports: { ...before.exports, [entry]: null } },
@@ -204,13 +206,49 @@ it("requires explicit permission to bootstrap a genuinely new published subpath"
       true,
     ),
   ).toThrow("Invalid published export");
+  expect(() =>
+    publishedEntryExists({ ...before, name: "@example/other" }, after, entry, true),
+  ).toThrow("Invalid published package manifest");
+  expect(() =>
+    publishedEntryExists(
+      { ...before, exports: { ...before.exports, ".": null } },
+      after,
+      entry,
+      true,
+    ),
+  ).toThrow("Invalid published package manifest");
+  expect(() =>
+    publishedEntryExists(
+      { ...before, exports: { ...before.exports, import: "./dist/index.js" } },
+      after,
+      entry,
+      true,
+    ),
+  ).toThrow("Invalid published package manifest");
+  expect(() =>
+    publishedEntryExists(
+      { ...before, exports: { ...before.exports, "./runtime/": "./dist/" } },
+      after,
+      entry,
+      true,
+    ),
+  ).toThrow("pattern or folder exports");
+  expect(() =>
+    publishedEntryExists(
+      before,
+      { ...after, exports: { ...after.exports, [entry]: null } },
+      entry,
+      true,
+    ),
+  ).toThrow("Missing candidate export");
 });
 
 it.each([
   ["missing-declarations", "dist/testing.d.ts"],
   ["empty-declarations", "Missing published declarations"],
   ["missing-schema", "schema/product-manifest.v1.json"],
-  ["bad-schema", "schema is invalid"],
+  ["bad-schema", "Invalid published schema"],
+  ["non-object-schema", "Invalid published schema"],
   ["missing-export", "Missing published export"],
 ] as const)(
   "fails closed on an integrity-verified old package with %s",
@@ -334,6 +372,15 @@ it("checks publication and a valid PR base independently", async () => {
   expect(publishedRegression.stderr).toContain(
     "API published baseline check failed against @opendesignai/shell-sdk@0.1.0-alpha.1",
   );
+});
+
+it("rejects empty built declarations before updating snapshots", async () => {
+  using workspace = tempDirectory("published-api-");
+  const { check } = await fixture(workspace.path);
+  writeFileSync(join(workspace.path, "packages/contracts/dist/testing.d.ts"), "");
+  const result = await check("--update");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("Missing built declarations");
 });
 
 it("allows an optional property and refuses a missing npm publication record", async () => {

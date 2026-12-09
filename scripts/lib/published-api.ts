@@ -28,15 +28,22 @@ type Package = {
   exports: Record<string, unknown>;
 };
 
+function validExportMap(value: unknown): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    Object.hasOwn(value, ".") &&
+    value["."] !== null &&
+    Object.keys(value).every((key) => key === "." || key.startsWith("./"))
+  );
+}
+
 function manifest(text: string, name: string): Package {
   const pkg: unknown = JSON.parse(text);
   if (
     !isRecord(pkg) ||
     pkg.name !== name ||
     typeof pkg.version !== "string" ||
-    !isRecord(pkg.exports) ||
-    !Object.hasOwn(pkg.exports, ".") ||
-    Object.keys(pkg.exports).some((key) => key !== "." && !key.startsWith("./"))
+    !validExportMap(pkg.exports)
   ) {
     throw new Error(`Missing package identity or exports for ${name}`);
   }
@@ -151,29 +158,37 @@ export function publishedEntryExists(
   subpath: string,
   allowAddition = false,
 ) {
-  if (before.name !== after.name || !Object.hasOwn(before.exports, "."))
+  if (
+    before.name !== after.name ||
+    !validExportMap(before.exports) ||
+    !validExportMap(after.exports)
+  )
     throw new Error(`Invalid published package manifest for ${after.name}`);
   if (Object.hasOwn(before.exports, subpath)) {
     if (before.exports[subpath] === null)
       throw new Error(`Invalid published export ${before.name} ${subpath}`);
     return true;
   }
-  if (
-    !allowAddition ||
-    subpath === "." ||
-    Object.keys(before.exports).some((key) => key.includes("*")) ||
-    !Object.hasOwn(after.exports, subpath) ||
-    after.exports[subpath] === null
-  )
-    throw new Error(`Missing published export ${before.name} ${subpath}`);
+  if (!allowAddition) throw new Error(`Missing published export ${before.name} ${subpath}`);
+  if (Object.keys(before.exports).some((key) => key.includes("*") || key.endsWith("/")))
+    throw new Error(`Cannot bootstrap ${subpath}: old package uses pattern or folder exports`);
+  if (!Object.hasOwn(after.exports, subpath) || after.exports[subpath] === null)
+    throw new Error(`Missing candidate export ${after.name} ${subpath}`);
   return false;
 }
 
-function schemaOf(text: string, path: string) {
-  const schema: unknown = JSON.parse(text);
-  if (!isRecord(schema)) throw new Error(`Invalid JSON schema at ${path}`);
-  new Ajv2020({ strict: true }).compile(schema);
-  return schema;
+function schemaOf(text: string, path: string, source: string) {
+  try {
+    const schema: unknown = JSON.parse(text);
+    if (!isRecord(schema)) throw new Error("Expected an object");
+    new Ajv2020({ strict: true }).compile(schema);
+    return schema;
+  } catch (cause) {
+    throw new Error(
+      `Invalid ${source} schema at ${path}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+  }
 }
 
 function compareSchema(before: unknown, after: unknown, path: string): string[] {
@@ -240,10 +255,12 @@ export async function checkPublishedApi(root: string) {
     });
     const schemas = config.schemas.map((schema) => {
       const path = join(currentDir, schema);
-      const after = schemaOf(readFileSync(path, "utf8"), schema);
+      const after = schemaOf(readFileSync(path, "utf8"), schema, "candidate");
       const existing = publishedEntryExists(published.pkg, current, `./${schema}`);
       if (existing)
-        breaking.push(...compareSchema(schemaOf(published.read(schema), schema), after, schema));
+        breaking.push(
+          ...compareSchema(schemaOf(published.read(schema), schema, "published"), after, schema),
+        );
       return { schema, sha256: fileSha256(path), ...(!existing && { comparison: "addition" }) };
     });
     packages.push({
