@@ -21,6 +21,7 @@ import { initialPointer, type CurrentPointer } from "./pointers/model.ts";
 import { readMotionFilePointer } from "./pointers/file.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
+const loading = { version: "1", html: '<div role="status">Opening…</div>', css: "" };
 const registry: GatewayRegistry = {
   motionDelivery: "import-map",
   products: [{ name: "motion", serviceUrl: "http://motion.example" }],
@@ -71,7 +72,10 @@ async function writeJson(file: string, data: unknown) {
   await writeFile(file, JSON.stringify(data));
 }
 
-async function artifact(root: string, metadata: typeof body) {
+async function artifact(
+  root: string,
+  metadata: typeof body & { manifest: { od: { app: { loading?: typeof loading } } } },
+) {
   const version = digest(JSON.stringify(metadata));
   const artifactDir = join(root, version);
   await mkdir(join(artifactDir, "files"), { recursive: true });
@@ -146,7 +150,9 @@ it("binds each document to one release and keeps old URLs available across rollb
   for (const path of [localMount, localExplore, localCss])
     await writeFile(join(shellDir, path), payload);
   await writeJson(join(shellDir, STARTUP_ASSET), {
+    other: { loading, preload: [] },
     motion: {
+      loading,
       preload: [localMount],
       explore: {
         schema: 1,
@@ -166,7 +172,14 @@ it("binds each document to one release and keeps old URLs available across rollb
     },
   });
   const a = await artifact(temp.path, body);
-  const b = await artifact(temp.path, { ...body, source: "b".repeat(40) });
+  const b = await artifact(temp.path, {
+    ...body,
+    source: "b".repeat(40),
+    manifest: {
+      ...body.manifest,
+      od: { ...body.manifest.od, app: { ...body.manifest.od.app, loading } },
+    },
+  });
   const release = (...args: string[]) => [
     "scripts/releases/motion-release.ts",
     ...args,
@@ -268,6 +281,11 @@ it("binds each document to one release and keeps old URLs available across rollb
   ).toEqual([[cspHash], [cspHash]]);
   expect(await (await app.request("/__od/registry")).text()).not.toContain(a.version);
 
+  const noStartup = await (await app.request("/motion/explore")).text();
+  expect(noStartup).toContain('<div id="root"></div>');
+  expect(noStartup).not.toContain("data-od-startup-route");
+  expect(noStartup).not.toContain("data-od-startup-style");
+
   const receiptDir = join(temp.path, "symbol-receipts");
   await mkdir(receiptDir);
   await writeJson(join(receiptDir, b.version + ".json"), {
@@ -278,7 +296,99 @@ it("binds each document to one release and keeps old URLs available across rollb
   expect(switchTo(a.version, b.version, "--symbol-receipts-dir", receiptDir)).toContain(
     "map-mismatch",
   );
+  const products = [...registry.products, { name: "other", serviceUrl: "http://other.example" }];
+  const home = "/motion/explore";
+  const routeMarker = '<div data-od-startup="motion" data-od-startup-route="explore">';
+  for (const gateway of [
+    createGateway({ registry: { products, home }, shellDir }),
+    createGateway({ registry: { ...registry, products, home }, shellDir, motionStore: store }),
+  ]) {
+    for (const path of [
+      "/",
+      "/motion/explore",
+      "/motion/explore/",
+      "/explore",
+      "/explore/",
+      "/?utm_source=fixture",
+      "/motion/explore?lang=ja",
+      "/explore?checkout=success",
+    ]) {
+      const response = await gateway.request(path, { headers: { accept: "text/html" } });
+      const markup = await response.text();
+      expect(response.status).toBe(200);
+      expect(markup).toContain(routeMarker + loading.html + "</div>");
+      expect(markup.match(/<div data-od-startup=/g)).toHaveLength(1);
+    }
+    for (const path of [
+      "/motion",
+      "/motion/",
+      "/editor",
+      "/motion/editor/p1",
+      "/assets",
+      "/motion/assets",
+      "/motion/studios/game",
+      "/studios/game",
+      "/motion/explore/video",
+      "/explore/video",
+      "/motion/Explore",
+      "/motion/templates",
+      "/?page=editor",
+      "/?project=p1",
+      "/?session=s1",
+      "/motion/explore?page=editor",
+      "/motion/explore?editor=p1",
+      "/motion/explore?hostChrome=1",
+      "/?utm_source=fixture&templates=1",
+      "/motion/?page=explore",
+      "/motion/explore?project=p1",
+      "/explore?session=s1",
+      "/motion/explore?template=t1",
+      "/motion/explore?templates=1",
+      "/motion/explore?embed=1",
+      "/explore?hostChrome=1",
+      "/?utm_source=fixture&embed=1",
+      "/?unknown=1",
+    ]) {
+      const markup = await (
+        await gateway.request(path, { headers: { accept: "text/html" } })
+      ).text();
+      expect({
+        path,
+        wrapper: markup.includes('<div data-od-startup="motion">' + loading.html),
+      }).toEqual({ path, wrapper: true });
+      expect(markup).not.toContain("data-od-startup-route");
+    }
+    for (const path of ["/settings", "/settings/account", "/?page=settings"]) {
+      const markup = await (
+        await gateway.request(path, { headers: { accept: "text/html" } })
+      ).text();
+      expect(markup).not.toContain("data-od-startup-route");
+    }
+    const otherProduct = await (await gateway.request("/other/explore")).text();
+    expect(otherProduct).toContain('<div data-od-startup="other">');
+    expect(otherProduct).not.toContain("data-od-startup-route");
+  }
+  for (const alternateHome of [
+    "/motion/assets",
+    "/other/explore",
+    "/motion/explore?embed=1",
+    "/motion/explore#project/p1",
+  ]) {
+    for (const gateway of [
+      createGateway({ registry: { products, home: alternateHome }, shellDir }),
+      createGateway({
+        registry: { ...registry, products, home: alternateHome },
+        shellDir,
+        motionStore: store,
+      }),
+    ]) {
+      const markup = await (await gateway.request("/")).text();
+      expect(markup).toContain("<div data-od-startup=");
+      expect(markup).not.toContain("data-od-startup-route");
+    }
+  }
   const explore = await (await app.request("/motion/explore")).text();
+  expect(explore).toContain(routeMarker);
   expect(explore).not.toContain(localExplore);
   expect(explore).not.toContain(localCss);
   expect(modulePreloads(explore)).toEqual([
@@ -317,6 +427,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   switchTo(a.version, "b4");
   const fallback = await (await app.request("/motion/explore")).text();
   expect(fallback).not.toContain('type="importmap"');
+  expect(fallback).toContain(routeMarker);
   expect(modulePreloads(fallback)).toContain(localExplore);
   expect(fallback).toContain(
     `<link rel="preload" as="style" href="${localCss}" crossorigin fetchpriority="low">`,

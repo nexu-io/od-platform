@@ -98,6 +98,16 @@ supplies the integrated header slots at mount. Hosts skip loading formats they d
 Products can mark the changing region with `data-od-startup-content` to opt into a transition
 between the placeholder and the mounted content. The header changes in the same frame.
 
+For Motion's canonical Explore home, the host may add `data-od-startup-route="explore"` to
+the existing `data-od-startup="motion"` wrapper when the resolved destination is
+`/motion/explore` (including the registry home and legacy redirects). Editor/bookmark queries,
+special embed or template entries, and community subpages use the generic startup instead.
+HTTP does not carry fragments; the host's before-paint initialization removes the route
+marker on root URLs with a fragment. Products can scope Explore-only styles to
+`[data-od-startup="motion"][data-od-startup-route="explore"]`; absence of the optional marker
+must retain a generic placeholder, including on older hosts. The marker shares the wrapper's
+lifetime and does not change loading format `"1"`.
+
 `od.app.preload` lists up to eight unique exposed module subpaths such as `./App`. The host
 resolves them against the deployed build. The manifest contains logical module names, independent
 of content hashes, asset URL prefixes, and the host's module loader.

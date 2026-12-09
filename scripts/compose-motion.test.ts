@@ -179,6 +179,10 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   const home = await gateway.request("/");
   expect(home.status).toBe(200);
   const html = await home.text();
+  const exploreHtml = html.replace(
+    '<div data-od-startup="motion">',
+    '<div data-od-startup="motion" data-od-startup-route="explore">',
+  );
   for (const path of [
     "/motion/explore",
     "/motion/templates?template=motion-e6ac921a-f56f-4170-a2be-938cec5d028b",
@@ -187,7 +191,7 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   ]) {
     const deepLink = await gateway.request(path, { headers: { Accept: "*/*" } });
     expect(deepLink.status).toBe(200);
-    expect(await deepLink.text()).toBe(html);
+    expect(await deepLink.text()).toBe(path === "/motion/explore" ? exploreHtml : html);
   }
   expect(html).toContain("<title>OpenDesign Motion — AI Video &amp; Motion Design</title>");
   expect(html).toContain('name="description"');
@@ -290,7 +294,7 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
   rmSync(join(output, ".vite"), { recursive: true });
   const stripped = await gateway.request("/motion/explore");
   expect(stripped.headers.get("link")).toBe(home.headers.get("link"));
-  expect(await stripped.text()).toBe(html);
+  expect(await stripped.text()).toBe(exploreHtml);
 }, 30_000);
 
 it("preserves the packed manifest and skips startup hints for a refused capability", async () => {
