@@ -80,9 +80,17 @@ jobs:
           SHADOW_DIR="$RUNNER_TEMP/http-shadow"
           mkdir -p "$SHADOW_DIR"
           if [[ ! -s "$SHADOW_DIR/result.json" ]]; then
-            jq -n --arg base "$BASE_SHA" --arg head "$HEAD_SHA" '
-              {schemaVersion:1,mode:"shadow",base:{commit:$base,sha256:null},head:{commit:$head,sha256:null},
-              verdict:"indeterminate",reason:"Shadow infrastructure failed; see job log"}' > "$SHADOW_DIR/result.json"
+            digest() {
+              if [[ -f "$1" ]]; then sha256sum "$1" | cut -d ' ' -f 1; fi
+            }
+            jq -n --arg base "$BASE_SHA" --arg head "$HEAD_SHA" \
+              --arg before "$(digest "$SHADOW_DIR/base.json")" --arg after "$(digest "$SHADOW_DIR/head.json")" \
+              --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+              def hash: if . == "" then null else . end;
+              {schemaVersion:1,mode:"shadow",base:{commit:$base,sha256:($before|hash)},
+              head:{commit:$head,sha256:($after|hash)},tool:{name:"oasdiff",version:"1.42.0",binarySha256:null},
+              occurredAt:$time,elapsedMs:null,verdict:"indeterminate",
+              reason:"Shadow infrastructure failed; see job log"}' > "$SHADOW_DIR/result.json"
           fi
           echo 'HTTP shadow infrastructure or control measurement failed; inspect retained artifacts. No enforce action.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
