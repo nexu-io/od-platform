@@ -40,12 +40,9 @@ export function npmConsumptionFixture(root: string, name: string, version: strin
     "npm",
     [
       ...options,
-      "--userconfig",
-      userconfig,
-      "--globalconfig",
-      globalconfig,
-      "--cache",
-      join(root, "cache"),
+      `--userconfig=${userconfig}`,
+      `--globalconfig=${globalconfig}`,
+      `--cache=${join(root, "cache")}`,
     ],
     { cwd: consumer, stdio: "pipe", env: { PATH: dirname(process.execPath), HOME: root } },
   );

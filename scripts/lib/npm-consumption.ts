@@ -75,11 +75,11 @@ export function verifyNpmConsumption(
   assertIndex(directSpec(actual, name), pin, "locked root package pin");
   const { spec } = pin;
   const locked = record(packages[installedPath], "resolved locked dependency");
+  const flags = ["link", "inBundle", "extraneous", "optional", "devOptional", "peer"];
+  if (pin.field === "dependencies") flags.push("dev");
   if (
     (locked.name !== undefined && locked.name !== name) ||
-    ["link", "inBundle", "extraneous"].some(
-      (key) => locked[key] !== undefined && locked[key] !== false,
-    )
+    flags.some((key) => locked[key] !== undefined && locked[key] !== false)
   )
     throw new Error(
       "Expected direct package metadata, not an alias, link, bundle or extraneous entry",

@@ -63,6 +63,10 @@ describe("npm packed dependency resolution evidence", () => {
     editManifest(migrate);
     expect(verify).toThrow("locked root package pin");
     edit((lock) => migrate(lock.packages[""]!));
+    expect(verify).toThrow("direct package metadata");
+    edit((lock) => {
+      delete lock.packages[lockPath]!.dev;
+    });
     expect(verify()).toHaveProperty("resolvedIntegrity");
   }, 30_000);
   it.each(["manifest", "lockfile"])(
@@ -95,14 +99,10 @@ describe("npm packed dependency resolution evidence", () => {
   it("rejects conflicting lock metadata and shrinkwrap precedence", () => {
     using temporary = tempDirectory("od-npm-consumption-");
     const { verify, edit, consumer } = fixture(temporary.path);
-    for (const [key, value] of [
-      ["link", true],
-      ["name", "fixture-alias"],
-      ["inBundle", true],
-      ["extraneous", true],
-    ] as const) {
+    const flags = ["link", "inBundle", "extraneous", "optional", "devOptional", "peer", "name"];
+    for (const key of flags) {
       edit((lock) => {
-        lock.packages[lockPath]![key] = value;
+        lock.packages[lockPath]![key] = key === "name" ? "fixture-alias" : true;
       });
       expect(verify).toThrow("direct package metadata");
       edit((lock) => {
