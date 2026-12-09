@@ -90,30 +90,63 @@ describe("release contract index", () => {
     expect(() => findReleaseIndex(commit, integrity, [{ ...index, extra: true }])).toThrow(
       "release index fields",
     );
-    const graph = structuredClone(index);
-    graph.sourceIndex.producers[sdk]!.version = "9.9.9";
-    graph.sourceIndexSha256 = sha256(json(graph.sourceIndex));
-    expect(() => findReleaseIndex(commit, integrity, [graph])).toThrow("version");
-    const invalid = structuredClone(index);
-    invalid.packages[sdk]!.api = {};
-    const {
-      tarball: _tar,
-      integrity: _sri,
-      tarballSha256: _digest,
-      ...entry
-    } = invalid.packages[sdk]!;
-    invalid.releaseManifestSha256 = sha256(
-      json({
-        ...manifest,
-        packages: { ...manifest.packages, [sdk]: entry },
-      }),
-    );
-    expect(() => findReleaseIndex(commit, integrity, [invalid])).toThrow("release API");
-    const missingLicense = structuredClone(index);
-    delete missingLicense.packages[sdk]!.files.LICENSE;
-    expect(() => findReleaseIndex(commit, integrity, [missingLicense])).toThrow(
-      "missing release API or license",
-    );
+    const drift = (change: (value: typeof index) => void, diagnostic: string) => {
+      const changed = structuredClone(index);
+      change(changed);
+      changed.sourceIndexSha256 = sha256(json(changed.sourceIndex));
+      const packages = Object.fromEntries(
+        Object.entries(changed.packages).map(
+          ([name, { tarball: _tar, integrity: _sri, tarballSha256: _hash, ...entry }]) => [
+            name,
+            entry,
+          ],
+        ),
+      );
+      changed.releaseManifestSha256 = sha256(
+        json({ schema: 1, commit, sourceIndexSha256: changed.sourceIndexSha256, packages }),
+      );
+      expect(() => findReleaseIndex(commit, integrity, [changed])).toThrow(diagnostic);
+    };
+    drift((value) => {
+      value.sourceIndex.producers[sdk]!.version = "9.9.9";
+    }, "version");
+    drift((value) => {
+      Object.assign(value.sourceIndex, { extra: true });
+    }, "invalid release index");
+    drift((value) => {
+      Object.assign(value.packages[sdk]!, { extra: true });
+    }, "release manifest fields");
+    drift((value) => {
+      Reflect.deleteProperty(value.packages[sdk]!, "api");
+    }, "release manifest fields");
+    drift((value) => {
+      value.packages[sdk]!.api = {};
+    }, "release API");
+    drift((value) => {
+      delete value.packages[sdk]!.files.LICENSE;
+    }, "missing release API or license");
+    drift((value) => {
+      value.packages[sdk]!.packageJson.exports = {};
+    }, "exports");
+    drift((value) => {
+      value.packages[sdk]!.packageJson.dependencies = {};
+    }, "dependencies");
+    drift((value) => {
+      value.packages[sdk]!.apiSnapshots = {};
+    }, "API snapshots");
+    drift((value) => {
+      value.packages[sdk]!.files["schema/extra.json"] = "a".repeat(64);
+      value.packages[sdk]!.api["schema/extra.json"] = "a".repeat(64);
+    }, "release schemas");
+    drift((value) => {
+      value.sourceIndex.producers[sdk]!.schemas["outside/schema/x.json"] = "a".repeat(64);
+    }, "invalid source schema path");
+    drift((value) => {
+      value.packages[sdk]!.files["dist/../outside"] = "a".repeat(64);
+    }, "Invalid release hashes");
+    drift((value) => {
+      value.packages[sdk]!.files.LICENSE = "bad";
+    }, "Invalid release hashes");
     const corrupted = structuredClone(index);
     corrupted.releaseManifestSha256 = "0".repeat(64);
     expect(() => findReleaseIndex(commit, index.packages[sdk]!.integrity, [corrupted])).toThrow(

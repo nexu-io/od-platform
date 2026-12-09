@@ -232,7 +232,13 @@ function validIntegrity(value: unknown) {
 function hashes(value: unknown, label: string): Hashes {
   if (
     !isRecord(value) ||
-    Object.values(value).some((hash) => typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash))
+    Object.entries(value).some(
+      ([path, hash]) =>
+        !/^(?:LICENSE|(?:dist|schema)\/(?:[\w.@+-]+\/)*[\w.@+-]+)$/.test(path) ||
+        path.split("/").some((part) => part === "." || part === "..") ||
+        typeof hash !== "string" ||
+        !/^[a-f0-9]{64}$/.test(hash),
+    )
   )
     throw new Error(`Invalid release hashes: ${label}`);
   return value as Hashes;
@@ -245,7 +251,7 @@ function validateManifestEntry(source: SourceIndex, name: string, entry: Record<
     `${name}: release manifest fields`,
   );
   const producer = source.producers[name];
-  if (!producer || !isRecord(entry.packageJson))
+  if (!Object.hasOwn(source.producers, name) || !producer || !isRecord(entry.packageJson))
     throw new Error(`${name}: invalid source producer or manifest`);
   verifyProducer(source, name, entry.packageJson);
   assertIndex(producer.version, entry.version, `${name}: release manifest version`);
@@ -255,12 +261,19 @@ function validateManifestEntry(source: SourceIndex, name: string, entry: Record<
   if (!Object.keys(api).length || !Object.hasOwn(files, "LICENSE"))
     throw new Error(`${name}: missing release API or license`);
   assertIndex(api, entry.api, `${name}: release API`);
-  for (const [file, hash] of Object.entries(producer.schemas))
-    assertIndex(
-      hash,
-      files[file.slice(dirname(producer.manifest).length + 1)],
-      `${name}: schema ${file}`,
-    );
+  const prefix = `${posix.dirname(producer.manifest)}/`;
+  const schemas = Object.fromEntries(
+    Object.entries(producer.schemas).map(([path, hash]) => {
+      if (!path.startsWith(`${prefix}schema/`))
+        throw new Error(`${name}: invalid source schema path ${path}`);
+      return [path.slice(prefix.length), hash];
+    }),
+  );
+  assertIndex(
+    schemas,
+    Object.fromEntries(Object.entries(files).filter(([file]) => file.startsWith("schema/"))),
+    `${name}: release schemas`,
+  );
 }
 
 export function findReleaseIndex(commit: string, integrity: string, indexes: unknown[]) {
