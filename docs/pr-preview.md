@@ -183,3 +183,16 @@ non-mutation, and desktop/production negative controls. The local tests use
 synthetic signatures and source metadata; they are not evidence of a deployed
 Access binding. A real Access sign-in and origin protection test is a separate
 acceptance gate.
+
+## Initial mock graph build
+
+The main-only `pr-preview-build.yml` workflow accepts a same-repository open
+PR, its exact SHA and the reviewed fixed Test baseline digest (with `sha256:` prefix). The first pilot
+allows at most 100 changed files, only Markdown documentation and the standalone mock frontend under
+`fixtures/pr-preview/`. It copies the two regular graph files at that SHA
+without executing candidate code; the graph has no external application
+dependencies or service calls. It emits a single immutable artifact with
+`graph/` and trusted `provenance.json` metadata. The workflow has no signing,
+publication or cloud write credentials. This narrow allowlist is not a general
+product build; wider frontend PR composition requires its own reviewed build
+and pinned dependency graph.
