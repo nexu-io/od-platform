@@ -184,3 +184,13 @@ it("fails closed if the independent preview configuration is absent, wrong-host 
   }
   expect(verify).not.toHaveBeenCalled();
 });
+
+it("rejects desktop requests on the legacy gr-a preview boundary", async () => {
+  const { preview, headers, verify } = fixture();
+  const gateway = createGateway({ registry, deployment: "gr-a", prPreview: preview });
+  const result = await gateway.request(`https://${PR_PREVIEW_HOST}${PR_PREVIEW_PATH}${paths[0]}`, {
+    headers: { ...headers, "User-Agent": "Electron/42" },
+  });
+  expect(result.status).toBe(404);
+  expect(verify).not.toHaveBeenCalled();
+});

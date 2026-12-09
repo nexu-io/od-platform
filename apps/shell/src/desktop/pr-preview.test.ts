@@ -2,10 +2,14 @@ import { expect, it, vi } from "vitest";
 import { PR_PREVIEW_HOST } from "../../../../registry/pr-preview.ts";
 import { assertDesktopPreviewAllowed } from "./pr-preview.ts";
 
-it("blocks desktop shell startup on the PR preview host before reading the native bridge", () => {
+it.each([
+  PR_PREVIEW_HOST,
+  "od-pr-product-42.powerformer.net",
+  "od-pr-product-42.gr-a.powerformer.net",
+])("blocks desktop startup on preview host %s before reading the native bridge", (host) => {
   const readBridge = vi.fn<() => unknown>();
   const browser = {
-    location: { href: `https://${PR_PREVIEW_HOST}/` },
+    location: { href: `https://${host}/` },
     get __OPENMOTION_HOST__() {
       return readBridge();
     },

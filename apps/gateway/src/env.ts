@@ -21,6 +21,26 @@ export const deployment = process.env.OD_DEPLOYMENT_ENV ?? "";
 export const shellDir = process.env.OD_SHELL_DIR;
 export const motionStore = process.env.OD_MOTION_STORE;
 
+export function readPreviewSettings() {
+  const environment = process.env.OD_DEPLOYMENT_ENV;
+  if (environment !== "test" && environment !== "gr-a") return;
+  const path = process.env.OD_PR_PREVIEW_CONFIG?.trim();
+  if (!path) return;
+  const roleArn = process.env.OD_PR_PREVIEW_ROLE_ARN?.trim();
+  const archiveRoleArn = process.env.AWS_ROLE_ARN?.trim();
+  const pointerRoleArn = process.env.OD_POINTER_DDB_READ_ROLE_ARN?.trim();
+  if (roleArn && (roleArn === archiveRoleArn || roleArn === pointerRoleArn)) {
+    throw new Error("Preview role must differ from stable archive and pointer roles");
+  }
+  return {
+    deployment: environment as "test" | "gr-a",
+    path,
+    roleArn,
+    archiveBucket: process.env.OD_ASSET_ARCHIVE_BUCKET?.trim(),
+    webIdentityTokenFile: process.env.AWS_WEB_IDENTITY_TOKEN_FILE?.trim(),
+  };
+}
+
 const DOCUMENT_HEADERS = [
   ["Content-Security-Policy", "OD_CSP", ""],
   [

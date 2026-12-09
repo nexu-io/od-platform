@@ -155,3 +155,11 @@ generates the registration in a temporary platform data root, runs positive
 and negative checks, and builds an alpha-containing shell with the very same
 composition command used by the image. Run `pnpm app-scaffold:pack --docker` to additionally build the local Compose image and verify its registry, startup graph and deep-link HTTP responses. No fixture is enabled in the checked-in
 registry and no real deployment or npm publication is performed.
+
+## Frontend-only PR preview
+
+Use `od-app preview publish/status/revoke` only from the platform's trusted
+control job; a normal product PR has no preview publication credentials.
+See [PR frontend preview](pr-preview.md) for the signed artifact, control
+endpoint and deployment contract. PRs that change backend behavior use an
+Orbit Test App Lane instead.

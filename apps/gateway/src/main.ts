@@ -15,12 +15,14 @@ import {
   motionStore,
   readPort,
   readPointerSettings,
+  readPreviewSettings,
   readReleaseId,
   readShellHeaders,
   readShutdownTimeout,
   registryPath,
   shellDir,
 } from "./env.ts";
+import { loadPreview, startPreviewCleanup } from "./preview/config.ts";
 import { parseRegistry } from "./registry.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
@@ -30,6 +32,7 @@ let assetArchive: ReturnType<typeof readAssetArchive>;
 let releaseId: ReturnType<typeof readReleaseId>;
 let pointerSettings: ReturnType<typeof readPointerSettings>;
 let shellHeaders: ReturnType<typeof readShellHeaders>;
+let preview: Awaited<ReturnType<typeof loadPreview>>;
 try {
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
@@ -37,6 +40,7 @@ try {
   assetArchive = readAssetArchive();
   releaseId = readReleaseId();
   pointerSettings = readPointerSettings();
+  preview = await loadPreview(readPreviewSettings());
 } catch (error) {
   console.error(`od-platform gateway: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
@@ -79,10 +83,12 @@ const app = createGateway({
   ...(motionStore ? { motionStore } : {}),
   ...(motionPointer && { motionPointer }),
   shellHeaders,
+  ...(preview && { prFrontendPreview: preview }),
   ...(assetArchive && { assetArchive }),
   ...(releaseId && { releaseId }),
   isDraining: () => draining,
 });
+if (preview) startPreviewCleanup(preview);
 const handleRequest = getRequestListener(app.fetch);
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const server = createServer((request, response) => {
