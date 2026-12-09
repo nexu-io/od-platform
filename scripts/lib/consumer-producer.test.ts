@@ -2,69 +2,18 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { json, sha256 } from "./contract-index.ts";
+import { json } from "./contract-index.ts";
+import { releaseEvidenceFixture } from "./consumer-producer-fixture.ts";
 import { readEvidenceJson, verifyConsumerProducer } from "./consumer-producer.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
 const name = "@opendesignai/contracts";
-const sdk = "@opendesignai/shell-sdk";
 const hash = "a".repeat(64);
 const time = "2026-12-09T00:00:00Z";
-const commit = "b".repeat(40);
 const version = "1.0.0";
 const identity = { version, integrity: `sha512-${"A".repeat(86)}==`, tarballSha256: hash };
-const identities = { [name]: identity, [sdk]: { ...identity, tarballSha256: "d".repeat(64) } };
 const bytes = (value: unknown) => Buffer.from(json(value));
-const entries = Object.entries(identities).map(([pkg, details]) => {
-  const basename = pkg.split("/").at(-1);
-  const dependencies = pkg === sdk ? { [name]: version } : {};
-  const producer = {
-    version,
-    manifest: `packages/${basename}/package.json`,
-    exports: {},
-    dependencies,
-    sources: {},
-    apiSnapshots: {},
-    schemas: {},
-  };
-  const api = { "dist/index.d.ts": hash };
-  const manifest = {
-    version,
-    packageJson: { name: pkg, version, exports: {}, dependencies },
-    apiSnapshots: {},
-    api,
-    files: { ...api, LICENSE: hash },
-  };
-  return {
-    pkg,
-    producer,
-    manifest,
-    release: { ...manifest, ...details, tarball: `${basename}.tgz` },
-  };
-});
-const source = {
-  schema: 1,
-  schemaSha256: hash,
-  producers: Object.fromEntries(entries.map(({ pkg, producer }) => [pkg, producer])),
-};
-const manifest = {
-  schema: 1,
-  commit,
-  sourceIndexSha256: sha256(json(source)),
-  packages: Object.fromEntries(entries.map(({ pkg, manifest: entry }) => [pkg, entry])),
-};
-const index = {
-  ...manifest,
-  releaseManifestSha256: sha256(json(manifest)),
-  sourceIndex: source,
-  packages: Object.fromEntries(entries.map(({ pkg, release }) => [pkg, release])),
-};
-const origin = {
-  commit,
-  sourceIndexSha256: manifest.sourceIndexSha256,
-  releaseManifestSha256: index.releaseManifestSha256,
-  releaseIndexSha256: sha256(json(index)),
-};
+const { index, origin } = releaseEvidenceFixture(identity);
 const repo = "nexu-io/od-platform";
 const sourceRef = {
   repo,
