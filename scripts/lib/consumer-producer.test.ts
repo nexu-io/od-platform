@@ -144,6 +144,9 @@ describe("approved consumer producer consistency", () => {
       });
     expect(run().toString()).toContain("Producer evidence is consistent");
     expect(() => run("")).toThrow("Usage:");
+    const candidatePath = join(temporary.path, "candidate.json");
+    writeFileSync(candidatePath, bytes(canonicalReceiptValue(candidate)));
+    expect(() => run(candidatePath)).toThrow("Published provenance");
     writeFileSync(paths[1]!, '{"duplicate":1,"duplicate":2}');
     expect(() => run()).toThrow("Noncanonical approved producer");
   });
@@ -183,6 +186,48 @@ describe("approved consumer producer consistency", () => {
     expect(() => verify({ occurredAt: "2026-12-08T00:00:00Z" }, evidence)).toThrow(
       "predates candidate",
     );
+  });
+  it("rejects published time, index byte and cross-package identity drift", () => {
+    for (const npmPublishedAt of ["2026-12-10T00:00:00Z", "2026-02-30T00:00:00Z"]) {
+      const producer = { ...published, npmPublishedAt };
+      expect(() =>
+        verifyConsumerProducer(bytes({ ...consumer, producer }), approval(producer), bytes(index)),
+      ).toThrow(/predates published version|Invalid receipt timestamp/);
+    }
+    expect(() =>
+      verifyConsumerProducer(
+        bytes(consumer),
+        approval(published),
+        bytes({ ...index, commit: "e".repeat(40) }),
+      ),
+    ).toThrow("release index digest");
+    const packageName = "@opendesignai/shell-sdk";
+    const swapped = {
+      ...consumer,
+      packageName,
+      sourceRecordId: consumer.sourceRecordId.replace("contracts", "shell-sdk"),
+    };
+    expect(() =>
+      verifyConsumerProducer(bytes(swapped), { ...approval(published), packageName }, bytes(index)),
+    ).toThrow("release index package identity");
+  });
+  it("rejects a raw package tarball digest presented as the candidate archive", () => {
+    const artifact = { ...candidate.artifact, sha256: identity.tarballSha256 };
+    const evidence = bytes(canonicalReceiptValue({ ...candidate, artifact }));
+    const verified = verify({}, bytes(canonicalReceiptValue(candidate)));
+    const producer = {
+      ...(verified.producer as Record<string, unknown>),
+      artifact,
+      candidateReceiptSha256: sha256(evidence),
+    };
+    expect(() =>
+      verifyConsumerProducer(
+        bytes({ ...verified, producer }),
+        approval(producer),
+        bytes(index),
+        evidence,
+      ),
+    ).toThrow("archives must be distinct");
   });
   it("requires independent approval", () => {
     expect(() => verifyConsumerProducer(bytes(consumer), {}, bytes(index))).toThrow(

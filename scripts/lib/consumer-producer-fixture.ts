@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { json, sha256 } from "./contract-index.ts";
 
 type Identity = { version: string; integrity: string; tarballSha256: string };
@@ -16,7 +17,14 @@ export function releaseEvidenceFixture(
   const { version } = identity;
   const hash = "a".repeat(64);
   const commit = "b".repeat(40);
-  const identities = { [name]: identity, [sdk]: { ...identity, tarballSha256: "d".repeat(64) } };
+  const identities = {
+    [name]: identity,
+    [sdk]: {
+      ...identity,
+      integrity: `sha512-${createHash("sha512").update("fixture-sdk").digest("base64")}`,
+      tarballSha256: "d".repeat(64),
+    },
+  };
   const entries = Object.entries(identities).map(([pkg, details]) => {
     const basename = pkg.split("/").at(-1);
     const dependencies = pkg === sdk ? { [name]: version } : {};
