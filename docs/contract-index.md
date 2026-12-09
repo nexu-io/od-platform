@@ -198,8 +198,13 @@ they do not grant publication or rollout approval or authenticate arbitrary loca
   measures an actual installed package and npm v2/v3 lockfile. Pass the exact approved
   local tarball; use mode `published` only for an exact version and npm registry URL.
   Workspace links, semver candidate resolution, wrong installed bytes and missing
-  package files fail. This initial adapter supports a direct npm dependency only,
-  not pnpm/yarn workspace or transitive resolution.
+  package files fail. The root dependency category and exact spec must match; optional
+  contract dependencies, overrides, aliases, bundles, extraneous/link entries,
+  self-reference and npm-shrinkwrap precedence are excluded. This initial adapter
+  supports direct npm v2/v3 packages entries only, no pnpm/yarn, workspace,
+  transitive or compiler/bundler alias resolution. The published path requires the
+  canonical public npm registry tarball URL and approved local tarball bytes;
+  it does not fetch, authorize or publish a package.
 - `node scripts/check-consumer-build.ts consumer.json approved-build.json release-index.json measurements.json [candidate.json]`
   combines the above with consumer artifact and test report byte verification and
   complete host/service matrix coverage. `approved-build.json` contains `producer`
