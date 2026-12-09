@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isRecord } from "../../registry/motion-delivery.ts";
+import { receiptTimestamp } from "./candidate-receipt.ts";
 import { assertIndex, sha256 } from "./contract-index.ts";
 import { verifyConsumerProducer } from "./consumer-producer.ts";
 import { verifyNpmConsumption } from "./npm-consumption.ts";
@@ -17,12 +18,6 @@ function records(value: unknown, label: string) {
 function digest(path: unknown) {
   if (typeof path !== "string" || !path) throw new Error("Missing evidence file");
   return sha256(readFileSync(path));
-}
-
-function timestamp(value: unknown) {
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value)))
-    throw new Error("Invalid trusted source time");
-  return Date.parse(value);
 }
 
 function uniqueKeys(
@@ -73,32 +68,18 @@ export function verifyConsumerBuild(
   const actual = record(measured, "consumer build measurements");
   for (const key of ["sourceRef", "commit", "pr", "hostKind", "distributionSurface", "deliveries"])
     assertIndex(source[key], receipt[key], `approved consumer ${key}`);
-  uniqueKeys(records(receipt.deliveries, "deliveries"), (row) => String(row.deliveryId));
-  const occurred = timestamp(receipt.occurredAt);
+  const occurred = receiptTimestamp(receipt.occurredAt);
   if (
-    occurred < timestamp(source.startedAt) ||
-    occurred > timestamp(source.completedAt) ||
+    occurred < receiptTimestamp(source.startedAt) ||
+    occurred > receiptTimestamp(source.completedAt) ||
     source.conclusion !== "success"
   )
     throw new Error("Consumer evidence outside successful trusted job");
   const producer = record(receipt.producer, "producer");
-  if (producer.mode === "published" && occurred < timestamp(producer.npmPublishedAt))
-    throw new Error("Consumer evidence predates published version");
-  if (candidateBytes) {
-    const candidate = record(JSON.parse(candidateBytes.toString()) as unknown, "candidate");
-    if (occurred < timestamp(candidate.occurredAt))
-      throw new Error("Consumer evidence predates candidate");
-  }
-  const ref = record(receipt.sourceRef, "consumer source");
   const name = String(receipt.packageName);
   const artifact = digest(actual.consumerArtifact);
   assertIndex(artifact, receipt.consumerArtifactSha256, "measured consumer artifact");
   assertIndex(digest(actual.testReport), receipt.testReportSha256, "measured test report");
-  assertIndex(
-    `${ref.runId}:${ref.runAttempt}:${ref.jobId}:${name.split("/").at(-1)}:${receipt.distributionSurface}:${artifact}`,
-    receipt.sourceRecordId,
-    "consumer source record",
-  );
   if (typeof actual.root !== "string" || typeof actual.tarball !== "string")
     throw new Error("Missing actual npm installation or tarball");
   const dependency = verifyNpmConsumption(

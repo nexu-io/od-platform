@@ -1,15 +1,17 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import graph from "../../registry/contract-index.json" with { type: "json" };
+import { canonicalReceiptValue } from "./candidate-receipt.ts";
 import { verifyConsumerBuild } from "./consumer-build.ts";
 import { json, sha256 } from "./contract-index.ts";
+import { inspectPackedPackage } from "./contract-release.ts";
 import { npmConsumptionFixture } from "./npm-consumption-fixture.ts";
 import { verifyNpmConsumption } from "./npm-consumption.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
 const name = "@opendesignai/contracts";
-const version = graph.producers[name].version;
+const version = "1.0.0";
+const sdk = "@opendesignai/shell-sdk";
 const time = "2026-12-09T00:00:00Z";
 const bytes = (value: unknown) => Buffer.from(json(value));
 
@@ -20,18 +22,56 @@ function fixture(root: string) {
     return path;
   };
   const { consumer, approved: identity, tarball } = npmConsumptionFixture(root, name, version);
-  const entry = { version, api: {}, apiSnapshots: {}, packageJson: {}, files: {} };
+  const packed = inspectPackedPackage(tarball, name);
+  const entries = [
+    { name, packageJson: packed.manifest, identity, dependencies: {} },
+    {
+      name: sdk,
+      packageJson: { ...packed.manifest, name: sdk, dependencies: { [name]: version } },
+      identity: { ...identity, tarballSha256: "d".repeat(64) },
+      dependencies: { [name]: version },
+    },
+  ].map((item) => {
+    const base = item.name.split("/").at(-1);
+    const producer = {
+      version,
+      manifest: `packages/${base}/package.json`,
+      exports: item.packageJson.exports,
+      dependencies: item.dependencies,
+      sources: {},
+      apiSnapshots: {},
+      schemas: {},
+    };
+    const entry = {
+      version,
+      packageJson: item.packageJson,
+      apiSnapshots: {},
+      api: { "dist/index.d.ts": packed.files["dist/index.d.ts"] },
+      files: packed.files,
+    };
+    return {
+      ...item,
+      producer,
+      entry,
+      release: { ...entry, ...item.identity, tarball: `${base}.tgz` },
+    };
+  });
+  const graph = {
+    schema: 1,
+    schemaSha256: "a".repeat(64),
+    producers: Object.fromEntries(entries.map((e) => [e.name, e.producer])),
+  };
   const manifest = {
     schema: 1,
     commit: "b".repeat(40),
     sourceIndexSha256: sha256(json(graph)),
-    packages: { [name]: entry },
+    packages: Object.fromEntries(entries.map((e) => [e.name, e.entry])),
   };
   const index = {
     ...manifest,
     releaseManifestSha256: sha256(json(manifest)),
     sourceIndex: graph,
-    packages: { [name]: { ...entry, ...identity, tarball: "contracts.tgz" } },
+    packages: Object.fromEntries(entries.map((e) => [e.name, e.release])),
   };
   const origin = {
     commit: manifest.commit,
@@ -49,23 +89,25 @@ function fixture(root: string) {
   const deliveries = [{ nodeId: "example.contract", deliveryId: "fixture" }];
   const common = { schemaVersion: 1, deliveries, sourceSystem: "github-actions", occurredAt: time };
   const artifact = { id: 3, sha256: "a".repeat(64) };
-  const candidate = bytes({
-    ...common,
-    ...origin,
-    kind: "candidate",
-    sourceRef: {
-      ...sourceRef,
-      repo: "nexu-io/od-platform",
-      workflow: ".github/workflows/contract-candidate.yml",
-    },
-    sourceRecordId: "1:1:2",
-    nonpublishable: true,
-    mergedPr: 1,
-    mergeAt: time,
-    requiredCheckRunIds: [2],
-    artifact,
-    packages: { [name]: identity },
-  });
+  const candidate = bytes(
+    canonicalReceiptValue({
+      ...common,
+      ...origin,
+      kind: "candidate",
+      sourceRef: {
+        ...sourceRef,
+        repo: "nexu-io/od-platform",
+        workflow: ".github/workflows/contract-candidate.yml",
+      },
+      sourceRecordId: "1:1:2",
+      nonpublishable: true,
+      mergedPr: 1,
+      mergeAt: time,
+      requiredCheckRunIds: [2],
+      artifact,
+      packages: Object.fromEntries(entries.map((e) => [e.name, e.identity])),
+    }),
+  );
   const producer = {
     ...origin,
     mode: "candidate",
