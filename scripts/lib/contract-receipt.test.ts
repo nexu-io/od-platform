@@ -102,3 +102,85 @@ describe("candidate contract receipt schema", () => {
     expect(validate({ ...candidate, ...change })).toBe(false);
   });
 });
+
+const consumer = {
+  schemaVersion: 1,
+  kind: "consumer",
+  deliveries: [delivery],
+  sourceSystem: "github-actions",
+  sourceRecordId: "13:1:36:contracts-inline",
+  sourceRef: { ...candidate.sourceRef, repo: "example/consumer", runId: 13, jobId: 36 },
+  occurredAt: timestamp,
+  ingestedAt: timestamp,
+  commit: "c".repeat(40),
+  pr: 3,
+  hostKind: "runtime",
+  distributionSurface: "inline-iife",
+  packageName: "@opendesignai/contracts",
+  package: pkg,
+  producer: {
+    mode: "candidate",
+    commit: candidate.commit,
+    sourceIndexSha256: sha256,
+    releaseIndexSha256: sha256,
+    releaseManifestSha256: sha256,
+    artifact: candidate.artifact,
+    receiptArtifact: { id: 46, sha256 },
+    candidateReceiptSha256: sha256,
+  },
+  lockfileSha256: sha256,
+  resolvedIntegrity: pkg.integrity,
+  installedFilesSha256: sha256,
+  consumerArtifactSha256: sha256,
+  compatibility: [
+    {
+      hostSha256: sha256,
+      serviceDigests: { example: sha256 },
+      testReportSha256: sha256,
+      verdict: "pass",
+    },
+  ],
+  testReportSha256: sha256,
+  gateVerdict: "pass",
+};
+const published = {
+  mode: "published",
+  commit: candidate.commit,
+  sourceIndexSha256: sha256,
+  releaseIndexSha256: sha256,
+  releaseManifestSha256: sha256,
+  releaseId: 47,
+  indexAssetId: 48,
+  publishedAt: timestamp,
+};
+
+describe("consumer contract receipt schema", () => {
+  it("distinguishes candidate and published producer sources", () => {
+    expect(validate(consumer)).toBe(true);
+    expect(validate({ ...consumer, producer: published })).toBe(true);
+    expect(validate({ ...consumer, distributionSurface: "npm-sdk" })).toBe(true);
+    expect(
+      validate({ ...consumer, hostKind: "workbench", distributionSurface: "workbench-product" }),
+    ).toBe(true);
+    expect(validate({ ...consumer, gateVerdict: "indeterminate" })).toBe(true);
+  });
+
+  it.each([
+    { producer: { ...consumer.producer, mode: "published" } },
+    { producer: { ...published, artifact: candidate.artifact } },
+    { producer: { ...consumer.producer, receiptArtifact: undefined } },
+    { hostKind: "workbench" },
+    { package: undefined },
+    { producer: { ...published, mode: "unknown" } },
+    { lockfileSha256: undefined },
+    { installedFilesSha256: "" },
+    { resolvedIntegrity: "alpha" },
+    { compatibility: [] },
+    { compatibility: [{ ...consumer.compatibility[0], hostSha256: "main" }] },
+    { gateVerdict: "success" },
+    { consumerArtifactSha256: "latest" },
+    { unexpectedField: true },
+  ])("rejects incomplete or ambiguous consumption evidence: %j", (change) => {
+    expect(validate({ ...consumer, ...change })).toBe(false);
+  });
+});

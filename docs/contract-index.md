@@ -112,3 +112,23 @@ Schema conformance only checks shape. A verifier must also check the actual byte
 run/job identity, registered delivery binding, event times and approved source. A PR,
 comment, or locally generated fixture cannot approve a candidate or prove it was
 published. Missing facts remain unknown, not successful measurement samples.
+
+### Consumer receipt (internal v1)
+
+The same schema accepts `kind: "consumer"` evidence for one resolved producer package and
+one consumer artifact/distribution surface. If an artifact consumes several producer packages,
+emit a receipt per package; append a stable subject suffix to the run/attempt/job source
+record ID so one job can emit multiple receipts without conflicting deduplication keys. Distinguish workbench products, runtime npm SDKs and inline
+runtime builds; a package-level test alone cannot establish the inline artifact's behavior.
+
+Record the lockfile digest and actually resolved SRI, a digest of the installed package's
+canonical sorted file/hash inventory, the consumer artifact digest and the host/service
+digests tested. Bind each matrix case to its test report digest and verdict. Receipt
+generation and verification must use the real installed files, lockfile, reports and
+build artifact, not copy expected hashes from PR inputs.
+
+Candidate and published producer references are mutually exclusive. Resolve the candidate
+pack and separate receipt by immutable artifact IDs and digests; for published packages,
+verify exact-version registry metadata/provenance and the approved release's archive.
+No failed/indeterminate verdict or missing/unchecked producer identity can establish
+Test acceptance. The schema is necessary shape validation, not approval or acceptance.
