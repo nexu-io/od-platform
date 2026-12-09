@@ -21,6 +21,16 @@ it("accepts an empty registry and a four-level metadata tree without configuring
   expect(schema.$defs.node.properties.capabilityRef.pattern).toBe(CAPABILITY_ID_PATTERN);
 });
 
+it("accepts cleanup-only dates but still validates any provided review date", () => {
+  const tree = fixture();
+  const node = tree.nodes[3]!;
+  delete node.reviewAt;
+  node.cleanupAt = today;
+  expect(validateFeatureTree(tree, empty, today)).toEqual([]);
+  node.reviewAt = "2027-02-29";
+  expect(() => validateFeatureTree(tree, empty, today)).toThrow("invalid UTC date");
+});
+
 it.each([
   ["missing owner", { owner: undefined }, "Invalid feature tree"],
   ["blank owner", { owner: " " }, "Invalid feature tree"],
