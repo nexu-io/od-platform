@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import { MOTION_PACKAGE } from "../../../../registry/motion-delivery.ts";
 import { join, dirname } from "node:path";
 import {
   RESERVED_PRODUCT_NAMES,
@@ -38,11 +39,19 @@ function claim(claims: Claims, owner: string, path: string) {
 
 function loadProducts(root: string): Registration[] {
   const dir = join(root, "products");
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
+  const stat = lstatSync(dir, { throwIfNoEntry: false });
+  if (!stat) return [];
+  if (!stat.isDirectory() || stat.isSymbolicLink())
+    throw new Error("products must be a real directory");
+  const entries = readdirSync(dir, { withFileTypes: true });
+  if (entries.some((entry) => entry.isSymbolicLink()))
+    throw new Error("symlinks are not allowed under products");
+  return entries
     .filter((entry) => entry.isDirectory())
     .map(({ name }) => {
-      const product = readRegistration(join(dir, name, "product.json"));
+      const path = join(dir, name, "product.json");
+      if (!lstatSync(path).isFile()) throw new Error("product.json must be a regular file");
+      const product = readRegistration(path);
       if (name !== product.name) throw new Error("product directory must match name");
       return product;
     })
@@ -56,7 +65,7 @@ function reserved(root: string) {
   }));
   for (const path of ["/readyz", "/install.md", "/oauth", "/connect", "/mcp-ui", "/.well-known"])
     claims.push({ owner: null, path });
-  const ids = new Set<string>();
+  const ids = new Set(claims.map(({ path }) => path.slice(1)));
   const cookies = new Set<string>();
   for (const file of [
     "registry/products.json",
@@ -111,7 +120,15 @@ function reserved(root: string) {
 
 function generate(root: string, products: Registration[]) {
   const { claims, ids, cookies } = reserved(root);
-  const packages = new Set<string>();
+  const index = readJson(join(root, "registry/contract-index.json")) as {
+    producers: Record<string, unknown>;
+  };
+  const packages = new Set([
+    MOTION_PACKAGE,
+    "@opendesignai/shell",
+    "@opendesignai/gateway",
+    ...Object.keys(index.producers),
+  ]);
   const names = new Set<string>();
   const owners = new Map([...ids].map((id) => [id, null as string | null]));
   for (const product of products) {

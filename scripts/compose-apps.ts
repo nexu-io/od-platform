@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   checkArtifact,
+  checkExports,
   checkPackageDependencies,
   checkSharedRanges,
 } from "../packages/dev-runtime/src/cli/artifact.ts";
@@ -94,6 +95,7 @@ for (const { name, pin } of products) {
   const pkg = readJson(join(packageDir, "package.json")) as {
     name: string;
     version: string;
+    exports?: Record<string, string>;
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
     optionalDependencies?: Record<string, string>;
@@ -102,7 +104,7 @@ for (const { name, pin } of products) {
     throw new Error(`package pin mismatch for ${name}`);
   checkPackageDependencies(pkg);
   checkSharedRanges(pkg, shared);
-  const entry = require.resolve(pin.package + "/" + manifest.od.app?.mount.expose.slice(2));
+  const entry = checkExports(packageDir, manifestPath, manifest, pkg);
   await checkArtifact(packageDir, entry, product.smoke.firstLoadBudget.gzip, product.name);
 }
 pnpm(

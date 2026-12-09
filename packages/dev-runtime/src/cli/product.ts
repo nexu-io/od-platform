@@ -108,8 +108,7 @@ export function readRegistration(file: string): Registration {
       !["http:", "https:"].includes(url.protocol) ||
       url.username ||
       url.password ||
-      url.search ||
-      url.hash
+      /[?#]/.test(url.href)
     )
       throw new Error(
         `env.${environment}.serviceUrl must be an HTTP(S) URL without credentials, query or fragment`,

@@ -1,13 +1,12 @@
-import { checkProduct } from "@opendesignai/contracts/testing";
-import { productBinding, type ProductModule } from "@opendesignai/contracts";
+import { productBinding, type ProductManifest } from "@opendesignai/contracts";
 import { createHash } from "node:crypto";
-import { Window } from "happy-dom";
-import { registerHooks, createRequire } from "node:module";
+import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import { existsSync, readFileSync } from "node:fs";
 import {
   checkArtifact,
+  checkExports,
   checkPackageDependencies,
   checkSharedRanges,
   checkSource,
@@ -29,18 +28,14 @@ export async function checkApp(manifestPath: string, tier: Tier, budget: number)
   checkTier(manifest, tier);
   const root = dirname(manifestPath);
   const pkg = readJson(resolve(root, "package.json")) as {
+    name?: string;
     version?: string;
     exports?: Record<string, string>;
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
     optionalDependencies?: Record<string, string>;
   };
-  if (pkg.version !== manifest.version) throw new Error("package version must match manifest");
-  const expose = manifest.od.app?.mount.expose ?? "";
-  const target = pkg.exports?.[expose];
-  if (typeof target !== "string" || !target.startsWith("./dist/"))
-    throw new Error("package must export the built mount at the manifest expose (./dist/...)");
-  const entry = resolve(root, target);
+  const entry = checkExports(root, manifestPath, manifest, pkg);
   checkPackageDependencies(pkg);
   checkSource(root);
   const binding = productBinding(manifest);
@@ -49,6 +44,8 @@ export async function checkApp(manifestPath: string, tier: Tier, budget: number)
   if (existsSync(config)) {
     const product = readRegistration(config);
     matchRegistration(manifest, product);
+    if (product.pin.package !== pkg.name)
+      throw new Error("pin.package must match package.json name");
     routes = product.smoke.routes;
     budget = Math.min(budget, product.smoke.firstLoadBudget.gzip);
   }
@@ -67,104 +64,56 @@ export async function checkApp(manifestPath: string, tier: Tier, budget: number)
     manifestPath,
     productContractsVersion: installed.version,
   });
-  if (!negotiation.negotiation.load || negotiation.versionMismatch)
-    return { ok: false, tier, negotiation, artifact, tck: [] };
-  const tck = [];
-  for (const route of routes) {
-    const report = await mountRoute(manifest, entry, route);
-    tck.push({
-      route,
-      ok: report.ok,
-      checks: [...report.checks, ...(report.runtimeChecks ?? [])].map(
-        ({ id, status, severity }) => ({ id, status, severity }),
-      ),
-    });
-    if (
-      !report.ok ||
-      report.checks.some(({ id, status }) => id === "globals.styles" && status !== "pass")
-    )
-      return { ok: false, tier, negotiation, artifact, tck };
-  }
-  return {
-    ok: true,
+  const evidence = {
+    manifestSha256: createHash("sha256").update(readFileSync(manifestPath)).digest("hex"),
+    contractIndexSha256: shell.contractIndexSha256,
+  };
+  const base = {
     tier,
-    evidence: {
-      manifestSha256: createHash("sha256").update(readFileSync(manifestPath)).digest("hex"),
-      contractIndexSha256: shell.contractIndexSha256,
-    },
+    evidence,
     schema: "pass",
     boundary: "pass",
     css: "pass",
     negotiation,
     artifact,
-    tck,
   };
+  if (!negotiation.negotiation.load || negotiation.versionMismatch)
+    return { ok: false, ...base, tck: [] };
+  const tck = [];
+  for (const route of routes) {
+    const report = await mountRoute(manifest, entry, route);
+    tck.push(report);
+    if (!report.ok) return { ok: false, ...base, tck };
+  }
+  return { ok: true, ...base, tck };
 }
 
-async function mountRoute(manifest: ReturnType<typeof readManifest>, entry: string, route: string) {
-  const window = new Window({
-    url: "http://localhost" + route,
-    settings: {
-      disableJavaScriptEvaluation: true,
-      disableJavaScriptFileLoading: true,
-      disableCSSFileLoading: true,
-      disableIframePageLoading: true,
-    },
+interface RouteReport {
+  route: string;
+  ok: boolean;
+  checks: { id: string; status: string; severity: string }[];
+}
+
+async function mountRoute(
+  manifest: ProductManifest,
+  entry: string,
+  route: string,
+): Promise<RouteReport> {
+  const worker = new Worker(new URL("./mount-route.js", import.meta.url), {
+    workerData: { manifest, entry, route },
   });
-  const globals = Object.getOwnPropertyDescriptors(globalThis);
-  const properties = [
-    "window",
-    "document",
-    "navigator",
-    "location",
-    "history",
-    "HTMLElement",
-    "Document",
-    "DocumentFragment",
-    "Text",
-    "localStorage",
-    "sessionStorage",
-    "customElements",
-    "Element",
-    "Node",
-    "HTMLStyleElement",
-    "Event",
-    "EventTarget",
-    "CustomEvent",
-    "MutationObserver",
-    "getComputedStyle",
-    "requestAnimationFrame",
-    "cancelAnimationFrame",
-  ] as const;
-  for (const key of properties) {
-    const value = key === "window" ? window : window[key];
-    Object.defineProperty(globalThis, key, {
-      configurable: true,
-      writable: true,
-      value:
-        typeof value === "function" && /^[a-z]/.test(key)
-          ? Reflect.apply(Function.prototype.bind, value, [window])
-          : value,
-    });
-  }
-  const hooks = registerHooks({
-    load(url, context, next) {
-      if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
-      return next(url, context);
-    },
-  });
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await checkProduct({
-      manifest,
-      load: () => import(pathToFileURL(entry).href) as Promise<ProductModule>,
+    return await new Promise<RouteReport>((complete, reject) => {
+      deadline = setTimeout(() => reject(new Error("route TCK timed out")), 30_000);
+      worker.once("message", (report: RouteReport) => complete(report));
+      worker.once("error", reject);
+      worker.once("exit", (code) =>
+        reject(new Error(`route TCK exited before reporting: ${code}`)),
+      );
     });
   } finally {
-    hooks.deregister();
-    for (const key of properties) {
-      const descriptor = globals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    await window.happyDOM.close();
+    clearTimeout(deadline);
+    await worker.terminate();
   }
 }

@@ -1,10 +1,12 @@
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { satisfies } from "semver";
 import { parseSync, Visitor } from "oxc-parser";
 import init, { transform, type Selector } from "lightningcss-wasm";
+import type { ProductManifest } from "@opendesignai/contracts";
+import { sharedSpecifiers } from "../../../../registry/motion-delivery.ts";
 import { findGlobalSelectors } from "@opendesignai/contracts/testing";
 
 const code = /\.[cm]?[jt]sx?$/;
@@ -30,7 +32,12 @@ function files(root: string): string[] {
     .toSorted();
 }
 
-function boundary(root: string, file: string, source: string) {
+function boundary(
+  root: string,
+  file: string,
+  source: string,
+  mode: "source" | "test" | "artifact",
+) {
   const { program, module, errors } = parseSync(file, source);
   if (errors.length) throw new Error(`cannot parse ${relative(root, file)}`);
   const imports = [
@@ -52,6 +59,23 @@ function boundary(root: string, file: string, source: string) {
   }).visit(program);
   for (const specifier of imports) {
     const target = resolve(dirname(file), specifier);
+    if (
+      mode === "artifact" &&
+      !specifier.startsWith(".") &&
+      !(sharedSpecifiers as readonly string[]).includes(specifier)
+    )
+      throw new Error(
+        `artifact imports must be bundled or shared host packages in ${relative(root, file)}`,
+      );
+    if (
+      mode === "artifact" &&
+      specifier.startsWith(".") &&
+      (!inside(root, target) || !statSync(target, { throwIfNoEntry: false })?.isFile())
+    )
+      throw new Error(
+        `artifact import must resolve to a file inside dist in ${relative(root, file)}`,
+      );
+    if (mode === "test" && specifier === "@opendesignai/contracts/testing") continue;
     if (
       specifier.startsWith(".")
         ? !inside(root, target) || relative(root, target).split(sep).includes("node_modules")
@@ -95,8 +119,45 @@ export function checkPackageDependencies(pkg: Dependencies) {
 
 export function checkSource(root: string) {
   for (const file of files(resolve(root, "src"))) {
-    if (code.test(file)) boundary(root, file, readFileSync(file, "utf8"));
+    if (code.test(file))
+      boundary(
+        root,
+        file,
+        readFileSync(file, "utf8"),
+        /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) ? "test" : "source",
+      );
   }
+}
+
+export function checkExports(
+  root: string,
+  manifestPath: string,
+  manifest: ProductManifest,
+  pkg: { name?: string; version?: string; exports?: Record<string, string> },
+) {
+  if (!pkg.name || pkg.version !== manifest.version)
+    throw new Error("package name and version must match the registration and manifest");
+  const exportedManifest = pkg.exports?.["./open-design.json"];
+  if (
+    typeof exportedManifest !== "string" ||
+    !exportedManifest.startsWith("./") ||
+    realpathSync(resolve(root, exportedManifest)) !== realpathSync(manifestPath)
+  )
+    throw new Error("package must export the checked ./open-design.json");
+  const app = manifest.od.app;
+  if (!app) throw new Error("manifest has no mount entry");
+  const dist = realpathSync(resolve(root, "dist"));
+  const resolveExpose = (expose: string) => {
+    const target = pkg.exports?.[expose];
+    if (typeof target !== "string" || !target.startsWith("./dist/"))
+      throw new Error(`package must export ${expose} within dist`);
+    const file = realpathSync(resolve(root, target));
+    if (!inside(dist, file) || !statSync(file).isFile())
+      throw new Error(`package export ${expose} must resolve within dist`);
+    return file;
+  };
+  for (const preload of app.preload ?? []) resolveExpose(preload);
+  return resolveExpose(app.mount.expose);
 }
 
 function anchored(selector: Selector, product: string): boolean {
@@ -127,7 +188,7 @@ export async function checkArtifact(root: string, entry: string, budget: number,
   const hashes: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const file of files(dist)) {
     const bytes = readFileSync(file);
-    if (code.test(file)) boundary(dist, file, bytes.toString());
+    if (code.test(file)) boundary(dist, file, bytes.toString(), "artifact");
     if (extname(file) === ".css") {
       const result = transform({
         filename: file,

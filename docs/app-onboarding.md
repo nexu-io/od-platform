@@ -25,15 +25,16 @@ or overwrite an existing directory.
 `od-app check --manifest open-design.json --tier L2` expects a built product
 (`dist/`, with the manifest's mount exposed by package.json). It reports:
 
-- Manifest validation and declaration coverage of L0 (mount), L1 (session, i18n,
+- Manifest and mount/preload/manifest package export validation and declaration coverage of L0 (mount), L1 (session, i18n,
   chrome, tracking), and L2 (billing including entitlements, storage, projects).
   Capabilities can be required or optional. These are onboarding profiles, not
   new capability ids or a change to the negotiated contract.
 - Negotiation with the packaged shell the installed contracts version and declared shared-package ranges,
-  and the TCK (including mount, unmount and remount) at each smoke route using
+  and the TCK (including mount, unmount and remount) at each smoke route in a fresh worker realm using
   the signed-in fake host. The development shell without a backend can offer
   degraded capabilities; a degraded offer is reported, not a production pass.
-- Source and emitted-code import boundaries, strict parsing and root-scoping of
+- Source and emitted-code import boundaries (emitted imports must be bundled or
+  on the host shared-specifier list), strict parsing and root-scoping of
   all emitted CSS, and a conservative gzip budget over **all** non-map files
   in dist (default 102,400 bytes, lowered by a reviewed registration budget
   or `--budget <bytes>`). For this first profile, CSS selectors must explicitly

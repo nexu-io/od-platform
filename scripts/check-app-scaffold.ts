@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempDirectory } from "./lib/temp-directory.ts";
 import { pack, type PackageToPack } from "./lib/packed-fixture.ts";
@@ -113,6 +113,32 @@ assert.equal(evidence.css, "pass");
 assert.match(evidence.artifact.files["app.js"], /^[0-9a-f]{64}$/);
 assert.equal(evidence.negotiation.negotiation.load, true);
 fails(/budget/, ...check, "--budget", "1");
+const builtEntry = join(project, "dist/app.js");
+const builtOriginal = readFileSync(builtEntry, "utf8");
+writeFileSync(builtEntry, builtOriginal + '\nimport "some-library/global.css";\n');
+fails(/artifact imports must be bundled/, ...check);
+writeFileSync(builtEntry, builtOriginal);
+const testSource = join(project, "src/app.test.ts");
+writeFileSync(testSource, 'import { checkProduct } from "@opendesignai/contracts/testing";\n');
+assert.equal(run(...check).ok, true);
+unlinkSync(testSource);
+const manifestOriginal = readFileSync(manifest, "utf8");
+const pkgPath = join(project, "package.json");
+const pkgOriginal = readFileSync(pkgPath, "utf8");
+const pkgWithExports = JSON.parse(pkgOriginal);
+delete pkgWithExports.exports["./open-design.json"];
+writeJson(pkgPath, pkgWithExports);
+fails(/must export the checked/, ...check);
+const preloadManifest = JSON.parse(manifestOriginal);
+preloadManifest.od.app.preload = ["./Preload"];
+writeJson(manifest, preloadManifest);
+writeJson(pkgPath, {
+  ...JSON.parse(pkgOriginal),
+  exports: { ...JSON.parse(pkgOriginal).exports, "./Preload": "./src/app.js" },
+});
+fails(/within dist/, ...check);
+writeFileSync(manifest, manifestOriginal);
+writeFileSync(pkgPath, pkgOriginal);
 const css = join(project, "dist/style.css");
 writeFileSync(css, ".unscoped{color:red}");
 fails(/CSS must be anchored/, ...check);
@@ -165,6 +191,7 @@ for (const dir of ["registry", "compose", "deploy"])
   mkdirSync(join(platform, dir), { recursive: true });
 for (const file of [
   "registry/products.json",
+  "registry/contract-index.json",
   "registry/redirects.json",
   "registry/migration.json",
   "compose/registry.motion.json",
@@ -179,6 +206,21 @@ writeJson(product, { ...registration, pin: { ...registration.pin, integrity: und
 fails(/integrity/, ...register);
 writeJson(product, { ...registration, appId: "openmotion" });
 fails(/appId conflict/, ...register);
+writeJson(product, { ...registration, appId: "settings" });
+fails(/appId conflict/, ...register);
+writeJson(product, { ...registration, aliases: { ...registration.aliases, od_origin: "api" } });
+fails(/identity conflict/, ...register);
+for (const name of ["@opendesignai/contracts", "@opendesignai/motion", "@opendesignai/shell"]) {
+  writeJson(product, { ...registration, pin: { ...registration.pin, package: name } });
+  fails(/package conflict/, ...register);
+}
+for (const suffix of ["?", "#"]) {
+  writeJson(product, {
+    ...registration,
+    env: { local: { serviceUrl: registration.env.local.serviceUrl + suffix } },
+  });
+  fails(/without credentials, query or fragment/, ...register);
+}
 writeJson(product, { ...registration, legacyRoutes: ["/settings/account"] });
 fails(/path conflict/, ...register);
 writeJson(product, registration);
@@ -188,12 +230,32 @@ assert.equal(draft.conflicts, "pass");
 assert.equal(draft.after.registries.local.products[0].name, "alpha");
 assert.equal(draft.after.apps.alpha.appId, "alpha-cloud");
 assert.equal(readFileSync(generatedFile, "utf8"), before, "registration is read-only");
+writeJson(product, { ...registration, pin: { ...registration.pin, package: "wrong-package" } });
+fails(/pin.package must match/, ...check);
+writeJson(product, registration);
+writeFileSync(
+  builtEntry,
+  `
+const initialPath = location.pathname;
+export function mount(element) {
+  if (initialPath !== location.pathname) throw new Error("stale module realm");
+  element.textContent = initialPath;
+  return {unmount() { element.replaceChildren(); }};
+}
+`,
+);
+assert.equal(run(...check).ok, true);
+writeFileSync(builtEntry, builtOriginal);
 assert.equal(run(...check).tck.length, 2);
 mkdirSync(join(platform, "products/alpha"), { recursive: true });
 cpSync(product, join(platform, "products/alpha/product.json"));
 fails(/generation drift/, "generate", "--platform", platform, "--check");
 writeJson(generatedFile, draft.after);
 assert.deepEqual(run("generate", "--platform", platform, "--check").generated, draft.after);
+const symlink = join(platform, "products/beta");
+symlinkSync(project, symlink);
+fails(/symlinks are not allowed/, "generate", "--platform", platform, "--check");
+unlinkSync(symlink);
 fails(/name conflict/, ...register);
 run("generate", "--platform", root, "--check");
 
