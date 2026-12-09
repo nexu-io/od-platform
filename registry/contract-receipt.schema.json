@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Contract delivery receipt v1",
+  "$ref": "#/$defs/candidate",
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "commit": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]*$" },
+    "numericId": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "deliveries": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["nodeId", "deliveryId"],
+        "additionalProperties": false,
+        "properties": {
+          "nodeId": { "$ref": "#/$defs/id" },
+          "deliveryId": { "$ref": "#/$defs/id" }
+        }
+      }
+    },
+    "sourceRef": {
+      "type": "object",
+      "required": ["repo", "workflow", "runId", "runAttempt", "jobId"],
+      "additionalProperties": false,
+      "properties": {
+        "repo": { "type": "string", "pattern": "^[\\w.-]+/[\\w.-]+$" },
+        "workflow": { "type": "string", "pattern": "^\\.github/workflows/[\\w.-]+\\.ya?ml$" },
+        "runId": { "$ref": "#/$defs/numericId" },
+        "runAttempt": { "$ref": "#/$defs/numericId" },
+        "jobId": { "$ref": "#/$defs/numericId" }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "required": ["id", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/numericId" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "package": {
+      "type": "object",
+      "required": ["version", "integrity", "tarballSha256"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+        },
+        "integrity": { "type": "string", "pattern": "^sha512-[A-Za-z0-9+/]{86}==$" },
+        "tarballSha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "common": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "deliveries",
+        "sourceSystem",
+        "sourceRecordId",
+        "sourceRef",
+        "occurredAt",
+        "ingestedAt"
+      ],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "deliveries": { "$ref": "#/$defs/deliveries" },
+        "sourceSystem": { "const": "github-actions" },
+        "sourceRecordId": { "$ref": "#/$defs/id" },
+        "sourceRef": { "$ref": "#/$defs/sourceRef" },
+        "occurredAt": { "$ref": "#/$defs/utc" },
+        "ingestedAt": { "$ref": "#/$defs/utc" }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/common" }],
+      "required": [
+        "kind",
+        "nonpublishable",
+        "commit",
+        "mergedPr",
+        "mergeAt",
+        "checkRunId",
+        "sourceIndexSha256",
+        "releaseIndexSha256",
+        "releaseManifestSha256",
+        "artifact",
+        "packages"
+      ],
+      "unevaluatedProperties": false,
+      "properties": {
+        "kind": { "const": "candidate" },
+        "nonpublishable": { "const": true },
+        "commit": { "$ref": "#/$defs/commit" },
+        "mergedPr": { "$ref": "#/$defs/numericId" },
+        "mergeAt": { "$ref": "#/$defs/utc" },
+        "checkRunId": { "$ref": "#/$defs/numericId" },
+        "sourceIndexSha256": { "$ref": "#/$defs/sha256" },
+        "releaseIndexSha256": { "$ref": "#/$defs/sha256" },
+        "releaseManifestSha256": { "$ref": "#/$defs/sha256" },
+        "artifact": { "$ref": "#/$defs/artifact" },
+        "packages": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^@opendesignai/[a-z0-9-]+$" },
+          "additionalProperties": { "$ref": "#/$defs/package" }
+        }
+      }
+    }
+  }
+}

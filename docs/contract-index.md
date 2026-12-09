@@ -89,3 +89,23 @@ Download the index for each relevant tag. Lookup fails unless exactly one index 
 commit and integrity. The release index embeds the producer graph and the manifest digest;
 its own SHA-256 is the digest interface for the future release snapshot (T2-01).
 Historical releases before T2-03 do not have these assets.
+
+### Test candidate receipt (internal v1)
+
+`registry/contract-receipt.schema.json` defines the internal candidate evidence envelope.
+Candidates are **not publishable**, including when their package versions equal published
+versions. Install only the verified immutable artifact's tarball, with its exact SRI;
+never use a semver range or dist-tag to name a candidate. The release index contains
+the built API/schema hashes; the receipt binds that index and manifest by digest.
+
+The artifact ID and SHA-256 identify the uploaded pack archive, not the receipt's own
+artifact. Generate the receipt after checking that archive is retrievable and verified,
+then retain the receipt separately. A trusted main workflow must establish the source
+commit, successful required check, merged PR and its registered delivery pairs from
+authoritative records. Use run ID, attempt and job ID in the source record ID; retain
+the original merge and archive availability times in UTC. Record ingestion separately.
+
+Schema conformance only checks shape. A verifier must also check the actual bytes, exact
+run/job identity, registered delivery binding, event times and approved source. A PR,
+comment, or locally generated fixture cannot approve a candidate or prove it was
+published. Missing facts remain unknown, not successful measurement samples.
