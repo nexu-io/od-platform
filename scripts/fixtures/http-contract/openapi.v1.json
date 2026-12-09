@@ -1,0 +1,54 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Neutral HTTP compatibility fixture",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/fixture/echo": {
+      "post": {
+        "operationId": "echo",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/Message" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Echoed message",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Message" } }
+            }
+          },
+          "400": {
+            "description": "Invalid message",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/InvalidRequest" } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value"],
+        "properties": {
+          "value": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      },
+      "InvalidRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": { "const": "invalid_request" }
+        }
+      }
+    }
+  }
+}
