@@ -14,3 +14,9 @@ oasdiff shadow check compares exact Git base/head spec bytes and reports compati
 incompatible or indeterminate. The fixture does not establish service behavior,
 authorization, data ownership or production compatibility, and shadow reports do not
 enforce a gate.
+
+The shadow tool is oasdiff 1.42.0, the same version as Motion's M10.
+`scripts/install-oasdiff.sh` checks the archive against the SHA-256 recorded from
+[the official v1.42.0 release checksums](https://github.com/oasdiff/oasdiff/releases/tag/v1.42.0).
+It installs only to a caller-supplied isolated tool directory; no runtime dependency,
+global install or production service is added.
