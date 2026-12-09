@@ -25,3 +25,16 @@ if (assets && isShellLocale(fallback) && !Reflect.has(window, "__OPENMOTION_HOST
     document.head.append(link);
   }
 }
+
+// HTTP omits fragments, so a legacy root bookmark can look like Explore to the gateway.
+if (/^\/+$/u.test(location.pathname) && location.hash) {
+  const observer = new MutationObserver(() => {
+    const startup = document.querySelector<HTMLElement>("[data-od-startup]");
+    if (startup) {
+      delete startup.dataset.odStartupRoute;
+      observer.disconnect();
+    }
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener("DOMContentLoaded", () => observer.disconnect(), { once: true });
+}

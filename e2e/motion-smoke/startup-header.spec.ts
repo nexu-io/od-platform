@@ -88,6 +88,42 @@ test("loads the targeted Motion module while the negotiated locale is pending", 
     .toBe(1);
 });
 
+for (const path of ["/", "/#project/p1", "/?utm_source=fixture#project/p1"]) {
+  test(`selects the startup route before the shell mounts for ${path}`, async ({ page }) => {
+    const shell = Promise.withResolvers<void>();
+    await page.route("**/assets/index-*.js", async (route) => {
+      await shell.promise;
+      await route.continue();
+    });
+    await page.addInitScript(() => {
+      const sample = () => {
+        const startup = document.querySelector('[data-od-startup="motion"]');
+        if (startup)
+          Reflect.set(
+            window,
+            "__odStartupFirstFrame",
+            startup.getAttribute("data-od-startup-route"),
+          );
+        else requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+    try {
+      const response = await page.goto(path, { waitUntil: "commit" });
+      expect(await response?.text()).toContain(
+        'data-od-startup="motion" data-od-startup-route="explore"',
+      );
+      await expect(page.locator('[data-od-startup="motion"]')).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => Reflect.get(window, "__odStartupFirstFrame")))
+        .toBe(path === "/" ? "explore" : null);
+      await expect(page.locator('[data-od-product="motion"]')).toHaveCount(0);
+    } finally {
+      shell.resolve();
+    }
+  });
+}
+
 test("never requests the Motion entry from shell-only routes", async ({ page }) => {
   const entries: string[] = [];
   page.on("request", (request) => {
@@ -184,6 +220,7 @@ for (const width of [390, 1440, 2000]) {
     try {
       await page.goto("/motion/explore", { waitUntil: "commit" });
       await expect(startup).toBeVisible();
+      await expect(startup).toHaveAttribute("data-od-startup-route", "explore");
       await expect(page.locator(".od-boot")).toBeHidden();
       await expect(page.locator(".od-frame__header")).toBeHidden();
       await expect(page.getByText("Loading…", { exact: true })).toBeHidden();

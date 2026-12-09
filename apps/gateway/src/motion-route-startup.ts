@@ -1,22 +1,17 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { isInAppPath } from "@opendesignai/contracts";
 import {
   MOTION_ROUTE_BUDGET,
   motionRouteHints,
   motionRouteWithinBudget,
   type MotionRouteStartup,
 } from "../../../registry/motion-route-startup.ts";
-import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
+import type { Redirect } from "../../../registry/shell-routes.ts";
 import type { PublishedRegistry } from "./registry.ts";
 
 const assetPath = /^\/assets\/[\w@.-]+-[\w-]{8}\.(?:js|css)$/;
 
-function matchesExplore(
-  location: URL,
-  registry: PublishedRegistry,
-  redirects: ReturnType<typeof compileRedirects>,
-) {
+function matchesExplore(location: URL, registry: PublishedRegistry, redirect: Redirect | null) {
   const query = location.searchParams;
   if (
     ["page", "project", "session", "template"].some((name) => query.has(name)) ||
@@ -24,13 +19,6 @@ function matchesExplore(
     query.get("hostChrome") === "1"
   )
     return false;
-  const direct = location.pathname.split("/")[1];
-  const redirect = matchShellRedirect(
-    redirects,
-    location,
-    isInAppPath,
-    registry.products.some(({ name }) => name === direct),
-  );
   const path = new URL(
     redirect?.to ?? (location.pathname === "/" ? (registry.home ?? "/") : location.pathname),
     location,
@@ -89,12 +77,12 @@ export async function motionRouteLinks(
   startupPath: string | undefined,
   location: URL,
   registry: PublishedRegistry,
-  redirects: ReturnType<typeof compileRedirects>,
+  redirect: Redirect | null,
 ) {
   if (
     !graph ||
     !startupPath ||
-    !matchesExplore(location, registry, redirects) ||
+    !matchesExplore(location, registry, redirect) ||
     !validGraph(graph, html, preload)
   )
     return [];

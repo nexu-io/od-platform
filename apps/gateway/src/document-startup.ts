@@ -5,7 +5,11 @@ import { isInAppPath, isProductLoadingEntry } from "@opendesignai/contracts";
 import { legacySettingsLocation, resolveSettingsSection } from "../../../registry/sections.ts";
 import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import type { DocumentStartup } from "../../../registry/document-startup.ts";
-import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
+import {
+  matchShellRedirect,
+  type compileRedirects,
+  type Redirect,
+} from "../../../registry/shell-routes.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { motionDocumentHead, type MotionStartupReader } from "./motion-document.ts";
 import type { PublishedRegistry } from "./registry.ts";
@@ -41,7 +45,7 @@ async function readDocumentStartup(asset: string | undefined) {
 function selectProduct(
   location: URL,
   registry: PublishedRegistry,
-  redirects: ReturnType<typeof compileRedirects>,
+  redirect: Redirect | null,
   startup: DocumentStartup,
 ) {
   const enabled = new Set(registry.products.map(({ name }) => name));
@@ -58,12 +62,29 @@ function selectProduct(
     if (!section || resolveSettingsSection(section)) return;
   }
   const productRoute = direct !== undefined && enabled.has(direct);
-  const redirect = matchShellRedirect(redirects, location, isInAppPath, productRoute);
   const home = registry.home?.split(/[/?#]/, 2)[1];
   const homeProduct =
     home && enabled.has(home) ? home : registry.products.find(({ name }) => canLoad(name))?.name;
   const product = redirect?.product ?? (productRoute ? direct : atHome ? homeProduct : undefined);
   if (product && enabled.has(product) && canLoad(product)) return product;
+}
+
+function isExploreHome(location: URL, registry: PublishedRegistry, redirect: Redirect | null) {
+  if (!registry.products.some(({ name }) => name === MOTION_PRODUCT)) return false;
+  const target = new URL(
+    redirect?.to ?? (/^\/+$/u.test(location.pathname) ? (registry.home ?? "/") : location.href),
+    location,
+  );
+  return (
+    /^\/motion\/explore\/?$/.test(target.pathname) &&
+    !location.hash &&
+    !target.hash &&
+    [location.searchParams, target.searchParams].every(
+      (query) =>
+        !["page", "editor", "project", "session", "template"].some((name) => query.has(name)) &&
+        !["embed", "hostChrome", "templates"].some((name) => query.getAll(name).includes("1")),
+    )
+  );
 }
 
 export async function renderDocument(
@@ -87,11 +108,18 @@ export async function renderDocument(
   const [startup, motionSnapshot] = await Promise.all([readDocumentStartup(asset), motion?.()]);
   if (motionSnapshot && "unavailable" in motionSnapshot)
     return { html, preload: [], unavailable: true, importMapHash: undefined };
-  const remote = motionDocumentHead(motionSnapshot, registry, location, redirects);
+  const direct = location.pathname.split("/")[1];
+  const redirect = matchShellRedirect(
+    redirects,
+    location,
+    isInAppPath,
+    registry.products.some(({ name }) => name === direct),
+  );
+  const remote = motionDocumentHead(motionSnapshot, registry, location, redirect);
   const mapped = remote === "mismatch" ? undefined : remote;
   const product = mapped?.preload.length
     ? MOTION_PRODUCT
-    : startup && selectProduct(location, registry, redirects, startup);
+    : startup && selectProduct(location, registry, redirect, startup);
   const start = product ? startup?.[product] : undefined;
   const preload = mapped?.preload.length
     ? []
@@ -110,7 +138,7 @@ export async function renderDocument(
         asset,
         location,
         registry,
-        redirects,
+        redirect,
       )),
     );
   }
@@ -133,7 +161,11 @@ export async function renderDocument(
   let css = "";
   if (product && isProductLoadingEntry(loading) && loading.version === "1") {
     css = `<style data-od-host data-od-startup-style>@layer od.startup {${loading.css}}</style>`;
-    const shell = `<div data-od-startup="${product}">${loading.html}</div>`;
+    const route =
+      product === MOTION_PRODUCT && isExploreHome(location, registry, redirect)
+        ? ' data-od-startup-route="explore"'
+        : "";
+    const shell = `<div data-od-startup="${product}"${route}>${loading.html}</div>`;
     html = html.replace(ROOT, () => `<div id="root">${shell}</div>`);
   }
   return {

@@ -1,4 +1,4 @@
-import { isInAppPath, productBasePath } from "@opendesignai/contracts";
+import { productBasePath } from "@opendesignai/contracts";
 import {
   MOTION_ENTRY,
   MOTION_PRODUCT,
@@ -7,7 +7,7 @@ import {
   type MotionDocumentRelease,
   type SharedSpecifier,
 } from "../../../registry/motion-delivery.ts";
-import { matchShellRedirect, type compileRedirects } from "../../../registry/shell-routes.ts";
+import type { Redirect } from "../../../registry/shell-routes.ts";
 import { legacySettingsLocation } from "../../../registry/sections.ts";
 import { activeMotion, resolveMotion } from "./motion-store.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
@@ -39,7 +39,7 @@ export function motionDocumentHead(
   snapshot: Awaited<ReturnType<MotionStartupReader>>,
   registry: PublishedRegistry,
   location: URL,
-  redirects: ReturnType<typeof compileRedirects>,
+  redirect: Redirect | null,
 ) {
   if (!snapshot) return;
   if ("mismatch" in snapshot) {
@@ -61,13 +61,6 @@ export function motionDocumentHead(
     manifest: release.manifest,
     styles: release.entryStyles.map(url),
   };
-  const direct = location.pathname.split("/")[1];
-  const redirect = matchShellRedirect(
-    redirects,
-    location,
-    isInAppPath,
-    registry.products.some(({ name }) => name === direct),
-  );
   const atHome = /^\/+$/u.test(location.pathname) && !legacySettingsLocation(location);
   const basePath = productBasePath(MOTION_PRODUCT);
   const home = registry.home ?? (registry.products[0]?.name === MOTION_PRODUCT ? basePath : "/");

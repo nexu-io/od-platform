@@ -58,6 +58,15 @@ describe("version one startup markup", () => {
     expect(validateManifest(app({ loading: entry }))).toEqual([]);
   });
 
+  it("accepts styles scoped to the host's Explore route marker", () => {
+    const entry = {
+      ...loading,
+      css: '[data-od-startup="motion"][data-od-startup-route="explore"] .explore { display: grid; }',
+    };
+    expect(isProductLoadingEntry(entry)).toBe(true);
+    expect(validateManifest(app({ loading: entry }))).toEqual([]);
+  });
+
   it.each([
     ["html", "<div></div></div>"],
     ["html", "<div/>"],
