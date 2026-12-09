@@ -156,3 +156,11 @@ For published packages, check the approved release archive and npm exact-version
 metadata/provenance; `npmPublishedAt` is registry time[version], not tag or GitHub Release time.
 A failed/indeterminate verdict or missing/unchecked producer identity cannot establish
 Test acceptance. Shape validation is not approval or trusted evidence verification.
+
+Shared package publication checks the exact npm version and tarball SRI before
+archiving and again after npm environment approval. An already published version
+requires prior immutable tag archive evidence; the archive job must match its
+bytes. An exact verified retry skips npm publish rather than republishing, and
+a missing/unverifiable registry record or previously unpublished version fails
+closed. The preflight script travels with the verified archive and its SHA-256
+is checked by the approved publish job.
