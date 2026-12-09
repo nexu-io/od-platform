@@ -67,6 +67,8 @@ describe("candidate archive verification", () => {
     { digest: `sha256:${"b".repeat(64)}` },
     { workflow_run: { id: 13, head_sha: commit, repository_id: 3, head_repository_id: 3 } },
     { workflow_run: { id: 12, head_sha: commit, repository_id: 4, head_repository_id: 3 } },
+    { workflow_run: { id: 12, head_sha: "b".repeat(40), repository_id: 3, head_repository_id: 3 } },
+    { workflow_run: { id: 12, head_sha: commit, repository_id: 3, head_repository_id: 4 } },
   ])("rejects provider metadata drift %j", (change) => {
     expect(simulate(change).status).not.toBe(0);
   });
@@ -82,6 +84,10 @@ describe("candidate archive verification", () => {
     );
     expect(workflow).toContain("ref: ${{ github.event.workflow_run.head_sha }}");
     expect(workflow).toContain("git merge-base --is-ancestor");
+    expect(workflow).toContain('contract-candidate-source.ts eligible "$SOURCE_SHA"');
+    expect(workflow).toContain(
+      'contract-candidate-source.ts metadata "$SOURCE_SHA" "$CI_RUN_ID" "$CI_ATTEMPT"',
+    );
     expect(workflow).toContain("persist-credentials: false");
     expect(workflow).toContain("verify-candidate-archive.sh");
     expect(workflow).not.toMatch(
