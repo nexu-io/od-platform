@@ -60,8 +60,13 @@ async function fixture(root: string, defect?: BaselineDefect) {
     if (name === "contracts") {
       Object.assign(exports, {
         "./schema/product-manifest.v1.json": "./schema/product-manifest.v1.json",
+        "./schema/feature-tree.v1.json": "./schema/feature-tree.v1.json",
       });
       mkdirSync(join(directory, "schema"));
+      cpSync(
+        resolve(import.meta.dirname, "../../packages/contracts/schema/feature-tree.v1.json"),
+        join(directory, "schema/feature-tree.v1.json"),
+      );
       writeFileSync(
         join(directory, "schema/product-manifest.v1.json"),
         JSON.stringify({

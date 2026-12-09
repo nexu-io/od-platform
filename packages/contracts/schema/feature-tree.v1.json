@@ -28,7 +28,10 @@
         "cardRef",
         "status"
       ],
-      "anyOf": [{ "required": ["reviewAt"] }, { "required": ["cleanupAt"] }],
+      "anyOf": [
+        { "properties": { "reviewAt": true }, "required": ["reviewAt"] },
+        { "properties": { "cleanupAt": true }, "required": ["cleanupAt"] }
+      ],
       "properties": {
         "nodeId": { "$ref": "#/$defs/id" },
         "productId": { "$ref": "#/$defs/id" },

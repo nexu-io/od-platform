@@ -93,6 +93,7 @@ describe("shared package API configuration", () => {
       "dist/runtime.js",
       "dist/runtime.d.ts",
       "schema/product-manifest.v1.json",
+      "schema/feature-tree.v1.json",
       "schema/runtime.v1.json",
       "package.json",
     ]);

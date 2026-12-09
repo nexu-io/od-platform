@@ -15,11 +15,12 @@
           "default": "./dist/testing.js"
         },
         "./schema/product-manifest.v1.json": "./schema/product-manifest.v1.json",
+        "./schema/feature-tree.v1.json": "./schema/feature-tree.v1.json",
         "./package.json": "./package.json"
       },
       "dependencies": {},
       "sources": {
-        "packages/contracts/package.json": "1123e122eb3f421a85b283d5f1af32725253397ae076aefd386e371984c4d7ab",
+        "packages/contracts/package.json": "85fc271f91d591fb7193dbd3af41da08250b9c74027505a297a13ffb704d62f5",
         "packages/contracts/src/bridge.ts": "cc207cf08000cf2850065c4cd30d88dd09a6ed44f953f1d3d4687ddcf1f2dbff",
         "packages/contracts/src/capabilities/billing.ts": "69ad15b7f15e33e3eed70f1bbeb348bfc766c67ff299c1113642aeb04a56e94a",
         "packages/contracts/src/capabilities/catalog.ts": "418558d0c95fd7663bae736af2faa2390cd6327455de5225e27016c56be5f8e9",
@@ -65,6 +66,7 @@
         "packages/contracts/api/contracts.api.d.ts": "5a1bf8aaa4f7de5f7758d4a8634a32c767b38d618187290db5c09425a1f7f9df"
       },
       "schemas": {
+        "packages/contracts/schema/feature-tree.v1.json": "806009f8b63e37528b435e02f0ec2cb27e69593b01a5e124412075194fa0acac",
         "packages/contracts/schema/product-manifest.v1.json": "167bd6aacb1e9b2e107f7826788e4642acab630aa63486b0442ce259272301cc"
       }
     },

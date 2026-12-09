@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import schema from "../../registry/feature-tree.schema.json";
+import schema from "../../packages/contracts/schema/feature-tree.v1.json";
 import { CAPABILITY_ID_PATTERN } from "../../packages/contracts/src/capability-id.ts";
 import type { FeatureNode } from "../../registry/feature-tree-types.ts";
 import { featureTreeFixture } from "../fixtures/feature-tree.ts";

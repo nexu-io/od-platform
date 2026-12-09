@@ -1,7 +1,8 @@
 # Feature tree metadata
 
-`registry/feature-tree.json` is the platform-owned registry; its adjacent JSON Schema and
-internal TypeScript types define version 1. Product owners propose nodes for platform review.
+`registry/feature-tree.json` is the platform-owned registry. Version 1's sole
+JSON Schema is exported as `@opendesignai/contracts/schema/feature-tree.v1.json`;
+the registry remains separate and the TypeScript types remain internal. Product owners propose nodes for platform review.
 The initial registry is empty; the four-level example lives only in tests.
 
 - A globally unique, frozen `nodeId` identifies a product, capability, feature or subfeature.
@@ -28,10 +29,10 @@ The initial registry is empty; the four-level example lives only in tests.
 
 `pnpm verify` checks the instance and compares IDs against the trusted CI base. Overdue
 unchanged nodes are prominently listed in the GitHub Actions step summary without failing
-unrelated changes. For public distribution, migrate the schema and types to the contracts
-package once approved; ship the instance separately in a trusted source/index/digest
-snapshot, not by copying registry source. Neither distribution nor enablement is implemented
-by the metadata checker.
+unrelated changes. Consume the schema from a verified contracts package or nonpublishable
+Test pack at build time, not by copying registry source. The registry instance must be
+distributed separately in a future trusted source/index/digest snapshot; it is not in
+the package. Public runtime decision types and enablement remain separate work.
 
 ## Delivery identity
 

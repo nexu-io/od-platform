@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import Ajv2020 from "ajv/dist/2020.js";
-import schema from "../../registry/feature-tree.schema.json" with { type: "json" };
+import schema from "../../packages/contracts/schema/feature-tree.v1.json" with { type: "json" };
 import type { FeatureTree } from "../../registry/feature-tree-types.ts";
 
-const shape = new Ajv2020({ allErrors: true }).compile<FeatureTree>(schema);
+const shape = new Ajv2020({ allErrors: true, strict: true }).compile<FeatureTree>(schema);
 const kinds = ["product", "capability", "feature", "subfeature"];
 const legacy = /^(session|billing|tracking|i18n|storage|projects|chrome|events|models)@1$/u;
 
