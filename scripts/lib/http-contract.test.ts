@@ -9,15 +9,21 @@ const path = "/fixture/echo";
 const operation = spec.paths[path].post;
 const contentType = "application/json";
 const ajv = new Ajv2020({ strict: true });
+const schemaId = "urn:od:http-fixture";
+ajv.addKeyword({ keyword: "components", schemaType: "object" });
+ajv.addSchema({ components: spec.components }, schemaId);
+
 function validator(reference: { $ref: string }) {
-  const name = /^#\/components\/schemas\/([A-Za-z][A-Za-z0-9_]*)$/.exec(reference.$ref)?.[1];
-  if (!name) throw new Error(`Invalid fixture schema reference ${reference.$ref}`);
-  const schema = spec.components.schemas[name as keyof typeof spec.components.schemas];
-  if (!schema) throw new Error(`Missing fixture schema ${reference.$ref}`);
-  return ajv.compile(schema);
+  if (!/^#\/components\/schemas\/[A-Za-z][A-Za-z0-9_]*$/.test(reference.$ref))
+    throw new Error(`Invalid fixture schema reference ${reference.$ref}`);
+  const validate = ajv.getSchema(`${schemaId}${reference.$ref}`);
+  if (!validate) throw new Error(`Missing fixture schema ${reference.$ref}`);
+  return validate;
 }
 
 const validateRequest = validator(operation.requestBody.content[contentType].schema);
+const validateOk = validator(operation.responses["200"].content[contentType].schema);
+const validateError = validator(operation.responses["400"].content[contentType].schema);
 
 async function readBody(stream: IncomingMessage) {
   const parts: Buffer[] = [];
@@ -28,8 +34,13 @@ async function readBody(stream: IncomingMessage) {
 async function respond(req: IncomingMessage, res: ServerResponse) {
   const write = (status: number, body: unknown) =>
     res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-  if (req.method !== "POST" || req.url !== "/fixture/echo") {
+  if (req.url !== "/fixture/echo") {
     write(404, { error: "not_found" });
+    return;
+  }
+  if (req.method !== "POST") {
+    res.setHeader("allow", "POST");
+    write(405, { error: "method_not_allowed" });
     return;
   }
   let body: unknown;
@@ -40,7 +51,7 @@ async function respond(req: IncomingMessage, res: ServerResponse) {
     return;
   }
   if (
-    req.headers["content-type"] !== "application/json" ||
+    req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
     !isRecord(body) ||
     Object.keys(body).length !== 1 ||
     typeof body.value !== "string" ||
@@ -65,19 +76,19 @@ beforeAll(async () => {
   port = address.port;
 });
 afterAll(async () => {
-  await server[Symbol.asyncDispose]();
+  if (server.listening) await server[Symbol.asyncDispose]();
 });
 
-function post(body: string) {
+function send(body: string, method = "POST", target = path, mediaType = contentType) {
   return new Promise<{ status: number; contentType: string | undefined; body: unknown }>(
     (resolve, reject) => {
       const outgoing = request(
         {
           hostname: "127.0.0.1",
           port,
-          path,
-          method: "POST",
-          headers: { "content-type": contentType, "content-length": Buffer.byteLength(body) },
+          path: target,
+          method,
+          headers: { "content-type": mediaType, "content-length": Buffer.byteLength(body) },
         },
         (res) => {
           readBody(res)
@@ -86,7 +97,7 @@ function post(body: string) {
                 resolve({
                   status: res.statusCode!,
                   contentType: res.headers["content-type"],
-                  body: JSON.parse(text) as unknown,
+                  body: text,
                 }),
               reject,
             )
@@ -100,22 +111,27 @@ function post(body: string) {
 }
 
 async function contractResponse(body: string, status: 200 | 400) {
-  const actual = await post(body);
+  const actual = await send(body);
   expect(actual.status).toBe(status);
   expect(actual.contentType).toBe(contentType);
-  const schema = operation.responses[String(status) as "200" | "400"].content[contentType].schema;
-  expect(validator(schema)(actual.body)).toBe(true);
-  return actual.body;
+  const decoded: unknown = JSON.parse(String(actual.body));
+  expect((status === 200 ? validateOk : validateError)(decoded)).toBe(true);
+  return decoded;
 }
 
 describe("versioned HTTP fixture wire contract", () => {
-  it.each(["hello", "x".repeat(128), "🟢".repeat(128)])("echoes a valid request", async (value) => {
-    const body = { value };
-    expect(validateRequest(body)).toBe(true);
-    expect(await contractResponse(JSON.stringify(body), 200)).toEqual(body);
-  });
+  it.each(["x", "hello", "x".repeat(128), "🟢".repeat(128)])(
+    "echoes a valid request",
+    async (value) => {
+      const body = { value };
+      expect(validateRequest(body)).toBe(true);
+      expect(await contractResponse(JSON.stringify(body), 200)).toEqual(body);
+    },
+  );
   it.each([
     {},
+    null,
+    [],
     { value: 1 },
     { value: "" },
     { value: "x".repeat(129) },
@@ -127,12 +143,23 @@ describe("versioned HTTP fixture wire contract", () => {
   it("rejects malformed JSON with the declared error shape", async () => {
     expect(await contractResponse("{", 400)).toEqual({ error: "invalid_request" });
   });
+  it("checks the declared route and media type boundary", async () => {
+    const body = JSON.stringify({ value: "x" });
+    expect((await send(body, "PUT")).status).toBe(405);
+    expect((await send(body, "POST", "/missing")).status).toBe(404);
+    expect((await send(body, "POST", path, "text/plain")).status).toBe(400);
+    const charset = await send(body, "POST", path, "application/json; charset=utf-8");
+    expect(charset.status).toBe(200);
+    expect(validateOk(JSON.parse(String(charset.body)) as unknown)).toBe(true);
+  });
+  it("validates the fixture's OpenAPI version and referenced component schemas", () => {
+    expect(spec.openapi).toBe("3.1.0");
+    expect(operation.requestBody.required).toBe(true);
+    for (const component of Object.values(spec.components.schemas))
+      expect(ajv.validateSchema(component)).toBe(true);
+  });
   it("detects response shape drift independently of the fixture", () => {
-    expect(validator(operation.responses["200"].content[contentType].schema)({ value: 1 })).toBe(
-      false,
-    );
-    expect(
-      validator(operation.responses["400"].content[contentType].schema)({ error: "unknown" }),
-    ).toBe(false);
+    expect(validateOk({ value: 1 })).toBe(false);
+    expect(validateError({ error: "unknown" })).toBe(false);
   });
 });
