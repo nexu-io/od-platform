@@ -7,8 +7,8 @@ import { buildReleaseIndex, releaseSource } from "./contract-release.ts";
 
 const names = ["@opendesignai/contracts", "@opendesignai/shell-sdk"];
 
-function timestamp(value: unknown) {
-  if (typeof value !== "string" || /\.\d{4,}Z$/.test(value))
+export function receiptTimestamp(value: unknown) {
+  if (typeof value !== "string" || !value.endsWith("Z") || /\.\d{4,}Z$/.test(value))
     throw new Error("Expected a UTC receipt timestamp with millisecond precision or less");
   const time = Date.parse(value);
   if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 19) !== value.slice(0, 19))
@@ -41,9 +41,9 @@ function checkEvent(receipt: Record<string, unknown>) {
     pairs.set(delivery.deliveryId, delivery);
   }
   if (
-    timestamp(receipt.mergeAt) > timestamp(receipt.occurredAt) ||
+    receiptTimestamp(receipt.mergeAt) > receiptTimestamp(receipt.occurredAt) ||
     (receipt.ingestedAt !== undefined &&
-      timestamp(receipt.occurredAt) > timestamp(receipt.ingestedAt))
+      receiptTimestamp(receipt.occurredAt) > receiptTimestamp(receipt.ingestedAt))
   )
     throw new Error("Candidate receipt timestamps are out of order");
   return [...pairs.keys()].toSorted().map((id) => pairs.get(id));
