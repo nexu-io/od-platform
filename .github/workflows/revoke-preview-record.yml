@@ -1,0 +1,59 @@
+name: Write Test preview revocation marker
+
+on:
+  workflow_call:
+
+permissions:
+  id-token: write
+
+jobs:
+  revoke:
+    if: github.event_name == 'pull_request_target' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/pr-preview-revoke.yml@refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate immutable event identity
+        id: marker
+        env:
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          jq -e --arg repo "$REPO" '
+            .pull_request.head.repo.full_name == $repo and
+            .pull_request.base.repo.full_name == $repo and .pull_request.base.ref == "main" and
+            (.number == .pull_request.number) and (.action == "closed" or
+              (.action == "synchronize" and .before != .pull_request.head.sha))
+          ' "$GITHUB_EVENT_PATH" >/dev/null
+          pr=$(jq -er '.number | tostring | select(test("^[1-9][0-9]*$"))' "$GITHUB_EVENT_PATH")
+          sha=$(jq -er 'if .action == "closed" then .pull_request.head.sha else .before end |
+            select(test("^[a-f0-9]{40}$"))' "$GITHUB_EVENT_PATH")
+          event=$(jq -er '.action' "$GITHUB_EVENT_PATH")
+          key="revocations/od-pr-platform-$pr.powerformer.net/$sha"
+          jq -n --arg repo "$REPO" --argjson pr "$pr" --arg sha "$sha" \
+            --arg event "$event" --arg run "$RUN_ID" --arg at "$(date -u +%FT%TZ)" \
+            '{repo:$repo,pr:$pr,sha:$sha,event:$event,run:$run,at:$at}' >"$RUNNER_TEMP/preview-revocation.json"
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::186593931982:role/refly-test-od-pr-preview-revoker
+          role-duration-seconds: 900
+          role-session-name: preview-revoke-${{ github.run_id }}
+          allowed-account-ids: "186593931982"
+      - name: Create immutable marker
+        env:
+          MARKER_KEY: ${{ steps.marker.outputs.key }}
+        run: |
+          set -euo pipefail
+          if aws s3api put-object --bucket refly-test-od-pr-preview-186593931982 \
+            --expected-bucket-owner 186593931982 --key "$MARKER_KEY" \
+            --if-none-match '*' --body "$RUNNER_TEMP/preview-revocation.json" \
+            --no-cli-pager > /dev/null 2>"$RUNNER_TEMP/preview-revoke-error"; then
+            printf 'Created %s\n' "$MARKER_KEY"
+          elif grep -q 'PreconditionFailed' "$RUNNER_TEMP/preview-revoke-error"; then
+            printf 'Marker already exists: %s\n' "$MARKER_KEY"
+          else
+            echo "Preview revocation failed" >&2
+            exit 1
+          fi
