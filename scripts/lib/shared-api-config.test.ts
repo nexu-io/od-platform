@@ -1,7 +1,8 @@
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { json } from "./contract-index.ts";
+import { pack } from "./packed-fixture.ts";
 import { sharedApiConfig, sharedPackFiles } from "./shared-api-config.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
@@ -96,6 +97,51 @@ describe("shared package API configuration", () => {
       "package.json",
     ]);
   });
+  it("supports no-schema SDK entries but rejects missing typed entries", () => {
+    const [, sdk] = sharedApiConfig(root);
+    expect(sharedPackFiles(sdk!)).toEqual([
+      "dist/index.js",
+      "dist/index.d.ts",
+      "dist/react.js",
+      "dist/react.d.ts",
+      "package.json",
+    ]);
+    expect(() => sharedPackFiles({ ...sdk!, entries: [] })).toThrow("No typed entries configured");
+  });
+  it.each(["dist/runtime.d.ts", "schema/runtime.v1.json"])(
+    "rejects the actual packed tarball missing %s",
+    (missing) => {
+      using temporary = tempDirectory("od-boundary-config-");
+      const [contracts] = sharedApiConfig(root);
+      const files = sharedPackFiles({
+        ...contracts!,
+        entries: [...contracts!.entries, { subpath: "./runtime", stem: "runtime", sources: "src" }],
+        schemas: [...contracts!.schemas, { path: "schema/runtime.v1.json" }],
+      });
+      const dir = join(temporary.path, "package");
+      const destination = join(temporary.path, "tarballs");
+      mkdirSync(destination);
+      for (const file of files) {
+        if (file === missing) continue;
+        const path = join(dir, file);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(
+          path,
+          file === "package.json"
+            ? json({
+                name: "fixture-api",
+                version: "1.0.0",
+                files: ["dist", "schema"],
+                license: "Apache-2.0",
+              })
+            : "fixture",
+        );
+      }
+      expect(() => pack({ name: "fixture-api", dir, files }, destination)).toThrow(
+        `is missing ${missing}`,
+      );
+    },
+  );
   it("rejects missing or redirected existing exports", () => {
     using temporary = tempDirectory("od-api-config-");
     const { edit } = fixture(temporary.path);
