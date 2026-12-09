@@ -11,7 +11,7 @@ import {
 } from "../../../registry/motion-delivery.ts";
 import { assetMimeType, setAssetHeaders } from "./asset-headers.ts";
 import { readMotionFilePointer } from "./pointers/file.ts";
-import { selectedRelease } from "./pointers/model.ts";
+import { selectedRelease, type ReleaseState } from "./pointers/model.ts";
 import { checkMotionHost, readMotionHost, readMotionRelease } from "./motion-metadata.ts";
 
 const noStore = { "Cache-Control": "no-store" };
@@ -24,26 +24,38 @@ export function releaseDirectory(root: string, version: string): string {
   return join(root, "releases", version);
 }
 
+export async function resolveMotion(
+  root: string,
+  shell: string,
+  service: string | undefined,
+  pointer: ReleaseState,
+  legacy = false,
+) {
+  const active = selectedRelease(pointer);
+  if (active === "b4") return;
+  const [metadata, hostMetadata] = await Promise.all([
+    readJson(join(releaseDirectory(root, active), "release.json")),
+    readJson(join(shell, SHARED_BUILD_FILE)),
+  ]);
+  const host = readMotionHost(hostMetadata);
+  if (!legacy && !pointer.hostFingerprint.includes(host.fingerprint))
+    throw new Error("Motion host fingerprint is not approved by the pointer");
+  const release = readMotionRelease(metadata);
+  if (release.version !== active) throw new Error("Motion release version does not match pointer");
+  checkMotionHost(release, host, service);
+  return { release, host };
+}
+
 export async function activeMotion(root: string, shell: string, service: string | undefined) {
   try {
     const pointer = await readMotionFilePointer(root, MOTION_PRODUCT);
-    const active = selectedRelease(pointer);
-    if (active === "b4") return;
-    const [metadata, hostMetadata] = await Promise.all([
-      readJson(join(releaseDirectory(root, active), "release.json")),
-      readJson(join(shell, SHARED_BUILD_FILE)),
-    ]);
-    const host = readMotionHost(hostMetadata);
-    if (
-      pointer.audit.at(-1)?.source !== "legacy" &&
-      !pointer.hostFingerprint.includes(host.fingerprint)
-    )
-      throw new Error("Motion host fingerprint is not approved by the pointer");
-    const release = readMotionRelease(metadata);
-    if (release.version !== active)
-      throw new Error("Motion release version does not match pointer");
-    checkMotionHost(release, host, service);
-    return { release, host };
+    return await resolveMotion(
+      root,
+      shell,
+      service,
+      pointer,
+      pointer.audit.at(-1)?.source === "legacy",
+    );
   } catch {
     return { mismatch: true } as const;
   }

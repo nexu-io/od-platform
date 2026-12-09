@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   MOTION_RELEASE_SCRIPT,
   MOTION_RELEASES_PATH,
@@ -15,7 +15,9 @@ import { shellOffer } from "../../shell/src/shell-offer.ts";
 import { debugIdBanner, type SymbolManifest } from "../../../scripts/lib/symbol-manifest.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
-import { digest } from "./motion-metadata.ts";
+import { digest, readMotionHost } from "./motion-metadata.ts";
+import type { CurrentPointerReader } from "./pointers/dynamo.ts";
+import { initialPointer, type CurrentPointer } from "./pointers/model.ts";
 import { readMotionFilePointer } from "./pointers/file.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
@@ -469,4 +471,121 @@ it("reads and reversibly migrates an existing schema-1 pointer through the CLI",
   expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ schema: 2, generation: 1 });
   command("rollback-migration", "--expect-generation", "1");
   expect(JSON.parse(await readFile(path, "utf8"))).toEqual(legacy);
+});
+
+it("uses the DynamoDB pointer independently of the legacy file and fails closed without a safe graph", async () => {
+  using temp = tempDirectory("od-pointer-document-");
+  const shellDir = join(temp.path, "shell");
+  const store = join(temp.path, "store");
+  await host(shellDir, "19.2.9");
+  await mkdir(store);
+  await writeFile(join(store, "pointer.json"), "unreadable legacy pointer");
+  await writeFile(
+    join(shellDir, "index.html"),
+    '<head><meta charset="UTF-8"></head><div id="root"></div>',
+  );
+  const key = { environment: "test", app: MOTION_PRODUCT };
+  const { audit: _, ...current } = initialPointer(key);
+  const gateway = (motionPointer: CurrentPointerReader) =>
+    createGateway({ registry, shellDir, motionStore: store, motionPointer });
+  const b4 = await gateway(async () => current).request("/motion/explore");
+  expect(b4.status).toBe(200);
+  expect(await b4.text()).not.toContain("od-motion-release-mismatch");
+
+  const unsafe = await gateway(async () => {
+    throw new Error("DynamoDB unavailable");
+  }).request("/motion/explore");
+  expect(unsafe.status).toBe(503);
+  expect(unsafe.headers.get("Cache-Control")).toBe("no-store");
+  expect(await unsafe.text()).not.toContain(MOTION_RELEASE_SCRIPT);
+
+  const unknown = await gateway(async () => ({
+    ...current,
+    generation: 1,
+    stable: "d".repeat(64),
+    approval: "test-approval",
+  })).request("/motion/explore");
+  expect(unknown.status).toBe(503);
+
+  const candidate = await gateway(async () => ({
+    ...current,
+    generation: 1,
+    candidate: "e".repeat(64),
+    weight: 100,
+    rolloutId: "test",
+    approval: "test-approval",
+  })).request("/motion/explore");
+  expect(candidate.status).toBe(200);
+  expect(await candidate.text()).not.toContain("e".repeat(64));
+  const unavailable = gateway(async () => {
+    throw new Error("DynamoDB unavailable");
+  });
+  expect((await unavailable.request("/unregistered-shell-route")).status).toBe(503);
+  await writeFile(
+    join(shellDir, "index.html"),
+    "<html><head></head><body>invalid shell</body></html>",
+  );
+  expect((await gateway(async () => current).request("/motion/explore")).status).toBe(503);
+});
+
+it("refreshes installed stable graphs, validates host approval, and retains only known-safe selections", async () => {
+  using temp = tempDirectory("od-pointer-refresh-document-");
+  const shellDir = join(temp.path, "shell");
+  const store = join(temp.path, "store");
+  await host(shellDir, "19.2.9");
+  await writeFile(
+    join(shellDir, "index.html"),
+    '<head><meta charset="UTF-8"></head><div id="root"></div>',
+  );
+  const { version } = await artifact(join(store, "releases"), body);
+  const fingerprint = readMotionHost(
+    JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
+  ).fingerprint;
+  const { audit: _, ...initial } = initialPointer({ environment: "test", app: MOTION_PRODUCT });
+  const stable: CurrentPointer = {
+    ...initial,
+    generation: 1,
+    stable: version,
+    candidate: "e".repeat(64),
+    rolloutId: "test",
+    weight: 100,
+    approval: "approved",
+    hostFingerprint: [fingerprint],
+  };
+  const motionPointer = vi
+    .fn<CurrentPointerReader>()
+    .mockResolvedValueOnce(stable)
+    .mockRejectedValueOnce(new Error("read failure"))
+    .mockResolvedValueOnce({ ...stable, generation: 2, kill: true })
+    .mockRejectedValueOnce(new Error("read failure"))
+    .mockResolvedValueOnce({ ...stable, generation: 3, hostFingerprint: ["f".repeat(64)] })
+    .mockRejectedValueOnce(new Error("read failure"));
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    const app = createGateway({ registry, shellDir, motionStore: store, motionPointer });
+    for (now of [0, 2_000]) {
+      const response = await app.request("/motion/explore");
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain(version);
+      expect(html).not.toContain("e".repeat(64));
+    }
+    expect(await (await app.request(`${MOTION_RELEASES_PATH}${version}/App.js`)).text()).toBe(
+      payload,
+    );
+    for (now of [4_000, 6_000]) {
+      const response = await app.request("/motion/explore");
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toContain(MOTION_RELEASE_SCRIPT);
+    }
+    for (now of [8_000, 10_000]) {
+      const response = await app.request("/motion/explore");
+      expect(response.status).toBe(503);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+    expect(motionPointer).toHaveBeenCalledTimes(6);
+  } finally {
+    clock.mockRestore();
+  }
 });

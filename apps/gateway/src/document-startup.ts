@@ -84,10 +84,9 @@ export async function renderDocument(
         serverTime: campaigns.serverTime.toISOString(),
       })
     : "";
-  const [startup, motionSnapshot] = await Promise.all([
-    readDocumentStartup(asset),
-    motion?.(registry),
-  ]);
+  const [startup, motionSnapshot] = await Promise.all([readDocumentStartup(asset), motion?.()]);
+  if (motionSnapshot && "unavailable" in motionSnapshot)
+    return { html, preload: [], unavailable: true, importMapHash: undefined };
   const remote = motionDocumentHead(motionSnapshot, registry, location, redirects);
   const mapped = remote === "mismatch" ? undefined : remote;
   const product = mapped?.preload.length
@@ -140,6 +139,7 @@ export async function renderDocument(
   return {
     html: html.replace("</head>", () => `${settings}${offers}${links.join("")}${css}</head>`),
     preload,
+    unavailable: false,
     importMapHash: mapped && createHash("sha256").update(mapped.map).digest("base64"),
   };
 }

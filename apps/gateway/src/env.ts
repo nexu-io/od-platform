@@ -149,3 +149,25 @@ export function readReleaseId() {
     throw new Error("OD_RELEASE_DIGEST must be a sha256 image digest");
   return digest || undefined;
 }
+
+export function readPointerSettings() {
+  const enabled = process.env.OD_POINTER_DDB_ENABLED;
+  if (enabled === undefined || enabled === "0") return;
+  if (enabled !== "1") throw new Error("OD_POINTER_DDB_ENABLED must be 0 or 1");
+  const table = process.env.OD_POINTER_DDB_TABLE?.trim();
+  const region = process.env.OD_POINTER_DDB_REGION?.trim();
+  const roleArn = process.env.OD_POINTER_DDB_READ_ROLE_ARN?.trim();
+  const webIdentityTokenFile = process.env.AWS_WEB_IDENTITY_TOKEN_FILE?.trim();
+  const profile = process.env.AWS_PROFILE?.trim();
+  if (process.env.OD_DEPLOYMENT_ENV !== "test" || !table || !region) {
+    throw new Error("DynamoDB pointers require test deployment, table and region");
+  }
+  if (roleArn && roleArn === process.env.AWS_ROLE_ARN?.trim()) {
+    throw new Error("DynamoDB pointer reader role must differ from AWS_ROLE_ARN");
+  }
+  if (roleArn && webIdentityTokenFile) return { table, region, roleArn, webIdentityTokenFile };
+  if (roleArn || webIdentityTokenFile || !profile || process.env.AWS_ROLE_ARN?.trim()) {
+    throw new Error("DynamoDB pointers require dedicated IRSA or an explicit local AWS_PROFILE");
+  }
+  return { table, region, profile };
+}
