@@ -6,6 +6,7 @@
  */
 export * from "./bridge.ts";
 export * from "./capability-id.ts";
+export * from "./feature-decision.ts";
 export * from "./host-bridge.ts";
 export * from "./json.ts";
 export * from "./manifest.ts";
