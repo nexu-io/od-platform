@@ -23,6 +23,7 @@ import {
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
 import {
+  gatewayRequestId,
   noteGatewayIngress,
   noteGatewayRoute,
   noteUpstreamResponse,
@@ -93,6 +94,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   app.use(async (c, next) => {
     noteGatewayIngress(c, () => acceptsHtml(c.req.header("Accept")), routeContract);
     await next();
+    const requestId = gatewayRequestId(c);
+    if (requestId) c.header("X-OD-Request-Id", requestId);
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
@@ -219,6 +222,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         customFetch(request) {
           setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
           stripPrPreviewRequest(request.headers);
+          const requestId = gatewayRequestId(c);
+          if (requestId) request.headers.set("X-OD-Request-Id", requestId);
           filterSharedCookies(request.headers, sharedCookieNames, allowedSharedCookie);
           return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },
