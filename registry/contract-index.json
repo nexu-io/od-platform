@@ -107,7 +107,7 @@
         "@opendesignai/contracts": "0.1.0-alpha.2"
       },
       "sources": {
-        "apps/gateway/src/app.ts": "7b62a2ecdb95517b353a028d62b654ab876ff2c997ec98e40b4541ddeeef7479",
+        "apps/gateway/src/app.ts": "7b7a528cac9f7ae4aaee598d99457457dadfbc7715daa2de803bcad7488c3cb0",
         "apps/gateway/src/archive-scheduler.ts": "765cec8a35237693633e1425dc3365de69201c21b9d0cd6bca441f11e9392d6d",
         "apps/gateway/src/asset-archive.ts": "7bf982ea4173bd4f81f7668e626d51bf61d3eca153f5d179a1429fbdf55d3cdf",
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",
@@ -129,7 +129,9 @@
         "apps/gateway/src/pr-preview.ts": "5f998f67ad56226cb054c015e0d37cbcc692f74773b80e58bb62201b04d8b0f1",
         "apps/gateway/src/registry.ts": "d10be64fe2ca89dfcdaf10ee82343473e86058aa53f14cc2888ea61bac0b9765",
         "apps/gateway/src/release.ts": "c1a515f54eeb2746ba3fa5a3ae41917acaca51c28c1ee92098cec269c1d4adb1",
-        "apps/gateway/src/shell.ts": "893201aa80d4c7dbce69420cd00a0f1d78b80f6a19041516cd7cbfb9a211835f",
+        "apps/gateway/src/request-observation.ts": "d0c9907ed361b5ddf96154d3c95e446136f913219189cdadb4c0280ee53ee71c",
+        "apps/gateway/src/request-routes.ts": "29f2626c1bcdc4ab6419d2aefee21d3da03a2b52cefddee224ad5028230ab18a",
+        "apps/gateway/src/shell.ts": "519ea61fd97bb1a1a3adfefdc3a10ca8c952202653080e4f6e289ee46d70e735",
         "apps/shell/src/billing/summary.ts": "92da99c1ac60f6277393ffa88edcb94dafb103a4d08ea54eacf7f7f9e755a1a3",
         "apps/shell/src/bridge/product-bridge.ts": "ac8ddc58b16d6c9b36988a7cc22385c02b7da8922712fae9b61de8f5c7de50fb",
         "apps/shell/src/campaigns/source.ts": "81c7cc0c9a495ecc5fbc565b89ec50b09f0fdd6eb905f0ece4b760efc04697be",
@@ -172,7 +174,7 @@
         "registry/release.ts": "1ab9a75d5d88a617e3471fba5c9a0129082476f7396cf25d0e49492f9022daab",
         "registry/sections.ts": "b6a2c6d8b8e9d647ff3ab902c247bd4a37b13e0437acca3d93670bad0779b89a",
         "registry/service-endpoint.ts": "46cce1764189d900eeaab3b17cecdb90941f5abe35c8a2ca54a8adde8ac6f2de",
-        "registry/shell-assets.ts": "1e98f62548677a64b2c6f5d3ffea358129086f423c5820defe2889cba0fb2320",
+        "registry/shell-assets.ts": "79a44f194796167ea1517e3a880d65bbc1b8420a5a21fd6ade3084d3cb0a62c4",
         "registry/shell-locales.json": "ef79eaed02c4a9e210ed83ad2b89415e8edd0542caaa334cda086332d7937127",
         "registry/shell-locales.ts": "3e97cb05ffd8c7636fd65981369e99d6eb26811d7f516f0389162488afc6c5d2",
         "registry/shell-routes.ts": "7f9821d606339e1e3ed8b5856bd588ed063ad748b772082ca22e965fc8aab94e",

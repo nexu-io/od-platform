@@ -54,6 +54,8 @@ it("emits a privacy-minimized completed event with a bounded host", async () => 
     expect(events()).toMatchObject([
       {
         event: "http_request_lifecycle",
+        route_namespace: "shell",
+        expected_route_id: "gateway.health",
         host_group: "apps",
         method: "GET",
         status: 200,

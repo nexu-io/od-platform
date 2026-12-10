@@ -6,7 +6,12 @@ import { isInAppPath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
-import { HASHED_ASSET, IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
+import {
+  HASHED_ASSET,
+  IMMUTABLE_ASSET_CACHE,
+  LEGACY_ASSETS_PAGE,
+  SHELL_ASSET_PATH,
+} from "../../../registry/shell-assets.ts";
 import {
   compileRedirects,
   isShellPage,
@@ -38,8 +43,6 @@ interface ShellOptions extends Partial<ShellHeaders> {
 const RESERVED_PATH =
   /^\/(?:__od|\.well-known|healthz|readyz|api|auth|mcp|oauth|install\.md|connect|mcp-ui)(?:\/|$)/i;
 const RESERVED_MIGRATION_PATHS = [...migration.prefixes, ...migration.paths];
-const ASSET_PATH = /^\/assets(?:\/|$)/i;
-const LEGACY_ASSETS_PAGE = /^\/assets(?:\/[a-z0-9_~-]+)?\/?$/i;
 const INVALID_STATIC_PATH = /[%\\]|\/\//;
 
 export const unavailablePage = `<!doctype html>
@@ -133,7 +136,8 @@ export function serveShell<E extends Env>(
     const redirect = location ? matchRedirect(redirects.rules, location, isInAppPath) : undefined;
     let notFound = false;
     if (!file) {
-      if (extname(path) || (ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))) return next();
+      if (extname(path) || (SHELL_ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path)))
+        return next();
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
       notFound =
