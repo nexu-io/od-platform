@@ -9,6 +9,7 @@ import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { createGateway } from "./app.ts";
+import { createTestFeatureDecision } from "./feature-decision.ts";
 import {
   campaignsPath,
   deployment,
@@ -78,6 +79,7 @@ let draining = false;
 const app = createGateway({
   registry,
   deployment,
+  ...(deployment === "test" && { testFeature: createTestFeatureDecision(registry) }),
   campaignsPath,
   ...(shellDir ? { shellDir } : {}),
   ...(motionStore ? { motionStore } : {}),

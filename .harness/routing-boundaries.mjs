@@ -10,6 +10,11 @@ const devAdapters = {
 };
 
 const sdkRegistryModules = new Set(["registry/campaign-types.ts", "registry/release.ts"]);
+const nodeOnlyRegistryModules = new Set([
+  "registry/feature-evaluation",
+  "registry/feature-scope",
+  "registry/feature-tree",
+]);
 
 function repoPath(root, path) {
   return relative(root, path).split(sep).join("/");
@@ -33,7 +38,10 @@ function inside(path, dir) {
 function forbidden(from, to) {
   const shell = "apps/shell";
   const gateway = "apps/gateway";
-  if (inside(from, shell)) return inside(to, gateway);
+  if (inside(from, shell))
+    return (
+      inside(to, gateway) || nodeOnlyRegistryModules.has(to.replace(/\.(?:[cm]?ts|[cm]?js)$/u, ""))
+    );
   if (inside(from, gateway)) return inside(to, shell);
   if (inside(from, "registry")) return inside(to, "apps");
   if (inside(from, "packages/shell-sdk")) return inside(to, "apps");

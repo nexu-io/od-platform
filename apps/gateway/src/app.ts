@@ -8,6 +8,7 @@ import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
+import { FEATURE_PROBE_PATH, type FeatureProbeDecision } from "../../../registry/feature-probe.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
@@ -40,6 +41,7 @@ export interface GatewayOptions {
   isDraining?: () => boolean;
   fetch?: (request: Request) => Promise<Response>;
   upstreamTimeoutMs?: number;
+  testFeature?: (request: Request) => Promise<FeatureProbeDecision>;
 }
 
 const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
@@ -138,6 +140,16 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   }
   if (store) app.get(`${MOTION_RELEASES_PATH}*`, (c) => serveMotionFile(c, store));
   app.get(REGISTRY_PATH, (c) => c.json(publicRegistry, 200, NO_STORE));
+  if (options.deployment === "test") {
+    const decide = options.testFeature;
+    app.get(FEATURE_PROBE_PATH, async (c) =>
+      c.json(
+        decide ? await decide(c.req.raw) : { value: false, reason: "DISABLED" },
+        200,
+        NO_STORE,
+      ),
+    );
+  }
   app.get(CAMPAIGNS_PATH, async (c) => {
     const { document, etag, serverTime } = await campaigns();
     c.header("Cache-Control", `public, max-age=${CAMPAIGNS_TTL_MS / 1000}`);

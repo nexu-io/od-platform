@@ -60,3 +60,14 @@ by unique deliveryId, actions by unique actionId/changeId and rollbacks by uniqu
 rollbackAttemptId; recompute statistics from samples, do not add child durations or count
 PRs as slices. This is a linkage convention, not an implemented receipt collector or real
 QA evidence.
+
+## Test workbench probe decision
+
+The fixed Test gateway exposes `GET /__od/features/v1/motion.platform.flag-probe`.
+It returns a non-cacheable boolean decision and reason, with generation and digest
+only for a verified identity and validated registered snapshot. The adapter checks the image's reviewed
+metadata, actual Motion registry bound, trusted identity and workbench policy; it
+rejects stale/conflicting generations and never falls back to an old allow.
+Without a trusted reader and identity resolver the probe stays off. No management
+route or other-environment decision route is introduced. The evaluation/validation
+modules are Node-only; the internal probe path and decision shape are not a package API.

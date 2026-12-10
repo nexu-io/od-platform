@@ -107,7 +107,7 @@
         "@opendesignai/contracts": "0.1.0-alpha.2"
       },
       "sources": {
-        "apps/gateway/src/app.ts": "3ed6b7eac23b1557269e3cdee5308c5ad1fd051f78a59841c8c16a9300b45033",
+        "apps/gateway/src/app.ts": "7b62a2ecdb95517b353a028d62b654ab876ff2c997ec98e40b4541ddeeef7479",
         "apps/gateway/src/archive-scheduler.ts": "765cec8a35237693633e1425dc3365de69201c21b9d0cd6bca441f11e9392d6d",
         "apps/gateway/src/asset-archive.ts": "7bf982ea4173bd4f81f7668e626d51bf61d3eca153f5d179a1429fbdf55d3cdf",
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",
@@ -163,6 +163,7 @@
         "registry/campaign-schema.ts": "f3f7d9b8f9eb8fba77b8b9264a77cfd59c4efd9a97c0f19145299bffe110666f",
         "registry/campaign-types.ts": "f8bf28fd4f9060bf17779a6e669057b0a3321d624af6b402b6b37bf5ee7b26b0",
         "registry/document-startup.ts": "249716d0378234a82ee8f0f594a19ba14b12a76401483f4e003ae7946540f675",
+        "registry/feature-probe.ts": "8a4ef7b8754afcf2c763e361be4fa6c22528850721afbe645e753c6bde72cae2",
         "registry/migration.json": "2fb7c8a847cd8983464b9748b3f4d7f373587b688118231df357fcc28aa3b36f",
         "registry/motion-delivery.ts": "db5431bbb2c2a48fe548a13668360cf3460d8777f6f4c0e421693bb6460446a2",
         "registry/motion-route-startup.ts": "c07fb426890c8ad81be9051e3e2a094c14e8a0aac130d4a6ce82099e2d22ef38",

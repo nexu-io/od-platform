@@ -173,7 +173,8 @@ Source imports from the SDK into registry are allowed only for these reviewed pu
 
 The existing routing-boundaries rule enforces this exact allowlist and rejects registry-to-app
 imports. Neither published package may import app source, and contracts may not depend on
-registry. Adding a pure SDK input requires platform owner review, including its dependencies
+registry. The shell also cannot import the Node-only feature evaluation, scope, or tree
+validation modules. Adding a pure SDK input requires platform owner review, including its dependencies
 and side effects; other registry modules are not SDK entry points.
 
 FF-22 in `verify.extra` builds contracts and shell-sdk (including their existing attw and publint
