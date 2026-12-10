@@ -107,3 +107,18 @@ it("serves only the separate scraper endpoint without admitting scrape traffic",
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+it("counts the bounded consent POST method without a visitor or grant label", () => {
+  const metrics = new GatewayMetrics();
+  metrics.complete({
+    ...base,
+    product: "none",
+    route_namespace: "shell",
+    route_id: "gateway.visitor_consent",
+    method: "POST",
+    client_type: "browser_likely",
+  });
+  expect(samples(metrics, "od_http_requests_total")).toEqual([
+    'od_http_requests_total{service="od-gateway",product="none",route_id="gateway.visitor_consent",method="POST",status_bucket="2xx"} 1',
+  ]);
+});
