@@ -173,7 +173,9 @@ ID is `game`; `opengame` is its analytics alias, not a separate API or session
 namespace. Review the actual required and optional capabilities with the owner.
 
 The hosted entry receives `mount(el, ctx)`; use `ctx.basePath` as the router
-basename (do not infer it from the API or analytics ID). See the
+basename (do not infer it from the API or analytics ID). The sample link only
+demonstrates path construction; production routing remains in the product
+router. See the
 [packed mount example](../packages/contracts/smoke/external-product/types/game-mount.ts).
 Use `productApiPrefix(manifest.name)` with `shellFetch` for same-origin
 requests, independently of the current browser route. The gateway preserves
@@ -181,10 +183,13 @@ requests, independently of the current browser route. The gateway preserves
 the owner must verify the upstream mapping.
 Keep the standalone entry and the product's service/data ownership.
 
-Scope emitted CSS and portals to `[data-od-product="game"]`, use distinct
-asset/keyframe/font names, versioned immutable assets and module-relative
-resource URLs (not paths relative to the editor URL). Do not register a
-global service worker, share raw web storage or install global DOM effects.
+Scope emitted CSS to `[data-od-product="game"]` and mount portals in a
+container inside `el`. Do not emit document-wide at-rules (including
+`@font-face`); the TCK requires `game-` keyframe names, and the stricter
+current `od-app check` rejects emitted keyframes. Use shell-approved fonts,
+distinct resource names, versioned immutable assets and module-relative
+URLs (not paths relative to the editor URL). Do not register a global
+service worker, share raw web storage or install global DOM effects.
 Release old subscriptions, requests, timers, portals and styles on unmount.
 
 Run `pnpm contract:pack` here for the installed-package fixture, and

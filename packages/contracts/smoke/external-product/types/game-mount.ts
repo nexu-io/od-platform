@@ -4,9 +4,9 @@ import manifest from "../game.open-design.json" with { type: "json" };
 
 export const mount: ProductMount = async (el, ctx) => {
   const sdk = await connectShell(ctx.bridge);
+  await sdk.tracking.track({ event: "hosting_fixture_opened" });
   const style = document.createElement("style");
   style.textContent = `[data-od-product="${manifest.name}"] .fixture-project { padding: 12px; }`;
-  document.head.append(style);
   const link = document.createElement("a");
   link.className = "fixture-project";
   link.href = resolveProductPath(ctx.basePath, "/editor/fixture");
@@ -14,28 +14,33 @@ export const mount: ProductMount = async (el, ctx) => {
   const button = document.createElement("button");
   button.textContent = "Read fixture API";
   const controller = new AbortController();
-  button.addEventListener("click", () => {
-    void shellFetch(`${productApiPrefix(manifest.name)}/fixture-projects`, {
-      credentials: "same-origin",
-      mode: "same-origin",
-      redirect: "error",
-      signal: controller.signal,
-    }).then(
-      (response) => {
-        button.textContent = response.ok ? "Fixture API ready" : "Fixture API unavailable";
-      },
-      () => {
-        button.textContent = "Fixture API unavailable";
-      },
-    );
-  });
-  el.append(link, button);
+  button.addEventListener(
+    "click",
+    () => {
+      void shellFetch(`${productApiPrefix(manifest.name)}/fixture-projects`, {
+        credentials: "same-origin",
+        mode: "same-origin",
+        redirect: "error",
+        signal: controller.signal,
+      }).then(
+        (response) => {
+          if (!controller.signal.aborted)
+            button.textContent = response.ok ? "Fixture API ready" : "Fixture API unavailable";
+        },
+        () => {
+          if (!controller.signal.aborted) button.textContent = "Fixture API unavailable";
+        },
+      );
+    },
+    { signal: controller.signal },
+  );
   const markLocale = (locale: string) => {
     link.lang = locale;
   };
   markLocale(ctx.locale);
   const off = sdk.i18n.on("localeChanged", ({ locale }) => markLocale(locale));
-  await sdk.tracking.track({ event: "hosting_fixture_opened" });
+  document.head.append(style);
+  el.append(link, button);
   return {
     unmount() {
       controller.abort();
