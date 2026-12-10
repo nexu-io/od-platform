@@ -12,7 +12,7 @@ function observeSocket(socket: Socket, response: ServerResponse) {
   if (!tracker) {
     const responses = new Set<ServerResponse>();
     const close = () => {
-      for (const item of responses) pending.get(item)?.("aborted");
+      for (const item of responses) if (item.socket !== socket) pending.get(item)?.("aborted");
     };
     tracker = { responses, close };
     sockets.set(socket, tracker);

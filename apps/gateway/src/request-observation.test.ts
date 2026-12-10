@@ -92,65 +92,68 @@ it("distinguishes a client abort before headers", async () => {
   );
 });
 
-it("distinguishes a response stream error from a client abort", async () => {
-  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  try {
-    await observed(
-      {
-        upstreamTimeoutMs: 20,
-        fetch: async () => {
-          return new Response(
-            new ReadableStream({
-              start(controller) {
-                controller.enqueue(new TextEncoder().encode("start"));
-                setTimeout(() => controller.error(new Error("fixture stream failure")), 10);
-              },
-            }),
-          );
-        },
-      },
-      async (base, events) => {
-        await expect(request(`${base}/api/motion/stream`)).rejects.toBeInstanceOf(Error);
-        await vi.waitFor(() =>
-          expect(events()).toMatchObject([{ status: 200, outcome: "stream_error" }]),
-        );
-      },
-    );
-  } finally {
-    errors.mockRestore();
-  }
-});
-
-it("finalizes every pipelined response when the socket disconnects", async () => {
+it.each(["disconnect", "stream_error"])("finalizes pipelined responses on %s", async (scenario) => {
   const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<Response>();
+  const second = Promise.withResolvers<Response>();
   let calls = 0;
   await observed(
     {
       fetch: async () => {
-        if (++calls === 2) entered.resolve();
-        await release.promise;
-        return new Response("fixture");
+        calls += 1;
+        if (calls === 2) entered.resolve();
+        return calls === 1 ? first.promise : second.promise;
       },
     },
     async (base, events) => {
       const client = connect(Number(new URL(base).port), "127.0.0.1");
+      client.on("error", () => {});
       try {
         await once(client, "connect");
         client.write(
           "GET /api/motion/first HTTP/1.1\r\nHost: localhost\r\n\r\nGET /api/motion/second HTTP/1.1\r\nHost: localhost\r\n\r\n",
         );
         await entered.promise;
-        client.destroy();
-        await vi.waitFor(() =>
-          expect(events()).toMatchObject([
-            { outcome: "aborted", status: null },
-            { outcome: "aborted", status: null },
-          ]),
-        );
+        if (scenario === "disconnect") client.destroy();
+        else {
+          let body = "";
+          client.on("data", (chunk: Buffer) => {
+            body += chunk.toString();
+          });
+          first.resolve(new Response("first"));
+          const ready = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+          second.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode("second-stream"));
+                  ready.resolve(controller);
+                },
+              }),
+            ),
+          );
+          const controller = await ready.promise;
+          await vi.waitFor(() => {
+            if (!body.includes("second-stream"))
+              throw new Error("waiting for second response body");
+          });
+          controller.error(new Error("fixture stream failure"));
+        }
+        const expected =
+          scenario === "disconnect"
+            ? [
+                { outcome: "aborted", status: null },
+                { outcome: "aborted", status: null },
+              ]
+            : [
+                { outcome: "completed", status: 200 },
+                { outcome: "stream_error", status: 200 },
+              ];
+        await vi.waitFor(() => expect(events()).toMatchObject(expected));
       } finally {
         client.destroy();
-        release.resolve();
+        first.resolve(new Response("fixture"));
+        second.resolve(new Response("fixture"));
       }
     },
   );
