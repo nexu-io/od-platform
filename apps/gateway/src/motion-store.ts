@@ -24,8 +24,10 @@ export function releaseDirectory(root: string, version: string): string {
   return join(root, "releases", version);
 }
 
+export type ReleaseMetadataReader = (version: string) => Promise<unknown>;
+
 export async function resolveMotion(
-  root: string,
+  root: string | ReleaseMetadataReader,
   shell: string,
   service: string | undefined,
   pointer: ReleaseState,
@@ -38,7 +40,9 @@ export async function resolveMotion(
     return;
   }
   const [metadata, hostMetadata] = await Promise.all([
-    readJson(join(releaseDirectory(root, active), "release.json")),
+    typeof root === "string"
+      ? readJson(join(releaseDirectory(root, active), "release.json"))
+      : root(active),
     readJson(join(shell, SHARED_BUILD_FILE)),
   ]);
   const host = readMotionHost(hostMetadata);
@@ -65,14 +69,19 @@ export async function activeMotion(root: string, shell: string, service: string 
   }
 }
 
-export async function serveMotionFile(c: Context, root: string, app: string = MOTION_PRODUCT) {
-  const [version, ...segments] = c.req.path.slice(appReleasePath(app).length).split("/");
+export function releaseFileRequest(path: string, app: string) {
+  const [version, ...segments] = path.slice(appReleasePath(app).length).split("/");
   const file = segments.join("/");
-  if (!isReleaseVersion(version) || !isReleaseFile(file)) return c.notFound();
+  if (!isReleaseVersion(version) || !isReleaseFile(file)) return;
   const mime = assetMimeType(file);
-  if (!mime || /^(?:text\/html|application\/(?:xhtml|xml)|text\/xml)/i.test(mime)) {
-    return c.notFound();
-  }
+  if (!mime || /^(?:text\/html|application\/(?:xhtml|xml)|text\/xml)/i.test(mime)) return;
+  return { version, file, mime };
+}
+
+export async function serveMotionFile(c: Context, root: string, app: string = MOTION_PRODUCT) {
+  const request = releaseFileRequest(c.req.path, app);
+  if (!request) return c.notFound();
+  const { version, file, mime } = request;
   let path: string;
   try {
     const base = join(await realpath(root), "releases", version, "files");

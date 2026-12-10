@@ -2,6 +2,7 @@ import { addAbortSignal, PassThrough, Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
+import { isAppArchivePath } from "./app-artifact-archive.ts";
 import { HASHED_ASSET } from "../../../registry/shell-assets.ts";
 import {
   archiveScheduler,
@@ -14,7 +15,7 @@ import { readArchiveSettings } from "./env.ts";
 
 export type AssetArchive = (request: Request, path: string) => Promise<Response>;
 
-export function readAssetArchive(): AssetArchive | undefined {
+export function readAssetArchive(appPrefix?: string): AssetArchive | undefined {
   const settings = readArchiveSettings();
   if (!settings) return;
   const { bucket, region, roleArn, webIdentityTokenFile, readTimeoutMs } = settings;
@@ -40,7 +41,9 @@ export function readAssetArchive(): AssetArchive | undefined {
     report,
   );
   return (request, path) =>
-    HASHED_ASSET.test(path) ? archive(request, path) : Promise.resolve(unavailable(404));
+    HASHED_ASSET.test(path) || (appPrefix && isAppArchivePath(path, appPrefix))
+      ? archive(request, path)
+      : Promise.resolve(unavailable(404));
 }
 
 function report(outcome: string, observation: ArchiveObservation) {

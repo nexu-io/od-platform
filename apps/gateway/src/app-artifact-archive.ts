@@ -1,0 +1,81 @@
+import type { Context } from "hono";
+import {
+  TEST_APP_ARCHIVE_PREFIX,
+  isReleaseVersion,
+  isReleaseFile,
+} from "../../../registry/motion-delivery.ts";
+import type { AssetArchive } from "./asset-archive.ts";
+import { readMotionRelease, type MotionRelease } from "./motion-metadata.ts";
+import { releaseFileRequest } from "./motion-store.ts";
+
+const metadataLimit = 8 * 1024 * 1024;
+const cacheLimit = 32;
+
+export function isAppArchivePath(path: string, prefix: string) {
+  if (!path.startsWith("/" + prefix)) return false;
+  const [app, version, ...parts] = path.slice(prefix.length + 1).split("/");
+  const file = parts.join("/");
+  return (
+    /^[a-z0-9][a-z0-9-]{0,63}$/.test(app ?? "") &&
+    isReleaseVersion(version) &&
+    (file === "release.json" || (file.startsWith("files/") && isReleaseFile(file.slice(6))))
+  );
+}
+
+class MetadataUnavailable extends Error {
+  readonly status: 404 | 503;
+  constructor(status: 404 | 503) {
+    super("App release metadata unavailable");
+    this.status = status;
+  }
+}
+
+export function appArtifactArchive(archive: AssetArchive, app: string) {
+  const cache = new Map<string, Promise<MotionRelease>>();
+  const prefix = "/" + TEST_APP_ARCHIVE_PREFIX + app + "/";
+  async function fetchRelease(version: string) {
+    const path = prefix + version + "/release.json";
+    const response = await archive(
+      new Request("http://archive.invalid" + path, { signal: AbortSignal.timeout(4_000) }),
+      path,
+    );
+    if (!response.ok) throw new MetadataUnavailable(response.status === 404 ? 404 : 503);
+    const length = Number(response.headers.get("Content-Length"));
+    if (!Number.isSafeInteger(length) || length <= 0 || length > metadataLimit) {
+      await response.body?.cancel();
+      throw new MetadataUnavailable(503);
+    }
+    const release = readMotionRelease(await response.json(), app);
+    if (release.version !== version) throw new MetadataUnavailable(503);
+    return release;
+  }
+  function read(version: string): Promise<MotionRelease> {
+    if (!isReleaseVersion(version)) return Promise.reject(new MetadataUnavailable(404));
+    const pending = cache.get(version);
+    if (pending) return pending;
+    const next = fetchRelease(version);
+    cache.set(version, next);
+    if (cache.size > cacheLimit) cache.delete(cache.keys().next().value!);
+    void next.catch(() => {
+      if (cache.get(version) === next) cache.delete(version);
+    });
+    return next;
+  }
+  async function serve(c: Context) {
+    const request = releaseFileRequest(c.req.path, app);
+    if (!request) return c.notFound();
+    const { version, file } = request;
+    try {
+      const release = await read(version);
+      if (!Object.hasOwn(release.files, file)) return c.notFound();
+      return await archive(c.req.raw, prefix + version + "/files/" + file);
+    } catch (error) {
+      return c.text(
+        "App release unavailable",
+        error instanceof MetadataUnavailable ? error.status : 503,
+        { "Cache-Control": "no-store" },
+      );
+    }
+  }
+  return { read, serve };
+}

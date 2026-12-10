@@ -164,3 +164,15 @@ seconds; no packaged fallback is substituted. On other App documents, an
 unavailable Game binding prevents loading Game without disabling Motion.
 A kill changes future document bindings to the approved fallback; old
 documents continue to reference their retained immutable graphs.
+
+Fixed Test can instead set `OD_APP_ARCHIVE_PREFIX=app-releases/test/`
+with the existing Test shell asset archive bucket and region, omitting
+`OD_APP_STORE`. It uses the same read-only S3 identity and bounded archive
+reader. Each App graph lives under `app-releases/test/<app>/<version>/`;
+metadata is bounded, hash-checked and cached by immutable version. Files
+must be listed in that exact graph. Stage and validate the artifact first,
+then conditionally create every file under the scoped prefix with the
+approved separate publisher role; create `release.json` last. Existing
+keys must match their expected SHA-256 before activation. Verify both
+serving gateways can read the immutable graph before the pointer CAS.
+Feature flag tables and role identities must not be reused for pointers.

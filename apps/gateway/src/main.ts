@@ -20,6 +20,7 @@ import {
   readMetricsPort,
   readFeatureSettings,
   readPointerSettings,
+  readAppArchivePrefix,
   readPreviewSettings,
   readReleaseId,
   readShellHeaders,
@@ -36,6 +37,7 @@ import { GatewayMetrics, listenMetrics } from "./gateway-metrics.ts";
 let port: number;
 let shutdownTimeout: number;
 let assetArchive: ReturnType<typeof readAssetArchive>;
+let appArchivePrefix: ReturnType<typeof readAppArchivePrefix>;
 let releaseId: ReturnType<typeof readReleaseId>;
 let pointerSettings: ReturnType<typeof readPointerSettings>;
 let shellHeaders: ReturnType<typeof readShellHeaders>;
@@ -44,7 +46,8 @@ try {
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
   shellHeaders = readShellHeaders();
-  assetArchive = readAssetArchive();
+  appArchivePrefix = readAppArchivePrefix();
+  assetArchive = readAssetArchive(appArchivePrefix);
   releaseId = readReleaseId();
   pointerSettings = readPointerSettings();
   preview = await loadPreview(readPreviewSettings());
@@ -113,6 +116,7 @@ const app = createGateway({
   ...(motionStore ? { motionStore } : {}),
   ...(motionPointer && { motionPointer }),
   ...(appStore && { appStore }),
+  ...(appArchivePrefix && assetArchive && { appArchive: assetArchive }),
   appPointers,
   shellHeaders,
   ...(preview && { prFrontendPreview: preview }),
