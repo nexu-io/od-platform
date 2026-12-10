@@ -66,6 +66,26 @@ it("does not create series from raw request attributes or forbidden client/group
   expect(metrics.render().split("\n").length).toBeLessThan(50);
 });
 
+it.each([
+  ["gateway.game_fixture", "shell"],
+  ["proxy.game_auth", "auth"],
+])("keeps the Game product bounded in both metrics for %s", (route_id, route_namespace) => {
+  const metrics = new GatewayMetrics();
+  metrics.complete({
+    ...base,
+    product: "game",
+    route_id,
+    route_namespace,
+    client_type: "browser_likely",
+  });
+  for (const name of ["od_http_requests_total", "od_http_classified_requests_total"]) {
+    const lines = samples(metrics, name);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('product="game"');
+    expect(sampleValue(lines[0]!)).toBe(1);
+  }
+});
+
 it("serves only the separate scraper endpoint without admitting scrape traffic", async () => {
   const metrics = new GatewayMetrics();
   const server = listenMetrics(metrics, 0);

@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { statusBucket } from "./request-status.ts";
 import { boundedRouteId } from "./request-routes.ts";
@@ -24,8 +25,8 @@ const groups = new Map([
   ["product_api", { clients: apiClients, products: ["game"] }],
   ["mcp", { clients: [...commonClients, "mcp"], products: ["motion"] }],
   ["oauth", { clients: apiClients, products: ["motion"] }],
-  ["auth", { clients: apiClients, products: ["motion"] }],
-  ["shell", { clients: [...commonClients, "monitor"], products: ["none"] }],
+  ["auth", { clients: apiClients, products: ["motion", GAME_PRODUCT] }],
+  ["shell", { clients: [...commonClients, "monitor"], products: ["none", GAME_PRODUCT] }],
   ["assets", { clients: commonClients, products: ["motion", "none"] }],
   ["preview", { clients: commonClients, products: ["none"] }],
   ["other_unmatched", { clients: commonClients, products: ["none"] }],
@@ -39,7 +40,9 @@ const multiProductRoutes = new Set([
   "unmatched",
   "gateway.draining",
 ]);
+const gameProductRoutes = new Set(["gateway.game_fixture", "proxy.game_auth"]);
 function routeProduct(route: string, product: string) {
+  if (gameProductRoutes.has(route)) return product === GAME_PRODUCT ? product : "other";
   if (multiProductRoutes.has(route)) return product;
   if (route.startsWith("proxy.") || route === "motion.release_asset")
     return product === MOTION_PRODUCT ? product : "other";

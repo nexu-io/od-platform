@@ -120,7 +120,7 @@
         "apps/gateway/src/env.ts": "7057dc208b241add518615c6bcaa072474ed6eaef5db2144baf215cb3e68e06e",
         "apps/gateway/src/fetch-with-host.ts": "bd2413feb44745cc3f3752c19e470cd7bfc690eccbca6a174714469903d3fef5",
         "apps/gateway/src/game-fixture.ts": "a64ebf01abdac90671f1ca79900b970bef8e3824eb2fb6bbc507ba06b6be62d0",
-        "apps/gateway/src/gateway-metrics.ts": "450d3b3afc5277054f391eaa444fd99ce9baeed13ff60bba418402a189efbdd4",
+        "apps/gateway/src/gateway-metrics.ts": "10f3c8a8dd6b9ce9a419f56a164bd8070fc267cfe8078ddb6309a83c4bc8aeb8",
         "apps/gateway/src/motion-document.ts": "6126b3e74d91382b41a9887be56a2b5fc90b2c3d8ac2ff8a43971a8068459450",
         "apps/gateway/src/motion-metadata.ts": "6995d13c9f21d85ab28ed46fb3ca41476cc80af9af90a6885ef214bc930031aa",
         "apps/gateway/src/motion-route-startup.ts": "ab014274f8f99d7ff72a5f02d79ea0e177666ef963d6802588e9f8d259bff269",
