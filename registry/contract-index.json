@@ -107,7 +107,7 @@
         "@opendesignai/contracts": "0.1.0-alpha.2"
       },
       "sources": {
-        "apps/gateway/src/app.ts": "7b7a528cac9f7ae4aaee598d99457457dadfbc7715daa2de803bcad7488c3cb0",
+        "apps/gateway/src/app.ts": "a800fd76f3adb696b4022946574a850926fd8e926aacc70ca89389307f166196",
         "apps/gateway/src/archive-scheduler.ts": "765cec8a35237693633e1425dc3365de69201c21b9d0cd6bca441f11e9392d6d",
         "apps/gateway/src/asset-archive.ts": "7bf982ea4173bd4f81f7668e626d51bf61d3eca153f5d179a1429fbdf55d3cdf",
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",
@@ -129,8 +129,8 @@
         "apps/gateway/src/pr-preview.ts": "5f998f67ad56226cb054c015e0d37cbcc692f74773b80e58bb62201b04d8b0f1",
         "apps/gateway/src/registry.ts": "d10be64fe2ca89dfcdaf10ee82343473e86058aa53f14cc2888ea61bac0b9765",
         "apps/gateway/src/release.ts": "c1a515f54eeb2746ba3fa5a3ae41917acaca51c28c1ee92098cec269c1d4adb1",
-        "apps/gateway/src/request-observation.ts": "d0c9907ed361b5ddf96154d3c95e446136f913219189cdadb4c0280ee53ee71c",
-        "apps/gateway/src/request-routes.ts": "29f2626c1bcdc4ab6419d2aefee21d3da03a2b52cefddee224ad5028230ab18a",
+        "apps/gateway/src/request-observation.ts": "57f7a75be7f8f1818ce8e97ef7b4c989eaafe8615d66151c246471aba461601c",
+        "apps/gateway/src/request-routes.ts": "4b8603acad48612cbedd359c4aea539e6872a7ad79f6edfebb2db199169e7407",
         "apps/gateway/src/shell.ts": "519ea61fd97bb1a1a3adfefdc3a10ca8c952202653080e4f6e289ee46d70e735",
         "apps/shell/src/billing/summary.ts": "92da99c1ac60f6277393ffa88edcb94dafb103a4d08ea54eacf7f7f9e755a1a3",
         "apps/shell/src/bridge/product-bridge.ts": "ac8ddc58b16d6c9b36988a7cc22385c02b7da8922712fae9b61de8f5c7de50fb",

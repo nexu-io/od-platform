@@ -6,6 +6,8 @@ it.each([
   ["/Motion/editor/project", "GET", false, "motion_web", null, "motion"],
   ["/motion/projects/draft", "GET", false, "motion_web", null, "motion"],
   ["/motion/editor/file.js.map", "GET", true, "motion_web", null, "motion"],
+  ["/game/assets/app.js.map", "GET", true, "motion_web", null, "motion"],
+  ["/studios/game/assets/app.js.map", "GET", false, "motion_web", null, "motion"],
   ["/settings/.env", "GET", true, "shell", null, "none"],
   ["/GAME/play", "GET", false, "motion_web", "shell.document", "motion"],
   ["/favicon.svg", "GET", false, "assets", "proxy.legacy", "motion"],
@@ -13,6 +15,8 @@ it.each([
   ["/motion/unknown/suffix", "GET", false, "motion_web", null, "motion"],
   ["/settings/account", "GET", false, "shell", "shell.document", "none"],
   ["/models/flux/v1", "GET", false, "motion_web", "shell.document", "motion"],
+  ["/models//v1", "GET", false, "motion_web", null, "motion"],
+  ["/studios/game//play", "GET", true, "motion_web", null, "motion"],
   ["/studios/game/play", "GET", true, "motion_web", "shell.document", "motion"],
   ["/studios/game/play", "GET", false, "motion_web", "proxy.game", "motion"],
   ["/game/play", "GET", true, "motion_web", "proxy.game", "motion"],
@@ -49,9 +53,28 @@ it.each([
 ] as const)(
   "matches shell document and game routing contract for %s (%s, %s)",
   (path, documentPath, game, route_namespace, expected_route_id) => {
-    expect(routeIntent(path, "GET", false, documentPath, game)).toMatchObject({
+    expect(
+      routeIntent(path, "GET", false, documentPath, { motion: game !== "none", game }),
+    ).toMatchObject({
       route_namespace,
       expected_route_id,
     });
   },
 );
+
+it.each([
+  "/motion",
+  "/motion/explore",
+  "/editor/project",
+  "/assets/my-id",
+  "/motion/studios/game/play",
+  "/favicon.svg",
+])("keeps namespace without promising a disabled Motion route: %s", (path) => {
+  for (const game of ["none", "native"] as const) {
+    expect(routeIntent(path, "GET", true, path, { motion: false, game })).toMatchObject({
+      route_namespace: path === "/favicon.svg" ? "assets" : "motion_web",
+      expected_route_id: null,
+      product: "motion",
+    });
+  }
+});

@@ -24,10 +24,19 @@ const gameProduct = redirectTable.sections.find(
   ({ unlessEnabled }) => unlessEnabled,
 )?.unlessEnabled;
 type GameRouting = "legacy" | "native" | "none";
+interface RouteContract {
+  motion: boolean;
+  game: GameRouting;
+}
 
-export function gameRouteContract(services: ReadonlyMap<string, string | undefined>): GameRouting {
-  if (gameProduct && services.get(gameProduct)) return "native";
-  return services.get(migration.product) ? "legacy" : "none";
+export function gatewayRouteContract(
+  services: ReadonlyMap<string, string | undefined>,
+): RouteContract {
+  const motion = Boolean(services.get(migration.product));
+  return {
+    motion,
+    game: gameProduct && services.get(gameProduct) ? "native" : motion ? "legacy" : "none",
+  };
 }
 
 function templatePattern(path: string, insensitive: boolean) {
@@ -50,18 +59,22 @@ const legacyDocuments = redirectTable.sections.flatMap(({ product, unlessEnabled
       fallback: Boolean(unlessEnabled),
     })),
 );
-const productDocuments = redirectTable.sections.flatMap(({ rules }) =>
-  rules.map(({ to }) => templatePattern(to, false)),
+const productDocuments = redirectTable.sections.flatMap(({ product, rules }) =>
+  rules.map(({ to }) => ({ pattern: templatePattern(to, false), native: product === gameProduct })),
 );
 const gameFamily = /^\/(?:game|studios\/game)(?:\/|$)/iu;
 const legacyAsset = (path: string) =>
   migration.paths.includes(path) ||
   migration.prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
-const recognizedDocument = (path: string, game: GameRouting) =>
-  productDocuments.some((pattern) => pattern.test(path)) ||
+const recognizedDocument = (path: string, game: GameRouting, motion = true) =>
+  productDocuments.some(
+    ({ pattern, native }) => (native ? game === "native" : motion) && pattern.test(path),
+  ) ||
   legacyDocuments.some(
     ({ pattern, native, fallback }) =>
-      (!native || game === "native") && (!fallback || game === "legacy") && pattern.test(path),
+      (native ? game === "native" : motion) &&
+      (!fallback || game === "legacy") &&
+      pattern.test(path),
   );
 
 function namespace(path: string, game: GameRouting) {
@@ -97,30 +110,31 @@ export function routeIntent(
   method: string | undefined,
   html = false,
   documentPath = path,
-  game: GameRouting = "legacy",
+  { motion, game }: RouteContract = { motion: true, game: "legacy" },
 ) {
   const group = namespace(path, game);
   const readable = method === "GET" || method === "HEAD";
-  const exact =
+  const registered =
     exactRoutes.get(path) ??
     (path === "/mcp/" ? "proxy.mcp" : migration.paths.includes(path) ? "proxy.legacy" : undefined);
+  const exact = !motion && registered?.startsWith("proxy.") ? undefined : registered;
   const gameProxy =
     game === "legacy" &&
     (/^\/game(?:\/|$)/u.test(path) || (!html && /^\/studios\/game(?:\/|$)/u.test(path)));
   const documentEligible =
-    !SOURCE_MAP_PATH.test(path) &&
     !path.includes("/.") &&
     !extname(path) &&
     (!SHELL_ASSET_PATH.test(path) || LEGACY_ASSETS_PAGE.test(path));
   const knownDocument =
     documentEligible &&
     (isShellPage(documentPath) ||
-      recognizedDocument(documentPath, game) ||
-      documentPath === "/motion") &&
+      (!documentPath.includes("//") && recognizedDocument(documentPath, game, motion)) ||
+      (motion && documentPath === "/motion")) &&
     (!gameFamily.test(documentPath) || game !== "none");
-  const expected =
-    (readable || exact?.startsWith("proxy.") ? exact : undefined) ??
-    (readable && gameProxy ? "proxy.game" : readable && knownDocument ? "shell.document" : null);
+  const expected = SOURCE_MAP_PATH.test(path)
+    ? null
+    : ((readable || exact?.startsWith("proxy.") ? exact : undefined) ??
+      (readable && gameProxy ? "proxy.game" : readable && knownDocument ? "shell.document" : null));
   const product =
     group === "product_web"
       ? (gameProduct ?? "other")

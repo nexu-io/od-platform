@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import type { Context } from "hono";
-import { routeIntent, gameRouteContract } from "./request-routes.ts";
+import { routeIntent, gatewayRouteContract } from "./request-routes.ts";
 import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 
 type Outcome = "completed" | "aborted" | "stream_error";
@@ -14,11 +14,17 @@ const pending = new Map<ServerResponse, RequestFacts>();
 export function noteGatewayIngress(
   c: Context,
   html: () => boolean,
-  game: ReturnType<typeof gameRouteContract>,
+  contract: ReturnType<typeof gatewayRouteContract>,
 ) {
   const facts = pending.get(c.env?.outgoing);
   if (facts)
-    facts.intent = routeIntent(c.req.path, c.req.method, html(), new URL(c.req.url).pathname, game);
+    facts.intent = routeIntent(
+      c.req.path,
+      c.req.method,
+      html(),
+      new URL(c.req.url).pathname,
+      contract,
+    );
 }
 const sockets = new WeakMap<Socket, { responses: Set<ServerResponse>; close: () => void }>();
 
