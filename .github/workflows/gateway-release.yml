@@ -193,7 +193,7 @@ jobs:
     name: Smoke test the published gateway image
     needs: publish
     if: needs.publish.outputs.digest != '' && needs.publish.outputs.motion != 'none'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
