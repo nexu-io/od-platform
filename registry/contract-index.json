@@ -137,7 +137,7 @@
         "apps/gateway/src/request-observation.ts": "7247e4b6088e73419b3ed11c1bdc834328dc5426b70b7b4efe155a478a929351",
         "apps/gateway/src/request-routes.ts": "9a00ac63c4162273bac091753af212acfe62e5bb8577801d22c898356003dbfa",
         "apps/gateway/src/request-status.ts": "8cac01634c3db03e6f6c4eeb18d2189c8071bc0ee765c8240db187ec1f1366fe",
-        "apps/gateway/src/session-observation.ts": "84b9cf916fedef86d07e9882f38ee9124fa95319570620203cd361920f68e0c4",
+        "apps/gateway/src/session-observation.ts": "4145caee6efc6585d4d0334a7943a3dd2be42c61550ac0d4af391ec863144b1d",
         "apps/gateway/src/shell.ts": "97b4dd94c271b576e192270df8cee6b90f0434e1aecbc38a73d98d0f11d5bf2a",
         "apps/gateway/src/visitor-consent.ts": "e19fc0be7f56e900e53a23b6541341902a2b80cefcffb1546ba3e1cf759a23b1",
         "apps/shell/src/billing/summary.ts": "92da99c1ac60f6277393ffa88edcb94dafb103a4d08ea54eacf7f7f9e755a1a3",

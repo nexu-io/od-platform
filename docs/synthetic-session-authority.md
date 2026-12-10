@@ -61,14 +61,17 @@ the same module. It owns the authority and returns `handle(request, gate, signal
 to handle (never a value from the client), before any product proxy. An undefined response means
 continue with the sanitized Request headers. A strips its own synthetic marker and visitor
 cookies; B strips every X-OD-Drill-* header and marked fixture om_session, preserving nonfixture
-cookies. C passes only canonical facts and B's verified result to the sink. The B observation
+cookies. C must also call the exported stateless `stripSyntheticSession(headers)` on fixed Test
+before proxy even with the controller disabled or closed, to remove still-live fixture cookies
+after teardown. Closing the controller disables further faults and controls. C passes only
+canonical facts and B's verified result to the sink. The B observation
 controller uses the original Node ingress, not the sanitized proxy copy; C must call
 `createTestSessionObserver(controller.verify)` with that ingress, event-start epoch and the same
 A gate. Mark returned local fault responses as gateway-origin 404 for the canonical completion.
-No controller is
-registered or called by normal startup in this PR.
+No controller is registered or called by normal startup in this PR.
 
-The control endpoint is exactly POST `/__od/traffic-drill/session` on the fixed Test host,
+Use the exported `SYNTHETIC_SESSION_CONTROL_PATH` constant for the exact POST
+`/__od/traffic-drill/session` on the fixed Test host,
 no query, matching Origin and Sec-Fetch-Site: same-origin, plus a valid A trusted synthetic
 gate. No body is read. The fixed headers below are in addition to A's synthetic fixture
 authorization; do not expose its secret or any issued token in logs, URL or response body.
@@ -80,7 +83,8 @@ authorization; do not expose its secret or any issued token in logs, URL or resp
 | revoke            | X-OD-Drill-Revoke: session or account          | Session clears only the marked fixture cookie. Account keeps the cookie, disables immediately, and returns 204 only if every C tombstone write and confirmation succeed |
 | availability      | X-OD-Drill-Available: 0 or 1                   | 204, simulates transport unavailable/available                                                                                                                          |
 
-All controls reject nonfixture or ambiguous om_session cookies. All control responses are private/no-store; invalid origin, method, query or gate is a
+All controls reject nonfixture or ambiguous om_session cookies. All control responses are
+private/no-store; invalid origin, method, query or gate is a
 generic 404 without a cookie mutation. Invalid fixed input is 400, denied lifecycle state
 409, failure 503. No client-supplied account generation, raw identity, or token is accepted
 as authority state. Use a bounded caller deadline/abort signal. C's revoke callback receives
@@ -93,8 +97,10 @@ For fault scenarios send X-OD-Drill-Fault: 404 on an exact known document GET (e
 (e.g. `/auth/me`, browser cors/empty metadata). Valid A trusted synthetic gate is required,
 including a possible null grant for the unknown denominator; browser classification, origin
 and path allowlist must pass. The fixed private/no-store 404 is local, no product outage.
-Other flag values, nonfixture/ambiguous session cookies, untrusted requests, unknown/asset paths, cross-site or program credentials
-are never faulted; the flag is stripped before proxy.
+Other flag values, nonfixture/ambiguous session cookies, privacy headers (DNT/GPC), untrusted
+requests, unknown/asset paths, cross-site or program credentials
+are never faulted; the flag is stripped before proxy. For unknown-consent denominator fault
+scenarios use a synthetic request with grant=null and no DNT/GPC header.
 
 A/C integration constraints: at an analysis epoch boundary the strong read must return the
 current grant row with its correct event-time keyVersion/visitorHash (no B substitution or

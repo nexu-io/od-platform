@@ -608,7 +608,8 @@ interface SyntheticControllerSettings extends SyntheticAuthoritySettings {
   revoke(target: AccountRevocation, signal: AbortSignal): Promise<"revoked" | "unavailable">;
 }
 
-const sessionControlPath = "/__od/traffic-drill/session";
+/** @internal Reserved path for the fixed Test drill controller. */
+export const SYNTHETIC_SESSION_CONTROL_PATH = "/__od/traffic-drill/session";
 const privateHeaders = { "Cache-Control": "private, no-store" };
 
 function controlResponse(status: number, cookie?: string) {
@@ -632,7 +633,8 @@ function fixtureCookie(cookie: string) {
     : { state: "other" as const };
 }
 
-function stripSyntheticSession(headers: Headers) {
+/** @internal Fixed Test proxy sanitation also runs after the fixture is closed. */
+export function stripSyntheticSession(headers: Headers) {
   for (const name of Array.from(headers.keys()))
     if (name.startsWith("x-od-drill-")) headers.delete(name);
   const cookie = headers.get("cookie");
@@ -642,13 +644,17 @@ function stripSyntheticSession(headers: Headers) {
     const value = /^om_session\s*=\s*(.*)$/u.exec(part.trim())?.[1];
     if (!value) return true;
     try {
-      return !isSyntheticSessionToken(decodeURIComponent(value));
+      const decoded = decodeURIComponent(value);
+      const token =
+        decoded.startsWith('"') && decoded.endsWith('"') ? decoded.slice(1, -1) : decoded;
+      return !isSyntheticSessionToken(token);
     } catch {
       return !isSyntheticSessionToken(value);
     }
   });
   if (kept.length === parts.length) return;
-  if (kept.length) headers.set("cookie", kept.map((part) => part.trim()).join("; "));
+  const remaining = kept.map((part) => part.trim()).filter(Boolean);
+  if (remaining.length) headers.set("cookie", remaining.join("; "));
   else headers.delete("cookie");
 }
 
@@ -657,6 +663,7 @@ export function createSyntheticSessionController(settings: SyntheticControllerSe
   const created = createSyntheticSessionAuthority(settings);
   if (!created) return;
   const authority = created;
+  let closed = false;
 
   async function control(request: Request, gate: SyntheticGate, signal: AbortSignal) {
     const url = new URL(request.url);
@@ -696,7 +703,7 @@ export function createSyntheticSessionController(settings: SyntheticControllerSe
       const choice = headers.get("x-od-drill-consent");
       if (choice !== "explicit" && choice !== "existing") return controlResponse(400);
       const accepted = await authority.bind(current.token, gate, choice === "explicit", signal);
-      return controlResponse(accepted ? 204 : 409);
+      return controlResponse(signal.aborted ? 503 : accepted ? 204 : 409);
     }
     if (action !== "revoke") return controlResponse(400);
     const scope = headers.get("x-od-drill-revoke");
@@ -722,14 +729,17 @@ export function createSyntheticSessionController(settings: SyntheticControllerSe
 
   async function handle(request: Request, gate: SyntheticGate, signal: AbortSignal) {
     const url = new URL(request.url);
-    if (url.pathname === sessionControlPath) {
+    if (url.pathname === SYNTHETIC_SESSION_CONTROL_PATH) {
+      if (closed) return controlResponse(404);
       try {
-        return await control(request, gate, signal);
+        const response = await control(request, gate, signal);
+        return closed ? controlResponse(404) : response;
       } catch {
         return controlResponse(503);
       }
     }
     if (
+      !closed &&
       gate.trustedSynthetic === true &&
       !signal.aborted &&
       request.headers.get("x-od-drill-fault") === "404" &&
@@ -744,5 +754,9 @@ export function createSyntheticSessionController(settings: SyntheticControllerSe
     stripSyntheticSession(request.headers);
   }
 
-  return { handle, verify: authority.verify, close: authority.close };
+  function close() {
+    closed = true;
+    authority.close();
+  }
+  return { handle, verify: authority.verify, close };
 }

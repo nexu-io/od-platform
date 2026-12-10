@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createSyntheticSessionAuthority,
   createSyntheticSessionController,
+  SYNTHETIC_SESSION_CONTROL_PATH,
+  stripSyntheticSession,
   type SyntheticGate,
   type TestSessionObservation,
 } from "./session-observation.ts";
@@ -266,7 +268,7 @@ it("cannot bind a stale grant or re-enable an account during a concurrent withdr
   expect(await verify(token, value)).toEqual(unknown);
 });
 
-const controlPath = "/__od/traffic-drill/session";
+const controlPath = SYNTHETIC_SESSION_CONTROL_PATH;
 type Revoke = Parameters<typeof createSyntheticSessionController>[0]["revoke"];
 
 function controllerSetup() {
@@ -354,6 +356,9 @@ it("guards the synthetic control route before setting or clearing cookies", asyn
   expect(other?.headers.get("set-cookie")).toBeNull();
   expect((await command("issue", { "x-od-drill-account": "other" }))?.status).toBe(400);
   expect(readGrant).not.toHaveBeenCalled();
+  const oversized = await command("issue", { ...headers, cookie: "x".repeat(8193) });
+  expect(oversized?.status).toBe(400);
+  expect(oversized?.headers.get("set-cookie")).toBeNull();
   const issued = await command("issue", headers);
   expect(issued?.status).toBe(204);
   expect(issued?.headers.get("set-cookie")).toMatch(
@@ -382,12 +387,14 @@ it("uses the fixed controller to bind, revoke, and reissue only fixture sessions
 });
 
 it("does not acknowledge account withdrawal until C confirms every tombstone", async () => {
+  vi.setSystemTime((epoch() - 1) * epochMs + 10);
   const { controller, login, grant, gate, command, signal, revoke } = controllerSetup();
   const value = grant();
   const { token, cookie } = await login("synthetic-a", value);
-  revoke.mockResolvedValueOnce("unavailable");
+  revoke.mockResolvedValueOnce("revoked").mockResolvedValueOnce("unavailable");
   const withdraw = () => command("revoke", { cookie, "x-od-drill-revoke": "account" });
   expect((await withdraw())?.status).toBe(503);
+  expect(revoke).toHaveBeenCalledTimes(2);
   expect(await controller.verify(token, value, signal)).toEqual(unknown);
   await vi.advanceTimersByTimeAsync(2);
   const fresh = grant();
@@ -483,4 +490,65 @@ it("sets synthetic authority availability only using the trusted fixed action", 
   );
   expect((await command("availability", { "x-od-drill-available": "1" }))?.status).toBe(204);
   expect(await controller.verify(token, value, signal)).toMatchObject({ state: "authenticated" });
+});
+
+it("sanitizes independently after controller teardown and never faults or mutates cookies when closed", async () => {
+  const { controller, login, command, signal } = controllerSetup();
+  const { cookie, token } = await login("synthetic-a");
+  controller.close();
+  const headers = new Headers({
+    cookie: `om_session="${token}"; `,
+    "X-OD-Drill-Fault": "404",
+    "X-OD-Drill-Action": "issue",
+  });
+  stripSyntheticSession(headers);
+  expect(headers.has("cookie")).toBe(false);
+  expect(headers.has("x-od-drill-fault")).toBe(false);
+  expect(headers.has("x-od-drill-action")).toBe(false);
+  const request = new Request(origin + "/motion/editor", {
+    headers: {
+      cookie,
+      "x-od-drill-fault": "404",
+      "user-agent": "Mozilla/5.0 Chrome/100.0",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-dest": "document",
+      "sec-fetch-site": "none",
+      accept: "text/html",
+    },
+  });
+  expect(await controller.handle(request, trusted, signal)).toBeUndefined();
+  expect(request.headers.has("cookie")).toBe(false);
+  const logout = await command("revoke", { cookie, "x-od-drill-revoke": "session" });
+  expect(logout?.status).toBe(404);
+  expect(logout?.headers.get("set-cookie")).toBeNull();
+});
+
+it("returns unavailable for aborted or failed controller authorization and revocation reads", async () => {
+  const { controller, login, grant, gate, command, readGrant, revoke } = controllerSetup();
+  const value = grant();
+  const { cookie } = await login("synthetic-a");
+  const binding = () => command("bind", { cookie, "x-od-drill-consent": "explicit" }, gate(value));
+  readGrant.mockRejectedValueOnce(new Error("synthetic store unavailable"));
+  expect((await binding())?.status).toBe(503);
+  expect((await binding())?.status).toBe(204);
+  const abort = new AbortController();
+  abort.abort();
+  const response = await controller.handle(
+    new Request(origin + controlPath, {
+      method: "POST",
+      headers: {
+        cookie,
+        origin,
+        "sec-fetch-site": "same-origin",
+        "x-od-drill-action": "revoke",
+        "x-od-drill-revoke": "account",
+      },
+    }),
+    trusted,
+    abort.signal,
+  );
+  expect(response?.status).toBe(503);
+  expect(revoke).not.toHaveBeenCalled();
+  revoke.mockRejectedValueOnce(new Error("synthetic sink unavailable"));
+  expect((await command("revoke", { cookie, "x-od-drill-revoke": "account" }))?.status).toBe(503);
 });
