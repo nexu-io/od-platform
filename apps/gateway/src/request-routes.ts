@@ -4,7 +4,7 @@ import migration from "../../../registry/migration.json" with { type: "json" };
 import { CAMPAIGNS_PATH } from "../../../registry/campaign-schema.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
-import { isPrPreviewPath } from "../../../registry/pr-preview.ts";
+import { isPrPreviewPath, PR_PREVIEW_PATH } from "../../../registry/pr-preview.ts";
 import { LEGACY_ASSETS_PAGE, SHELL_ASSET_PATH } from "../../../registry/shell-assets.ts";
 import { isShellPage } from "../../../registry/shell-routes.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
@@ -101,7 +101,7 @@ function namespace(path: string, game: GameRouting) {
   return "other_unmatched";
 }
 
-function boundedProduct(product: string) {
+export function boundedProduct(product: string) {
   return products.has(product) ? product : "other";
 }
 
@@ -150,5 +150,39 @@ export function routeIntent(
     route_namespace: group,
     expected_route_id: expected,
     product,
+  };
+}
+
+const proxyRoutes = new Map([
+  ["/api/:product/*", "proxy.api"],
+  ["/api/*", "proxy.api_fallback"],
+  ["/auth/*", "proxy.auth"],
+  ["/mcp/*", "proxy.mcp"],
+  ["/oauth/*", "proxy.oauth"],
+  ["/connect/*", "proxy.connect"],
+  ["/.well-known/*", "proxy.discovery"],
+  ["/mcp-ui/*", "proxy.mcp_ui"],
+  ["/game/*", "proxy.game"],
+  ["/studios/game/*", "proxy.game"],
+  [`${MOTION_RELEASES_PATH}*`, "motion.release_asset"],
+  ...migration.prefixes.map((prefix) => [`${prefix}/*`, "proxy.legacy"] as const),
+  ...migration.paths.map((path) => [path, "proxy.legacy"] as const),
+]);
+
+const specialTemplates = {
+  "shell.document": "/*",
+  "shell.asset": "/*",
+  "gateway.draining": "/*",
+  "preview.frontend": `${PR_PREVIEW_PATH}/*`,
+  unmatched: null,
+} as const;
+export type SpecialRoute = keyof typeof specialTemplates;
+
+export function matchedRoute(template: string, override?: SpecialRoute) {
+  const id = override ?? exactRoutes.get(template) ?? proxyRoutes.get(template) ?? "unmatched";
+  return {
+    route_id: id,
+    route_template: override ? specialTemplates[override] : id === "unmatched" ? null : template,
+    route_matched: id !== "unmatched",
   };
 }

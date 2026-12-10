@@ -368,7 +368,9 @@ it.each(["prod", "test"])("drains on SIGTERM (%s)", async (deployment) => {
       deployment === "test"
         ? [
             {
-              event: "http_request_lifecycle",
+              event: "http_request_completed",
+              route_id: "proxy.mcp",
+              route_matched: true,
               outcome: "aborted",
               status: 200,
             },
