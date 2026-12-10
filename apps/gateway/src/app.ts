@@ -22,6 +22,11 @@ import {
 } from "./pr-preview.ts";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
+import {
+  noteGatewayIngress,
+  noteGatewayRoute,
+  noteUpstreamResponse,
+} from "./request-observation.ts";
 import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
@@ -84,7 +89,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   app.use(async (c, next) => {
+    noteGatewayIngress(c);
     await next();
+    noteGatewayRoute(c);
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
@@ -167,6 +174,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   });
 
   async function forward(c: Context<GatewayEnv>, product: string | undefined): Promise<Response> {
+    noteGatewayRoute(c, true);
     if (!product) return c.json({ error: "product_disabled" }, 404, NO_STORE);
     const serviceUrl = services.get(product);
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404, NO_STORE);
@@ -205,6 +213,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       clearTimeout(timer);
     }
 
+    noteUpstreamResponse(c, response.status);
     stripPrPreviewResponse(response.headers);
     scopeCookies(response.headers, incoming.pathname, prefix, allowedSharedCookie);
     rewriteLocation(response.headers, target, prefix, incoming);

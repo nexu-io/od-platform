@@ -27,6 +27,7 @@ import {
 } from "./env.ts";
 import { loadPreview, startPreviewCleanup } from "./preview/config.ts";
 import { parseRegistry } from "./registry.ts";
+import { observeRequest } from "./request-observation.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let port: number;
@@ -109,6 +110,7 @@ if (preview) startPreviewCleanup(preview);
 const handleRequest = getRequestListener(app.fetch);
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const server = createServer((request, response) => {
+  if (deployment === "test") observeRequest(request, response, releaseId);
   const { socket } = request;
   let requests = requestsBySocket.get(socket);
   if (!requests) {
