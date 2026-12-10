@@ -20,6 +20,8 @@ import {
   readMetricsPort,
   readFeatureSettings,
   readVisitorConsentSettings,
+  readTrafficDrillSettings,
+  testTrafficDrillRequested,
   readPointerSettings,
   readAppArchivePrefix,
   readPreviewSettings,
@@ -33,6 +35,9 @@ import { loadPreview, startPreviewCleanup } from "./preview/config.ts";
 import { parseRegistry } from "./registry.ts";
 import { finishPendingRequests, observeRequest } from "./request-observation.ts";
 import { GatewayMetrics, listenMetrics } from "./gateway-metrics.ts";
+import { createTrafficDrillStore } from "./traffic-drill.ts";
+import { createSyntheticVisitorKeys } from "./visitor-grants.ts";
+import { createSyntheticSessionController } from "./session-observation.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let port: number;
@@ -105,12 +110,59 @@ function createPointerReader(settings: NonNullable<ReturnType<typeof readPointer
   return (app: string) => dynamoCurrentReader(client, table, { environment: deployment, app });
 }
 
-const visitorConsent = readVisitorConsentSettings();
+let metricsPort: number | undefined;
+try {
+  metricsPort = readMetricsPort(port);
+} catch {
+  console.warn("od-platform gateway: metrics disabled by invalid port");
+}
+const metrics = metricsPort === undefined ? undefined : new GatewayMetrics();
+const configuredVisitorConsent = readVisitorConsentSettings();
+function loadTrafficDrill() {
+  const settings = readTrafficDrillSettings();
+  if (!settings || metricsPort !== 8080 || !configuredVisitorConsent) return;
+  if ([settings.writer, settings.grant, settings.authority].includes(configuredVisitorConsent.gate))
+    return;
+  const keys = createSyntheticVisitorKeys(deployment, configuredVisitorConsent);
+  if (!keys) return;
+  const store = createTrafficDrillStore(settings);
+  let controller: ReturnType<typeof createSyntheticSessionController>;
+  try {
+    controller = createSyntheticSessionController({
+      deployment,
+      origin: configuredVisitorConsent.origin,
+      enabled: true,
+      readGrant: store.grants.read,
+      revoke: store.revoke,
+    });
+  } catch {
+    controller = undefined;
+  }
+  if (!controller) {
+    void store.close();
+    return;
+  }
+  return {
+    store,
+    controller,
+    visitorConsent: { ...configuredVisitorConsent, shared: { store: store.grants, ...keys } },
+  };
+}
+let drill: ReturnType<typeof loadTrafficDrill>;
+try {
+  drill = loadTrafficDrill();
+} catch {
+  drill = undefined;
+}
+if (testTrafficDrillRequested && !drill)
+  console.warn("od-platform gateway: restricted synthetic drill unavailable");
+const visitorConsent = testTrafficDrillRequested ? drill?.visitorConsent : configuredVisitorConsent;
 let draining = false;
 const app = createGateway({
   registry,
   deployment,
   ...(visitorConsent && { visitorConsent }),
+  ...(drill && { trafficDrillController: drill.controller }),
   ...(deployment === "test" && {
     testFeature: createTestFeatureDecision(registry, testFeatureInputs),
   }),
@@ -128,19 +180,12 @@ const app = createGateway({
   isDraining: () => draining,
 });
 if (preview) startPreviewCleanup(preview);
-let metricsPort: number | undefined;
-try {
-  metricsPort = readMetricsPort(port);
-} catch {
-  console.warn("od-platform gateway: metrics disabled by invalid port");
-}
-const metrics = metricsPort === undefined ? undefined : new GatewayMetrics();
 const metricsServer =
   metrics && metricsPort !== undefined ? listenMetrics(metrics, metricsPort) : undefined;
 const handleRequest = getRequestListener(app.fetch);
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const server = createServer((request, response) => {
-  if (deployment === "test") observeRequest(request, response, releaseId, metrics);
+  if (deployment === "test") observeRequest(request, response, releaseId, metrics, drill?.store);
   const { socket } = request;
   let requests = requestsBySocket.get(socket);
   if (!requests) {
@@ -160,15 +205,26 @@ process.on("SIGTERM", () => {
   draining = true;
   const deadline = setTimeout(() => {
     finishPendingRequests();
+    drill?.controller.close();
+    void drill?.store.close();
     server.closeAllConnections();
   }, shutdownTimeout);
   server.close((error) => {
     clearTimeout(deadline);
     finishPendingRequests();
+    drill?.controller.close();
     metricsServer?.closeAllConnections();
     metricsServer?.close();
-    if (deployment === "test") process.stdout.write("", () => process.exit(error ? 1 : 0));
-    else process.exit(error ? 1 : 0);
+    const exit = () => {
+      if (deployment === "test") process.stdout.write("", () => process.exit(error ? 1 : 0));
+      else process.exit(error ? 1 : 0);
+    };
+    if (drill)
+      void Promise.race([
+        drill.store.close(),
+        new Promise<void>((resolve) => setTimeout(resolve, 500)),
+      ]).then(exit);
+    else exit();
   });
 });
 

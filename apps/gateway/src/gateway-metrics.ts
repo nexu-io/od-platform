@@ -3,6 +3,7 @@ import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { statusBucket } from "./request-status.ts";
 import { boundedRouteId } from "./request-routes.ts";
+import type { TrafficDrillResult } from "./traffic-drill.ts";
 
 interface MetricEvent {
   product: string;
@@ -74,6 +75,23 @@ interface HistogramValue {
   sum: number;
   hits: number[];
 }
+function observeHistogram(value: HistogramValue, durationMs: number) {
+  const seconds = Math.max(0, durationMs / 1000);
+  value.count += 1;
+  value.sum += seconds;
+  for (const [index, boundary] of buckets.entries())
+    if (seconds <= boundary) value.hits[index] = (value.hits[index] ?? 0) + 1;
+}
+function renderHistogram(name: string, key: string, value: HistogramValue) {
+  return [
+    ...buckets.map(
+      (boundary, index) => `${name}_bucket{${key},le="${boundary}"} ${value.hits[index]}`,
+    ),
+    `${name}_bucket{${key},le="+Inf"} ${value.count}`,
+    `${name}_sum{${key}} ${value.sum}`,
+    `${name}_count{${key}} ${value.count}`,
+  ];
+}
 export class GatewayMetrics {
   private admitted = 0;
   private byRoute = new Counters();
@@ -81,6 +99,16 @@ export class GatewayMetrics {
   private evidence = new Counters();
   private earlyClose = new Counters();
   private duration = new Map<string, HistogramValue>();
+  private drill = new Counters();
+  private drillDuration: HistogramValue = { count: 0, sum: 0, hits: buckets.map(() => 0) };
+  private drillLastWrite = 0;
+
+  trafficDrill(result: TrafficDrillResult, durationMs: number) {
+    this.drill.add(`${serviceLabel},result="${result}"`);
+    if (result !== "accepted" && result !== "unknown") return;
+    this.drillLastWrite = Date.now() / 1000;
+    observeHistogram(this.drillDuration, durationMs);
+  }
 
   admit() {
     this.admitted += 1;
@@ -126,16 +154,12 @@ export class GatewayMetrics {
         : "other";
     const histogramRoute = histogramRoutes.has(route) ? route : "other";
     const histogramKey = `${serviceLabel},route_id="${histogramRoute}",method="${method === "GET" ? "GET" : "other"}",status_class="${statusClass}"`;
-    const seconds = Math.max(0, event.duration_ms / 1000);
     let value = this.duration.get(histogramKey);
     if (!value) {
       value = { count: 0, sum: 0, hits: buckets.map(() => 0) };
       this.duration.set(histogramKey, value);
     }
-    value.count += 1;
-    value.sum += seconds;
-    for (const [index, boundary] of buckets.entries())
-      if (seconds <= boundary) value.hits[index] = (value.hits[index] ?? 0) + 1;
+    observeHistogram(value, event.duration_ms);
   }
 
   render() {
@@ -153,13 +177,16 @@ export class GatewayMetrics {
       ...this.earlyClose.render("od_http_aborted_total"),
       `# TYPE ${name} histogram`,
     ];
-    for (const [key, value] of this.duration) {
-      for (const [index, boundary] of buckets.entries())
-        rows.push(`${name}_bucket{${key},le="${boundary}"} ${value.hits[index]}`);
+    for (const [key, value] of this.duration) rows.push(...renderHistogram(name, key, value));
+    const drill = this.drill.render("od_traffic_drill_records_total");
+    if (drill.length) rows.push("# TYPE od_traffic_drill_records_total counter", ...drill);
+    if (this.drillDuration.count) {
+      const drillName = "od_traffic_drill_write_duration_seconds";
       rows.push(
-        `${name}_bucket{${key},le="+Inf"} ${value.count}`,
-        `${name}_sum{${key}} ${value.sum}`,
-        `${name}_count{${key}} ${value.count}`,
+        `# TYPE ${drillName} histogram`,
+        ...renderHistogram(drillName, serviceLabel, this.drillDuration),
+        "# TYPE od_traffic_drill_last_write_timestamp_seconds gauge",
+        `od_traffic_drill_last_write_timestamp_seconds{${serviceLabel}} ${this.drillLastWrite}`,
       );
     }
     return rows.join("\n") + "\n";

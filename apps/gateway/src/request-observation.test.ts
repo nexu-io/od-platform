@@ -7,23 +7,37 @@ import { createServer, get, request as sendRequest, type IncomingHttpHeaders } f
 import { connect, type AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { expect, it, vi } from "vitest";
-import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
+import {
+  VISITOR_CONSENT_PATH,
+  type Grant,
+  type GrantStore,
+} from "../../../registry/visitor-consent.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { finishPendingRequests, observeRequest } from "./request-observation.ts";
-import type { TestSessionObservation, VerifiedSession } from "./session-observation.ts";
+import { GatewayMetrics } from "./gateway-metrics.ts";
+import type { createTrafficDrillStore } from "./traffic-drill.ts";
+import {
+  createSyntheticSessionController,
+  SYNTHETIC_SESSION_CONTROL_PATH,
+  type TestSessionObservation,
+  type VerifiedSession,
+} from "./session-observation.ts";
+import { createSyntheticVisitorKeys } from "./visitor-grants.ts";
 
 const registry = { products: [{ name: "motion", serviceUrl: "http://motion.internal" }] };
 
 async function observed(
   options: Partial<GatewayOptions>,
   run: (base: string, events: () => Record<string, unknown>[]) => Promise<void>,
+  drill?: Pick<ReturnType<typeof createTrafficDrillStore>, "record">,
+  metrics?: GatewayMetrics,
 ) {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const app = createGateway({ registry, ...options });
   const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
   const server = createServer((incoming, response) => {
-    observeRequest(incoming, response, undefined);
+    observeRequest(incoming, response, undefined, metrics, drill);
     return handle(incoming, response);
   }).listen(0, "127.0.0.1");
   try {
@@ -581,4 +595,181 @@ it("never logs the synthetic gate or either consent cookie even when active", as
       { route_id: "gateway.visitor_consent", route_matched: true, status: 200 },
     ]);
   });
+});
+
+it("wires A and B into restricted completions without leaking synthetic credentials", async () => {
+  let current: Grant | null = null;
+  const grants: GrantStore = {
+    create: async (grant) => {
+      if (current) return false;
+      current = grant;
+      return true;
+    },
+    read: async (hash, version) =>
+      current?.grantHash === hash && current.grantKeyVersion === version ? current : null,
+    update: async (expected, grant) => {
+      if (current?.generation !== expected || current.grantHash !== grant.grantHash) return false;
+      current = grant;
+      return true;
+    },
+    revoke: async () => {
+      current = null;
+      return true;
+    },
+  };
+  const origin = "https://apps-test.powerformer.net";
+  const gate = randomBytes(32).toString("hex");
+  const keys = createSyntheticVisitorKeys("test", { origin, gate });
+  const controller = createSyntheticSessionController({
+    deployment: "test",
+    origin,
+    enabled: true,
+    readGrant: grants.read,
+    revoke: async () => "revoked",
+  });
+  if (!keys || !controller) throw new Error("synthetic fixture unavailable");
+  const sink = {
+    record: vi.fn<ReturnType<typeof createTrafficDrillStore>["record"]>(async (record) =>
+      record.identity ? "accepted" : "unknown",
+    ),
+  };
+  const metrics = new GatewayMetrics();
+  const cookies = new Map<string, string>();
+  const headers = {
+    host: new URL(origin).host,
+    origin,
+    "sec-fetch-site": "same-origin",
+    "x-od-synthetic-consent": gate,
+  };
+  const navigation = {
+    ...headers,
+    "user-agent": "Mozilla/5.0 Chrome/121.0 Safari/537.36",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+    accept: "text/html",
+    "x-od-drill-fault": "404",
+  };
+  const cookie = () => [...cookies.values()].join("; ");
+  try {
+    await observed(
+      {
+        deployment: "test",
+        shellDir: "/synthetic-fixture-no-files",
+        visitorConsent: { origin, gate, shared: { store: grants, ...keys } },
+        trafficDrillController: controller,
+        fetch: async () => new Response("fixture upstream", { status: 404 }),
+      },
+      async (base, events) => {
+        const post = async (path: string, action: IncomingHttpHeaders) => {
+          const result = await request(
+            base + path,
+            { ...headers, ...action, cookie: cookie() },
+            "POST",
+          );
+          for (const line of result["set-cookie"] ?? []) {
+            const pair = line.split(";", 1)[0] ?? "";
+            cookies.set(pair.split("=", 1)[0] ?? "", pair);
+          }
+        };
+        await request(base + "/auth/me", { host: headers.host });
+        await request(base + "/motion/editor", navigation);
+        await vi.waitFor(() => expect(sink.record).toHaveBeenCalledTimes(1));
+        expect(sink.record.mock.calls[0]?.[0]).toMatchObject({
+          completion: { status: 404, routeMatched: true, authState: "unknown" },
+          identity: null,
+        });
+        await post(VISITOR_CONSENT_PATH, { "x-od-consent-action": "accept" });
+        await post(SYNTHETIC_SESSION_CONTROL_PATH, {
+          "x-od-drill-action": "issue",
+          "x-od-drill-account": "synthetic-a",
+        });
+        await post(VISITOR_CONSENT_PATH, { "x-od-consent-action": "link" });
+        await post(SYNTHETIC_SESSION_CONTROL_PATH, {
+          "x-od-drill-action": "bind",
+          "x-od-drill-consent": "explicit",
+        });
+        await request(base + "/motion/editor", { ...navigation, cookie: cookie() });
+        await vi.waitFor(() => expect(sink.record).toHaveBeenCalledTimes(2));
+        await request(base + "/auth/me", {
+          ...navigation,
+          cookie: cookie(),
+          "sec-fetch-mode": "cors",
+          "sec-fetch-dest": "empty",
+          accept: "application/json",
+        });
+        await vi.waitFor(() => expect(sink.record).toHaveBeenCalledTimes(3));
+        const document = sink.record.mock.calls[1]?.[0];
+        const api = sink.record.mock.calls[2]?.[0];
+        expect(document).toMatchObject({
+          completion: { status: 404, routeId: "shell.document", authState: "authenticated" },
+          identity: { accountGeneration: 1 },
+        });
+        expect(api).toMatchObject({
+          completion: {
+            status: 404,
+            routeId: "proxy.auth",
+            errorOrigin: "gateway",
+            routeMatched: true,
+          },
+        });
+        expect(Boolean(document?.identity?.accountHash)).toBe(true);
+        expect(api?.identity?.accountHash === document?.identity?.accountHash).toBe(true);
+        await request(base + "/auth/me", {
+          ...navigation,
+          cookie: cookie(),
+          "sec-fetch-mode": "cors",
+          "sec-fetch-dest": "empty",
+          authorization: "Bearer synthetic-fixture-only",
+        });
+        await vi.waitFor(() => expect(sink.record).toHaveBeenCalledTimes(4));
+        expect(sink.record.mock.calls[3]?.[0]).toMatchObject({ identity: null });
+        const normal = JSON.stringify(events()) + metrics.render();
+        expect(normal.includes(gate)).toBe(false);
+        for (const pair of cookies.values())
+          expect(normal.includes(pair.split("=")[1] ?? "")).toBe(false);
+        for (const [record] of sink.record.mock.calls) {
+          expect(
+            [
+              record.identity?.visitorHash,
+              record.identity?.accountHash,
+              record.identity?.sessionHash,
+            ].every((value) => !value || !normal.includes(value)),
+          ).toBe(true);
+        }
+        expect(metrics.render()).toContain(
+          'od_traffic_drill_records_total{service="od-gateway",result="accepted"} 2',
+        );
+        expect(metrics.render()).toContain(
+          'od_traffic_drill_records_total{service="od-gateway",result="unknown"} 2',
+        );
+      },
+      sink,
+      metrics,
+    );
+  } finally {
+    controller.close();
+  }
+  let sanitized: Headers | undefined;
+  await observed(
+    {
+      deployment: "test",
+      fetch: async (incoming) => {
+        sanitized = incoming.headers;
+        return new Response("fixture");
+      },
+    },
+    async (base, events) => {
+      await request(base + "/auth/me", {
+        ...headers,
+        "x-od-drill-fault": "404",
+        cookie: cookie() + "; fixture_keep=1",
+      });
+      await request(base + SYNTHETIC_SESSION_CONTROL_PATH, headers, "POST");
+      await vi.waitFor(() => expect(events()).toHaveLength(2));
+      expect(sanitized?.has("x-od-drill-fault")).toBe(false);
+      expect(sanitized?.has("x-od-synthetic-consent")).toBe(false);
+      expect(sanitized?.get("cookie") === "fixture_keep=1").toBe(true);
+      expect(events()[1]?.status).toBe(404);
+    },
+  );
 });

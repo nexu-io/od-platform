@@ -13,7 +13,9 @@ import {
 import { statusBucket } from "./request-status.ts";
 import { classifyClient } from "./client-classifier.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
-import type { VerifiedSession } from "./session-observation.ts";
+import { trafficObservationRoute, type VerifiedSession } from "./session-observation.ts";
+import { identityKeyVersion, type SyntheticGate } from "../../../registry/visitor-consent.ts";
+import type { createTrafficDrillStore } from "./traffic-drill.ts";
 import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 
 type Outcome = "completed" | "aborted" | "stream_error";
@@ -25,12 +27,23 @@ interface RequestFacts {
   upstreamStatus: number | null;
   upstreamFailed: boolean;
   observeIdentity?: SessionObserver;
+  eventTimeMs: number;
+  trafficEnabled: boolean;
+  trafficGroup?: "document" | "api";
+  trafficGate?: Promise<SyntheticGate>;
   complete(outcome: Outcome, allowIdentity?: boolean): void;
 }
 type SessionObserver = (
   request: IncomingMessage,
   eventTimeMs: number,
+  gate?: SyntheticGate,
 ) => Promise<VerifiedSession> | undefined;
+type CaptureTrafficGate = (
+  request: Request,
+  eventTimeMs: number,
+  eligible: boolean,
+) => Promise<SyntheticGate>;
+type TrafficSink = Pick<ReturnType<typeof createTrafficDrillStore>, "record">;
 const pending = new Map<ServerResponse, RequestFacts>();
 const pendingPublications = new Set<() => void>();
 const noMatch = matchedRoute("");
@@ -39,20 +52,29 @@ export function noteGatewayIngress(
   html: () => boolean,
   contract: ReturnType<typeof gatewayRouteContract>,
   observeIdentity?: SessionObserver,
+  captureTrafficGate?: CaptureTrafficGate,
+  captureControl = false,
 ) {
   const facts = pending.get(c.env?.outgoing);
+  if (!facts && !captureTrafficGate) return;
+  const originalPath = new URL(c.req.url).pathname;
   if (facts) {
     if (observeIdentity) facts.observeIdentity = observeIdentity;
-    facts.intent = routeIntent(
-      c.req.path,
-      c.req.method,
-      html(),
-      new URL(c.req.url).pathname,
-      contract,
-    );
+    facts.intent = routeIntent(c.req.path, c.req.method, html(), originalPath, contract);
     facts.client = classifyClient(c.req.path, facts.intent.route_namespace, (name) =>
       c.req.header(name),
     );
+  }
+  const group = c.req.method === "GET" ? trafficObservationRoute(originalPath) : undefined;
+  if (captureTrafficGate && (captureControl || group)) {
+    const gate = captureTrafficGate(c.req.raw, facts?.eventTimeMs ?? Date.now(), true).catch(
+      () => ({ trustedSynthetic: false as const }),
+    );
+    if (facts?.trafficEnabled && group) {
+      facts.trafficGroup = group;
+      facts.trafficGate = gate;
+    }
+    return gate;
   }
 }
 export function gatewayRequestId(c: Context) {
@@ -64,6 +86,17 @@ export function noteGatewayRoute(c: Context, override?: SpecialRoute, product?: 
   if (!facts) return;
   facts.route = matchedRoute(routePath(c), override);
   if (product) facts.intent.product = boundedProduct(product);
+}
+
+export function noteGatewayDrillFault(c: Context, documentRouteEnabled: boolean) {
+  const facts = pending.get(c.env?.outgoing);
+  if (!facts?.trafficGroup) return;
+  if (facts.trafficGroup === "document") {
+    if (documentRouteEnabled && facts.intent.expected_route_id === "shell.document")
+      facts.route = matchedRoute("", "shell.document");
+  } else if (facts.intent.route_namespace === "auth") facts.route = matchedRoute("/auth/*");
+  else if (facts.intent.route_namespace === "motion_api")
+    facts.route = matchedRoute("/motion-api/*");
 }
 
 export function noteUpstreamResponse(c: Context, status: number | null) {
@@ -133,6 +166,7 @@ export function observeRequest(
   response: ServerResponse,
   release: string | undefined,
   metrics?: GatewayMetrics,
+  drill?: TrafficSink,
 ) {
   metrics?.admit();
   const started = performance.now();
@@ -148,6 +182,8 @@ export function observeRequest(
   const intent = routeIntent(path, request.method);
   const facts: RequestFacts = {
     requestId,
+    eventTimeMs: startedAtMs,
+    trafficEnabled: !!drill,
     intent,
     client: classifyClient(path, intent.route_namespace, (name) => {
       const value = request.headers[name];
@@ -202,34 +238,99 @@ export function observeRequest(
       alb_trace: null,
       trace_id: null,
     };
+    const writeStarted = performance.now();
     let published = false;
-    const flushUnknown = () => publish("unknown");
-    function publish(state: "authenticated" | "unknown") {
+    const unknown: VerifiedSession = { state: "unknown" };
+    const flushUnknown = () => publish(unknown);
+    function publish(result: VerifiedSession, gate?: SyntheticGate) {
       if (published) return;
       published = true;
       pendingPublications.delete(flushUnknown);
       const completed = {
         ...event,
-        auth_state: state,
-        auth_kind: state === "authenticated" ? "browser_session" : "unknown",
+        auth_state: result.state,
+        auth_kind: result.state === "authenticated" ? "browser_session" : "unknown",
         identity_coverage: "not_collected",
       };
       console.log(JSON.stringify(completed));
       metrics?.complete(completed);
+      if (!drill || !gate?.trustedSynthetic || !facts.trafficGroup || host !== "apps") return;
+      const g = gate.grant;
+      const keyVersion = identityKeyVersion(startedAtMs);
+      const account =
+        result.state === "authenticated" &&
+        result.keyVersion === keyVersion &&
+        result.checkedAtMs >= startedAtMs &&
+        result.checkedAtMs <= Date.now() &&
+        result.expiresAtMs > Date.now() &&
+        g?.accountLinkAllowed;
+      void drill
+        .record({
+          completion: {
+            env: "test",
+            service: "od-gateway",
+            eventKind: "completion",
+            requestId,
+            eventTimeMs: startedAtMs,
+            hostGroup: "apps",
+            routeGroup: facts.trafficGroup,
+            routeNamespace: event.route_namespace,
+            routeId: event.route_id,
+            expectedRouteId: event.expected_route_id,
+            routeMatched: event.route_matched,
+            status,
+            outcome,
+            errorOrigin: event.error_origin,
+            clientType: facts.client.classification_conflict ? "unknown" : event.client_type,
+            authState: account ? "authenticated" : "unknown",
+            authKind: account ? "browser_session" : "unknown",
+            keyVersion,
+          },
+          gate,
+          identity:
+            g && !facts.client.classification_conflict && event.client_type === "browser_likely"
+              ? {
+                  visitorHash: g.visitorHash,
+                  accountHash: account ? result.accountHash : null,
+                  sessionHash: account ? result.sessionHash : null,
+                  keyVersion,
+                  accountGeneration: account ? result.accountGeneration : null,
+                }
+              : null,
+        })
+        .then(
+          (written) => metrics?.trafficDrill(written, performance.now() - writeStarted),
+          () => metrics?.trafficDrill("unavailable", performance.now() - writeStarted),
+        );
     }
-    const identity =
+    const eligibleIdentity =
       allowIdentity &&
       outcome === "completed" &&
       event.error_origin === "gateway" &&
       facts.upstreamStatus === null &&
       facts.client.client_type === "browser_likely" &&
-      !facts.client.classification_conflict
-        ? facts.observeIdentity?.(request, startedAtMs)
-        : undefined;
+      !facts.client.classification_conflict;
+    if (drill && facts.trafficGate) {
+      pendingPublications.add(flushUnknown);
+      void facts.trafficGate
+        .then(async (gate) => {
+          let result: VerifiedSession | undefined;
+          try {
+            if (eligibleIdentity && gate.trustedSynthetic)
+              result = await facts.observeIdentity?.(request, startedAtMs, gate);
+          } catch {
+            result = unknown;
+          }
+          publish(result ?? unknown, gate);
+        })
+        .catch(flushUnknown);
+      return;
+    }
+    const identity = eligibleIdentity ? facts.observeIdentity?.(request, startedAtMs) : undefined;
     if (identity) {
       pendingPublications.add(flushUnknown);
-      void identity.then((result) => publish(result.state), flushUnknown);
-    } else publish("unknown");
+      void identity.then((result) => publish(result), flushUnknown);
+    } else publish(unknown);
   }
   response.once("finish", () => complete("completed"));
   response.once("close", () => complete(closeOutcome(response)));

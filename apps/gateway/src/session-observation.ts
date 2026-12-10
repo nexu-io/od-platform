@@ -2,21 +2,14 @@ import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { classifyClient } from "./client-classifier.ts";
 
-interface SessionGrant {
-  grantHash: string;
-  grantKeyVersion: number;
-  generation: number;
-  visitorHash: string;
-  keyVersion: number;
-  issuedAtMs: number;
-  absoluteExpiresAtMs: number;
-  expiresAtMs: number;
-  accountLinkAllowed: boolean;
-}
-
-export type SyntheticGate =
-  | { trustedSynthetic: false }
-  | { trustedSynthetic: true; grant: SessionGrant | null };
+import {
+  IDENTITY_EPOCH_MS as epochMs,
+  identityKeyVersion as analysisEpoch,
+  identityHashInput,
+  type Grant as SessionGrant,
+  type SyntheticGate,
+} from "../../../registry/visitor-consent.ts";
+export type { SyntheticGate } from "../../../registry/visitor-consent.ts";
 
 export type VerifiedSession =
   | { state: "unknown" }
@@ -46,8 +39,10 @@ const criticalApis = new Set([
   "/motion-api/account/summary",
   "/motion-api/account/workspaces",
 ]);
+export function trafficObservationRoute(path: string) {
+  return documents.has(path) ? "document" : criticalApis.has(path) ? "api" : undefined;
+}
 const hash = /^[a-f0-9]{64}$/u;
-const epochMs = 30 * 86_400_000;
 const session = /^om_session=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])$/u;
 const deadlineMs = 75;
 
@@ -66,8 +61,9 @@ function eligibleRoute(
     header("dnt") !== undefined
   )
     return false;
-  const document = documents.has(path);
-  if (!document && !criticalApis.has(path)) return false;
+  const group = trafficObservationRoute(path);
+  if (!group) return false;
+  const document = group === "document";
   const client = classifyClient(path, document ? "motion_web" : "motion_api", header);
   if (client.client_type !== "browser_likely" || client.classification_conflict) return false;
   if (document)
@@ -120,7 +116,7 @@ function validGrant(grant: SessionGrant, eventTimeMs: number, now: number) {
     positive(grant.generation) &&
     positive(eventTimeMs) &&
     eventTimeMs <= now &&
-    grant.keyVersion === 1 + Math.floor(eventTimeMs / epochMs) &&
+    grant.keyVersion === analysisEpoch(eventTimeMs) &&
     positive(grant.issuedAtMs) &&
     grant.issuedAtMs <= eventTimeMs &&
     positive(grant.absoluteExpiresAtMs) &&
@@ -349,10 +345,6 @@ function isSyntheticSessionToken(token: string) {
   );
 }
 
-function analysisEpoch(time: number) {
-  return 1 + Math.floor(time / epochMs);
-}
-
 /** @internal The isolated synthetic drill imports this; normal gateway startup does not. */
 export function createSyntheticSessionAuthority(settings: SyntheticAuthoritySettings) {
   if (
@@ -385,7 +377,7 @@ export function createSyntheticSessionAuthority(settings: SyntheticAuthoritySett
       .update(JSON.stringify(["od-traffic-key-v1", "test", purpose, version]))
       .digest();
     return createHmac("sha256", epochKey)
-      .update(JSON.stringify(["od-traffic-v1", "test", purpose, version, "motion-synthetic", id]))
+      .update(identityHashInput(purpose, version, "motion-synthetic", id))
       .digest("hex");
   }
 
@@ -608,7 +600,6 @@ interface SyntheticControllerSettings extends SyntheticAuthoritySettings {
   revoke(target: AccountRevocation, signal: AbortSignal): Promise<"revoked" | "unavailable">;
 }
 
-/** @internal Reserved path for the fixed Test drill controller. */
 export const SYNTHETIC_SESSION_CONTROL_PATH = "/__od/traffic-drill/session";
 const privateHeaders = { "Cache-Control": "private, no-store" };
 
@@ -633,7 +624,6 @@ function fixtureCookie(cookie: string) {
     : { state: "other" as const };
 }
 
-/** @internal Fixed Test proxy sanitation also runs after the fixture is closed. */
 export function stripSyntheticSession(headers: Headers) {
   for (const name of Array.from(headers.keys()))
     if (name.startsWith("x-od-drill-")) headers.delete(name);
@@ -658,7 +648,6 @@ export function stripSyntheticSession(headers: Headers) {
   else headers.delete("cookie");
 }
 
-/** @internal Consumed by the fixed Test joint controller; no default route registration. */
 export function createSyntheticSessionController(settings: SyntheticControllerSettings) {
   const created = createSyntheticSessionAuthority(settings);
   if (!created) return;
