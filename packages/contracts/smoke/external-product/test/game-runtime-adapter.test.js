@@ -144,3 +144,33 @@ it("fails closed if runtime reader throws and emits no caller-provided fields", 
   };
   expect(adapter.decision()).toEqual({ value: false, reason: "ERROR" });
 });
+
+it.each([undefined, "", "invalid/node", ".example"])(
+  "rejects invalid pinned node %j before reading",
+  (badNode) => {
+    const readFeatureDecision = vi.fn(() => ({ ...enabled.reply, nodeId: badNode }));
+    const report = vi.fn();
+    const adapter = createRuntimeFixtureAdapter(
+      { readFeatureDecision },
+      badNode,
+      () => time,
+      report,
+    );
+    expect(adapter.decision()).toEqual({ value: false, reason: "ERROR" });
+    expect(readFeatureDecision).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  },
+);
+
+it("does not advance the generation watermark on an expired reply", () => {
+  let reply = { ...enabled.reply, generation: enabled.reply.generation + 100, expiresAt: time };
+  const adapter = createRuntimeFixtureAdapter(
+    { readFeatureDecision: () => reply },
+    nodeId,
+    () => time,
+    vi.fn(),
+  );
+  expect(adapter.decision().value).toBe(false);
+  reply = enabled.reply;
+  expect(adapter.decision().value).toBe(true);
+});

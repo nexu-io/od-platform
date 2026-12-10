@@ -56,7 +56,7 @@ export function createRuntimeFixtureAdapter(
     try {
       if (!host?.readFeatureDecision) return disabled;
       const reply = parseReply(host.readFeatureDecision(nodeId), nodeId);
-      if (!reply) return error;
+      if (!reply || !(at < reply.expiresAt)) return error;
       if (
         previous &&
         (reply.generation < previous.generation ||
@@ -64,7 +64,7 @@ export function createRuntimeFixtureAdapter(
       )
         return error;
       previous = { generation: reply.generation, digest: reply.digest };
-      return at < reply.expiresAt ? reply.decision : error;
+      return reply.decision;
     } catch {
       return error;
     }
@@ -72,6 +72,8 @@ export function createRuntimeFixtureAdapter(
   return {
     decision(): FeatureDecision {
       if (disposed) return { ...disabled };
+      if (typeof nodeId !== "string" || !/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/.test(nodeId))
+        return { ...error };
       let at: number;
       try {
         at = now();
