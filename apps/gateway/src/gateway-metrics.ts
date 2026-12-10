@@ -92,7 +92,9 @@ export class GatewayMetrics {
     const groupProduct = allowed.products.includes(event.product) ? event.product : "other";
     const route = boundedRouteId(event.route_id);
     const readable =
-      (route.startsWith("gateway.") && route !== "gateway.draining") ||
+      (route.startsWith("gateway.") &&
+        route !== "gateway.draining" &&
+        route !== "gateway.visitor_consent") ||
       route.startsWith("shell.") ||
       route === "motion.release_asset" ||
       route === "preview.frontend";

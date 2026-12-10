@@ -15,7 +15,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readShellHeaders } from "./env.ts";
+import { readShellHeaders, readVisitorConsentSettings } from "./env.ts";
 
 const main = fileURLToPath(new URL("main.ts", import.meta.url));
 
@@ -398,4 +398,21 @@ it("refuses to enable the DynamoDB pointer reader in production before listening
   expect(run.stdout).toBe("");
   expect(run.stderr).toContain("DynamoDB pointers require test deployment");
   expect(run.code).toBe(1);
+});
+
+describe("gateway startup: visitor consent settings", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("requires an explicit enable flag and both origin and synthetic gate", () => {
+    vi.stubEnv("OD_VISITOR_CONSENT_ENABLED", undefined);
+    vi.stubEnv("OD_VISITOR_CONSENT_ORIGIN", "https://apps-test.powerformer.net");
+    vi.stubEnv("OD_VISITOR_CONSENT_GATE", undefined);
+    expect(readVisitorConsentSettings()).toBeUndefined();
+    vi.stubEnv("OD_VISITOR_CONSENT_ENABLED", "1");
+    expect(readVisitorConsentSettings()).toBeUndefined();
+    vi.stubEnv("OD_VISITOR_CONSENT_GATE", "synthetic-test-placeholder");
+    expect(readVisitorConsentSettings()?.origin).toBe("https://apps-test.powerformer.net");
+    vi.stubEnv("OD_VISITOR_CONSENT_ENABLED", "0");
+    expect(readVisitorConsentSettings()).toBeUndefined();
+  });
 });
