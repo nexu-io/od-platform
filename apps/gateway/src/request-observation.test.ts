@@ -1,4 +1,7 @@
 import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, get, type IncomingHttpHeaders } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
@@ -53,7 +56,9 @@ it("emits a privacy-minimized completed event with a bounded host", async () => 
     expect(JSON.stringify(events())).not.toContain("FAKE_PRIVATE_ID");
     expect(events()).toMatchObject([
       {
-        event: "http_request_lifecycle",
+        event: "http_request_completed",
+        route_id: "gateway.health",
+        route_matched: true,
         route_namespace: "shell",
         expected_route_id: "gateway.health",
         host_group: "apps",
@@ -85,7 +90,9 @@ it("distinguishes a client abort before headers", async () => {
       client.destroy();
       try {
         await vi.waitFor(() =>
-          expect(events()).toMatchObject([{ outcome: "aborted", status: null }]),
+          expect(events()).toMatchObject([
+            { route_id: "gateway.feature", route_matched: true, outcome: "aborted", status: null },
+          ]),
         );
       } finally {
         release.resolve();
@@ -159,4 +166,90 @@ it.each(["disconnect", "stream_error"])("finalizes pipelined responses on %s", a
       }
     },
   );
+});
+
+it("records actual handler matches without making unknown routes or upstream failures look successful", async () => {
+  await observed(
+    {
+      motionStore: "/unused",
+      upstreamTimeoutMs: 20,
+      fetch: async (req) =>
+        new URL(req.url).pathname.endsWith("/timeout")
+          ? new Promise<Response>((_, reject) =>
+              req.signal.addEventListener("abort", () => reject(new Error("deadline")), {
+                once: true,
+              }),
+            )
+          : new Response(null, { status: 404 }),
+    },
+    async (base, events) => {
+      for (const path of [
+        "/motion/editor/FAKE_PRIVATE_ID",
+        "/api/motion/projects/FAKE_PRIVATE_ID",
+        "/api/disabled/FAKE_PRIVATE_ID",
+        "/__od/motion/FAKE_PRIVATE_ID/entry.js",
+        "/api/motion/timeout",
+      ])
+        await request(base + path);
+      expect(JSON.stringify(events())).not.toContain("FAKE_PRIVATE_ID");
+      const keys = "route_id route_matched status upstream_status error_origin".split(" ");
+      expect(events().map((e) => keys.map((key) => e[key]))).toEqual([
+        ["unmatched", false, 404, null, "gateway"],
+        ["proxy.api", true, 404, 404, "upstream"],
+        ["unmatched", false, 404, null, "gateway"],
+        ["unmatched", false, 404, null, "gateway"],
+        ["proxy.api", true, 504, null, "upstream"],
+      ]);
+      expect(events()[0]).toMatchObject({
+        route_namespace: "motion_web",
+        expected_route_id: "shell.document",
+      });
+    },
+  );
+});
+
+it("attributes document errors, static assets, preview and drain to their handlers", async () => {
+  const shellDir = await mkdtemp(join(tmpdir(), "gateway-observed-"));
+  await writeFile(join(shellDir, "index.html"), "<html><body>fixture</body></html>");
+  await mkdir(join(shellDir, "assets"));
+  await writeFile(join(shellDir, "assets/app-12345678.js"), "fixture");
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  let draining = false;
+  try {
+    await observed(
+      {
+        deployment: "test",
+        shellDir,
+        isDraining: () => draining,
+        campaignClock: () => {
+          throw new Error("fixture");
+        },
+        prFrontendPreview: async () => new Response("preview"),
+      },
+      async (base, events) => {
+        for (const path of [
+          "/motion/editor/project",
+          "/assets/app-12345678.js",
+          "/assets/missing-12345678.js",
+        ])
+          await request(base + path);
+        await request(base + "/__od/preview/index.html", {
+          host: "od-pr-123.test.powerformer.net",
+        });
+        draining = true;
+        await request(base + "/__od/registry");
+        const keys = "route_id route_matched status route_namespace expected_route_id".split(" ");
+        expect(events().map((e) => keys.map((key) => e[key]))).toEqual([
+          ["shell.document", true, 500, "motion_web", "shell.document"],
+          ["shell.asset", true, 200, "assets", null],
+          ["unmatched", false, 404, "assets", null],
+          ["preview.frontend", true, 200, "preview", null],
+          ["gateway.draining", true, 503, "shell", "gateway.registry"],
+        ]);
+      },
+    );
+  } finally {
+    errors.mockRestore();
+    await rm(shellDir, { recursive: true, force: true });
+  }
 });

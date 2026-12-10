@@ -8,6 +8,7 @@ import {
   PR_PREVIEW_HOST,
   PR_PREVIEW_PATH,
 } from "../../../registry/pr-preview.ts";
+import { noteGatewayRoute } from "./request-observation.ts";
 
 export interface PreviewRoutes<E extends Env> {
   host: string;
@@ -48,6 +49,7 @@ export function registerPreviewRoutes<E extends Env>(
       url.host !== PR_PREVIEW_HOST
     ) {
       if (!reserved) return c.text("404 Not Found", 404, PRIVATE_HEADERS);
+      noteGatewayRoute(c, "preview.frontend");
       return frontend(c.req.raw);
     }
 

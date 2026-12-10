@@ -2,15 +2,27 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import type { Context } from "hono";
-import { routeIntent, gatewayRouteContract } from "./request-routes.ts";
+import { routePath } from "hono/route";
+import {
+  routeIntent,
+  gatewayRouteContract,
+  boundedProduct,
+  matchedRoute,
+  type SpecialRoute,
+} from "./request-routes.ts";
+import { statusBucket } from "./request-status.ts";
 import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 
 type Outcome = "completed" | "aborted" | "stream_error";
 interface RequestFacts {
   intent: ReturnType<typeof routeIntent>;
+  route: ReturnType<typeof matchedRoute>;
+  upstreamStatus: number | null;
+  upstreamFailed: boolean;
   complete(outcome: Outcome): void;
 }
 const pending = new Map<ServerResponse, RequestFacts>();
+const noMatch = matchedRoute("");
 export function noteGatewayIngress(
   c: Context,
   html: () => boolean,
@@ -26,6 +38,21 @@ export function noteGatewayIngress(
       contract,
     );
 }
+export function noteGatewayRoute(c: Context, override?: SpecialRoute, product?: string) {
+  const facts = pending.get(c.env?.outgoing);
+  if (!facts) return;
+  facts.route = matchedRoute(routePath(c), override);
+  if (product) facts.intent.product = boundedProduct(product);
+}
+
+export function noteUpstreamResponse(c: Context, status: number | null) {
+  const facts = pending.get(c.env?.outgoing);
+  if (facts) {
+    facts.upstreamStatus = status;
+    facts.upstreamFailed = status === null;
+  }
+}
+
 const sockets = new WeakMap<Socket, { responses: Set<ServerResponse>; close: () => void }>();
 
 function observeSocket(socket: Socket, response: ServerResponse) {
@@ -93,7 +120,13 @@ export function observeRequest(
   const path = target.startsWith("/")
     ? (target.split("?", 1)[0] ?? "")
     : (URL.parse(target)?.pathname ?? "");
-  const facts: RequestFacts = { intent: routeIntent(path, request.method), complete };
+  const facts: RequestFacts = {
+    intent: routeIntent(path, request.method),
+    route: noMatch,
+    upstreamStatus: null,
+    upstreamFailed: false,
+    complete,
+  };
   pending.set(response, facts);
   const detachSocket = observeSocket(request.socket, response);
   let done = false;
@@ -102,25 +135,49 @@ export function observeRequest(
     done = true;
     pending.delete(response);
     detachSocket();
-    console.log(
-      JSON.stringify({
-        schema_version: 1,
-        event: "http_request_lifecycle",
-        env: "test",
-        service: "od-gateway",
-        host_group: host,
-        release: release ?? null,
-        timestamp: new Date().toISOString(),
-        request_started_at: startedAt,
-        ...facts.intent,
-        request_id: requestId,
-        method,
-        status: response.headersSent ? response.statusCode : null,
-        outcome,
-        duration_ms: performance.now() - started,
-        identity_coverage: "not_collected",
-      }),
-    );
+    const status = response.headersSent ? response.statusCode : null;
+    const completedAt = Date.now();
+    const event = {
+      schema_version: 1,
+      event: "http_request_completed",
+      env: "test",
+      service: "od-gateway",
+      host_group: host,
+      release: release ?? null,
+      timestamp: new Date(completedAt).toISOString(),
+      event_time_ms: completedAt,
+      request_started_at: startedAt,
+      ...facts.intent,
+      ...facts.route,
+      request_id: requestId,
+      method,
+      status,
+      status_bucket: statusBucket(status),
+      upstream_status: facts.upstreamStatus,
+      outcome,
+      duration_ms: performance.now() - started,
+      error_origin: facts.upstreamFailed
+        ? "upstream"
+        : status !== null && status >= 400
+          ? facts.upstreamStatus === status
+            ? "upstream"
+            : "gateway"
+          : outcome === "completed"
+            ? "none"
+            : "unknown",
+      classifier_version: 0,
+      client_type: "unknown",
+      client_evidence: "unknown",
+      classification_conflict: false,
+      bot_signal: "unavailable",
+      auth_state: "unknown",
+      auth_kind: "unknown",
+      identity_coverage: "not_collected",
+      cf_ray: null,
+      alb_trace: null,
+      trace_id: null,
+    };
+    console.log(JSON.stringify(event));
   }
   response.once("finish", () => complete("completed"));
   response.once("close", () => complete(closeOutcome(response)));
