@@ -629,6 +629,48 @@ it.each([
   ).toEqual(transition === "A-A" ? [["plus", "max"]] : []);
 });
 
+it("attributes a Motion checkout return to Motion after the shell home switches to Game", async () => {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+  vi.stubGlobal("document", { addEventListener() {} });
+  const { billing, options, track, view } = fixture();
+  const motion = { name: "motion", trackingProduct: "openmotion" };
+  expect(await billing.openCheckout({ hookId: "header_pricing", entryId }, motion)).toEqual({
+    ok: true,
+    data: { opened: true },
+  });
+  expect(JSON.parse(options.storage.get("billing.pending-checkout", "session")!)).toMatchObject({
+    product: "openmotion",
+    fields: { entry_id: entryId, user_plan: "plus" },
+    scope: { accountId: "one", workspaceId: "A" },
+  });
+  view.billing.plan = "max";
+  const hosted = createBilling({
+    ...options,
+    homeProduct: () => ({ name: "game", trackingProduct: "opengame" }),
+  });
+  hosted.start();
+  await vi.waitFor(() => expect(options.catalogChanged).toHaveBeenCalledOnce());
+  expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+  const revalidate = vi.spyOn(options.session, "revalidate").mockImplementation(() => {});
+  hosted.focus();
+  await vi.waitFor(() => expect(revalidate).toHaveBeenCalledOnce());
+  expect(options.catalogChanged).toHaveBeenCalledOnce();
+  expect(
+    track.mock.calls.filter(([, event]) => event.event === "entitlement_refresh_result"),
+  ).toEqual([
+    [
+      "openmotion",
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          entry_id: entryId,
+          plan_before: "plus",
+          plan_after: "max",
+        }),
+      }),
+    ],
+  ]);
+});
+
 it("compares the plan from the click even when the same workspace refreshes during configuration", async () => {
   const gate = Promise.withResolvers<Response>();
   vi.stubGlobal("fetch", () => gate.promise);
