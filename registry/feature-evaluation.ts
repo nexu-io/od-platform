@@ -100,7 +100,7 @@ export function createTestFlagProvider(bytes: string, registration: Registration
       try {
         time = now();
       } catch {
-        return { value: false, reason: "ERROR" };
+        return decision("ERROR");
       }
       if ("error" in snapshot || !Number.isFinite(time) || !(time < snapshot.expiresAt))
         return decision("ERROR");
