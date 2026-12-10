@@ -17,8 +17,8 @@ import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
 import { digest, readMotionHost } from "./motion-metadata.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
-import { initialPointer, type CurrentPointer } from "./pointers/model.ts";
-import { readMotionFilePointer } from "./pointers/file.ts";
+import { initialPointer, readState, type CurrentPointer } from "./pointers/model.ts";
+import { FilePointerStore, readMotionFilePointer } from "./pointers/file.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
 const loading = { version: "1", html: '<div role="status">Opening…</div>', css: "" };
@@ -76,12 +76,13 @@ async function writeJson(file: string, data: unknown) {
 async function artifact(
   root: string,
   metadata: typeof body & { manifest: { od: { app: { loading?: typeof loading } } } },
+  content = payload,
 ) {
   const version = digest(JSON.stringify(metadata));
   const artifactDir = join(root, version);
   await mkdir(join(artifactDir, "files"), { recursive: true });
   await writeJson(join(artifactDir, "release.json"), { ...metadata, version });
-  await writeFile(join(artifactDir, "files", "App.js"), payload);
+  await writeFile(join(artifactDir, "files", "App.js"), content);
   await writeFile(join(artifactDir, "files", "app.css"), "");
   await writeFile(join(artifactDir, "files", "clip.m4a"), audio);
   return { version, artifactDir };
@@ -739,6 +740,7 @@ it("manages a Game release separately, rejecting cross-app artifacts and unverif
   await writeJson(registryFile, {
     ...registry,
     products: [...registry.products, { name: "game", serviceUrl: "http://game.example" }],
+    appDelivery: ["game"],
   });
   const motion = await artifact(temp.path, body);
   const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
@@ -789,4 +791,211 @@ it("manages a Game release separately, rejecting cross-app artifacts and unverif
     emergencyFallback: a.version,
   });
   expect(await readFile(join(store, "releases", b.version, "files/App.js"), "utf8")).toBe(payload);
+}, 15_000);
+
+function fileCurrentReader(store: FilePointerStore): CurrentPointerReader {
+  return async () => {
+    const { audit: _, ...current } = await store.read();
+    return current;
+  };
+}
+
+it("binds independent App generations across two gateways and retains both Game graphs", async () => {
+  using temp = tempDirectory("od-multi-app-release-");
+  const shellDir = join(temp.path, "shell");
+  const motionStore = join(temp.path, "motion");
+  const appStore = join(temp.path, "apps");
+  const gameStore = join(appStore, "game");
+  await host(shellDir, "19.2.9");
+  await writeFile(
+    join(shellDir, "index.html"),
+    '<head><meta charset="UTF-8"></head><div id="root"></div>',
+  );
+  const fingerprint = readMotionHost(
+    JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
+  ).fingerprint;
+  const motion = await artifact(join(motionStore, "releases"), body);
+  const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
+  const a = await artifact(join(gameStore, "releases"), gameBody);
+  const nextPayload = payload + "\nexport const version = 2;";
+  const b = await artifact(
+    join(gameStore, "releases"),
+    {
+      ...gameBody,
+      source: "b".repeat(40),
+      files: { ...gameBody.files, "App.js": digest(nextPayload) },
+    },
+    nextPayload,
+  );
+  const motionWriter = new FilePointerStore(motionStore, { environment: "test", app: "motion" });
+  const gameWriter = new FilePointerStore(gameStore, { environment: "test", app: "game" });
+  const change = {
+    actor: "test",
+    reason: "fixture release",
+    at: new Date().toISOString(),
+    source: "release" as const,
+  };
+  const state = {
+    ...readState(await gameWriter.read()),
+    stable: b.version,
+    emergencyFallback: a.version,
+    hostFingerprint: [fingerprint],
+    approval: "test",
+  };
+  await motionWriter.compareAndSwap(
+    0,
+    { ...state, stable: motion.version, emergencyFallback: "b4" },
+    change,
+  );
+  await gameWriter.compareAndSwap(0, state, change);
+  const gateway = (motionPointer = fileCurrentReader(motionWriter)) =>
+    createGateway({
+      deployment: "test",
+      registry: {
+        ...registry,
+        products: [...registry.products, { name: "game", serviceUrl: "http://game.example" }],
+        appDelivery: ["game"],
+      },
+      shellDir,
+      motionStore,
+      motionPointer,
+      appStore,
+      appPointers: new Map([["game", fileCurrentReader(gameWriter)]]),
+    });
+  const replicas = [gateway(), gateway()];
+  const verify = async (generation: number, version: string) => {
+    await Promise.all(
+      replicas.map(async (replica) => {
+        const response = await replica.request("/game/app/");
+        expect(response.status).toBe(200);
+        const html = await response.text();
+        expect(html.match(/type="importmap"/g)).toHaveLength(1);
+        expect(html).toContain(`"@od/game":"/__od/releases/game/${version}/App.js"`);
+        expect(html).toContain(`"@od/motion":"${MOTION_RELEASES_PATH}${motion.version}/App.js"`);
+        for (const [name, expected, expectedVersion] of [
+          ["game", generation, version],
+          ["motion", 1, motion.version],
+        ] as const) {
+          const config = new RegExp(`id="od-${name}-release">([^<]+)</script>`).exec(html)?.[1];
+          expect(JSON.parse(config ?? "null")).toMatchObject({
+            generation: expected,
+            version: expectedVersion,
+          });
+        }
+      }),
+    );
+  };
+  await verify(1, b.version);
+  const rollbackStarted = performance.now();
+  await gameWriter.compareAndSwap(1, { ...state, stable: a.version }, change);
+  await vi.waitFor(() => verify(2, a.version), { timeout: 5000, interval: 50 });
+  const rollbackMs = performance.now() - rollbackStarted;
+  await gameWriter.compareAndSwap(2, state, change);
+  await vi.waitFor(() => verify(3, b.version), { timeout: 5000, interval: 50 });
+  const started = performance.now();
+  await gameWriter.compareAndSwap(3, { ...state, kill: true }, { ...change, source: "guard" });
+  await vi.waitFor(() => verify(4, a.version), { timeout: 5000, interval: 50 });
+  const killMs = performance.now() - started;
+  expect(killMs).toBeLessThan(5_000);
+  console.log(
+    JSON.stringify({
+      fixture: "local-dual-gateway",
+      rollbackMs,
+      killMs,
+      motionVersion: motion.version,
+      gameN: b.version,
+      gamePrevious: a.version,
+    }),
+  );
+  expect((await motionWriter.read()).generation).toBe(1);
+  for (const replica of replicas) {
+    const response = await replica.request(`/__od/releases/game/${b.version}/App.js`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(nextPayload);
+    expect((await replica.request(`/__od/releases/game/${motion.version}/App.js`)).status).toBe(
+      404,
+    );
+  }
+  const unavailableMotion = gateway(async () => {
+    throw new Error("Motion pointer unavailable");
+  });
+  const gameDocument = await unavailableMotion.request("/game/app/");
+  expect(gameDocument.status).toBe(200);
+  const gameHtml = await gameDocument.text();
+  expect(gameHtml).toContain(`"@od/game":"/__od/releases/game/${a.version}/App.js"`);
+  expect(gameHtml).toContain('id="od-motion-release">null</script>');
+  expect(gameHtml).not.toContain('"@od/motion"');
+  expect((await unavailableMotion.request("/motion/explore")).status).toBe(503);
+}, 20_000);
+
+it("does not substitute a packaged Game graph on an unavailable pointer", async () => {
+  using temp = tempDirectory("od-game-unavailable-");
+  const shellDir = temp.path;
+  const options = {
+    registry: {
+      products: [...registry.products, { name: "game", serviceUrl: "http://game.example" }],
+      appDelivery: ["game"],
+    },
+    shellDir,
+    fetch: async () =>
+      new Response(null, { status: 301, headers: { location: "/studios/game/old-id" } }),
+    appStore: temp.path,
+    appPointers: new Map([
+      [
+        "game",
+        async () => {
+          throw new Error("pointer unavailable");
+        },
+      ],
+    ]),
+  };
+  await writeFile(
+    join(shellDir, "index.html"),
+    '<head><meta charset="UTF-8"></head><div id="root"></div>',
+  );
+  expect(() =>
+    createGateway({
+      ...options,
+      deployment: "prod",
+    }),
+  ).toThrow("requires Test");
+  const gateway = createGateway({
+    ...options,
+    deployment: "test",
+  });
+  const motion = await gateway.request("/motion/explore");
+  expect(motion.status).toBe(200);
+  expect(await motion.text()).toContain('id="od-game-release">null</script>');
+  expect((await gateway.request("/game/app/")).status).toBe(503);
+  const bookmark = await gateway.request("/game/old-id", { headers: { Accept: "text/html" } });
+  expect(bookmark.status).toBe(301);
+  expect(bookmark.headers.get("location")).toBe("/studios/game/old-id");
+  await writeJson(join(shellDir, STARTUP_ASSET), {
+    game: { loading, preload: ["/assets/Game-AAAAAAAA.js"] },
+  });
+  const gameFirst = { ...options.registry, products: options.registry.products.toReversed() };
+  const explicitHome = createGateway({
+    ...options,
+    registry: { ...gameFirst, home: "/game/app/" },
+    deployment: "test",
+  });
+  for (const path of ["/", "//"]) {
+    expect((await explicitHome.request(path)).status).toBe(503);
+  }
+  const settings = await explicitHome.request("/?page=settings&section=account");
+  expect(settings.status).toBe(200);
+  const settingsHtml = await settings.text();
+  expect(settingsHtml).not.toContain("Game-AAAAAAAA.js");
+  expect(settingsHtml).not.toContain('data-od-startup="game"');
+  const implicitHome = createGateway({ ...options, registry: gameFirst, deployment: "test" });
+  expect((await implicitHome.request("/")).status).toBe(503);
+  await writeJson(join(shellDir, STARTUP_ASSET), {
+    game: { loading, preload: ["/assets/Game-AAAAAAAA.js"] },
+    motion: { loading, preload: ["/assets/Motion-AAAAAAAA.js"] },
+  });
+  const motionHome = await implicitHome.request("/");
+  expect(motionHome.status).toBe(200);
+  const homeHtml = await motionHome.text();
+  expect(homeHtml).toContain("Motion-AAAAAAAA.js");
+  expect(homeHtml).not.toContain("Game-AAAAAAAA.js");
 });

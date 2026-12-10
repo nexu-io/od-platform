@@ -3,6 +3,7 @@ import type { ProductModule } from "@opendesignai/contracts";
 import { shellOffer } from "../shell.ts";
 import { buildCatalog, displayName, isLoadable, localize, navLinks } from "./catalog.ts";
 import { loadProductModule, type ProductLoad } from "./load.ts";
+import { remoteLoader } from "./remote-loader.ts";
 import { packageLoader, type PackageProduct, type ProductLoader } from "./sources.ts";
 
 const OFFER = shellOffer();
@@ -182,3 +183,23 @@ describe("display texts", () => {
     expect(navLinks(bare!, "en")).toEqual([]);
   });
 });
+
+it.each(["game", "motion"])(
+  "honors a document-bound unavailable %s instead of falling back to its package",
+  (unavailable) => {
+    const doc = {
+      getElementById: (id: string) =>
+        id === `od-${unavailable}-release` ? { textContent: "null" } : null,
+      defaultView: { HTMLScriptElement: { supports: () => true } },
+    } as unknown as Document;
+    const products = buildCatalog(
+      [{ name: "game" }, { name: "motion" }],
+      [remoteLoader(doc), packageLoader([pkg(manifest("game")), pkg(manifest("motion"))])],
+      OFFER,
+    );
+    for (const product of products) {
+      expect(product.source?.kind).toBe(product.name === unavailable ? "remote" : "package");
+      expect(isLoadable(product)).toBe(product.name !== unavailable);
+    }
+  },
+);

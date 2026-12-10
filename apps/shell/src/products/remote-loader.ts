@@ -3,15 +3,13 @@ import {
   isRecord,
   isReleaseFile,
   isReleaseVersion,
-  MOTION_ENTRY,
-  MOTION_RELEASE_SCRIPT,
   motionReleaseBase,
+  releaseScriptId,
+  releaseEntry,
 } from "../../../../registry/motion-delivery.ts";
 import type { ProductLoader } from "./sources.ts";
 
 export function remoteLoader(doc: Document): ProductLoader {
-  const release = readRelease(doc);
-  const specifier = MOTION_ENTRY;
   const styles = new Map<string, Promise<void>>();
   function stylesheet(href: string) {
     const pending = styles.get(href);
@@ -36,34 +34,44 @@ export function remoteLoader(doc: Document): ProductLoader {
     return loading;
   }
   return {
-    sourceFor: ({ name }) =>
-      name === MOTION_PRODUCT && release
-        ? {
-            kind: "remote",
-            manifest: release.manifest,
-            version: release.version,
-            async load(expose) {
-              if (expose !== "./App") throw new Error("Unsupported Motion mount entry.");
-              const [module] = await Promise.all([
-                import(/* @vite-ignore */ specifier),
-                ...release.styles.map(stylesheet),
-              ]);
-              return module;
-            },
-          }
-        : undefined,
+    sourceFor: ({ name }) => {
+      const node = doc.getElementById(releaseScriptId(name));
+      if (!node) return;
+      const release = readRelease(doc, node, name);
+      if (!release) {
+        if (name === MOTION_PRODUCT && node.textContent?.trim() !== "null") return;
+        return {
+          kind: "remote",
+          manifest: null,
+          load: () => Promise.reject(new Error("App release unavailable")),
+        };
+      }
+      const specifier = releaseEntry(name);
+      return {
+        kind: "remote",
+        manifest: release.manifest,
+        version: release.version,
+        async load(expose) {
+          if (expose !== "./App") throw new Error("Unsupported product mount entry.");
+          const [module] = await Promise.all([
+            import(/* @vite-ignore */ specifier),
+            ...release.styles.map(stylesheet),
+          ]);
+          return module;
+        },
+      };
+    },
   };
 }
 
-function readRelease(doc: Document) {
+function readRelease(doc: Document, node: HTMLElement, name: string) {
   if (!doc.defaultView?.HTMLScriptElement.supports?.("importmap")) return;
-  const node = doc.getElementById(MOTION_RELEASE_SCRIPT);
-  if (!node?.textContent) return;
+  if (!node.textContent) return;
   try {
     const value: unknown = JSON.parse(node.textContent);
     if (!isRecord(value) || !isReleaseVersion(value.version) || !Array.isArray(value.styles))
       return;
-    const base = motionReleaseBase(value.version);
+    const base = motionReleaseBase(value.version, name);
     const styles = value.styles as unknown[];
     if (
       !styles.every(

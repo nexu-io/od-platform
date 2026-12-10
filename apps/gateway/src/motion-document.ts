@@ -1,9 +1,9 @@
 import { isProductRoute, productBasePath } from "@opendesignai/contracts";
 import {
-  MOTION_ENTRY,
-  MOTION_PRODUCT,
-  MOTION_RELEASE_SCRIPT,
   motionReleaseBase,
+  releaseScriptId,
+  releaseEntry,
+  MOTION_PRODUCT,
   type MotionDocumentRelease,
   type SharedSpecifier,
 } from "../../../registry/motion-delivery.ts";
@@ -25,11 +25,21 @@ export function motionStartupReader(
   shell: string,
   registry: PublishedRegistry,
   pointer?: CurrentPointerReader,
+  app: string = MOTION_PRODUCT,
 ) {
   const service = registry.services?.product;
   const read =
     pointer &&
-    refreshingPointer(pointer, (current) => resolveMotion(store, shell, service, current));
+    refreshingPointer(
+      pointer,
+      async (current) => {
+        if (current.app !== app) throw new Error("App pointer identity mismatch");
+        const graph = await resolveMotion(store, shell, service, current, false, app);
+        return graph && { ...graph, generation: current.generation };
+      },
+      undefined,
+      app === MOTION_PRODUCT ? Infinity : 5_000,
+    );
   return read ?? (() => activeMotion(store, shell, service));
 }
 
@@ -40,44 +50,47 @@ export function motionDocumentHead(
   registry: PublishedRegistry,
   location: URL,
   redirect: Redirect | null,
+  app: string,
+  target: string | undefined,
 ) {
   if (!snapshot) return;
   if ("mismatch" in snapshot) {
     return "mismatch" as const;
   }
   const { release, host } = snapshot;
-  const base = motionReleaseBase(release.version);
+  const base = motionReleaseBase(release.version, app);
   const url = (file: string) => base + file;
   const map = {
-    imports: { [MOTION_ENTRY]: url(release.entry) },
+    imports: { [releaseEntry(app)]: url(release.entry) },
     scopes: {
       [base]: Object.fromEntries(
         Object.entries(host.imports).map(([name, asset]) => [name, asset.url]),
       ),
     },
   };
-  const config: MotionDocumentRelease = {
+  const config: MotionDocumentRelease & { generation?: number } = {
     version: release.version,
     manifest: release.manifest,
     styles: release.entryStyles.map(url),
+    ...("generation" in snapshot &&
+      typeof snapshot.generation === "number" && { generation: snapshot.generation }),
   };
   const atHome = /^\/+$/u.test(location.pathname) && !legacySettingsLocation(location);
-  const basePath = productBasePath(MOTION_PRODUCT);
-  const home = registry.products.some(({ name }) =>
-    isProductRoute(name, registry.home?.split(/[?#]/, 1)[0] ?? ""),
-  )
+  const basePath = productBasePath(app);
+  const home = isProductRoute(app, registry.home?.split(/[?#]/, 1)[0] ?? "")
     ? registry.home
-    : registry.products[0]?.name === MOTION_PRODUCT
-      ? basePath
-      : "/";
-  const path = new URL(redirect?.to ?? (atHome ? (home ?? "/") : location.pathname), location)
-    .pathname;
-  const inMotion = path === basePath || path.startsWith(`${basePath}/`);
+    : basePath;
+  const destination = redirect?.to ?? (atHome ? home : undefined);
+  const path = destination ? new URL(destination, location).pathname : location.pathname;
+  const inApp = target === app;
   const route = path.split("/")[2] || "explore";
-  const graph = release.routes[route === "explore" || route === "editor" ? route : "default"];
+  const graph =
+    release.routes[
+      app === MOTION_PRODUCT && (route === "explore" || route === "editor") ? route : "default"
+    ];
 
-  const preload = inMotion ? graph.preload.map(url) : [];
-  if (inMotion && route === "explore") {
+  const preload = inApp ? graph.preload.map(url) : [];
+  if (app === MOTION_PRODUCT && inApp && route === "explore") {
     for (const name of EXPLORE_SHARED_HINTS) {
       const { url: href } = host.imports[name];
       if (Object.hasOwn(release.shared, name) && !preload.includes(href)) preload.push(href);
@@ -85,12 +98,13 @@ export function motionDocumentHead(
   }
 
   return {
-    map: JSON.stringify(map),
-    configId: MOTION_RELEASE_SCRIPT,
+    map,
+    configId: releaseScriptId(app),
+    app,
     config,
     preload,
-    styles: inMotion ? graph.styles.slice(0, 2).map(url) : [],
-    loading: inMotion ? release.manifest.od.app?.loading : undefined,
+    styles: inApp ? graph.styles.slice(0, 2).map(url) : [],
+    loading: inApp ? release.manifest.od.app?.loading : undefined,
   };
 }
 

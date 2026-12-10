@@ -74,7 +74,7 @@ function required(name: keyof typeof values): string {
   return value;
 }
 
-function target(name: "expect" | "to") {
+function target(name: "expect" | "to" | "fallback") {
   const value = required(name);
   if (value === "b4") return value;
   if (!isReleaseVersion(value)) throw new Error(`Invalid Motion release --${name}`);
@@ -168,7 +168,7 @@ async function registryForRelease() {
   if (
     app === MOTION_PRODUCT
       ? registry.motionDelivery !== "import-map"
-      : !registry.products.some(({ name, serviceUrl }) => name === app && serviceUrl)
+      : !registry.appDelivery?.includes(app)
   ) {
     throw new Error("Registry has not enabled App import maps");
   }
@@ -245,7 +245,11 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
         stable: target("to"),
         candidate: null,
         emergencyFallback:
-          app === MOTION_PRODUCT ? "b4" : (values.fallback ?? current.emergencyFallback),
+          app === MOTION_PRODUCT
+            ? "b4"
+            : values.fallback === undefined
+              ? current.emergencyFallback
+              : target("fallback"),
         rolloutId: null,
         weight: 0,
         kill: false,

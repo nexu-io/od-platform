@@ -1,4 +1,5 @@
 import { isProductRoute } from "@opendesignai/contracts";
+import { join } from "node:path";
 import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
@@ -19,7 +20,7 @@ import {
 } from "./game-fixture.ts";
 import { FEATURE_PROBE_PATH, type FeatureProbeDecision } from "../../../registry/feature-probe.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
-import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
+import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
 import { serveMotionFile } from "./motion-store.ts";
@@ -49,6 +50,8 @@ export interface GatewayOptions {
   shellDir?: string;
   motionStore?: string;
   motionPointer?: CurrentPointerReader;
+  appStore?: string;
+  appPointers?: ReadonlyMap<string, CurrentPointerReader>;
   assetArchive?: AssetArchive;
   releaseId?: string;
   shellHeaders?: ShellHeaders;
@@ -168,13 +171,27 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (registry.motionDelivery && !motion) {
     throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
   }
-  if (store)
-    app.get(`${MOTION_RELEASES_PATH}*`, async (c) => {
-      noteGatewayRoute(c);
-      const response = await serveMotionFile(c, store);
+  const readers = new Map<string, ReturnType<typeof motionStartupReader>>();
+  if (motion) readers.set(MOTION_PRODUCT, motion);
+  function registerStore(name: string, root: string) {
+    app.get(`${appReleasePath(name)}*`, async (c) => {
+      noteGatewayRoute(c, name === MOTION_PRODUCT ? undefined : "shell.asset", name);
+      const response = await serveMotionFile(c, root, name);
       if (response.status === 404) noteGatewayRoute(c, "unmatched");
       return response;
     });
+  }
+  if (store) registerStore(MOTION_PRODUCT, store);
+  for (const name of options.registry.appDelivery ?? []) {
+    const pointer = options.appPointers?.get(name);
+    if (options.deployment !== "test" || !pointer || !options.appStore || !options.shellDir)
+      throw new Error(
+        "App pointer delivery requires Test, a reader, app store and shell directory",
+      );
+    const root = join(options.appStore, name);
+    readers.set(name, motionStartupReader(root, options.shellDir, publicRegistry, pointer, name));
+    registerStore(name, root);
+  }
   app.get(REGISTRY_PATH, (c) => {
     noteGatewayRoute(c);
     return c.json(publicRegistry, 200, NO_STORE);
@@ -331,11 +348,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         campaigns,
         {
           ...options.shellHeaders,
-          requirePointer: Boolean(options.motionPointer),
+          requirePointer: Boolean(options.motionPointer || options.registry.appDelivery?.length),
           assetArchive: options.assetArchive,
           releaseId: options.releaseId,
         },
-        motion,
+        readers,
       ),
     );
   }

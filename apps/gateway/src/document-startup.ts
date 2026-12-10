@@ -1,4 +1,4 @@
-import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { MOTION_PRODUCT, releaseScriptId } from "../../../registry/motion-delivery.ts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isProductRoute, isInAppPath, isProductLoadingEntry } from "@opendesignai/contracts";
@@ -46,14 +46,9 @@ function selectProduct(
   location: URL,
   registry: PublishedRegistry,
   redirect: Redirect | null,
-  startup: DocumentStartup,
+  canLoad: (product: string) => boolean,
 ) {
   const enabled = new Set(registry.products.map(({ name }) => name));
-  const canLoad = (product: string) => {
-    if (!Object.hasOwn(startup, product)) return false;
-    const entry = startup[product];
-    return entry && (!entry.needsProductService || registry.services?.product);
-  };
   const { pathname } = location;
   const atHome = /^\/+$/u.test(pathname);
   if (atHome && legacySettingsLocation(location)) return;
@@ -65,9 +60,11 @@ function selectProduct(
   const homePath = registry.home?.split(/[?#]/, 1)[0] ?? "";
   const home = registry.products.find(({ name }) => isProductRoute(name, homePath))?.name;
   const homeProduct =
-    home && enabled.has(home) ? home : registry.products.find(({ name }) => canLoad(name))?.name;
+    home && enabled.has(home)
+      ? home
+      : (registry.products.find(({ name }) => canLoad(name)) ?? registry.products[0])?.name;
   const product = redirect?.product ?? productRoute ?? (atHome ? homeProduct : undefined);
-  if (product && enabled.has(product) && canLoad(product)) return product;
+  if (product && enabled.has(product)) return product;
 }
 
 function isExploreHome(location: URL, registry: PublishedRegistry, redirect: Redirect | null) {
@@ -95,7 +92,7 @@ export async function renderDocument(
   redirects: ReturnType<typeof compileRedirects>,
   asset: string | undefined,
   campaigns?: Awaited<ReturnType<ReturnType<typeof campaignSource>>>,
-  motion?: MotionStartupReader,
+  readers?: ReadonlyMap<string, MotionStartupReader>,
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;
   html = withDefaultLocale(html, registry.defaultLocale);
@@ -106,24 +103,51 @@ export async function renderDocument(
         serverTime: campaigns.serverTime.toISOString(),
       })
     : "";
-  const [startup, motionSnapshot] = await Promise.all([readDocumentStartup(asset), motion?.()]);
-  if (motionSnapshot && "unavailable" in motionSnapshot)
-    return { html, preload: [], unavailable: true, importMapHash: undefined };
+  const [startup, snapshots] = await Promise.all([
+    readDocumentStartup(asset),
+    Promise.all([...(readers ?? [])].map(async ([app, read]) => [app, await read()] as const)),
+  ]);
   const redirect = matchShellRedirect(
     redirects,
     location,
     isInAppPath,
     registry.products.some(({ name }) => isProductRoute(name, location.pathname)),
   );
-  const remote = motionDocumentHead(motionSnapshot, registry, location, redirect);
-  const mapped = remote === "mismatch" ? undefined : remote;
-  const product = mapped?.preload.length
-    ? MOTION_PRODUCT
-    : startup && selectProduct(location, registry, redirect, startup);
+  const unavailable = new Set(
+    snapshots.flatMap(([app, snapshot]) => (snapshot && "unavailable" in snapshot ? [app] : [])),
+  );
+  const available = new Set(
+    snapshots.flatMap(([app, snapshot]) => (snapshot && !("mismatch" in snapshot) ? [app] : [])),
+  );
+  const canLoad = (app: string) => {
+    if (unavailable.has(app)) return false;
+    if (available.has(app)) return true;
+    const entry = startup && Object.hasOwn(startup, app) ? startup[app] : undefined;
+    return Boolean(entry && (!entry.needsProductService || registry.services?.product));
+  };
+  const target = selectProduct(location, registry, redirect, canLoad);
+  if (
+    (target && unavailable.has(target)) ||
+    (readers?.size === 1 && unavailable.has(MOTION_PRODUCT))
+  )
+    return { html, preload: [], unavailable: true, importMapHash: undefined };
+  const startupTarget =
+    target ??
+    (readers?.size === 1 && available.has(MOTION_PRODUCT) && redirect?.product === MOTION_PRODUCT
+      ? MOTION_PRODUCT
+      : undefined);
+  const resolved = snapshots.map(([app, snapshot]) => ({
+    app,
+    head: motionDocumentHead(snapshot, registry, location, redirect, app, startupTarget),
+  }));
+  const maps = resolved.flatMap(({ head }) => (head && head !== "mismatch" ? [head] : []));
+  const product = startupTarget && canLoad(startupTarget) ? startupTarget : undefined;
+  const mapped = maps.find(({ app }) => app === product);
+  const remote = resolved.find(({ app }) => app === MOTION_PRODUCT)?.head;
   const start = product ? startup?.[product] : undefined;
-  const preload = mapped?.preload.length
+  const preload = mapped
     ? []
-    : Array.isArray(start?.preload) && !(mapped && product === MOTION_PRODUCT)
+    : Array.isArray(start?.preload) && !maps.some(({ app }) => app === product)
       ? start.preload.filter(isPreloadPath)
       : [];
   const links = preload.map(
@@ -142,22 +166,35 @@ export async function renderDocument(
       )),
     );
   }
-  const remoteHead = mapped
-    ? [
-        `<script type="importmap">${mapped.map}</script>`,
-        ...mapped.preload.map((href) => `<link rel="modulepreload" href="${href}" crossorigin>`),
-        ...mapped.styles.map((href) => `<link rel="preload" as="style" href="${href}">`),
-        jsonScript(mapped.configId, mapped.config),
-      ].join("")
-    : remote
+  const map = maps.length
+    ? JSON.stringify({
+        imports: Object.assign({}, ...maps.map((head) => head.map.imports)),
+        scopes: Object.assign({}, ...maps.map((head) => head.map.scopes)),
+      })
+    : undefined;
+  const remoteHead = [
+    map ? `<script type="importmap">${map}</script>` : "",
+    ...maps.flatMap((head) => [
+      ...head.preload.map((href) => `<link rel="modulepreload" href="${href}" crossorigin>`),
+      ...head.styles.map((href) => `<link rel="preload" as="style" href="${href}">`),
+      jsonScript(head.configId, head.config),
+    ]),
+    ...resolved
+      .filter(
+        ({ app, head }) =>
+          unavailable.has(app) || (app !== MOTION_PRODUCT && (!head || head === "mismatch")),
+      )
+      .map(({ app }) => jsonScript(releaseScriptId(app), null)),
+    remote === "mismatch" && !unavailable.has(MOTION_PRODUCT)
       ? '<meta name="od-motion-release-mismatch" content="1">'
-      : "";
+      : "",
+  ].join("");
   if (remoteHead)
     html = html.replace(
       /<meta charset=[^>]+>/i.test(html) ? /<meta charset=[^>]+>/i : /<head>/i,
       (tag) => tag + remoteHead,
     );
-  const loading = mapped?.preload.length ? mapped.loading : start?.loading;
+  const loading = mapped ? mapped.loading : start?.loading;
   let css = "";
   if (product && isProductLoadingEntry(loading) && loading.version === "1") {
     css = `<style data-od-host data-od-startup-style>@layer od.startup {${loading.css}}</style>`;
@@ -172,6 +209,6 @@ export async function renderDocument(
     html: html.replace("</head>", () => `${settings}${offers}${links.join("")}${css}</head>`),
     preload,
     unavailable: false,
-    importMapHash: mapped && createHash("sha256").update(mapped.map).digest("base64"),
+    importMapHash: map && createHash("sha256").update(map).digest("base64"),
   };
 }

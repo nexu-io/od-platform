@@ -9,19 +9,23 @@ export function refreshingPointer<T>(
   read: CurrentPointerReader,
   validate: (pointer: CurrentPointer) => Promise<T>,
   clock = () => performance.now(),
+  maxAge = Infinity,
 ) {
   let observed: CurrentPointer | undefined;
-  let lastSafe: { value: T } | undefined;
+  let lastSafe: { value: T; readAt: number } | undefined;
   let nextRefresh = -Infinity;
   let inFlight: Promise<T | typeof mismatch> | undefined;
 
+  const safe = () => (lastSafe && clock() < lastSafe.readAt + maxAge ? lastSafe.value : mismatch);
+
   async function refresh() {
+    const readAt = clock();
     let pointer: CurrentPointer;
     try {
       pointer = await read();
     } catch {
       console.warn("od-platform gateway: DynamoDB pointer read failed");
-      return lastSafe ? lastSafe.value : mismatch;
+      return safe();
     }
     if (
       observed &&
@@ -29,13 +33,13 @@ export function refreshingPointer<T>(
         (pointer.generation === observed.generation && !isDeepStrictEqual(pointer, observed)))
     ) {
       console.warn("od-platform gateway: DynamoDB pointer regression rejected");
-      return lastSafe ? lastSafe.value : mismatch;
+      return safe();
     }
     observed = pointer;
     try {
       const value = await validate(pointer);
-      lastSafe = { value };
-      return value;
+      lastSafe = { value, readAt };
+      return safe();
     } catch {
       // A confirmed newer pointer may revoke the previous graph, especially on kill.
       lastSafe = undefined;
@@ -46,7 +50,7 @@ export function refreshingPointer<T>(
 
   return () => {
     if (inFlight) return inFlight;
-    if (clock() < nextRefresh) return Promise.resolve(lastSafe ? lastSafe.value : mismatch);
+    if (clock() < nextRefresh) return Promise.resolve(safe());
     inFlight = refresh().finally(() => {
       nextRefresh = clock() + refreshMs;
       inFlight = undefined;

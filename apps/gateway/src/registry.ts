@@ -33,6 +33,7 @@ export type GatewayRegistry = ProductRegistry &
     sharedSessionCookies?: Readonly<Record<string, string>>;
     isolatedSessionCookiePrefixes?: Readonly<Record<string, string>>;
     motionDelivery?: "import-map";
+    appDelivery?: string[];
   };
 
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
@@ -91,6 +92,7 @@ export function validateRegistry(value: unknown): string[] {
   }
   const problems: string[] = [];
   const names = new Set<string>();
+  const servicesForDelivery = new Set<string>();
   /** Where the services are (`serviceHosts`), with the entry of each: never to be published. */
   const services = new Map<string, string>();
   value.products.forEach((entry: unknown, index) => {
@@ -123,6 +125,7 @@ export function validateRegistry(value: unknown): string[] {
           `${at}.serviceUrl must have no query or fragment: the gateway forwards the request's own`,
         );
       } else {
+        if (typeof entry.name === "string") servicesForDelivery.add(entry.name);
         for (const host of serviceHosts(service)) {
           if (!services.has(host)) services.set(host, `${at} (${String(entry.name)})`);
         }
@@ -143,6 +146,21 @@ export function validateRegistry(value: unknown): string[] {
       )
     ) {
       problems.push("motionDelivery requires an enabled Motion product");
+    }
+  }
+  if ("appDelivery" in value) {
+    if (
+      !Array.isArray(value.appDelivery) ||
+      new Set(value.appDelivery).size !== value.appDelivery.length ||
+      value.appDelivery.some(
+        (app: unknown) =>
+          typeof app !== "string" ||
+          app === MOTION_PRODUCT ||
+          !isProductName(app) ||
+          !servicesForDelivery.has(app),
+      )
+    ) {
+      problems.push("appDelivery must list distinct enabled non-Motion products");
     }
   }
   if ("home" in value && !isInAppPath(value.home)) {
