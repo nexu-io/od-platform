@@ -317,3 +317,7 @@ the classification or control authentication. A Skill using MCP is counted as MC
 Unknown/auth/identity coverage is explicit; no raw UA, IP, path, query or cookie values.
 The gateway generates a per-request `X-OD-Request-Id` for correlation at the origin,
 not a visitor identifier or a new request count for cache hits.
+
+Set `OD_METRICS_PORT` to a valid port distinct from `PORT` to enable the Test-only
+scraper listener at `GET /metrics` (fixed Test: 8080, not the gateway Service).
+The two completion counters are alternative views of the same attempts; do not sum them.

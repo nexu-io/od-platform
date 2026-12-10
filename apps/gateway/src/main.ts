@@ -16,6 +16,7 @@ import {
   deployment,
   motionStore,
   readPort,
+  readMetricsPort,
   readFeatureSettings,
   readPointerSettings,
   readPreviewSettings,
@@ -28,6 +29,7 @@ import {
 import { loadPreview, startPreviewCleanup } from "./preview/config.ts";
 import { parseRegistry } from "./registry.ts";
 import { finishPendingRequests, observeRequest } from "./request-observation.ts";
+import { GatewayMetrics, listenMetrics } from "./gateway-metrics.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let port: number;
@@ -107,10 +109,19 @@ const app = createGateway({
   isDraining: () => draining,
 });
 if (preview) startPreviewCleanup(preview);
+let metricsPort: number | undefined;
+try {
+  metricsPort = readMetricsPort(port);
+} catch {
+  console.warn("od-platform gateway: metrics disabled by invalid port");
+}
+const metrics = metricsPort === undefined ? undefined : new GatewayMetrics();
+const metricsServer =
+  metrics && metricsPort !== undefined ? listenMetrics(metrics, metricsPort) : undefined;
 const handleRequest = getRequestListener(app.fetch);
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const server = createServer((request, response) => {
-  if (deployment === "test") observeRequest(request, response, releaseId);
+  if (deployment === "test") observeRequest(request, response, releaseId, metrics);
   const { socket } = request;
   let requests = requestsBySocket.get(socket);
   if (!requests) {
@@ -135,6 +146,8 @@ process.on("SIGTERM", () => {
   server.close((error) => {
     clearTimeout(deadline);
     finishPendingRequests();
+    metricsServer?.closeAllConnections();
+    metricsServer?.close();
     if (deployment === "test") process.stdout.write("", () => process.exit(error ? 1 : 0));
     else process.exit(error ? 1 : 0);
   });
