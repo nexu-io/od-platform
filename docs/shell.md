@@ -116,6 +116,22 @@ The gateway builds the response field by field and keeps each product's upstream
 }
 ```
 
+For a product whose browser session and all authentication routes live under its own
+API namespace, the private registry may set `isolatedSessionCookiePrefixes`, for example
+`{ "alpha": "alpha_" }`. The gateway permits only cookies in that namespace in both
+directions for the product and keeps those names out of other products' requests and
+responses. The prefixes must start with a letter or digit, end in `_` or `-`, contain
+only letters, digits, underscores and hyphens, and be disjoint from one another and
+`sharedSessionCookies` and the platform preview cookie. Cookies remain host-only and
+under the product's route scope. The product must use its declared namespace for all
+session and transaction cookies, including dynamic names and deletions, and set the
+same explicit effective Path on creation and deletion (for example, `Path=/` on both).
+The gateway sets `Cache-Control: private, no-store` for the isolated product's proxied
+responses. The service and edge must also prohibit caching of auth and account responses,
+and all isolated auth/API requests must traverse the gateway. The registry option does not
+configure login routing, IdP registration, CSRF or an account service; those remain
+separate integration requirements.
+
 Each product's switches travel in its own entry (`PublicRegistry.products[].features`); a
 product without switches has no `features`.
 

@@ -108,7 +108,7 @@
         "@opendesignai/contracts": "0.1.0-alpha.2"
       },
       "sources": {
-        "apps/gateway/src/app.ts": "e9a34d8933b1c83fc585e2b1893e9b3a9bf5ebd2de3e4c20aa7b093a88669936",
+        "apps/gateway/src/app.ts": "c1260b7d39e378d6240c47932d665cec7c7447688f2b2e861c8e3cf89a8b86dd",
         "apps/gateway/src/archive-scheduler.ts": "765cec8a35237693633e1425dc3365de69201c21b9d0cd6bca441f11e9392d6d",
         "apps/gateway/src/asset-archive.ts": "7bf982ea4173bd4f81f7668e626d51bf61d3eca153f5d179a1429fbdf55d3cdf",
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",
@@ -130,7 +130,7 @@
         "apps/gateway/src/pointers/model.ts": "812d168e2afd4504038f68fb882f0b02fbb182cc363c77c7d0de8f7569c0bf3f",
         "apps/gateway/src/pointers/refresh.ts": "aaf14a4aa5f9965a30380a7a74a8ca1d3fdaa755fa32445ee033298bfed38435",
         "apps/gateway/src/pr-preview.ts": "97a03897105587378b55186ec121d6899e953fcd86d4846ea7e7176f3ff96e32",
-        "apps/gateway/src/registry.ts": "d10be64fe2ca89dfcdaf10ee82343473e86058aa53f14cc2888ea61bac0b9765",
+        "apps/gateway/src/registry.ts": "6d81aa3a82cb24c9f821d8e32f3126573f83baa58d4675be760640185a29f0aa",
         "apps/gateway/src/release.ts": "c1a515f54eeb2746ba3fa5a3ae41917acaca51c28c1ee92098cec269c1d4adb1",
         "apps/gateway/src/request-observation.ts": "1197c9b2f350c3f2c48d6291aa06a6d751077605e4e08bdb15a212d40c4bd996",
         "apps/gateway/src/request-routes.ts": "f2f9c91fb3a06634dc34986bda74ddb53e8c5129a90e7d43f8acfaa0c72f271e",

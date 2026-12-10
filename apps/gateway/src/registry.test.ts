@@ -58,6 +58,39 @@ describe("validateRegistry", () => {
     ]);
   });
 
+  it("accepts a distinct isolated cookie namespace", () => {
+    expect(
+      validateRegistry({
+        products: [],
+        sharedSessionCookies: { motion: "om_session" },
+        isolatedSessionCookiePrefixes: { game: "game_" },
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [[], {}, "must be an object"],
+    [{ game: "game" }, {}, "must be a cookie name prefix"],
+    [{ game: "_" }, {}, "must be a cookie name prefix"],
+    [{ game: "__Host-game_" }, {}, "must be a cookie name prefix"],
+    [{ game: "__Secure-" }, {}, "must be a cookie name prefix"],
+    [{ games: "game_" }, {}, "outside legacy API segments"],
+    [{ game: "od_" }, {}, "conflicts with the preview cookie"],
+    [{ game: "game_", other: "game_" }, {}, "overlaps the cookie prefix"],
+    [{ "Bad key": "game_" }, {}, "requires a product name"],
+    [{ game: "om_" }, { motion: "om_session" }, "conflicts with sharedSessionCookies"],
+    [{ game: "game_" }, { game: "another_session" }, "conflicts with sharedSessionCookies"],
+    [{ game: "game_", other: "game_other_" }, {}, "overlaps the cookie prefix"],
+  ])("rejects incompatible isolated cookie configuration %j", (prefixes, shared, problem) => {
+    expect(
+      validateRegistry({
+        products: [],
+        sharedSessionCookies: shared,
+        isolatedSessionCookiePrefixes: prefixes,
+      }).join("\n"),
+    ).toContain(problem);
+  });
+
   it.each([
     [{ services: [] }, "services must be an object"],
     [{ services: { auth: "//upstream.invalid" } }, "services.auth"],
