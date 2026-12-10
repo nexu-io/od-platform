@@ -19,6 +19,7 @@ import {
   readPort,
   readMetricsPort,
   readFeatureSettings,
+  readVisitorConsentSettings,
   readPointerSettings,
   readAppArchivePrefix,
   readPreviewSettings,
@@ -104,10 +105,12 @@ function createPointerReader(settings: NonNullable<ReturnType<typeof readPointer
   return (app: string) => dynamoCurrentReader(client, table, { environment: deployment, app });
 }
 
+const visitorConsent = readVisitorConsentSettings();
 let draining = false;
 const app = createGateway({
   registry,
   deployment,
+  ...(visitorConsent && { visitorConsent }),
   ...(deployment === "test" && {
     testFeature: createTestFeatureDecision(registry, testFeatureInputs),
   }),

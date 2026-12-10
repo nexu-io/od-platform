@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { GAME_FIXTURE_MODULE } from "../../../registry/game-fixture.ts";
+import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
 import { routeIntent } from "./request-routes.ts";
 
 it.each([
@@ -28,6 +29,9 @@ it.each([
   ["/assets/my-asset-id", "GET", true, "motion_web", "shell.document", "motion"],
   ["/mcp/", "POST", false, "mcp", "proxy.mcp", "motion"],
   ["/healthz", "POST", false, "shell", null, "none"],
+  [VISITOR_CONSENT_PATH, "POST", false, "shell", "gateway.visitor_consent", "none"],
+  [VISITOR_CONSENT_PATH, "GET", false, "shell", null, "none"],
+  [VISITOR_CONSENT_PATH, "HEAD", false, "shell", null, "none"],
   ["/unregistered/FAKE_PRIVATE_ID", "GET", false, "other_unmatched", null, "none"],
 ] as const)(
   "keeps stable intent for %s",
