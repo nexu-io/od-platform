@@ -12,6 +12,7 @@ import {
 } from "./request-routes.ts";
 import { statusBucket } from "./request-status.ts";
 import { classifyClient } from "./client-classifier.ts";
+import type { GatewayMetrics } from "./gateway-metrics.ts";
 import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 
 type Outcome = "completed" | "aborted" | "stream_error";
@@ -121,7 +122,9 @@ export function observeRequest(
   request: IncomingMessage,
   response: ServerResponse,
   release: string | undefined,
+  metrics?: GatewayMetrics,
 ) {
+  metrics?.admit();
   const started = performance.now();
   const startedAt = new Date().toISOString();
   const requestId = randomUUID();
@@ -192,6 +195,7 @@ export function observeRequest(
       trace_id: null,
     };
     console.log(JSON.stringify(event));
+    metrics?.complete(event);
   }
   response.once("finish", () => complete("completed"));
   response.once("close", () => complete(closeOutcome(response)));

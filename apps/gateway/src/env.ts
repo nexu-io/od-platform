@@ -111,6 +111,14 @@ function readPreconnectOrigins(): string[] {
   });
 }
 
+export function readMetricsPort(port: number): number | undefined {
+  if (deployment !== "test" || process.env.OD_METRICS_PORT === undefined) return;
+  const value = process.env.OD_METRICS_PORT;
+  const parsed = Number(value);
+  if (/^[1-9][0-9]{0,4}$/u.test(value) && parsed <= 65_535 && parsed !== port) return parsed;
+  throw new Error("OD_METRICS_PORT must be a valid port distinct from PORT");
+}
+
 /**
  * `PORT`: the port the gateway listens on, an integer from 1 to 65535 written in decimal.
  * Defaults to 8787 when unset. Any other value, an empty one included, is refused: this throws

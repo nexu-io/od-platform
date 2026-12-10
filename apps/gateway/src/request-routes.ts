@@ -186,3 +186,12 @@ export function matchedRoute(template: string, override?: SpecialRoute) {
     route_matched: id !== "unmatched",
   };
 }
+
+const matchedRouteIds = new Set([
+  ...exactRoutes.values(),
+  ...proxyRoutes.values(),
+  ...Object.keys(specialTemplates),
+]);
+export function boundedRouteId(id: string) {
+  return matchedRouteIds.has(id) ? id : "unmatched";
+}

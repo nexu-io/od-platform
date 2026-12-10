@@ -1,0 +1,89 @@
+import { once } from "node:events";
+import { get, type IncomingMessage } from "node:http";
+import { text } from "node:stream/consumers";
+import type { AddressInfo } from "node:net";
+import { expect, it } from "vitest";
+import { GatewayMetrics, listenMetrics } from "./gateway-metrics.ts";
+
+const base = {
+  product: "motion",
+  route_id: "proxy.api",
+  route_namespace: "motion_api",
+  method: "GET",
+  status: 200,
+  client_type: "cli",
+  client_evidence: "heuristic",
+  outcome: "completed",
+  duration_ms: 10,
+};
+const samples = (metrics: GatewayMetrics, name: string) =>
+  metrics
+    .render()
+    .split("\n")
+    .filter((line) => line.startsWith(name + "{"));
+const sampleValue = (line: string) => Number(line.split(" ").at(-1));
+
+it("counts each completion in both bounded views and records duration/early-close once", () => {
+  const metrics = new GatewayMetrics();
+  metrics.admit();
+  metrics.admit();
+  metrics.complete(base);
+  metrics.complete({ ...base, status: null, outcome: "aborted", duration_ms: 30 });
+  for (const name of [
+    "od_http_requests_total",
+    "od_http_classified_requests_total",
+    "od_http_request_duration_seconds_count",
+  ])
+    expect(
+      samples(metrics, name)
+        .map(sampleValue)
+        .reduce((a, b) => a + b, 0),
+    ).toBe(2);
+  expect(metrics.render()).toContain('od_http_admitted_total{service="od-gateway"} 2');
+  expect(metrics.render()).toContain('outcome="aborted"} 1');
+  const buckets = samples(metrics, "od_http_request_duration_seconds_bucket").filter((line) =>
+    line.includes('status_class="2xx"'),
+  );
+  expect(buckets.map(sampleValue)).toEqual([0, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+});
+
+it("does not create series from raw request attributes or forbidden client/group combinations", () => {
+  const metrics = new GatewayMetrics();
+  for (let i = 0; i < 10000; i++) {
+    const raw = `FAKE_PRIVATE_${i}`;
+    const attributes = { route_namespace: raw, route_id: raw, product: raw, method: raw };
+    metrics.complete({
+      ...base,
+      ...attributes,
+      client_type: raw,
+      client_evidence: raw,
+      duration_ms: i,
+    });
+  }
+  metrics.complete({ ...base, route_namespace: "shell", client_type: "cli" });
+  expect(metrics.render()).not.toContain("FAKE_PRIVATE");
+  expect(metrics.render()).not.toContain('client_type="cli"');
+  expect(metrics.render().split("\n").length).toBeLessThan(50);
+});
+
+it("serves only the separate scraper endpoint without admitting scrape traffic", async () => {
+  const metrics = new GatewayMetrics();
+  const server = listenMetrics(metrics, 0);
+  try {
+    await once(server, "listening");
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const request = (path: string) =>
+      new Promise<IncomingMessage>((resolve, reject) =>
+        get(url + path, resolve).once("error", reject),
+      );
+    const response = await request("/metrics");
+    expect(response.headers["content-type"]).toContain("text/plain");
+    expect(await text(response)).toContain('od_http_admitted_total{service="od-gateway"} 0');
+    const missing = await request("/healthz");
+    expect(missing.statusCode).toBe(404);
+    missing.resume();
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
