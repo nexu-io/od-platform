@@ -321,3 +321,23 @@ not a visitor identifier or a new request count for cache hits.
 Set `OD_METRICS_PORT` to a valid port distinct from `PORT` to enable the Test-only
 scraper listener at `GET /metrics` (fixed Test: 8080, not the gateway Service).
 The two completion counters are alternative views of the same attempts; do not sum them.
+
+### Game fixture (fixed Test only)
+
+Register the optional named destination `links.gameTestFixture: /game/app` in the
+Test registry. The destination is absent by default and only activates the fixture
+when `OD_DEPLOYMENT_ENV=test`. It requires an enabled Motion and shell directory,
+and refuses to replace any registered Game. The normal registry file and Motion
+service, session cookie, and release pointer are unchanged.
+
+When enabled, the gateway adds the Game fixture to the public registry and points
+home to `/game/app`. The fixture module is served only by the Test gateway at
+`/__od/game-fixture/v1/app.mjs` with no-store and is not a public shell asset.
+The fixture's API health response is synthetic; all other Game API and auth requests
+return 404 without an upstream call. The fixture reads only shell session state and
+capability availability; it does not sign in, persist data, or submit analytics.
+
+For fixed Test, set the named destination in the existing Test-only registry configuration
+after the release has passed its normal gates. Verify both replicas use the same
+image and opt-in, then check the registry, canonical route, and legacy Motion
+bookmarks in a browser. Remove the opt-in before registering a real Game service.

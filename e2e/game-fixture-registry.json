@@ -1,0 +1,4 @@
+{
+  "products": [{ "name": "motion", "serviceUrl": "http://127.0.0.1:18793" }],
+  "links": { "gameTestFixture": "/game/app" }
+}

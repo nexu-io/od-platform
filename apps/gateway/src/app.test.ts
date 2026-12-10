@@ -723,6 +723,80 @@ describe("gateway: Motion migration paths", () => {
     expect(fetch).toHaveBeenCalledTimes(paths.length * 2 + 3);
   });
 
+  it("routes only the Game auth subtree to Game while preserving Motion protocols", async () => {
+    const app = createGateway({
+      registry: {
+        products: [registry.products[0]!, { name: "game", serviceUrl: "https://game.example" }],
+        sharedSessionCookies: { motion: "om_session", game: "og_session" },
+      },
+      fetch: async (request) =>
+        Response.json(
+          { host: new URL(request.url).host, cookie: request.headers.get("cookie") },
+          { headers: { "set-cookie": "preference=fixture; Path=/" } },
+        ),
+    });
+    for (const path of ["/auth/game", "/auth/game/callback", "/api/game/projects"]) {
+      const response = await app.request(path, {
+        headers: { cookie: "om_session=fixture; og_session=fixture" },
+      });
+      expect(await response.json()).toEqual({ host: "game.example", cookie: "og_session=fixture" });
+      expect(response.headers.getSetCookie()).toEqual([
+        `preference=fixture; Path=${path.startsWith("/auth") ? "/auth/game" : "/api/game"}`,
+      ]);
+    }
+    for (const path of [
+      "/auth/me",
+      "/auth/games",
+      "/mcp",
+      "/oauth/authorize",
+      "/.well-known/openid-configuration",
+      "/api/games/old-id",
+    ]) {
+      const response = await app.request(path, {
+        headers: { cookie: "om_session=fixture; og_session=fixture" },
+      });
+      expect(await response.json()).toEqual({
+        host: "motion.internal:3000",
+        cookie: "om_session=fixture",
+      });
+    }
+  });
+
+  it("combines the Game auth path scope with an opted-in cookie namespace", async () => {
+    const app = createGateway({
+      registry: {
+        products: [
+          registry.products[0]!,
+          { name: "game", serviceUrl: "https://game.example/base" },
+        ],
+        sharedSessionCookies: { motion: "om_session" },
+        isolatedSessionCookiePrefixes: { game: "game_" },
+      },
+      fetch: async (request) =>
+        Response.json(request.headers.get("cookie"), {
+          headers: [
+            ["Set-Cookie", "game_session=fixture; Domain=game.example; Path=/base; HttpOnly"],
+            ["Set-Cookie", "om_oidc_tx=fixture; Path=/auth"],
+          ],
+        }),
+    });
+    const headers = { cookie: "om_session=fixture; om_oidc_tx=fixture; game_session=fixture" };
+    for (const [path, scope] of [
+      ["/auth/game/callback", "/auth/game"],
+      ["/api/game/auth/callback", "/api/game"],
+    ] as const) {
+      const response = await app.request(path, { headers });
+      expect(await response.json()).toBe("game_session=fixture");
+      expect(response.headers.getSetCookie()).toEqual([
+        `game_session=fixture; Path=${scope}; HttpOnly`,
+      ]);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    }
+    const motion = await app.request("/auth/callback", { headers });
+    expect(await motion.json()).toBe("om_session=fixture; om_oidc_tx=fixture");
+    expect(motion.headers.getSetCookie()).toEqual(["om_oidc_tx=fixture; Path=/auth"]);
+  });
+
   it("preserves the public Host on MCP transport only", async () => {
     const gateway = createGateway({
       registry,

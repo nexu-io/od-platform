@@ -18,9 +18,16 @@ import gameRegistry from "./game-redirect-registry.json" with { type: "json" };
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shellDir = `${root}apps/shell`;
 const out = `${root}e2e/.output`;
-const port = { gateway: 18790, dev: 15180, preview: 15181, empty: 15182, game: 15184 };
+const port = {
+  gateway: 18790,
+  dev: 15180,
+  preview: 15181,
+  empty: 15182,
+  game: 15184,
+  fixture: 15185,
+};
 const gameUpstream = gameRegistry.products[0]!.serviceUrl;
-const gatewayTests = /(?:empty|game-gateway)\.spec/;
+const gatewayTests = /(?:empty|game-gateway|game-fixture)\.spec/;
 
 const gateway = (listen: number, registry: string, dist?: string) => ({
   command: `node apps/gateway/src/main.ts`,
@@ -70,6 +77,11 @@ export default defineConfig({
       use: { baseURL: `http://127.0.0.1:${port.game}` },
       testMatch: /game-gateway\.spec/,
     },
+    {
+      name: "game-fixture",
+      use: { baseURL: `http://127.0.0.1:${port.fixture}` },
+      testMatch: /game-fixture\.spec/,
+    },
   ],
   webServer: [
     gateway(port.gateway, "e2e/registry.json"),
@@ -80,6 +92,14 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     gateway(port.game, "e2e/game-redirect-registry.json", `${shellDir}/dist`),
+    {
+      ...gateway(port.fixture, "e2e/game-fixture-registry.json", `${shellDir}/dist`),
+      command: "node apps/gateway/dist/main.mjs",
+      env: {
+        ...gateway(port.fixture, "e2e/game-fixture-registry.json", `${shellDir}/dist`).env,
+        OD_DEPLOYMENT_ENV: "test",
+      },
+    },
     {
       command: `${vite} --host 127.0.0.1 --port ${new URL(tckOrigin).port} --strictPort`,
       cwd: `${root}e2e/tck`,

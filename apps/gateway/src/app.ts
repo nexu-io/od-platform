@@ -9,6 +9,14 @@ import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
+import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
+import { GAME_FIXTURE_MODULE, GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
+import {
+  gameFixtureEnabled,
+  gameFixtureModule,
+  gameFixtureRegistry,
+  gameFixtureResponse,
+} from "./game-fixture.ts";
 import { FEATURE_PROBE_PATH, type FeatureProbeDecision } from "../../../registry/feature-probe.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
@@ -82,20 +90,18 @@ export function gatewayOwnsPath(path: string, prefixes: readonly string[]): bool
 type GatewayEnv = { Bindings: HttpBindings };
 
 export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
-  const services = new Map(
-    options.registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]),
-  );
-  const sharedSessionCookies = new Map(Object.entries(options.registry.sharedSessionCookies ?? {}));
-  const isolatedCookies = new Map(
-    Object.entries(options.registry.isolatedSessionCookiePrefixes ?? {}),
-  );
+  const fixtureEnabled = gameFixtureEnabled(options.registry, options.deployment);
+  const registry = fixtureEnabled ? gameFixtureRegistry(options.registry) : options.registry;
+  const services = new Map(registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]));
+  const sharedSessionCookies = new Map(Object.entries(registry.sharedSessionCookies ?? {}));
+  const isolatedCookies = new Map(Object.entries(registry.isolatedSessionCookiePrefixes ?? {}));
   const sharedCookieNames = new Set(sharedSessionCookies.values());
   const isolatedPrefixes = [...isolatedCookies.values()];
   const fetchUpstream = options.fetch ?? fetch;
   const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
-  const routeContract = gatewayRouteContract(services);
+  const routeContract = gatewayRouteContract(services, fixtureEnabled);
   app.use(async (c, next) => {
     noteGatewayIngress(c, () => acceptsHtml(c.req.header("Accept")), routeContract);
     await next();
@@ -115,7 +121,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
-  const publicRegistry = publishRegistry(options.registry, options.localRouting?.product);
+  const publicRegistry = publishRegistry(registry, options.localRouting?.product);
   const isPageNavigation = (c: Context<GatewayEnv>) =>
     !!options.shellDir &&
     c.req.method === "GET" &&
@@ -153,13 +159,13 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
   const store = options.motionStore;
   const motion =
-    options.registry.motionDelivery && store && options.shellDir
+    registry.motionDelivery && store && options.shellDir
       ? motionStartupReader(store, options.shellDir, publicRegistry, options.motionPointer)
       : undefined;
-  if (options.motionPointer && !options.registry.motionDelivery) {
+  if (options.motionPointer && !registry.motionDelivery) {
     throw new Error("DynamoDB pointers require motionDelivery: import-map in the registry");
   }
-  if (options.registry.motionDelivery && !motion) {
+  if (registry.motionDelivery && !motion) {
     throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
   }
   if (store)
@@ -173,6 +179,13 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     noteGatewayRoute(c);
     return c.json(publicRegistry, 200, NO_STORE);
   });
+  if (fixtureEnabled && !options.shellDir)
+    throw new Error("The Game Test fixture requires the shell");
+  if (fixtureEnabled)
+    app.get(GAME_FIXTURE_MODULE, (c) => {
+      noteGatewayRoute(c, undefined, GAME_PRODUCT);
+      return gameFixtureModule();
+    });
   if (options.deployment === "test") {
     const decide = options.testFeature;
     app.get(FEATURE_PROBE_PATH, async (c) => {
@@ -206,6 +219,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     const serviceUrl = services.get(product);
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404, NO_STORE);
     noteGatewayRoute(c, undefined, product);
+    if (fixtureEnabled && product === GAME_PRODUCT && serviceUrl === GAME_FIXTURE_ORIGIN)
+      return gameFixtureResponse(c.req.raw);
     const allowedSharedCookie = sharedSessionCookies.get(product);
     const isolatedPrefix = isolatedCookies.get(product);
     const permitsIsolatedCookie = (pair: string) => {
@@ -267,6 +282,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       prefix,
       allowedSharedCookie,
       permitsIsolatedCookie,
+      product === GAME_PRODUCT && isGameAuthPath(incoming.pathname) ? GAME_AUTH_PREFIX : undefined,
     );
     rewriteLocation(response.headers, target, prefix, incoming);
     if (isolatedPrefix) response.headers.set("Cache-Control", "private, no-store");
@@ -280,6 +296,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return forward(c, product);
   });
   app.all(`${API_PATH}/*`, (c) => forward(c, undefined));
+  if (services.get(GAME_PRODUCT))
+    app.all(`${GAME_AUTH_PREFIX}/*`, (c, next) =>
+      isGameAuthPath(new URL(c.req.url).pathname) ? forward(c, GAME_PRODUCT) : next(),
+    );
   for (const prefix of new Set([...SERVICE_PREFIXES, ...prefixes]))
     app.all(`${prefix}/*`, (c) => forward(c, fallback));
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
@@ -287,7 +307,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
     if (services.get(migration.product)) {
       app.get("/game/*", (c, next) =>
-        services.get("game") && isProductRoute("game", new URL(c.req.url).pathname)
+        services.get(GAME_PRODUCT) && isProductRoute(GAME_PRODUCT, new URL(c.req.url).pathname)
           ? next()
           : forward(c, fallback),
       );
@@ -362,14 +382,14 @@ function scopeCookies(
   prefix: string,
   allowedSharedCookie: string | undefined,
   permitsCookie: (pair: string) => boolean,
+  scopeOverride?: string,
 ): void {
   const cookies = headers.getSetCookie();
   if (cookies.length === 0) return;
   const [, route, apiName] = requestPath.split("/");
-  const scope = (route === "api" && apiName ? `/api/${apiName}` : `/${route}`).replaceAll(
-    ";",
-    "%3B",
-  );
+  const scope = (
+    scopeOverride ?? (route === "api" && apiName ? `/api/${apiName}` : `/${route}`)
+  ).replaceAll(";", "%3B");
   const defaultPath = requestPath.slice(0, requestPath.lastIndexOf("/")) || "/";
   headers.delete("set-cookie");
   for (const cookie of cookies) {

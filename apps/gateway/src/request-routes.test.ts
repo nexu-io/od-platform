@@ -80,3 +80,12 @@ it.each([
     });
   }
 });
+
+it("keeps native Game auth route intent separate from Motion", () => {
+  expect(
+    routeIntent("/auth/game/me", "GET", false, "/auth/game/me", { motion: true, game: "native" }),
+  ).toMatchObject({ product: "game", expected_route_id: "proxy.game_auth" });
+  expect(
+    routeIntent("/auth/games", "GET", false, "/auth/games", { motion: true, game: "native" }),
+  ).toMatchObject({ product: "motion" });
+});

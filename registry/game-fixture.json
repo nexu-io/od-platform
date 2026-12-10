@@ -1,0 +1,15 @@
+{
+  "specVersion": "1",
+  "name": "game",
+  "title": "Game (Test fixture)",
+  "version": "0.0.1",
+  "od": {
+    "kind": "product",
+    "capabilities": ["chrome@1", "session@1", "tracking@1"],
+    "tracking": { "product": "opengame" },
+    "app": {
+      "mount": { "version": "1", "expose": "./App" },
+      "nav": [{ "path": "/", "label": "Game" }]
+    }
+  }
+}

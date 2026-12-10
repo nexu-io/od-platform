@@ -10,6 +10,7 @@ import { connectDesktopMenu } from "./desktop/menu.ts";
 import { syncDesktopConsent } from "./desktop/tracking.ts";
 import { installChunkReload } from "./chunk-reload.ts";
 import { formatShellMessage, type ShellMessages } from "./i18n/messages.ts";
+import { gameFixtureLoader } from "./products/game-fixture-loader.ts";
 import { remoteLoader } from "./products/remote-loader.ts";
 import { packageLoader } from "./products/sources.ts";
 import { loadRegistry, readInlineRegistry } from "./registry.ts";
@@ -79,7 +80,7 @@ const shell = createShell({
           await (await import("./products/dev-loader.ts")).loadDevProducts(),
           packageLoader(packageProducts),
         ]
-      : [remoteLoader(document), packageLoader(packageProducts)],
+      : [remoteLoader(document), packageLoader(packageProducts), gameFixtureLoader],
   productLoadFailed: () => telemetry?.preloadError("abandoned", "motion-release"),
   retryProductLoad: () => {
     telemetry?.preloadError("reload", "motion-release");

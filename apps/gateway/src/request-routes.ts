@@ -3,6 +3,8 @@ import { extname } from "node:path";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { CAMPAIGNS_PATH } from "../../../registry/campaign-schema.ts";
+import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
+import { GAME_FIXTURE_MODULE } from "../../../registry/game-fixture.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { isPrPreviewPath, PR_PREVIEW_PATH } from "../../../registry/pr-preview.ts";
@@ -16,25 +18,28 @@ const exactRoutes = new Map([
   ["/__od/registry", "gateway.registry"],
   [CAMPAIGNS_PATH, "gateway.campaigns"],
   [FEATURE_PROBE_PATH, "gateway.feature"],
+  [GAME_FIXTURE_MODULE, "gateway.game_fixture"],
   ["/install.md", "proxy.install"],
   ["/mcp", "proxy.mcp"],
 ]);
 const legacyApiSegments = new Set(migration.legacyApiSegments);
-const gameProduct = "game";
-const products = new Set([gameProduct, ...redirectTable.sections.map(({ product }) => product)]);
+const products = new Set([GAME_PRODUCT, ...redirectTable.sections.map(({ product }) => product)]);
 type GameRouting = "legacy" | "native" | "none";
 interface RouteContract {
   motion: boolean;
   game: GameRouting;
+  gameFixture?: boolean;
 }
 
 export function gatewayRouteContract(
   services: ReadonlyMap<string, string | undefined>,
+  gameFixture = false,
 ): RouteContract {
   const motion = Boolean(services.get(migration.product));
   return {
     motion,
-    game: services.get(gameProduct) ? "native" : motion ? "legacy" : "none",
+    gameFixture,
+    game: services.get(GAME_PRODUCT) ? "native" : motion ? "legacy" : "none",
   };
 }
 
@@ -96,15 +101,21 @@ export function routeIntent(
   method: string | undefined,
   html = false,
   documentPath = path,
-  { motion, game }: RouteContract = { motion: true, game: "legacy" },
+  { motion, game, gameFixture }: RouteContract = { motion: true, game: "legacy" },
 ) {
-  const nativeGame = game === "native" && isProductRoute(gameProduct, documentPath);
+  const nativeGame = game === "native" && isProductRoute(GAME_PRODUCT, documentPath);
+  const gameAuth = game === "native" && isGameAuthPath(documentPath);
   const group = namespace(path, nativeGame);
   const readable = method === "GET" || method === "HEAD";
   const registered =
+    (gameAuth ? "proxy.game_auth" : undefined) ??
     exactRoutes.get(path) ??
     (path === "/mcp/" ? "proxy.mcp" : migration.paths.includes(path) ? "proxy.legacy" : undefined);
-  const exact = !motion && registered?.startsWith("proxy.") ? undefined : registered;
+  const exact =
+    (!motion && !gameAuth && registered?.startsWith("proxy.")) ||
+    (path === GAME_FIXTURE_MODULE && !gameFixture)
+      ? undefined
+      : registered;
   const gameProxy =
     motion &&
     !nativeGame &&
@@ -123,8 +134,8 @@ export function routeIntent(
     : ((readable || exact?.startsWith("proxy.") ? exact : undefined) ??
       (readable && gameProxy ? "proxy.game" : readable && knownDocument ? "shell.document" : null));
   const product =
-    group === "product_web"
-      ? gameProduct
+    group === "product_web" || gameAuth || (gameFixture && path === GAME_FIXTURE_MODULE)
+      ? GAME_PRODUCT
       : ["motion_api", "motion_web", "auth", "mcp", "oauth"].includes(group) ||
           path.startsWith(MOTION_RELEASES_PATH) ||
           legacyAsset(path)
@@ -144,6 +155,7 @@ const proxyRoutes = new Map([
   ["/api/:product/*", "proxy.api"],
   ["/api/*", "proxy.api_fallback"],
   ["/auth/*", "proxy.auth"],
+  [`${GAME_AUTH_PREFIX}/*`, "proxy.game_auth"],
   ["/mcp/*", "proxy.mcp"],
   ["/oauth/*", "proxy.oauth"],
   ["/connect/*", "proxy.connect"],
