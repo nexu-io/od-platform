@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createSyntheticSessionAuthority,
+  createSyntheticSessionController,
   type SyntheticGate,
   type TestSessionObservation,
 } from "./session-observation.ts";
@@ -263,4 +264,223 @@ it("cannot bind a stale grant or re-enable an account during a concurrent withdr
   pending.resolve(value);
   expect(await bound).toBe(false);
   expect(await verify(token, value)).toEqual(unknown);
+});
+
+const controlPath = "/__od/traffic-drill/session";
+type Revoke = Parameters<typeof createSyntheticSessionController>[0]["revoke"];
+
+function controllerSetup() {
+  const fixture = setup();
+  fixture.authority.close();
+  const revoke = vi.fn<Revoke>(async () => "revoked");
+  const controller = createSyntheticSessionController({
+    deployment: "test",
+    origin,
+    enabled: true,
+    readGrant: fixture.readGrant,
+    revoke,
+  });
+  if (!controller) throw new Error("Synthetic controller disabled");
+  const signal = new AbortController().signal;
+  function command(
+    action: string,
+    headers: Record<string, string> = {},
+    gate: SyntheticGate = trusted,
+    path = controlPath,
+    method = "POST",
+  ) {
+    return controller?.handle(
+      new Request(origin + path, {
+        method,
+        headers: {
+          origin,
+          "sec-fetch-site": "same-origin",
+          "x-od-drill-action": action,
+          ...headers,
+        },
+      }),
+      gate,
+      signal,
+    );
+  }
+  async function login(account: string, value?: Grant) {
+    const response = await command("issue", { "x-od-drill-account": account });
+    const cookie = response?.headers.get("set-cookie")?.split(";", 1)[0];
+    if (!cookie || response?.status !== 204) throw new Error("Synthetic issue failed");
+    const token = cookie.slice("om_session=".length);
+    if (value) {
+      const result = await command(
+        "bind",
+        { cookie, "x-od-drill-consent": "explicit" },
+        fixture.gate(value),
+      );
+      if (result?.status !== 204) throw new Error("Synthetic bind failed");
+    }
+    return { token, cookie };
+  }
+  return { ...fixture, controller, revoke, command, login, signal };
+}
+
+it("guards the synthetic control route before setting or clearing cookies", async () => {
+  const { command, readGrant, revoke } = controllerSetup();
+  expect(
+    createSyntheticSessionController({
+      deployment: "prod",
+      origin,
+      enabled: true,
+      readGrant,
+      revoke,
+    }),
+  ).toBeUndefined();
+  expect(
+    createSyntheticSessionController({ deployment: "test", origin, readGrant, revoke }),
+  ).toBeUndefined();
+  const headers = { "x-od-drill-account": "synthetic-a" };
+  const denied = [
+    await command("issue", headers, untrusted),
+    await command("issue", { ...headers, origin: "https://other.example" }),
+    await command("issue", { ...headers, "sec-fetch-site": "cross-site" }),
+    await command("issue", headers, trusted, controlPath + "?unexpected=1"),
+    await command("issue", headers, trusted, controlPath, "GET"),
+  ];
+  for (const response of denied) {
+    expect(response?.status).toBe(404);
+    expect(response?.headers.get("set-cookie")).toBeNull();
+    expect(response?.headers.get("cache-control")).toBe("private, no-store");
+  }
+  const realFormat = Buffer.alloc(32, 1).toString("base64url");
+  const other = await command("issue", { ...headers, cookie: `om_session=${realFormat}` });
+  expect(other?.status).toBe(400);
+  expect(other?.headers.get("set-cookie")).toBeNull();
+  expect((await command("issue", { "x-od-drill-account": "other" }))?.status).toBe(400);
+  expect(readGrant).not.toHaveBeenCalled();
+  const issued = await command("issue", headers);
+  expect(issued?.status).toBe(204);
+  expect(issued?.headers.get("set-cookie")).toMatch(
+    /^om_session=[A-Za-z0-9_-]{43}; Max-Age=1800; Path=\/; Secure; HttpOnly; SameSite=Lax$/u,
+  );
+});
+
+it("uses the fixed controller to bind, revoke, and reissue only fixture sessions", async () => {
+  const { controller, login, grant, gate, command, signal } = controllerSetup();
+  const value = grant();
+  const { token, cookie } = await login("synthetic-a", value);
+  expect(await controller.verify(token, value, signal)).toMatchObject({ state: "authenticated" });
+  const prematureSwitch = await command(
+    "issue",
+    { cookie, "x-od-drill-account": "synthetic-b" },
+    gate(value),
+  );
+  expect(prematureSwitch?.status).toBe(409);
+  const logout = await command("revoke", { cookie, "x-od-drill-revoke": "session" });
+  expect(logout?.status).toBe(204);
+  expect(logout?.headers.get("set-cookie")).toContain("om_session=; Max-Age=0");
+  expect(await controller.verify(token, value, signal)).toEqual(unknown);
+  const next = await login("synthetic-b");
+  expect(next.token).not.toBe(token);
+  expect(await controller.verify(next.token, value, signal)).toEqual(unknown);
+});
+
+it("does not acknowledge account withdrawal until C confirms every tombstone", async () => {
+  const { controller, login, grant, gate, command, signal, revoke } = controllerSetup();
+  const value = grant();
+  const { token, cookie } = await login("synthetic-a", value);
+  revoke.mockResolvedValueOnce("unavailable");
+  const withdraw = () => command("revoke", { cookie, "x-od-drill-revoke": "account" });
+  expect((await withdraw())?.status).toBe(503);
+  expect(await controller.verify(token, value, signal)).toEqual(unknown);
+  await vi.advanceTimersByTimeAsync(2);
+  const fresh = grant();
+  const bind = () => command("bind", { cookie, "x-od-drill-consent": "explicit" }, gate(fresh));
+  expect((await bind())?.status).toBe(409);
+  const completed = await withdraw();
+  expect(completed?.status).toBe(204);
+  expect(completed?.headers.get("set-cookie")).toBeNull();
+  expect((await bind())?.status).toBe(204);
+  expect(await controller.verify(token, fresh, signal)).toMatchObject({
+    state: "authenticated",
+    accountGeneration: 3,
+  });
+});
+
+it("forces only gated known-route 404 and strips fixture cookies and drill headers before proxy", async () => {
+  const { controller, login, signal } = controllerSetup();
+  const { cookie, token } = await login("synthetic-a");
+  const headers = {
+    "user-agent": "Mozilla/5.0 Chrome/100.0",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+    "sec-fetch-site": "same-origin",
+    accept: "text/html",
+    "x-od-drill-fault": "404",
+    "x-od-drill-action": "unexpected",
+    cookie: `${cookie}; unrelated=keep`,
+  };
+  const fault = await controller.handle(
+    new Request(origin + "/motion/editor", { headers }),
+    trusted,
+    signal,
+  );
+  expect(fault?.status).toBe(404);
+  expect(fault?.headers.get("cache-control")).toBe("private, no-store");
+  const apiHeaders = {
+    ...headers,
+    "sec-fetch-mode": "cors",
+    "sec-fetch-dest": "empty",
+    accept: "application/json",
+  };
+  const api = await controller.handle(
+    new Request(origin + "/auth/me", { headers: apiHeaders }),
+    trusted,
+    signal,
+  );
+  expect(api?.status).toBe(404);
+  for (const extra of [
+    { authorization: "synthetic-program" },
+    { origin: "https://other.example" },
+    { "x-od-drill-fault": "500" },
+  ]) {
+    const request = new Request(origin + "/auth/me", { headers: { ...apiHeaders, ...extra } });
+    expect(await controller.handle(request, trusted, signal)).toBeUndefined();
+    expect(request.headers.get("x-od-drill-fault")).toBeNull();
+  }
+  for (const [path, gate] of [
+    ["/motion/editor", untrusted],
+    ["/motion/unknown", trusted],
+    ["/motion/editor.js", trusted],
+  ] as const) {
+    const request = new Request(origin + path, { headers });
+    expect(await controller.handle(request, gate, signal)).toBeUndefined();
+    expect(request.headers.get("x-od-drill-fault")).toBeNull();
+    expect(request.headers.get("x-od-drill-action")).toBeNull();
+    expect(request.headers.get("cookie")).toBe("unrelated=keep");
+  }
+  const encoded = new Request(origin + "/api/example", {
+    headers: {
+      cookie: `om_session = %${token.charCodeAt(0).toString(16)}${token.slice(1)}; unrelated=keep`,
+    },
+  });
+  await controller.handle(encoded, untrusted, signal);
+  expect(encoded.headers.get("cookie")).toBe("unrelated=keep");
+  const ordinary = new Request(origin + "/motion/editor", {
+    headers: { ...headers, cookie: "om_session=ordinary; unrelated=keep" },
+  });
+  expect(await controller.handle(ordinary, trusted, signal)).toBeUndefined();
+  expect(ordinary.headers.get("cookie")).toBe("om_session=ordinary; unrelated=keep");
+});
+
+it("sets synthetic authority availability only using the trusted fixed action", async () => {
+  const { controller, login, grant, command, signal } = controllerSetup();
+  const value = grant();
+  const { token } = await login("synthetic-a", value);
+  expect((await command("availability", { "x-od-drill-available": "0" }, untrusted))?.status).toBe(
+    404,
+  );
+  expect((await command("availability", { "x-od-drill-available": "unknown" }))?.status).toBe(400);
+  expect((await command("availability", { "x-od-drill-available": "0" }))?.status).toBe(204);
+  await expect(controller.verify(token, value, signal)).rejects.toThrow(
+    "Synthetic authority unavailable",
+  );
+  expect((await command("availability", { "x-od-drill-available": "1" }))?.status).toBe(204);
+  expect(await controller.verify(token, value, signal)).toMatchObject({ state: "authenticated" });
 });

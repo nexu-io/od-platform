@@ -51,45 +51,56 @@ const epochMs = 30 * 86_400_000;
 const session = /^om_session=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])$/u;
 const deadlineMs = 75;
 
-function eligible(request: IncomingMessage) {
-  const { headers } = request;
+function eligibleRoute(
+  method: string | undefined,
+  path: string,
+  header: (name: string) => string | undefined,
+) {
+  const origin = header("origin");
   if (
-    headers.host !== "apps-test.powerformer.net" ||
-    request.method !== "GET" ||
-    headers.authorization !== undefined ||
-    (headers.origin !== undefined && headers.origin !== "https://apps-test.powerformer.net") ||
-    headers["sec-gpc"] !== undefined ||
-    headers.dnt !== undefined
+    header("host") !== "apps-test.powerformer.net" ||
+    method !== "GET" ||
+    header("authorization") !== undefined ||
+    (origin !== undefined && origin !== "https://apps-test.powerformer.net") ||
+    header("sec-gpc") !== undefined ||
+    header("dnt") !== undefined
   )
     return false;
-  const path = request.url?.split("?", 1)[0] ?? "";
   const document = documents.has(path);
   if (!document && !criticalApis.has(path)) return false;
-  const client = classifyClient(path, document ? "motion_web" : "motion_api", (name) => {
-    const value = headers[name];
-    return typeof value === "string" ? value : undefined;
-  });
+  const client = classifyClient(path, document ? "motion_web" : "motion_api", header);
   if (client.client_type !== "browser_likely" || client.classification_conflict) return false;
   if (document)
     return (
-      headers["sec-fetch-mode"] === "navigate" &&
-      headers["sec-fetch-dest"] === "document" &&
-      (headers["sec-fetch-site"] === "same-origin" || headers["sec-fetch-site"] === "none") &&
-      headers.accept?.includes("text/html")
+      header("sec-fetch-mode") === "navigate" &&
+      header("sec-fetch-dest") === "document" &&
+      (header("sec-fetch-site") === "same-origin" || header("sec-fetch-site") === "none") &&
+      header("accept")?.includes("text/html")
     );
   return (
-    criticalApis.has(path) &&
-    headers["sec-fetch-site"] === "same-origin" &&
-    headers["sec-fetch-dest"] === "empty" &&
-    (headers["sec-fetch-mode"] === "cors" || headers["sec-fetch-mode"] === "same-origin")
+    header("sec-fetch-site") === "same-origin" &&
+    header("sec-fetch-dest") === "empty" &&
+    (header("sec-fetch-mode") === "cors" || header("sec-fetch-mode") === "same-origin")
   );
 }
 
-function sessionToken(cookie: string) {
-  const candidates = cookie
+function eligible(request: IncomingMessage) {
+  const path = request.url?.split("?", 1)[0] ?? "";
+  return eligibleRoute(request.method, path, (name) => {
+    const value = request.headers[name];
+    return typeof value === "string" ? value : undefined;
+  });
+}
+
+function sessionCookieParts(cookie: string) {
+  return cookie
     .split(";")
     .map((part) => part.trim())
     .filter((part) => /^om_session\s*=/u.test(part));
+}
+
+function sessionToken(cookie: string) {
+  const candidates = sessionCookieParts(cookie);
   return candidates.length === 1 ? session.exec(candidates[0] ?? "")?.[1] : undefined;
 }
 
@@ -329,6 +340,15 @@ const maxSyntheticSessions = 128;
 const syntheticAccountIds = ["synthetic-a", "synthetic-b"];
 const syntheticMarker = Buffer.from("ODDRILL1");
 
+function isSyntheticSessionToken(token: string) {
+  return (
+    typeof token === "string" &&
+    token.length === 43 &&
+    session.test(`om_session=${token}`) &&
+    Buffer.from(token, "base64url").subarray(0, syntheticMarker.length).equals(syntheticMarker)
+  );
+}
+
 function analysisEpoch(time: number) {
   return 1 + Math.floor(time / epochMs);
 }
@@ -370,14 +390,7 @@ export function createSyntheticSessionAuthority(settings: SyntheticAuthoritySett
   }
 
   function active(token: string) {
-    if (
-      closed ||
-      typeof token !== "string" ||
-      token.length !== 43 ||
-      !session.test(`om_session=${token}`) ||
-      !Buffer.from(token, "base64url").subarray(0, syntheticMarker.length).equals(syntheticMarker)
-    )
-      return;
+    if (closed || !isSyntheticSessionToken(token)) return;
     const key = lookupKey(token);
     const entry = sessions.get(key);
     if (entry && entry.expiresAtMs > Date.now()) return { key, entry };
@@ -443,7 +456,12 @@ export function createSyntheticSessionAuthority(settings: SyntheticAuthoritySett
       return false;
     const { entry } = found;
     const account = accounts.get(entry.account);
-    if (!account || grant.issuedAtMs <= account.revokedAtMs) return false;
+    if (
+      !account ||
+      grant.issuedAtMs <= account.revokedAtMs ||
+      (!account.allowed && (!explicitConsent || account.pendingRevocation))
+    )
+      return false;
     const generation = account.generation;
     const previousBinding = entry.binding;
     const current = await readCurrent(grant, signal);
@@ -581,4 +599,150 @@ export function createSyntheticSessionAuthority(settings: SyntheticAuthoritySett
     verify,
     close,
   };
+}
+
+type SyntheticAuthority = NonNullable<ReturnType<typeof createSyntheticSessionAuthority>>;
+type AccountRevocation = NonNullable<ReturnType<SyntheticAuthority["revokeAccount"]>>[number];
+
+interface SyntheticControllerSettings extends SyntheticAuthoritySettings {
+  revoke(target: AccountRevocation, signal: AbortSignal): Promise<"revoked" | "unavailable">;
+}
+
+const sessionControlPath = "/__od/traffic-drill/session";
+const privateHeaders = { "Cache-Control": "private, no-store" };
+
+function controlResponse(status: number, cookie?: string) {
+  const headers = new Headers(privateHeaders);
+  if (cookie !== undefined)
+    headers.set(
+      "Set-Cookie",
+      `om_session=${cookie}; Max-Age=${cookie ? 1800 : 0}; Path=/; Secure; HttpOnly; SameSite=Lax`,
+    );
+  return status === 204
+    ? new Response(null, { status, headers })
+    : Response.json({ state: "unknown" }, { status, headers });
+}
+
+function fixtureCookie(cookie: string) {
+  const parts = sessionCookieParts(cookie);
+  if (!parts.length) return { state: "none" as const };
+  const token = parts.length === 1 ? session.exec(parts[0] ?? "")?.[1] : undefined;
+  return token && isSyntheticSessionToken(token)
+    ? { state: "synthetic" as const, token }
+    : { state: "other" as const };
+}
+
+function stripSyntheticSession(headers: Headers) {
+  for (const name of Array.from(headers.keys()))
+    if (name.startsWith("x-od-drill-")) headers.delete(name);
+  const cookie = headers.get("cookie");
+  if (!cookie) return;
+  const parts = cookie.split(";");
+  const kept = parts.filter((part) => {
+    const value = /^om_session\s*=\s*(.*)$/u.exec(part.trim())?.[1];
+    if (!value) return true;
+    try {
+      return !isSyntheticSessionToken(decodeURIComponent(value));
+    } catch {
+      return !isSyntheticSessionToken(value);
+    }
+  });
+  if (kept.length === parts.length) return;
+  if (kept.length) headers.set("cookie", kept.map((part) => part.trim()).join("; "));
+  else headers.delete("cookie");
+}
+
+/** @internal Consumed by the fixed Test joint controller; no default route registration. */
+export function createSyntheticSessionController(settings: SyntheticControllerSettings) {
+  const created = createSyntheticSessionAuthority(settings);
+  if (!created) return;
+  const authority = created;
+
+  async function control(request: Request, gate: SyntheticGate, signal: AbortSignal) {
+    const url = new URL(request.url);
+    const headers = request.headers;
+    if (
+      gate.trustedSynthetic !== true ||
+      url.host !== "apps-test.powerformer.net" ||
+      url.search !== "" ||
+      request.method !== "POST" ||
+      headers.get("origin") !== settings.origin ||
+      headers.get("sec-fetch-site") !== "same-origin"
+    )
+      return controlResponse(404);
+    if (signal.aborted) return controlResponse(503);
+    const action = headers.get("x-od-drill-action");
+    const cookie = headers.get("cookie") ?? "";
+    if (cookie.length > 8192) return controlResponse(400);
+    const current = fixtureCookie(cookie);
+    if (current.state === "other") return controlResponse(400);
+    if (action === "availability") {
+      const value = headers.get("x-od-drill-available");
+      if (value !== "0" && value !== "1") return controlResponse(400);
+      return controlResponse(authority.setAvailable(value === "1", gate) ? 204 : 503);
+    }
+    if (action === "issue") {
+      const account = headers.get("x-od-drill-account") ?? "";
+      if (!syntheticAccountIds.includes(account)) return controlResponse(400);
+      if (current.state === "synthetic") {
+        if (gate.grant?.accountLinkAllowed) return controlResponse(409);
+        authority.revokeSession(current.token, gate);
+      }
+      const issued = authority.issue(account, gate);
+      return issued ? controlResponse(204, issued.token) : controlResponse(503);
+    }
+    if (current.state !== "synthetic") return controlResponse(400);
+    if (action === "bind") {
+      const choice = headers.get("x-od-drill-consent");
+      if (choice !== "explicit" && choice !== "existing") return controlResponse(400);
+      const accepted = await authority.bind(current.token, gate, choice === "explicit", signal);
+      return controlResponse(accepted ? 204 : 409);
+    }
+    if (action !== "revoke") return controlResponse(400);
+    const scope = headers.get("x-od-drill-revoke");
+    if (scope === "session") {
+      authority.revokeSession(current.token, gate);
+      return controlResponse(204, "");
+    }
+    if (scope !== "account") return controlResponse(400);
+    const targets = authority.revokeAccount(current.token, gate);
+    if (!targets?.length) return controlResponse(409);
+    for (const target of targets)
+      if (signal.aborted || (await settings.revoke(target, signal)) !== "revoked")
+        return controlResponse(503);
+    const generation = targets[0]?.generation;
+    return controlResponse(
+      !signal.aborted &&
+        generation &&
+        authority.confirmAccountRevocation(current.token, generation, gate)
+        ? 204
+        : 503,
+    );
+  }
+
+  async function handle(request: Request, gate: SyntheticGate, signal: AbortSignal) {
+    const url = new URL(request.url);
+    if (url.pathname === sessionControlPath) {
+      try {
+        return await control(request, gate, signal);
+      } catch {
+        return controlResponse(503);
+      }
+    }
+    if (
+      gate.trustedSynthetic === true &&
+      !signal.aborted &&
+      request.headers.get("x-od-drill-fault") === "404" &&
+      eligibleRoute(request.method, url.pathname, (name) =>
+        name === "host" ? url.host : (request.headers.get(name) ?? undefined),
+      )
+    ) {
+      const cookie = request.headers.get("cookie") ?? "";
+      if (cookie.length <= 8192 && fixtureCookie(cookie).state !== "other")
+        return new Response("404 Not Found", { status: 404, headers: privateHeaders });
+    }
+    stripSyntheticSession(request.headers);
+  }
+
+  return { handle, verify: authority.verify, close: authority.close };
 }
