@@ -9,12 +9,14 @@ import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { createGateway } from "./app.ts";
-import { createTestFeatureDecision } from "./feature-decision.ts";
+import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
+import { featureSnapshotReader, motionFeatureIdentity } from "./feature-runtime.ts";
 import {
   campaignsPath,
   deployment,
   motionStore,
   readPort,
+  readFeatureSettings,
   readPointerSettings,
   readPreviewSettings,
   readReleaseId,
@@ -51,6 +53,17 @@ try {
 const registry = parseRegistry(await readFile(registryPath, "utf8"));
 
 const motionPointer = pointerSettings && createPointerReader(pointerSettings);
+let testFeatureInputs: TestFeatureInputs | undefined;
+try {
+  const settings = readFeatureSettings();
+  if (settings)
+    testFeatureInputs = {
+      read: featureSnapshotReader(settings),
+      identity: motionFeatureIdentity(registry),
+    };
+} catch {
+  console.warn("od-platform gateway: Test feature decisions disabled by invalid reader settings");
+}
 
 function createPointerReader(settings: NonNullable<ReturnType<typeof readPointerSettings>>) {
   const { table, region, roleArn, webIdentityTokenFile, profile } = settings;
@@ -79,7 +92,9 @@ let draining = false;
 const app = createGateway({
   registry,
   deployment,
-  ...(deployment === "test" && { testFeature: createTestFeatureDecision(registry) }),
+  ...(deployment === "test" && {
+    testFeature: createTestFeatureDecision(registry, testFeatureInputs),
+  }),
   campaignsPath,
   ...(shellDir ? { shellDir } : {}),
   ...(motionStore ? { motionStore } : {}),

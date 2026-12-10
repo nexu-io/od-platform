@@ -191,3 +191,27 @@ export function readPointerSettings() {
   }
   return { table, region, profile };
 }
+
+export function readFeatureSettings() {
+  const enabled = process.env.OD_FEATURE_DDB_ENABLED;
+  if (process.env.OD_DEPLOYMENT_ENV !== "test" || enabled === undefined || enabled === "0") return;
+  const table = process.env.OD_FEATURE_DDB_TABLE?.trim();
+  const region = process.env.OD_FEATURE_DDB_REGION?.trim();
+  const roleArn = process.env.OD_FEATURE_DDB_READ_ROLE_ARN?.trim();
+  const webIdentityTokenFile = process.env.AWS_WEB_IDENTITY_TOKEN_FILE?.trim();
+  if (
+    enabled !== "1" ||
+    table !== "refly-test-od-feature-flags" ||
+    region !== "us-east-1" ||
+    !roleArn ||
+    !/^arn:aws:iam::[0-9]{12}:role\/refly-test-od-feature-flags-reader$/.test(roleArn) ||
+    !webIdentityTokenFile ||
+    [
+      process.env.AWS_ROLE_ARN,
+      process.env.OD_PR_PREVIEW_ROLE_ARN,
+      process.env.OD_POINTER_DDB_READ_ROLE_ARN,
+    ].some((role) => role?.trim() === roleArn)
+  )
+    throw new Error("Invalid Test feature reader settings");
+  return { table, region, roleArn, webIdentityTokenFile };
+}

@@ -36,6 +36,11 @@ export function createTestFeatureDecision(registry: GatewayRegistry, inputs?: Te
       if (
         snapshot.plane !== "workbench" ||
         !isDeepStrictEqual(snapshot.raw.tree, featureTree) ||
+        [...snapshot.scopes].some(
+          ([id, scope]) =>
+            snapshot.nodes.get(id)?.productId === FEATURE_PROBE_PRODUCT &&
+            (scope.organizations !== undefined || scope.deniedOrganizations !== undefined),
+        ) ||
         (observed &&
           (registration.generation < observed.generation ||
             (registration.generation === observed.generation &&
