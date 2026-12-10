@@ -34,6 +34,15 @@ concurrency:
   queue: max
 
 jobs:
+  reject-remote-bootstrap:
+    if: github.event_name == 'workflow_dispatch' && inputs.test_remote_host && inputs.bootstrap_fixed_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo "Remote host builds and the fixed Test bootstrap are mutually exclusive" >&2
+          exit 1
+
   release:
     if: github.event_name == 'push' || !inputs.bootstrap_fixed_test
     permissions:

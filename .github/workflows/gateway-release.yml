@@ -146,8 +146,8 @@ jobs:
           container=$(docker create "$IMAGE@$digest")
           trap 'docker rm "$container" >/dev/null 2>&1 || true' EXIT
           docker cp "$container:/app/shell" "$RUNNER_TEMP/gateway-shell"
-          if [[ "$TEST_REMOTE_HOST" == true ]]; then
-            jq -e '.schema == 1 and (.fingerprint | test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/gateway-shell/.od-motion-host.json" >/dev/null
+          if [[ "$TEST_REMOTE_HOST" != true ]]; then
+            test ! -e "$RUNNER_TEMP/gateway-shell/.od-motion-host.json"
           fi
           jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion" \
             '.sources.platform == $platform and (.sources.motion // "none") == $motion' "$symbols/manifest.json" >/dev/null
@@ -162,6 +162,12 @@ jobs:
         if: steps.freshness.outputs.current == 'true' && github.ref == 'refs/heads/main'
         continue-on-error: true
         run: pnpm install --frozen-lockfile --filter @opendesignai/shell...
+      - name: Verify the remote host graph in the pulled image
+        if: steps.freshness.outputs.current == 'true' && inputs.test_remote_host
+        run: |
+          pnpm install --frozen-lockfile --filter @opendesignai/shell... --filter @opendesignai/gateway...
+          pnpm --filter @opendesignai/contracts build
+          node scripts/verify-remote-host.ts "$RUNNER_TEMP/gateway-shell" "$RUNNER_TEMP/gateway-symbols"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         id: symbol_credentials
         if: steps.freshness.outputs.current == 'true' && github.ref == 'refs/heads/main'

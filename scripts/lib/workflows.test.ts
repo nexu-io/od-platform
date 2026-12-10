@@ -246,3 +246,34 @@ it("writes only immutable Test preview revocation markers from trusted lifecycle
   expect(writer).not.toContain("s3api delete");
   expect(writer).not.toContain("secrets.");
 });
+
+it("restricts remote host builds to manual fixed Test registration", () => {
+  const caller = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
+  const release = readFileSync(join(WORKFLOWS, "gateway-release.yml"), "utf8");
+  const docker = readFileSync("Dockerfile", "utf8");
+  expect(caller).toMatch(
+    /^ {6}test_remote_host:\n {8}description: .+\n {8}type: boolean\n {8}default: false$/m,
+  );
+  expect(caller).toContain(
+    "test_remote_host: ${{ github.event_name == 'workflow_dispatch' && inputs.test_remote_host }}",
+  );
+  const [, reject] = caller.split(/^  reject-remote-bootstrap:$/m);
+  const rejection = reject?.split(/^  release:$/m)[0];
+  expect(rejection).toContain("inputs.test_remote_host && inputs.bootstrap_fixed_test");
+  expect(rejection).toContain("exit 1");
+  expect(caller).toContain("inputs.bootstrap_fixed_test && !inputs.test_remote_host");
+  expect(release).toContain(
+    '"$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main',
+  );
+  expect(release).toContain(
+    '"$COMPOSE_MOTION" == true && "$REGISTER_FIXED_TEST" == true && "$REGISTER_ORBIT" == false',
+  );
+  expect(release).toContain("suffix=-test-remote");
+  expect(release).toContain("inputs.register_orbit && !inputs.test_remote_host");
+  expect(release).toContain('test ! -e "$RUNNER_TEMP/gateway-shell/.od-motion-host.json"');
+  expect(release).toContain(
+    'node scripts/verify-remote-host.ts "$RUNNER_TEMP/gateway-shell" "$RUNNER_TEMP/gateway-symbols"',
+  );
+  expect(docker).toContain("ARG OD_TEST_REMOTE_HOST=0");
+  expect(docker).toContain("--mode remote --artifact .compose/test-motion-release");
+});

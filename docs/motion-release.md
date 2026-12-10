@@ -182,11 +182,11 @@ with `test_remote_host=true`, `compose_motion=true`,
 `register_fixed_test=true`, `register_orbit=false` and
 `bootstrap_fixed_test=false`. The Test image has a distinct
 `-test-remote` tag and the existing pinned B4 Motion mount plus the remote
-host metadata; it is only registered in the fixed Test Orbit application.
+host metadata; registration targets the fixed Orbit application shared by Test and Prod.
 Default main publication remains B4. Before enabling App delivery in the
 fixed Test chart, verify the exact remote digest and archived assets;
 coordinate the Test deployment window so a later default main
 auto-publication cannot replace the host underneath the rehearsal.
 After the rehearsal disable the Test-only registry opt-in before restoring
-the ordinary Test publication mode. Do not register this Test image in
-production.
+the ordinary Test publication mode. Never promote or deploy this
+`-test-remote` release to Prod in Orbit.
