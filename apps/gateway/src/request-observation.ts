@@ -1,10 +1,31 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import type { Context } from "hono";
+import { routeIntent, gatewayRouteContract } from "./request-routes.ts";
 import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 
 type Outcome = "completed" | "aborted" | "stream_error";
-const pending = new Map<ServerResponse, (outcome: Outcome) => void>();
+interface RequestFacts {
+  intent: ReturnType<typeof routeIntent>;
+  complete(outcome: Outcome): void;
+}
+const pending = new Map<ServerResponse, RequestFacts>();
+export function noteGatewayIngress(
+  c: Context,
+  html: () => boolean,
+  contract: ReturnType<typeof gatewayRouteContract>,
+) {
+  const facts = pending.get(c.env?.outgoing);
+  if (facts)
+    facts.intent = routeIntent(
+      c.req.path,
+      c.req.method,
+      html(),
+      new URL(c.req.url).pathname,
+      contract,
+    );
+}
 const sockets = new WeakMap<Socket, { responses: Set<ServerResponse>; close: () => void }>();
 
 function observeSocket(socket: Socket, response: ServerResponse) {
@@ -12,7 +33,8 @@ function observeSocket(socket: Socket, response: ServerResponse) {
   if (!tracker) {
     const responses = new Set<ServerResponse>();
     const close = () => {
-      for (const item of responses) if (item.socket !== socket) pending.get(item)?.("aborted");
+      for (const item of responses)
+        if (item.socket !== socket) pending.get(item)?.complete("aborted");
     };
     tracker = { responses, close };
     sockets.set(socket, tracker);
@@ -54,7 +76,7 @@ function closeOutcome(response: ServerResponse): Outcome {
 }
 
 export function finishPendingRequests() {
-  for (const [response, complete] of pending) complete(closeOutcome(response));
+  for (const [response, facts] of pending) facts.complete(closeOutcome(response));
 }
 
 export function observeRequest(
@@ -67,7 +89,12 @@ export function observeRequest(
   const requestId = randomUUID();
   const host = hostGroup(request.headers.host);
   const method = methods.has(request.method ?? "") ? request.method : "other";
-  pending.set(response, complete);
+  const target = request.url ?? "";
+  const path = target.startsWith("/")
+    ? (target.split("?", 1)[0] ?? "")
+    : (URL.parse(target)?.pathname ?? "");
+  const facts: RequestFacts = { intent: routeIntent(path, request.method), complete };
+  pending.set(response, facts);
   const detachSocket = observeSocket(request.socket, response);
   let done = false;
   function complete(outcome: Outcome) {
@@ -85,6 +112,7 @@ export function observeRequest(
         release: release ?? null,
         timestamp: new Date().toISOString(),
         request_started_at: startedAt,
+        ...facts.intent,
         request_id: requestId,
         method,
         status: response.headersSent ? response.statusCode : null,

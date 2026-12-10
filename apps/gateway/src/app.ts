@@ -22,6 +22,8 @@ import {
 } from "./pr-preview.ts";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
+import { noteGatewayIngress } from "./request-observation.ts";
+import { gatewayRouteContract } from "./request-routes.ts";
 import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
@@ -83,7 +85,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
+  const routeContract = gatewayRouteContract(services);
   app.use(async (c, next) => {
+    noteGatewayIngress(c, () => acceptsHtml(c.req.header("Accept")), routeContract);
     await next();
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
