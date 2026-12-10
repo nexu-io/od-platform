@@ -53,3 +53,11 @@ export function symbolToolEnv(tool: "aws" | "sentry" | "archive"): NodeJS.Proces
   if (tool === "aws") env.AWS_MAX_ATTEMPTS = "2";
   return env;
 }
+
+export function motionContinuityAccess() {
+  const id = process.env.OD_MOTION_CONTINUITY_ACCESS_CLIENT_ID;
+  const secret = process.env.OD_MOTION_CONTINUITY_ACCESS_CLIENT_SECRET;
+  if (Boolean(id) !== Boolean(secret))
+    throw new Error("Both machine Access credentials are required");
+  return id && secret ? { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } : {};
+}
