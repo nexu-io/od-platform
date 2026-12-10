@@ -135,3 +135,17 @@ with the gateway-added import-map script hash when using hash-based CSP. An edge
 CSP must allow that hash and same-origin scripts and styles. Keep document and
 `/__od/registry` caching policy separate from immutable ESM. Session routes and product
 APIs continue using the environment's existing gateway configuration.
+
+## Additional App management (local/Test)
+
+The management adapter also accepts `--app <name>` (default: `motion`).
+For a non-Motion app, use its own store directory, an enabled registry entry
+and explicit `--environment local` or `test`. The artifact manifest must name
+that app. `pack` reads `.vite/<name>.json`; route hints for non-Motion apps use
+the default module graph. The first `activate` requires `--fallback <release-id>`;
+both targets must be installed, hash-checked and compatible with every supplied
+host. Subsequent activations retain the previously approved fallback unless
+explicitly changed. `set-pointer` likewise requires immutable targets, not B4.
+Legacy migration is Motion-only. Symbol receipts for other apps are not yet
+supported. These operations stage management state; they do not enable an app
+reader or change the deployed gateway registry.

@@ -20,6 +20,7 @@ import { readJson, releaseDirectory } from "../../apps/gateway/src/motion-store.
 import { FilePointerStore, readMotionFilePointer } from "../../apps/gateway/src/pointers/file.ts";
 import { dynamoPointerStore } from "../../apps/gateway/src/pointers/dynamo.ts";
 import {
+  checkKey,
   PointerConflict,
   readState,
   selectedRelease,
@@ -43,6 +44,8 @@ const {
   allowPositionals: true,
   options: {
     store: { type: "string" },
+    app: { type: "string" },
+    fallback: { type: "string" },
     artifact: { type: "string" },
     build: { type: "string" },
     source: { type: "string" },
@@ -63,6 +66,8 @@ const {
   },
 });
 
+const app = values.app ?? MOTION_PRODUCT;
+
 function required(name: keyof typeof values): string {
   const value = values[name];
   if (typeof value !== "string" || !value.trim()) throw new Error(`Specify --${name}`);
@@ -78,7 +83,7 @@ function target(name: "expect" | "to") {
 
 async function checkedRelease(artifact: string) {
   assertPublicTree(artifact);
-  const release = readMotionRelease(await readJson(join(artifact, "release.json")));
+  const release = readMotionRelease(await readJson(join(artifact, "release.json")), app);
   const files = await artifactFiles(join(artifact, "files"));
   if (
     Object.keys(files).length !== Object.keys(release.files).length ||
@@ -160,8 +165,12 @@ async function readHostAsset(dir: string, url: string) {
 
 async function registryForRelease() {
   const registry = parseRegistry(await readFile(required("registry"), "utf8"));
-  if (registry.motionDelivery !== "import-map") {
-    throw new Error("Registry has not enabled Motion import maps");
+  if (
+    app === MOTION_PRODUCT
+      ? registry.motionDelivery !== "import-map"
+      : !registry.products.some(({ name, serviceUrl }) => name === app && serviceUrl)
+  ) {
+    throw new Error("Registry has not enabled App import maps");
   }
   return registry;
 }
@@ -175,13 +184,17 @@ async function validateTargets(
   if (!values.host?.length) throw new Error("Specify --host for every serving shell build");
   const hosts = await readHostCohort(values.host);
   for (const version of new Set(versions)) {
-    if (version === "b4") continue;
+    if (version === "b4") {
+      if (app !== MOTION_PRODUCT)
+        throw new Error("Non-Motion releases require an immutable fallback");
+      continue;
+    }
     const release = await checkedRelease(releaseDirectory(root, version));
     if (release.version !== version) {
       throw new Error("Motion release directory does not match version");
     }
     for (const host of hosts) checkMotionHost(release, host, service);
-    if (symbolWarnings) {
+    if (symbolWarnings && app === MOTION_PRODUCT) {
       const expected: SymbolRelease = {
         product: MOTION_PRODUCT,
         digest: version,
@@ -198,14 +211,16 @@ async function validateTargets(
 }
 
 function pointerStore(): PointerStore {
-  const key = { environment: required("environment"), app: MOTION_PRODUCT };
+  const key = { environment: required("environment"), app };
+  if (app !== MOTION_PRODUCT && !["local", "test"].includes(key.environment))
+    throw new Error("Non-Motion pointer management is Test only");
   if (values.table !== undefined)
     return dynamoPointerStore(required("region"), required("table"), key);
   return new FilePointerStore(resolve(required("store")), key);
 }
 
 function readStatus() {
-  return values.environment === undefined && values.table === undefined
+  return app === MOTION_PRODUCT && values.environment === undefined && values.table === undefined
     ? readMotionFilePointer(resolve(required("store")), MOTION_PRODUCT)
     : pointerStore().read();
 }
@@ -229,13 +244,19 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
         ...readState(current, true),
         stable: target("to"),
         candidate: null,
-        emergencyFallback: "b4",
+        emergencyFallback:
+          app === MOTION_PRODUCT ? "b4" : (values.fallback ?? current.emergencyFallback),
         rolloutId: null,
         weight: 0,
         kill: false,
         rules: [],
       };
   if (!setState && selectedRelease(current) !== target("expect")) throw new PointerConflict();
+  if (
+    app !== MOTION_PRODUCT &&
+    [state.stable, state.emergencyFallback, state.candidate].includes("b4")
+  )
+    throw new Error("Non-Motion releases require an immutable fallback");
   const targets = [
     state.stable,
     state.emergencyFallback,
@@ -259,10 +280,11 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
 }
 
 try {
+  checkKey({ environment: "local", app });
   switch (action) {
     case "pack":
       console.log(
-        await buildMotionArtifact(required("build"), required("artifact"), required("source")),
+        await buildMotionArtifact(required("build"), required("artifact"), required("source"), app),
       );
       break;
     case "install":
@@ -274,6 +296,7 @@ try {
       break;
     case "migrate":
     case "rollback-migration": {
+      if (app !== MOTION_PRODUCT) throw new Error("Only Motion supports legacy pointer migration");
       const store = pointerStore();
       if (!(store instanceof FilePointerStore)) throw new Error("Migration requires a file store");
       await store.migrate(expectedGeneration(), action === "rollback-migration");
