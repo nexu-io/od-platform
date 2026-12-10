@@ -75,7 +75,9 @@ export function classifyClient(
   const mode = header("sec-fetch-mode") ?? "";
   const dest = header("sec-fetch-dest") ?? "";
   const site = header("sec-fetch-site") ?? "";
+  const crawler = crawlers.test(ua);
   const browser =
+    !crawler &&
     browserUa.test(ua) &&
     ((mode === "navigate" &&
       dest === "document" &&
@@ -88,7 +90,7 @@ export function classifyClient(
   if (path === "/mcp" || path === "/mcp/") evidence.push(["mcp", "mcp_endpoint"]);
   if (api && cli.test(ua)) evidence.push(["cli", "cli_signature"]);
   if (api && skill.test(ua)) evidence.push(["skill", "skill_signature"]);
-  if (crawlers.test(ua)) evidence.push(["known_bot", "crawler_signature"]);
+  if (crawler) evidence.push(["known_bot", "crawler_signature"]);
   if (browser) evidence.push(["browser_likely", "browser_metadata"]);
   if (!evidence.length && api && program.test(ua))
     evidence.push(["api_other", "api_route_program_ua"]);

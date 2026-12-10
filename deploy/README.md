@@ -311,7 +311,7 @@ The gateway emits one privacy-minimized completion event per admitted HTTP reque
 in `OD_DEPLOYMENT_ENV=test`. Classifier version 1 gives priority to known health-probe
 signatures on health endpoints, MCP endpoint intent, `OpenDesign-CLI|Skill/<major.minor>`
 on API routes, known crawler signatures, browser Fetch Metadata, then program UAs on
-API routes. All are heuristic, not verified client identities. Untrusted
+API routes. Browser metadata is compatible with a known crawler signature. All are heuristic, not verified client identities. Untrusted
 `X-OD-Client-Type` and `X-OD-Client-Family` are bounded claims only; they never promote
 the classification or control authentication. A Skill using MCP is counted as MCP.
 Unknown/auth/identity coverage is explicit; no raw UA, IP, path, query or cookie values.

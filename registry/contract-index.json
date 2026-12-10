@@ -113,7 +113,7 @@
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",
         "apps/gateway/src/campaign-file.ts": "199323dd385067d3608e137edb22f63735b81b0fcea21397a700a19e4aa6464c",
         "apps/gateway/src/campaigns.ts": "c878de32f5429b2683c76f8e80628aca7683aa8b2ce3f1cb0182f437101d0df4",
-        "apps/gateway/src/client-classifier.ts": "241e454af77bc30b2c6c622e0485ef874a6c69111da3a9d7ffedf63c778426af",
+        "apps/gateway/src/client-classifier.ts": "2d4d4cb413ace43b37d20273aa878540a77e380f94a4efc4ae3cfcd354075d78",
         "apps/gateway/src/document-locale.ts": "8fc55355f02371f913c8f9ed72eb372e561fff27453488f6ed1db644f42e52b5",
         "apps/gateway/src/document-startup.ts": "464e8dee51787b3f5317684f8e8f8920212ba9fd3eaf2fb8ca7695c28f479f85",
         "apps/gateway/src/env.ts": "e63222cce9b491165b24547f660a29c3a6312a42e32627f3d110b33da610bef7",

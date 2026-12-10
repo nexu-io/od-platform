@@ -25,7 +25,7 @@ it.each([
   [
     "/motion/explore",
     "motion_web",
-    { ...browser, "user-agent": "Mozilla/5.0 Googlebot/2.1" },
+    { ...browser, "user-agent": `${browser["user-agent"]} (compatible; Googlebot/2.1)` },
     "known_bot",
     "heuristic",
   ],
@@ -58,7 +58,12 @@ it.each([
   (path, group, headers, client_type, client_evidence) => {
     const fields: Record<string, string> = headers;
     const result = classifyClient(path, group, (name) => fields[name]);
-    expect(result).toMatchObject({ classifier_version: 1, client_type, client_evidence });
+    expect(result).toMatchObject({
+      classifier_version: 1,
+      client_type,
+      client_evidence,
+      classification_conflict: false,
+    });
     expect(JSON.stringify(result)).not.toContain("FAKE_PRIVATE_ID");
   },
 );
