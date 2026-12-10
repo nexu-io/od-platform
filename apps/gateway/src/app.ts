@@ -89,13 +89,15 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   app.use(async (c, next) => {
-    noteGatewayIngress(c);
+    noteGatewayIngress(c, () => acceptsHtml(c.req.header("Accept")));
     await next();
-    noteGatewayRoute(c);
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
-  app.notFound((c) => c.text("404 Not Found", 404, NO_STORE));
+  app.notFound((c) => {
+    noteGatewayRoute(c, "unmatched");
+    return c.text("404 Not Found", 404, NO_STORE);
+  });
   app.use(async (c, next) => {
     if (SOURCE_MAP_PATH.test(c.req.path)) return c.notFound();
     return next();
@@ -118,8 +120,12 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     options.prPreview,
     options.prFrontendPreview,
   );
-  app.get(HEALTH_PATH, (c) => c.json({ ok: true }));
+  app.get(HEALTH_PATH, (c) => {
+    noteGatewayRoute(c);
+    return c.json({ ok: true });
+  });
   app.get(READY_PATH, (c) => {
+    noteGatewayRoute(c);
     c.header("Cache-Control", "no-store");
     if (options.isDraining?.()) {
       c.header("Connection", "close");
@@ -129,6 +135,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   });
   app.use(async (c, next) => {
     if (!options.isDraining?.()) return next();
+    noteGatewayRoute(c, "gateway.draining");
     c.header("Connection", "close");
     if (isPageNavigation(c)) return c.html(unavailableDocument, 503, NO_STORE);
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
@@ -145,19 +152,30 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (options.registry.motionDelivery && !motion) {
     throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
   }
-  if (store) app.get(`${MOTION_RELEASES_PATH}*`, (c) => serveMotionFile(c, store));
-  app.get(REGISTRY_PATH, (c) => c.json(publicRegistry, 200, NO_STORE));
+  if (store)
+    app.get(`${MOTION_RELEASES_PATH}*`, async (c) => {
+      noteGatewayRoute(c);
+      const response = await serveMotionFile(c, store);
+      if (response.status === 404) noteGatewayRoute(c, "unmatched");
+      return response;
+    });
+  app.get(REGISTRY_PATH, (c) => {
+    noteGatewayRoute(c);
+    return c.json(publicRegistry, 200, NO_STORE);
+  });
   if (options.deployment === "test") {
     const decide = options.testFeature;
-    app.get(FEATURE_PROBE_PATH, async (c) =>
-      c.json(
+    app.get(FEATURE_PROBE_PATH, async (c) => {
+      noteGatewayRoute(c);
+      return c.json(
         decide ? await decide(c.req.raw) : { value: false, reason: "DISABLED" },
         200,
         NO_STORE,
-      ),
-    );
+      );
+    });
   }
   app.get(CAMPAIGNS_PATH, async (c) => {
+    noteGatewayRoute(c);
     const { document, etag, serverTime } = await campaigns();
     c.header("Cache-Control", `public, max-age=${CAMPAIGNS_TTL_MS / 1000}`);
     c.header("ETag", etag);
@@ -174,10 +192,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   });
 
   async function forward(c: Context<GatewayEnv>, product: string | undefined): Promise<Response> {
-    noteGatewayRoute(c, true);
     if (!product) return c.json({ error: "product_disabled" }, 404, NO_STORE);
     const serviceUrl = services.get(product);
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404, NO_STORE);
+    noteGatewayRoute(c, undefined, product);
     const allowedSharedCookie = sharedSessionCookies.get(product);
 
     const incoming = new URL(c.req.url);
@@ -204,6 +222,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         },
       });
     } catch {
+      noteUpstreamResponse(c, null);
       const status = deadline.signal.aborted ? 504 : 502;
       if (isPageNavigation(c)) return c.html(unavailableDocument, status, NO_STORE);
       const error = status === 504 ? "upstream_timeout" : "upstream_unavailable";

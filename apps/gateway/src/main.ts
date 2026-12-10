@@ -27,7 +27,7 @@ import {
 } from "./env.ts";
 import { loadPreview, startPreviewCleanup } from "./preview/config.ts";
 import { parseRegistry } from "./registry.ts";
-import { observeRequest } from "./request-observation.ts";
+import { finishPendingRequests, observeRequest } from "./request-observation.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let port: number;
@@ -128,10 +128,15 @@ const server = createServer((request, response) => {
 process.on("SIGTERM", () => {
   if (draining) return;
   draining = true;
-  const deadline = setTimeout(() => server.closeAllConnections(), shutdownTimeout);
+  const deadline = setTimeout(() => {
+    finishPendingRequests();
+    server.closeAllConnections();
+  }, shutdownTimeout);
   server.close((error) => {
     clearTimeout(deadline);
-    process.exit(error ? 1 : 0);
+    finishPendingRequests();
+    if (deployment === "test") process.stdout.write("", () => process.exit(error ? 1 : 0));
+    else process.exit(error ? 1 : 0);
   });
 });
 

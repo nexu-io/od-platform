@@ -22,6 +22,7 @@ import { withImportMapHash, type MotionStartupReader } from "./motion-document.t
 import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
+import { noteGatewayRoute } from "./request-observation.ts";
 
 export interface ShellHeaders {
   preconnectOrigins: readonly string[];
@@ -125,7 +126,10 @@ export function serveShell<E extends Env>(
     const hashed = HASHED_ASSET.test(path) && !INVALID_STATIC_PATH.test(path);
     if (file === null) return next();
     if (!file && headers?.assetArchive && hashed) {
-      return headers.assetArchive(c.req.raw, path);
+      noteGatewayRoute(c, "shell.asset");
+      const archived = await headers.assetArchive(c.req.raw, path);
+      if (archived.status === 404) noteGatewayRoute(c, "unmatched");
+      return archived;
     }
     const indexPath = join(rootDir, "index.html");
     const location = !file || file.filename === indexPath ? new URL(c.req.url) : undefined;
@@ -143,6 +147,7 @@ export function serveShell<E extends Env>(
     }
 
     const isIndex = file.filename === indexPath;
+    if (!notFound) noteGatewayRoute(c, isIndex ? "shell.document" : "shell.asset");
     const startup = isIndex && !notFound ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
     let rendered;
     if (isIndex && location) {
