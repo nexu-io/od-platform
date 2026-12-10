@@ -71,3 +71,5 @@ rejects stale/conflicting generations and never falls back to an old allow.
 Without a trusted reader and identity resolver the probe stays off. No management
 route or other-environment decision route is introduced. The evaluation/validation
 modules are Node-only; the internal probe path and decision shape are not a package API.
+The optional `OD_FEATURE_DDB_ENABLED=1` reader uses the dedicated Test IRSA role.
+Only verified OIDC cookie sessions from Motion's `/auth/me` and account scopes are supported.

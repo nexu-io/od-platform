@@ -100,7 +100,7 @@ it("uses only the trusted identity resolver and the actual Motion registry upper
   ).toEqual({ value: false, reason: "DISABLED" });
 });
 
-it.each(["parent", "kill", "missing", "expired", "tree"] as const)(
+it.each(["parent", "kill", "missing", "expired", "tree", "organization"] as const)(
   "fails closed on %s policy",
   async (kind) => {
     const value = snapshot();
@@ -109,6 +109,8 @@ it.each(["parent", "kill", "missing", "expired", "tree"] as const)(
     if (kind === "missing") delete value.flags[probe];
     if (kind === "expired") value.expiresAt = Date.now() - 1;
     if (kind === "tree") value.tree.nodes[0]!.name = "Unregistered metadata";
+    if (kind === "organization")
+      Object.assign(value.scopes[probe], { deniedOrganizations: ["org"] });
     const response = await gateway({
       read: async () => registered(value),
       identity: async () => actor,
