@@ -22,6 +22,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", send.mockReset());
   vi.stubGlobal("document", document);
+  document.visibilityState = "visible";
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -74,6 +75,7 @@ it.each([401, 404, 500])("removes an allow on HTTP %s", async (status) => {
   const { listener, stop } = await setup();
   await vi.advanceTimersByTimeAsync(5_000);
   expect(listener).toHaveBeenLastCalledWith(failure);
+  expect(vi.getTimerCount()).toBe(status === 404 ? 0 : 1);
   stop();
 });
 
@@ -112,4 +114,69 @@ it("expires an allow on timeout and discards a late response on account change",
   expect(vi.getTimerCount()).toBe(0);
   stop();
   expect(host.activeSubscriptions()).toBe(0);
+});
+
+it("clears the visible decision when hidden, then refreshes when visible", async () => {
+  send
+    .mockResolvedValueOnce(json(enabled))
+    .mockResolvedValueOnce(json({ ...enabled, generation: 2 }));
+  const { listener, stop } = await setup();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(listener).toHaveBeenLastCalledWith(enabled);
+  document.visibilityState = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(listener).toHaveBeenLastCalledWith(disabled);
+  expect(vi.getTimerCount()).toBe(0);
+  document.visibilityState = "visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(listener).toHaveBeenLastCalledWith({ ...enabled, generation: 2 });
+  stop();
+});
+
+it("rejects lower generations and conflicting digests", async () => {
+  send
+    .mockResolvedValueOnce(json({ ...enabled, generation: 2 }))
+    .mockResolvedValueOnce(json(enabled))
+    .mockResolvedValueOnce(json({ ...enabled, generation: 2, digest: "b".repeat(64) }))
+    .mockResolvedValueOnce(json({ ...enabled, generation: 3 }));
+  const { listener, stop } = await setup();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(listener).toHaveBeenLastCalledWith({ ...enabled, generation: 2 });
+  for (const elapsed of [5_000, 5_000]) {
+    await vi.advanceTimersByTimeAsync(elapsed);
+    expect(listener).toHaveBeenLastCalledWith(failure);
+  }
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(listener).toHaveBeenLastCalledWith({ ...enabled, generation: 3 });
+  stop();
+});
+
+it("does not request invalid IDs or run without the session offer", async () => {
+  const sdk = await connectShell(createFakeHost({ product: "alpha" }).bridge);
+  const unsupported = await connectShell(
+    createFakeHost({ product: "alpha", capabilities: [] }).bridge,
+  );
+  const listener = vi.fn<(decision: FeatureDecision) => void>();
+  subscribeFeatureDecision(sdk, "../bad", listener)();
+  subscribeFeatureDecision(unsupported, node, listener)();
+  expect(listener.mock.calls).toEqual([[disabled], [disabled]]);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("isolates report sink failures from decisions", async () => {
+  send.mockResolvedValueOnce(json(enabled));
+  const sdk = await connectShell(createFakeHost({ product: "alpha" }).bridge);
+  const listener = vi.fn<(decision: FeatureDecision) => void>();
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const stop = subscribeFeatureDecision(sdk, node, listener, {
+    report: () => {
+      throw new Error("Fixture report sink unavailable");
+    },
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(listener).toHaveBeenLastCalledWith(enabled);
+  expect(warning).toHaveBeenCalledOnce();
+  warning.mockRestore();
+  stop();
 });

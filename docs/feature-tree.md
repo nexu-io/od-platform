@@ -70,6 +70,12 @@ metadata, actual Motion registry bound, trusted identity and workbench policy; i
 rejects stale/conflicting generations and never falls back to an old allow.
 Without a trusted reader and identity resolver the probe stays off. No management
 route or other-environment decision route is introduced. The evaluation/validation
-modules are Node-only; the internal probe path and decision shape are not a package API.
+modules are Node-only; the decision and observation types are exported by contracts.
+Products use `subscribeFeatureDecision(sdk, nodeId, listener, { capability, report })` from
+`@opendesignai/shell-sdk`, rather than constructing gateway requests. It starts off, polls
+while visible, clears stale decisions on an account change, and returns an unsubscribe.
+The optional capability is a support check in addition to the gateway decision.
+The report sink receives a sanitized event per read; it is not authorization, a persisted
+analytics event, or an approved QA receipt.
 The optional `OD_FEATURE_DDB_ENABLED=1` reader uses the dedicated Test IRSA role.
 Only verified OIDC cookie sessions from Motion's `/auth/me` and account scopes are supported.
