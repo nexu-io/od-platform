@@ -13,6 +13,7 @@ import {
 import { statusBucket } from "./request-status.ts";
 import { classifyClient } from "./client-classifier.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
+import type { VerifiedSession } from "./session-observation.ts";
 import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 
 type Outcome = "completed" | "aborted" | "stream_error";
@@ -23,17 +24,25 @@ interface RequestFacts {
   route: ReturnType<typeof matchedRoute>;
   upstreamStatus: number | null;
   upstreamFailed: boolean;
-  complete(outcome: Outcome): void;
+  observeIdentity?: SessionObserver;
+  complete(outcome: Outcome, allowIdentity?: boolean): void;
 }
+type SessionObserver = (
+  request: IncomingMessage,
+  eventTimeMs: number,
+) => Promise<VerifiedSession> | undefined;
 const pending = new Map<ServerResponse, RequestFacts>();
+const pendingPublications = new Set<() => void>();
 const noMatch = matchedRoute("");
 export function noteGatewayIngress(
   c: Context,
   html: () => boolean,
   contract: ReturnType<typeof gatewayRouteContract>,
+  observeIdentity?: SessionObserver,
 ) {
   const facts = pending.get(c.env?.outgoing);
   if (facts) {
+    if (observeIdentity) facts.observeIdentity = observeIdentity;
     facts.intent = routeIntent(
       c.req.path,
       c.req.method,
@@ -115,7 +124,8 @@ function closeOutcome(response: ServerResponse): Outcome {
 }
 
 export function finishPendingRequests() {
-  for (const [response, facts] of pending) facts.complete(closeOutcome(response));
+  for (const [response, facts] of pending) facts.complete(closeOutcome(response), false);
+  for (const flush of pendingPublications) flush();
 }
 
 export function observeRequest(
@@ -126,7 +136,8 @@ export function observeRequest(
 ) {
   metrics?.admit();
   const started = performance.now();
-  const startedAt = new Date().toISOString();
+  const startedAtMs = Date.now();
+  const startedAt = new Date(startedAtMs).toISOString();
   const requestId = randomUUID();
   const host = hostGroup(request.headers.host);
   const method = methods.has(request.method ?? "") ? request.method : "other";
@@ -150,7 +161,7 @@ export function observeRequest(
   pending.set(response, facts);
   const detachSocket = observeSocket(request.socket, response);
   let done = false;
-  function complete(outcome: Outcome) {
+  function complete(outcome: Outcome, allowIdentity = true) {
     if (done) return;
     done = true;
     pending.delete(response);
@@ -187,15 +198,38 @@ export function observeRequest(
             : "unknown",
       ...facts.client,
       bot_signal: "unavailable",
-      auth_state: "unknown",
-      auth_kind: "unknown",
-      identity_coverage: "not_collected",
       cf_ray: null,
       alb_trace: null,
       trace_id: null,
     };
-    console.log(JSON.stringify(event));
-    metrics?.complete(event);
+    let published = false;
+    const flushUnknown = () => publish("unknown");
+    function publish(state: "authenticated" | "unknown") {
+      if (published) return;
+      published = true;
+      pendingPublications.delete(flushUnknown);
+      const completed = {
+        ...event,
+        auth_state: state,
+        auth_kind: state === "authenticated" ? "browser_session" : "unknown",
+        identity_coverage: "not_collected",
+      };
+      console.log(JSON.stringify(completed));
+      metrics?.complete(completed);
+    }
+    const identity =
+      allowIdentity &&
+      outcome === "completed" &&
+      event.error_origin === "gateway" &&
+      facts.upstreamStatus === null &&
+      facts.client.client_type === "browser_likely" &&
+      !facts.client.classification_conflict
+        ? facts.observeIdentity?.(request, startedAtMs)
+        : undefined;
+    if (identity) {
+      pendingPublications.add(flushUnknown);
+      void identity.then((result) => publish(result.state), flushUnknown);
+    } else publish("unknown");
   }
   response.once("finish", () => complete("completed"));
   response.once("close", () => complete(closeOutcome(response)));

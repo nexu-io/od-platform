@@ -41,6 +41,7 @@ import {
 } from "./request-observation.ts";
 import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
 import { gatewayRouteContract } from "./request-routes.ts";
+import { createTestSessionObserver, type TestSessionObservation } from "./session-observation.ts";
 import {
   registerVisitorConsent,
   reservedVisitorCookie,
@@ -70,6 +71,7 @@ export interface GatewayOptions {
   fetch?: (request: Request) => Promise<Response>;
   upstreamTimeoutMs?: number;
   testFeature?: (request: Request) => Promise<FeatureProbeDecision>;
+  testSessionObservation?: TestSessionObservation;
   visitorConsent?: VisitorConsentSettings;
 }
 
@@ -116,8 +118,20 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   const routeContract = gatewayRouteContract(services, fixtureEnabled);
+  const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
+  const observer = observation && createTestSessionObserver(observation.verify);
+  const observeIdentity =
+    observation && observer
+      ? (request: Parameters<typeof observer>[0], eventTimeMs: number) =>
+          observer(request, eventTimeMs, () => observation.gate(request, eventTimeMs))
+      : undefined;
   app.use(async (c, next) => {
-    noteGatewayIngress(c, () => acceptsHtml(c.req.header("Accept")), routeContract);
+    noteGatewayIngress(
+      c,
+      () => acceptsHtml(c.req.header("Accept")),
+      routeContract,
+      observeIdentity,
+    );
     if (c.req.path !== VISITOR_CONSENT_PATH) {
       filterCookies(c.req.raw.headers, (pair) => !reservedVisitorCookie(cookieName(pair)));
       stripSyntheticConsentHeader(c.req.raw.headers);

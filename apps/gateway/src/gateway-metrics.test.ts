@@ -108,6 +108,20 @@ it("serves only the separate scraper endpoint without admitting scrape traffic",
   }
 });
 
+it("accepts only two bounded authentication states and never identifies program calls", () => {
+  const metrics = new GatewayMetrics();
+  const browser = { ...base, client_type: "browser_likely" };
+  metrics.complete({ ...browser, auth_state: "authenticated" });
+  metrics.complete({ ...browser, auth_state: "FAKE_PRIVATE" });
+  metrics.complete({ ...base, auth_state: "authenticated" });
+  const lines = samples(metrics, "od_http_classified_requests_total");
+  expect(lines.filter((line) => line.includes('auth_state="authenticated"'))).toHaveLength(1);
+  expect(lines.find((line) => line.includes('client_type="cli"'))).toContain(
+    'auth_state="unknown"',
+  );
+  expect(lines.join("")).not.toContain("FAKE_PRIVATE");
+});
+
 it("counts the bounded consent POST method without a visitor or grant label", () => {
   const metrics = new GatewayMetrics();
   metrics.complete({
