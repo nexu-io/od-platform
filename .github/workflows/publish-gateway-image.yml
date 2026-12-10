@@ -15,6 +15,10 @@ on:
         description: Register the composed main image in the fixed platform application
         type: boolean
         default: false
+      test_remote_host:
+        description: Build an isolated remote-capable fixed Test image (requires compose_motion and register_fixed_test; no gr-a)
+        type: boolean
+        default: false
       bootstrap_fixed_test:
         description: Re-verify and register the pinned gr-a RC without rebuilding it
         type: boolean
@@ -30,6 +34,15 @@ concurrency:
   queue: max
 
 jobs:
+  reject-remote-bootstrap:
+    if: github.event_name == 'workflow_dispatch' && inputs.test_remote_host && inputs.bootstrap_fixed_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo "Remote host builds and the fixed Test bootstrap are mutually exclusive" >&2
+          exit 1
+
   release:
     if: github.event_name == 'push' || !inputs.bootstrap_fixed_test
     permissions:
@@ -39,6 +52,7 @@ jobs:
     uses: ./.github/workflows/gateway-release.yml
     with:
       compose_motion: ${{ github.event_name == 'push' || inputs.compose_motion }}
+      test_remote_host: ${{ github.event_name == 'workflow_dispatch' && inputs.test_remote_host }}
       register_orbit: ${{ github.event_name == 'workflow_dispatch' && inputs.register_orbit }}
       register_fixed_test: ${{ (github.event_name == 'workflow_dispatch' && inputs.register_fixed_test) || (github.event_name == 'push' && vars.ORBIT_FIXED_TEST_AUTO_REGISTER == 'true') }}
     secrets:
@@ -50,7 +64,7 @@ jobs:
 
   archive-bootstrap:
     name: Re-verify the fixed Test bootstrap RC archive
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && vars.OD_ASSET_ARCHIVE_MODE == 'required'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'
     permissions:
       contents: read
       id-token: write

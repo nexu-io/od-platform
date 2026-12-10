@@ -6,14 +6,23 @@ RUN pnpm install --frozen-lockfile
 ARG OD_APP_COMPOSITION
 ARG OD_MOTION_TARBALL
 ARG OD_MOTION_SOURCE
+ARG OD_TEST_REMOTE_HOST=0
 ARG OD_PLATFORM_SOURCE
 ENV OD_PLATFORM_SOURCE=$OD_PLATFORM_SOURCE
-RUN if [ "$OD_APP_COMPOSITION" = "1" ]; then \
+RUN if [ "$OD_TEST_REMOTE_HOST" = "1" ]; then \
+      test "$OD_APP_COMPOSITION" != "1" && test -n "$OD_MOTION_TARBALL" && test -n "$OD_MOTION_SOURCE"; \
+    else \
+      test "$OD_TEST_REMOTE_HOST" = "0"; \
+    fi && if [ "$OD_APP_COMPOSITION" = "1" ]; then \
       test -z "$OD_MOTION_TARBALL" && \
       pnpm --filter '@opendesignai/shell^...' --filter '@opendesignai/gateway...' -r run build && \
       node scripts/compose-apps.ts --out-dir /workspace/apps/shell/dist --registry-out /workspace/registry/products.json --symbols-dir /workspace/.compose/shell-symbols; \
     elif [ -n "$OD_MOTION_TARBALL" ]; then \
-      pnpm compose:motion --tarball "$OD_MOTION_TARBALL" --symbols-dir /workspace/.compose/shell-symbols && \
+      set --; \
+      if [ "$OD_TEST_REMOTE_HOST" = "1" ]; then \
+        set -- --mode remote --artifact .compose/test-motion-release --source "$OD_MOTION_SOURCE"; \
+      fi; \
+      pnpm compose:motion --tarball "$OD_MOTION_TARBALL" --symbols-dir /workspace/.compose/shell-symbols "$@" && \
       mv .compose/dist apps/shell/dist && \
       rm -rf apps/shell/dist/.vite && \
       cp compose/registry.motion.json registry/products.json && \
