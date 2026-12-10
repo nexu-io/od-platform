@@ -350,6 +350,119 @@ describe("gateway: forwarding headers", () => {
     expect(await res.json()).toBe(expected);
   });
 
+  it("keeps an isolated product's session and transactions within its API boundary", async () => {
+    const seen: unknown[] = [];
+    const gateway = createGateway({
+      registry: parseRegistry(
+        JSON.stringify({
+          products: [
+            registry.products[0],
+            { name: "game", serviceUrl: "http://game.internal/base" },
+            { name: "other", serviceUrl: "http://other.internal" },
+          ],
+          sharedSessionCookies: { motion: "om_session" },
+          isolatedSessionCookiePrefixes: { game: "game_", other: "other-" },
+        }),
+      ),
+      fetch: async (request) => {
+        const url = new URL(request.url);
+        seen.push([
+          url.hostname,
+          url.pathname,
+          request.method,
+          request.headers.get("cookie"),
+          request.headers.get("origin"),
+        ]);
+        if (url.hostname === "motion.internal") {
+          return new Response(null, {
+            status: 302,
+            headers: [
+              ["Location", "/motion/explore"],
+              ["Set-Cookie", "om_session=updated; Path=/; HttpOnly"],
+              ["Set-Cookie", "game_pref=light; Path=/"],
+            ],
+          });
+        }
+        if (url.hostname === "other.internal") {
+          return new Response(null, {
+            headers: [
+              ["Set-Cookie", "other-pref=dark; Path=/"],
+              ["Set-Cookie", "game_pref=light; Path=/"],
+            ],
+          });
+        }
+        if (url.pathname.endsWith("/summary")) return Response.json({ authenticated: false });
+        if (url.pathname.endsWith("/callback")) {
+          return new Response(null, {
+            status: 302,
+            headers: [
+              ["Location", "/game/app"],
+              [
+                "Set-Cookie",
+                "game_session=game; Domain=game.internal; Path=/base; HttpOnly; Secure; SameSite=Lax",
+              ],
+              ["Set-Cookie", "game_oidc_tx_fixture=; Path=/base/api/game/auth; Max-Age=0"],
+              ["Set-Cookie", "theme=dark; Path=/"],
+            ],
+          });
+        }
+        return new Response(null, {
+          headers: { "Set-Cookie": "game_session=; Path=/; Max-Age=0; HttpOnly; Secure" },
+        });
+      },
+    });
+    const callback = await gateway.request("/api/game/auth/callback", {
+      headers: { cookie: "om_session=motion; om_oidc_tx=motion; game_oidc_tx_fixture=game" },
+    });
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get("location")).toBe("/game/app");
+    expect(callback.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(callback.headers.getSetCookie()).toEqual([
+      "game_session=game; Path=/api/game; HttpOnly; Secure; SameSite=Lax",
+      "game_oidc_tx_fixture=; Path=/api/game/auth; Max-Age=0",
+    ]);
+    const logout = await gateway.request("https://od.local/api/game/auth/logout", {
+      method: "POST",
+      headers: { origin: "https://od.local", cookie: "om_session=motion; game_session=game" },
+    });
+    expect(logout.status).toBe(200);
+    expect(logout.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(logout.headers.getSetCookie()).toEqual([
+      "game_session=; Path=/api/game; Max-Age=0; HttpOnly; Secure",
+    ]);
+    const summary = await gateway.request("/api/game/account/summary", {
+      headers: { cookie: "om_session=motion; other-pref=dark" },
+    });
+    expect(await summary.json()).toEqual({ authenticated: false });
+    expect(summary.headers.get("Cache-Control")).toBe("private, no-store");
+    const other = await gateway.request("/api/other/preferences", {
+      headers: { cookie: "game_pref=light; other-pref=dark" },
+    });
+    expect(other.headers.getSetCookie()).toEqual(["other-pref=dark; Path=/api/other"]);
+    const motionCallback = await gateway.request("/auth/callback", {
+      headers: { cookie: "om_oidc_tx=motion; om_session=motion; game_session=game" },
+    });
+    expect(motionCallback.status).toBe(302);
+    expect(motionCallback.headers.get("location")).toBe("/motion/explore");
+    expect(motionCallback.headers.getSetCookie()).toEqual(["om_session=updated; Path=/; HttpOnly"]);
+    expect(await (await gateway.request("/__od/registry")).json()).toEqual({
+      products: [{ name: "motion" }, { name: "game" }, { name: "other" }],
+    });
+    expect(seen).toEqual([
+      ["game.internal", "/base/api/game/auth/callback", "GET", "game_oidc_tx_fixture=game", null],
+      [
+        "game.internal",
+        "/base/api/game/auth/logout",
+        "POST",
+        "game_session=game",
+        "https://od.local",
+      ],
+      ["game.internal", "/base/api/game/account/summary", "GET", null, null],
+      ["other.internal", "/api/other/preferences", "GET", "other-pref=dark", null],
+      ["motion.internal", "/auth/callback", "GET", "om_oidc_tx=motion; om_session=motion", null],
+    ]);
+  });
+
   it("escapes cookie attribute delimiters when a service is supplied directly", async () => {
     const gateway = createGateway({
       registry: {

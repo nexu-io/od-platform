@@ -86,7 +86,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     options.registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]),
   );
   const sharedSessionCookies = new Map(Object.entries(options.registry.sharedSessionCookies ?? {}));
+  const isolatedCookies = new Map(
+    Object.entries(options.registry.isolatedSessionCookiePrefixes ?? {}),
+  );
   const sharedCookieNames = new Set(sharedSessionCookies.values());
+  const isolatedPrefixes = [...isolatedCookies.values()];
   const fetchUpstream = options.fetch ?? fetch;
   const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
@@ -203,6 +207,13 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404, NO_STORE);
     noteGatewayRoute(c, undefined, product);
     const allowedSharedCookie = sharedSessionCookies.get(product);
+    const isolatedPrefix = isolatedCookies.get(product);
+    const permitsIsolatedCookie = (pair: string) => {
+      const name = cookieName(pair);
+      return isolatedPrefix
+        ? pair.includes("=") && name.startsWith(isolatedPrefix)
+        : !isolatedPrefixes.some((prefix) => name.startsWith(prefix));
+    };
 
     const incoming = new URL(c.req.url);
     const target = new URL(serviceUrl);
@@ -225,7 +236,15 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
           stripPrPreviewRequest(request.headers);
           const requestId = gatewayRequestId(c);
           if (requestId) request.headers.set("X-OD-Request-Id", requestId);
-          filterSharedCookies(request.headers, sharedCookieNames, allowedSharedCookie);
+          if (sharedCookieNames.size || isolatedPrefixes.length) {
+            filterCookies(request.headers, (pair) => {
+              const name = cookieName(pair);
+              return (
+                permitsIsolatedCookie(pair) &&
+                (name === allowedSharedCookie || !sharedCookieNames.has(name))
+              );
+            });
+          }
           return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },
       });
@@ -242,8 +261,15 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
     noteUpstreamResponse(c, response.status);
     stripPrPreviewResponse(response.headers);
-    scopeCookies(response.headers, incoming.pathname, prefix, allowedSharedCookie);
+    scopeCookies(
+      response.headers,
+      incoming.pathname,
+      prefix,
+      allowedSharedCookie,
+      permitsIsolatedCookie,
+    );
     rewriteLocation(response.headers, target, prefix, incoming);
+    if (isolatedPrefix) response.headers.set("Cache-Control", "private, no-store");
     response.headers.delete(RELEASE_HEADER);
     return response;
   }
@@ -316,21 +342,18 @@ function stripServicePath(path: string, prefix: string): string | undefined {
   if (path.startsWith(`${prefix}/`)) return path.slice(prefix.length);
 }
 
-function filterSharedCookies(
-  headers: Headers,
-  sharedCookieNames: ReadonlySet<string>,
-  allowedSharedCookie: string | undefined,
-): void {
+function filterCookies(headers: Headers, permitsCookie: (pair: string) => boolean): void {
   const cookie = headers.get("cookie");
-  if (!cookie || sharedCookieNames.size === 0) return;
+  if (!cookie) return;
   const pairs = cookie.split(";");
-  const remaining = pairs.filter((pair) => {
-    const name = pair.split("=", 1)[0]?.trim() ?? "";
-    return name === allowedSharedCookie || !sharedCookieNames.has(name);
-  });
+  const remaining = pairs.filter(permitsCookie);
   if (remaining.length === pairs.length) return;
   if (remaining.some((pair) => pair.trim())) headers.set("cookie", remaining.join(";"));
   else headers.delete("cookie");
+}
+
+function cookieName(pair: string): string {
+  return pair.split("=", 1)[0]?.trim() ?? "";
 }
 
 function scopeCookies(
@@ -338,6 +361,7 @@ function scopeCookies(
   requestPath: string,
   prefix: string,
   allowedSharedCookie: string | undefined,
+  permitsCookie: (pair: string) => boolean,
 ): void {
   const cookies = headers.getSetCookie();
   if (cookies.length === 0) return;
@@ -350,8 +374,8 @@ function scopeCookies(
   headers.delete("set-cookie");
   for (const cookie of cookies) {
     const [pair = "", ...attributes] = cookie.split(";");
-    const sharedSession =
-      pair.includes("=") && pair.split("=", 1)[0]?.trim() === allowedSharedCookie;
+    if (!permitsCookie(pair)) continue;
+    const sharedSession = pair.includes("=") && cookieName(pair) === allowedSharedCookie;
     const scoped = [pair];
     let hasPath = false;
     for (const attribute of attributes) {

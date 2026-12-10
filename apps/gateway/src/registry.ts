@@ -12,6 +12,7 @@ import {
   type ShellRuntimeSettings,
 } from "../../../registry/shell-settings.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
+import { PR_PREVIEW_COOKIE } from "../../../registry/pr-preview.ts";
 
 /**
  * The shell's own settings for an environment, kept in the registry file next to `products`
@@ -30,6 +31,7 @@ interface ShellSettings extends ShellRuntimeSettings {
 export type GatewayRegistry = ProductRegistry &
   ShellSettings & {
     sharedSessionCookies?: Readonly<Record<string, string>>;
+    isolatedSessionCookiePrefixes?: Readonly<Record<string, string>>;
     motionDelivery?: "import-map";
   };
 
@@ -39,6 +41,7 @@ export type PublishedRegistry = PublicRegistry & ShellSettings;
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
 const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const COOKIE_PREFIX = /^[A-Za-z0-9][A-Za-z0-9_-]*[_-]$/;
 
 /**
  * True for a value `links` may hold: an in-app path or an `https:` URL.
@@ -179,11 +182,51 @@ export function validateRegistry(value: unknown): string[] {
       }
     }
   }
+  if ("isolatedSessionCookiePrefixes" in value) {
+    problems.push(
+      ...checkIsolatedCookies(value.isolatedSessionCookiePrefixes, value.sharedSessionCookies),
+    );
+  }
   const runtime = readShellRuntimeSettings(value, isInAppPath);
   problems.push(...runtime.problems);
   const telemetryTarget = serviceAt(runtime.settings.telemetry?.sentry?.dsn, services);
   if (telemetryTarget) {
     problems.push(`telemetry.sentry.dsn must not lead to the service of ${telemetryTarget}`);
+  }
+  return problems;
+}
+
+function checkIsolatedCookies(value: unknown, shared: unknown): string[] {
+  if (!isObject(value)) return ["isolatedSessionCookiePrefixes must be an object"];
+  const problems: string[] = [];
+  const prefixes = new Map<string, string>();
+  const sharedNames = isObject(shared) ? Object.values(shared) : [];
+  for (const [product, prefix] of Object.entries(value)) {
+    const at = `isolatedSessionCookiePrefixes.${product}`;
+    if (
+      !isProductName(product) ||
+      RESERVED_PRODUCT_NAMES.has(product) ||
+      migration.legacyApiSegments.includes(product)
+    )
+      problems.push(`${at} requires a product name outside legacy API segments`);
+    if (typeof prefix !== "string" || !COOKIE_PREFIX.test(prefix)) {
+      problems.push(
+        `${at} must be a cookie name prefix starting with an alphanumeric and ending in _ or -`,
+      );
+      continue;
+    }
+    if (PR_PREVIEW_COOKIE.startsWith(prefix))
+      problems.push(`${at} conflicts with the preview cookie`);
+    if (
+      (isObject(shared) && Object.hasOwn(shared, product)) ||
+      sharedNames.some((name) => typeof name === "string" && name.startsWith(prefix))
+    )
+      problems.push(`${at} conflicts with sharedSessionCookies`);
+    for (const [owner, other] of prefixes) {
+      if (prefix.startsWith(other) || other.startsWith(prefix))
+        problems.push(`${at} overlaps the cookie prefix of ${owner}`);
+    }
+    prefixes.set(product, prefix);
   }
   return problems;
 }
