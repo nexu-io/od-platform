@@ -18,6 +18,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
+import { gameRuntimeDecisionFixture } from "./fixtures/game-runtime-decision.ts";
 import { keepSmoke } from "./lib/env.ts";
 import { pack, readCatalog, type PackageToPack } from "./lib/packed-fixture.ts";
 import { pnpm } from "./lib/pnpm.ts";
@@ -69,11 +70,16 @@ function checkPack(work: string) {
   step(`create an external product in ${work}`);
   const product = join(work, "product");
   cpSync(fixture, product, { recursive: true });
+  writeFileSync(
+    join(product, "runtime-decisions.fixture.json"),
+    JSON.stringify(gameRuntimeDecisionFixture()),
+  );
   const imports = packedImports(shared);
   writeFileSync(join(product, "types/exports.ts"), imports);
   writeFileSync(join(product, "exports.mjs"), imports);
   const catalog = readCatalog([
     "vitest",
+    "ajv",
     "happy-dom",
     "react",
     "react-dom",
@@ -90,6 +96,7 @@ function checkPack(work: string) {
         scripts: { test: "vitest run" },
         dependencies: { ...specs, react: catalog.react, "react-dom": catalog["react-dom"] },
         devDependencies: {
+          ajv: catalog.ajv,
           "@types/react": catalog["@types/react"],
           "happy-dom": catalog["happy-dom"],
           typescript: catalog.typescript,

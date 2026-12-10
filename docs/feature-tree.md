@@ -79,3 +79,36 @@ The report sink receives a sanitized event per read; it is not authorization, a 
 analytics event, or an approved QA receipt.
 The optional `OD_FEATURE_DDB_ENABLED=1` reader uses the dedicated Test IRSA role.
 Only verified OIDC cookie sessions from Motion's `/auth/me` and account scopes are supported.
+
+## Game runtime 2.7a local adapter exercise
+
+The packed consumer smoke (`pnpm contract:pack`) generates a separate synthetic
+runtime snapshot and decisions with the existing Test evaluator, then installs
+the local contract pack in a fresh external project. It validates each tree
+against the packed schema, checks snapshot bytes against their local digest,
+and exercises a
+[read-only adapter](../packages/contracts/smoke/external-product/types/game-runtime-adapter.ts)
+using the packed decision and observation types. The synthetic node is not a
+registered Game node and the pack and snapshot are not approved Test artifacts.
+
+The fixture's optional host reader returns an unknown response for one pinned
+node; its example envelope extends the decision with `environment: "test"`,
+`plane: "runtime"`, `nodeId` and `expiresAt` (UTC milliseconds). An allow requires a
+positive generation, well-formed digest, exact node, future expiry and `STATIC`
+reason. The trusted reader, not this client, verifies the snapshot digest. Older/conflicting generations, missing
+fields, unavailable readers and expiry are off. The adapter reads on demand,
+does not hold a cached allow, emits only the shared observation fields and
+is disposed on host/subject/work-version change.
+
+A real runtime adapter must get decisions from a trusted, separately approved
+runtime service bound to its verified player and work version; this example
+defines no HTTP endpoint, credentials, permission or service authorization.
+UI observations are not QA receipts or access grants. Keep the existing host-first
+global and inline fallback protocols additive and off on old hosts. The two
+local fixture surfaces are not a build of the Game SDK or a published work.
+Verify actual ESM/CJS/IIFE and already-published work compatibility separately,
+including a no-DOM host and service-side enforcement. Consume verified producer
+packs and independently registered snapshots in Test, with separate
+[consumer evidence](contract-index.md#verify-consumer-evidence-test-pilot) for
+runtime npm SDK and inline artifacts. No production or phase-two release
+depends on this exercise.
