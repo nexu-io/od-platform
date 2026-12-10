@@ -93,4 +93,8 @@ export const rehearsal = {
   trackingReadback: process.env.OD_REHEARSAL_TRACKING_READBACK,
   authState: process.env.OD_REHEARSAL_AUTH_STATE,
   mcpSessionFile: process.env.OD_REHEARSAL_MCP_SESSION_FILE,
+  qaFixtures: process.env.OD_REHEARSAL_QA_FIXTURES,
+  gameMode: process.env.OD_REHEARSAL_GAME_MODE,
+  gameDeepLink: process.env.OD_REHEARSAL_GAME_DEEP_LINK,
+  gameReadySelector: process.env.OD_REHEARSAL_GAME_READY_SELECTOR,
 };

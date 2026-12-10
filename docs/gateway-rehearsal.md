@@ -57,6 +57,61 @@ and fails closed on missing prerequisites.
   checks accepted counts, event fields and actual delivery. Configuration
   enabled alone is not proof.
 
+## Independent Game entry acceptance
+
+This is an opt-in check for the later platform migration, not a gate on the
+standalone Game release. Keep all probes on fixed Test or private staging.
+
+In addition to the original HTTP and Motion bookmark checks, use
+`OD_REHEARSAL_GAME_MODE=platform` or `standalone` with
+`OD_REHEARSAL_GAME_DEEP_LINK=/game/<approved-path>`. The deep link must come from
+the approved Game route contract. Both modes require an artifact-approved,
+product-specific visible `OD_REHEARSAL_GAME_READY_SELECTOR`. Platform mode requires registry membership,
+the expected shell digest, an actual Game mount and preserved query/fragment
+on canonical and legacy bookmarks. Standalone mode requires the canonical
+URLs to stay unchanged, no shell release or shell frame, and the ready marker.
+Platform mode requires split phase. The registry membership check runs during
+split phase. Without a Game mode
+the original Motion-owned /game HTTP contract remains in effect.
+
+For fixed Test split phase set `OD_REHEARSAL_QA_FIXTURES` (required in strict mode) to a private file supplied by the
+QA fixture owner, with exactly two separately authorized synthetic accounts:
+
+```json
+{
+  "origin": "https://apps-test.powerformer.net",
+  "featureSnapshot": { "generation": 1, "digest": "<64-hex-policy-digest>" },
+  "accounts": [
+    {
+      "storageState": "<private-state-A>",
+      "accountId": "<qa-A>",
+      "workspaceId": "<ws-A>",
+      "projectId": "<project-A>",
+      "featureEnabled": true
+    },
+    {
+      "storageState": "<private-state-B>",
+      "accountId": "<qa-B>",
+      "workspaceId": "<ws-B>",
+      "projectId": "<project-B>",
+      "featureEnabled": false
+    }
+  ]
+}
+```
+
+Each state must contain only the fixed Test origin's cookies and local storage.
+At least one account must be expected denied; kill may deny both.
+Inputs must be independently observed/approved, not derived from the responses
+being tested. The two contexts only read their own account summary, active
+workspace, project and Test feature probe; there is no login, workspace switch,
+project write or flag mutation. Repeat with a fresh fixture expectation after
+an authorized kill/restore, comparing observed snapshot generation/digest.
+This tests the scoped decision endpoint, not proof of a business feature kill.
+Real controls, pointer readbacks, private symbol receipts, ingress ownership and
+same-digest runtime observations remain separate operator evidence. Public
+source map denial alone is not proof of private symbol upload.
+
 Before production require fixed Test acceptance and Orbit test_verified,
 required archive receipts matching exact digest, two ready pods, private Access
 and origin isolation, per-host API/auth/payment compatibility, and separate
