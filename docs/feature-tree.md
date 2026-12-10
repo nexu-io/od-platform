@@ -3,7 +3,14 @@
 `registry/feature-tree.json` is the platform-owned registry. Version 1's sole
 JSON Schema is exported as `@opendesignai/contracts/schema/feature-tree.v1.json`;
 the registry remains separate and the TypeScript types remain internal. Product owners propose nodes for platform review.
-The initial registry is empty; the four-level example lives only in tests.
+The registry contains the platform-owned Test-only probe `motion.platform.flag-probe`
+(OPEND-6790), under the isolated `motion-test-probe` root and
+`motion-test-probe.platform` grouping parent. These are not real product or capability
+registrations. Retire and remove all three together by 2027-01-31, preserving their
+tombstones without reserving or retiring the real Motion product root. The future
+Test gateway adapter must explicitly bind the probe to Motion’s actual registry upper
+bound and use this isolated tree product ID for evaluation. Registration does not enable
+any behavior; the four-level example lives only in tests.
 
 - A globally unique, frozen `nodeId` identifies a product, capability, feature or subfeature.
   `productId` is the root's nodeId; `parentId` is null at that root, otherwise a registered
@@ -34,11 +41,11 @@ Test pack at build time, not by copying registry source. The registry instance m
 distributed separately in a future trusted source/index/digest snapshot; it is not in
 the package. Public runtime decision types and enablement remain separate work.
 
-This schema-only distribution does not register product nodes or tracker cards. The
-contract candidate workflow intentionally fails closed for a qualifying producer
-graph change without a real registered node, frozen delivery ID and matching
-reviewed contract-delivery mapping. Until the product owner registers those inputs,
-no real candidate receipt is expected; this is the intended pre-registration state.
+The schema package does not contain the registry instance, enable features or create
+tracker cards. The contract candidate workflow intentionally fails closed for a qualifying
+producer graph change without a registered node, frozen delivery ID and matching
+reviewed contract-delivery mapping. The Test probe is not a product contract delivery;
+no such reviewed mapping or real product node is registered yet.
 
 ## Delivery identity
 

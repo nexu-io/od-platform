@@ -1,6 +1,43 @@
 {
   "schemaVersion": 1,
   "parentDeny": "deny-descendants",
-  "nodes": [],
+  "nodes": [
+    {
+      "nodeId": "motion-test-probe",
+      "productId": "motion-test-probe",
+      "parentId": null,
+      "kind": "product",
+      "name": "Motion Test-only probe root",
+      "controlPlane": "group",
+      "owner": "platform",
+      "cardRef": "plane:708411bf-6e62-4d3a-8ac1-350809fc2b2f",
+      "status": "development",
+      "cleanupAt": "2027-01-31"
+    },
+    {
+      "nodeId": "motion-test-probe.platform",
+      "productId": "motion-test-probe",
+      "parentId": "motion-test-probe",
+      "kind": "capability",
+      "name": "Platform Test-only probe grouping",
+      "controlPlane": "group",
+      "owner": "platform",
+      "cardRef": "plane:708411bf-6e62-4d3a-8ac1-350809fc2b2f",
+      "status": "development",
+      "cleanupAt": "2027-01-31"
+    },
+    {
+      "nodeId": "motion.platform.flag-probe",
+      "productId": "motion-test-probe",
+      "parentId": "motion-test-probe.platform",
+      "kind": "feature",
+      "name": "Test feature flag probe",
+      "controlPlane": "workbench",
+      "owner": "platform",
+      "cardRef": "plane:708411bf-6e62-4d3a-8ac1-350809fc2b2f",
+      "status": "development",
+      "cleanupAt": "2027-01-31"
+    }
+  ],
   "tombstones": []
 }
