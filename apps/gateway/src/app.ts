@@ -35,13 +35,20 @@ import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
 import {
   gatewayRequestId,
+  noteGatewayDrillFault,
   noteGatewayIngress,
   noteGatewayRoute,
   noteUpstreamResponse,
 } from "./request-observation.ts";
-import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
+import { VISITOR_CONSENT_PATH, type SyntheticGate } from "../../../registry/visitor-consent.ts";
 import { gatewayRouteContract } from "./request-routes.ts";
-import { createTestSessionObserver, type TestSessionObservation } from "./session-observation.ts";
+import {
+  createTestSessionObserver,
+  stripSyntheticSession,
+  SYNTHETIC_SESSION_CONTROL_PATH,
+  type createSyntheticSessionController,
+  type TestSessionObservation,
+} from "./session-observation.ts";
 import {
   registerVisitorConsent,
   reservedVisitorCookie,
@@ -73,6 +80,7 @@ export interface GatewayOptions {
   testFeature?: (request: Request) => Promise<FeatureProbeDecision>;
   testSessionObservation?: TestSessionObservation;
   visitorConsent?: VisitorConsentSettings;
+  trafficDrillController?: NonNullable<ReturnType<typeof createSyntheticSessionController>>;
 }
 
 const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
@@ -119,24 +127,61 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const app = new Hono<GatewayEnv>();
   const routeContract = gatewayRouteContract(services, fixtureEnabled);
   const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
-  const observer = observation && createTestSessionObserver(observation.verify);
-  const observeIdentity =
-    observation && observer
-      ? (request: Parameters<typeof observer>[0], eventTimeMs: number) =>
-          observer(request, eventTimeMs, () => observation.gate(request, eventTimeMs))
+  const controller =
+    options.deployment === "test" && options.visitorConsent?.shared
+      ? options.trafficDrillController
       : undefined;
+  const verify = controller?.verify ?? observation?.verify;
+  const observer = verify && createTestSessionObserver(verify);
+  const observeIdentity = observer
+    ? (request: Parameters<typeof observer>[0], eventTimeMs: number, gate?: SyntheticGate) =>
+        observer(
+          request,
+          eventTimeMs,
+          () => gate ?? observation?.gate(request, eventTimeMs) ?? { trustedSynthetic: false },
+        )
+    : undefined;
+  let visitorGate: ReturnType<typeof registerVisitorConsent>;
   app.use(async (c, next) => {
-    noteGatewayIngress(
+    const control = c.req.path === SYNTHETIC_SESSION_CONTROL_PATH;
+    const handleDrill = options.isDraining?.() ? undefined : controller;
+    const controlEligible =
+      control &&
+      c.req.method === "POST" &&
+      new URL(c.req.url).pathname === SYNTHETIC_SESSION_CONTROL_PATH &&
+      new URL(c.req.url).search === "";
+    const gate = noteGatewayIngress(
       c,
       () => acceptsHtml(c.req.header("Accept")),
       routeContract,
       observeIdentity,
+      handleDrill ? visitorGate : undefined,
+      controlEligible,
     );
+    let drillResponse: Response | undefined;
+    if (handleDrill && c.req.path !== VISITOR_CONSENT_PATH) {
+      try {
+        drillResponse = await handleDrill.handle(
+          c.req.raw,
+          (await gate) ?? { trustedSynthetic: false },
+          AbortSignal.timeout(500),
+        );
+      } catch {
+        stripSyntheticSession(c.req.raw.headers);
+        if (control) drillResponse = c.text("Unavailable", 503, NO_STORE);
+      }
+      if (drillResponse?.status === 404 && !control) noteGatewayDrillFault(c, !!options.shellDir);
+      if (control && !drillResponse) drillResponse = c.text("404 Not Found", 404, NO_STORE);
+    } else if (options.deployment === "test") {
+      stripSyntheticSession(c.req.raw.headers);
+      if (control && !controller) drillResponse = c.text("404 Not Found", 404, NO_STORE);
+    }
     if (c.req.path !== VISITOR_CONSENT_PATH) {
       filterCookies(c.req.raw.headers, (pair) => !reservedVisitorCookie(cookieName(pair)));
       stripSyntheticConsentHeader(c.req.raw.headers);
     }
-    await next();
+    if (drillResponse) c.res = drillResponse;
+    else await next();
     if (c.req.path !== VISITOR_CONSENT_PATH) {
       const cookies = c.res.headers.getSetCookie();
       const allowed = cookies.filter((cookie) => !reservedVisitorCookie(cookieName(cookie)));
@@ -197,7 +242,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
 
-  registerVisitorConsent(app, options.deployment ?? "", options.visitorConsent);
+  visitorGate = registerVisitorConsent(
+    app,
+    options.deployment ?? "",
+    options.visitorConsent?.shared && !controller ? undefined : options.visitorConsent,
+  );
 
   const store = options.motionStore;
   const motion =

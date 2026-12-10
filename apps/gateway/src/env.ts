@@ -251,3 +251,26 @@ export function readVisitorConsentSettings() {
   const gate = process.env.OD_VISITOR_CONSENT_GATE;
   if (origin && gate) return { origin, gate };
 }
+
+export const testTrafficDrillRequested =
+  deployment === "test" && process.env.OD_TRAFFIC_DRILL_ENABLED === "1";
+
+export function readTrafficDrillSettings() {
+  if (!testTrafficDrillRequested || process.env.OD_METRICS_PORT !== "8080") return;
+  const writer = process.env.OD_TRAFFIC_DRILL_WRITER_PASSWORD;
+  const grant = process.env.OD_TRAFFIC_DRILL_GRANT_PASSWORD;
+  const authority = process.env.OD_TRAFFIC_DRILL_AUTHORITY_PASSWORD;
+  const ca = process.env.OD_TRAFFIC_DRILL_CA;
+  if (
+    !writer ||
+    !grant ||
+    !authority ||
+    !ca ||
+    ![writer, grant, authority].every((value) => /^[a-f0-9]{64}$/u.test(value)) ||
+    new Set([writer, grant, authority]).size !== 3 ||
+    !ca.startsWith("-----BEGIN CERTIFICATE-----") ||
+    ca.length > 8192
+  )
+    return;
+  return { writer, grant, authority, ca };
+}

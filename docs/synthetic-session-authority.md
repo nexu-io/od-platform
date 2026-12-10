@@ -3,9 +3,9 @@
 B exposes `createSyntheticSessionAuthority` from `apps/gateway/src/session-observation.ts` for
 its fixture internals/tests; joint C wiring must use the HTTP controller below, not raw token
 controls. The factory returns undefined unless deployment is exactly
-`test`, origin exactly `https://apps-test.powerformer.net`, and enabled is true. Nothing in the
-normal gateway entry point creates it. No production, real auth service, new storage, or public
-route is part of this adapter. Use one isolated authority instance per activation; restarting or
+`test`, origin exactly `https://apps-test.powerformer.net`, and enabled is true. The gateway entry point creates the controller only with the explicit
+fixed Test restricted drill settings and shared A grant store. It remains off by default.
+No production, real auth service, or actual-user route is part of this adapter. Use one isolated authority instance per activation; restarting or
 closing it invalidates its tokens and keys. Do not combine counts across fixture restarts.
 
 The trusted controller (A/C wiring) supplies the A-owned `SyntheticGate` and C-owned strong
@@ -68,7 +68,8 @@ canonical facts and B's verified result to the sink. The B observation
 controller uses the original Node ingress, not the sanitized proxy copy; C must call
 `createTestSessionObserver(controller.verify)` with that ingress, event-start epoch and the same
 A gate. Mark returned local fault responses as gateway-origin 404 for the canonical completion.
-No controller is registered or called by normal startup in this PR.
+Default-off startup never creates the controller; the reserved fixed Test path returns 404.
+See [Restricted fixed Test traffic drill](traffic-drill.md) for joint activation and teardown.
 
 Use the exported `SYNTHETIC_SESSION_CONTROL_PATH` constant for the exact POST
 `/__od/traffic-drill/session` on the fixed Test host,

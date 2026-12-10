@@ -136,3 +136,17 @@ it("counts the bounded consent POST method without a visitor or grant label", ()
     'od_http_requests_total{service="od-gateway",product="none",route_id="gateway.visitor_consent",method="POST",status_bucket="2xx"} 1',
   ]);
 });
+
+it("emits bounded synthetic pipeline results and timing only after authorized writes", () => {
+  const metrics = new GatewayMetrics();
+  expect(metrics.render()).not.toContain("od_traffic_drill");
+  metrics.trafficDrill("accepted", 25);
+  metrics.trafficDrill("unknown", 40);
+  metrics.trafficDrill("unavailable", 300);
+  metrics.trafficDrill("duplicate", 5);
+  expect(samples(metrics, "od_traffic_drill_records_total")).toHaveLength(4);
+  expect(
+    samples(metrics, "od_traffic_drill_write_duration_seconds_count").map(sampleValue),
+  ).toEqual([2]);
+  expect(samples(metrics, "od_traffic_drill_last_write_timestamp_seconds")).toHaveLength(1);
+});
