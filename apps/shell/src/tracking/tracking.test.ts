@@ -4,7 +4,7 @@ import { SHELL_LEGACY_KEYS } from "../storage/legacy-preferences.ts";
 import { createPersistence } from "../storage/persistence.ts";
 import { createTracking } from "./tracking.ts";
 
-function setup() {
+function setup(posthogProduct?: string) {
   const entries = new Map<string, string>();
   const persistence = createPersistence({
     legacyKeys: new Map([["shell", SHELL_LEGACY_KEYS]]),
@@ -23,7 +23,7 @@ function setup() {
   );
   vi.stubGlobal("fetch", request);
   return {
-    tracking: createTracking("/fixture", persistence.shell),
+    tracking: createTracking("/fixture", persistence.shell, posthogProduct),
     entries,
     request,
     bodies: () =>
@@ -39,6 +39,26 @@ afterEach(() => {
 });
 
 describe("shell tracking", () => {
+  it("does not send other products to a product-owned PostHog receiver", async () => {
+    const { tracking, bodies } = setup("openmotion");
+    const event = { event: "session_start" };
+    await expect(tracking.track("opengame", event)).resolves.toEqual({
+      ok: true,
+      data: { accepted: false },
+    });
+    await expect(tracking.track("openmotion", event)).resolves.toEqual({
+      ok: true,
+      data: { accepted: true },
+    });
+    await tracking.flush();
+    expect(bodies()).toEqual([
+      {
+        device_id: expect.any(String),
+        events: [expect.objectContaining(event)],
+      },
+    ]);
+  });
+
   it("uses the unset consent default when the preference cannot be read", () => {
     const storage = createPersistence({
       open() {
