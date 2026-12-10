@@ -435,6 +435,8 @@ collector described by the browser settings. Both destinations use the same even
 device IDs. The shell takes the Tracert product from the bridge's manifest binding. For events
 the shell emits, it takes that binding from the current route or the home route. Motion resolves
 PostHog identity from the same-origin session and supplies the pilot's PostHog product value.
+When the configured service is `/motion-api`, only Motion events enter this legacy PostHog
+batch; other products can use the product-bound Tracert delivery, which retains their binding.
 
 The closed Studio schema comes from the Motion snapshot under `registry/tracking/`. The browser
 configuration's `allowlistEnabled` flag applies the additional cloud event and surface filters.

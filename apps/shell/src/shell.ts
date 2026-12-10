@@ -3,6 +3,7 @@ import {
   isProductRoute,
   hostOk,
   isInAppPath,
+  productApiPrefix,
   productBinding,
   type BillingSummary,
   type CheckoutRequest,
@@ -42,6 +43,7 @@ import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import { createViewProbe } from "./view-probe.ts";
 import { resolveSettingsSection } from "../../../registry/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
+import migration from "../../../registry/migration.json" with { type: "json" };
 
 export interface Shell {
   readonly desktop?: DesktopHost | undefined;
@@ -141,12 +143,20 @@ export function createShell(options: ShellOptions): Shell {
       [...storageSettings].map(([name, storage]) => [name, storage.legacyKeys ?? []]),
     ),
   });
-  const tracking = createTracking(registry.services?.product, persistence.shell);
   const home = resolveHome(registry.home, products);
   const trackingProduct = (product: string) => {
     const manifest = productsByName.get(product)?.manifest;
     return manifest ? productBinding(manifest).trackingProduct : product;
   };
+  const trackingService = registry.services?.product;
+  const trackingPrefix = trackingService?.replace(/\/$/u, "");
+  const legacyTrackingOwner =
+    trackingPrefix &&
+    (migration.prefixes.includes(trackingPrefix) ||
+      trackingPrefix === productApiPrefix(migration.product))
+      ? trackingProduct(migration.product)
+      : undefined;
+  const tracking = createTracking(trackingService, persistence.shell, legacyTrackingOwner);
   const routeProduct = (href: string | null) => {
     const pathname = href?.split(/[?#]/, 1)[0] ?? "";
     const direct = products.find(({ name }) => isProductRoute(name, pathname));

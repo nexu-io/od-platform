@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { productApiPrefix } from "@opendesignai/contracts";
+import migration from "../../../registry/migration.json" with { type: "json" };
 import { describe, expect, it, vi } from "vitest";
 import { createProductBridge, offerOf } from "./bridge/product-bridge.ts";
 import type { ShellProduct } from "./products/catalog.ts";
@@ -138,6 +140,42 @@ describe("chrome@1 settings", () => {
 });
 
 describe("tracking@1", () => {
+  it.each([
+    ...migration.prefixes.flatMap((prefix) => [prefix, `${prefix}/`]),
+    productApiPrefix(migration.product),
+  ])("does not send Game events through the legacy Motion service at %s", async (prefix) => {
+    const request = vi.fn<typeof fetch>(async (_url, init) =>
+      Response.json(init?.method === "POST" ? { accepted: true } : { enabled: true }),
+    );
+    vi.stubGlobal("fetch", request);
+    const { shell } = shellFor({
+      products: [{ name: "motion" }, { name: "game" }],
+      services: { product: prefix },
+    });
+    const motion = createProductBridge("motion", shell.providersFor("motion")).bridge;
+    const game = createProductBridge("game", shell.providersFor("game")).bridge;
+    const event = { event: "session_start" };
+    try {
+      await expect(game.invoke("tracking@1", "track", event)).resolves.toEqual({
+        ok: true,
+        data: { accepted: false },
+      });
+      await expect(motion.invoke("tracking@1", "track", event)).resolves.toEqual({
+        ok: true,
+        data: { accepted: true },
+      });
+      await motion.invoke("tracking@1", "flush");
+      const posted = request.mock.calls.filter(([, init]) => init?.method === "POST");
+      expect(posted).toHaveLength(1);
+      expect(JSON.parse(String(posted[0]?.[1]?.body))).toMatchObject({
+        events: [expect.objectContaining(event)],
+      });
+    } finally {
+      shell.tracking.setConsent(false);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("exposes the available provider on the product bridge and disables tracking without configuration", async () => {
     const { shell } = shellFor({ products: [{ name: "alpha" }] });
     const { bridge } = createProductBridge("alpha", shell.providersFor("alpha"));

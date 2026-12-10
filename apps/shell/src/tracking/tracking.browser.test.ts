@@ -14,7 +14,7 @@ function nonShellConsentKeys(keys: Iterable<string>) {
   return [...keys].filter((key) => !key.startsWith("od.shell.v1.") && key.includes("consent"));
 }
 
-function setup(posthogEnabled: boolean) {
+function setup(posthogEnabled: boolean, posthogProduct?: string) {
   const entries = new Map<string, string>();
   const storage = {
     getItem: (key: string) => entries.get(key) ?? null,
@@ -54,7 +54,7 @@ function setup(posthogEnabled: boolean) {
     }),
   );
   const persistence = createPersistence({ open: () => storage, dualWrite: false });
-  const openTracking = () => createTracking("/fixture", persistence.shell);
+  const openTracking = () => createTracking("/fixture", persistence.shell, posthogProduct);
   return {
     tracking: openTracking(),
     openTracking,
@@ -71,6 +71,42 @@ function setup(posthogEnabled: boolean) {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("keeps the Game Tracert product without sending its event to Motion PostHog", async () => {
+  const { tracking, collected, batches } = setup(true, "openmotion");
+  try {
+    for (const product of ["opengame", "openmotion"]) {
+      await expect(tracking.track(product, event)).resolves.toEqual({
+        ok: true,
+        data: { accepted: true },
+      });
+    }
+    await tracking.flush();
+    expect(collected).toEqual([
+      expect.objectContaining({
+        event: event.event,
+        properties: expect.objectContaining({ product: "opengame" }),
+      }),
+      expect.objectContaining({
+        event: event.event,
+        properties: expect.objectContaining({ product: "openmotion" }),
+      }),
+    ]);
+    expect(batches).toEqual([
+      {
+        device_id: expect.any(String),
+        events: [
+          expect.objectContaining({
+            event: event.event,
+            event_id: (collected[1] as { id: string }).id,
+          }),
+        ],
+      },
+    ]);
+  } finally {
+    tracking.setConsent(false);
+  }
 });
 
 it("B5 restores Tracert delivery after consent is granted again", async () => {

@@ -20,6 +20,7 @@ const deviceEncoder = new TextEncoder();
 export function createTracking(
   prefix: string | undefined,
   storage: ReturnType<typeof createPersistence>["shell"],
+  posthogProduct?: string,
 ) {
   const api = trackingApi(prefix);
   let config: TrackingConfig | null = null;
@@ -251,7 +252,10 @@ export function createTracking(
     if (deviceEncoder.encode(JSON.stringify(item)).byteLength > 4_000) {
       return hostErr("INVALID_PARAMS", "Tracking event exceeds the batch size limit");
     }
-    if (config.posthogEnabled) {
+    // Legacy PostHog receivers stamp every browser batch with their own product.
+    const posthogEnabled =
+      config.posthogEnabled && (posthogProduct === undefined || posthogProduct === product);
+    if (posthogEnabled) {
       const queued = queue.enqueue(item, getDeviceId());
       if (queued === "duplicate") return hostErr("CONFLICT", "Duplicate tracking event");
       if (queued === "full") return hostErr("BUSY", "Tracking queue is full");
@@ -260,14 +264,10 @@ export function createTracking(
     const captured = tracert
       ? captureTracert(tracert, product, userId, claimTracertLink, item)
       : null;
-    if (
-      !config.posthogEnabled &&
-      captured?.status === "dropped" &&
-      captured.reason === "QUEUE_FULL"
-    ) {
+    if (!posthogEnabled && captured?.status === "dropped" && captured.reason === "QUEUE_FULL") {
       return hostErr("BUSY", "Tracking queue is full");
     }
-    return hostOk({ accepted: config.posthogEnabled || captured?.status === "accepted" });
+    return hostOk({ accepted: posthogEnabled || captured?.status === "accepted" });
   }
 
   async function flushOnHide(signal?: AbortSignal) {
