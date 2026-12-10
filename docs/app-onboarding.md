@@ -163,3 +163,41 @@ control job; a normal product PR has no preview publication credentials.
 See [PR frontend preview](pr-preview.md) for the signed artifact, control
 endpoint and deployment contract. PRs that change backend behavior use an
 Orbit Test App Lane instead.
+
+## Game hosted candidate (local / Test / private staging)
+
+Use the [Game manifest fixture](../packages/contracts/smoke/external-product/game.open-design.json)
+as a starting point, not a registration. Replace its fixture version with the
+actual package version and export `./App` and `./open-design.json`. The product
+ID is `game`; `opengame` is its analytics alias, not a separate API or session
+namespace. Review the actual required and optional capabilities with the owner.
+
+The hosted entry receives `mount(el, ctx)`; use `ctx.basePath` as the router
+basename (do not infer it from the API or analytics ID). The sample link only
+demonstrates path construction; production routing remains in the product
+router. See the
+[packed mount example](../packages/contracts/smoke/external-product/types/game-mount.ts).
+Use `productApiPrefix(manifest.name)` with `shellFetch` for same-origin
+requests, independently of the current browser route. The gateway preserves
+`/api/game` when forwarding (with any configured service URL path prefix);
+the owner must verify the upstream mapping.
+Keep the standalone entry and the product's service/data ownership.
+
+Scope emitted CSS to `[data-od-product="game"]` and mount portals in a
+container inside `el`. Do not emit document-wide at-rules (including
+`@font-face`); the TCK requires `game-` keyframe names, and the stricter
+current `od-app check` rejects emitted keyframes. Use shell-approved fonts,
+distinct resource names, versioned immutable assets and module-relative
+URLs (not paths relative to the editor URL). Do not register a global
+service worker, share raw web storage or install global DOM effects.
+Release old subscriptions, requests, timers, portals and styles on unmount.
+
+Run `pnpm contract:pack` here for the installed-package fixture, and
+`od-app check --manifest open-design.json --tier L2` on the actual product.
+The fixture checks the manifest, mount lifecycle, basename, request path and
+CSS/analytics isolation. It does not establish actual upstream behavior,
+asset delivery or real Game acceptance. Record real deep-link refreshes,
+old-tab resource reads and neighboring Motion routes in the browser and
+gateway matrix; see [consumer evidence](contract-index.md#verify-consumer-evidence-test-pilot).
+Do not turn on a Game registry entry or claim new paths on the basis of this
+fixture. Game's standalone phase-two launch is independent of platform readiness.
