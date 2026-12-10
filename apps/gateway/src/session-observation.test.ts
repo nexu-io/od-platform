@@ -35,6 +35,8 @@ function grant() {
     generation: 1,
     visitorHash: "d".repeat(64),
     keyVersion: epoch(),
+    issuedAtMs: Date.now() - 1,
+    absoluteExpiresAtMs: Date.now() + 1_000,
     expiresAtMs: Date.now() + 100,
     accountLinkAllowed: true,
   };
@@ -131,7 +133,24 @@ it("briefly caches transport failure and opens a circuit, then retries", async (
   expect(await inspect(input())).toEqual(unknown);
   expect(lookup).toHaveBeenCalledTimes(3);
   await vi.advanceTimersByTimeAsync(1_001);
-  expect(await inspect(request)).toEqual(unknown);
+  const probe = Promise.withResolvers<VerifiedSession>();
+  lookup.mockImplementationOnce(() => probe.promise);
+  const first = inspect(request);
+  expect(await inspect(input())).toEqual(unknown);
+  expect(lookup).toHaveBeenCalledTimes(4);
+  probe.resolve(unknown);
+  expect(await first).toEqual(unknown);
+});
+
+it("does not accumulate widely spaced transport failures into an open circuit", async () => {
+  const { inspect, lookup } = fixture(async () => {
+    throw new Error("synthetic outage");
+  });
+  for (let i = 0; i < 3; i++) {
+    expect(await inspect(input())).toEqual(unknown);
+    if (i < 2) await vi.advanceTimersByTimeAsync(1_001);
+  }
+  expect(await inspect(input())).toEqual(unknown);
   expect(lookup).toHaveBeenCalledTimes(4);
 });
 
@@ -166,6 +185,9 @@ it("fails closed before verification when the A gate is denied, malformed, or un
     () => ({ trustedSynthetic: true, grant: { ...grant(), expiresAtMs: Date.now() } }),
     () => ({ trustedSynthetic: true, grant: { ...grant(), generation: 0 } }),
     () => ({ trustedSynthetic: true, grant: { ...grant(), keyVersion: epoch() + 1 } }),
+    () => ({ trustedSynthetic: true, grant: { ...grant(), issuedAtMs: Date.now() + 1 } }),
+    () => ({ trustedSynthetic: true, grant: { ...grant(), absoluteExpiresAtMs: Date.now() + 1 } }),
+    () => ({ trustedSynthetic: true, grant: { ...grant(), visitorHash: grant().grantHash } }),
     () => {
       throw new Error("synthetic gate unavailable");
     },

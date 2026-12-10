@@ -39,8 +39,15 @@ import {
   noteGatewayRoute,
   noteUpstreamResponse,
 } from "./request-observation.ts";
+import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
 import { gatewayRouteContract } from "./request-routes.ts";
 import { createTestSessionObserver, type TestSessionObservation } from "./session-observation.ts";
+import {
+  registerVisitorConsent,
+  reservedVisitorCookie,
+  stripSyntheticConsentHeader,
+  type VisitorConsentSettings,
+} from "./visitor-consent.ts";
 import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
@@ -65,6 +72,7 @@ export interface GatewayOptions {
   upstreamTimeoutMs?: number;
   testFeature?: (request: Request) => Promise<FeatureProbeDecision>;
   testSessionObservation?: TestSessionObservation;
+  visitorConsent?: VisitorConsentSettings;
 }
 
 const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
@@ -81,6 +89,7 @@ const GATEWAY_RESOURCES = new Set([
   READY_PATH,
   REGISTRY_PATH,
   CAMPAIGNS_PATH,
+  VISITOR_CONSENT_PATH,
   INSTALL_PATH,
 ]);
 
@@ -123,7 +132,19 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       routeContract,
       observeIdentity,
     );
+    if (c.req.path !== VISITOR_CONSENT_PATH) {
+      filterCookies(c.req.raw.headers, (pair) => !reservedVisitorCookie(cookieName(pair)));
+      stripSyntheticConsentHeader(c.req.raw.headers);
+    }
     await next();
+    if (c.req.path !== VISITOR_CONSENT_PATH) {
+      const cookies = c.res.headers.getSetCookie();
+      const allowed = cookies.filter((cookie) => !reservedVisitorCookie(cookieName(cookie)));
+      if (allowed.length !== cookies.length) {
+        c.res.headers.delete("set-cookie");
+        for (const cookie of allowed) c.res.headers.append("set-cookie", cookie);
+      }
+    }
     const requestId = gatewayRequestId(c);
     if (requestId) c.header("X-OD-Request-Id", requestId);
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
@@ -175,6 +196,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (isPageNavigation(c)) return c.html(unavailableDocument, 503, NO_STORE);
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
+
+  registerVisitorConsent(app, options.deployment ?? "", options.visitorConsent);
 
   const store = options.motionStore;
   const motion =

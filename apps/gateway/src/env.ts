@@ -244,3 +244,10 @@ export function readFeatureSettings() {
     throw new Error("Invalid Test feature reader settings");
   return { table, region, roleArn, webIdentityTokenFile };
 }
+
+export function readVisitorConsentSettings() {
+  if (process.env.OD_VISITOR_CONSENT_ENABLED !== "1") return;
+  const origin = process.env.OD_VISITOR_CONSENT_ORIGIN;
+  const gate = process.env.OD_VISITOR_CONSENT_GATE;
+  if (origin && gate) return { origin, gate };
+}

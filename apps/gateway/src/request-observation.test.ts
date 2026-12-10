@@ -3,10 +3,11 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, get, type IncomingHttpHeaders } from "node:http";
+import { createServer, get, request as sendRequest, type IncomingHttpHeaders } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { expect, it, vi } from "vitest";
+import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { finishPendingRequests, observeRequest } from "./request-observation.ts";
@@ -40,13 +41,19 @@ async function observed(
   }
 }
 
-function request(url: string, headers: IncomingHttpHeaders = {}): Promise<IncomingHttpHeaders> {
+function request(
+  url: string,
+  headers: IncomingHttpHeaders = {},
+  method = "GET",
+): Promise<IncomingHttpHeaders> {
   return new Promise((resolve, reject) => {
-    get(url, { headers }, (response) => {
+    sendRequest(url, { headers, method }, (response) => {
       response.resume();
       response.once("end", () => resolve(response.headers));
       response.once("error", reject);
-    }).once("error", reject);
+    })
+      .once("error", reject)
+      .end();
   });
 }
 
@@ -337,6 +344,8 @@ function syntheticSession() {
             generation: 1,
             visitorHash: digest("visitor", "synthetic"),
             keyVersion: observationEpoch(eventTimeMs),
+            issuedAtMs: eventTimeMs - 1,
+            absoluteExpiresAtMs: eventTimeMs + 10_000,
             expiresAtMs: Date.now() + 1_000,
             accountLinkAllowed: true,
           }
@@ -527,4 +536,49 @@ it("does not introspect an upstream error", async () => {
       expect(fixture.adapter.verify).not.toHaveBeenCalled();
     },
   );
+});
+
+it("never logs the synthetic gate or either consent cookie even when active", async () => {
+  const origin = "https://apps-test.powerformer.net";
+  const gate = randomBytes(32).toString("hex");
+  await observed({ deployment: "test", visitorConsent: { origin, gate } }, async (base, events) => {
+    const headers = {
+      host: new URL(origin).host,
+      origin,
+      "sec-fetch-site": "same-origin",
+      "x-od-synthetic-consent": gate,
+      "x-od-consent-action": "accept",
+    };
+    const accepted = await request(base + VISITOR_CONSENT_PATH, headers, "POST");
+    const cookies = accepted["set-cookie"] ?? [];
+    expect(cookies.length).toBe(2);
+    const pairs = cookies.map((cookie) => cookie.split(";")[0] ?? "");
+    await request(
+      base + VISITOR_CONSENT_PATH,
+      {
+        ...headers,
+        "x-od-consent-action": "bootstrap",
+        cookie: pairs.join("; "),
+      },
+      "POST",
+    );
+    await request(
+      base + VISITOR_CONSENT_PATH,
+      {
+        ...headers,
+        "x-od-synthetic-consent": "",
+        cookie: pairs.join("; "),
+      },
+      "POST",
+    );
+    await request(base + "/healthz", { ...headers, cookie: pairs.join("; ") });
+    await vi.waitFor(() => expect(events()).toHaveLength(4));
+    const logs = JSON.stringify(events());
+    expect(logs.includes(gate)).toBe(false);
+    expect(pairs.every((pair) => !logs.includes(pair.split("=")[1] ?? ""))).toBe(true);
+    expect(events().slice(0, 2)).toMatchObject([
+      { route_id: "gateway.visitor_consent", route_matched: true, status: 200 },
+      { route_id: "gateway.visitor_consent", route_matched: true, status: 200 },
+    ]);
+  });
 });

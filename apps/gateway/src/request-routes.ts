@@ -10,6 +10,7 @@ import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { isPrPreviewPath, PR_PREVIEW_PATH } from "../../../registry/pr-preview.ts";
 import { LEGACY_ASSETS_PAGE, SHELL_ASSET_PATH } from "../../../registry/shell-assets.ts";
 import { isShellPage } from "../../../registry/shell-routes.ts";
+import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 
 const exactRoutes = new Map([
@@ -18,6 +19,7 @@ const exactRoutes = new Map([
   ["/__od/registry", "gateway.registry"],
   [CAMPAIGNS_PATH, "gateway.campaigns"],
   [FEATURE_PROBE_PATH, "gateway.feature"],
+  [VISITOR_CONSENT_PATH, "gateway.visitor_consent"],
   [GAME_FIXTURE_MODULE, "gateway.game_fixture"],
   ["/install.md", "proxy.install"],
   ["/mcp", "proxy.mcp"],
@@ -129,9 +131,11 @@ export function routeIntent(
     (isShellPage(documentPath) ||
       (!documentPath.includes("//") && (recognizedDocument(documentPath, motion) || nativeGame)) ||
       (motion && documentPath === "/motion"));
+  const exactEligible =
+    path === VISITOR_CONSENT_PATH ? method === "POST" : readable || exact?.startsWith("proxy.");
   const expected = SOURCE_MAP_PATH.test(path)
     ? null
-    : ((readable || exact?.startsWith("proxy.") ? exact : undefined) ??
+    : ((exactEligible ? exact : undefined) ??
       (readable && gameProxy ? "proxy.game" : readable && knownDocument ? "shell.document" : null));
   const product =
     group === "product_web" || gameAuth || (gameFixture && path === GAME_FIXTURE_MODULE)

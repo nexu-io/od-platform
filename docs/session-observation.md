@@ -8,7 +8,8 @@ does not configure the adapter. Production cannot enable it. No identity data is
   HTTP observation hook only admits completed gateway-origin errors without an upstream response.
   Route families and wildcards are insufficient.
 - A owns the trusted synthetic gate and visitor consent, verifies the local signed policy, both
-  choices, scope, active grant generation, latest withdrawal, expiry and approved eligibility.
+  choices, scope, active grant generation, latest withdrawal, fixed original expiry, idle expiry
+  and approved eligibility.
   B accepts its structured `SyntheticGate` result, never a client claim or a raw consent Cookie.
   No grant or denied account association means unknown before reading the login cookie. A rejected
   entry is not attempted; the caller treats an absent result as unknown.

@@ -8,6 +8,8 @@ interface SessionGrant {
   generation: number;
   visitorHash: string;
   keyVersion: number;
+  issuedAtMs: number;
+  absoluteExpiresAtMs: number;
   expiresAtMs: number;
   accountLinkAllowed: boolean;
 }
@@ -102,12 +104,18 @@ function validGrant(grant: SessionGrant, eventTimeMs: number, now: number) {
     hash.test(grant.grantHash) &&
     typeof grant.visitorHash === "string" &&
     hash.test(grant.visitorHash) &&
+    grant.grantHash !== grant.visitorHash &&
     positive(grant.grantKeyVersion) &&
     positive(grant.generation) &&
     positive(eventTimeMs) &&
     eventTimeMs <= now &&
     grant.keyVersion === 1 + Math.floor(eventTimeMs / epochMs) &&
+    positive(grant.issuedAtMs) &&
+    grant.issuedAtMs <= eventTimeMs &&
+    positive(grant.absoluteExpiresAtMs) &&
+    grant.absoluteExpiresAtMs <= grant.issuedAtMs + epochMs &&
     positive(grant.expiresAtMs) &&
+    grant.expiresAtMs <= grant.absoluteExpiresAtMs &&
     grant.expiresAtMs > now
   );
 }
@@ -253,6 +261,8 @@ export function createTestSessionObserver(verify: TestSessionObservation["verify
         result.state !== "authenticated" ||
         grant.generation !== authorityGrant.generation ||
         grant.grantHash !== authorityGrant.grantHash ||
+        grant.grantKeyVersion !== authorityGrant.grantKeyVersion ||
+        !validGrant(grant, eventTimeMs, Date.now()) ||
         !valid(result, joinedAt + (existing ? 1 : 0), grant, Date.now())
       )
         return unknown;
