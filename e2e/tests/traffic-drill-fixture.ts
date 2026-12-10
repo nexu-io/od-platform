@@ -81,8 +81,8 @@ export const test = base.extend<{ drill: Drill }>({
       let choice = neither;
       let account: string | null = null;
       let session = randomBytes(16).toString("hex");
-      const rotateSession = () => {
-        links.delete(session);
+      const rotateSession = (withdraw: boolean) => {
+        if (withdraw) links.delete(session);
         session = randomBytes(16).toString("hex");
       };
       await context.route("**/*", async (route) => {
@@ -105,11 +105,6 @@ export const test = base.extend<{ drill: Drill }>({
         const issue = () =>
           `${visitorCookie}=${randomBytes(16).toString("hex")}; ${cookieAttributes}; Max-Age=2592000`;
         const clear = `${visitorCookie}=; ${cookieAttributes}; Max-Age=0`;
-        const resetAssociation = () => {
-          choice = { visitor: choice.visitor, account: false };
-          rotateSession();
-          return choice.visitor ? issue() : clear;
-        };
         const readVisitor = async () =>
           choice.visitor
             ? (await request.headerValue("cookie"))
@@ -117,6 +112,11 @@ export const test = base.extend<{ drill: Drill }>({
                 .find((part) => part.startsWith(`${visitorCookie}=`))
                 ?.slice(visitorCookie.length + 1)
             : undefined;
+        const resetAssociation = async () => {
+          choice = { visitor: Boolean(await readVisitor()), account: false };
+          rotateSession(false);
+          return choice.visitor ? issue() : clear;
+        };
         const payload = () =>
           JSON.parse(
             new URLSearchParams(request.postData() ?? "").get("payload") ?? "null",
@@ -127,17 +127,18 @@ export const test = base.extend<{ drill: Drill }>({
             !choice.visitor ||
             (choice.account && !next.account) ||
             (next.visitor && !(await readVisitor()));
-          if (rotate || !next.visitor) rotateSession();
+          if (rotate || !next.visitor)
+            rotateSession(!next.visitor || (choice.account && !next.account));
           choice = { visitor: next.visitor, account: next.visitor && next.account };
           await reply(204, choice.visitor ? (rotate ? issue() : undefined) : clear);
         } else if (request.method() === "POST" && url.pathname === "/fixture/login") {
           const next = hash("account", payload() as string);
           const switched = account !== null && account !== next;
           account = next;
-          await reply(204, switched ? resetAssociation() : undefined);
+          await reply(204, switched ? await resetAssociation() : undefined);
         } else if (request.method() === "POST" && url.pathname === "/fixture/logout") {
           account = null;
-          await reply(204, resetAssociation());
+          await reply(204, await resetAssociation());
         } else if (url.pathname === "/fault") {
           const raw = await readVisitor();
           const visitor = raw ? hash("visitor", raw) : null;

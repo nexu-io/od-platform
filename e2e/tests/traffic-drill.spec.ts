@@ -67,6 +67,8 @@ test("fixture: links anonymous and verified events only in the same authorized s
   await drill.login(page, "synthetic-a");
   expect(await drill.fault(page)).toBe(404);
   await checkSummary(drill, 2, 1, 1, 2, 1);
+  expect(await drill.visitorRotated(page, () => drill.logout(page))).toBe(true);
+  await checkSummary(drill, 2, 1, 1, 2, 1);
 });
 
 test("fixture: account consent cannot backfill earlier visitor-only events", async ({ drill }) => {
@@ -129,6 +131,12 @@ test("fixture: direct account switch rotates visitor and resets association cons
   await drill.consent(page);
   expect(await drill.fault(page)).toBe(404);
   await checkSummary(drill, 3, 3, 2, 3, 1);
+  drill.resetWindow();
+  await page.context().clearCookies();
+  await drill.login(page, "synthetic-a");
+  expect(await drill.hasVisitor(page)).toBe(false);
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 1, null, null, 0, 1);
 });
 
 test("fixture: empty window and cleared cookie cannot revive a visitor automatically", async ({
@@ -139,6 +147,7 @@ test("fixture: empty window and cleared cookie cannot revive a visitor automatic
   await drill.consent(page);
   expect(await drill.fault(page)).toBe(404);
   await page.context().clearCookies();
+  await drill.logout(page);
   expect(await drill.fault(page)).toBe(404);
   expect(await drill.hasVisitor(page)).toBe(false);
   await checkSummary(drill, 2, 1, null, 1, 2);
@@ -157,6 +166,10 @@ test("fixture: refusal and withdrawal make new requests unknown without issuing 
   await drill.consent(page, { visitor: false, account: false });
   expect(await drill.fault(page)).toBe(404);
   await checkSummary(drill, 2, null, null, 0, 2);
+  await drill.consent(page, { visitor: false, account: true });
+  expect(await drill.hasVisitor(page)).toBe(false);
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 3, null, null, 0, 3);
   drill.resetWindow();
   await drill.consent(page);
   expect(await drill.hasVisitor(page)).toBe(true);
