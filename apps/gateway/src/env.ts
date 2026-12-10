@@ -20,6 +20,7 @@ export const deployment = process.env.OD_DEPLOYMENT_ENV ?? "";
 
 export const shellDir = process.env.OD_SHELL_DIR;
 export const motionStore = process.env.OD_MOTION_STORE;
+export const appStore = process.env.OD_APP_STORE;
 
 export function readPreviewSettings() {
   const environment = process.env.OD_DEPLOYMENT_ENV;

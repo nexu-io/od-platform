@@ -12,6 +12,7 @@ import { createGateway } from "./app.ts";
 import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
 import { featureSnapshotReader, motionFeatureIdentity } from "./feature-runtime.ts";
 import {
+  appStore,
   campaignsPath,
   deployment,
   motionStore,
@@ -55,7 +56,16 @@ try {
 // A bad registry stops the gateway here, with every problem listed.
 const registry = parseRegistry(await readFile(registryPath, "utf8"));
 
-const motionPointer = pointerSettings && createPointerReader(pointerSettings);
+const pointerReader = pointerSettings && createPointerReader(pointerSettings);
+const motionPointer =
+  registry.motionDelivery && pointerReader ? pointerReader(MOTION_PRODUCT) : undefined;
+if (pointerSettings && !registry.motionDelivery && !registry.appDelivery?.length)
+  throw new Error("DynamoDB pointers require registry delivery");
+const appPointers = new Map(
+  registry.appDelivery?.flatMap((app) =>
+    pointerReader ? [[app, pointerReader(app)] as const] : [],
+  ),
+);
 let testFeatureInputs: TestFeatureInputs | undefined;
 try {
   const settings = readFeatureSettings();
@@ -88,7 +98,7 @@ function createPointerReader(settings: NonNullable<ReturnType<typeof readPointer
             clientConfig: { region, maxAttempts: 1, requestHandler },
           }),
   });
-  return dynamoCurrentReader(client, table, { environment: deployment, app: MOTION_PRODUCT });
+  return (app: string) => dynamoCurrentReader(client, table, { environment: deployment, app });
 }
 
 let draining = false;
@@ -102,6 +112,8 @@ const app = createGateway({
   ...(shellDir ? { shellDir } : {}),
   ...(motionStore ? { motionStore } : {}),
   ...(motionPointer && { motionPointer }),
+  ...(appStore && { appStore }),
+  appPointers,
   shellHeaders,
   ...(preview && { prFrontendPreview: preview }),
   ...(assetArchive && { assetArchive }),

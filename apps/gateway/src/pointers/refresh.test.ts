@@ -206,3 +206,22 @@ it("rejects generation mismatch, illegal JSON and missing payload, and accepts a
   expect(await read()).toEqual(current);
   expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ abortSignal: expect.any(AbortSignal) });
 });
+
+it("expires the selected graph lease rather than serving it indefinitely on read failures", async () => {
+  let now = 0;
+  const read = vi
+    .fn<() => Promise<CurrentPointer>>()
+    .mockResolvedValueOnce(valid)
+    .mockRejectedValue(new Error("unreachable"));
+  const refresh = refreshingPointer(
+    read,
+    async (pointer) => selectedRelease(pointer),
+    () => now,
+    5_000,
+  );
+  expect(await refresh()).toBe(stable);
+  now = 4_000;
+  expect(await refresh()).toBe(stable);
+  now = 5_000;
+  expect(await refresh()).toEqual({ mismatch: true, unavailable: true });
+});

@@ -43,8 +43,20 @@ export function isReleaseFile(value: unknown): value is string {
   );
 }
 
-export function motionReleaseBase(version: string): string {
-  return `${MOTION_RELEASES_PATH}${version}/`;
+export function appReleasePath(app: string): string {
+  return app === MOTION_PRODUCT ? MOTION_RELEASES_PATH : `/__od/releases/${app}/`;
+}
+
+export function motionReleaseBase(version: string, app: string = MOTION_PRODUCT): string {
+  return `${appReleasePath(app)}${version}/`;
+}
+
+export function releaseScriptId(app: string): string {
+  return app === MOTION_PRODUCT ? MOTION_RELEASE_SCRIPT : `od-${app}-release`;
+}
+
+export function releaseEntry(app: string): string {
+  return app === MOTION_PRODUCT ? MOTION_ENTRY : `@od/${app}`;
 }
 
 export interface MotionDocumentRelease {

@@ -149,3 +149,18 @@ explicitly changed. `set-pointer` likewise requires immutable targets, not B4.
 Legacy migration is Motion-only. Symbol receipts for other apps are not yet
 supported. These operations stage management state; they do not enable an app
 reader or change the deployed gateway registry.
+
+For additional App serving, enable the names in the Test registry's
+`appDelivery` array (distinct enabled non-Motion products). The fixed Test
+gateway must have its dedicated pointer reader configured and
+`OD_APP_STORE=<read-only-root>` must contain each App's isolated directory,
+`<app>/releases/<version>/{release.json,files/}`. Use the corresponding App
+directory as `--store` in the management CLI. Its remote-capable shell must
+have the approved host metadata. Non-Motion assets use
+`/__od/releases/<app>/<version>/<file>`. A document binds all selected graphs
+in one import map and each App's release script carries its observed generation.
+A Game pointer read failure expires the last validated graph after five
+seconds; no packaged fallback is substituted. On other App documents, an
+unavailable Game binding prevents loading Game without disabling Motion.
+A kill changes future document bindings to the approved fallback; old
+documents continue to reference their retained immutable graphs.

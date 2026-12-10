@@ -23,6 +23,7 @@ import type { AssetArchive } from "./asset-archive.ts";
 import { assetMimeType, setAssetHeaders } from "./asset-headers.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { withImportMapHash, type MotionStartupReader } from "./motion-document.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
@@ -103,7 +104,7 @@ export function serveShell<E extends Env>(
   registry: PublishedRegistry,
   campaigns: ReturnType<typeof campaignSource>,
   headers?: ShellOptions,
-  motion?: MotionStartupReader,
+  readers?: ReadonlyMap<string, MotionStartupReader>,
 ): MiddlewareHandler<E> {
   const products = new Set(registry.products.map(({ name }) => name));
   const redirects = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
@@ -166,7 +167,12 @@ export function serveShell<E extends Env>(
         redirects,
         startup?.real,
         snapshot,
-        notFound && !headers?.requirePointer ? undefined : motion,
+        notFound &&
+          !headers?.requirePointer &&
+          (readers?.size ?? 0) <= 1 &&
+          readers?.has(MOTION_PRODUCT)
+          ? undefined
+          : readers,
       );
       if (!rendered && (headers?.requirePointer || headers?.releaseId))
         rendered = {

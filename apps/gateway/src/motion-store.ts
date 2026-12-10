@@ -5,7 +5,7 @@ import type { Context } from "hono";
 import {
   isReleaseFile,
   isReleaseVersion,
-  MOTION_RELEASES_PATH,
+  appReleasePath,
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
 } from "../../../registry/motion-delivery.ts";
@@ -30,9 +30,13 @@ export async function resolveMotion(
   service: string | undefined,
   pointer: ReleaseState,
   legacy = false,
+  app: string = MOTION_PRODUCT,
 ) {
   const active = selectedRelease(pointer);
-  if (active === "b4") return;
+  if (active === "b4") {
+    if (app !== MOTION_PRODUCT) throw new Error("App has no approved release");
+    return;
+  }
   const [metadata, hostMetadata] = await Promise.all([
     readJson(join(releaseDirectory(root, active), "release.json")),
     readJson(join(shell, SHARED_BUILD_FILE)),
@@ -40,7 +44,7 @@ export async function resolveMotion(
   const host = readMotionHost(hostMetadata);
   if (!legacy && !pointer.hostFingerprint.includes(host.fingerprint))
     throw new Error("Motion host fingerprint is not approved by the pointer");
-  const release = readMotionRelease(metadata);
+  const release = readMotionRelease(metadata, app);
   if (release.version !== active) throw new Error("Motion release version does not match pointer");
   checkMotionHost(release, host, service);
   return { release, host };
@@ -61,8 +65,8 @@ export async function activeMotion(root: string, shell: string, service: string 
   }
 }
 
-export async function serveMotionFile(c: Context, root: string) {
-  const [version, ...segments] = c.req.path.slice(MOTION_RELEASES_PATH.length).split("/");
+export async function serveMotionFile(c: Context, root: string, app: string = MOTION_PRODUCT) {
+  const [version, ...segments] = c.req.path.slice(appReleasePath(app).length).split("/");
   const file = segments.join("/");
   if (!isReleaseVersion(version) || !isReleaseFile(file)) return c.notFound();
   const mime = assetMimeType(file);
