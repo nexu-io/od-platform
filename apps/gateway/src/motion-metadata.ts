@@ -115,7 +115,7 @@ function validOffer(value: unknown): value is HostOffer {
   );
 }
 
-export function readMotionRelease(value: unknown): MotionRelease {
+export function readMotionRelease(value: unknown, app: string = MOTION_PRODUCT): MotionRelease {
   if (!isRecord(value)) throw new Error("Invalid Motion release");
   const { version, ...body } = value;
   const problems = validateManifest(body.manifest);
@@ -131,7 +131,7 @@ export function readMotionRelease(value: unknown): MotionRelease {
     digest(JSON.stringify(body)) !== version ||
     typeof body.source !== "string" ||
     !/^[a-f0-9]{40}$/.test(body.source) ||
-    product.name !== MOTION_PRODUCT ||
+    product.name !== app ||
     product.od.app?.mount.expose !== "./App" ||
     !isRecord(body.files) ||
     Object.keys(body.files).length > 5000 ||

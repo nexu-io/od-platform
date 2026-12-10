@@ -729,3 +729,64 @@ it("refreshes installed stable graphs, validates host approval, and retains only
     clock.mockRestore();
   }
 });
+
+it("manages a Game release separately, rejecting cross-app artifacts and unverified fallback", async () => {
+  using temp = tempDirectory("od-game-release-");
+  const shellDir = join(temp.path, "shell");
+  const store = join(temp.path, "game");
+  const registryFile = join(temp.path, "registry.json");
+  await host(shellDir, "19.2.9");
+  await writeJson(registryFile, {
+    ...registry,
+    products: [...registry.products, { name: "game", serviceUrl: "http://game.example" }],
+  });
+  const motion = await artifact(temp.path, body);
+  const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
+  const a = await artifact(temp.path, gameBody);
+  const b = await artifact(temp.path, { ...gameBody, source: "b".repeat(40) });
+  const run = (...args: string[]) =>
+    spawnSync(
+      process.execPath,
+      ["scripts/releases/motion-release.ts", ...args, "--app", "game", "--store", store],
+      { encoding: "utf8" },
+    );
+  const install = (artifactDir: string) => run("install", "--artifact", artifactDir);
+  expect(install(motion.artifactDir).status).toBe(1);
+  expect(install(a.artifactDir).status).toBe(0);
+  expect(install(b.artifactDir).status).toBe(0);
+  const activate = (generation: number, from: string, to: string, ...extra: string[]) =>
+    run(
+      "activate",
+      "--environment",
+      "local",
+      "--expect-generation",
+      String(generation),
+      "--expect",
+      from,
+      "--to",
+      to,
+      "--host",
+      shellDir,
+      "--registry",
+      registryFile,
+      "--approval",
+      "test-approval",
+      "--actor",
+      "test",
+      "--reason",
+      "game rollback",
+      ...extra,
+    );
+  expect(activate(0, "b4", b.version).status).toBe(1);
+  expect(activate(0, "b4", b.version, "--fallback", a.version).status).toBe(0);
+  expect(activate(0, "b4", a.version, "--fallback", a.version).status).toBe(1);
+  expect(activate(1, b.version, a.version).status).toBe(0);
+  const status = JSON.parse(run("status", "--environment", "local").stdout);
+  expect(status).toMatchObject({
+    app: "game",
+    generation: 2,
+    stable: a.version,
+    emergencyFallback: a.version,
+  });
+  expect(await readFile(join(store, "releases", b.version, "files/App.js"), "utf8")).toBe(payload);
+});

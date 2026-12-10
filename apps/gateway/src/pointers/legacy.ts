@@ -1,4 +1,8 @@
-import { isRecord, isReleaseVersion } from "../../../../registry/motion-delivery.ts";
+import {
+  MOTION_PRODUCT,
+  isRecord,
+  isReleaseVersion,
+} from "../../../../registry/motion-delivery.ts";
 import { initialPointer, readPointer, readState, type Pointer, type PointerKey } from "./model.ts";
 
 function legacyTarget(value: unknown): value is string | null {
@@ -7,6 +11,7 @@ function legacyTarget(value: unknown): value is string | null {
 
 export function migrateLegacy(value: unknown, key: PointerKey): Pointer {
   if (
+    key.app !== MOTION_PRODUCT ||
     !isRecord(value) ||
     value.schema !== 1 ||
     !legacyTarget(value.active) ||

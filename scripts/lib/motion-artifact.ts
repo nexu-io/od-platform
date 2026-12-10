@@ -2,7 +2,7 @@ import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { digest, readMotionRelease } from "../../apps/gateway/src/motion-metadata.ts";
 import { readJson } from "../../apps/gateway/src/motion-store.ts";
-import { isReleaseFile } from "../../registry/motion-delivery.ts";
+import { MOTION_PRODUCT, isReleaseFile } from "../../registry/motion-delivery.ts";
 import { assertPublicTree } from "./public-tree.ts";
 
 interface Chunk {
@@ -32,16 +32,21 @@ export async function artifactFiles(root: string): Promise<Record<string, string
   );
 }
 
-export async function buildMotionArtifact(build: string, target: string, source: string) {
+export async function buildMotionArtifact(
+  build: string,
+  target: string,
+  source: string,
+  app: string = MOTION_PRODUCT,
+) {
   const chunks = (await readJson(join(build, ".vite/manifest.json"))) as Record<string, Chunk>;
-  const { shared, manifest } = (await readJson(join(build, ".vite/motion.json"))) as {
+  const { shared, manifest } = (await readJson(join(build, ".vite", app + ".json"))) as {
     shared: unknown;
     manifest: unknown;
   };
   const entry = Object.values(chunks).find((chunk) => chunk.isEntry);
   if (!entry) throw new Error("Motion build is missing its module entry");
-  const explore = findChunk(chunks, "ExploreStudios");
-  const editor = findChunk(chunks, "MotionStudioHost");
+  const explore = app === MOTION_PRODUCT ? findChunk(chunks, "ExploreStudios") : undefined;
+  const editor = app === MOTION_PRODUCT ? findChunk(chunks, "MotionStudioHost") : undefined;
   const makeRoute = (view?: Chunk) => {
     const dependencies = new Set([entry, ...(view ? [view] : [])]);
     const styles = new Set<string>();
@@ -75,7 +80,7 @@ export async function buildMotionArtifact(build: string, target: string, source:
     routes: { default: base, explore: makeRoute(explore), editor: makeRoute(editor) },
     files: await artifactFiles(build),
   };
-  const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) });
+  const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) }, app);
   await mkdir(target);
   const files = join(target, "files");
   await mkdir(files);
