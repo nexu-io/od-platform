@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { context, fixture, key, registered, time } from "../fixtures/feature-evaluation.ts";
 import { readChangeRequest, type ChangeRequest } from "./feature-change.ts";
 import { createTestFeatureWriter } from "./feature-writer.ts";
-import { createTestFlagProvider } from "./feature-evaluation.ts";
+import { createTestFlagProvider } from "../../registry/feature-evaluation.ts";
 import type { FeatureWritePolicy } from "./feature-write-policy.ts";
 
 function setup(initial = fixture(), clock = () => time) {

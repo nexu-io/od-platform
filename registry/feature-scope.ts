@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isRecord } from "../../registry/motion-delivery.ts";
+import { isRecord } from "./motion-delivery.ts";
 
 type Work = { id: string; version: string };
 export type VerifiedIdentity = {

@@ -4,7 +4,7 @@ import receiptSchema from "../../registry/contract-receipt.schema.json" with { t
 import type { FeatureTree } from "../../registry/feature-tree-types.ts";
 import { isRecord } from "../../registry/motion-delivery.ts";
 import { assertIndex, json, sha256, verifySourceIndex } from "./contract-index.ts";
-import { validateFeatureTree } from "./feature-tree.ts";
+import { validateFeatureTree } from "../../registry/feature-tree.ts";
 
 type SourceIndex = ReturnType<typeof verifySourceIndex>;
 type Delivery = { nodeId: string; deliveryId: string };

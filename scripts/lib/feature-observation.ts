@@ -1,7 +1,7 @@
 import { readJson } from "../../packages/contracts/src/json-read.ts";
 import { isRecord } from "../../registry/motion-delivery.ts";
 import { readChangeRequest } from "./feature-change.ts";
-import { createTestFlagProvider, type Registration } from "./feature-evaluation.ts";
+import { createTestFlagProvider, type Registration } from "../../registry/feature-evaluation.ts";
 import type { createTestFeatureWriter } from "./feature-writer.ts";
 
 type Writer = ReturnType<typeof createTestFeatureWriter>;

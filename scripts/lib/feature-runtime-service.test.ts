@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { hostErr, hostOk } from "../../packages/contracts/src/bridge.ts";
 import { isRecord } from "../../registry/motion-delivery.ts";
 import { fixture, key, registered, time } from "../fixtures/feature-evaluation.ts";
-import { createTestFlagProvider } from "./feature-evaluation.ts";
+import { createTestFlagProvider } from "../../registry/feature-evaluation.ts";
 import { readJson } from "../../packages/contracts/src/json-read.ts";
 type Registration = Parameters<typeof createTestFlagProvider>[1];
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { context, fixture, key, registered, time } from "../fixtures/feature-evaluation.ts";
-import { createTestFlagProvider } from "./feature-evaluation.ts";
+import { createTestFlagProvider } from "../../registry/feature-evaluation.ts";
 
 it.each(["runtime", "workbench"] as const)("evaluates the isolated %s plane", (plane) => {
   const { provider } = registered(fixture(plane));
