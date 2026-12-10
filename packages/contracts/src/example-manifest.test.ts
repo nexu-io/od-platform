@@ -89,7 +89,7 @@ describe("product binding", () => {
     };
     expect(productBinding(legacy)).toEqual({
       product: "game",
-      basePath: "/game",
+      basePath: "/game/app",
       apiPrefix: "/api/game",
       trackingProduct: "game-web",
       storageSchemaVersion: 4,
@@ -111,7 +111,7 @@ describe("product binding", () => {
     };
     const [link] = productBinding(manifest).nav;
     expect(link).toEqual({
-      href: "/game/skills",
+      href: "/game/app/skills",
       label: "Skills",
       label_i18n: { "zh-CN": "技能" },
     });

@@ -91,3 +91,16 @@ it("does not publish a pending report after navigation away and back before pres
   mount.present();
   expect(dataset).toEqual({});
 });
+
+it.each([
+  ["/game/app/editor/p_42", true],
+  ["/game/studios/p_42", false],
+])("only publishes a Game view within its mount at %s", async (href, allowed) => {
+  const dataset: DOMStringMap = {};
+  const probe = createViewProbe({ href: () => href, subscribe: () => () => {} }, dataset);
+  const mount = probe.product("game", () => true);
+  const sdk = await connectShell(createProductBridge("game", [mount.provider]).bridge);
+  mount.present();
+  await sdk.reportView?.({ href, view: { route: "editor", params: {} } });
+  expect(dataset.odViewProduct).toBe(allowed ? "game" : undefined);
+});

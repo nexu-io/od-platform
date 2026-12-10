@@ -1,7 +1,7 @@
 # The shell
 
 `apps/shell` hosts the openX products: it reads the environment's registry, gives every enabled
-product one route under `/<name>`, mounts the product's own app there through the contract
+product one route at `productBasePath(name)`, mounts the product's own app there through the contract
 ([contract](contract.md)) and takes it down again. The frame owns platform navigation,
 settings and error pages.
 
@@ -525,8 +525,8 @@ show a recovery link, with the frame still available when the error was in a chi
 
 ## Two routers, one history
 
-The shell's router (react-router 8, data router) owns `/<name>/*`; the mounted product brings
-its own router with basename `/<name>`. Both listen to the same `window.history`, and each
+The shell's router (react-router 8, data router) owns each product subtree; the mounted product brings
+its own router with basename `productBasePath(name)` (`/game/app` for Game). Both listen to the same `window.history`, and each
 learns about a URL change only from its own calls and from `popstate`. Left alone, that
 breaks in four ways, each seen in the browser tests with the corresponding part of the shell
 switched off:
@@ -620,14 +620,14 @@ at startup (`src/routing/redirects.ts`):
 - The most specific active rule wins segment by segment (static, then `:param`, then `*`).
   The `/studios/game/*` rule takes precedence over `/studios/:studioId`.
 - The query string and the hash are kept; `*` keeps the rest of the path.
-- Root URLs with `utm_*` or `od_entry_*` attribution and checkout returns with `checkout=success`
-  or `checkout=cancel` use the `/explore` rule after checking for legacy page, project and session
-  bookmarks and the `templates=1` and `hostChrome=1` overlays.
-- `{ "from": "/", "when": "query-or-hash" }` sends old links on `/` that carry a query string
-  or a hash to `/motion/` as they are; Motion reads them (B3). `/` without either goes to
-  `home`.
+- Checkout returns with `checkout=success` or `checkout=cancel` use the Motion Explore
+  rule after checking for legacy bookmarks. When Game is disabled, root attribution
+  (`utm_*`, `od_entry_*`) also uses that rule.
+- `query-or-hash` sends other root queries or hashes to Motion while Game is disabled.
+  With Game enabled, only known Motion bookmark indicators select Motion; ordinary query
+  and hash values follow the configured home with the original parameters preserved.
 - A section is active when its destination product is enabled and the product named by its
-  optional `unlessEnabled` field is disabled. Existing product routes take precedence, with the
+  optional `unlessEnabled` field is disabled and optional `whenEnabled` field is enabled. Existing product routes take precedence, with the
   aliases in active sections' `productBookmarks` also eligible for redirects.
 - The matcher drops destinations outside the app. Query strings and hashes pass through
   as-is because they cannot change the destination path.

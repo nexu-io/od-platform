@@ -1,3 +1,4 @@
+import { isProductRoute } from "@opendesignai/contracts";
 /**
  * How the shell moves between products and its own pages without two routers fighting over
  * one history (B2 risk 1; findings in docs/shell.md). Rules:
@@ -52,8 +53,8 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
     for (const listener of listeners) listener();
   };
   const productOf = (path: string): string | null => {
-    const first = new URL(path, "https://shell.invalid").pathname.split("/")[1] ?? "";
-    return products.includes(first) ? first : null;
+    const pathname = new URL(path, "https://shell.invalid").pathname;
+    return products.find((name) => isProductRoute(name, pathname)) ?? null;
   };
   const confirmLeave = (product: string) =>
     guards.confirmLeave(product, "navigate", (requestId, reason) =>

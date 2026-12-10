@@ -24,13 +24,14 @@ export interface RedirectRule {
   from: string;
   to: string;
   /** `query-or-hash`: only for URLs with a query string or a hash (old links on `/`). */
-  when?: "query-or-hash";
+  when?: "query-or-hash" | "motion-bookmark";
 }
 
 export interface RedirectTable {
   sections: {
     product: string;
     unlessEnabled?: string;
+    whenEnabled?: string;
     productBookmarks?: Record<string, string>;
     rules: RedirectRule[];
   }[];
@@ -70,8 +71,10 @@ export class RedirectTableError extends Error {}
 
 export function compileRedirects(table: RedirectTable, enabled: (product: string) => boolean) {
   const sections = table.sections.filter(
-    ({ product, unlessEnabled }) =>
-      enabled(product) && (unlessEnabled === undefined || !enabled(unlessEnabled)),
+    ({ product, unlessEnabled, whenEnabled }) =>
+      enabled(product) &&
+      (unlessEnabled === undefined || !enabled(unlessEnabled)) &&
+      (whenEnabled === undefined || enabled(whenEnabled)),
   );
   const productBookmarks = sections.flatMap((section) =>
     Object.entries(section.productBookmarks ?? {}),
@@ -97,7 +100,7 @@ export function compileRedirects(table: RedirectTable, enabled: (product: string
       return { product, rule, pattern, target, trailingSlash: rule.to.endsWith("/") };
     }),
   );
-  return { rules, productBookmarks };
+  return { rules, productBookmarks, gameEnabled: enabled("game") };
 }
 
 export function matchShellRedirect(
@@ -113,8 +116,28 @@ export function matchShellRedirect(
   if (productRoute && !bookmark) return null;
   let target = pathname;
   if (bookmark) target = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
-  else if (pathname === "/" && isAttributedHome(search, hash)) target = "/explore";
+  else if (pathname === "/") {
+    const checkout = new URLSearchParams(search).get("checkout");
+    if (
+      (!redirects.gameEnabled ||
+        ((checkout === "success" || checkout === "cancel") && !isMotionBookmark(search, hash))) &&
+      isAttributedHome(search, hash)
+    )
+      target = "/explore";
+  }
   return matchRedirect(redirects.rules, { pathname: target, search, hash }, isInAppPath);
+}
+
+function isMotionBookmark(search: string, hash: string): boolean {
+  const query = new URLSearchParams(search);
+  return (
+    ["project", "session", "editor", "template"].some((key) => query.has(key)) ||
+    ["templates", "hostChrome", "embed"].some((key) => query.getAll(key).includes("1")) ||
+    hash.startsWith("#project/") ||
+    /^(?:brand-kit|mcp|model|model-hub|skills|assets|audio|cinema|create|design|scenarios|scenario|sound|shorts|marketing|explainer|3d|game|explore|motion|settings|editor|api)$/.test(
+      query.get("page") ?? "",
+    )
+  );
 }
 
 function isAttributedHome(search: string, hash: string): boolean {
@@ -143,6 +166,8 @@ export function matchRedirect(
   let best: { rule: CompiledRule; values: Map<string, string> } | null = null;
   for (const rule of rules) {
     if (rule.rule.when === "query-or-hash" && !hasQueryOrHash) continue;
+    if (rule.rule.when === "motion-bookmark" && !isMotionBookmark(location.search, location.hash))
+      continue;
     const values = matchPattern(rule.pattern, segments);
     if (values && (!best || compareSpecificity(rule.pattern, best.rule.pattern) > 0)) {
       best = { rule, values };

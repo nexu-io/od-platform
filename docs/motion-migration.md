@@ -191,8 +191,7 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
   Skills, Scenarios and Brand kit included. The MCP setup page is Motion's during the pilot; its
   final owner is decided together with C6. Settings and the 404 page are the shell's; the
   settings page's MCP section (`/settings/mcp`) only links to `/motion/mcp-setup` during the
-  pilot. Game owns `/game` and `/studios/game` when enabled. Motion serves these bookmarks
-  when Game is disabled and Motion is enabled.
+  pilot. Game owns only `/game/app/*` when enabled. Motion keeps the old Game studio bookmarks.
 - **`/` is the shell's.** It leads to the registry's `home`, which is `/motion/explore` during
   the pilot, as `/` leads to `/explore` today; without `home`, or when `home` leads into a
   product that is not enabled, to the first enabled product that can load, else the first
@@ -230,19 +229,19 @@ Shell URLs:
 
 Game bookmarks keep their query strings and fragments in both configurations.
 
-| Bookmark                 | Game enabled | Game disabled, Motion enabled |
-| ------------------------ | ------------ | ----------------------------- |
-| `/game`                  | `/game`      | `/motion/studios/game`        |
-| `/game/*`                | `/game/*`    | `/motion/studios/game/*`      |
-| `/studios/game`          | `/game`      | `/motion/studios/game`        |
-| `/studios/game/*`        | `/game/*`    | `/motion/studios/game/*`      |
-| `/motion/studios/game`   | `/game`      | `/motion/studios/game`        |
-| `/motion/studios/game/*` | `/game/*`    | `/motion/studios/game/*`      |
+| Bookmark                 | Game enabled             | Game disabled, Motion enabled |
+| ------------------------ | ------------------------ | ----------------------------- |
+| `/game`                  | `/motion/studios/game`   | `/motion/studios/game`        |
+| `/game/*`                | `/motion/studios/game/*` | `/motion/studios/game/*`      |
+| `/studios/game`          | `/motion/studios/game`   | `/motion/studios/game`        |
+| `/studios/game/*`        | `/motion/studios/game/*` | `/motion/studios/game/*`      |
+| `/motion/studios/game`   | `/motion/studios/game`   | `/motion/studios/game`        |
+| `/motion/studios/game/*` | `/motion/studios/game/*` | `/motion/studios/game/*`      |
 
-With Game disabled and Motion enabled, the gateway preserves Motion's cached redirects
-from `/game` and its subpaths to `/studios/game` and its subpaths. With `OD_SHELL_DIR` set,
-HTML navigation to those destinations loads the shell and follows the Motion rule above.
-The gateway forwards other GET and HEAD requests at those destinations to Motion.
+The exception is the exact `/game/app` subtree when Game is enabled: the gateway serves
+the shell, not Motion's legacy redirect. The gateway preserves Motion's cached redirects
+from other `/game` paths to `/studios/game`. HTML navigation to those destinations
+loads the shell and follows the Motion rule above; other GET and HEAD requests go to Motion.
 
 The old `providers` and `local` settings sections open Models. The `general` section opens
 Appearance, which now contains the language control. The shell recognizes both path and
@@ -266,7 +265,9 @@ project, and the links of DSH embeds.
   - `/?session=s_1` → `/motion/?session=s_1`
   - `/?embed=1&hostChrome=1#project/p_1` → `/motion/?embed=1&hostChrome=1#project/p_1`
 - **Ahead of `home`.** The shell falls back to `home` for a bare `/` or `/?`. When Motion is
-  disabled, root URLs outside the settings bookmarks also go to `home`.
+  disabled, root URLs outside the settings bookmarks also go to `home`. When Game is enabled,
+  known Motion bookmark indicators and existing checkout returns select Motion; other query strings and ordinary hashes
+  follow the configured home intact. Indicators select a route, not account or project authorization.
 - **B3 keeps the reading.** Under the basename Motion's router sees `/motion/?page=skills` as
   `/?page=skills`, exactly what `LegacyQueryRedirect` reads today, so it keeps working there
   and must stay: without it, old bookmarks, links in sent emails and DSH embeds would land on

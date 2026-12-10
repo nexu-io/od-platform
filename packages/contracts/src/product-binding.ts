@@ -25,7 +25,7 @@ export interface ProductBinding {
    * `data-od-product`, the storage prefix and the event namespace.
    */
   product: string;
-  /** The product's one mount point and its `MountContext.basePath`: `/<name>`. */
+  /** The product's one mount point and its `MountContext.basePath`: `productBasePath(name)`. */
   basePath: string;
   /** Where the gateway forwards the product's API: `/api/<name>` (`productApiPrefix`). */
   apiPrefix: string;
@@ -37,9 +37,16 @@ export interface ProductBinding {
   nav: ProductNavLink[];
 }
 
-/** Where the shell mounts a product, and the `MountContext.basePath` it gets: `/<name>`. */
+const productMountPaths = new Map([["game", "/game/app"]]);
+
+/** Mount basename: /game/app for Game, /<name> for other products. */
 export function productBasePath(name: string): string {
-  return `/${name}`;
+  return productMountPaths.get(name) ?? `/${name}`;
+}
+
+export function isProductRoute(name: string, pathname: string): boolean {
+  const base = productBasePath(name);
+  return pathname === base || pathname.startsWith(`${base}/`);
 }
 
 /** The path prefix of a product's API on the gateway: `/api/<name>`. */

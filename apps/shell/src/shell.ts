@@ -1,5 +1,6 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
 import {
+  isProductRoute,
   hostOk,
   isInAppPath,
   productBinding,
@@ -146,7 +147,19 @@ export function createShell(options: ShellOptions): Shell {
     const manifest = productsByName.get(product)?.manifest;
     return manifest ? productBinding(manifest).trackingProduct : product;
   };
-  const routeProduct = (href: string | null) => productsByName.get(href?.split(/[/?#]/)[1] ?? "");
+  const routeProduct = (href: string | null) => {
+    const pathname = href?.split(/[?#]/, 1)[0] ?? "";
+    const direct = products.find(({ name }) => isProductRoute(name, pathname));
+    if (direct) return direct;
+    if (!href || !redirects.gameEnabled || !isInAppPath(pathname)) return;
+    const target = matchShellRedirect(
+      redirects,
+      new URL(href, "https://shell.invalid"),
+      isInAppPath,
+      false,
+    );
+    return (target && productsByName.get(target.product)) || undefined;
+  };
   const i18n = createI18n({
     storage: persistence.shell,
     languages: options.languages,
@@ -352,7 +365,26 @@ export function createShell(options: ShellOptions): Shell {
     },
     navigation: unconnected,
     redirect(location, { productRoute } = { productRoute: false }) {
-      return matchShellRedirect(redirects, location, isInAppPath, productRoute)?.to ?? null;
+      const target = matchShellRedirect(
+        redirects,
+        location,
+        isInAppPath,
+        productRoute || products.some(({ name }) => isProductRoute(name, location.pathname)),
+      )?.to;
+      if (target) return target;
+      if (
+        redirects.gameEnabled &&
+        home &&
+        location.pathname === "/" &&
+        (location.search.length > 1 || location.hash.length > 1)
+      ) {
+        const url = new URL(home, "https://shell.invalid");
+        if (location.search.length > 1)
+          url.search = location.search + (url.search ? `&${url.search.slice(1)}` : "");
+        if (location.hash.length > 1) url.hash = location.hash;
+        return url.pathname + url.search + url.hash;
+      }
+      return null;
     },
     providersFor(product, guardActive = () => true) {
       const host: ChromeHost = {
@@ -422,8 +454,8 @@ export function resolveHome(
   home: string | undefined,
   products: readonly ShellProduct[],
 ): string | null {
-  const first = home?.split(/[/?#]/)[1];
-  if (home && products.some((product) => product.name === first)) return home;
+  const pathname = home?.split(/[?#]/, 1)[0] ?? "";
+  if (home && products.some(({ name }) => isProductRoute(name, pathname))) return home;
   return (products.find(isLoadable) ?? products[0])?.basePath ?? null;
 }
 

@@ -1,3 +1,4 @@
+import { isProductRoute } from "@opendesignai/contracts";
 import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
 import { proxy } from "hono/proxy";
@@ -258,8 +259,12 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
   if (!options.localRouting) {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
-    if (services.get(migration.product) && !services.get("game")) {
-      app.get("/game/*", (c) => forward(c, fallback));
+    if (services.get(migration.product)) {
+      app.get("/game/*", (c, next) =>
+        services.get("game") && isProductRoute("game", new URL(c.req.url).pathname)
+          ? next()
+          : forward(c, fallback),
+      );
       app.get("/studios/game/*", async (c, next) => {
         if (options.shellDir && acceptsHtml(c.req.header("Accept"))) {
           c.header("Vary", "Accept", { append: true });

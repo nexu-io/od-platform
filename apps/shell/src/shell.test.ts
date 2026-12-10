@@ -492,46 +492,61 @@ describe("createShell", () => {
     }
   });
 
-  it("redirects Motion Game subpaths only at the Game bookmark prefix and with Game enabled", () => {
-    const motion = { name: "motion" };
-    const game = { name: "game" };
-    const location = {
-      pathname: "/motion/studios/game/arcade/level",
-      search: "?cut=1",
-      hash: "#play",
-    };
-    const productRoute = { productRoute: true };
-    expect(shellFor({ products: [motion, game] }).shell.redirect(location, productRoute)).toBe(
-      "/game/arcade/level?cut=1#play",
-    );
-    expect(shellFor({ products: [motion] }).shell.redirect(location, productRoute)).toBeNull();
-    expect(
-      shellFor({ products: [motion, game] }).shell.redirect(
-        { ...location, pathname: "/motion/studios/gamepad/arcade/level" },
-        productRoute,
-      ),
-    ).toBeNull();
-  });
-
   it.each([
-    ["/game", "/motion/studios/game", null],
-    ["/game/arcade/level", "/motion/studios/game/arcade/level", null],
-    ["/studios/game", "/motion/studios/game", "/game"],
-    ["/studios/game/arcade/level", "/motion/studios/game/arcade/level", "/game/arcade/level"],
-  ])("routes %s according to whether Game is enabled", (pathname, motionTarget, gameTarget) => {
-    const motion = { name: "motion" };
-    const game = { name: "game" };
+    ["/game", "/motion/studios/game"],
+    ["/game/arcade/level", "/motion/studios/game/arcade/level"],
+    ["/studios/game", "/motion/studios/game"],
+    ["/studios/game/arcade/level", "/motion/studios/game/arcade/level"],
+  ])("keeps the old %s owned by Motion", (pathname, motionTarget) => {
     const search = "?game=arcade&source=old";
     const hash = "#play";
     const location = { pathname, search, hash };
-    const target = gameTarget ? `${gameTarget}${search}${hash}` : null;
+    for (const products of [[{ name: "motion" }], [{ name: "motion" }, { name: "game" }]]) {
+      expect(shellFor({ products }).shell.redirect(location)).toBe(
+        `${motionTarget}${search}${hash}`,
+      );
+    }
+    expect(shellFor({ products: [{ name: "game" }] }).shell.redirect(location)).toBeNull();
+  });
 
-    expect(shellFor({ products: [motion] }).shell.redirect(location)).toBe(
-      `${motionTarget}${search}${hash}`,
+  it.each([
+    ["/game/app/editor/p_1", "", "", null],
+    ["/motion/studios/game/p_1", "", "", null],
+    ["/", "?utm_source=partner", "#landing", "/game/app?utm_source=partner#landing"],
+    ["/", "", "#landing", "/game/app#landing"],
+    [
+      "/",
+      "?checkout=success&from=pricing",
+      "#return",
+      "/motion/explore?checkout=success&from=pricing#return",
+    ],
+    ["/", "?embed=0&embed=1&checkout=cancel", "", "/motion/?embed=0&embed=1&checkout=cancel"],
+    ["/", "?page=unknown", "", "/game/app?page=unknown"],
+    [
+      "/",
+      "?page=skills&od_entry_source=partner",
+      "",
+      "/motion/?page=skills&od_entry_source=partner",
+    ],
+    ["/", "?project=p_1", "#project/p_1", "/motion/?project=p_1#project/p_1"],
+  ])("routes composed location %s%s%s", (pathname, search, hash, target) => {
+    const { shell } = shellFor({
+      products: [{ name: "motion" }, { name: "game" }],
+      home: "/game/app",
+    });
+    expect(shell.home).toBe("/game/app");
+    expect(shell.redirect({ pathname, search, hash })).toBe(target);
+  });
+
+  it("preserves configured home parameters alongside new root attribution", () => {
+    const { shell } = shellFor({
+      products: [{ name: "motion" }, { name: "game" }],
+      home: "/game/app?tab=new#default",
+    });
+    expect(shell.redirect({ pathname: "/", search: "?", hash: "#" })).toBeNull();
+    expect(shell.redirect({ pathname: "/", search: "?utm_content=a%20b", hash: "#landing" })).toBe(
+      "/game/app?utm_content=a%20b&tab=new#landing",
     );
-    expect(shellFor({ products: [motion, game] }).shell.redirect(location)).toBe(target);
-    expect(shellFor({ products: [game] }).shell.redirect(location)).toBe(target);
-    expect(shellFor({ products: [] }).shell.redirect(location)).toBeNull();
   });
 
   it("keeps the registry's links and has no navigation until connected", () => {

@@ -288,6 +288,27 @@ describe("gateway shell", () => {
     expect(body).not.toContain("static collision");
   });
 
+  it("serves the exact Game mount without swallowing legacy Motion redirects", async () => {
+    const composed = createGateway({
+      registry: {
+        products: [
+          { name: "motion", serviceUrl: "http://motion.example" },
+          { name: "game", serviceUrl: "http://game.example" },
+        ],
+      },
+      shellDir,
+      fetch: async () =>
+        new Response(null, { status: 301, headers: { location: "/studios/game/old-id" } }),
+    });
+    const canonical = await composed.request("/game/app/editor/fixture-id", { headers: accept });
+    expect(canonical.status).toBe(200);
+    expect(await canonical.text()).toBe(page);
+    const legacy = await composed.request("/game/old-id", { headers: accept });
+    expect(legacy.status).toBe(301);
+    expect(legacy.headers.get("location")).toBe("/studios/game/old-id");
+    expect((await composed.request("/studios/game/old-id", { headers: accept })).status).toBe(200);
+  });
+
   it.each(["/game?cut=1", "/game/arcade/level?cut=1"])(
     "keeps HTML navigation in the shell after the legacy redirect from %s",
     async (path) => {
