@@ -12,6 +12,7 @@ interface MetricEvent {
   status: number | null;
   client_type: string;
   client_evidence: string;
+  auth_state?: string;
   outcome: string;
   duration_ms: number;
 }
@@ -103,8 +104,12 @@ export class GatewayMetrics {
     this.byRoute.add(
       `${serviceLabel},product="${routeProduct(route, product)}",route_id="${route}",method="${method}",status_bucket="${status}"`,
     );
+    const auth =
+      client === "browser_likely" && event.auth_state === "authenticated"
+        ? "authenticated"
+        : "unknown";
     this.classified.add(
-      `${serviceLabel},product="${groupProduct}",route_group="${group}",status_bucket="${status}",client_type="${client}",auth_state="unknown"`,
+      `${serviceLabel},product="${groupProduct}",route_group="${group}",status_bucket="${status}",client_type="${client}",auth_state="${auth}"`,
     );
     const evidence =
       client === event.client_type && evidenceLabels.has(event.client_evidence)

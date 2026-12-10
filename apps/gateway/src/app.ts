@@ -40,6 +40,7 @@ import {
   noteUpstreamResponse,
 } from "./request-observation.ts";
 import { gatewayRouteContract } from "./request-routes.ts";
+import { createTestSessionObserver, type TestSessionObservation } from "./session-observation.ts";
 import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
 
 export interface GatewayOptions {
@@ -63,6 +64,7 @@ export interface GatewayOptions {
   fetch?: (request: Request) => Promise<Response>;
   upstreamTimeoutMs?: number;
   testFeature?: (request: Request) => Promise<FeatureProbeDecision>;
+  testSessionObservation?: TestSessionObservation;
 }
 
 const UPSTREAM_HEADER_TIMEOUT_MS = 30_000;
@@ -107,8 +109,17 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   const routeContract = gatewayRouteContract(services, fixtureEnabled);
+  const observeIdentity =
+    options.deployment === "test" && options.testSessionObservation
+      ? createTestSessionObserver(options.testSessionObservation)
+      : undefined;
   app.use(async (c, next) => {
-    noteGatewayIngress(c, () => acceptsHtml(c.req.header("Accept")), routeContract);
+    noteGatewayIngress(
+      c,
+      () => acceptsHtml(c.req.header("Accept")),
+      routeContract,
+      observeIdentity,
+    );
     await next();
     const requestId = gatewayRequestId(c);
     if (requestId) c.header("X-OD-Request-Id", requestId);

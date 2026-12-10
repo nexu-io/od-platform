@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +10,7 @@ import { expect, it, vi } from "vitest";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { observeRequest } from "./request-observation.ts";
+import type { TestSessionObservation } from "./session-observation.ts";
 
 const registry = { products: [{ name: "motion", serviceUrl: "http://motion.internal" }] };
 
@@ -288,4 +290,186 @@ it("correlates response and upstream with a gateway-generated ID and only bounde
       expect(JSON.stringify(events())).not.toContain("FAKE_");
     },
   );
+});
+
+const browser = {
+  host: "apps-test.powerformer.net",
+  "user-agent": "Mozilla/5.0 Chrome/100.0",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-dest": "document",
+  "sec-fetch-site": "same-origin",
+  accept: "text/html",
+};
+
+function syntheticSession() {
+  const token = randomBytes(32).toString("base64url");
+  const key = randomBytes(32);
+  const account = randomUUID();
+  const session = randomUUID();
+  const digest = (purpose: string, id: string) =>
+    createHmac("sha256", key)
+      .update(JSON.stringify(["test", "motion", purpose, id]))
+      .digest("hex");
+  const record = vi.fn<TestSessionObservation["record"]>(() => true);
+  let revoked = false;
+  const adapter = {
+    authorize: (cookie: string) =>
+      cookie.includes("synthetic-opt-in=yes")
+        ? { proof: "synthetic-only", expiresAt: Date.now() + 1_000 }
+        : undefined,
+    verify: vi.fn<TestSessionObservation["verify"]>(async (value: string) =>
+      value === token && !revoked
+        ? {
+            accountHash: digest("account", account),
+            sessionHash: digest("session", session),
+            keyVersion: "synthetic-v1",
+            checkedAt: Date.now(),
+            expiresAt: Date.now() + 1_000,
+          }
+        : undefined,
+    ),
+    record,
+  };
+  return {
+    adapter,
+    token,
+    account,
+    session,
+    revoke: () => {
+      revoked = true;
+    },
+    headers: { ...browser, cookie: `synthetic-opt-in=yes; om_session=${token}` },
+    hashes: [digest("account", account), digest("session", session)],
+  };
+}
+
+it("observes a gateway 404 using a fresh verified session without logging identity values", async () => {
+  const fixture = syntheticSession();
+  await observed(
+    { deployment: "test", testSessionObservation: fixture.adapter },
+    async (base, events) => {
+      await request(base + "/motion/editor", fixture.headers);
+      await vi.waitFor(() =>
+        expect(events()).toMatchObject([
+          { status: 404, auth_state: "authenticated", identity_coverage: "identified" },
+        ]),
+      );
+      expect(fixture.adapter.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: events()[0]?.request_id,
+          accountHash: fixture.hashes[0],
+          sessionHash: fixture.hashes[1],
+        }),
+      );
+      fixture.revoke();
+      await request(base + "/motion/editor", fixture.headers);
+      await vi.waitFor(() =>
+        expect(events()).toMatchObject([
+          { status: 404, auth_state: "authenticated" },
+          { status: 404, auth_state: "unknown" },
+        ]),
+      );
+      expect(fixture.adapter.verify).toHaveBeenCalledTimes(2);
+      expect(fixture.adapter.record).toHaveBeenCalledTimes(1);
+      for (const value of [fixture.token, fixture.account, fixture.session, ...fixture.hashes])
+        expect(JSON.stringify(events())).not.toContain(value);
+    },
+  );
+});
+
+it("keeps scanning, assets, program credentials and invalid or unapproved sessions outside introspection", async () => {
+  const fixture = syntheticSession();
+  await observed(
+    { deployment: "test", testSessionObservation: fixture.adapter },
+    async (base, events) => {
+      const missed = [
+        ["/.env", fixture.headers],
+        ["/motion/editor/unknown", fixture.headers],
+        ["/motion/editor.js", fixture.headers],
+        ["/motion/editor", { ...fixture.headers, host: "apps.open-design.ai" }],
+        ["/motion/editor", { ...fixture.headers, authorization: "synthetic-program" }],
+        ["/motion/editor", { ...fixture.headers, "sec-gpc": "1" }],
+        ["/motion/editor", { ...fixture.headers, "sec-fetch-site": "cross-site" }],
+        ["/motion/editor", { ...fixture.headers, cookie: `om_session=${fixture.token}` }],
+        [
+          "/motion/editor",
+          { ...fixture.headers, cookie: "synthetic-opt-in=yes; om_session=malformed" },
+        ],
+        [
+          "/motion/editor",
+          { ...fixture.headers, cookie: `${fixture.headers.cookie}; om_session=${fixture.token}` },
+        ],
+      ] as const;
+      for (const [path, headers] of missed) await request(base + path, headers);
+      await vi.waitFor(() => expect(events()).toHaveLength(missed.length));
+      expect(events().every(({ auth_state }) => auth_state === "unknown")).toBe(true);
+      expect(fixture.adapter.verify).not.toHaveBeenCalled();
+      expect(fixture.adapter.record).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it("never waits for identity to finish an HTTP response, and ignores late verification", async () => {
+  const fixture = syntheticSession();
+  const blocked = Promise.withResolvers<Awaited<ReturnType<TestSessionObservation["verify"]>>>();
+  let signal: AbortSignal | undefined;
+  await observed(
+    {
+      deployment: "test",
+      testSessionObservation: {
+        ...fixture.adapter,
+        verify: (_token, _proof, abort) => {
+          signal = abort;
+          return blocked.promise;
+        },
+      },
+    },
+    async (base, events) => {
+      try {
+        const headers = await request(base + "/motion/editor", fixture.headers);
+        expect(headers["set-cookie"]).toBeUndefined();
+        expect(events()).toHaveLength(0);
+        await vi.waitFor(() =>
+          expect(events()).toMatchObject([{ status: 404, auth_state: "unknown" }]),
+        );
+        expect(signal?.aborted).toBe(true);
+        expect(fixture.adapter.record).not.toHaveBeenCalled();
+      } finally {
+        blocked.resolve(
+          await fixture.adapter.verify(fixture.token, "synthetic", new AbortController().signal),
+        );
+      }
+    },
+  );
+});
+
+it("limits verification to Test and an exact same-origin critical API gateway error", async () => {
+  const fixture = syntheticSession();
+  const headers = {
+    ...fixture.headers,
+    "sec-fetch-mode": "cors",
+    "sec-fetch-dest": "empty",
+    accept: "application/json",
+  };
+  const options = { registry: { products: [] }, testSessionObservation: fixture.adapter };
+  await observed({ ...options, deployment: "test" }, async (base, events) => {
+    await request(base + "/auth/me", { ...headers, "sec-fetch-site": "same-site" });
+    await request(base + "/auth/unknown", headers);
+    await request(base + "/auth/me", headers);
+    await vi.waitFor(() =>
+      expect(events()).toMatchObject([
+        { status: 404, auth_state: "unknown" },
+        { status: 404, auth_state: "unknown" },
+        { status: 404, auth_state: "authenticated" },
+      ]),
+    );
+    expect(fixture.adapter.verify).toHaveBeenCalledTimes(1);
+  });
+  await observed({ ...options, deployment: "production" }, async (base, events) => {
+    await request(base + "/auth/me", headers);
+    await vi.waitFor(() =>
+      expect(events()).toMatchObject([{ status: 404, auth_state: "unknown" }]),
+    );
+    expect(fixture.adapter.verify).toHaveBeenCalledTimes(1);
+  });
 });

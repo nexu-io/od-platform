@@ -13,6 +13,7 @@ import {
 import { statusBucket } from "./request-status.ts";
 import { classifyClient } from "./client-classifier.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
+import type { createTestSessionObserver } from "./session-observation.ts";
 import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 
 type Outcome = "completed" | "aborted" | "stream_error";
@@ -23,6 +24,7 @@ interface RequestFacts {
   route: ReturnType<typeof matchedRoute>;
   upstreamStatus: number | null;
   upstreamFailed: boolean;
+  observeIdentity?: ReturnType<typeof createTestSessionObserver>;
   complete(outcome: Outcome): void;
 }
 const pending = new Map<ServerResponse, RequestFacts>();
@@ -31,9 +33,11 @@ export function noteGatewayIngress(
   c: Context,
   html: () => boolean,
   contract: ReturnType<typeof gatewayRouteContract>,
+  observeIdentity?: ReturnType<typeof createTestSessionObserver>,
 ) {
   const facts = pending.get(c.env?.outgoing);
   if (facts) {
+    if (observeIdentity) facts.observeIdentity = observeIdentity;
     facts.intent = routeIntent(
       c.req.path,
       c.req.method,
@@ -187,15 +191,30 @@ export function observeRequest(
             : "unknown",
       ...facts.client,
       bot_signal: "unavailable",
-      auth_state: "unknown",
-      auth_kind: "unknown",
-      identity_coverage: "not_collected",
       cf_ray: null,
       alb_trace: null,
       trace_id: null,
     };
-    console.log(JSON.stringify(event));
-    metrics?.complete(event);
+    function publish(state: "authenticated" | "unknown") {
+      const completed = {
+        ...event,
+        auth_state: state,
+        auth_kind: state === "authenticated" ? "browser_session" : "unknown",
+        identity_coverage: state === "authenticated" ? "identified" : "not_collected",
+      };
+      console.log(JSON.stringify(completed));
+      metrics?.complete(completed);
+    }
+    const identity =
+      outcome === "completed" &&
+      event.error_origin === "gateway" &&
+      facts.upstreamStatus === null &&
+      facts.client.client_type === "browser_likely" &&
+      !facts.client.classification_conflict
+        ? facts.observeIdentity?.(request, requestId)
+        : undefined;
+    if (identity) void identity.then(publish);
+    else publish("unknown");
   }
   response.once("finish", () => complete("completed"));
   response.once("close", () => complete(closeOutcome(response)));
