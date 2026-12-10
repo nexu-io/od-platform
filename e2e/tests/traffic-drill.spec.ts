@@ -79,16 +79,72 @@ test("fixture: account consent cannot backfill earlier visitor-only events", asy
   await checkSummary(drill, 2, 2, 1, 2, 1);
 });
 
-test("fixture: does not connect accounts across logout and renewed consent", async ({ drill }) => {
+test("fixture: logged-in visitor-only consent and account-only withdrawal disable association", async ({
+  drill,
+}) => {
+  const page = await drill.browser();
+  await drill.login(page, "synthetic-a");
+  const visitorOnly = { visitor: true, account: false };
+  await drill.consent(page, visitorOnly);
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 1, 1, null, 1, 1);
+  drill.resetWindow();
+  await drill.consent(page);
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 1, 1, 1, 1, 0);
+  drill.resetWindow();
+  expect(await drill.visitorRotated(page, () => drill.consent(page, visitorOnly))).toBe(true);
+  expect(await drill.hasVisitor(page)).toBe(true);
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 1, 1, null, 1, 1);
+});
+
+test("fixture: logout requires fresh association consent before the next account", async ({
+  drill,
+}) => {
   const page = await drill.browser();
   await drill.login(page, "synthetic-a");
   await drill.consent(page);
   expect(await drill.fault(page)).toBe(404);
-  await drill.logout(page);
+  expect(await drill.visitorRotated(page, () => drill.logout(page))).toBe(true);
+  expect(await drill.fault(page)).toBe(404);
   await drill.login(page, "synthetic-b");
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 3, 2, 1, 3, 2);
   await drill.consent(page);
   expect(await drill.fault(page)).toBe(404);
-  await checkSummary(drill, 2, 2, 2, 2, 0);
+  await checkSummary(drill, 4, 3, 2, 4, 2);
+});
+
+test("fixture: direct account switch rotates visitor and resets association consent", async ({
+  drill,
+}) => {
+  const page = await drill.browser();
+  await drill.login(page, "synthetic-a");
+  await drill.consent(page);
+  expect(await drill.fault(page)).toBe(404);
+  expect(await drill.visitorRotated(page, () => drill.login(page, "synthetic-b"))).toBe(true);
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 2, 2, 1, 2, 1);
+  await drill.consent(page);
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 3, 3, 2, 3, 1);
+});
+
+test("fixture: empty window and cleared cookie cannot revive a visitor automatically", async ({
+  drill,
+}) => {
+  const page = await drill.browser();
+  await checkSummary(drill, 0, null, null, 0, 0);
+  await drill.consent(page);
+  expect(await drill.fault(page)).toBe(404);
+  await page.context().clearCookies();
+  expect(await drill.fault(page)).toBe(404);
+  expect(await drill.hasVisitor(page)).toBe(false);
+  await checkSummary(drill, 2, 1, null, 1, 2);
+  await drill.consent(page);
+  expect(await drill.fault(page)).toBe(404);
+  await checkSummary(drill, 3, 2, null, 2, 3);
 });
 
 test("fixture: refusal and withdrawal make new requests unknown without issuing a visitor", async ({

@@ -14,6 +14,8 @@ type Fact = {
 
 const both: Consent = { visitor: true, account: true };
 const neither: Consent = { visitor: false, account: false };
+const cookieValue = async (page: Page) =>
+  (await page.context().cookies(origin)).find((cookie) => cookie.name === visitorCookie)?.value;
 
 async function command(page: Page, action: string, payload: unknown) {
   const response = page.waitForResponse(`${origin}/fixture/${action}`);
@@ -50,6 +52,7 @@ export type Drill = {
   logout(page: Page): Promise<void>;
   fault(page: Page): Promise<number | undefined>;
   hasVisitor(page: Page): Promise<boolean>;
+  visitorRotated(page: Page, change: () => Promise<void>): Promise<boolean>;
   identityUnavailable(): Promise<void>;
   resetWindow(): void;
   summary(): Promise<{
@@ -78,6 +81,10 @@ export const test = base.extend<{ drill: Drill }>({
       let choice = neither;
       let account: string | null = null;
       let session = randomBytes(16).toString("hex");
+      const rotateSession = () => {
+        links.delete(session);
+        session = randomBytes(16).toString("hex");
+      };
       await context.route("**/*", async (route) => {
         const request = route.request();
         const url = new URL(request.url());
@@ -98,34 +105,41 @@ export const test = base.extend<{ drill: Drill }>({
         const issue = () =>
           `${visitorCookie}=${randomBytes(16).toString("hex")}; ${cookieAttributes}; Max-Age=2592000`;
         const clear = `${visitorCookie}=; ${cookieAttributes}; Max-Age=0`;
+        const resetAssociation = () => {
+          choice = { visitor: choice.visitor, account: false };
+          rotateSession();
+          return choice.visitor ? issue() : clear;
+        };
+        const readVisitor = async () =>
+          choice.visitor
+            ? (await request.headerValue("cookie"))
+                ?.split("; ")
+                .find((part) => part.startsWith(`${visitorCookie}=`))
+                ?.slice(visitorCookie.length + 1)
+            : undefined;
         const payload = () =>
           JSON.parse(
             new URLSearchParams(request.postData() ?? "").get("payload") ?? "null",
           ) as unknown;
         if (request.method() === "POST" && url.pathname === "/fixture/consent") {
           const next = payload() as Consent;
-          const rotate = !choice.visitor || (choice.account && !next.account);
-          if (rotate || !next.visitor) {
-            links.delete(session);
-            session = randomBytes(16).toString("hex");
-          }
-          choice = next;
-          await reply(204, next.visitor ? (rotate ? issue() : undefined) : clear);
+          const rotate =
+            !choice.visitor ||
+            (choice.account && !next.account) ||
+            (next.visitor && !(await readVisitor()));
+          if (rotate || !next.visitor) rotateSession();
+          choice = { visitor: next.visitor, account: next.visitor && next.account };
+          await reply(204, choice.visitor ? (rotate ? issue() : undefined) : clear);
         } else if (request.method() === "POST" && url.pathname === "/fixture/login") {
-          account = hash("account", payload() as string);
-          await reply(204);
+          const next = hash("account", payload() as string);
+          const switched = account !== null && account !== next;
+          account = next;
+          await reply(204, switched ? resetAssociation() : undefined);
         } else if (request.method() === "POST" && url.pathname === "/fixture/logout") {
           account = null;
-          choice = { visitor: choice.visitor, account: false };
-          session = randomBytes(16).toString("hex");
-          await reply(204, choice.visitor ? issue() : clear);
+          await reply(204, resetAssociation());
         } else if (url.pathname === "/fault") {
-          const raw = choice.visitor
-            ? (await request.headerValue("cookie"))
-                ?.split("; ")
-                .find((part) => part.startsWith(`${visitorCookie}=`))
-                ?.slice(visitorCookie.length + 1)
-            : undefined;
+          const raw = await readVisitor();
           const visitor = raw ? hash("visitor", raw) : null;
           const verifiedAccount = visitor && choice.account && available ? account : null;
           if (verifiedAccount) links.set(session, verifiedAccount);
@@ -156,8 +170,13 @@ export const test = base.extend<{ drill: Drill }>({
       login: (page, account) => command(page, "login", account),
       logout: (page) => command(page, "logout", null),
       fault: async (page) => (await page.goto(`${origin}/fault`))?.status(),
-      hasVisitor: async (page) =>
-        (await page.context().cookies(origin)).some((cookie) => cookie.name === visitorCookie),
+      hasVisitor: async (page) => Boolean(await cookieValue(page)),
+      visitorRotated: async (page, change) => {
+        const before = await cookieValue(page);
+        await change();
+        const after = await cookieValue(page);
+        return Boolean(before && after && before !== after);
+      },
       identityUnavailable: async () => {
         available = false;
       },
