@@ -206,7 +206,12 @@ it("requires the grant to remain valid and the account generation and key epoch 
   await vi.advanceTimersByTimeAsync(5);
   pending.resolve(verified());
   expect(await result).toEqual(unknown);
-  for (const fields of [{ accountGeneration: 0 }, { keyVersion: epoch() + 1 }]) {
+  for (const fields of [
+    { accountGeneration: 0 },
+    { keyVersion: epoch() + 1 },
+    { sessionHash: verified().accountHash },
+    { accountHash: grant().grantHash },
+  ]) {
     const { inspect: check } = fixture(async () => ({ ...verified(), ...fields }));
     expect(await check(input())).toEqual(unknown);
   }

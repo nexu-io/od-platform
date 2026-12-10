@@ -127,6 +127,11 @@ function valid(result: VerifiedSession, started: number, grant: SessionGrant, no
     hash.test(result.accountHash) &&
     typeof result.sessionHash === "string" &&
     hash.test(result.sessionHash) &&
+    result.accountHash !== result.sessionHash &&
+    result.accountHash !== grant.grantHash &&
+    result.accountHash !== grant.visitorHash &&
+    result.sessionHash !== grant.grantHash &&
+    result.sessionHash !== grant.visitorHash &&
     result.keyVersion === grant.keyVersion &&
     positive(result.accountGeneration) &&
     positive(result.checkedAtMs) &&
@@ -283,5 +288,297 @@ export function createTestSessionObserver(verify: TestSessionObservation["verify
   return (request: IncomingMessage, eventTimeMs: number, readGate: () => SyntheticGate) => {
     if (!eligible(request)) return;
     return inspect(request, eventTimeMs, readGate);
+  };
+}
+
+interface SyntheticAccountState {
+  generation: number;
+  allowed: boolean;
+  revokedAtMs: number;
+  pendingRevocation: boolean;
+}
+
+interface FixtureBinding {
+  grantHash: string;
+  grantKeyVersion: number;
+  generation: number;
+  accountGeneration: number;
+}
+
+interface FixtureSession {
+  account: string;
+  sessionId: string;
+  expiresAtMs: number;
+  binding?: FixtureBinding;
+  timer: NodeJS.Timeout;
+}
+
+interface SyntheticAuthoritySettings {
+  deployment: string;
+  origin: string;
+  enabled?: boolean;
+  readGrant(
+    grantHash: string,
+    grantKeyVersion: number,
+    signal: AbortSignal,
+  ): Promise<SessionGrant | null>;
+}
+
+const syntheticSessionTtlMs = 30 * 60_000;
+const maxSyntheticSessions = 128;
+const syntheticAccountIds = ["synthetic-a", "synthetic-b"];
+const syntheticMarker = Buffer.from("ODDRILL1");
+
+function analysisEpoch(time: number) {
+  return 1 + Math.floor(time / epochMs);
+}
+
+/** @internal The isolated synthetic drill imports this; normal gateway startup does not. */
+export function createSyntheticSessionAuthority(settings: SyntheticAuthoritySettings) {
+  if (
+    settings.deployment !== "test" ||
+    settings.origin !== "https://apps-test.powerformer.net" ||
+    settings.enabled !== true
+  )
+    return;
+  const keys = {
+    account: randomBytes(32),
+    session: randomBytes(32),
+    lookup: randomBytes(32),
+  };
+  const accounts = new Map<string, SyntheticAccountState>(
+    syntheticAccountIds.map((id) => [
+      id,
+      { generation: 1, allowed: true, revokedAtMs: 0, pendingRevocation: false },
+    ]),
+  );
+  const sessions = new Map<string, FixtureSession>();
+  let available = true;
+  let closed = false;
+
+  function lookupKey(token: string) {
+    return createHmac("sha256", keys.lookup).update(token).digest("hex");
+  }
+
+  function identityHash(purpose: "account" | "session", version: number, id: string) {
+    const epochKey = createHmac("sha256", keys[purpose])
+      .update(JSON.stringify(["od-traffic-key-v1", "test", purpose, version]))
+      .digest();
+    return createHmac("sha256", epochKey)
+      .update(JSON.stringify(["od-traffic-v1", "test", purpose, version, "motion-synthetic", id]))
+      .digest("hex");
+  }
+
+  function active(token: string) {
+    if (
+      closed ||
+      typeof token !== "string" ||
+      token.length !== 43 ||
+      !session.test(`om_session=${token}`) ||
+      !Buffer.from(token, "base64url").subarray(0, syntheticMarker.length).equals(syntheticMarker)
+    )
+      return;
+    const key = lookupKey(token);
+    const entry = sessions.get(key);
+    if (entry && entry.expiresAtMs > Date.now()) return { key, entry };
+  }
+
+  function remove(key: string) {
+    const entry = sessions.get(key);
+    if (entry) clearTimeout(entry.timer);
+    return sessions.delete(key);
+  }
+
+  function issue(account: string, gate: SyntheticGate) {
+    if (
+      closed ||
+      gate.trustedSynthetic !== true ||
+      !accounts.has(account) ||
+      sessions.size >= maxSyntheticSessions
+    )
+      return;
+    const token = Buffer.concat([
+      syntheticMarker,
+      randomBytes(32 - syntheticMarker.length),
+    ]).toString("base64url");
+    const key = lookupKey(token);
+    if (sessions.has(key)) return;
+    const expiresAtMs = Date.now() + syntheticSessionTtlMs;
+    const timer = setTimeout(() => remove(key), syntheticSessionTtlMs).unref();
+    sessions.set(key, {
+      account,
+      sessionId: randomBytes(16).toString("hex"),
+      expiresAtMs,
+      timer,
+    });
+    return { token, expiresAtMs };
+  }
+
+  async function readCurrent(envelope: AuthorityGrant, signal: AbortSignal) {
+    if (signal.aborted) return;
+    const grant = await settings.readGrant(envelope.grantHash, envelope.grantKeyVersion, signal);
+    const now = Date.now();
+    if (
+      !signal.aborted &&
+      grant &&
+      grant.grantHash === envelope.grantHash &&
+      grant.grantKeyVersion === envelope.grantKeyVersion &&
+      grant.generation === envelope.generation &&
+      grant.keyVersion === envelope.keyVersion &&
+      validGrant(grant, Math.min(now, envelope.keyVersion * epochMs - 1), now)
+    )
+      return grant;
+  }
+
+  async function bind(
+    token: string,
+    gate: SyntheticGate,
+    explicitConsent: boolean,
+    signal: AbortSignal,
+  ) {
+    const grant = gate.trustedSynthetic === true && gate.grant ? { ...gate.grant } : null;
+    const found = grant && active(token);
+    const now = Date.now();
+    if (!grant || !found || typeof explicitConsent !== "boolean" || !validGrant(grant, now, now))
+      return false;
+    const { entry } = found;
+    const account = accounts.get(entry.account);
+    if (!account || grant.issuedAtMs <= account.revokedAtMs) return false;
+    const generation = account.generation;
+    const previousBinding = entry.binding;
+    const current = await readCurrent(grant, signal);
+    if (
+      !current ||
+      signal.aborted ||
+      sessions.get(found.key) !== entry ||
+      entry.expiresAtMs <= Date.now() ||
+      current.expiresAtMs <= Date.now() ||
+      entry.binding !== previousBinding ||
+      account.generation !== generation ||
+      current.issuedAtMs !== grant.issuedAtMs ||
+      current.absoluteExpiresAtMs !== grant.absoluteExpiresAtMs ||
+      current.visitorHash !== grant.visitorHash
+    )
+      return false;
+    if (!account.allowed) {
+      if (!explicitConsent || account.pendingRevocation || !positive(account.generation + 1))
+        return false;
+      account.generation++;
+      account.allowed = true;
+    }
+    entry.binding = {
+      grantHash: current.grantHash,
+      grantKeyVersion: current.grantKeyVersion,
+      generation: current.generation,
+      accountGeneration: account.generation,
+    };
+    return true;
+  }
+
+  function revokeSession(token: string, gate: SyntheticGate) {
+    const found = gate.trustedSynthetic === true && active(token);
+    return Boolean(found && remove(found.key));
+  }
+
+  function revokeAccount(token: string, gate: SyntheticGate) {
+    const found = gate.trustedSynthetic === true && active(token);
+    const account = found && accounts.get(found.entry.account);
+    if (!account || !found) return;
+    if (account.allowed) {
+      const generation = account.generation + 1;
+      account.allowed = false;
+      if (!positive(generation)) return;
+      account.generation = generation;
+      account.revokedAtMs = Date.now();
+      account.pendingRevocation = true;
+    }
+    const current = analysisEpoch(account.revokedAtMs);
+    const first = analysisEpoch(Math.max(1, account.revokedAtMs - 7 * 86_400_000));
+    return Array.from({ length: current - first + 1 }, (_, offset) => {
+      const keyVersion = first + offset;
+      return {
+        purpose: "account" as const,
+        hash: identityHash("account", keyVersion, found.entry.account),
+        keyVersion,
+        revokedAtMs: account.revokedAtMs,
+        generation: account.generation,
+      };
+    });
+  }
+
+  function confirmAccountRevocation(token: string, generation: number, gate: SyntheticGate) {
+    const found = gate.trustedSynthetic === true && active(token);
+    const account = found && accounts.get(found.entry.account);
+    if (!account || account.allowed || account.generation !== generation) return false;
+    account.pendingRevocation = false;
+    return true;
+  }
+
+  function setAvailable(value: boolean, gate: SyntheticGate) {
+    if (closed || gate.trustedSynthetic !== true || typeof value !== "boolean") return false;
+    available = value;
+    return true;
+  }
+
+  const verify: TestSessionObservation["verify"] = async (token, envelope, signal) => {
+    const found = active(token);
+    const binding = found?.entry.binding;
+    const account = found && accounts.get(found.entry.account);
+    if (
+      !found ||
+      !binding ||
+      !account?.allowed ||
+      binding.accountGeneration !== account.generation ||
+      binding.grantHash !== envelope.grantHash ||
+      binding.grantKeyVersion !== envelope.grantKeyVersion ||
+      binding.generation !== envelope.generation ||
+      !positive(envelope.keyVersion) ||
+      envelope.keyVersion < analysisEpoch(Math.max(1, Date.now() - 7 * 86_400_000)) ||
+      envelope.keyVersion > analysisEpoch(Date.now()) ||
+      signal.aborted
+    )
+      return unknown;
+    if (!available) throw new Error("Synthetic authority unavailable");
+    const grant = await readCurrent(envelope, signal);
+    const now = Date.now();
+    if (!available) throw new Error("Synthetic authority unavailable");
+    if (
+      signal.aborted ||
+      sessions.get(found.key) !== found.entry ||
+      found.entry.binding !== binding ||
+      found.entry.expiresAtMs <= now ||
+      !account.allowed ||
+      account.generation !== binding.accountGeneration ||
+      !grant ||
+      grant.issuedAtMs <= account.revokedAtMs ||
+      grant.expiresAtMs <= now
+    )
+      return unknown;
+    return {
+      state: "authenticated",
+      accountHash: identityHash("account", envelope.keyVersion, found.entry.account),
+      sessionHash: identityHash("session", envelope.keyVersion, found.entry.sessionId),
+      keyVersion: envelope.keyVersion,
+      accountGeneration: account.generation,
+      checkedAtMs: now,
+      expiresAtMs: Math.min(found.entry.expiresAtMs, grant.expiresAtMs),
+    };
+  };
+
+  function close() {
+    closed = true;
+    for (const key of sessions.keys()) remove(key);
+    for (const key of Object.values(keys)) key.fill(0);
+  }
+
+  return {
+    issue,
+    bind,
+    revokeSession,
+    revokeAccount,
+    confirmAccountRevocation,
+    setAvailable,
+    verify,
+    close,
   };
 }
