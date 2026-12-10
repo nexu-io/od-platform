@@ -6,7 +6,7 @@ import {
   readChangeRequest,
   strictlyReduces,
 } from "./feature-change.ts";
-import { readSnapshot, type Registration } from "./feature-evaluation.ts";
+import { readSnapshot, type Registration } from "../../registry/feature-evaluation.ts";
 
 type Target = { plane: Registration["plane"]; product: string; level: number };
 type Approval = { actor: string; approver: string; beforeDigest: string; requestDigest: string };

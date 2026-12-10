@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import Ajv2020 from "ajv/dist/2020.js";
-import schema from "../../packages/contracts/schema/feature-tree.v1.json" with { type: "json" };
-import type { FeatureTree } from "../../registry/feature-tree-types.ts";
+import schema from "../packages/contracts/schema/feature-tree.v1.json" with { type: "json" };
+import type { FeatureTree } from "./feature-tree-types.ts";
 
 const shape = new Ajv2020({ allErrors: true, strict: true }).compile<FeatureTree>(schema);
 const kinds = ["product", "capability", "feature", "subfeature"];

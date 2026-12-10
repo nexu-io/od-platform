@@ -1,5 +1,5 @@
 import { readChangeRequest, type ChangeRequest } from "./feature-change.ts";
-import { readSnapshot, type Registration } from "./feature-evaluation.ts";
+import { readSnapshot, type Registration } from "../../registry/feature-evaluation.ts";
 import { authorizeTestChange, type FeatureWritePolicy } from "./feature-write-policy.ts";
 
 type Source = { bytes: string; registration: Registration };

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { repositoryFiles } from "./lib/contract-index.ts";
 import { githubStepSummary, harnessBaseRef, runningInCi } from "./lib/env.ts";
-import { validateFeatureTree } from "./lib/feature-tree.ts";
+import { validateFeatureTree } from "../registry/feature-tree.ts";
 
 const path = "registry/feature-tree.json";
 if (runningInCi && !harnessBaseRef) throw new Error("Missing HARNESS_BASE_REF");

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { featureTreeFixture } from "./feature-tree.ts";
-import { createTestFlagProvider } from "../lib/feature-evaluation.ts";
+import { createTestFlagProvider } from "../../registry/feature-evaluation.ts";
 
 export const time = Date.parse("2027-01-01T00:00:00Z");
 export const key = "example.get";

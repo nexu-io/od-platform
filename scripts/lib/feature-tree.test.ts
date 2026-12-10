@@ -7,7 +7,7 @@ import schema from "../../packages/contracts/schema/feature-tree.v1.json";
 import { CAPABILITY_ID_PATTERN } from "../../packages/contracts/src/capability-id.ts";
 import type { FeatureNode } from "../../registry/feature-tree-types.ts";
 import { featureTreeFixture } from "../fixtures/feature-tree.ts";
-import { validateFeatureTree } from "./feature-tree.ts";
+import { validateFeatureTree } from "../../registry/feature-tree.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
 const today = "2027-01-31";

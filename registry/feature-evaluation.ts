@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { FeatureTree } from "../../registry/feature-tree-types.ts";
-import { isRecord } from "../../registry/motion-delivery.ts";
+import type { FeatureTree } from "./feature-tree-types.ts";
+import { isRecord } from "./motion-delivery.ts";
 import { permitsFeatureScope, readFeatureScopes, type VerifiedIdentity } from "./feature-scope.ts";
 import { validateFeatureTree } from "./feature-tree.ts";
 
