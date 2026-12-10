@@ -61,13 +61,12 @@ function selectProduct(
   if (direct?.toLowerCase() === "settings" && rest.every((part) => !part)) {
     if (!section || resolveSettingsSection(section)) return;
   }
-  const productRoute =
-    direct !== undefined && enabled.has(direct) && isProductRoute(direct, pathname);
+  const productRoute = registry.products.find(({ name }) => isProductRoute(name, pathname))?.name;
   const homePath = registry.home?.split(/[?#]/, 1)[0] ?? "";
   const home = registry.products.find(({ name }) => isProductRoute(name, homePath))?.name;
   const homeProduct =
     home && enabled.has(home) ? home : registry.products.find(({ name }) => canLoad(name))?.name;
-  const product = redirect?.product ?? (productRoute ? direct : atHome ? homeProduct : undefined);
+  const product = redirect?.product ?? productRoute ?? (atHome ? homeProduct : undefined);
   if (product && enabled.has(product) && canLoad(product)) return product;
 }
 

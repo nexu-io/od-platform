@@ -117,7 +117,13 @@ export function matchShellRedirect(
   let target = pathname;
   if (bookmark) target = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
   else if (pathname === "/") {
-    if (!redirects.gameEnabled && isAttributedHome(search, hash)) target = "/explore";
+    const checkout = new URLSearchParams(search).get("checkout");
+    if (
+      (!redirects.gameEnabled ||
+        ((checkout === "success" || checkout === "cancel") && !isMotionBookmark(search, hash))) &&
+      isAttributedHome(search, hash)
+    )
+      target = "/explore";
   }
   return matchRedirect(redirects.rules, { pathname: target, search, hash }, isInAppPath);
 }
@@ -126,7 +132,7 @@ function isMotionBookmark(search: string, hash: string): boolean {
   const query = new URLSearchParams(search);
   return (
     ["project", "session", "editor", "template"].some((key) => query.has(key)) ||
-    ["templates", "hostChrome", "embed"].some((key) => query.get(key) === "1") ||
+    ["templates", "hostChrome", "embed"].some((key) => query.getAll(key).includes("1")) ||
     hash.startsWith("#project/") ||
     /^(?:brand-kit|mcp|model|model-hub|skills|assets|audio|cinema|create|design|scenarios|scenario|sound|shorts|marketing|explainer|3d|game|explore|motion|settings|editor|api)$/.test(
       query.get("page") ?? "",

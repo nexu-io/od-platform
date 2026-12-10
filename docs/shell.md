@@ -620,12 +620,12 @@ at startup (`src/routing/redirects.ts`):
 - The most specific active rule wins segment by segment (static, then `:param`, then `*`).
   The `/studios/game/*` rule takes precedence over `/studios/:studioId`.
 - The query string and the hash are kept; `*` keeps the rest of the path.
-- Root URLs with `utm_*` or `od_entry_*` attribution and checkout returns with `checkout=success`
-  or `checkout=cancel` use the `/explore` rule after checking for legacy page, project and session
-  bookmarks and the `templates=1` and `hostChrome=1` overlays.
-- `{ "from": "/", "when": "query-or-hash" }` sends old links on `/` that carry a query string
-  or a hash to `/motion/` as they are; Motion reads them (B3). `/` without either goes to
-  `home`.
+- Checkout returns with `checkout=success` or `checkout=cancel` use the Motion Explore
+  rule after checking for legacy bookmarks. When Game is disabled, root attribution
+  (`utm_*`, `od_entry_*`) also uses that rule.
+- `query-or-hash` sends other root queries or hashes to Motion while Game is disabled.
+  With Game enabled, only known Motion bookmark indicators select Motion; ordinary query
+  and hash values follow the configured home with the original parameters preserved.
 - A section is active when its destination product is enabled and the product named by its
   optional `unlessEnabled` field is disabled and optional `whenEnabled` field is enabled. Existing product routes take precedence, with the
   aliases in active sections' `productBookmarks` also eligible for redirects.

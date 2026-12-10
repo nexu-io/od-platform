@@ -346,7 +346,10 @@ function ProductStartup({
 }
 
 export function ProductRedirect({ to }: { to: string }) {
-  const product = to.split(/[/?#]/)[1];
+  const { products } = useShell();
+  const product = products.find(({ name }) =>
+    isProductRoute(name, to.split(/[?#]/, 1)[0] ?? ""),
+  )?.name;
   return (
     <>
       {product && hasInjectedStartup(product) && <ProductStartup product={product} />}

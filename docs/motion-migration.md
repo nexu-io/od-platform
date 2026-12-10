@@ -266,7 +266,7 @@ project, and the links of DSH embeds.
   - `/?embed=1&hostChrome=1#project/p_1` → `/motion/?embed=1&hostChrome=1#project/p_1`
 - **Ahead of `home`.** The shell falls back to `home` for a bare `/` or `/?`. When Motion is
   disabled, root URLs outside the settings bookmarks also go to `home`. When Game is enabled,
-  only known Motion bookmark indicators select Motion; other query strings and ordinary hashes
+  known Motion bookmark indicators and existing checkout returns select Motion; other query strings and ordinary hashes
   follow the configured home intact. Indicators select a route, not account or project authorization.
 - **B3 keeps the reading.** Under the basename Motion's router sees `/motion/?page=skills` as
   `/?page=skills`, exactly what `LegacyQueryRedirect` reads today, so it keeps working there

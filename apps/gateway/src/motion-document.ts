@@ -1,4 +1,4 @@
-import { productBasePath } from "@opendesignai/contracts";
+import { isProductRoute, productBasePath } from "@opendesignai/contracts";
 import {
   MOTION_ENTRY,
   MOTION_PRODUCT,
@@ -63,8 +63,15 @@ export function motionDocumentHead(
   };
   const atHome = /^\/+$/u.test(location.pathname) && !legacySettingsLocation(location);
   const basePath = productBasePath(MOTION_PRODUCT);
-  const home = registry.home ?? (registry.products[0]?.name === MOTION_PRODUCT ? basePath : "/");
-  const path = new URL(redirect?.to ?? (atHome ? home : location.pathname), location).pathname;
+  const home = registry.products.some(({ name }) =>
+    isProductRoute(name, registry.home?.split(/[?#]/, 1)[0] ?? ""),
+  )
+    ? registry.home
+    : registry.products[0]?.name === MOTION_PRODUCT
+      ? basePath
+      : "/";
+  const path = new URL(redirect?.to ?? (atHome ? (home ?? "/") : location.pathname), location)
+    .pathname;
   const inMotion = path === basePath || path.startsWith(`${basePath}/`);
   const route = path.split("/")[2] || "explore";
   const graph = release.routes[route === "explore" || route === "editor" ? route : "default"];

@@ -514,6 +514,13 @@ describe("createShell", () => {
     ["/motion/studios/game/p_1", "", "", null],
     ["/", "?utm_source=partner", "#landing", "/game/app?utm_source=partner#landing"],
     ["/", "", "#landing", "/game/app#landing"],
+    [
+      "/",
+      "?checkout=success&from=pricing",
+      "#return",
+      "/motion/explore?checkout=success&from=pricing#return",
+    ],
+    ["/", "?embed=0&embed=1&checkout=cancel", "", "/motion/?embed=0&embed=1&checkout=cancel"],
     ["/", "?page=unknown", "", "/game/app?page=unknown"],
     [
       "/",
@@ -529,6 +536,17 @@ describe("createShell", () => {
     });
     expect(shell.home).toBe("/game/app");
     expect(shell.redirect({ pathname, search, hash })).toBe(target);
+  });
+
+  it("preserves configured home parameters alongside new root attribution", () => {
+    const { shell } = shellFor({
+      products: [{ name: "motion" }, { name: "game" }],
+      home: "/game/app?tab=new#default",
+    });
+    expect(shell.redirect({ pathname: "/", search: "?", hash: "#" })).toBeNull();
+    expect(shell.redirect({ pathname: "/", search: "?utm_content=a%20b", hash: "#landing" })).toBe(
+      "/game/app?utm_content=a%20b&tab=new#landing",
+    );
   });
 
   it("keeps the registry's links and has no navigation until connected", () => {

@@ -22,15 +22,7 @@ const SettingsPage = lazy(async () => ({
   default: (await import("./settings/SettingsPage.tsx")).SettingsPage,
 }));
 
-/**
- * `/` → `home`; `/<name>/*` for each enabled product; old URLs; then not found.
- *
- * A URL belongs to a product only when its first path segment, as written, is the product's
- * name: that is how the shell tells which product a URL belongs to (`navigation.ts`), and how the
- * product's router strips its basename. Product routes are case-sensitive, so `/ALPHA/editor`
- * does not match; `ExactProductRoute` catches percent-encoded names. Such URLs are not found;
- * they are not rewritten (B2 decision).
- */
+/** Product routes are case-sensitive and match the full registered basename, not decoded segments. */
 export function createShellRouter(shell: Shell, registryAvailable = true) {
   return createBrowserRouter(shellRoutes(shell, registryAvailable));
 }
@@ -103,12 +95,7 @@ function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
   );
 }
 
-/**
- * react-router decodes each segment before it matches routes, so `/%61lpha/editor` matches
- * alpha's route; the shell and alpha's router read the raw path and see no alpha there, so the
- * product would see a URL outside its base path and leaving it would skip the leave flow. Only
- * the exact name renders the product's route, and nothing of the product loads otherwise.
- */
+// React Router decodes segments before matching; the product router sees the raw basename.
 function ExactProductRoute({ product }: { product: ShellProduct }) {
   const shell = useShell();
   const location = useLocation();

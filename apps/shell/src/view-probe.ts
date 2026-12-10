@@ -1,4 +1,5 @@
 import {
+  isProductRoute,
   hostErr,
   hostOk,
   isPlainObject,
@@ -61,7 +62,11 @@ export function createViewProbe(
                   !isPlainObject(view.params)))
             )
               return hostErr("INVALID_PARAMS", "Expected href and a view or null");
-            if (!active() || at !== history.href() || at.split(/[/?#]/)[1] !== product)
+            if (
+              !active() ||
+              at !== history.href() ||
+              !isProductRoute(product, at.split(/[?#]/, 1)[0] ?? "")
+            )
               return hostOk(null);
             if (view === null) {
               pending = undefined;
