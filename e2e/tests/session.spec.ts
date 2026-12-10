@@ -325,3 +325,104 @@ test("exchanges a One Tap challenge and opens Pricing with registered attributio
     }),
   ]);
 });
+
+const pauseDecision = () => ({
+  started: Promise.withResolvers<void>(),
+  release: Promise.withResolvers<void>(),
+  finished: Promise.withResolvers<void>(),
+});
+
+test("observes feature decisions and fails closed on transport and account changes", async ({
+  page,
+  upstream,
+}) => {
+  upstream.signedIn = true;
+  await page.clock.install();
+  const nodeId = "motion.platform.flag-probe";
+  const digest = "a".repeat(64);
+  const decision = (value: boolean, generation: number) => ({
+    value,
+    reason: value ? "STATIC" : "DISABLED",
+    generation,
+    digest,
+  });
+  let next = decision(false, 1);
+  let status = 200;
+  let pending: ReturnType<typeof pauseDecision> | undefined;
+  await page.route(`**/__od/features/v1/${nodeId}`, async (route) => {
+    const response = { status, json: next };
+    const blocked = pending;
+    pending = undefined;
+    blocked?.started.resolve();
+    await blocked?.release.promise;
+    try {
+      await route.fulfill(response);
+    } catch (error) {
+      if (!blocked) throw error;
+      console.warn("Canceled delayed fixture decision");
+    } finally {
+      blocked?.finished.resolve();
+    }
+  });
+  await page.goto("/alpha/explore?featureProbe");
+  await expect(account(page)).toContainText('"state":"signed-in"');
+  const marker = page.getByTestId("feature-marker");
+  const receipt = page.getByLabel("Feature observation");
+  await expect(receipt).toContainText('"generation":1');
+  await expect(marker).toHaveCount(0);
+  const poll = async (value: boolean, generation: number) => {
+    next = decision(value, generation);
+    await page.clock.fastForward(5_000);
+    await expect(receipt).toContainText(`"generation":${generation}`);
+    await expect(marker).toHaveCount(value ? 1 : 0);
+  };
+  await poll(true, 2);
+  expect(JSON.parse(await receipt.innerText())).toEqual({
+    ...next,
+    nodeId,
+    observedAt: expect.any(String),
+  });
+  await poll(false, 3);
+  await poll(true, 4);
+  await poll(false, 5);
+  await poll(true, 6);
+  status = 401;
+  await page.clock.fastForward(5_000);
+  await expect(marker).toHaveCount(0);
+  await expect(receipt).toContainText('"reason":"ERROR"');
+  status = 200;
+  await poll(true, 7);
+  const timeout = (pending = pauseDecision());
+  try {
+    await page.clock.fastForward(5_000);
+    await timeout.started.promise;
+    await page.clock.fastForward(5_000);
+    await expect(marker).toHaveCount(0);
+    await expect(receipt).toContainText('"reason":"ERROR"');
+  } finally {
+    timeout.release.resolve();
+  }
+  await timeout.finished.promise;
+  await poll(true, 8);
+
+  const old = (pending = pauseDecision());
+  try {
+    await page.clock.fastForward(5_000);
+    await old.started.promise;
+    next = decision(false, 9);
+    await page.getByLabel("Workspace", { exact: true }).selectOption("studio");
+    await expect(accountEvent(page)).toContainText('"id":"studio"');
+    await expect(receipt).toContainText('"generation":9');
+  } finally {
+    old.release.resolve();
+  }
+  await old.finished.promise;
+  await page.clock.runFor(1);
+  await expect(receipt).toContainText('"generation":9');
+  await expect(marker).toHaveCount(0);
+  await poll(true, 10);
+  status = 404;
+  await page.clock.fastForward(5_000);
+  await expect(marker).toHaveCount(0);
+  await expect(receipt).toContainText('"reason":"ERROR"');
+});
