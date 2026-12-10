@@ -283,7 +283,7 @@ it("finishes all pipelined responses on a draining connection before closing it"
   });
 }, 10_000);
 
-it("stops accepting connections on SIGTERM, drains HTTP and closes a stuck SSE at the deadline", async () => {
+it.each(["prod", "test"])("drains on SIGTERM (%s)", async (deployment) => {
   const requestStarted = Promise.withResolvers<ServerResponse>();
   const streamClosed = Promise.withResolvers<void>();
   const upstream = createHttpServer((request, response) => {
@@ -305,8 +305,17 @@ it("stops accepting connections on SIGTERM, drains HTTP and closes a stuck SSE a
   const timeout = 1_000;
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, [main], {
-    env: { PORT: String(port), OD_REGISTRY_PATH: path, OD_SHUTDOWN_TIMEOUT_MS: String(timeout) },
+    env: {
+      PORT: String(port),
+      OD_REGISTRY_PATH: path,
+      OD_SHUTDOWN_TIMEOUT_MS: String(timeout),
+      OD_DEPLOYMENT_ENV: deployment,
+    },
     stdio: ["ignore", "pipe", "inherit"],
+  });
+  let stdout = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString();
   });
   const exited = once(child, "exit");
   const client = new AbortController();
@@ -351,6 +360,22 @@ it("stops accepting connections on SIGTERM, drains HTTP and closes a stuck SSE a
     expect(elapsed).toBeGreaterThanOrEqual(timeout - 50);
     expect(elapsed).toBeLessThan(timeout + 1_000);
     await streamClosed.promise;
+    const events = stdout
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events.filter((event) => event.outcome === "aborted")).toMatchObject(
+      deployment === "test"
+        ? [
+            {
+              event: "http_request_lifecycle",
+              outcome: "aborted",
+              status: 200,
+            },
+          ]
+        : [],
+    );
+    expect(events.length > 0).toBe(deployment === "test");
   } finally {
     client.abort();
     child.kill("SIGKILL");
