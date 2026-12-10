@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { GAME_FIXTURE_MODULE } from "../../../registry/game-fixture.ts";
 import { routeIntent } from "./request-routes.ts";
 
 it.each([
@@ -81,11 +82,30 @@ it.each([
   }
 });
 
-it("keeps native Game auth route intent separate from Motion", () => {
-  expect(
-    routeIntent("/auth/game/me", "GET", false, "/auth/game/me", { motion: true, game: "native" }),
-  ).toMatchObject({ product: "game", expected_route_id: "proxy.game_auth" });
+it("keeps the Motion auth namespace outside Game's exact subtree", () => {
   expect(
     routeIntent("/auth/games", "GET", false, "/auth/games", { motion: true, game: "native" }),
   ).toMatchObject({ product: "motion" });
 });
+
+it.each(["/auth/game", "/auth/game/me"])("attributes exact Game auth %s", (path) => {
+  expect(routeIntent(path, "GET", false, path, { motion: true, game: "native" })).toMatchObject({
+    product: "game",
+    expected_route_id: "proxy.game_auth",
+  });
+});
+it.each([true, false])(
+  "only expects the fixture module when its Test source is enabled (%s)",
+  (gameFixture) => {
+    expect(
+      routeIntent(GAME_FIXTURE_MODULE, "GET", false, GAME_FIXTURE_MODULE, {
+        motion: true,
+        game: "native",
+        gameFixture,
+      }),
+    ).toMatchObject({
+      product: gameFixture ? "game" : "none",
+      expected_route_id: gameFixture ? "gateway.game_fixture" : null,
+    });
+  },
+);

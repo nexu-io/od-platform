@@ -22,6 +22,7 @@ it("requires the Test registry marker and binds Game tracking through its manife
   });
   const game = shell.products.find(({ name }) => name === GAME_PRODUCT)!;
   expect(game.negotiation?.load).toBe(true);
+  expect(game.source?.kind).toBe("fixture");
   expect(productBinding(game.manifest!)).toMatchObject({
     product: "game",
     basePath: "/game/app",

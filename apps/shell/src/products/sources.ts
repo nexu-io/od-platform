@@ -17,7 +17,7 @@ export interface RegistryProduct {
 }
 
 export interface ProductSource {
-  kind: "package" | "remote" | "dev";
+  kind: "package" | "remote" | "dev" | "fixture";
   version?: string;
   providesHeader?: boolean;
   dev?: {

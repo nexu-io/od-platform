@@ -32,6 +32,8 @@ it("exposes the fixture only through a Test opt-in, without calling an upstream"
   expect(module.status).toBe(200);
   expect(module.headers.get("content-type")).toContain("javascript");
   expect(module.headers.get("cache-control")).toBe("no-store");
+  expect(module.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(module.headers.get("cross-origin-resource-policy")).toBe("same-origin");
   expect(await module.text()).toContain("export function mount");
   expect(await (await gateway.request("/api/game/healthz")).json()).toEqual({
     ok: true,

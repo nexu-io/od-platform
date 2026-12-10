@@ -119,7 +119,7 @@
         "apps/gateway/src/document-startup.ts": "2ebc84bb5024edd28122dcceb42380e20a08869ff0a4912f8b575d0ccd83711f",
         "apps/gateway/src/env.ts": "7057dc208b241add518615c6bcaa072474ed6eaef5db2144baf215cb3e68e06e",
         "apps/gateway/src/fetch-with-host.ts": "bd2413feb44745cc3f3752c19e470cd7bfc690eccbca6a174714469903d3fef5",
-        "apps/gateway/src/game-fixture.ts": "2a2523fe5735de51069ca598a428f18a2b71519b67f752098f75185dc79796b5",
+        "apps/gateway/src/game-fixture.ts": "a64ebf01abdac90671f1ca79900b970bef8e3824eb2fb6bbc507ba06b6be62d0",
         "apps/gateway/src/gateway-metrics.ts": "450d3b3afc5277054f391eaa444fd99ce9baeed13ff60bba418402a189efbdd4",
         "apps/gateway/src/motion-document.ts": "6126b3e74d91382b41a9887be56a2b5fc90b2c3d8ac2ff8a43971a8068459450",
         "apps/gateway/src/motion-metadata.ts": "6995d13c9f21d85ab28ed46fb3ca41476cc80af9af90a6885ef214bc930031aa",

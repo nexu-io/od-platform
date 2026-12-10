@@ -6,7 +6,7 @@ export const gameFixtureLoader: ProductLoader = {
   sourceFor: ({ name, features }) =>
     name === manifest.name && features?.[GAME_FIXTURE_FEATURE] === true
       ? {
-          kind: "remote",
+          kind: "fixture",
           manifest,
           async load(expose) {
             if (expose !== manifest.od.app.mount.expose) throw new Error("Invalid fixture entry");

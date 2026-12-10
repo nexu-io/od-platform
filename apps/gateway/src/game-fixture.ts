@@ -7,6 +7,7 @@ import {
   GAME_FIXTURE_ORIGIN,
 } from "../../../registry/game-fixture.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { setAssetHeaders } from "./asset-headers.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
 export function gameFixtureEnabled(registry: GatewayRegistry, deployment: string | undefined) {
@@ -42,9 +43,9 @@ export async function gameFixtureModule() {
       : "./game-fixture-app.mjs",
     import.meta.url,
   );
-  return new Response(await readFile(file, "utf8"), {
-    headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" },
-  });
+  const response = new Response(await readFile(file, "utf8"));
+  setAssetHeaders(response.headers, "text/javascript; charset=utf-8", "no-store");
+  return response;
 }
 
 export function gameFixtureResponse(request: Request) {
