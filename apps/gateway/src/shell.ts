@@ -2,7 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { isInAppPath } from "@opendesignai/contracts";
+import { isProductRoute, isInAppPath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
@@ -15,7 +15,7 @@ import {
 import {
   compileRedirects,
   isShellPage,
-  matchRedirect,
+  matchShellRedirect,
   type RedirectTable,
 } from "../../../registry/shell-routes.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
@@ -137,17 +137,17 @@ export function serveShell<E extends Env>(
     const indexPath = join(rootDir, "index.html");
     const location = !file || file.filename === indexPath ? new URL(c.req.url) : undefined;
     const documentPath = location?.pathname ?? path;
-    const redirect = location ? matchRedirect(redirects.rules, location, isInAppPath) : undefined;
+    const productRoute = [...products].some((name) => isProductRoute(name, documentPath));
+    const redirect = location
+      ? matchShellRedirect(redirects, location, isInAppPath, productRoute)
+      : undefined;
     let notFound = false;
     if (!file) {
       if (extname(path) || (SHELL_ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path)))
         return next();
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
-      notFound =
-        !isShellPage(documentPath) &&
-        !products.has(documentPath.split("/", 2)[1] ?? "") &&
-        !redirect;
+      notFound = !isShellPage(documentPath) && !productRoute && !redirect;
     }
 
     const isIndex = file.filename === indexPath;

@@ -1,9 +1,9 @@
 /**
  * The mount entry: the frozen signature every product app exports.
  *
- * Each product has one mount point. The shell routes `/<name>/*` to it, creates an element,
+ * Each product has one mount point. The shell routes the subtree from `productBasePath(name)` to it, creates an element,
  * marks it with `data-od-product="<name>"`, and calls `mount(el, ctx)` with `ctx.basePath`
- * `/<name>`. The product renders inside `el` only, owns its React root and its router (with
+ * set to that base path. The product renders inside `el` only, owns its React root and its router (with
  * `ctx.basePath` as the basename), and reaches everything else through `ctx.bridge`.
  */
 import type { UniversalHostBridge } from "./bridge.ts";
@@ -41,7 +41,7 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Where the product is mounted: always `/<name>` (`productBasePath`), e.g. `/motion`. The
+   * Where the product is mounted: `productBasePath(name)`, e.g. `/motion` or `/game/app`. The
    * product's router uses it as its basename and handles every path below it. Navigation to
    * other products or shell pages goes through `chrome@1`.
    */

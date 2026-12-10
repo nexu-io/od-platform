@@ -1,7 +1,7 @@
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { isInAppPath, isProductLoadingEntry } from "@opendesignai/contracts";
+import { isProductRoute, isInAppPath, isProductLoadingEntry } from "@opendesignai/contracts";
 import { legacySettingsLocation, resolveSettingsSection } from "../../../registry/sections.ts";
 import { CAMPAIGNS_SCRIPT_ID } from "../../../registry/campaign-schema.ts";
 import type { DocumentStartup } from "../../../registry/document-startup.ts";
@@ -61,8 +61,10 @@ function selectProduct(
   if (direct?.toLowerCase() === "settings" && rest.every((part) => !part)) {
     if (!section || resolveSettingsSection(section)) return;
   }
-  const productRoute = direct !== undefined && enabled.has(direct);
-  const home = registry.home?.split(/[/?#]/, 2)[1];
+  const productRoute =
+    direct !== undefined && enabled.has(direct) && isProductRoute(direct, pathname);
+  const homePath = registry.home?.split(/[?#]/, 1)[0] ?? "";
+  const home = registry.products.find(({ name }) => isProductRoute(name, homePath))?.name;
   const homeProduct =
     home && enabled.has(home) ? home : registry.products.find(({ name }) => canLoad(name))?.name;
   const product = redirect?.product ?? (productRoute ? direct : atHome ? homeProduct : undefined);
@@ -108,12 +110,11 @@ export async function renderDocument(
   const [startup, motionSnapshot] = await Promise.all([readDocumentStartup(asset), motion?.()]);
   if (motionSnapshot && "unavailable" in motionSnapshot)
     return { html, preload: [], unavailable: true, importMapHash: undefined };
-  const direct = location.pathname.split("/")[1];
   const redirect = matchShellRedirect(
     redirects,
     location,
     isInAppPath,
-    registry.products.some(({ name }) => name === direct),
+    registry.products.some(({ name }) => isProductRoute(name, location.pathname)),
   );
   const remote = motionDocumentHead(motionSnapshot, registry, location, redirect);
   const mapped = remote === "mismatch" ? undefined : remote;

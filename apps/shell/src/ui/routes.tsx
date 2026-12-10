@@ -1,3 +1,4 @@
+import { isProductRoute } from "@opendesignai/contracts";
 import { lazy, Suspense } from "react";
 import {
   createBrowserRouter,
@@ -111,8 +112,7 @@ function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
 function ExactProductRoute({ product }: { product: ShellProduct }) {
   const shell = useShell();
   const location = useLocation();
-  const segment = location.pathname.split("/")[1];
-  if (segment !== product.name) return <NotFound />;
+  if (!isProductRoute(product.name, location.pathname)) return <NotFound />;
   const target = shell.redirect(location, { productRoute: true });
   if (target) return <ProductRedirect to={target} />;
   return <ProductRoute product={product} />;

@@ -1,3 +1,4 @@
+import { isProductRoute } from "@opendesignai/contracts";
 import { extname } from "node:path";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
 import migration from "../../../registry/migration.json" with { type: "json" };
@@ -19,10 +20,8 @@ const exactRoutes = new Map([
   ["/mcp", "proxy.mcp"],
 ]);
 const legacyApiSegments = new Set(migration.legacyApiSegments);
-const products = new Set(redirectTable.sections.map(({ product }) => product));
-const gameProduct = redirectTable.sections.find(
-  ({ unlessEnabled }) => unlessEnabled,
-)?.unlessEnabled;
+const gameProduct = "game";
+const products = new Set([gameProduct, ...redirectTable.sections.map(({ product }) => product)]);
 type GameRouting = "legacy" | "native" | "none";
 interface RouteContract {
   motion: boolean;
@@ -35,7 +34,7 @@ export function gatewayRouteContract(
   const motion = Boolean(services.get(migration.product));
   return {
     motion,
-    game: gameProduct && services.get(gameProduct) ? "native" : motion ? "legacy" : "none",
+    game: services.get(gameProduct) ? "native" : motion ? "legacy" : "none",
   };
 }
 
@@ -50,34 +49,21 @@ function templatePattern(path: string, insensitive: boolean) {
     .join("/");
   return new RegExp(`^${pattern}${splat ? "(?:/.*)?" : "/?"}$`, insensitive ? "iu" : "u");
 }
-const legacyDocuments = redirectTable.sections.flatMap(({ product, unlessEnabled, rules }) =>
-  rules
-    .filter(({ from }) => from !== "/")
-    .map(({ from }) => ({
-      pattern: templatePattern(from, true),
-      native: product === gameProduct,
-      fallback: Boolean(unlessEnabled),
-    })),
+const legacyDocuments = redirectTable.sections.flatMap(({ rules }) =>
+  rules.filter(({ from }) => from !== "/").map(({ from }) => templatePattern(from, true)),
 );
-const productDocuments = redirectTable.sections.flatMap(({ product, rules }) =>
-  rules.map(({ to }) => ({ pattern: templatePattern(to, false), native: product === gameProduct })),
+const productDocuments = redirectTable.sections.flatMap(({ rules }) =>
+  rules.map(({ to }) => templatePattern(to, false)),
 );
 const gameFamily = /^\/(?:game|studios\/game)(?:\/|$)/iu;
 const legacyAsset = (path: string) =>
   migration.paths.includes(path) ||
   migration.prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
-const recognizedDocument = (path: string, game: GameRouting, motion = true) =>
-  productDocuments.some(
-    ({ pattern, native }) => (native ? game === "native" : motion) && pattern.test(path),
-  ) ||
-  legacyDocuments.some(
-    ({ pattern, native, fallback }) =>
-      (native ? game === "native" : motion) &&
-      (!fallback || game === "legacy") &&
-      pattern.test(path),
-  );
+const documentPatterns = [...productDocuments, ...legacyDocuments];
+const recognizedDocument = (path: string, motion = true) =>
+  motion && documentPatterns.some((pattern) => pattern.test(path));
 
-function namespace(path: string, game: GameRouting) {
+function namespace(path: string, nativeGame: boolean) {
   const [, first = "", second = ""] = path.toLowerCase().split("/", 3);
   if (
     first === "motion-api" ||
@@ -89,14 +75,14 @@ function namespace(path: string, game: GameRouting) {
   if (first === "oauth" || first === ".well-known") return "oauth";
   if (first === "auth" || first === "connect") return "auth";
   if (isPrPreviewPath(path)) return "preview";
-  if (gameFamily.test(path)) return game === "native" ? "product_web" : "motion_web";
+  if (gameFamily.test(path)) return nativeGame ? "product_web" : "motion_web";
   if (
     path.startsWith(MOTION_RELEASES_PATH) ||
     legacyAsset(path) ||
     (SHELL_ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))
   )
     return "assets";
-  if (first === migration.product || recognizedDocument(path, game)) return "motion_web";
+  if (first === migration.product || recognizedDocument(path)) return "motion_web";
   if (exactRoutes.has(path) || first === "__od" || isShellPage(path)) return "shell";
   return "other_unmatched";
 }
@@ -112,14 +98,16 @@ export function routeIntent(
   documentPath = path,
   { motion, game }: RouteContract = { motion: true, game: "legacy" },
 ) {
-  const group = namespace(path, game);
+  const nativeGame = game === "native" && isProductRoute(gameProduct, documentPath);
+  const group = namespace(path, nativeGame);
   const readable = method === "GET" || method === "HEAD";
   const registered =
     exactRoutes.get(path) ??
     (path === "/mcp/" ? "proxy.mcp" : migration.paths.includes(path) ? "proxy.legacy" : undefined);
   const exact = !motion && registered?.startsWith("proxy.") ? undefined : registered;
   const gameProxy =
-    game === "legacy" &&
+    motion &&
+    !nativeGame &&
     (/^\/game(?:\/|$)/u.test(path) || (!html && /^\/studios\/game(?:\/|$)/u.test(path)));
   const documentEligible =
     !path.includes("/.") &&
@@ -128,16 +116,15 @@ export function routeIntent(
   const knownDocument =
     documentEligible &&
     (isShellPage(documentPath) ||
-      (!documentPath.includes("//") && recognizedDocument(documentPath, game, motion)) ||
-      (motion && documentPath === "/motion")) &&
-    (!gameFamily.test(documentPath) || game !== "none");
+      (!documentPath.includes("//") && (recognizedDocument(documentPath, motion) || nativeGame)) ||
+      (motion && documentPath === "/motion"));
   const expected = SOURCE_MAP_PATH.test(path)
     ? null
     : ((readable || exact?.startsWith("proxy.") ? exact : undefined) ??
       (readable && gameProxy ? "proxy.game" : readable && knownDocument ? "shell.document" : null));
   const product =
     group === "product_web"
-      ? (gameProduct ?? "other")
+      ? gameProduct
       : ["motion_api", "motion_web", "auth", "mcp", "oauth"].includes(group) ||
           path.startsWith(MOTION_RELEASES_PATH) ||
           legacyAsset(path)

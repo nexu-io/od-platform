@@ -235,8 +235,8 @@ it("serves the composed shell metadata and preserves packed worker and WASM reso
     shellDir: output,
   });
   const oldGame = await games.request("/motion/studios/game/42");
-  expect(oldGame.headers.has("link")).toBe(false);
-  expect(await oldGame.text()).not.toContain("data-od-startup=");
+  expect(oldGame.headers.has("link")).toBe(true);
+  expect(await oldGame.text()).toContain('data-od-startup="motion"');
   const disconnected = createGateway({
     registry: { products: [{ name: "motion", serviceUrl: "http://motion.example" }] },
     shellDir: output,

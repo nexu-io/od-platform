@@ -99,7 +99,7 @@ const MIGRATION: [route: string, from: string, to: string][] = [
   ["agent", "/super-agent", "/motion/super-agent"],
   ["mcp", "/mcp-setup", "/motion/mcp-setup"],
   ["mcp", "/mcp-setup/claude", "/motion/mcp-setup/claude"],
-  ["game", "/studios/game", "/game"],
+  ["game", "/studios/game", "/motion/studios/game"],
 ];
 
 describe("the redirect table (registry/redirects.json)", () => {
@@ -118,7 +118,7 @@ describe("the redirect table (registry/redirects.json)", () => {
       const used = new Set([
         ...MIGRATION.map(([, from]) => redirect(from, compiled)?.rule),
         redirect("/game", compiled)?.rule,
-        redirect("/?a", compiled)?.rule,
+        redirect("/?project=p_1", compiled)?.rule,
       ]);
       expect(compiled.map(({ rule }) => rule.from).filter((from) => !used.has(from))).toEqual([]);
     },
@@ -140,12 +140,10 @@ describe("the redirect table (registry/redirects.json)", () => {
     expect(redirect("/?")).toBeNull();
   });
 
-  it.each([
-    [true, "/game"],
-    [false, "/motion/studios/game"],
-  ])(
+  it.each([true, false])(
     "matches /studios/game before /studios/:studioId with Game enabled = %s",
-    (enabled, target) => {
+    (enabled) => {
+      const target = "/motion/studios/game";
       const reversed = compile(
         {
           sections: redirectTable.sections.toReversed().map((section) => ({
@@ -164,17 +162,12 @@ describe("the redirect table (registry/redirects.json)", () => {
     },
   );
 
-  it.each([
-    "/motion",
-    "/motion/explore",
-    "/game",
-    "/settings",
-    "/settings/mcp",
-    "/404",
-    "/nowhere",
-  ])("leaves %s alone", (url) => {
-    expect(redirect(url)).toBeNull();
-  });
+  it.each(["/motion", "/motion/explore", "/settings", "/settings/mcp", "/404", "/nowhere"])(
+    "leaves %s alone",
+    (url) => {
+      expect(redirect(url)).toBeNull();
+    },
+  );
 
   it.each([
     { name: "Motion and Game", compiled: rules },
@@ -185,7 +178,7 @@ describe("the redirect table (registry/redirects.json)", () => {
       rule: { from },
     } of compiled) {
       const example = from.replaceAll(/:[A-Za-z_]\w*/g, "x1").replace(/\*$/, "a/b");
-      const first = redirect(`${example}?q=1#h`, compiled);
+      const first = redirect(`${example}?project=p_1#h`, compiled);
       expect(first?.rule).toBe(from);
       expect(redirect(first?.to ?? "", compiled)).toBeNull();
     }
@@ -306,7 +299,9 @@ describe("the redirect table (registry/redirects.json)", () => {
       .flatMap(({ olds, news }) => olds.map((old, index) => [old, news[index]]));
     expect(Object.fromEntries(documented)).toEqual(
       Object.fromEntries(
-        Object.entries(fromRules).filter(([from]) => from !== "/" && from !== "/studios/game/*"),
+        Object.entries(fromRules).filter(
+          ([from]) => from !== "/" && from !== "/studios/game/*" && from !== "/game/*",
+        ),
       ),
     );
     // Each row has an example in MIGRATION; the second table: /studios/game is Game's.

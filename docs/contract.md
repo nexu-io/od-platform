@@ -156,7 +156,7 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise
 | Field      | Meaning                                                                                                                                                                                           |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bridge`   | The host bridge, bound to this product (storage prefix, event namespace, tracking product id).                                                                                                    |
-| `basePath` | Always `/<name>`, e.g. `/motion`: the product's router uses it as its basename (see below). Navigation outside it goes through `chrome@1`.                                                        |
+| `basePath` | `productBasePath(name)`, e.g. `/motion` or `/game/app`: the product's router uses it as its basename (see below). Navigation outside it goes through `chrome@1`.                                  |
 | `locale`   | BCP 47 locale chosen by the shell. Products never negotiate the language; changes arrive as `i18n@1` `localeChanged`.                                                                             |
 | `env`      | `{ mode, features }`. `mode` is `web`, `desktop` or `embedded` (treat unknown modes as `web`); `features` are the shell's feature switches (absent key = off). Fixed for the lifetime of a mount. |
 
@@ -209,15 +209,14 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
 
 #### One mount point per product
 
-- The shell creates one route per product, `/<name>/*`, and mounts the module named by
-  `od.app.mount.expose` there with `ctx.basePath` set to `/<name>` (`productBasePath()`). The
-  route matches the name as written: the first segment of the URL's path must be the name
-  itself, so another letter case (`/Motion/…`) or percent-encoded letters (`/%6Dotion/…`) are
+- The shell creates one route per product using `productBasePath()` (`/game/app` for Game,
+  `/<name>` otherwise), and mounts the module named by `od.app.mount.expose` there with
+  `ctx.basePath` set to that basename. The route matches the full basename as written, so another letter case (`/Motion/…`) or percent-encoded letters (`/%6Dotion/…`) are
   not Motion's and show not found. The shell does not rewrite them.
 - The product's own router handles every path below it, with `ctx.basePath` as its basename:
   `/motion/editor/p_1` reaches Motion's router as `/editor/p_1`.
 - Navigation to another product or to a shell page goes through `chrome@1` `navigate`, with an
-  absolute in-app path (`/game`, `/settings/models`).
+  absolute in-app path (`/game/app`, `/settings/models`).
 - `od.app.nav` lets the shell build its navigation without loading the product. Each `path` is
   resolved against the base path (`/skills` → `/motion/skills`, `resolveProductPath()`); the
   shell shows `label_i18n` for its locale (the exact locale, then the same language), else

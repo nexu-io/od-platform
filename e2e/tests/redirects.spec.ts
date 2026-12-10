@@ -13,7 +13,7 @@ test("old URLs move under their product, with the query string and the hash", as
   const cases: [string, string][] = [
     ["/editor/p_1?session=s_1#project/p_1?t=3", "/motion/editor/p_1?session=s_1#project/p_1?t=3"],
     ["/models/openai/gpt-image?tab=pricing", "/motion/models/openai/gpt-image?tab=pricing"],
-    ["/studios/game", "/game"],
+    ["/studios/game", "/motion/studios/game"],
     ["/studios/shorts", "/motion/studios/shorts"],
     ["/?page=skills&embed=1#project/p_2", "/motion/?page=skills&embed=1#project/p_2"],
     [
@@ -91,7 +91,10 @@ for (const [section, target, heading] of [
 }
 
 for (const enabled of [true, false]) {
-  test(`old Game bookmarks open ${enabled ? "Game" : "Motion"}`, async ({ page, baseURL }) => {
+  test(`old Game bookmarks stay with Motion (Game enabled=${enabled})`, async ({
+    page,
+    baseURL,
+  }) => {
     if (!enabled) {
       await page.route("**/__od/registry", (route) =>
         route.fulfill({ json: { products: [{ name: "motion" }] } }),
@@ -107,7 +110,7 @@ for (const enabled of [true, false]) {
       ["/motion/studios/game/arcade/level", "/arcade/level"],
     ]) {
       const query = "?game=arcade&source=old#play";
-      const target = enabled ? "/game" : "/motion/studios/game";
+      const target = "/motion/studios/game";
       await page.goto(`${from}${query}`);
       await expect(page, from).toHaveURL(new URL(`${target}${suffix}${query}`, baseURL).href);
       await expect(page.getByTestId("product-notice")).toHaveAttribute(

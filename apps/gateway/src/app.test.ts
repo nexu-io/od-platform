@@ -587,7 +587,7 @@ describe("gateway: Motion migration paths", () => {
     },
   );
 
-  it("forwards the canonical legacy Game paths only when Motion owns the fallback", async () => {
+  it("leaves legacy Game paths with Motion even while Game is enabled", async () => {
     const fetch = vi.fn<(request: Request) => Promise<Response>>(
       async (request) => new Response(request.url),
     );
@@ -601,9 +601,13 @@ describe("gateway: Motion migration paths", () => {
       },
       fetch,
     });
-    for (const path of [...paths, "/game", "/game/level"])
+    for (const path of [...paths, "/game", "/game/level", "/game/application"])
+      expect(await (await composed.request(path)).text()).toBe(
+        `http://motion.internal:3000${path}`,
+      );
+    for (const path of ["/game/app", "/game/app/editor"])
       expect((await composed.request(path)).status).toBe(404);
-    expect(fetch).toHaveBeenCalledTimes(paths.length);
+    expect(fetch).toHaveBeenCalledTimes(paths.length * 2 + 3);
   });
 
   it("preserves the public Host on MCP transport only", async () => {

@@ -50,7 +50,7 @@ export const NAMESPACE_MAX_LENGTH = 64;
 export const STORAGE_SCHEMA_VERSION_MAX = 999_999_999;
 
 /**
- * The product's one mount entry. The shell mounts it on `/<name>/*` with `basePath` `/<name>`;
+ * The product's one mount entry. The shell mounts it at `productBasePath(name)`;
  * the product's own router handles every path below.
  */
 export interface ProductMountEntry {
@@ -82,7 +82,7 @@ export interface ProductNavItem {
   label_i18n?: Record<string, string>;
 }
 
-/** The product's user interface: one mount point, under `/<name>`. */
+/** The product's user interface: one mount point, under `productBasePath(name)`. */
 export interface ProductApp {
   mount: ProductMountEntry;
   /** Optional navigation entries for the shell's frame. */

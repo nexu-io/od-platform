@@ -6,7 +6,7 @@ import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { markStartup } from "../startup-timing.ts";
 import { startMount } from "../products/mount-session.ts";
-import type { ProductModule } from "@opendesignai/contracts";
+import { isProductRoute, type ProductModule } from "@opendesignai/contracts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
@@ -122,7 +122,7 @@ function ProductHost({
   const [startup] = useState(() => usesProductStartup(product));
   const [warmRestore] = useState(restoring);
   const requireHeader = providesHeader(product);
-  const activeRoute = useBrowserPathname().split("/")[1] === product.name;
+  const activeRoute = isProductRoute(product.name, useBrowserPathname());
   useLayoutEffect(() => {
     hasPresented.current = presented;
     if (presented) markStartup("product-visible-commit");

@@ -282,7 +282,7 @@ export declare const NAMESPACE_MAX_LENGTH = 64;
 /** Highest `od.storage.schemaVersion`; versions are integers from 1. */
 export declare const STORAGE_SCHEMA_VERSION_MAX = 999999999;
 /**
- * The product's one mount entry. The shell mounts it on `/<name>/*` with `basePath` `/<name>`;
+ * The product's one mount entry. The shell mounts it at `productBasePath(name)`;
  * the product's own router handles every path below.
  */
 export interface ProductMountEntry {
@@ -312,7 +312,7 @@ export interface ProductNavItem {
   /** The label per locale, `{ "zh-CN": "…" }`, as `title_i18n`; falls back to `label`. */
   label_i18n?: Record<string, string>;
 }
-/** The product's user interface: one mount point, under `/<name>`. */
+/** The product's user interface: one mount point, under `productBasePath(name)`. */
 export interface ProductApp {
   mount: ProductMountEntry;
   /** Optional navigation entries for the shell's frame. */
@@ -426,7 +426,7 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Where the product is mounted: always `/<name>` (`productBasePath`), e.g. `/motion`. The
+   * Where the product is mounted: `productBasePath(name)`, e.g. `/motion` or `/game/app`. The
    * product's router uses it as its basename and handles every path below it. Navigation to
    * other products or shell pages goes through `chrome@1`.
    */
@@ -523,7 +523,7 @@ export interface ProductBinding {
    * `data-od-product`, the storage prefix and the event namespace.
    */
   product: string;
-  /** The product's one mount point and its `MountContext.basePath`: `/<name>`. */
+  /** The product's one mount point and its `MountContext.basePath`: `productBasePath(name)`. */
   basePath: string;
   /** Where the gateway forwards the product's API: `/api/<name>` (`productApiPrefix`). */
   apiPrefix: string;
@@ -534,8 +534,9 @@ export interface ProductBinding {
   /** `od.app.nav`, resolved against `basePath`; empty when the manifest has none. */
   nav: ProductNavLink[];
 }
-/** Where the shell mounts a product, and the `MountContext.basePath` it gets: `/<name>`. */
+/** Mount basename: /game/app for Game, /<name> for other products. */
 export declare function productBasePath(name: string): string;
+export declare function isProductRoute(name: string, pathname: string): boolean;
 /** The path prefix of a product's API on the gateway: `/api/<name>`. */
 export declare function productApiPrefix(name: string): string;
 /** A path inside a product (`/`, `/brand-kit`) as an absolute in-app path under `basePath`. */

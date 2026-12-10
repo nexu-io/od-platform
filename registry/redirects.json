@@ -1,10 +1,19 @@
 {
-  "$comment": "Old URLs the shell redirects, by the product that owns the new URL (docs/motion-migration.md §2). The query string and hash are kept. Rules are matched by specificity, so their order does not matter: a static segment beats a :param, which beats *. A section applies only while its product is enabled and its optional unlessEnabled product is disabled. Product routes (/<name>/*) take precedence except for explicit productBookmarks in active sections, which map a path and its subpaths to existing rules. `when: query-or-hash` limits a rule to URLs that have a query string or a hash.",
+  "$comment": "Old URLs the shell redirects, by the product that owns the new URL (docs/motion-migration.md §2). The query string and hash are kept. Rules are matched by specificity, so their order does not matter: a static segment beats a :param, which beats *. A section applies only while its product and optional whenEnabled product are enabled and its optional unlessEnabled product is disabled. Product mount routes take precedence except for explicit productBookmarks in active sections, which map a path and its subpaths to existing rules. `when: query-or-hash` limits a rule to URLs that have a query string or a hash; motion-bookmark limits it to known Motion bookmark indicators.",
   "sections": [
     {
       "product": "motion",
+      "unlessEnabled": "game",
+      "rules": [{ "from": "/", "when": "query-or-hash", "to": "/motion/" }]
+    },
+    {
+      "product": "motion",
+      "whenEnabled": "game",
+      "rules": [{ "from": "/", "when": "motion-bookmark", "to": "/motion/" }]
+    },
+    {
+      "product": "motion",
       "rules": [
-        { "from": "/", "when": "query-or-hash", "to": "/motion/" },
         { "from": "/editor", "to": "/motion/editor" },
         { "from": "/editor/:projectId", "to": "/motion/editor/:projectId" },
         { "from": "/create/:scene", "to": "/motion/create/:scene" },
@@ -39,18 +48,7 @@
         { "from": "/agent", "to": "/motion/agent" },
         { "from": "/super-agent", "to": "/motion/super-agent" },
         { "from": "/mcp-setup", "to": "/motion/mcp-setup" },
-        { "from": "/mcp-setup/:client", "to": "/motion/mcp-setup/:client" }
-      ]
-    },
-    {
-      "product": "game",
-      "productBookmarks": { "/motion/studios/game": "/studios/game" },
-      "rules": [{ "from": "/studios/game/*", "to": "/game/*" }]
-    },
-    {
-      "product": "motion",
-      "unlessEnabled": "game",
-      "rules": [
+        { "from": "/mcp-setup/:client", "to": "/motion/mcp-setup/:client" },
         { "from": "/game/*", "to": "/motion/studios/game/*" },
         { "from": "/studios/game/*", "to": "/motion/studios/game/*" }
       ]

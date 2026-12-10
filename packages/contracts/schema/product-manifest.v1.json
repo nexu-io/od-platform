@@ -75,7 +75,7 @@
           }
         },
         "app": {
-          "description": "The product's user interface: one mount point. The shell routes `/<name>/*` to it and mounts it with `basePath` `/<name>`.",
+          "description": "The product's user interface: one mount point. The shell routes the subtree at `productBasePath(name)` to it and mounts it with that base path.",
           "type": "object",
           "required": ["mount"],
           "additionalProperties": true,
