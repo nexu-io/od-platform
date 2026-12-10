@@ -1,3 +1,4 @@
+import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import { RELEASE_DIGEST } from "../../../registry/release.ts";
 
 /**
@@ -21,6 +22,20 @@ export const deployment = process.env.OD_DEPLOYMENT_ENV ?? "";
 export const shellDir = process.env.OD_SHELL_DIR;
 export const motionStore = process.env.OD_MOTION_STORE;
 export const appStore = process.env.OD_APP_STORE;
+
+export function readAppArchivePrefix() {
+  const prefix = process.env.OD_APP_ARCHIVE_PREFIX;
+  if (prefix === undefined) return;
+  if (
+    process.env.OD_DEPLOYMENT_ENV !== "test" ||
+    prefix !== TEST_APP_ARCHIVE_PREFIX ||
+    !/^refly-test-od-gateway-assets-[0-9]{12}$/.test(process.env.OD_ASSET_ARCHIVE_BUCKET ?? "") ||
+    process.env.OD_ASSET_ARCHIVE_REGION !== "us-east-1" ||
+    process.env.OD_APP_STORE
+  )
+    throw new Error("App artifact archive requires Test asset archive and no file store");
+  return prefix;
+}
 
 export function readPreviewSettings() {
   const environment = process.env.OD_DEPLOYMENT_ENV;
@@ -191,6 +206,11 @@ export function readPointerSettings() {
   if (process.env.OD_DEPLOYMENT_ENV !== "test" || !table || !region) {
     throw new Error("DynamoDB pointers require test deployment, table and region");
   }
+  if (
+    table === process.env.OD_FEATURE_DDB_TABLE?.trim() ||
+    (roleArn && roleArn === process.env.OD_FEATURE_DDB_READ_ROLE_ARN?.trim())
+  )
+    throw new Error("Release pointers must use a separate table and reader from feature flags");
   if (roleArn && roleArn === process.env.AWS_ROLE_ARN?.trim()) {
     throw new Error("DynamoDB pointer reader role must differ from AWS_ROLE_ARN");
   }

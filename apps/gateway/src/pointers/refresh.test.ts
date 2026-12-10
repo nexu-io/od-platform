@@ -225,3 +225,16 @@ it("expires the selected graph lease rather than serving it indefinitely on read
   now = 5_000;
   expect(await refresh()).toEqual({ mismatch: true, unavailable: true });
 });
+
+it("rejects a pointer table shared with feature decisions", () => {
+  vi.stubEnv("OD_POINTER_DDB_ENABLED", "1");
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "test");
+  vi.stubEnv("OD_POINTER_DDB_TABLE", "test-pointer");
+  vi.stubEnv("OD_POINTER_DDB_REGION", "us-east-1");
+  vi.stubEnv("OD_FEATURE_DDB_TABLE", "test-pointer");
+  try {
+    expect(() => readPointerSettings()).toThrow("separate table and reader");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

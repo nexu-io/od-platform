@@ -9,7 +9,7 @@ import {
 } from "../../../registry/motion-delivery.ts";
 import type { Redirect } from "../../../registry/shell-routes.ts";
 import { legacySettingsLocation } from "../../../registry/sections.ts";
-import { activeMotion, resolveMotion } from "./motion-store.ts";
+import { activeMotion, resolveMotion, type ReleaseMetadataReader } from "./motion-store.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
 import { refreshingPointer } from "./pointers/refresh.ts";
 import type { PublishedRegistry } from "./registry.ts";
@@ -21,7 +21,7 @@ const EXPLORE_SHARED_HINTS: readonly SharedSpecifier[] = [
 ];
 
 export function motionStartupReader(
-  store: string,
+  store: string | ReleaseMetadataReader,
   shell: string,
   registry: PublishedRegistry,
   pointer?: CurrentPointerReader,
@@ -40,7 +40,10 @@ export function motionStartupReader(
       undefined,
       app === MOTION_PRODUCT ? Infinity : 5_000,
     );
-  return read ?? (() => activeMotion(store, shell, service));
+  if (read) return read;
+  if (typeof store !== "string")
+    throw new Error("Archive delivery requires an explicit pointer reader");
+  return () => activeMotion(store, shell, service);
 }
 
 export type MotionStartupReader = ReturnType<typeof motionStartupReader>;

@@ -7,6 +7,7 @@ import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-sch
 import { isPrPreviewPath } from "../../../registry/pr-preview.ts";
 import { RELEASE_HEADER } from "../../../registry/release.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
+import { appArtifactArchive } from "./app-artifact-archive.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
@@ -51,6 +52,7 @@ export interface GatewayOptions {
   motionStore?: string;
   motionPointer?: CurrentPointerReader;
   appStore?: string;
+  appArchive?: AssetArchive;
   appPointers?: ReadonlyMap<string, CurrentPointerReader>;
   assetArchive?: AssetArchive;
   releaseId?: string;
@@ -173,24 +175,36 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   }
   const readers = new Map<string, ReturnType<typeof motionStartupReader>>();
   if (motion) readers.set(MOTION_PRODUCT, motion);
-  function registerStore(name: string, root: string) {
+  function registerStore(name: string, serve: (c: Context<GatewayEnv>) => Promise<Response>) {
     app.get(`${appReleasePath(name)}*`, async (c) => {
       noteGatewayRoute(c, name === MOTION_PRODUCT ? undefined : "shell.asset", name);
-      const response = await serveMotionFile(c, root, name);
+      const response = await serve(c);
       if (response.status === 404) noteGatewayRoute(c, "unmatched");
       return response;
     });
   }
-  if (store) registerStore(MOTION_PRODUCT, store);
+  if (store) registerStore(MOTION_PRODUCT, (c) => serveMotionFile(c, store));
   for (const name of options.registry.appDelivery ?? []) {
     const pointer = options.appPointers?.get(name);
-    if (options.deployment !== "test" || !pointer || !options.appStore || !options.shellDir)
+    const { appStore, appArchive, shellDir } = options;
+    if (
+      options.deployment !== "test" ||
+      !pointer ||
+      !shellDir ||
+      Boolean(appStore) === Boolean(appArchive)
+    )
       throw new Error(
-        "App pointer delivery requires Test, a reader, app store and shell directory",
+        "App pointer delivery requires Test, a reader, exactly one app store and shell directory",
       );
-    const root = join(options.appStore, name);
-    readers.set(name, motionStartupReader(root, options.shellDir, publicRegistry, pointer, name));
-    registerStore(name, root);
+    if (appArchive) {
+      const remote = appArtifactArchive(appArchive, name);
+      readers.set(name, motionStartupReader(remote.read, shellDir, publicRegistry, pointer, name));
+      registerStore(name, remote.serve);
+    } else if (appStore) {
+      const root = join(appStore, name);
+      readers.set(name, motionStartupReader(root, shellDir, publicRegistry, pointer, name));
+      registerStore(name, (c) => serveMotionFile(c, root, name));
+    }
   }
   app.get(REGISTRY_PATH, (c) => {
     noteGatewayRoute(c);
