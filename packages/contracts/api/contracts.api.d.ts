@@ -135,6 +135,16 @@ export declare function isCapabilityId(value: unknown): value is CapabilityId;
 export declare function versionMajor(version: string): number | null;
 /** Builds `name@major` from a descriptor-style name and version; null when either is malformed. */
 export declare function toCapabilityId(name: string, version: string): CapabilityId | null;
+export type FeatureDecision = {
+  value: boolean;
+  reason: "STATIC" | "DISABLED" | "FLAG_NOT_FOUND" | "ERROR";
+  generation?: number;
+  digest?: string;
+};
+export type FeatureObservation = FeatureDecision & {
+  nodeId: string;
+  observedAt: string;
+};
 /**
  * Everything that crosses the host bridge must survive `JSON.stringify` unchanged, so the
  * same product works when composed at build time, loaded through module federation, or

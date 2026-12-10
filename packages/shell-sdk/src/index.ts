@@ -34,6 +34,8 @@ import { invoke, invokeLeaveConfirmation } from "./invoke.ts";
 
 export type { CampaignPlacement };
 export { shellFetch, subscribeReleaseMismatch } from "./fetch.ts";
+export { subscribeFeatureDecision } from "./features.ts";
+export type { FeatureDecision, FeatureObservation } from "@opendesignai/contracts";
 
 export type {
   CapabilityId,

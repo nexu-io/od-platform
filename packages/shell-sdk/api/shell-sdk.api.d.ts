@@ -23,6 +23,10 @@ import {
   CapabilityId as CapabilityId$1,
   CapabilityRegistry,
   CapabilitySpec,
+  FeatureDecision,
+  FeatureDecision as FeatureDecision$1,
+  FeatureObservation,
+  FeatureObservation as FeatureObservation$1,
   HostCapabilityDescriptor,
   HostInvokeResult,
   HostInvokeResult as HostInvokeResult$1,
@@ -64,6 +68,16 @@ interface CampaignPlacement {
 export declare function subscribeReleaseMismatch(listener: () => void): () => void;
 /** Sends the document's release ID on same-origin gateway requests. */
 export declare function shellFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+/** Test-only UI decisions, initially off. Dispose on unmount. Report observes reads, not authorization or QA proof. */
+export declare function subscribeFeatureDecision(
+  sdk: ShellSdk,
+  nodeId: string,
+  listener: (decision: FeatureDecision$1) => void,
+  options?: {
+    capability?: CapabilityId$1;
+    report?: (event: FeatureObservation$1) => void;
+  },
+): () => void;
 type Params<S extends CapabilitySpec, M extends keyof S["methods"]> = S["methods"][M]["params"];
 type Result<S extends CapabilitySpec, M extends keyof S["methods"]> = Promise<
   HostInvokeResult$1<S["methods"][M]["result"]>
@@ -148,6 +162,8 @@ export declare function connectShell(bridge: UniversalHostBridge): Promise<Shell
 export type {
   CampaignPlacement,
   CapabilityId,
+  FeatureDecision,
+  FeatureObservation,
   HostInvokeResult,
   MountContext,
   MountHandle,

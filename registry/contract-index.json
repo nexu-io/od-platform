@@ -34,8 +34,9 @@
         "packages/contracts/src/capabilities/tracking.ts": "c7732daacef13890ae07137520bb4650ae4ea7231aed4873dbc8f4dd614caf25",
         "packages/contracts/src/capabilities/types.ts": "1593ac8c309a74d30ed16480528202e874942a2fa70e6999b67314cae219aebd",
         "packages/contracts/src/capability-id.ts": "9fdc5d8daf6db226395b7daba8ca1794af381b0b556d531cf1bfa92516dc86c5",
+        "packages/contracts/src/feature-decision.ts": "86372994b5dff588be8d5e2ec8184dad11cf033a48b1c23903d3de8ff7cfc647",
         "packages/contracts/src/host-bridge.ts": "c3391aaf2b871488036a58e881cc12614e25a642ca5dfb7ecca3b775a26c1d4f",
-        "packages/contracts/src/index.ts": "de5af4510d19301dd745d2aef8908ef74b1f0a500b8c2867978bc1538d780891",
+        "packages/contracts/src/index.ts": "3116bc30a7f732b85a027063b19181aac2fdc3d86add8d2e983b2aee8ca845b5",
         "packages/contracts/src/json-read.ts": "9ed2159b6140b74b79ad60c8d85e5c9620956b416b19ea89a37bea5225f57d40",
         "packages/contracts/src/json.ts": "5019478518da17741d9b15c0b65aa657fa00bc049581ac308a7c272fc53ac723",
         "packages/contracts/src/manifest.ts": "1c61724def0c1c369a0e3407fb915693c5d81a8ab325c4392e67a579b221b416",
@@ -63,7 +64,7 @@
       "apiSnapshots": {
         "packages/contracts/api/contracts-capabilities.api.d.ts": "dbb614bb492c7896029e6f86128bf7d3e47ded64d97a008db7dde3f3b28ec9ac",
         "packages/contracts/api/contracts-testing.api.d.ts": "c4adb3c1d3acfce177edc6d6663563f1fb4dd327554faf6c771de24c995122f0",
-        "packages/contracts/api/contracts.api.d.ts": "5a1bf8aaa4f7de5f7758d4a8634a32c767b38d618187290db5c09425a1f7f9df"
+        "packages/contracts/api/contracts.api.d.ts": "1ca16e43a1aed9f34dd7c305ee9c78eae8b53a9be5125ea440b0a99e9dd9d760"
       },
       "schemas": {
         "packages/contracts/schema/feature-tree.v1.json": "806009f8b63e37528b435e02f0ec2cb27e69593b01a5e124412075194fa0acac",
@@ -142,6 +143,7 @@
         "packages/contracts/src/capabilities/storage.ts": "1b5180e0738d95935e30185f208aa4a70360a3ba6445bc07394701dc8e975815",
         "packages/contracts/src/capabilities/types.ts": "1593ac8c309a74d30ed16480528202e874942a2fa70e6999b67314cae219aebd",
         "packages/contracts/src/capability-id.ts": "9fdc5d8daf6db226395b7daba8ca1794af381b0b556d531cf1bfa92516dc86c5",
+        "packages/contracts/src/feature-decision.ts": "86372994b5dff588be8d5e2ec8184dad11cf033a48b1c23903d3de8ff7cfc647",
         "packages/contracts/src/json-read.ts": "9ed2159b6140b74b79ad60c8d85e5c9620956b416b19ea89a37bea5225f57d40",
         "packages/contracts/src/json.ts": "5019478518da17741d9b15c0b65aa657fa00bc049581ac308a7c272fc53ac723",
         "packages/contracts/src/manifest.ts": "1c61724def0c1c369a0e3407fb915693c5d81a8ab325c4392e67a579b221b416",
@@ -167,7 +169,7 @@
         "registry/campaign-schema.ts": "f3f7d9b8f9eb8fba77b8b9264a77cfd59c4efd9a97c0f19145299bffe110666f",
         "registry/campaign-types.ts": "f8bf28fd4f9060bf17779a6e669057b0a3321d624af6b402b6b37bf5ee7b26b0",
         "registry/document-startup.ts": "249716d0378234a82ee8f0f594a19ba14b12a76401483f4e003ae7946540f675",
-        "registry/feature-probe.ts": "8a4ef7b8754afcf2c763e361be4fa6c22528850721afbe645e753c6bde72cae2",
+        "registry/feature-probe.ts": "595b5d5e7972a786f2392d1112d67ea115d9a4cf42d0f55becd42efd0672949a",
         "registry/migration.json": "2fb7c8a847cd8983464b9748b3f4d7f373587b688118231df357fcc28aa3b36f",
         "registry/motion-delivery.ts": "db5431bbb2c2a48fe548a13668360cf3460d8777f6f4c0e421693bb6460446a2",
         "registry/motion-route-startup.ts": "c07fb426890c8ad81be9051e3e2a094c14e8a0aac130d4a6ce82099e2d22ef38",
@@ -209,8 +211,9 @@
       },
       "sources": {
         "packages/shell-sdk/package.json": "31ffde998a857fd742c6ab5fac4031f9df5269a393511113cbd85e0b7bdf3d94",
+        "packages/shell-sdk/src/features.ts": "bbfbdd483db4244a45361833f8df8c846b8a283262e5b5365d70c612b057002e",
         "packages/shell-sdk/src/fetch.ts": "11c654b0ebf03e0b2239e77b93cff8f40d41a7bf1b8f7bcb990af3702942dee5",
-        "packages/shell-sdk/src/index.ts": "14659ee0109072aeaef9d5262cdeb47a58234e759d8f56e8e913ae586bb59994",
+        "packages/shell-sdk/src/index.ts": "b93fb9bbb1e7d0202b79d5c3168e2ae2cd62bca5cb041bc01ec612b9efe1c7a4",
         "packages/shell-sdk/src/invoke.ts": "2f9cc2f5b4eaf08263039e5194d32ed89ade0acecfebd6c28b2c6e1995094fda",
         "packages/shell-sdk/src/react/binding.ts": "21b2289eecb40a814ae33393dd0744b868de64fe2cfb8bb580cc117e8db6bb11",
         "packages/shell-sdk/src/react/core-clients.ts": "04fdf1586fbd2a09e4978ed46cd9018fdbb16c8860310e8b5eb1332105886627",
@@ -229,7 +232,7 @@
       },
       "apiSnapshots": {
         "packages/shell-sdk/api/shell-sdk-react.api.d.ts": "4c5f80dec226162cb7927bd70a0bbdb42258ededf04fe18eb800524a762c3d43",
-        "packages/shell-sdk/api/shell-sdk.api.d.ts": "243584127ef98f2483053eb21c8df7f8f51405474e13704920e752f04cbe586d"
+        "packages/shell-sdk/api/shell-sdk.api.d.ts": "e851a29b4329898dbf8dcd9843303f193a2c57fc2738d329f5624d86edaf8565"
       },
       "schemas": {}
     }
