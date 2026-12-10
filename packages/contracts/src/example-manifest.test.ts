@@ -1,5 +1,6 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
+import gameManifest from "../smoke/external-product/game.open-design.json" with { type: "json" };
 import motionManifest from "../examples/motion.open-design.json" with { type: "json" };
 import schemaJson from "../schema/product-manifest.v1.json" with { type: "json" };
 import { describeCapability, CAPABILITIES_V1 } from "./capabilities/catalog.ts";
@@ -59,6 +60,24 @@ describe("the Motion example manifest (examples/motion.open-design.json)", () =>
       { href: "/motion/skills", label: "Skills" },
       { href: "/motion/brand-kit", label: "Brand Kit" },
     ]);
+  });
+});
+
+describe("the Game hosted fixture manifest", () => {
+  it("passes both manifest validators and negotiates without new capabilities", () => {
+    expect(validateManifest(gameManifest)).toEqual([]);
+    expect(validateWithSchema(gameManifest)).toBe(true);
+    expect(negotiate(gameManifest, fullShell)).toMatchObject({
+      load: true,
+      ignoredFields: [],
+      missingOptional: [],
+    });
+    expect(productBinding(gameManifest as ProductManifest)).toMatchObject({
+      product: "game",
+      apiPrefix: "/api/game",
+      trackingProduct: "opengame",
+      storageSchemaVersion: 1,
+    });
   });
 });
 

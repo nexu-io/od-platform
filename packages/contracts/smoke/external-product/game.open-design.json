@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/@opendesignai/contracts/schema/product-manifest.v1.json",
+  "specVersion": "1",
+  "name": "game",
+  "title": "OpenGame",
+  "version": "0.0.0",
+  "od": {
+    "kind": "product",
+    "capabilities": [
+      "session@1",
+      "billing@1",
+      "tracking@1",
+      "i18n@1",
+      "storage@1",
+      "projects@1",
+      "chrome@1"
+    ],
+    "optionalCapabilities": ["events@1"],
+    "tracking": { "product": "opengame" },
+    "app": {
+      "mount": { "expose": "./App", "version": "1" },
+      "nav": [{ "path": "/", "label": "OpenGame" }]
+    }
+  }
+}
