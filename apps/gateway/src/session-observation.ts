@@ -1,23 +1,41 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { classifyClient } from "./client-classifier.ts";
 
-interface Grant {
-  proof: string;
-  expiresAt: number;
+interface SessionGrant {
+  grantHash: string;
+  grantKeyVersion: number;
+  generation: number;
+  visitorHash: string;
+  keyVersion: number;
+  expiresAtMs: number;
+  accountLinkAllowed: boolean;
 }
 
-interface VerifiedSession {
-  accountHash: string;
-  sessionHash: string;
-  keyVersion: string;
-  checkedAt: number;
-  expiresAt: number;
-}
+export type SyntheticGate =
+  | { trustedSynthetic: false }
+  | { trustedSynthetic: true; grant: SessionGrant | null };
+
+export type VerifiedSession =
+  | { state: "unknown" }
+  | {
+      state: "authenticated";
+      accountHash: string;
+      sessionHash: string;
+      keyVersion: number;
+      checkedAtMs: number;
+      expiresAtMs: number;
+      accountGeneration: number;
+    };
+
+type AuthorityGrant = Pick<
+  SessionGrant,
+  "grantHash" | "grantKeyVersion" | "generation" | "keyVersion"
+>;
 
 export interface TestSessionObservation {
-  authorize(cookie: string): Grant | undefined;
-  verify(token: string, proof: string, signal: AbortSignal): Promise<VerifiedSession | undefined>;
-  record(fact: VerifiedSession & { requestId: string }): boolean;
+  gate(request: IncomingMessage, eventTimeMs: number): SyntheticGate;
+  verify(token: string, grant: AuthorityGrant, signal: AbortSignal): Promise<VerifiedSession>;
 }
 
 const documents = new Set(["/", "/motion", "/motion/", "/editor", "/motion/editor", "/settings"]);
@@ -27,7 +45,7 @@ const criticalApis = new Set([
   "/motion-api/account/workspaces",
 ]);
 const hash = /^[a-f0-9]{64}$/u;
-const keyVersion = /^[a-z0-9-]{1,32}$/u;
+const epochMs = 30 * 86_400_000;
 const session = /^om_session=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])$/u;
 const deadlineMs = 75;
 
@@ -43,7 +61,14 @@ function eligible(request: IncomingMessage) {
   )
     return false;
   const path = request.url?.split("?", 1)[0] ?? "";
-  if (documents.has(path))
+  const document = documents.has(path);
+  if (!document && !criticalApis.has(path)) return false;
+  const client = classifyClient(path, document ? "motion_web" : "motion_api", (name) => {
+    const value = headers[name];
+    return typeof value === "string" ? value : undefined;
+  });
+  if (client.client_type !== "browser_likely" || client.classification_conflict) return false;
+  if (document)
     return (
       headers["sec-fetch-mode"] === "navigate" &&
       headers["sec-fetch-dest"] === "document" &&
@@ -66,41 +91,66 @@ function sessionToken(cookie: string) {
   return candidates.length === 1 ? session.exec(candidates[0] ?? "")?.[1] : undefined;
 }
 
-function valid(result: VerifiedSession, started: number, grant: Grant, now: number) {
+function positive(value: number) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function validGrant(grant: SessionGrant, eventTimeMs: number, now: number) {
   return (
+    grant.accountLinkAllowed === true &&
+    typeof grant.grantHash === "string" &&
+    hash.test(grant.grantHash) &&
+    typeof grant.visitorHash === "string" &&
+    hash.test(grant.visitorHash) &&
+    positive(grant.grantKeyVersion) &&
+    positive(grant.generation) &&
+    positive(eventTimeMs) &&
+    eventTimeMs <= now &&
+    grant.keyVersion === 1 + Math.floor(eventTimeMs / epochMs) &&
+    positive(grant.expiresAtMs) &&
+    grant.expiresAtMs > now
+  );
+}
+
+function valid(result: VerifiedSession, started: number, grant: SessionGrant, now: number) {
+  return (
+    result.state === "authenticated" &&
     typeof result.accountHash === "string" &&
     hash.test(result.accountHash) &&
     typeof result.sessionHash === "string" &&
     hash.test(result.sessionHash) &&
-    typeof result.keyVersion === "string" &&
-    keyVersion.test(result.keyVersion) &&
-    Number.isSafeInteger(result.checkedAt) &&
-    Number.isSafeInteger(result.expiresAt) &&
-    result.checkedAt >= started &&
-    result.checkedAt <= now &&
-    result.expiresAt > now &&
-    grant.expiresAt > now
+    result.keyVersion === grant.keyVersion &&
+    positive(result.accountGeneration) &&
+    positive(result.checkedAtMs) &&
+    positive(result.expiresAtMs) &&
+    result.checkedAtMs >= started &&
+    result.checkedAtMs <= now &&
+    result.expiresAtMs > now &&
+    grant.expiresAtMs > now
   );
 }
 
-type State = "authenticated" | "unknown";
-const unknown: State = "unknown";
+const unknown: VerifiedSession = Object.freeze({ state: "unknown" });
 
-export function createTestSessionObserver(adapter: TestSessionObservation) {
+export function createTestSessionObserver(verify: TestSessionObservation["verify"]) {
   const secret = randomBytes(32);
   const flights = new Map<
     string,
-    { result: Promise<VerifiedSession | undefined>; waiters: number; closed: boolean }
+    { result: Promise<VerifiedSession>; waiters: number; closed: boolean }
   >();
   let credits = 8;
   let refillAt = performance.now();
   let errors = 0;
+  let lastErrorAt = -Infinity;
   let openUntil = 0;
   const cooling = new Map<string, number>();
 
   function fail(key: string) {
     const now = performance.now();
-    if (++errors >= 3) openUntil = now + 1_000;
+    if (errors < 3 && now - lastErrorAt > 1_000) errors = 0;
+    lastErrorAt = now;
+    errors = Math.min(3, errors + 1);
+    if (errors === 3) openUntil = now + 1_000;
     if (cooling.size >= 64) cooling.delete(cooling.keys().next().value ?? "");
     const expiry = now + 250;
     cooling.set(key, expiry);
@@ -109,16 +159,22 @@ export function createTestSessionObserver(adapter: TestSessionObservation) {
     }, 250).unref();
   }
 
-  function launch(key: string, token: string, proof: string) {
+  function launch(key: string, token: string, grant: AuthorityGrant) {
     const now = performance.now();
     credits = Math.min(8, credits + (now - refillAt) * 0.008);
     refillAt = now;
-    if (credits < 1 || flights.size >= 4 || openUntil > now || (cooling.get(key) ?? 0) > now)
+    if (
+      credits < 1 ||
+      flights.size >= 4 ||
+      openUntil > now ||
+      (errors >= 3 && flights.size > 0) ||
+      (cooling.get(key) ?? 0) > now
+    )
       return;
     credits--;
     cooling.delete(key);
     const controller = new AbortController();
-    const { promise, resolve } = Promise.withResolvers<VerifiedSession | undefined>();
+    const { promise, resolve } = Promise.withResolvers<VerifiedSession>();
     const flight = { result: promise, waiters: 0, closed: false };
     flights.set(key, flight);
     let timedOut = false;
@@ -127,17 +183,23 @@ export function createTestSessionObserver(adapter: TestSessionObservation) {
       flight.closed = true;
       controller.abort();
       fail(key);
-      resolve(undefined);
+      resolve(unknown);
     }, deadlineMs);
     void Promise.resolve()
-      .then(() => adapter.verify(token, proof, controller.signal))
+      .then(() => {
+        try {
+          return verify(token, grant, controller.signal);
+        } finally {
+          token = "";
+        }
+      })
       .then(
         (result) => {
           flight.closed = true;
           if (!timedOut) {
             if (performance.now() >= now + deadlineMs) {
               fail(key);
-              resolve(undefined);
+              resolve(unknown);
             } else {
               errors = 0;
               resolve(result);
@@ -148,7 +210,7 @@ export function createTestSessionObserver(adapter: TestSessionObservation) {
           flight.closed = true;
           if (!timedOut) {
             fail(key);
-            resolve(undefined);
+            resolve(unknown);
           }
         },
       )
@@ -159,49 +221,57 @@ export function createTestSessionObserver(adapter: TestSessionObservation) {
     return flight;
   }
 
-  async function inspect(cookie: string, requestId: string): Promise<State> {
-    const started = Date.now();
+  async function inspect(
+    request: IncomingMessage,
+    eventTimeMs: number,
+    readGate: () => SyntheticGate,
+  ): Promise<VerifiedSession> {
     try {
-      const grant = adapter.authorize(cookie);
-      if (
-        !grant ||
-        typeof grant.proof !== "string" ||
-        !grant.proof ||
-        grant.proof.length > 4096 ||
-        !Number.isSafeInteger(grant.expiresAt) ||
-        grant.expiresAt <= started
-      )
-        return unknown;
+      const gate = readGate();
+      const grant = gate.trustedSynthetic === true ? gate.grant : null;
+      if (!grant || !validGrant(grant, eventTimeMs, Date.now())) return unknown;
+      const cookie = request.headers.cookie;
+      if (!cookie || cookie.length > 8192) return unknown;
       const token = sessionToken(cookie);
       if (!token) return unknown;
+      const authorityGrant = {
+        grantHash: grant.grantHash,
+        grantKeyVersion: grant.grantKeyVersion,
+        generation: grant.generation,
+        keyVersion: grant.keyVersion,
+      };
       const key = createHmac("sha256", secret)
-        .update(JSON.stringify([token, grant.proof]))
+        .update(JSON.stringify([token, authorityGrant]))
         .digest("hex");
       const existing = flights.get(key);
-      const flight = existing ?? launch(key, token, grant.proof);
+      const joinedAt = Date.now();
+      const flight = existing ?? launch(key, token, authorityGrant);
       if (!flight || flight.closed || flight.waiters >= 16) return unknown;
       flight.waiters++;
       const result = await flight.result;
-      if (!result || !valid(result, started + (existing ? 1 : 0), grant, Date.now()))
+      if (
+        result.state !== "authenticated" ||
+        grant.generation !== authorityGrant.generation ||
+        grant.grantHash !== authorityGrant.grantHash ||
+        !valid(result, joinedAt + (existing ? 1 : 0), grant, Date.now())
+      )
         return unknown;
-      const accepted = adapter.record({
-        requestId,
+      return {
+        state: "authenticated",
         accountHash: result.accountHash,
         sessionHash: result.sessionHash,
         keyVersion: result.keyVersion,
-        checkedAt: result.checkedAt,
-        expiresAt: Math.min(result.expiresAt, grant.expiresAt),
-      });
-      return accepted === true ? "authenticated" : unknown;
+        accountGeneration: result.accountGeneration,
+        checkedAtMs: result.checkedAtMs,
+        expiresAtMs: Math.min(result.expiresAtMs, grant.expiresAtMs),
+      };
     } catch {
       return unknown;
     }
   }
 
-  return (request: IncomingMessage, requestId: string) => {
+  return (request: IncomingMessage, eventTimeMs: number, readGate: () => SyntheticGate) => {
     if (!eligible(request)) return;
-    const cookie = request.headers.cookie;
-    if (!cookie || cookie.length > 8192) return;
-    return inspect(cookie, requestId);
+    return inspect(request, eventTimeMs, readGate);
   };
 }

@@ -109,9 +109,12 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
   const routeContract = gatewayRouteContract(services, fixtureEnabled);
+  const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
+  const observer = observation && createTestSessionObserver(observation.verify);
   const observeIdentity =
-    options.deployment === "test" && options.testSessionObservation
-      ? createTestSessionObserver(options.testSessionObservation)
+    observation && observer
+      ? (request: Parameters<typeof observer>[0], eventTimeMs: number) =>
+          observer(request, eventTimeMs, () => observation.gate(request, eventTimeMs))
       : undefined;
   app.use(async (c, next) => {
     noteGatewayIngress(
