@@ -2,7 +2,15 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
+import { FEATURE_PROBE_PATH } from "../../registry/feature-probe.ts";
 import { rehearsal } from "../env.ts";
 import { motionPaths } from "../motion-smoke/motion-api.ts";
 import { openEventStream, openMcpProbe } from "./rehearsal-protocol.ts";
@@ -22,7 +30,6 @@ const matrix = [
   ["/guide-assets", 404],
   ["/web", 404],
   ["/icons/timeline", 404],
-  ["/game", 301],
   ["/mcp", 401],
   ["/__hyperframes_config", 200],
   ["/install.md", 200],
@@ -55,9 +62,9 @@ const legacyPrefixes = [
   "templates",
 ];
 
-async function get(request: APIRequestContext, path: string) {
+async function get(request: APIRequestContext, path: string, headers: Record<string, string> = {}) {
   try {
-    return await request.get(path, { maxRedirects: 0, timeout: 20_000 });
+    return await request.get(path, { headers, maxRedirects: 0, timeout: 20_000 });
   } catch {
     throw new Error("Rehearsal HTTP read timed out or failed");
   }
@@ -79,6 +86,7 @@ async function documentRelease(request: APIRequestContext, path = "/") {
 test.beforeEach(() => {
   expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
   expect(["split", "legacy"]).toContain(phase);
+  expect([undefined, "platform", "standalone"]).toContain(rehearsal.gameMode);
   const url = new URL(rehearsal.baseURL!);
   expect(url.protocol).toBe("https:");
   expect(url.href === url.origin + "/").toBe(true);
@@ -87,7 +95,20 @@ test.beforeEach(() => {
       url.hostname,
     ),
   ).toBe(true);
+  if (rehearsal.gameMode) {
+    expect(["apps-test.powerformer.net", "apps-staging.open-design.ai"]).toContain(url.hostname);
+    if (rehearsal.gameMode === "platform") expect(phase).toBe("split");
+  } else {
+    expect(Boolean(rehearsal.gameDeepLink || rehearsal.gameReadySelector)).toBe(false);
+  }
+  if (rehearsal.qaFixtures) {
+    expect(url.hostname).toBe("apps-test.powerformer.net");
+    expect(phase).toBe("split");
+  }
   if (rehearsal.strict) {
+    if (phase === "split" && url.hostname === "apps-test.powerformer.net") {
+      expect(Boolean(rehearsal.qaFixtures)).toBe(true);
+    }
     expect(Boolean(rehearsal.authState && rehearsal.projectId)).toBe(true);
     if (phase === "split") {
       expect(
@@ -112,13 +133,18 @@ test("rehearsal has an explicit immutable image identity and phase", () => {
   expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
 });
 
-test("rehearsal 19-path HTTP ownership and API error contract", async ({ request }) => {
+test("rehearsal original HTTP ownership and API error contract", async ({ request }) => {
   test.skip(phase !== "split");
   await documentRelease(request);
   for (const [path, status] of matrix) {
     const response = await get(request, path);
     expect.soft(response.status(), path).toBe(status);
     expect.soft(response.headers()["x-od-release"], path).toBeUndefined();
+  }
+  if (!rehearsal.gameMode) {
+    const game = await get(request, "/game");
+    expect.soft(game.status(), "/game").toBe(301);
+    expect.soft(game.headers()["x-od-release"], "/game").toBeUndefined();
   }
   const unknown = await get(request, motionPaths.missing);
   expect(unknown.status()).toBe(404);
@@ -188,6 +214,25 @@ test("rehearsal documents and immutable JS bytes agree across repeated reads", a
   await documentRelease(request);
 });
 
+test("rehearsal public source maps are not served for the observed release", async ({
+  request,
+}) => {
+  test.skip(phase !== "split");
+  const html = await documentRelease(request);
+  const script = html.match(/src="(\/assets\/[\w.-]+\.js)"/u)?.[1];
+  expect(Boolean(script)).toBe(true);
+  const js = await get(request, script!);
+  expect(js.status()).toBe(200);
+  expect(js.headers()["content-type"]).toContain("javascript");
+  for (let i = 0; i < 2; i++) {
+    const map = await get(request, script! + ".map");
+    expect(map.status()).toBe(404);
+    expect(map.headers()["x-od-release"]).toBe(digest);
+    expect(map.headers()["cache-control"]).toContain("no-store");
+    expect(map.headers()["cf-cache-status"]).not.toBe("HIT");
+  }
+});
+
 test("rehearsal missing asset cannot be cached at the edge", async ({ request }) => {
   test.skip(phase !== "split");
   for (let i = 0; i < 2; i++) {
@@ -239,7 +284,7 @@ test("rehearsal legacy cutback preserves all 22 deep links and query", async ({ 
     const suffix = `/${prefix}/rehearsal${query}`;
     const response = await get(request, "/motion" + suffix);
     expect.soft(response.status(), prefix).toBe(302);
-    expect.soft(response.headers().location, prefix).toBe(suffix);
+    expect.soft(response.headers().location === suffix, prefix).toBe(true);
     expect.soft(response.headers()["cache-control"], prefix).toContain("no-store");
   }
 });
@@ -284,7 +329,7 @@ test("rehearsal marked collector readback matches", () => {
 
 async function readOnly(page: Page, origin: string) {
   const allowed = (url: URL) =>
-    url.origin === origin && !/\/(?:logout|callback)(?:\/|$)/u.test(url.pathname);
+    url.origin === origin && !/\/(?:login|logout|callback)(?:\/|$)/u.test(url.pathname);
   const followed = new Set<string>();
   await page.routeWebSocket("**/*", (socket) => socket.close());
   await page.route("**/*", async (route) => {
@@ -316,6 +361,91 @@ async function readOnly(page: Page, origin: string) {
     }
   });
 }
+
+test("rehearsal registry and Motion bookmarks preserve query and fragment", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(phase !== "split");
+  const registry = await get(request, "/__od/registry");
+  expect(registry.status()).toBe(200);
+  expect(registry.headers()["x-od-release"]).toBe(digest);
+  expect(registry.headers()["cache-control"]).toContain("no-store");
+  expect(registry.headers()["cf-cache-status"]).not.toBe("HIT");
+  const { products, home } = (await registry.json()) as {
+    products: { name: string }[];
+    home: string;
+  };
+  expect(home).toBe("/motion/explore");
+  expect(products.every((entry) => !Object.hasOwn(entry, "serviceUrl"))).toBe(true);
+  const names = products.map(({ name }) => name);
+  expect(names).toContain("motion");
+  if (rehearsal.gameMode === "platform") expect(names).toContain("game");
+  if (rehearsal.gameMode === "standalone") expect(names).not.toContain("game");
+
+  await readOnly(page, new URL(baseURL!).origin);
+  await documentRelease(request);
+  await page.goto("/");
+  await expect(page).toHaveURL(new URL(home, baseURL).href);
+  const query = "?t=1&t=2&next=%2F#bookmark";
+  for (const path of ["/explore", "/models", "/studios/shorts"]) {
+    await documentRelease(request, path + query.split("#")[0]);
+    const response = await page.goto(path + query);
+    expect(response?.status()).toBe(200);
+    await expect(page).toHaveURL(new URL("/motion" + path + query, baseURL).href);
+    await expect(page.locator(".od-frame")).toBeVisible();
+    await expect(page.locator('meta[name="od-release"]')).toHaveAttribute("content", digest!);
+  }
+});
+
+test("rehearsal Game canonical paths follow the approved platform or standalone entry", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(!rehearsal.gameMode, "Requires an independently approved Game entry mode");
+  const platform = rehearsal.gameMode === "platform";
+  await readOnly(page, new URL(baseURL!).origin);
+  const query = "?t=1&t=2&next=%2F#bookmark";
+  const deep = rehearsal.gameDeepLink;
+  expect(Boolean(deep && /^\/game\/[\w-]+(?:\/[\w-]+)*$/u.test(deep))).toBe(true);
+  const ready = rehearsal.gameReadySelector?.trim();
+  expect(Boolean(ready && !/^(?:html|body|\*|:root)$/iu.test(ready))).toBe(true);
+  const paths = ["/game", deep!];
+  if (platform)
+    paths.push(...paths.flatMap((path) => ["/studios" + path, "/motion/studios" + path]));
+  for (const path of paths) {
+    const response = await get(request, path + query.split("#")[0], {
+      Accept: "text/html",
+      "Sec-Fetch-Dest": "document",
+    });
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["x-od-release"], path).toBe(platform ? digest : undefined);
+    expect(response.headers()["cf-cache-status"], path).not.toBe("HIT");
+    if (platform) expect(response.headers()["cache-control"], path).toContain("no-store");
+    const navigation = await page.goto(path + query);
+    expect(navigation?.status(), path).toBe(200);
+    const target = path.replace(/^\/(?:motion\/)?studios\/game/u, "/game");
+    await expect(page).toHaveURL(new URL(target + query, baseURL).href);
+    if (platform) {
+      expect(navigation?.headers()["x-od-release"], path).toBe(digest);
+      await expect(page.locator(".od-frame")).toBeVisible();
+      await expect(page.locator('meta[name="od-release"]')).toHaveAttribute("content", digest!);
+      await expect(
+        page
+          .locator(".od-product-host:not([hidden]):not([data-od-preparing]) [data-od-product=game]")
+          .locator(ready!),
+      ).toBeVisible();
+      await expect(page.getByTestId("product-notice")).toHaveCount(0);
+    } else {
+      expect(navigation?.headers()["x-od-release"], path).toBeUndefined();
+      await expect(page.locator('meta[name="od-release"]')).toHaveCount(0);
+      await expect(page.locator(".od-frame")).toHaveCount(0);
+      await expect(page.locator(ready!)).toBeVisible();
+    }
+  }
+});
 
 test("rehearsal cold original shell document loads its deferred module on the same release", async ({
   page,
@@ -426,6 +556,19 @@ test("rehearsal held legacy and shell documents survive operator-controlled entr
   }
 });
 
+async function expectQaCookie(context: BrowserContext, origin: string) {
+  const cookie = (await context.cookies(origin)).find(({ name }) => name === "om_session");
+  expect(
+    Boolean(
+      cookie?.secure &&
+      cookie.httpOnly &&
+      cookie.path === "/" &&
+      cookie.sameSite === "Lax" &&
+      cookie.domain === new URL(origin).hostname,
+    ),
+  ).toBe(true);
+}
+
 async function openQaProbe(browser: Browser, baseURL: string) {
   const context = await browser.newContext({
     storageState: resolvePath(root, rehearsal.authState!),
@@ -435,17 +578,7 @@ async function openQaProbe(browser: Browser, baseURL: string) {
   try {
     const me = await get(context.request, "/auth/me");
     expect(me.status()).toBe(200);
-    const cookie = (await context.cookies(baseURL)).find(({ name }) => name === "om_session");
-    expect(
-      Boolean(
-        cookie &&
-        cookie.secure &&
-        cookie.httpOnly &&
-        cookie.path === "/" &&
-        cookie.sameSite === "Lax" &&
-        cookie.domain === new URL(baseURL).hostname,
-      ),
-    ).toBe(true);
+    await expectQaCookie(context, baseURL);
     const project = rehearsal.projectId!;
     expect((await get(context.request, motionPaths.project(project))).status()).toBe(200);
     const endpoint = new URL(
@@ -484,5 +617,114 @@ test("rehearsal authorized QA session and editor SSE remain usable", async ({
     expect(stream.alive()).toBe(true);
   } finally {
     await stream.close();
+  }
+});
+
+interface QaFixture {
+  storageState: string;
+  accountId: string;
+  workspaceId: string;
+  projectId: string;
+  featureEnabled: boolean;
+}
+
+function readQaFixtures(origin: string) {
+  try {
+    const data = JSON.parse(readFileSync(rehearsal.qaFixtures!, "utf8")) as {
+      origin: string;
+      accounts: QaFixture[];
+      featureSnapshot: { generation: number; digest: string };
+    };
+    if (
+      data.origin !== origin ||
+      origin !== "https://apps-test.powerformer.net" ||
+      !Number.isSafeInteger(data.featureSnapshot.generation) ||
+      data.featureSnapshot.generation < 1 ||
+      !/^[a-f0-9]{64}$/u.test(data.featureSnapshot.digest) ||
+      !Array.isArray(data.accounts) ||
+      data.accounts.length !== 2 ||
+      !data.accounts.every(
+        (entry) =>
+          [entry.storageState, entry.accountId, entry.workspaceId, entry.projectId].every(
+            (value) => typeof value === "string" && value.length > 0 && value.trim() === value,
+          ) && typeof entry.featureEnabled === "boolean",
+      ) ||
+      data.accounts.every((entry) => entry.featureEnabled) ||
+      new Set(data.accounts.map((entry) => resolvePath(root, entry.storageState))).size !== 2 ||
+      !(["accountId", "workspaceId", "projectId"] as const).every(
+        (key) => new Set(data.accounts.map((entry) => entry[key])).size === 2,
+      )
+    )
+      throw new Error("Invalid QA fixture matrix");
+    return data;
+  } catch {
+    throw new Error(
+      "Provide two distinct authorized QA accounts, workspaces and projects for fixed Test",
+    );
+  }
+}
+
+test("rehearsal fixed Test matches distinct QA account and workspace identities and feature decisions", async ({
+  browser,
+  request,
+  baseURL,
+}) => {
+  test.skip(!rehearsal.qaFixtures, "Requires approved Test-only QA fixture matrix");
+  const origin = new URL(baseURL!).origin;
+  const { accounts, featureSnapshot } = readQaFixtures(origin);
+  const anonymous = await get(request, FEATURE_PROBE_PATH);
+  expect(anonymous.status()).toBe(200);
+  expect(anonymous.headers()["cache-control"]).toContain("no-store");
+  expect(anonymous.headers()["cf-cache-status"]).not.toBe("HIT");
+  expect(anonymous.headers()["x-od-release"]).toBe(digest);
+  expect(await anonymous.json()).toEqual({ value: false, reason: "DISABLED" });
+
+  for (const fixture of accounts) {
+    const context = await browser
+      .newContext({
+        storageState: resolvePath(root, fixture.storageState),
+        baseURL: origin,
+        serviceWorkers: "block",
+      })
+      .catch(() => {
+        throw new Error("QA browser state could not be loaded");
+      });
+    try {
+      const state = await context.storageState();
+      expect(state.cookies.every(({ domain }) => domain === new URL(origin).hostname)).toBe(true);
+      expect(state.origins.every((entry) => entry.origin === origin)).toBe(true);
+      await expectQaCookie(context, origin);
+      const account = await get(context.request, motionPaths.account);
+      expect(account.status()).toBe(200);
+      expect(account.headers()["content-type"]).toContain("application/json");
+      const summary = (await account.json()) as {
+        authenticated?: boolean;
+        user?: { id?: string };
+        activeWorkspace?: { id?: string };
+      };
+      expect(summary.authenticated === true && summary.user?.id === fixture.accountId).toBe(true);
+      expect(summary.activeWorkspace?.id === fixture.workspaceId).toBe(true);
+      const project = await get(context.request, motionPaths.project(fixture.projectId));
+      expect(project.status()).toBe(200);
+      expect(project.headers()["content-type"]).toContain("application/json");
+      expect(((await project.json()) as { id?: string }).id === fixture.projectId).toBe(true);
+      const feature = await get(context.request, FEATURE_PROBE_PATH);
+      expect(feature.status()).toBe(200);
+      expect(feature.headers()["cache-control"]).toContain("no-store");
+      expect(feature.headers()["cf-cache-status"]).not.toBe("HIT");
+      expect(feature.headers()["x-od-release"]).toBe(digest);
+      const decision = (await feature.json()) as {
+        value?: boolean;
+        reason?: string;
+        generation?: number;
+        digest?: string;
+      };
+      expect(decision.value).toBe(fixture.featureEnabled);
+      expect(decision.reason).toBe(fixture.featureEnabled ? "STATIC" : "DISABLED");
+      expect(decision.generation).toBe(featureSnapshot.generation);
+      expect(decision.digest).toBe(featureSnapshot.digest);
+    } finally {
+      await context.close();
+    }
   }
 });
