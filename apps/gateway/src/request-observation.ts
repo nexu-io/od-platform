@@ -11,11 +11,14 @@ import {
   type SpecialRoute,
 } from "./request-routes.ts";
 import { statusBucket } from "./request-status.ts";
+import { classifyClient } from "./client-classifier.ts";
 import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 
 type Outcome = "completed" | "aborted" | "stream_error";
 interface RequestFacts {
+  requestId: string;
   intent: ReturnType<typeof routeIntent>;
+  client: ReturnType<typeof classifyClient>;
   route: ReturnType<typeof matchedRoute>;
   upstreamStatus: number | null;
   upstreamFailed: boolean;
@@ -29,7 +32,7 @@ export function noteGatewayIngress(
   contract: ReturnType<typeof gatewayRouteContract>,
 ) {
   const facts = pending.get(c.env?.outgoing);
-  if (facts)
+  if (facts) {
     facts.intent = routeIntent(
       c.req.path,
       c.req.method,
@@ -37,7 +40,15 @@ export function noteGatewayIngress(
       new URL(c.req.url).pathname,
       contract,
     );
+    facts.client = classifyClient(c.req.path, facts.intent.route_namespace, (name) =>
+      c.req.header(name),
+    );
+  }
 }
+export function gatewayRequestId(c: Context) {
+  return pending.get(c.env?.outgoing)?.requestId;
+}
+
 export function noteGatewayRoute(c: Context, override?: SpecialRoute, product?: string) {
   const facts = pending.get(c.env?.outgoing);
   if (!facts) return;
@@ -120,8 +131,14 @@ export function observeRequest(
   const path = target.startsWith("/")
     ? (target.split("?", 1)[0] ?? "")
     : (URL.parse(target)?.pathname ?? "");
+  const intent = routeIntent(path, request.method);
   const facts: RequestFacts = {
-    intent: routeIntent(path, request.method),
+    requestId,
+    intent,
+    client: classifyClient(path, intent.route_namespace, (name) => {
+      const value = request.headers[name];
+      return typeof value === "string" ? value : undefined;
+    }),
     route: noMatch,
     upstreamStatus: null,
     upstreamFailed: false,
@@ -165,10 +182,7 @@ export function observeRequest(
           : outcome === "completed"
             ? "none"
             : "unknown",
-      classifier_version: 0,
-      client_type: "unknown",
-      client_evidence: "unknown",
-      classification_conflict: false,
+      ...facts.client,
       bot_signal: "unavailable",
       auth_state: "unknown",
       auth_kind: "unknown",

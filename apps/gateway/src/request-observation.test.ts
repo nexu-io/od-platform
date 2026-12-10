@@ -26,7 +26,10 @@ async function observed(
   try {
     await once(server, "listening");
     await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, () =>
-      log.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>),
+      log.mock.calls.map(([line]) => {
+        expect(String(line)).toMatch(/^\{"schema_version":1,"event":"http_request_completed",/u);
+        return JSON.parse(String(line)) as Record<string, unknown>;
+      }),
     );
   } finally {
     server.closeAllConnections();
@@ -35,11 +38,11 @@ async function observed(
   }
 }
 
-function request(url: string, headers: IncomingHttpHeaders = {}): Promise<void> {
+function request(url: string, headers: IncomingHttpHeaders = {}): Promise<IncomingHttpHeaders> {
   return new Promise((resolve, reject) => {
     get(url, { headers }, (response) => {
       response.resume();
-      response.once("end", resolve);
+      response.once("end", () => resolve(response.headers));
       response.once("error", reject);
     }).once("error", reject);
   });
@@ -252,4 +255,37 @@ it("attributes document errors, static assets, preview and drain to their handle
     errors.mockRestore();
     await rm(shellDir, { recursive: true, force: true });
   }
+});
+
+it("correlates response and upstream with a gateway-generated ID and only bounded classification evidence", async () => {
+  let forwarded: string | null = null;
+  await observed(
+    {
+      fetch: async (req) => {
+        forwarded = req.headers.get("x-od-request-id");
+        return new Response("fixture", { headers: { "X-OD-Request-Id": "FAKE_UPSTREAM_ID" } });
+      },
+    },
+    async (base, events) => {
+      const headers = await request(base + "/api/motion/projects/FAKE_PRIVATE_ID", {
+        "user-agent": "curl/8.0",
+        "x-od-client-type": "cli",
+        "x-od-client-family": "FAKE_PRIVATE_ID",
+        "x-od-request-id": "FAKE_INCOMING_ID",
+      });
+      await vi.waitFor(() => expect(events()).toHaveLength(1));
+      const id = headers["x-od-request-id"];
+      expect(id).toMatch(/^[0-9a-f-]{36}$/u);
+      expect(forwarded).toBe(id);
+      expect(events()[0]).toMatchObject({
+        request_id: id,
+        client_type: "api_other",
+        client_evidence: "heuristic",
+        client_claimed: "cli",
+        client_family_claimed: "other",
+        classification_conflict: true,
+      });
+      expect(JSON.stringify(events())).not.toContain("FAKE_");
+    },
+  );
 });

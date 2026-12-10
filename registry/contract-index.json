@@ -108,12 +108,13 @@
         "@opendesignai/contracts": "0.1.0-alpha.2"
       },
       "sources": {
-        "apps/gateway/src/app.ts": "feb5e2626e3f9301e2f4900efd122edce432801674776d878b7215ec07bf0cb6",
+        "apps/gateway/src/app.ts": "a5d658a087215b2d7d03b7fce7b6e8b8a1fc2e84864aee381d0e79c9caaedb30",
         "apps/gateway/src/archive-scheduler.ts": "765cec8a35237693633e1425dc3365de69201c21b9d0cd6bca441f11e9392d6d",
         "apps/gateway/src/asset-archive.ts": "7bf982ea4173bd4f81f7668e626d51bf61d3eca153f5d179a1429fbdf55d3cdf",
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",
         "apps/gateway/src/campaign-file.ts": "199323dd385067d3608e137edb22f63735b81b0fcea21397a700a19e4aa6464c",
         "apps/gateway/src/campaigns.ts": "c878de32f5429b2683c76f8e80628aca7683aa8b2ce3f1cb0182f437101d0df4",
+        "apps/gateway/src/client-classifier.ts": "2d4d4cb413ace43b37d20273aa878540a77e380f94a4efc4ae3cfcd354075d78",
         "apps/gateway/src/document-locale.ts": "8fc55355f02371f913c8f9ed72eb372e561fff27453488f6ed1db644f42e52b5",
         "apps/gateway/src/document-startup.ts": "464e8dee51787b3f5317684f8e8f8920212ba9fd3eaf2fb8ca7695c28f479f85",
         "apps/gateway/src/env.ts": "e63222cce9b491165b24547f660a29c3a6312a42e32627f3d110b33da610bef7",
@@ -130,7 +131,7 @@
         "apps/gateway/src/pr-preview.ts": "97a03897105587378b55186ec121d6899e953fcd86d4846ea7e7176f3ff96e32",
         "apps/gateway/src/registry.ts": "d10be64fe2ca89dfcdaf10ee82343473e86058aa53f14cc2888ea61bac0b9765",
         "apps/gateway/src/release.ts": "c1a515f54eeb2746ba3fa5a3ae41917acaca51c28c1ee92098cec269c1d4adb1",
-        "apps/gateway/src/request-observation.ts": "32ce9392dac8978fdd7a912603a099bc62ba5b7eeb9734ca6806e4c4ed19cc8a",
+        "apps/gateway/src/request-observation.ts": "500ef92c92b76bfb8d72c70f56b7ba5bc2c0c6f123c03c729e6a045ec39484b1",
         "apps/gateway/src/request-routes.ts": "01716a4c6dda02e5ea5fc4c22ab29f352b8e02b9bec79a4fa33d96dde885e699",
         "apps/gateway/src/request-status.ts": "8cac01634c3db03e6f6c4eeb18d2189c8071bc0ee765c8240db187ec1f1366fe",
         "apps/gateway/src/shell.ts": "6e61b3b620979166f5352096aafb2bc5a32aecf8df657c62f561650ef0136443",
