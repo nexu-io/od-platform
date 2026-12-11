@@ -109,7 +109,7 @@
       },
       "sources": {
         "apps/gateway/src/app-artifact-archive.ts": "b14b54c13691de64c42d48390391370bcb1b6ee8d4b4d97c0c18a1ccbeeebd10",
-        "apps/gateway/src/app.ts": "4efb38bca6173459d167fcc2fec52c82e3edadeb3cb53a516ef86d690581d654",
+        "apps/gateway/src/app.ts": "b45f45507caf5fb9929e6fe540cbba382ee67d1f2e2b565ca0a2bb274eedf211",
         "apps/gateway/src/archive-scheduler.ts": "765cec8a35237693633e1425dc3365de69201c21b9d0cd6bca441f11e9392d6d",
         "apps/gateway/src/asset-archive.ts": "4df6a93593a73713ac52f933db44be6d4ac8b2e032fab808959c5055bc3d3b8b",
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",
@@ -120,7 +120,7 @@
         "apps/gateway/src/document-startup.ts": "4ff19b392ea5c302c8b018077ce10b9ec024e9e11f5aa9f006bb17ac7e92e63c",
         "apps/gateway/src/env.ts": "612c24e64c88a73cb02e85253656a7d843185b90042620a5a8ac513614edbce6",
         "apps/gateway/src/fetch-with-host.ts": "bd2413feb44745cc3f3752c19e470cd7bfc690eccbca6a174714469903d3fef5",
-        "apps/gateway/src/game-fixture.ts": "a64ebf01abdac90671f1ca79900b970bef8e3824eb2fb6bbc507ba06b6be62d0",
+        "apps/gateway/src/game-fixture.ts": "9fb3244ad9fe21d206987ba200199ebcc4e754c732a1b4f434255a9efcb2b731",
         "apps/gateway/src/gateway-metrics.ts": "ea1503b32ad264a91fd45368850978f825a0522206e220356a7c549e346844e2",
         "apps/gateway/src/motion-document.ts": "f28c642635929274ee518510f51e7b5b474304dbc5b5869feeaa31446e8e3d92",
         "apps/gateway/src/motion-metadata.ts": "6995d13c9f21d85ab28ed46fb3ca41476cc80af9af90a6885ef214bc930031aa",
