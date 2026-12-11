@@ -463,11 +463,11 @@ it("stages an artifact-only release explicitly without building a host", () => {
   expect(readSymbolManifest(remoteSymbolsDir).release.digest).toBe(release.version);
 }, 30_000);
 
-async function verifyStagingArchive(root: string, graphs: string, versions: string[]) {
-  const bucket = join(root, "staging-bucket");
-  const log = join(root, "archive-calls");
+async function verifyStagingArchive(fixtureRoot: string, graphs: string, versions: string[]) {
+  const bucket = join(fixtureRoot, "staging-bucket");
+  const log = join(fixtureRoot, "archive-calls");
   writeFileSync(
-    join(root, "aws"),
+    join(fixtureRoot, "aws"),
     `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
@@ -507,7 +507,7 @@ if (operation === "put-object") {
   const run = (overrides: Record<string, string> = {}) =>
     spawnSync(process.execPath, ["scripts/releases/staging-archive.ts", "game", graphs], {
       env: {
-        PATH: root + ":/usr/bin:/bin",
+        PATH: fixtureRoot + ":/usr/bin:/bin",
         OD_ASSET_ARCHIVE_BUCKET: STAGING_ARCHIVE_BUCKET,
         OD_ASSET_ARCHIVE_REGION: STAGING_REGION,
         FIXTURE_ROLE: role,
