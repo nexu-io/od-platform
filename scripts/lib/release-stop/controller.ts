@@ -129,7 +129,11 @@ export function releaseGuard(config: Config, ports: Ports) {
       event.decision.alerts.push("audit:unavailable");
     }
     const notify = ports.notify;
-    if (notify && (event.decision.verdict === "STOP" || event.decision.alerts.length)) {
+    if (
+      mode !== "shadow" &&
+      notify &&
+      (event.decision.verdict === "STOP" || event.decision.alerts.length)
+    ) {
       try {
         await bounded((limit) => notify(structuredClone(event), limit), signal, 1000);
       } catch {
@@ -157,7 +161,8 @@ export function releaseGuard(config: Config, ports: Ports) {
       if (
         current &&
         (pointer.generation < current.generation ||
-          (pointer.generation === current.generation && !isDeepStrictEqual(pointer, current)))
+          (pointer.generation === current.generation && !isDeepStrictEqual(pointer, current)) ||
+          !isDeepStrictEqual(pointer.audit.slice(0, current.audit.length), current.audit))
       )
         throw new Error("Guard pointer scope or revision mismatch");
       if (pointer.generation !== current?.generation) engine = undefined;
@@ -247,7 +252,11 @@ export function releaseGuard(config: Config, ports: Ports) {
           await singleFlight(signal);
           if (signal.aborted) break;
           try {
-            await clock.wait(Math.max(0, pollMs - (clock.now() - start)), signal);
+            const elapsed = clock.now() - start;
+            const waitMs = Number.isFinite(elapsed)
+              ? Math.max(0, pollMs - Math.max(0, elapsed))
+              : pollMs;
+            await clock.wait(waitMs, signal);
           } catch (error) {
             if (!signal.aborted) throw error;
           }

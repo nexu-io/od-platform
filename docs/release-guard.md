@@ -27,8 +27,8 @@ observation; the loop does not overlap ticks.
 The controller reads and validates the scoped pointer and its append-only
 audit history. Candidate stages use the pointer generation, rollout ID,
 stable/candidate identities, cohort and most recent audit timestamp. A
-new generation starts a new stage; backward or different same-generation
-reads are rejected. No active candidate is idle (HOLD, no actions).
+new generation starts a new stage; backward, rewritten same-generation
+reads or a forked audit prefix are rejected. No active candidate is idle (HOLD, no actions).
 Confirmed hard incidents trigger kill and zero weight; statistical STOP
 zeroes weight unless kill was selected or any targeted rule exists.
 Targeted rules outrank percentage so reducing percentage alone cannot
@@ -81,8 +81,8 @@ Every observation supplies a record event containing mode, evidence
 mode, scope, generation/stage, verdict and bounded reasons, proposed
 intent and outcome. Shadow and advise use this record port without
 appending pointer audit entries; successful enforce writes use the
-existing atomic pointer audit journal. An optional notify port receives
-STOP or unhealthy/degraded observations. Neither record forwarding
+existing atomic pointer audit journal. In advise/enforce an optional notify port receives
+STOP or unhealthy/degraded observations; shadow only records these events. Neither record forwarding
 (Guardian) nor Feishu/APE Bell delivery is wired; replay emits local JSON
 only. Sink failures surface as bounded alert codes in the returned
 observation and never cause a promotion or undo a kill.

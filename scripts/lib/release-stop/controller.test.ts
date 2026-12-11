@@ -226,6 +226,7 @@ describe("release guard controller", () => {
       expect(f.write).not.toHaveBeenCalled();
       expect((await f.store.read()).generation).toBe(1);
       expect(f.record).toHaveBeenCalledTimes(1);
+      expect(f.notify).toHaveBeenCalledTimes(mode === "advise" ? 1 : 0);
     }
   });
 
@@ -323,9 +324,15 @@ describe("release guard controller", () => {
     expect(await f.store.read()).toMatchObject({ generation: 2, weight: 60, kill: false });
   });
 
-  it("records an uncertain write and alert delivery failure without retrying against a new generation", async () => {
+  it("records an uncertain write and delivery failure, then reconciles a new generation without rebasing", async () => {
     const f = fixture({ mode: "enforce" });
-    f.setIncident("bad-graph");
+    let original: Stage | undefined;
+    f.ports.probe = async (scope) => {
+      original ??= scope;
+      return [
+        { stage: original, category: "bad-graph", confirmed: true, channel: "probe", at: start },
+      ];
+    };
     f.write.mockRejectedValueOnce(new Error("unavailable"));
     f.notify.mockRejectedValueOnce(new Error("offline"));
     expect(await f.tick()).toMatchObject({
@@ -334,8 +341,73 @@ describe("release guard controller", () => {
         alerts: expect.arrayContaining(["pointer:write-unknown", "alert-delivery:unavailable"]),
       },
     });
-    expect(f.write).toHaveBeenCalledTimes(1);
     expect(await f.store.read()).toMatchObject({ generation: 1, weight: 40 });
+    await f.store.compareAndSwap(1, { ...state, weight: 20 }, release);
+    f.advance(15_000);
+    expect(await f.tick()).toMatchObject({
+      generation: 2,
+      outcome: "none",
+      decision: { verdict: "HOLD" },
+    });
+    expect(await f.store.read()).toMatchObject({ generation: 2, weight: 20, kill: false });
+    expect(f.write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([-60_000, NaN])("bounds the next probe wait after wall clock change %s", async (jump) => {
+    const f = fixture();
+    f.record.mockImplementationOnce(async () => {
+      f.advance(jump);
+    });
+    f.ports.clock.wait = async (ms) => {
+      expect(ms).toBe(15_000);
+      f.aborter.abort();
+    };
+    await f.controller.run(f.aborter.signal);
+    expect(f.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds a hanging pointer read and still records the outage", async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const deadline = new AbortController();
+      setTimeout(() => deadline.abort(), ms);
+      return deadline.signal;
+    });
+    try {
+      const f = fixture({ mode: "enforce" });
+      f.ports.readPointer = async () => new Promise(() => {});
+      const pending = f.tick();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await pending).toMatchObject({
+        outcome: "none",
+        decision: { verdict: "HOLD", alerts: ["pointer:unavailable"] },
+      });
+      expect(f.record).toHaveBeenCalledTimes(1);
+      expect(f.notify).toHaveBeenCalledTimes(1);
+      expect(f.write).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects valid-looking same-generation rewrites and higher-generation audit forks", async () => {
+    const f = fixture({ mode: "enforce" });
+    await f.tick();
+    const fork = advancePointer(initial, 0, { ...state, weight: 20 }, release);
+    f.ports.readPointer = async () => fork;
+    f.setIncident("bad-graph");
+    expect(await f.tick()).toMatchObject({
+      outcome: "none",
+      decision: { verdict: "HOLD", alerts: ["pointer:unavailable"] },
+    });
+    const next = advancePointer(fork, 1, { ...state, weight: 10 }, release);
+    f.ports.readPointer = async () => next;
+    expect(await f.tick()).toMatchObject({
+      outcome: "none",
+      decision: { verdict: "HOLD", alerts: ["pointer:unavailable"] },
+    });
+    expect(f.write).not.toHaveBeenCalled();
   });
 
   it("holds healthy metrics when the probe channel is unavailable, with no write", async () => {
@@ -437,6 +509,14 @@ describe("release guard controller", () => {
       spawnSync(process.execPath, ["scripts/replay-release-guard.ts", "--enforce", path]).status,
     ).toBe(1);
     expect(readFileSync(path, "utf8")).toBe(before);
+    writeFileSync(
+      path,
+      JSON.stringify({ ...input, looks: [{ now: start, incidents: [{ channel: "invalid" }] }] }),
+    );
+    expect(
+      spawnSync(process.execPath, ["scripts/replay-release-guard.ts", "--shadow-synthetic", path])
+        .status,
+    ).toBe(1);
   });
 
   it("appends the existing atomic audit journal in a local file store", async () => {
@@ -453,6 +533,40 @@ describe("release guard controller", () => {
 });
 
 describe("guard permission and storage boundaries", () => {
+  it("denies wrong store scope, stale generation, no-op and an aborted request before storage mutation", async () => {
+    const store = memory();
+    const raw = vi.spyOn(store, "compareAndSwap");
+    const writer = authorizeGuardWriter(store, identity, () => start);
+    const request = {
+      key,
+      expectedGeneration: 1,
+      reduction: { weight: 20, kill: false },
+      reason: "release-guard:test",
+    };
+    const controller = new AbortController();
+    await expect(
+      writer.reduce({ ...request, expectedGeneration: 0 }, controller.signal),
+    ).rejects.toBeInstanceOf(PointerConflict);
+    await expect(
+      writer.reduce({ ...request, reduction: { weight: 40, kill: false } }, controller.signal),
+    ).rejects.toThrow("only allows reductions");
+    const read = vi.spyOn(store, "read");
+    read.mockResolvedValueOnce(initialPointer({ ...key, environment: "other" }));
+    await expect(writer.reduce(request, controller.signal)).rejects.toThrow("denied");
+    const snapshot = await store.read();
+    read.mockImplementationOnce(async () => {
+      controller.abort();
+      return snapshot;
+    });
+    await expect(writer.reduce(request, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await expect(writer.reduce(request, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(raw).not.toHaveBeenCalled();
+  });
+
   it("independently denies weight increase, unkill, source spoof and cross-scope requests", async () => {
     const store = memory();
     const raw = vi.spyOn(store, "compareAndSwap");

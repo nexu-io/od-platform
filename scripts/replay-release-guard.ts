@@ -52,7 +52,11 @@ async function replay(input: unknown, mode: "shadow" | "advise") {
       typeof item.now !== "number" ||
       !Number.isSafeInteger(item.now) ||
       item.now < now ||
-      (item.incidents !== undefined && !Array.isArray(item.incidents))
+      (item.incidents !== undefined &&
+        (!Array.isArray(item.incidents) ||
+          !item.incidents.every(
+            (event) => isRecord(event) && (event.channel === "alert" || event.channel === "probe"),
+          )))
     )
       throw new Error("Invalid replay look");
     look = item;
