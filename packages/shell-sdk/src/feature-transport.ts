@@ -48,6 +48,8 @@ export function featureTransport(
   let tickTimer: ReturnType<typeof setTimeout> | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
+  let eventTimer: ReturnType<typeof setTimeout> | undefined;
+  let epoch = 0;
   let request: AbortController | undefined;
   let pending = false;
 
@@ -62,7 +64,10 @@ export function featureTransport(
   }
 
   function closeStream() {
+    clearTimeout(eventTimer);
+    eventTimer = undefined;
     if (!source) return;
+    source.removeEventListener("connected", connected);
     source.removeEventListener("refresh", event);
     source.removeEventListener("heartbeat", event);
     source.removeEventListener("error", disconnected);
@@ -77,9 +82,20 @@ export function featureTransport(
     refresh();
   }
 
-  function event() {
+  function connected() {
     lastEvent = performance.now();
-    refresh();
+  }
+
+  function event() {
+    connected();
+    if (eventTimer !== undefined) return;
+    eventTimer = setTimeout(
+      () => {
+        eventTimer = undefined;
+        refresh();
+      },
+      Math.floor(Math.random() * 300),
+    );
   }
 
   function connect() {
@@ -87,6 +103,7 @@ export function featureTransport(
     try {
       source = new EventSource(eventsPath);
       lastEvent = performance.now();
+      source.addEventListener("connected", connected);
       source.addEventListener("refresh", event);
       source.addEventListener("heartbeat", event);
       source.addEventListener("error", disconnected);
@@ -103,6 +120,7 @@ export function featureTransport(
     }
     const controller = new AbortController();
     const startedAt = performance.now();
+    const currentEpoch = epoch;
     request = controller;
     function finish(update?: { tag: string; flags?: Map<string, Flag> }) {
       if (request !== controller || !active) return;
@@ -111,7 +129,7 @@ export function featureTransport(
       controller.abort();
       if (!update) clear(true);
       else {
-        const notify = failed || etag !== update.tag;
+        const notify = failed || (update.flags !== undefined && etag !== update.tag);
         if (update.flags) flags = update.flags;
         etag = update.tag;
         failed = false;
@@ -120,7 +138,7 @@ export function featureTransport(
         expiryTimer = setTimeout(() => clear(true), Math.max(0, expiresAt - performance.now()));
         if (notify) changed();
       }
-      if (pending) {
+      if (epoch === currentEpoch && pending) {
         pending = false;
         refresh();
       }
@@ -137,8 +155,16 @@ export function featureTransport(
       signal: controller.signal,
     })
       .then(async (response) => {
+        if (request !== controller || !active) return;
+        if (response.status === 404) return stop();
         const tag = response.headers.get("etag");
-        if (response.status === 304 && etag && tag === etag) return finish({ tag });
+        if (
+          response.status === 304 &&
+          etag &&
+          tag &&
+          tag.replace(/^W\//u, "") === etag.replace(/^W\//u, "")
+        )
+          return finish({ tag });
         if (response.status !== 200 || !tag || tag.length > 128) return finish();
         finish({ tag, flags: parse(await response.json()) });
       })
@@ -157,6 +183,7 @@ export function featureTransport(
 
   function stop() {
     active = false;
+    epoch++;
     clearTimeout(tickTimer);
     clearTimeout(deadline);
     request?.abort();
@@ -167,7 +194,9 @@ export function featureTransport(
   }
 
   function start() {
+    const nextEpoch = epoch + 1;
     stop();
+    if (epoch !== nextEpoch) return;
     active = true;
     reconnectAt = 0;
     refresh();

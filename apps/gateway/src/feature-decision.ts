@@ -111,11 +111,11 @@ export function createTestFeatureDecision(registry: GatewayRegistry, inputs?: Te
     resolveNumberEvaluation: mismatch,
     resolveObjectEvaluation: mismatch,
   };
-  const domain = `od-test-features-${++domainId}`;
-  const ready = OpenFeature.setProviderAndWait(domain, provider);
-  const client = OpenFeature.getClient(domain);
+  const domain = lease && `od-test-features-${++domainId}`;
+  const ready = domain && OpenFeature.setProviderAndWait(domain, provider);
+  const client = domain && OpenFeature.getClient(domain);
   async function evaluate(identity: VerifiedIdentity | undefined): Promise<FeatureDecision> {
-    if (!identity || !product || !lease) return disabled;
+    if (!identity || !client) return disabled;
     await ready;
     const details = await client.getBooleanDetails(FEATURE_PROBE, false, {
       targetingKey: identity.accountId,

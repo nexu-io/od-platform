@@ -113,11 +113,12 @@ disabled. `od_feature_duration_seconds{phase="admission"}` includes the existing
 flag path. No positive consent cache is introduced.
 
 `GET /__od/features/v1/events` is a same-origin SSE invalidation channel, not an
-identity-bearing stream. It emits a `refresh` event on connection or when the local
+identity-bearing stream. It emits an initial `connected` event and a `refresh` event when the local
 lease revision/status changes (checked every second), plus a heartbeat approximately
 every three seconds. No personal data, flag value or key is in the event. Clients
 must re-evaluate through OFREP; they also re-evaluate on heartbeats to check current
-consent. Each process permits 128 streams, time-limits them to 60 seconds and closes
+consent. The first connection frame is only a liveness signal; short client-side jitter
+spreads the re-evaluation load. Each process permits 128 streams, time-limits them to 60 seconds and closes
 on drain/disconnect. The release build validates the JSON Schema 2020-12 and tree
 semantics; writer validation and CI comparison against the previous tree remain
 required. A new generation is read in the background every two seconds; a cold
@@ -161,7 +162,7 @@ five-second local freshness lease measured from request start. An optional
 error observations by product/key without including caller context or identity.
 It is not a persisted tracking event, authorization or a QA receipt; only attach
 an approved, consent-gated telemetry sink. No new tracking event is registered and
-the default is no report. Older gateways lacking OFREP keep the new client off;
+the default is no report. Older gateways returning 404 for OFREP stop transport work until context/session/visibility reset; the client stays off;
 older SDKs can keep using the deprecated QA interface. No product repository or
 published npm package changes as part of this migration.
 

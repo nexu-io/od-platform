@@ -40,6 +40,7 @@ const bulk = (value: boolean, etag = '"one"') =>
   );
 
 beforeEach(() => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
   vi.stubGlobal("document", document);
   vi.stubGlobal("EventSource", MockStream);
@@ -50,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("isolates simultaneous product mounts and shell context, transport, reports and disposal", async () => {
@@ -122,13 +124,19 @@ it("refetches on SSE, polls with ETag after disconnect, reconnects to SSE and cl
   await tick();
   expect(client.getBoolean("probe")).toBe(true);
   const stream = instances[0]!;
-  send.mockResolvedValueOnce(bulk(false, '"two"'));
-  stream.event("refresh");
+  stream.event("connected");
   await tick();
+  expect(send).toHaveBeenCalledOnce();
+  send.mockResolvedValueOnce(bulk(false, '"two"'));
+  vi.spyOn(Math, "random").mockReturnValueOnce(0.5);
+  stream.event("refresh");
+  await tick(149);
+  expect(send).toHaveBeenCalledOnce();
+  await tick(1);
   expect(client.getBoolean("probe")).toBe(false);
   expect(listener).toHaveBeenCalledTimes(2);
   send.mockImplementation(
-    async () => new Response(null, { status: 304, headers: { ETag: '"two"' } }),
+    async () => new Response(null, { status: 304, headers: { ETag: 'W/"two"' } }),
   );
   stream.event("error");
   await tick();
@@ -184,4 +192,47 @@ it("fails closed on a stalled request, account change, malformed response and vi
   expect(vi.getTimerCount()).toBe(0);
   await client.dispose();
   expect(host.activeSubscriptions()).toBe(0);
+});
+
+it("stops permanently on an old or non-Test gateway until the mount context restarts", async () => {
+  const report = vi.fn<(event: FeatureEvaluation) => void>();
+  send.mockResolvedValue(new Response(null, { status: 404 }));
+  const client = await createShellFeatures({ report });
+  await tick();
+  expect(client.getBoolean("probe")).toBe(false);
+  expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "DISABLED" }));
+  expect(vi.getTimerCount()).toBe(0);
+  expect(instances[0]?.closed).toBe(true);
+  await tick(20_000);
+  expect(send).toHaveBeenCalledOnce();
+  await client.dispose();
+});
+
+it("times out a silent SSE, expires the local lease and reuses a cleaned domain slot", async () => {
+  const slots = vi.spyOn(OpenFeature, "setProviderAndWait");
+  send.mockResolvedValueOnce(bulk(true));
+  const client = await createShellFeatures({ context: { name: "first" } });
+  const firstDomain = slots.mock.calls[0]?.[0];
+  await tick();
+  expect(client.getBoolean("probe")).toBe(true);
+  send.mockReturnValue(new Promise<Response>(() => {}));
+  await tick(4_000);
+  expect(instances[0]?.closed).toBe(true);
+  expect(client.getBoolean("probe")).toBe(true);
+  await tick(999);
+  expect(client.getBoolean("probe")).toBe(true);
+  await tick(1);
+  expect(client.getBoolean("probe")).toBe(false);
+  const disposing = client.dispose();
+  expect(client.dispose()).toBe(disposing);
+  await disposing;
+  expect(vi.getTimerCount()).toBe(0);
+  send.mockResolvedValueOnce(bulk(false));
+  const second = await createShellFeatures({ context: { name: "second" } });
+  expect(slots.mock.lastCall?.[0]).toBe(firstDomain);
+  expect(second.getContext()).toEqual({ name: "second" });
+  expect(client.getContext()).toEqual({});
+  await tick();
+  expect(second.getBoolean("probe")).toBe(false);
+  await second.dispose();
 });

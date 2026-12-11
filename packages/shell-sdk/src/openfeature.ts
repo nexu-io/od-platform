@@ -40,6 +40,7 @@ async function mountFeatures(
   const domain = freeDomains.pop() ?? `${prefix}${++nextDomain}`;
   const listeners = new Set<() => void>();
   let disposed = false;
+  let disposal: Promise<void> | undefined;
   let context = { ...options.context };
   function changed() {
     for (const listener of listeners) {
@@ -68,7 +69,13 @@ async function mountFeatures(
     resolveNumberEvaluation: mismatch,
     resolveObjectEvaluation: mismatch,
   };
-  await OpenFeature.setProviderAndWait(domain, provider, { ...context, product });
+  try {
+    await OpenFeature.setProviderAndWait(domain, provider, { ...context, product });
+  } catch (error) {
+    await OpenFeature.setProviderAndWait(domain, NOOP_PROVIDER, {});
+    freeDomains.push(domain);
+    throw error;
+  }
   const client = OpenFeature.getClient(domain);
   const hook: Hook = {
     finally(hookContext, details) {
@@ -118,6 +125,7 @@ async function mountFeatures(
     async setContext(next) {
       if (disposed) return;
       transport.stop();
+      if (disposed) return;
       context = { ...next };
       await OpenFeature.setContext(domain, { ...context, product });
       if (!disposed) restart();
@@ -127,8 +135,8 @@ async function mountFeatures(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async dispose() {
-      if (disposed) return;
+    dispose() {
+      if (disposal) return disposal;
       disposed = true;
       listeners.clear();
       transport.stop();
@@ -137,8 +145,10 @@ async function mountFeatures(
         document.removeEventListener("visibilitychange", restart);
       unsubscribe();
       client.clearHooks();
-      await OpenFeature.setProviderAndWait(domain, NOOP_PROVIDER, {});
-      freeDomains.push(domain);
+      disposal = OpenFeature.setProviderAndWait(domain, NOOP_PROVIDER, {}).then(() => {
+        freeDomains.push(domain);
+      });
+      return disposal;
     },
   };
 }

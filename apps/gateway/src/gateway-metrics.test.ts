@@ -150,3 +150,13 @@ it("emits bounded synthetic pipeline results and timing only after authorized wr
   ).toEqual([2]);
   expect(samples(metrics, "od_traffic_drill_last_write_timestamp_seconds")).toHaveLength(1);
 });
+
+it("renders separate bounded flag admission and in-memory evaluation histograms", () => {
+  const metrics = new GatewayMetrics();
+  metrics.featureTiming("admission", 35);
+  metrics.featureTiming("evaluation", 0.5);
+  expect(samples(metrics, "od_feature_duration_seconds_count")).toEqual([
+    'od_feature_duration_seconds_count{service="od-gateway",phase="admission"} 1',
+    'od_feature_duration_seconds_count{service="od-gateway",phase="evaluation"} 1',
+  ]);
+});

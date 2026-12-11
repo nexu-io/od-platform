@@ -31,7 +31,12 @@ function sameOrigin(request: Request) {
 }
 
 async function namespace(request: Request) {
-  if (!request.headers.get("content-type")?.startsWith("application/json") || !request.body) return;
+  if (
+    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
+      "application/json" ||
+    !request.body
+  )
+    return;
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
   let body = "";
@@ -88,14 +93,18 @@ export function registerFeatureOfrep(
         return undefined;
       });
       timing?.("admission", performance.now() - started);
-      const evaluationStarted = performance.now();
-      const decision =
-        admitted?.statisticsConsent === true && admitted.subject.kind === "account"
-          ? await service
-              ?.evaluate({ accountId: admitted.subject.id, organizations: [] })
-              .catch(() => ({ value: false, reason: "ERROR" as const }))
-          : undefined;
-      timing?.("evaluation", performance.now() - evaluationStarted);
+      const decision = await (async () => {
+        if (!service || admitted?.statisticsConsent !== true || admitted.subject.kind !== "account")
+          return undefined;
+        const evaluationStarted = performance.now();
+        try {
+          return await service.evaluate({ accountId: admitted.subject.id, organizations: [] });
+        } catch {
+          return { value: false, reason: "ERROR" as const };
+        } finally {
+          timing?.("evaluation", performance.now() - evaluationStarted);
+        }
+      })();
       flags = [
         {
           key: FEATURE_PROBE,
@@ -108,7 +117,9 @@ export function registerFeatureOfrep(
     const body = JSON.stringify({ flags });
     const etag = `"${createHash("sha256").update(body).digest("base64url")}"`;
     const responseHeaders = { ...headers, ETag: etag };
-    if (request.headers.get("if-none-match") === etag) return c.body(null, 304, responseHeaders);
+    const validators = request.headers.get("if-none-match")?.split(",") ?? [];
+    if (validators.some((tag) => tag.trim().replace(/^W\//u, "") === etag || tag.trim() === "*"))
+      return c.body(null, 304, responseHeaders);
     return c.body(body, 200, { ...responseHeaders, "Content-Type": "application/json" });
   });
 
@@ -120,15 +131,23 @@ export function registerFeatureOfrep(
     c.header("X-Accel-Buffering", "no");
     streams++;
     const controller = new AbortController();
-    const deadline = AbortSignal.any([
-      controller.signal,
-      c.req.raw.signal,
-      AbortSignal.timeout(60_000),
-    ]);
+    const deadline = AbortSignal.any([controller.signal, c.req.raw.signal]);
+    const timer = setTimeout(() => controller.abort(), 60_000).unref();
     const response = streamSSE(c, async (stream) => {
-      stream.onAbort(() => controller.abort());
+      let released = false;
+      function release() {
+        if (released) return;
+        released = true;
+        clearTimeout(timer);
+        streams--;
+      }
+      stream.onAbort(() => {
+        controller.abort();
+        release();
+      });
       const abort = () => stream.abort();
       deadline.addEventListener("abort", abort, { once: true });
+      if (deadline.aborted) abort();
       try {
         let previous: string | undefined;
         let lastSent = -Infinity;
@@ -137,7 +156,12 @@ export function registerFeatureOfrep(
           const revision = service?.revision() ?? "unavailable";
           if (revision !== previous || performance.now() - lastSent >= 2_500) {
             await stream.writeSSE({
-              event: revision === previous ? "heartbeat" : "refresh",
+              event:
+                previous === undefined
+                  ? "connected"
+                  : revision === previous
+                    ? "heartbeat"
+                    : "refresh",
               data: "{}",
             });
             previous = revision;
@@ -149,7 +173,7 @@ export function registerFeatureOfrep(
         // fail-open: disconnection ends the stream; clients revalidate through OFREP.
       } finally {
         deadline.removeEventListener("abort", abort);
-        streams--;
+        release();
       }
     });
     response.headers.set("Cache-Control", headers["Cache-Control"]);

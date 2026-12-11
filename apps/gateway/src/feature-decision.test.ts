@@ -61,6 +61,7 @@ function gateway(testFeature?: TestFeatureInputs, deployment = "test", products 
 it("serves a closed non-cacheable decision before storage/identity wiring", async () => {
   const response = await gateway().request(FEATURE_PROBE_PATH);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Deprecation")).toMatch(/^@\d+$/);
   expect(response.headers.get("x-od-release")).toBe(releaseId);
   expect(await response.json()).toEqual({ value: false, reason: "DISABLED" });
 });
@@ -76,6 +77,8 @@ it.each(["prod", "staging", "gr-a", "local", ""])(
         : registry,
     );
     expect((await app.request(FEATURE_PROBE_PATH)).status).toBe(404);
+    expect((await app.request(batchRequest())).status).toBe(404);
+    expect((await app.request(FEATURE_EVENTS_PATH)).status).toBe(404);
   },
 );
 
@@ -267,6 +270,7 @@ it("evaluates the public namespace using trusted consent with conditional respon
     expect(response.status).toBe(304);
     expect(await response.text()).toBe("");
   }
+  expect((await batch(undefined, `"other", W/${etag}`)).status).toBe(304);
   expect(read).toHaveBeenCalledOnce();
   expect(timing).toHaveBeenCalledWith("admission", expect.any(Number));
   expect(timing).toHaveBeenCalledWith("evaluation", expect.any(Number));
@@ -311,7 +315,7 @@ it("notifies an SSE reader of a changed lease without serializing flag policy or
   const stream = response.body!.getReader();
   const next = async () => new TextDecoder().decode((await stream.read()).value);
   try {
-    expect(await next()).toBe("event: refresh\ndata: {}\n\n");
+    expect(await next()).toBe("event: connected\ndata: {}\n\n");
     initial.generation++;
     initial.kills.push(probe);
     source = registered(initial);
@@ -324,3 +328,49 @@ it("notifies an SSE reader of a changed lease without serializing flag policy or
     await stream.cancel();
   }
 }, 10_000);
+
+it("rejects cross-origin and malformed/oversized requests without calling consent", async () => {
+  const { app, consent } = batchGateway(async () => registered());
+  const request = (body: string, extra: Record<string, string> = {}) =>
+    app.request(OFREP_BULK_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "Application/JSON", ...extra },
+      body,
+    });
+  expect(
+    (await request('{"context":{"product":"motion"}}', { Origin: "https://outside.invalid" }))
+      .status,
+  ).toBe(403);
+  expect(
+    (await app.request(FEATURE_EVENTS_PATH, { headers: { "Sec-Fetch-Site": "cross-site" } }))
+      .status,
+  ).toBe(403);
+  for (const body of ["not JSON", "{}", '{"context":{"product":3}}', " ".repeat(4097)]) {
+    expect((await request(body)).status).toBe(400);
+  }
+  expect(consent).not.toHaveBeenCalled();
+  expect((await request('{"context":{"product":"game"}}')).status).toBe(200);
+});
+
+it("limits SSE connections and frees capacity when clients disconnect", async () => {
+  const app = gateway();
+  const streams = await Promise.all(
+    Array.from({ length: 128 }, () => app.request(FEATURE_EVENTS_PATH)),
+  );
+  expect(streams.every(({ status }) => status === 200)).toBe(true);
+  expect((await app.request(FEATURE_EVENTS_PATH)).status).toBe(429);
+  await Promise.all(streams.map((stream) => stream.body!.cancel()));
+  const reopened = await app.request(FEATURE_EVENTS_PATH);
+  expect(reopened.status).toBe(200);
+  await reopened.body!.cancel();
+});
+
+it("ends an SSE stream on gateway drain", async () => {
+  let draining = false;
+  const app = createGateway({ registry, deployment: "test", isDraining: () => draining });
+  const response = await app.request(FEATURE_EVENTS_PATH);
+  const stream = response.body!.getReader();
+  expect((await stream.read()).done).toBe(false);
+  draining = true;
+  expect((await stream.read()).done).toBe(true);
+});
