@@ -36,6 +36,7 @@ import {
 import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
+import type { ReleaseAudience } from "./pointers/model.ts";
 import { serveMotionFile } from "./motion-store.ts";
 import {
   registerPreviewRoutes,
@@ -79,6 +80,7 @@ export interface GatewayOptions {
   shellDir?: string;
   motionStore?: string;
   motionPointer?: CurrentPointerReader;
+  releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
   appStore?: string;
   appArchive?: AssetArchive;
   appPointers?: ReadonlyMap<string, CurrentPointerReader>;
@@ -168,8 +170,19 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
           () => gate ?? observation?.gate(request, eventTimeMs) ?? { trustedSynthetic: false },
         )
     : undefined;
+  const releaseAudience = options.deployment === "test" ? options.releaseAudience : undefined;
+  const audienceRequests = new WeakMap<Request, Request>();
   let visitorGate: ReturnType<typeof registerVisitorConsent>;
   app.use(async (c, next) => {
+    if (
+      releaseAudience &&
+      c.req.method === "GET" &&
+      c.req.header("Sec-Fetch-Dest") === "document" &&
+      acceptsHtml(c.req.header("Accept")) &&
+      c.req.header("DNT") !== "1" &&
+      c.req.header("Sec-GPC") !== "1"
+    )
+      audienceRequests.set(c.req.raw, c.req.raw.clone());
     const control = c.req.path === SYNTHETIC_SESSION_CONTROL_PATH;
     const handleDrill = options.isDraining?.() ? undefined : controller;
     const controlEligible =
@@ -531,6 +544,28 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       ...options.shellHeaders,
       assetArchive: options.assetArchive,
       releaseId: options.releaseId,
+      ...(releaseAudience && {
+        releaseAudience: async (request: Request) => {
+          const original = audienceRequests.get(request);
+          if (!original) return;
+          const deadline = AbortSignal.timeout(1_500);
+          try {
+            return await Promise.race([
+              releaseAudience(
+                new Request(original, {
+                  signal: AbortSignal.any([request.signal, deadline]),
+                }),
+              ),
+              new Promise<undefined>((resolve) =>
+                deadline.addEventListener("abort", () => resolve(undefined), { once: true }),
+              ),
+            ]);
+          } catch {
+            console.warn("od-platform gateway: release audience unavailable");
+            return undefined;
+          }
+        },
+      }),
     };
     const fullShell = serveShell<GatewayEnv>(
       options.shellDir,

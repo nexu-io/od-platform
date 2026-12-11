@@ -159,11 +159,47 @@ directory as `--store` in the management CLI. Its remote-capable shell must
 have the approved host metadata. Non-Motion assets use
 `/__od/releases/<app>/<version>/<file>`. A document binds all selected graphs
 in one import map and each App's release script carries its observed generation.
-A Game pointer read failure expires the last validated graph after five
-seconds; no packaged fallback is substituted. On other App documents, an
-unavailable Game binding prevents loading Game without disabling Motion.
-A kill changes future document bindings to the approved fallback; old
-documents continue to reference their retained immutable graphs.
+DynamoDB-backed App pointers (including Motion) share a two-second background
+refresh and a hard five-second lease measured from read start. Reads are
+strongly consistent; lower generations and conflicting same-generation
+contents cannot renew a lease. The first document after cold start or idle
+may wait for a bounded refresh. On a failed read, an existing lease may be
+used until expiry. An expired candidate-capable pointer selects only the
+previously validated stable graph (or emergency fallback on a known kill);
+an ordinary expired non-killed pointer without a candidate yields 503 when
+its graph is required. A confirmed newer revision invalidates the previous
+snapshot before graph validation. No unapproved packaged graph is substituted
+for other Apps. On other App documents, an unavailable binding prevents
+loading that App without disabling the available ones. The legacy Motion
+file pointer behavior, including its B4 fallback, is unchanged.
+
+Candidate selection on each new document applies kill first, then requires
+effective statistics consent and a verified subject. Internal account or
+country allowlist matches select the candidate before percentage. Otherwise
+SHA-256 of the JSON array `[rolloutId, subject.kind, subject.id]` supplies a
+big-endian unsigned 32-bit bucket; its fraction is compared with the integer
+weight divided by 100. Account and visitor subjects inhabit distinct
+namespaces. Changing weight alone never moves admitted subjects out when
+raising it; a guard must set kill to stop targeted cohorts as well as
+percentage cohorts. A candidate graph must pass the same independent host
+and version validation as the baseline. Invalid candidates leave only the
+validated baseline available.
+
+The gateway's Test-only `releaseAudience` injection boundary accepts
+verified effective consent, an account (preferred if verified signed in) or
+visitor subject, and optional trusted targeting attributes. The resolver is
+called lazily at most once per full document; DNT/GPC and missing, failed or
+unconfigured authority leave only the stable or kill fallback selection.
+Do not infer identity, internal eligibility, country eligibility or consent
+from arbitrary request headers or cookies. The fixed Test executable does
+not yet have a shared actual-user consent/identity authority; its existing
+synthetic consent rehearsal is intentionally not reused as one. Enable
+candidate admission only after an approved authority is wired, and verify
+both replicas against the same authority and committed pointer generation.
+Identity changes take effect on the next full document. The import map,
+release script, preloads and styles bind the same immutable release;
+old documents and deferred assets retain their original URLs across guard
+changes.
 
 Fixed Test can instead set `OD_APP_ARCHIVE_PREFIX=app-releases/test/`
 with the existing Test shell asset archive bucket and region, omitting
