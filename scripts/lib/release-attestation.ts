@@ -15,11 +15,13 @@ export async function verifyReleaseAttestation(
   release: MotionRelease,
 ) {
   const signer =
-    environment === STAGING_ENV && [MOTION_PRODUCT, GAME_PRODUCT].includes(app)
-      ? "publish-staging-release"
+    environment === STAGING_ENV
+      ? [MOTION_PRODUCT, GAME_PRODUCT].includes(app)
+        ? "publish-staging-release"
+        : undefined
       : app === "design"
         ? "publish-design-test"
-        : [MOTION_PRODUCT, GAME_PRODUCT].includes(app)
+        : app === MOTION_PRODUCT
           ? "ci"
           : undefined;
   if (!signer) throw new Error("No trusted build workflow for this App release");

@@ -28,7 +28,9 @@ platform build, not a signature from the product repository.
 - Gateway Orbit registration (including auto-publication to fixed Test) verifies
   the exact image digest and platform source SHA before calling Orbit. The legacy
   bootstrap path does not exempt the old RC from verification. Rebuild reviewed
-  main rather than attempting to register a pre-attestation image.
+  main rather than attempting to register a pre-attestation image. The signer
+  identity covers all gateway build variants; the protected workflow's existing
+  Motion and remote-host admission checks select the allowed variant for each target.
 - The independent release descriptor `release.json` covers the release identity,
   mount manifest and every public file hash. Download the graph from the trusted
   CI run or immutable archive, preserve the descriptor bytes, and use the release

@@ -273,4 +273,5 @@ jobs:
           gh attestation verify "$RUNNER_TEMP/motion-independent-release/motion-release/release.json" \
             --repo nexu-io/od-platform \
             --cert-identity https://github.com/nexu-io/od-platform/.github/workflows/ci.yml@refs/heads/main \
-            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+            --predicate-type https://slsa.dev/provenance/v1

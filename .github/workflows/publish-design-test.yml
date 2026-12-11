@@ -123,7 +123,8 @@ jobs:
           subject-path: |
             ${{ runner.temp }}/design-artifacts/image.tar
             ${{ runner.temp }}/design-artifacts/build.json
-            ${{ runner.temp }}/design-artifacts/*/release.json
+            ${{ runner.temp }}/design-artifacts/candidate/release.json
+            ${{ runner.temp }}/design-artifacts/fallback/release.json
 
   publish:
     if: inputs.publish && github.ref == 'refs/heads/main'

@@ -70,7 +70,7 @@ def accepted_artifact(pr, sha, run, artifact, workflow_id):
     with tempfile.TemporaryDirectory(prefix="od-preview-attestation-") as directory:
         subject = Path(directory) / "od-frontend-preview.zip"
         subject.write_bytes(archive)
-        call("gh", "attestation", "verify", str(subject), "--repo", REPO,
+        call("gh", "attestation", "verify", str(subject), "--hostname", "github.com", "--repo", REPO,
              "--cert-identity", f"https://github.com/{REPO}/.github/workflows/pr-preview-build.yml@refs/heads/main",
              "--source-ref", "refs/heads/main", "--source-digest", build["head_sha"],
              "--deny-self-hosted-runners", "--predicate-type", "https://slsa.dev/provenance/v1")

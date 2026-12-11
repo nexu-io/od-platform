@@ -131,7 +131,9 @@ jobs:
         with:
           create-storage-record: false
           subject-path: |
-            ${{ runner.temp }}/staging-release/graphs/*/release.json
+            ${{ runner.temp }}/staging-release/graphs/motion/release.json
+            ${{ runner.temp }}/staging-release/graphs/game-previous/release.json
+            ${{ runner.temp }}/staging-release/graphs/game-n/release.json
             ${{ runner.temp }}/staging-release/graphs/receipt.json
       - name: Verify the signed staging image, graph descriptors and receipt
         env:

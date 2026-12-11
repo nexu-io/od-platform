@@ -768,29 +768,69 @@ it("refreshes installed stable graphs, validates host approval, and retains only
   }
 });
 
-it("manages a Game release separately, rejecting cross-app artifacts and unverified fallback", async () => {
-  using temp = tempDirectory("od-game-release-");
+it("manages a Design release separately, rejecting cross-app artifacts and unverified fallback", async () => {
+  using temp = tempDirectory("od-design-release-");
   const shellDir = join(temp.path, "shell");
-  const store = join(temp.path, "game");
+  const store = join(temp.path, "design");
   const registryFile = join(temp.path, "registry.json");
   await host(shellDir, "19.2.9");
   await writeJson(registryFile, {
     ...registry,
-    products: [...registry.products, { name: "game", serviceUrl: "http://game.example" }],
-    appDelivery: ["game"],
+    products: [...registry.products, { name: "design", serviceUrl: "http://design.example" }],
+    appDelivery: ["design"],
   });
   const motion = await artifact(temp.path, body);
-  const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
-  const a = await artifact(temp.path, gameBody);
-  const b = await artifact(temp.path, { ...gameBody, source: "b".repeat(40) });
+  const designBody = { ...body, manifest: { ...body.manifest, name: "design" } };
+  const a = await artifact(temp.path, designBody);
+  const b = await artifact(temp.path, { ...designBody, source: "b".repeat(40) });
   const run = (...args: string[]) =>
     spawnSync(
       process.execPath,
-      ["scripts/releases/motion-release.ts", ...args, "--app", "game", "--store", store],
-      { encoding: "utf8", env: fixtureEnv },
+      ["scripts/releases/motion-release.ts", ...args, "--app", "design", "--store", store],
+      { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_SIGNER: "publish-design-test" } },
     );
   const install = (artifactDir: string) => run("install", "--artifact", artifactDir);
   expect(install(motion.artifactDir).status).toBe(1);
+  const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
+  const game = await artifact(temp.path, gameBody);
+  const stagingGameBody = { ...gameBody, environment: "staging", hostFingerprint: "f".repeat(64) };
+  const stagingGame = await artifact(temp.path, stagingGameBody);
+  const installGame = (artifactDir: string, environment: string, signer: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        "scripts/releases/motion-release.ts",
+        "install",
+        "--artifact",
+        artifactDir,
+        "--app",
+        "game",
+        "--environment",
+        environment,
+        "--store",
+        join(temp.path, "game"),
+      ],
+      { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_SIGNER: signer } },
+    );
+  const unsignedGame = installGame(game.artifactDir, "test", "ci");
+  expect(unsignedGame.status).toBe(1);
+  expect(unsignedGame.stderr).toContain("No trusted build workflow");
+  expect(installGame(stagingGame.artifactDir, "staging", "publish-staging-release").status).toBe(0);
+  const stagingDesignBody = {
+    ...designBody,
+    environment: "staging",
+    hostFingerprint: "f".repeat(64),
+  };
+  const stagingDesign = await artifact(temp.path, stagingDesignBody);
+  const wrongEnvironment = run(
+    "install",
+    "--artifact",
+    stagingDesign.artifactDir,
+    "--environment",
+    "staging",
+  );
+  expect(wrongEnvironment.status).toBe(1);
+  expect(wrongEnvironment.stderr).toContain("No trusted build workflow");
   expect(install(a.artifactDir).status).toBe(0);
   expect(install(b.artifactDir).status).toBe(0);
   const activate = (generation: number, from: string, to: string, ...extra: string[]) =>
@@ -813,7 +853,7 @@ it("manages a Game release separately, rejecting cross-app artifacts and unverif
       "--actor",
       "test",
       "--reason",
-      "game rollback",
+      "design rollback",
       ...extra,
     );
   expect(activate(0, "b4", b.version).status).toBe(1);
@@ -822,7 +862,7 @@ it("manages a Game release separately, rejecting cross-app artifacts and unverif
   expect(activate(1, b.version, a.version).status).toBe(0);
   const status = JSON.parse(run("status", "--environment", "local").stdout);
   expect(status).toMatchObject({
-    app: "game",
+    app: "design",
     generation: 2,
     stable: a.version,
     emergencyFallback: a.version,

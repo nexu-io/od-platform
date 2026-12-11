@@ -133,4 +133,5 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > "$archive"
           gh attestation verify "$archive" --repo nexu-io/od-platform \
             --cert-identity https://github.com/nexu-io/od-platform/.github/workflows/pr-preview-build.yml@refs/heads/main \
-            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+            --predicate-type https://slsa.dev/provenance/v1

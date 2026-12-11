@@ -64,7 +64,7 @@ class PublisherTests(unittest.TestCase):
                 return original_call(*args,data=data)
             if args[:3] == ("gh", "attestation", "verify"):
                 self.assertEqual(Path(args[3]).read_bytes(), archive.getvalue())
-                self.assertEqual(args[4:], ("--repo", repo, "--cert-identity",
+                self.assertEqual(args[4:], ("--hostname", "github.com", "--repo", repo, "--cert-identity",
                     f"https://github.com/{repo}/.github/workflows/pr-preview-build.yml@refs/heads/main", "--source-ref", "refs/heads/main",
                     "--source-digest", source, "--deny-self-hosted-runners", "--predicate-type",
                     "https://slsa.dev/provenance/v1"))
