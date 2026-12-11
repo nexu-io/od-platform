@@ -25,7 +25,13 @@ it("enforces fixed Test with separate role, Access audience and mounted config",
   }))
     vi.stubEnv(name, value);
   expect(readStatisticsConsentSettings()?.roleArn).toBe(roleArn);
-  vi.stubEnv("OD_DESIGN_TEST_ACCESS_AUDIENCE", "a".repeat(64));
+  vi.stubEnv("OD_DESIGN_TEST_ACCESS_AUDIENCE", " " + "a".repeat(64));
+  expect(() => readStatisticsConsentSettings()).toThrow("Invalid Test statistics consent settings");
+  vi.stubEnv("OD_DESIGN_TEST_ACCESS_AUDIENCE", "");
+  vi.stubEnv("AWS_ROLE_ARN", " " + roleArn);
+  expect(() => readStatisticsConsentSettings()).toThrow("Invalid Test statistics consent settings");
+  vi.stubEnv("AWS_ROLE_ARN", "");
+  vi.stubEnv("AWS_WEB_IDENTITY_TOKEN_FILE", " ");
   expect(() => readStatisticsConsentSettings()).toThrow("Invalid Test statistics consent settings");
   vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
   expect(readStatisticsConsentSettings()).toBeUndefined();

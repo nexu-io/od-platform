@@ -491,7 +491,14 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         customFetch(request) {
           setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
           stripPrPreviewRequest(request.headers);
-          if (statisticsConsent) request.headers.delete("cf-access-jwt-assertion");
+          if (statisticsConsent) {
+            request.headers.delete("cf-access-jwt-assertion");
+            request.headers.delete("cf-access-authenticated-user-email");
+            filterCookies(
+              request.headers,
+              (pair) => cookieName(pair).toLowerCase() !== "cf_authorization",
+            );
+          }
           request.headers.delete("x-od-statistics-choice");
           request.headers.delete("x-od-statistics-revision");
           const requestId = gatewayRequestId(c);

@@ -374,20 +374,21 @@ export function readStatisticsConsentSettings() {
     enabled !== "1" ||
     !roleArn ||
     !/^arn:aws:iam::[0-9]{12}:role\/refly-test-od-statistics-consent$/u.test(roleArn) ||
-    !webIdentityTokenFile ||
+    !webIdentityTokenFile?.trim() ||
+    webIdentityTokenFile.trim() !== webIdentityTokenFile ||
     !configFile ||
     !configFile.startsWith("/") ||
     !issuer ||
     !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/u.test(issuer) ||
     !audience ||
     !/^[a-f0-9]{64}$/u.test(audience) ||
-    audience === process.env.OD_DESIGN_TEST_ACCESS_AUDIENCE ||
+    audience === process.env.OD_DESIGN_TEST_ACCESS_AUDIENCE?.trim() ||
     [
       process.env.AWS_ROLE_ARN,
       process.env.OD_POINTER_DDB_READ_ROLE_ARN,
       process.env.OD_FEATURE_DDB_READ_ROLE_ARN,
       process.env.OD_PR_PREVIEW_ROLE_ARN,
-    ].includes(roleArn)
+    ].some((role) => role?.trim() === roleArn)
   )
     throw new Error("Invalid Test statistics consent settings");
   return { roleArn, webIdentityTokenFile, configFile, issuer, audience };

@@ -125,13 +125,14 @@ export function createStatisticsConsent(settings: Settings) {
         values[0].slice(STATISTICS_CONSENT_COOKIE.length + 1),
         time,
       );
-      if (!visitor) throw new Error("Invalid visitor cookie");
-      return {
-        subject: { kind: "visitor", id: visitor.id } as Subject,
-        issuedAt: visitor.issuedAt,
-        expiresAt: visitor.expiresAt,
-        cookie: undefined,
-      };
+      if (visitor)
+        return {
+          subject: { kind: "visitor", id: visitor.id } as Subject,
+          issuedAt: visitor.issuedAt,
+          expiresAt: visitor.expiresAt,
+          cookie: undefined,
+        };
+      if (!issueVisitor) return;
     }
     if (!issueVisitor) return;
     const id = keys.newVisitor();

@@ -26,7 +26,7 @@ async function limitedIdentity(response: Response) {
     !response.headers.get("content-type")?.startsWith("application/json") ||
     !response.body
   ) {
-    void response.body?.cancel();
+    void response.body?.cancel().catch(() => undefined);
     return;
   }
   const reader = response.body.getReader();

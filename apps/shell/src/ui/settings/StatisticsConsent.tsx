@@ -41,10 +41,12 @@ export function StatisticsConsent({ fallback }: { fallback: ReactNode }) {
     try {
       await api.write(granted, status.revision, controller.signal);
       if (controller.signal.aborted) return;
-      if (granted) tracking.setConsent(true);
       const current = await api.read(controller.signal);
       if (!current || current.granted !== granted) throw new Error("Choice not confirmed");
-      if (!controller.signal.aborted) setStatus(current);
+      if (!controller.signal.aborted) {
+        if (granted) tracking.setConsent(true);
+        setStatus(current);
+      }
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     } finally {

@@ -22,7 +22,7 @@ Test host only. It does not enable production release cohorts.
   visitor identity on a later choice. Account and visitor namespaces are disjoint; never migrate
   consent between them. Signing key rotation does not change the store lookup key or cohort.
 - `GET /__od/statistics-consent/v1` from the same origin returns only `granted`, `blocked` and
-  a five-minute opaque revision challenge. No account/visitor ID or credential is in the JSON.
+  a five-minute opaque revision challenge. No account/visitor ID or session credential is in the JSON.
   `POST` to the same path requires the exact Test Origin, same-origin fetch metadata, no
   query/body, and the explicit choice header (`x-od-statistics-choice: grant|revoke`) and
   revision challenge (`x-od-statistics-revision`). The challenge binds the resolved subject and

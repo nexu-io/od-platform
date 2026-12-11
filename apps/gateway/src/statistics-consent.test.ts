@@ -24,7 +24,7 @@ import { consentKeys, choiceLifetimeMs, consentLifetimeMs } from "./statistics-c
 const url = STATISTICS_CONSENT_ORIGIN + STATISTICS_CONSENT_PATH;
 const registry = {
   products: [{ name: MOTION_PRODUCT, serviceUrl: "http://session.invalid" }],
-  sharedSessionCookies: { [MOTION_PRODUCT]: "om_session" },
+  sharedSessionCookies: { [MOTION_PRODUCT]: "om_session", other: "other_session" },
   isolatedSessionCookiePrefixes: { game: "isolated_" },
 };
 
@@ -168,6 +168,11 @@ it("uses a distinct, shared rotating signing ring; never admits an unconsented v
   const renewed = responseCookie(await b.choice(choose(signed, fresh.revision)));
   advance(consentLifetimeMs - 1_000);
   expect(await b.audience(browserRequest(renewed))).toBeUndefined();
+  const replacement = await b.choice(choose(renewed));
+  expect((await state(replacement)).granted).toBe(false);
+  const rotated = responseCookie(replacement);
+  expect(rotated).not.toBe(renewed);
+  expect(await a.audience(browserRequest(rotated))).toBeUndefined();
 });
 
 it("does not associate visitor, authenticated account, switched account, or invalid session", async () => {
@@ -210,6 +215,7 @@ it("does not associate visitor, authenticated account, switched account, or inva
   expect(await b.audience(browserRequest(first + "; " + visitor))).toBeUndefined();
   expect(await b.audience(browserRequest("om_session=other; " + visitor))).toBeUndefined();
   expect(await b.audience(browserRequest(visitor + "; isolated_session=other"))).toBeUndefined();
+  expect(await b.audience(browserRequest(visitor + "; other_session=other"))).toBeUndefined();
   expect(await b.audience(browserRequest(visitor))).toMatchObject({ subject: { kind: "visitor" } });
   expect(await a.audience(browserRequest())).toBeUndefined();
   expect(rows.size).toBe(2);
@@ -341,7 +347,8 @@ it("accepts a bodyless POST through the production Node request listener and pro
     const response = await send(
       new Request(STATISTICS_CONSENT_ORIGIN + "/auth/me", {
         headers: {
-          Cookie: signed,
+          Cookie: signed + "; CF_Authorization=fixture",
+          "cf-access-authenticated-user-email": "fixture",
           "cf-access-jwt-assertion": "fixture",
           "x-od-statistics-revision": initial.revision,
         },
@@ -352,6 +359,7 @@ it("accepts a bodyless POST through the production Node request listener and pro
     const forwarded = upstream.mock.calls[0]![0];
     expect(forwarded.headers.get("cookie")).toBeNull();
     expect(forwarded.headers.get("cf-access-jwt-assertion")).toBeNull();
+    expect(forwarded.headers.get("cf-access-authenticated-user-email")).toBeNull();
     expect(forwarded.headers.get("x-od-statistics-revision")).toBeNull();
   } finally {
     server.closeAllConnections();
