@@ -254,6 +254,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     try {
       if (!(await options.designTest(request))) return false;
     } catch {
+      // fail-open: Keep the ordinary shell available; Design itself remains denied.
       return false;
     }
     admittedDesign.add(request);
