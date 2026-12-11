@@ -72,7 +72,7 @@ const documentPatterns = [...productDocuments, ...legacyDocuments];
 const recognizedDocument = (path: string, motion = true) =>
   motion && documentPatterns.some((pattern) => pattern.test(path));
 
-function namespace(path: string, nativeGame: boolean) {
+function namespace(path: string, nativeGame: boolean, otherProduct: boolean) {
   const [, first = "", second = ""] = path.toLowerCase().split("/", 3);
   if (
     first === "motion-api" ||
@@ -84,6 +84,7 @@ function namespace(path: string, nativeGame: boolean) {
   if (first === "oauth" || first === ".well-known") return "oauth";
   if (first === "auth" || first === "connect") return "auth";
   if (isPrPreviewPath(path)) return "preview";
+  if (otherProduct) return "product_web";
   if (gameFamily.test(path)) return nativeGame ? "product_web" : "motion_web";
   if (
     path.startsWith(MOTION_RELEASES_PATH) ||
@@ -109,7 +110,11 @@ export function routeIntent(
 ) {
   const nativeGame = game === "native" && isProductRoute(GAME_PRODUCT, documentPath);
   const gameAuth = game === "native" && isGameAuthPath(documentPath);
-  const group = namespace(path, nativeGame);
+  const otherProduct = enabledProducts?.find(
+    (name) =>
+      name !== migration.product && name !== GAME_PRODUCT && isProductRoute(name, documentPath),
+  );
+  const group = namespace(path, nativeGame, Boolean(otherProduct));
   const readable = method === "GET" || method === "HEAD";
   const registered =
     (gameAuth ? "proxy.game_auth" : undefined) ??
@@ -134,7 +139,7 @@ export function routeIntent(
     documentEligible &&
     (isShellPage(documentPath) ||
       (!documentPath.includes("//") &&
-        (recognizedDocument(documentPath, motion) || nativeGame || registeredProduct)) ||
+        (recognizedDocument(documentPath, motion) || nativeGame || otherProduct)) ||
       (motion && documentPath === "/motion"));
   const exactEligible =
     path === VISITOR_CONSENT_PATH ? method === "POST" : readable || exact?.startsWith("proxy.");
@@ -144,7 +149,9 @@ export function routeIntent(
       (readable && gameProxy ? "proxy.game" : readable && knownDocument ? "shell.document" : null));
   const product =
     group === "product_web" || gameAuth || (gameFixture && path === GAME_FIXTURE_MODULE)
-      ? GAME_PRODUCT
+      ? otherProduct
+        ? boundedProduct(otherProduct)
+        : GAME_PRODUCT
       : ["motion_api", "motion_web", "auth", "mcp", "oauth"].includes(group) ||
           path.startsWith(MOTION_RELEASES_PATH) ||
           legacyAsset(path)
