@@ -50,11 +50,14 @@ The deadline covers identity and grant storage together. The existing document b
 once per navigation, so a confirmed withdrawal affects the next full navigation; already
 delivered immutable graphs remain unchanged.
 
-The existing Privacy settings page reads explicit authority state when admitted in Test.
-It does not turn a legacy unset/default-allowed local preference into a grant. Selection and
-withdrawal require user action; failures are surfaced and can be retried. When the authority is
-disabled or the browser is outside the approved scope, existing tracking preference behavior is
-retained.
+The existing Privacy settings page always retains the local usage-data tracking control.
+When admitted in Test, a separate, explicitly labeled Test release-selection control reads the
+server authority state. The local tracking preference and release-selection choice have distinct
+scopes: neither control silently changes the other, and a legacy unset/default-allowed local
+preference never becomes a server grant. Release-selection grant and withdrawal require user
+action; failures are surfaced and can be retried. Local tracking can be opted out even when
+release-selection consent is absent, expired, loading, or unavailable. When the authority is
+disabled or the browser is outside the approved scope, only the existing tracking control is shown.
 
 ## Test-only runtime registration
 

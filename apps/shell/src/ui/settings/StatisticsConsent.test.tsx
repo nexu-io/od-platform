@@ -33,6 +33,8 @@ vi.mock("../context.ts", async () => ({
 
 afterEach(() => {
   vi.resetAllMocks();
+  mocks.session.loading = false;
+  mocks.session.busy = false;
   vi.unstubAllGlobals();
 });
 
@@ -43,11 +45,11 @@ async function mount() {
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => root.render(<PrivacySettings />));
-  const input = () => container.querySelector<HTMLInputElement>("input")!;
+  const input = (index = 1) => container.querySelectorAll<HTMLInputElement>("input")[index]!;
   return {
     container,
     input,
-    click: () => act(async () => input().click()),
+    click: (index = 1) => act(async () => input(index).click()),
     async cleanup() {
       await act(async () => root.unmount());
       container.remove();
@@ -63,15 +65,16 @@ it("renders unchecked despite the legacy default and confirms explicit grant and
   mocks.write.mockResolvedValue(undefined);
   const view = await mount();
   try {
+    expect(view.input(0).checked).toBe(true);
     expect(view.input().checked).toBe(false);
     expect(mocks.write).not.toHaveBeenCalled();
     await view.click();
     expect(mocks.write).toHaveBeenCalledWith(true, "initial", expect.any(AbortSignal));
-    expect(mocks.setConsent).toHaveBeenLastCalledWith(true);
+    expect(mocks.setConsent).not.toHaveBeenCalled();
     expect(view.input().checked).toBe(true);
     await view.click();
     expect(mocks.write).toHaveBeenLastCalledWith(false, "next", expect.any(AbortSignal));
-    expect(mocks.setConsent).toHaveBeenLastCalledWith(false);
+    expect(mocks.setConsent).not.toHaveBeenCalled();
     expect(view.input().checked).toBe(false);
   } finally {
     await view.cleanup();
@@ -98,7 +101,50 @@ it("retains legacy settings when the authority is not enabled", async () => {
   mocks.read.mockResolvedValue(null);
   const view = await mount();
   try {
-    expect(view.input().checked).toBe(true);
+    expect(view.input(0).checked).toBe(true);
+    expect(view.container.querySelectorAll("input")).toHaveLength(1);
+    expect(mocks.write).not.toHaveBeenCalled();
+  } finally {
+    await view.cleanup();
+  }
+});
+
+it("keeps local tracking opt-out available without granting release consent", async () => {
+  mocks.read.mockResolvedValue({ granted: false, blocked: false, revision: "initial" });
+  const view = await mount();
+  try {
+    expect(view.input(0).checked).toBe(true);
+    expect(view.input().checked).toBe(false);
+    await view.click(0);
+    expect(mocks.setConsent).toHaveBeenCalledWith(false);
+    expect(mocks.write).not.toHaveBeenCalled();
+  } finally {
+    await view.cleanup();
+  }
+});
+
+it("retains the local tracking control when the authority cannot be read", async () => {
+  mocks.read.mockRejectedValue(new Error("unavailable"));
+  const view = await mount();
+  try {
+    expect(view.input(0).disabled).toBe(false);
+    expect(view.input().disabled).toBe(true);
+    await view.click(0);
+    expect(mocks.setConsent).toHaveBeenCalledWith(false);
+    expect(mocks.write).not.toHaveBeenCalled();
+  } finally {
+    await view.cleanup();
+  }
+});
+
+it("keeps local opt-out available while the account identity is loading", async () => {
+  mocks.session.loading = true;
+  const view = await mount();
+  try {
+    expect(view.container.querySelectorAll("input")).toHaveLength(1);
+    await view.click(0);
+    expect(mocks.setConsent).toHaveBeenCalledWith(false);
+    expect(mocks.read).not.toHaveBeenCalled();
     expect(mocks.write).not.toHaveBeenCalled();
   } finally {
     await view.cleanup();

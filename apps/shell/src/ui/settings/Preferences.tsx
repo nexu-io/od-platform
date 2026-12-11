@@ -82,14 +82,11 @@ export function PrivacySettings() {
   const { account, loading, busy } = useSyncExternalStore(session.subscribe, session.snapshot);
   return (
     <div className="od-settings__card">
-      {window.location.origin === STATISTICS_CONSENT_ORIGIN ? (
-        !loading &&
-        !busy && (
-          <StatisticsConsent
-            key={JSON.stringify([account.state, "user" in account ? account.user?.id : undefined])}
-            fallback={<LegacyPrivacyChoice />}
-          />
-        )
+      {window.location.origin === STATISTICS_CONSENT_ORIGIN && !loading && !busy ? (
+        <StatisticsConsent
+          key={JSON.stringify([account.state, "user" in account ? account.user?.id : undefined])}
+          localTracking={<LegacyPrivacyChoice />}
+        />
       ) : (
         <LegacyPrivacyChoice />
       )}
