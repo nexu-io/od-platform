@@ -12,7 +12,7 @@ import { initialTheme } from "./vite/initial-theme.ts";
 import { tailwindPropertiesFallback } from "./vite/tailwind-polyfill.ts";
 
 const proxy = {
-  "^/(?:__od|api|auth|mcp|oauth|connect|mcp-ui|\\.well-known)(?:/|\\?|$)": gatewayUrl,
+  "^/(?:__od|ofrep|api|auth|mcp|oauth|connect|mcp-ui|\\.well-known)(?:/|\\?|$)": gatewayUrl,
   "^/install\\.md(?:\\?|$)": gatewayUrl,
   ...Object.fromEntries(
     [

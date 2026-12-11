@@ -58,37 +58,41 @@ export function motionShared(): Plugin {
       );
       return `import value from ${target}; export default value; export const { ${names.join(", ")} } = value;`;
     },
-    generateBundle(_options, bundle) {
-      const imports = Object.fromEntries(
-        [...refs].map(([specifier, ref]) => [
-          specifier,
-          { url: `/${this.getFileName(ref)}`, version: versions.get(sharedPackage(specifier)) },
-        ]),
-      );
-      const sources = new Set([...refs.values()].map((ref) => this.getFileName(ref)));
-      const hashes = new Map<string, string>();
-      for (const file of sources) {
-        const chunk = bundle[file];
-        if (chunk?.type !== "chunk") this.error(`Missing shared module ${file}`);
-        hashes.set(`/${file}`, createHash("sha256").update(chunk.code).digest("hex"));
-        for (const dependency of [...chunk.imports, ...chunk.dynamicImports]) {
-          if (bundle[dependency]?.type !== "chunk")
-            this.error(`Missing shared dependency ${dependency}`);
-          sources.add(dependency);
+    // Vite rewrites dynamic-import preload markers during generateBundle.
+    generateBundle: {
+      order: "post",
+      handler(_options, bundle) {
+        const imports = Object.fromEntries(
+          [...refs].map(([specifier, ref]) => [
+            specifier,
+            { url: `/${this.getFileName(ref)}`, version: versions.get(sharedPackage(specifier)) },
+          ]),
+        );
+        const sources = new Set([...refs.values()].map((ref) => this.getFileName(ref)));
+        const hashes = new Map<string, string>();
+        for (const file of sources) {
+          const chunk = bundle[file];
+          if (chunk?.type !== "chunk") this.error(`Missing shared module ${file}`);
+          hashes.set(`/${file}`, createHash("sha256").update(chunk.code).digest("hex"));
+          for (const dependency of [...chunk.imports, ...chunk.dynamicImports]) {
+            if (bundle[dependency]?.type !== "chunk")
+              this.error(`Missing shared dependency ${dependency}`);
+            sources.add(dependency);
+          }
         }
-      }
-      const body = {
-        schema: 1,
-        imports,
-        files: Object.fromEntries([...hashes].toSorted()),
-        offers: { connected: shellOffer("/"), standalone: shellOffer() },
-      };
-      const fingerprint = createHash("sha256").update(JSON.stringify(body)).digest("hex");
-      this.emitFile({
-        type: "asset",
-        fileName: SHARED_BUILD_FILE,
-        source: JSON.stringify({ ...body, fingerprint }),
-      });
+        const body = {
+          schema: 1,
+          imports,
+          files: Object.fromEntries([...hashes].toSorted()),
+          offers: { connected: shellOffer("/"), standalone: shellOffer() },
+        };
+        const fingerprint = createHash("sha256").update(JSON.stringify(body)).digest("hex");
+        this.emitFile({
+          type: "asset",
+          fileName: SHARED_BUILD_FILE,
+          source: JSON.stringify({ ...body, fingerprint }),
+        });
+      },
     },
   };
 }
