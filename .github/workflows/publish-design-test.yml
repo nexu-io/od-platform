@@ -109,3 +109,5 @@ jobs:
     uses: ./.github/workflows/publish-design-test-artifacts.yml
     with:
       source: ${{ inputs.source }}
+    secrets:
+      OD_DESIGN_TEST_ORBIT_BUILD_TOKEN: ${{ secrets.OD_DESIGN_TEST_ORBIT_BUILD_TOKEN }}

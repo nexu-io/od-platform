@@ -290,7 +290,13 @@ it("pins the isolated Design publishing job to the manual caller and protected e
   expect(publish).toContain("needs: build");
   expect(publish).toContain("uses: ./.github/workflows/publish-design-test-artifacts.yml");
   expect(publish).not.toContain("secrets: inherit");
+  expect(publish).toContain(
+    "OD_DESIGN_TEST_ORBIT_BUILD_TOKEN: ${{ secrets.OD_DESIGN_TEST_ORBIT_BUILD_TOKEN }}",
+  );
   expect(publisher).toMatch(/^on:\n {2}workflow_call:/m);
+  expect(publisher).toMatch(
+    /^ {4}secrets:\n {6}OD_DESIGN_TEST_ORBIT_BUILD_TOKEN:\n {8}required: false$/m,
+  );
   expect(publisher).toContain("github.event_name == 'workflow_dispatch'");
   expect(publisher).toContain(
     "github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-design-test.yml@refs/heads/main'",
