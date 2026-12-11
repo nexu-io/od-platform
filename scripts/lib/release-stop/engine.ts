@@ -48,6 +48,7 @@ export type Decision = {
   reason: string;
   alerts: string[];
   hard: boolean;
+  incident?: RedLine;
   evidence: Evidence[];
 };
 
@@ -82,6 +83,17 @@ export function stopEngine(stage: Stage, config = defaultStopPolicy) {
     snapshots: readonly Snapshot[],
     incidents: readonly unknown[] = [],
   ): Decision => {
+    if (stopped?.hard) return structuredClone(stopped);
+    if (!Number.isSafeInteger(now) || now < scope.startedAt)
+      return stopped
+        ? structuredClone(stopped)
+        : {
+            verdict: "HOLD",
+            reason: "invalid-clock",
+            alerts: ["clock:invalid"],
+            hard: false,
+            evidence: [],
+          };
     const incident = incidents.find(
       (event): event is Incident =>
         isRecord(event) &&
@@ -95,13 +107,16 @@ export function stopEngine(stage: Stage, config = defaultStopPolicy) {
         event.at <= now,
     );
     if (incident)
-      stopped = {
-        verdict: "STOP",
-        reason: incident.category,
-        alerts: [],
-        hard: true,
-        evidence: [],
-      };
+      stopped = stopped
+        ? { ...stopped, hard: true, incident: incident.category }
+        : {
+            verdict: "STOP",
+            reason: incident.category,
+            alerts: [],
+            hard: true,
+            evidence: [],
+            incident: incident.category,
+          };
     if (stopped) return structuredClone(stopped);
 
     const alerts: string[] = [];
@@ -158,7 +173,7 @@ export function stopEngine(stage: Stage, config = defaultStopPolicy) {
         go = false;
       if (metric.baselineLimit !== undefined && stable.upper > metric.baselineLimit) {
         go = false;
-        alerts.push(`${metric.name}:baseline-not-healthy`);
+        if (stable.lower > metric.baselineLimit) alerts.push(`${metric.name}:baseline-not-healthy`);
       }
     }
     return {
@@ -170,7 +185,6 @@ export function stopEngine(stage: Stage, config = defaultStopPolicy) {
     };
   };
   return {
-    evaluate,
     async poll(
       clock: () => number,
       sources: readonly MetricSource[],
@@ -179,7 +193,7 @@ export function stopEngine(stage: Stage, config = defaultStopPolicy) {
     ) {
       const now = clock();
       const immediate = evaluate(now, [], incidents);
-      if (immediate.verdict === "STOP") return immediate;
+      if (immediate.verdict === "STOP" || immediate.reason === "invalid-clock") return immediate;
       const results = await Promise.allSettled(
         sources.map((source) =>
           withSignal(

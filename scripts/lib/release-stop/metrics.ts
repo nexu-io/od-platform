@@ -63,6 +63,7 @@ function distribution(value: unknown, metric: Metric): Distribution {
   }
   if (
     !Array.isArray(edges) ||
+    edges.length === 0 ||
     !edges.every(
       (edge, i) => typeof edge === "number" && Number.isFinite(edge) && edge > (edges[i - 1] ?? 0),
     )

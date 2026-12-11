@@ -122,6 +122,34 @@ describe("deterministic release evidence replays", () => {
     });
   });
 
+  it("holds while healthy baseline evidence warms up without claiming an unhealthy baseline", async () => {
+    expect(await evaluate(fixture(100))).toMatchObject({ verdict: "HOLD", alerts: [] });
+  });
+
+  it("preserves the initial stop evidence while upgrading a statistical stop to a hard incident", async () => {
+    const engine = stopEngine(stage);
+    const data = fixture();
+    data.prometheus.metrics["gateway-5xx"] = { stable: rate(0), candidate: rate(5000) };
+    const initial = await evaluate(data, engine);
+    expect(initial).toMatchObject({ verdict: "STOP", hard: false, reason: "gateway-5xx" });
+    const upgraded = await evaluate(data, engine, end, [incident("data-loss")]);
+    expect(upgraded).toEqual({ ...initial, hard: true, incident: "data-loss" });
+    expect(await evaluate(data, engine, end, [incident("copyright")])).toEqual(upgraded);
+  });
+
+  it("holds on an invalid evaluation clock without querying sources", async () => {
+    const spy = vi.fn<AggregateQuery>();
+    expect(
+      await stopEngine(stage).poll(
+        () => Infinity,
+        [prometheusSource(spy)],
+        AbortSignal.timeout(1000),
+        [incident("bad-graph")],
+      ),
+    ).toMatchObject({ verdict: "HOLD", alerts: ["clock:invalid"] });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it("continues with sufficient healthy matched evidence", async () => {
     expect(await evaluate()).toMatchObject({ verdict: "GO", alerts: [] });
   });
@@ -242,6 +270,7 @@ describe("deterministic release evidence replays", () => {
     "negative-count",
     "missing-metric",
     "broken-histogram",
+    "empty-edges",
     "wrong-mode",
   ])("holds on %s aggregate", async (kind) => {
     const data = fixture();
@@ -252,6 +281,11 @@ describe("deterministic release evidence replays", () => {
     if (kind === "negative-count")
       data.sentry.metrics.mount = { stable: rate(-1), candidate: rate() };
     if (kind === "missing-metric") delete data.sentry.metrics.mount;
+    if (kind === "empty-edges")
+      data.sentry.metrics.lcp = {
+        stable: { total, edges: [], counts: [total] },
+        candidate: hist(),
+      };
     if (kind === "broken-histogram")
       data.sentry.metrics.lcp = { stable: { ...hist(), total: 2 }, candidate: hist() };
     expect(await evaluate(data)).toMatchObject({
@@ -284,6 +318,27 @@ describe("deterministic release evidence replays", () => {
       verdict: "GO",
     });
     expect(await evaluate(first, engine, end + 2000)).toMatchObject({ verdict: "HOLD" });
+  });
+
+  it("rejects shrinking success counts and changing histogram edges across a prefix", async () => {
+    const engine = stopEngine(stage);
+    const initial = fixture(1000);
+    await evaluate(initial, engine);
+    const next = fixture(1200, end + 1000);
+    next.sentry.metrics.mount = { stable: rate(250, 1200), candidate: rate(0, 1200) };
+    expect(await evaluate(next, engine, end + 1000)).toMatchObject({
+      verdict: "HOLD",
+      alerts: ["sentry:unavailable-or-stale"],
+    });
+    next.sentry.metrics.mount = { stable: rate(0, 1200), candidate: rate(0, 1200) };
+    next.sentry.metrics.lcp = {
+      stable: { ...hist(0, 1200), edges: [101, 200, 400, 500] },
+      candidate: hist(0, 1200),
+    };
+    expect(await evaluate(next, engine, end + 1000)).toMatchObject({
+      verdict: "HOLD",
+      alerts: ["sentry:unavailable-or-stale"],
+    });
   });
 
   it("adapts Prometheus cumulative histogram buckets without interpolating quantiles", async () => {

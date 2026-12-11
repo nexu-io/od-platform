@@ -21,13 +21,15 @@ Proposed defaults: stage-family alpha 0.05; 100 samples per arm per metric as
 a floor (not sufficient on its own); maximum closed-prefix lag 60 seconds.
 Rate metrics also have a configurable 5% stable-arm health ceiling: a
 synchronously unhealthy baseline does not authorize GO even if the differential
-is small. The business event and denominator, all caps, histogram schemas and
+is small. An inconclusive baseline holds without an unhealthy-baseline alert;
+a confirmed unhealthy baseline alerts. The business event and denominator, all caps, histogram schemas and
 thresholds require product/data/SRE approval before live use.
 
 STOP on the first confirmed scoped alert or probe incident in any of:
 login/session, payment/charge, data loss, unauthorized access, copyright, or
 bad release graph. No statistics or healthy source is required. The engine
-latches STOP for the stage. A controller should consume confirmed alert events
+latches STOP for the stage, retaining the original reason and evidence; a
+subsequent first hard incident can upgrade a statistical STOP. A controller should consume confirmed alert events
 and check its independent lightweight synthetic probes at least every 15 s.
 These are incident inputs from trusted operational authorities, not browser
 reports or user-supplied assertions.
