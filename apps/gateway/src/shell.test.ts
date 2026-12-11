@@ -604,6 +604,27 @@ describe("gateway shell", () => {
     expect(await response.text()).not.toContain(page);
   });
 
+  it("serves enabled product file-shaped document routes without swallowing asset misses", async () => {
+    const app = createGateway({
+      registry: { products: [{ name: "design", serviceUrl: "http://design.example" }] },
+      shellDir,
+    });
+    const route = "/design/projects/project/files/hello%20world.html";
+    const document = await app.request(route, { headers: accept });
+    expect(document.status).toBe(200);
+    expect(await document.text()).toContain(page);
+    for (const [path, headers] of [
+      [route, { accept: "*/*" }],
+      [route, { accept: "text/html;q=0,*/*" }],
+      ["/disabled/projects/project/files/index.html", accept],
+      ["/design/.hidden/index.html", accept],
+      ["/design/projects/project/files/index.js.map", accept],
+      ["/assets/missing.html", accept],
+    ] as const) {
+      expect((await app.request(path, { headers })).status).toBe(404);
+    }
+  });
+
   it("does not enable the shell without a directory", async () => {
     const response = await createGateway({ registry }).request("/motion/explore", {
       headers: accept,

@@ -31,6 +31,7 @@ interface RouteContract {
   motion: boolean;
   game: GameRouting;
   gameFixture?: boolean;
+  enabledProducts?: readonly string[];
 }
 
 export function gatewayRouteContract(
@@ -41,6 +42,7 @@ export function gatewayRouteContract(
   return {
     motion,
     gameFixture,
+    enabledProducts: [...services].filter(([, service]) => Boolean(service)).map(([name]) => name),
     game: services.get(GAME_PRODUCT) ? "native" : motion ? "legacy" : "none",
   };
 }
@@ -103,7 +105,7 @@ export function routeIntent(
   method: string | undefined,
   html = false,
   documentPath = path,
-  { motion, game, gameFixture }: RouteContract = { motion: true, game: "legacy" },
+  { motion, game, gameFixture, enabledProducts }: RouteContract = { motion: true, game: "legacy" },
 ) {
   const nativeGame = game === "native" && isProductRoute(GAME_PRODUCT, documentPath);
   const gameAuth = game === "native" && isGameAuthPath(documentPath);
@@ -122,14 +124,17 @@ export function routeIntent(
     motion &&
     !nativeGame &&
     (/^\/game(?:\/|$)/u.test(path) || (!html && /^\/studios\/game(?:\/|$)/u.test(path)));
+  const registeredProduct = enabledProducts?.some((name) => isProductRoute(name, documentPath));
+  const productDocument = Boolean(registeredProduct && method === "GET" && html);
   const documentEligible =
     !path.includes("/.") &&
-    !extname(path) &&
+    (!extname(path) || productDocument) &&
     (!SHELL_ASSET_PATH.test(path) || LEGACY_ASSETS_PAGE.test(path));
   const knownDocument =
     documentEligible &&
     (isShellPage(documentPath) ||
-      (!documentPath.includes("//") && (recognizedDocument(documentPath, motion) || nativeGame)) ||
+      (!documentPath.includes("//") &&
+        (recognizedDocument(documentPath, motion) || nativeGame || registeredProduct)) ||
       (motion && documentPath === "/motion"));
   const exactEligible =
     path === VISITOR_CONSENT_PATH ? method === "POST" : readable || exact?.startsWith("proxy.");

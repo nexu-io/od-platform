@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { GAME_FIXTURE_MODULE } from "../../../registry/game-fixture.ts";
 import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
-import { routeIntent } from "./request-routes.ts";
+import { gatewayRouteContract, routeIntent } from "./request-routes.ts";
 
 it.each([
   ["/motion/editor/FAKE%20PRIVATE_ID", "GET", false, "motion_web", "shell.document", "motion"],
@@ -113,3 +113,13 @@ it.each([true, false])(
     });
   },
 );
+
+it("expects a shell document for configured product file routes, not missing assets", () => {
+  const contract = gatewayRouteContract(new Map([["design", "http://design.example"]]));
+  const path = "/design/projects/project/files/index.html";
+  expect(routeIntent(path, "GET", true, path, contract).expected_route_id).toBe("shell.document");
+  expect(routeIntent(path, "GET", false, path, contract).expected_route_id).toBeNull();
+  expect(
+    routeIntent(path + ".map", "GET", true, path + ".map", contract).expected_route_id,
+  ).toBeNull();
+});
