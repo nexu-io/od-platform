@@ -52,6 +52,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+          package-manager-cache: false
       - name: Build retained fallback frame
         working-directory: design-fallback
         run: |
@@ -97,7 +98,7 @@ jobs:
           name: design-test-build
           path: ${{ runner.temp }}/design-artifacts
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 2
 
   publish:
     if: inputs.publish && github.ref == 'refs/heads/main'
@@ -110,6 +111,7 @@ jobs:
       id-token: write
     env:
       OD_SOURCE: ${{ inputs.source }}
+      OD_FALLBACK: a98a857d6683127168322c6d1022dd77cdfac935
       IMAGE_REPOSITORY: ${{ vars.OD_DESIGN_TEST_ECR_REPOSITORY }}
       ARCHIVE_BUCKET: ${{ vars.OD_DESIGN_TEST_ARCHIVE_BUCKET }}
     steps:
@@ -123,6 +125,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+          package-manager-cache: false
       - name: Prepare trusted platform release tools
         run: |
           corepack enable
@@ -135,13 +138,14 @@ jobs:
           [[ "$IMAGE_REPOSITORY" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com/refly-test-od-design-shell-test$ ]]
           [[ "$ARCHIVE_BUCKET" =~ ^refly-test-od-gateway-assets-[0-9]{12}$ ]]
           cd "$RUNNER_TEMP/design-artifacts"
-          jq -e --arg source "$OD_SOURCE" --arg platform "$GITHUB_SHA" '.source==$source and .platform==$platform' build.json >/dev/null
+          jq -e --arg source "$OD_SOURCE" --arg platform "$GITHUB_SHA" --arg fallback "$OD_FALLBACK" '.source==$source and .platform==$platform and .fallback==$fallback' build.json >/dev/null
           sha256sum --check image.sha256
           docker load -i image.tar
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.OD_DESIGN_TEST_IMAGE_ROLE_ARN }}
           aws-region: us-east-1
+          allowed-account-ids: "186593931982"
           unset-current-credentials: true
       - name: Publish immutable Test image
         id: image
@@ -161,10 +165,11 @@ jobs:
         with:
           role-to-assume: ${{ vars.OD_DESIGN_TEST_ARCHIVE_ROLE_ARN }}
           aws-region: us-east-1
+          allowed-account-ids: "186593931982"
           unset-current-credentials: true
       - name: Validate and archive both immutable Design graph artifacts
         run: |
-          node scripts/releases/design-test-archive.ts "$ARCHIVE_BUCKET" "$RUNNER_TEMP/design-artifacts" | tee "$RUNNER_TEMP/design-graphs.txt"
+          node scripts/releases/design-test-archive.ts "$ARCHIVE_BUCKET" "$RUNNER_TEMP/design-artifacts" "$OD_SOURCE" "$OD_FALLBACK" | tee "$RUNNER_TEMP/design-graphs.txt"
       - name: Record immutable Test publication evidence
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
@@ -172,17 +177,20 @@ jobs:
           {
             printf 'OD source: %s\nImage: %s@%s\n' "$OD_SOURCE" "$IMAGE_REPOSITORY" "$DIGEST"
             cat "$RUNNER_TEMP/design-graphs.txt"
-            printf '\nOrbit registration and pointer activation require separate Test approval.\n'
+            printf '\nThe isolated Test app registration follows; pointer activation requires separate approval.\n'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Register the actual CI artifact with the dedicated Test Orbit app
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
           ORBIT_APP_ID: ${{ vars.OD_DESIGN_TEST_ORBIT_APP_ID }}
+          FIXED_APP: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          GRA_APP: ${{ vars.ORBIT_OD_GRA_APP_ID }}
           ORBIT_BUILD_TOKEN: ${{ secrets.OD_DESIGN_TEST_ORBIT_BUILD_TOKEN }}
         run: |
           unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
-          [[ "$ORBIT_APP_ID" =~ ^app_[a-zA-Z0-9]+$ && -n "$ORBIT_BUILD_TOKEN" ]]
+          [[ "$ORBIT_APP_ID" =~ ^app_[0-9a-f]{32}$ && "$ORBIT_APP_ID" != "$FIXED_APP" && "$ORBIT_APP_ID" != "$GRA_APP" && -n "$ORBIT_BUILD_TOKEN" ]]
+          jq -e --arg app "$ORBIT_APP_ID" '[.. | objects | .orbitApp? // empty] | index($app) == null' scripts/env/catalog.json >/dev/null
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           build_id="$GITHUB_REPOSITORY:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
           build_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -193,9 +201,19 @@ jobs:
             --arg uri "$IMAGE_REPOSITORY@$DIGEST" --arg digest "$DIGEST" \
             '{$appId,$sourceRef,$sourceSha,$buildId,$buildUrl,artifact:{kind:"container",$uri,$digest}}' > "$payload"
           status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
-            curl --config - --silent --show-error --max-time 30 \
+            curl --config - --silent --show-error --max-time 30 --retry 2 --retry-delay 10 --retry-max-time 60 \
             --header "Idempotency-Key: $build_id:$ORBIT_APP_ID" --header 'Content-Type: application/json' \
             --output "$response" --write-out '%{http_code}' --data-binary "@$payload" https://orbit.powerformer.com/api/automation/v1/releases)
           [[ "$status" == 2?? ]]
-          release=$(jq -er '.id | strings | select(test("^rel_[A-Za-z0-9]+$"))' "$response")
+          release=$(jq -er '.id | strings | select(test("^rel_[A-Za-z0-9_-]+$"))' "$response")
           printf '\nOrbit Test release: %s\n' "$release" >> "$GITHUB_STEP_SUMMARY"
+          candidate=$(awk '$1=="candidate"{print $2}' "$RUNNER_TEMP/design-graphs.txt")
+          fallback=$(awk '$1=="fallback"{print $2}' "$RUNNER_TEMP/design-graphs.txt")
+          jq -n --arg source "$OD_SOURCE" --arg platform "$GITHUB_SHA" --arg uri "$IMAGE_REPOSITORY@$DIGEST" --arg release "$release" --arg candidate "$candidate" --arg fallback "$fallback" --arg buildUrl "$build_url" \
+            '{source:$source,platform:$platform,uri:$uri,release:$release,candidate:$candidate,fallback:$fallback,buildUrl:$buildUrl}' > "$RUNNER_TEMP/design-publish-receipt.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: design-test-publish-receipt
+          path: ${{ runner.temp }}/design-publish-receipt.json
+          if-no-files-found: error
+          retention-days: 7

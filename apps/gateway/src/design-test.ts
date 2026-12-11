@@ -15,6 +15,7 @@ const forwardingHeaders = new Set([
   "if-none-match",
   "if-modified-since",
   "x-od-request-id",
+  "x-od-preview-scope-renewal",
 ]);
 
 export function isDesignTestPath(path: string) {

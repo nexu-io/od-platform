@@ -249,9 +249,12 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     !migration.paths.includes(c.req.path);
   const unavailableDocument = withReleaseMeta(unavailablePage, options.releaseId);
   app.use(async (c, next) => {
-    if (!isDesignTestPath(c.req.path) && !isDesignTestPath(new URL(c.req.url).pathname))
+    if (
+      !designEnabled ||
+      (!isDesignTestPath(c.req.path) && !isDesignTestPath(new URL(c.req.url).pathname))
+    )
       return next();
-    if (!designEnabled || !options.designTest || !isDesignTestHost(c.req.raw))
+    if (!options.designTest || !isDesignTestHost(c.req.raw))
       return c.text("404 Not Found", 404, NO_STORE);
     if (!(await options.designTest(c.req.raw))) return c.text("Forbidden", 403, NO_STORE);
     admittedDesign.add(c.req.raw);

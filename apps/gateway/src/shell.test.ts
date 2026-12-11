@@ -606,6 +606,12 @@ describe("gateway shell", () => {
     expect(await response.text()).not.toContain(page);
   });
 
+  it("preserves the legacy Motion design document while Design is disabled", async () => {
+    const response = await gateway().request("/design", { headers: accept });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(page);
+  });
+
   it("serves enabled product file-shaped document routes without swallowing asset misses", async () => {
     const app = createGateway({
       registry: {

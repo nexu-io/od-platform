@@ -94,6 +94,7 @@ describe("fixed Test Design admission", () => {
       "Cf-Access-Authenticated-User-Email": "synthetic@example.invalid",
       "X-Od-Workspace-Id": "synthetic",
       Origin: fixed,
+      "X-Od-Preview-Scope-Renewal": "1",
       "Content-Type": "application/json",
     };
     const admitted = await app.request(fixed + "/api/design/api/projects", {
@@ -107,6 +108,7 @@ describe("fixed Test Design admission", () => {
     expect(design.headers.get("origin")).toBe(fixed);
     expect(design.headers.get("x-forwarded-host")).toBe(DESIGN_TEST_HOST);
     expect(design.headers.get("x-forwarded-proto")).toBe("https");
+    expect(design.headers.get("x-od-preview-scope-renewal")).toBe("1");
     for (const header of [
       "cookie",
       "authorization",
