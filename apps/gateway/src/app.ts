@@ -29,6 +29,8 @@ import {
   gameFixtureResponse,
 } from "./game-fixture.ts";
 import { FEATURE_PROBE_PATH, type FeatureProbeDecision } from "../../../registry/feature-probe.ts";
+import type { createTestFeatureDecision } from "./feature-decision.ts";
+import { registerFeatureOfrep } from "./feature-ofrep.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import {
   STAGING_APP_ARCHIVE_PREFIX,
@@ -101,7 +103,9 @@ export interface GatewayOptions {
   isDraining?: () => boolean;
   fetch?: (request: Request) => Promise<Response>;
   upstreamTimeoutMs?: number;
-  testFeature?: (request: Request) => Promise<FeatureProbeDecision>;
+  testFeature?: ((request: Request) => Promise<FeatureProbeDecision>) &
+    Partial<Pick<ReturnType<typeof createTestFeatureDecision>, "evaluate" | "revision">>;
+  featureTiming?: Parameters<typeof registerFeatureOfrep>[3];
   testSessionObservation?: TestSessionObservation;
   visitorConsent?: VisitorConsentSettings;
   trafficDrillController?: NonNullable<ReturnType<typeof createSyntheticSessionController>>;
@@ -468,8 +472,20 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     });
   if (options.deployment === "test") {
     const decide = options.testFeature;
+    const service =
+      decide?.evaluate && decide.revision
+        ? { evaluate: decide.evaluate, revision: decide.revision }
+        : undefined;
+    registerFeatureOfrep(
+      app,
+      service,
+      statisticsConsent?.audience,
+      options.featureTiming,
+      options.isDraining,
+    );
     app.get(FEATURE_PROBE_PATH, async (c) => {
       noteGatewayRoute(c);
+      c.header("Deprecation", "@1796960000");
       return c.json(
         decide ? await decide(c.req.raw) : { value: false, reason: "DISABLED" },
         200,

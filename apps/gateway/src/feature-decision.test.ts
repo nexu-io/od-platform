@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 afterEach(() => vi.useRealTimers());
 import featureTree from "../../../registry/feature-tree.json" with { type: "json" };
 import { STAGING_MOTION_SERVICE } from "../../../registry/staging-release.ts";
+import { OFREP_BULK_PATH, FEATURE_EVENTS_PATH } from "../../../registry/feature-protocol.ts";
+import type { ReleaseAudience } from "./pointers/model.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { createGateway } from "./app.ts";
 import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
@@ -59,6 +61,7 @@ function gateway(testFeature?: TestFeatureInputs, deployment = "test", products 
 it("serves a closed non-cacheable decision before storage/identity wiring", async () => {
   const response = await gateway().request(FEATURE_PROBE_PATH);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Deprecation")).toMatch(/^@\d+$/);
   expect(response.headers.get("x-od-release")).toBe(releaseId);
   expect(await response.json()).toEqual({ value: false, reason: "DISABLED" });
 });
@@ -74,6 +77,8 @@ it.each(["prod", "staging", "gr-a", "local", ""])(
         : registry,
     );
     expect((await app.request(FEATURE_PROBE_PATH)).status).toBe(404);
+    expect((await app.request(batchRequest())).status).toBe(404);
+    expect((await app.request(FEATURE_EVENTS_PATH)).status).toBe(404);
   },
 );
 
@@ -197,4 +202,175 @@ it("uses one leased feature snapshot across identities and denies at hard expiry
   expect(await decide()).toMatchObject({ value: true });
   await vi.advanceTimersByTimeAsync(1);
   expect(await decide()).toEqual({ value: false, reason: "ERROR" });
+});
+
+function batchRequest(product = MOTION_PRODUCT, etag?: string) {
+  return new Request(`https://apps-test.powerformer.net${OFREP_BULK_PATH}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(etag && { "If-None-Match": etag }) },
+    body: JSON.stringify({
+      context: { product, targetingKey: actor.accountId, statisticsConsent: true },
+    }),
+  });
+}
+
+const allowed = { flags: [{ key: probe, value: true, reason: "STATIC" }] };
+const denied = { flags: [{ key: probe, value: false, reason: "DISABLED" }] };
+function batchGateway(read: TestFeatureInputs["read"]) {
+  let subject: ReleaseAudience | undefined;
+  const consent = vi.fn<() => Promise<ReleaseAudience | undefined>>(async () => subject);
+  const timing = vi.fn<(phase: string, duration: number) => void>();
+  const app = createGateway({
+    registry,
+    deployment: "test",
+    testFeature: createTestFeatureDecision(registry, { read, identity: async () => actor }),
+    statisticsConsent: {
+      audience: consent,
+      choice: async () => new Response(null, { status: 404 }),
+    },
+    featureTiming: timing,
+  });
+  return {
+    app,
+    consent,
+    timing,
+    grant(
+      value: ReleaseAudience | undefined = {
+        statisticsConsent: true,
+        subject: { kind: "account", id: actor.accountId },
+      },
+    ) {
+      subject = value;
+    },
+    revoke() {
+      subject = undefined;
+    },
+  };
+}
+
+it("evaluates the public namespace using trusted consent with conditional responses and no flag-store round trips", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const read = vi.fn<TestFeatureInputs["read"]>(async () => registered());
+  const { app, consent, timing, grant, revoke } = batchGateway(read);
+  const batch = (product?: string, etag?: string) => app.request(batchRequest(product, etag));
+  expect(await (await batch("game")).json()).toEqual({ flags: [] });
+  expect(consent).not.toHaveBeenCalled();
+  const stable = await batch();
+  expect(stable.headers.get("cache-control")).toBe("private, no-store");
+  expect(await stable.json()).toEqual(denied);
+  grant({ statisticsConsent: true, subject: { kind: "visitor", id: actor.accountId } });
+  expect(await (await batch()).json()).toEqual(denied);
+  grant();
+  const admitted = await batch();
+  expect(await admitted.json()).toEqual(allowed);
+  const etag = admitted.headers.get("etag")!;
+  for (const response of await Promise.all(
+    Array.from({ length: 100 }, () => batch(undefined, etag)),
+  )) {
+    expect(response.status).toBe(304);
+    expect(await response.text()).toBe("");
+  }
+  expect((await batch(undefined, `"other", W/${etag}`)).status).toBe(304);
+  expect(read).toHaveBeenCalledOnce();
+  expect(timing).toHaveBeenCalledWith("admission", expect.any(Number));
+  expect(timing).toHaveBeenCalledWith("evaluation", expect.any(Number));
+  revoke();
+  const revoked = await batch(undefined, etag);
+  expect(revoked.status).toBe(200);
+  expect(await revoked.json()).toEqual(denied);
+});
+
+it("never awaits flag storage even at startup or hard expiry", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const source = registered();
+  const cold = Promise.withResolvers<typeof source>();
+  const hung = Promise.withResolvers<typeof source>();
+  const read = vi
+    .fn<TestFeatureInputs["read"]>()
+    .mockReturnValueOnce(cold.promise)
+    .mockReturnValue(hung.promise);
+  const { app, grant } = batchGateway(read);
+  grant();
+  const batch = () => app.request(batchRequest());
+  const failure = { flags: [{ key: probe, errorCode: "GENERAL" }] };
+  expect(await (await batch()).json()).toEqual(failure);
+  cold.resolve(source);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await (await batch()).json()).toEqual(allowed);
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(await (await batch()).json()).toEqual(allowed);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await (await batch()).json()).toEqual(failure);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("notifies an SSE reader of a changed lease without serializing flag policy or identity", async () => {
+  const initial = snapshot();
+  let source = registered(initial);
+  const { app, grant } = batchGateway(async () => source);
+  grant();
+  expect(await (await app.request(batchRequest())).json()).toEqual(allowed);
+  const response = await app.request(FEATURE_EVENTS_PATH);
+  expect(response.headers.get("content-type")).toBe("text/event-stream");
+  const stream = response.body!.getReader();
+  const next = async () => new TextDecoder().decode((await stream.read()).value);
+  try {
+    expect(await next()).toBe("event: connected\ndata: {}\n\n");
+    initial.generation++;
+    initial.kills.push(probe);
+    source = registered(initial);
+    const before = performance.now();
+    const changed = await next();
+    expect(changed).toBe("event: refresh\ndata: {}\n\n");
+    expect(performance.now() - before).toBeLessThan(4_000);
+    expect(await (await app.request(batchRequest())).json()).toEqual(denied);
+  } finally {
+    await stream.cancel();
+  }
+}, 10_000);
+
+it("rejects cross-origin and malformed/oversized requests without calling consent", async () => {
+  const { app, consent } = batchGateway(async () => registered());
+  const request = (body: string, extra: Record<string, string> = {}) =>
+    app.request(OFREP_BULK_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "Application/JSON", ...extra },
+      body,
+    });
+  expect(
+    (await request('{"context":{"product":"motion"}}', { Origin: "https://outside.invalid" }))
+      .status,
+  ).toBe(403);
+  expect(
+    (await app.request(FEATURE_EVENTS_PATH, { headers: { "Sec-Fetch-Site": "cross-site" } }))
+      .status,
+  ).toBe(403);
+  for (const body of ["not JSON", "{}", '{"context":{"product":3}}', " ".repeat(4097)]) {
+    expect((await request(body)).status).toBe(400);
+  }
+  expect(consent).not.toHaveBeenCalled();
+  expect((await request('{"context":{"product":"game"}}')).status).toBe(200);
+});
+
+it("limits SSE connections and frees capacity when clients disconnect", async () => {
+  const app = gateway();
+  const streams = await Promise.all(
+    Array.from({ length: 128 }, () => app.request(FEATURE_EVENTS_PATH)),
+  );
+  expect(streams.every(({ status }) => status === 200)).toBe(true);
+  expect((await app.request(FEATURE_EVENTS_PATH)).status).toBe(429);
+  await Promise.all(streams.map((stream) => stream.body!.cancel()));
+  const reopened = await app.request(FEATURE_EVENTS_PATH);
+  expect(reopened.status).toBe(200);
+  await reopened.body!.cancel();
+});
+
+it("ends an SSE stream on gateway drain", async () => {
+  let draining = false;
+  const app = createGateway({ registry, deployment: "test", isDraining: () => draining });
+  const response = await app.request(FEATURE_EVENTS_PATH);
+  const stream = response.body!.getReader();
+  expect((await stream.read()).done).toBe(false);
+  draining = true;
+  expect((await stream.read()).done).toBe(true);
 });

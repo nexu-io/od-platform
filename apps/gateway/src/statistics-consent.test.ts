@@ -13,6 +13,7 @@ import {
 } from "../../../registry/statistics-consent.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { createGateway } from "./app.ts";
+import type { createTestFeatureDecision } from "./feature-decision.ts";
 import { motionSessionIdentity } from "./motion-session.ts";
 import {
   createStatisticsConsent,
@@ -365,4 +366,50 @@ it("accepts a bodyless POST through the production Node request listener and pro
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+it("rechecks the shared consent record for each bulk feature evaluation, not client context", async () => {
+  const { a, b, read } = setup();
+  const evaluate = vi
+    .fn<ReturnType<typeof createTestFeatureDecision>["evaluate"]>()
+    .mockResolvedValue({ value: true, reason: "STATIC" });
+  const app = createGateway({
+    registry,
+    deployment: "test",
+    statisticsConsent: b,
+    testFeature: Object.assign(async () => ({ value: false, reason: "DISABLED" as const }), {
+      evaluate,
+      revision: () => "fixture",
+    }),
+  });
+  const cookie = "om_session=fixture-a";
+  const request = (etag?: string) =>
+    new Request(STATISTICS_CONSENT_ORIGIN + "/ofrep/v1/evaluate/flags", {
+      method: "POST",
+      headers: {
+        Cookie: cookie,
+        "Content-Type": "application/json",
+        ...(etag && { "If-None-Match": etag }),
+      },
+      body: JSON.stringify({
+        context: { product: "motion", targetingKey: "fixture-b", statisticsConsent: true },
+      }),
+    });
+  const status = await a.choice(choose(cookie));
+  const { revision } = (await status.json()) as StatisticsConsentStatus;
+  expect((await a.choice(choose(cookie, revision))).status).toBe(204);
+  const enabled = await app.request(request());
+  expect(await enabled.json()).toMatchObject({ flags: [{ value: true }] });
+  expect(evaluate).toHaveBeenLastCalledWith({ accountId: "fixture-a", organizations: [] });
+  const etag = enabled.headers.get("etag")!;
+  const reads = read.mock.calls.length;
+  expect((await app.request(request(etag))).status).toBe(304);
+  expect(read.mock.calls.length).toBe(reads + 1);
+  const next = await a.choice(choose(cookie));
+  const fresh = (await next.json()) as StatisticsConsentStatus;
+  expect((await a.choice(choose(cookie, fresh.revision, "revoke"))).status).toBe(204);
+  const revoked = await app.request(request(etag));
+  expect(revoked.status).toBe(200);
+  expect(await revoked.json()).toMatchObject({ flags: [{ value: false }] });
+  expect(evaluate).toHaveBeenCalledTimes(2);
 });

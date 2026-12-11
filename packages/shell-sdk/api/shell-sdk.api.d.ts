@@ -68,7 +68,34 @@ interface CampaignPlacement {
 export declare function subscribeReleaseMismatch(listener: () => void): () => void;
 /** Sends the document's release ID on same-origin gateway requests. */
 export declare function shellFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
-/** Test-only UI decisions, initially off. Dispose on unmount. Report observes reads, not authorization or QA proof. */
+type FeatureContext = Readonly<Record<string, string | number | boolean>>;
+type FeatureEvaluation = {
+  product: string;
+  nodeId: string;
+  value: boolean;
+  reason: string;
+  errorCode?: string;
+  observedAt: string;
+};
+type FeatureClientOptions = {
+  context?: FeatureContext;
+  report?: (event: FeatureEvaluation) => void;
+};
+interface FeatureClient {
+  getBoolean(nodeId: string): boolean;
+  getContext(): FeatureContext;
+  setContext(context: FeatureContext): Promise<void>;
+  subscribe(listener: () => void): () => void;
+  dispose(): Promise<void>;
+}
+/** Creates a mount-owned feature client bound to the product reported by its bridge. */
+export declare function createProductFeatures(
+  sdk: ShellSdk,
+  options?: FeatureClientOptions,
+): Promise<FeatureClient>;
+/** Creates a shell-owned feature client, separate from all mounted products. */
+export declare function createShellFeatures(options?: FeatureClientOptions): Promise<FeatureClient>;
+/** @deprecated Test QA probe only; new consumers use createProductFeatures. */
 export declare function subscribeFeatureDecision(
   sdk: ShellSdk,
   nodeId: string,
@@ -162,7 +189,11 @@ export declare function connectShell(bridge: UniversalHostBridge): Promise<Shell
 export type {
   CampaignPlacement,
   CapabilityId,
+  FeatureClient,
+  FeatureClientOptions,
+  FeatureContext,
   FeatureDecision,
+  FeatureEvaluation,
   FeatureObservation,
   HostInvokeResult,
   MountContext,

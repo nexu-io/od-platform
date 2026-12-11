@@ -9,7 +9,12 @@ export function leasedSnapshot<S, T>(
   read: () => Promise<S | undefined>,
   generation: (source: S) => number,
   validate: (source: S) => T | Promise<T>,
-  options: { name: string; clock?: () => number; retainOnReadFailure?: boolean },
+  options: {
+    name: string;
+    clock?: () => number;
+    retainOnReadFailure?: boolean;
+    continuous?: boolean;
+  },
 ) {
   const clock = options.clock ?? (() => performance.now());
   let observed: { generation: number; source: S } | undefined;
@@ -103,11 +108,13 @@ export function leasedSnapshot<S, T>(
       inFlight = undefined;
       nextRefresh = clock() + refreshMs;
       timer = setTimeout(() => {
-        if (clock() < lastAccess + leaseMs) void start();
+        if (options.continuous || clock() < lastAccess + leaseMs) void start();
       }, refreshMs).unref();
     });
     return inFlight;
   }
+
+  if (options.continuous) void start();
 
   return {
     async get() {

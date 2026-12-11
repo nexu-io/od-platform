@@ -24,7 +24,7 @@ function parse(body: unknown): FeatureDecision {
   return { value, reason, generation, digest };
 }
 
-/** Test-only UI decisions, initially off. Dispose on unmount. Report observes reads, not authorization or QA proof. */
+/** @deprecated Test QA probe only; new consumers use createProductFeatures. */
 export function subscribeFeatureDecision(
   sdk: ShellSdk,
   nodeId: string,

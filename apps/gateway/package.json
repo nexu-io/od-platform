@@ -17,6 +17,7 @@
     "@aws-sdk/credential-provider-web-identity": "3.972.93",
     "@hono/node-server": "catalog:",
     "@opendesignai/contracts": "workspace:*",
+    "@openfeature/server-sdk": "1.23.0",
     "hono": "catalog:",
     "pg": "8.16.3",
     "semver": "7.8.6"

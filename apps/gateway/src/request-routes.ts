@@ -5,6 +5,7 @@ import migration from "../../../registry/migration.json" with { type: "json" };
 import { CAMPAIGNS_PATH } from "../../../registry/campaign-schema.ts";
 import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
 import { GAME_FIXTURE_MODULE } from "../../../registry/game-fixture.ts";
+import { OFREP_BULK_PATH, FEATURE_EVENTS_PATH } from "../../../registry/feature-protocol.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { isPrPreviewPath, PR_PREVIEW_PATH } from "../../../registry/pr-preview.ts";
@@ -20,6 +21,8 @@ const exactRoutes = new Map([
   ["/__od/registry", "gateway.registry"],
   [CAMPAIGNS_PATH, "gateway.campaigns"],
   [FEATURE_PROBE_PATH, "gateway.feature"],
+  [OFREP_BULK_PATH, "gateway.feature_bulk"],
+  [FEATURE_EVENTS_PATH, "gateway.feature_events"],
   [VISITOR_CONSENT_PATH, "gateway.visitor_consent"],
   [STATISTICS_CONSENT_PATH, "gateway.statistics_consent"],
   [GAME_FIXTURE_MODULE, "gateway.game_fixture"],
@@ -144,7 +147,7 @@ export function routeIntent(
         (recognizedDocument(documentPath, motion) || nativeGame || otherProduct)) ||
       (motion && documentPath === "/motion"));
   const exactEligible =
-    path === VISITOR_CONSENT_PATH
+    path === VISITOR_CONSENT_PATH || path === OFREP_BULK_PATH
       ? method === "POST"
       : path === STATISTICS_CONSENT_PATH
         ? method === "GET" || method === "POST"

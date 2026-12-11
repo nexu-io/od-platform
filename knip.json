@@ -5,7 +5,7 @@
       "entry": ["scripts/*.ts", "scripts/releases/*.ts!"],
       "project": [
         "scripts/**/*.ts",
-        "registry/feature-{evaluation,scope,tree,probe}.ts",
+        "registry/feature-{evaluation,scope,snapshot,tree,probe}.ts",
         "!scripts/**!",
         "scripts/{releases/*.ts,lib/motion-artifact.ts}!"
       ]

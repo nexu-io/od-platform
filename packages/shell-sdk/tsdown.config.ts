@@ -23,7 +23,12 @@ export default defineConfig({
     // and the output may import only these packages.
     neverBundle: [/^react(?:\/|$)/],
     onlyBundle: [],
-    onlyImport: ["react", "@opendesignai/contracts", "@opendesignai/shell-sdk"],
+    onlyImport: [
+      "@openfeature/web-sdk",
+      "react",
+      "@opendesignai/contracts",
+      "@opendesignai/shell-sdk",
+    ],
   },
   plugins: [
     {
