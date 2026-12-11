@@ -109,3 +109,18 @@ organization setting, human SSO policy or historical token changes.
 
 References: [Cloudflare service credentials](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/),
 [application JWT service claims](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/#service-token-authentication).
+
+### Failure evidence
+
+The headless runner identifies the fixed stage and assertion on failure and
+records a bounded list of HTTP statuses and scoped URL paths. Query strings,
+external URLs, unknown path values, project identifiers and preview scopes are
+not recorded. It reports only the expected/absent/different release marker,
+expected import-map and registry/frame presence, page error count, and fixed
+console-error categories; it never prints a raw browser or transport error.
+The expected Design entry is checked against the bound document before waiting
+for the workbench. Where the same-origin shell document can be verified,
+`fixed-test-machine-failure.png` is saved in the private output directory
+with common identity/input surfaces masked for operator review. Unknown
+documents (including Access pages) are not captured. Failure evidence does not
+change request scope, credential transport, or cleanup requirements.
