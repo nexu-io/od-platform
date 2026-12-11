@@ -45,6 +45,11 @@ export function motionStartupReader(
         )
           throw new Error("Staging requires immutable App targets");
         const graph = await resolveMotion(store, shell, service, current, false, app);
+        if (
+          expectedEnvironment &&
+          (!graph || graph.release.hostFingerprint !== graph.host.fingerprint)
+        )
+          throw new Error("Staging graph host fingerprint mismatch");
         return graph && { ...graph, generation: current.generation };
       },
       undefined,

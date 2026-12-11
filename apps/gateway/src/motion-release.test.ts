@@ -15,6 +15,7 @@ import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import { shellOffer } from "../../shell/src/shell-offer.ts";
 import { debugIdBanner, type SymbolManifest } from "../../../scripts/lib/symbol-manifest.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
+import { appArtifactArchive } from "./app-artifact-archive.ts";
 import { createGateway } from "./app.ts";
 import { digest, readMotionHost } from "./motion-metadata.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
@@ -1017,7 +1018,7 @@ it.each(["test", "staging"])(
     const gameBody = {
       ...body,
       manifest: { ...body.manifest, name: "game" },
-      ...(deployment === "staging" && { environment: "staging" }),
+      ...(deployment === "staging" && { environment: "staging", hostFingerprint: fingerprint }),
     };
     const { version, artifactDir } = await artifact(temp.path, gameBody);
     const prefix = `/app-releases/${deployment}/game/` + version + "/";
@@ -1078,5 +1079,43 @@ it.each(["test", "staging"])(
       prefix + "files/App.js",
       prefix + "files/App.js",
     ]);
+  },
+);
+
+it.each(["test", "staging"])(
+  "rejects a valid graph from the other metadata scope in %s",
+  async (deployment) => {
+    using temp = tempDirectory("od-cross-environment-graph-");
+    const gameBody = {
+      ...body,
+      manifest: { ...body.manifest, name: "game" },
+      ...(deployment === "test" && { environment: "staging", hostFingerprint: "a".repeat(64) }),
+    };
+    const graph = await artifact(temp.path, gameBody);
+    const bytes = await readFile(join(graph.artifactDir, "release.json"));
+    const archive = vi.fn<() => Promise<Response>>(
+      async () =>
+        new Response(bytes.toString(), { headers: { "Content-Length": String(bytes.byteLength) } }),
+    );
+    const remote = appArtifactArchive(archive, "game", `app-releases/${deployment}/`);
+    await expect(remote.read(graph.version)).rejects.toThrow("metadata unavailable");
+    const install = spawnSync(
+      process.execPath,
+      [
+        "scripts/releases/motion-release.ts",
+        "install",
+        "--app",
+        "game",
+        "--environment",
+        deployment,
+        "--artifact",
+        graph.artifactDir,
+        "--store",
+        join(temp.path, "local"),
+      ],
+      { encoding: "utf8" },
+    );
+    expect(install.status).toBe(1);
+    expect(install.stderr).toContain("does not match staging scope");
   },
 );

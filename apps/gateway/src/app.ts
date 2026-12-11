@@ -24,8 +24,7 @@ import migration from "../../../registry/migration.json" with { type: "json" };
 import {
   STAGING_APP_ARCHIVE_PREFIX,
   STAGING_ENV,
-  STAGING_GAME_SERVICE,
-  STAGING_MOTION_SERVICE,
+  stagingServicesAreIsolated,
 } from "../../../registry/staging-release.ts";
 import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
@@ -121,19 +120,7 @@ type GatewayEnv = { Bindings: HttpBindings };
 
 export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const staging = options.deployment === STAGING_ENV;
-  if (
-    staging &&
-    options.registry.products.some(
-      ({ name, serviceUrl }) =>
-        serviceUrl &&
-        !(
-          (name === MOTION_PRODUCT && serviceUrl === STAGING_MOTION_SERVICE) ||
-          (name === GAME_PRODUCT &&
-            serviceUrl === STAGING_GAME_SERVICE &&
-            options.registry.appDelivery?.includes(name))
-        ),
-    )
-  )
+  if (staging && !stagingServicesAreIsolated(options.registry))
     throw new Error("Staging requires isolated synthetic services");
   const fixtureEnabled = gameFixtureEnabled(options.registry, options.deployment);
   if (fixtureEnabled && options.deployment === "staging" && options.registry.appDelivery?.length)
@@ -298,7 +285,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   for (const name of options.registry.appDelivery ?? []) {
     const pointer = options.appPointers?.get(name);
     const { appStore, appArchive, shellDir } = options;
-    if (staging && (name !== GAME_PRODUCT || !appArchive || appStore))
+    if (staging && (name !== GAME_PRODUCT || !appArchive || appStore || !pointer || !shellDir))
       throw new Error("Staging App delivery requires the isolated Game archive");
     if (
       (!staging && options.deployment !== "test") ||

@@ -1,4 +1,6 @@
-import { createGateway } from "./app.ts";
+import { initialPointer } from "./pointers/model.ts";
+import { motionStartupReader } from "./motion-document.ts";
+import { createGateway, type GatewayOptions } from "./app.ts";
 import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -9,6 +11,7 @@ import {
   STAGING_POINTER_TABLE,
   STAGING_REGION,
   STAGING_MOTION_SERVICE,
+  STAGING_GAME_SERVICE,
 } from "../../../registry/staging-release.ts";
 import {
   readAppArchivePrefix,
@@ -134,4 +137,61 @@ it.each([
       registry: { products: [{ name: "motion", serviceUrl }] },
     }),
   ).toThrow("requires isolated synthetic services");
+});
+
+it("keeps the archive off with the isolated IRSA role injected", () => {
+  for (const key of [
+    "OD_POINTER_DDB_ENABLED",
+    "OD_APP_ARCHIVE_PREFIX",
+    "OD_ASSET_ARCHIVE_BUCKET",
+    "OD_ASSET_ARCHIVE_REGION",
+  ])
+    vi.stubEnv(key, undefined);
+  expect(readArchiveSettings()).toBeUndefined();
+  vi.stubEnv("AWS_ROLE_ARN", STAGING_ARCHIVE_READER.replace("staging", "test"));
+  expect(() => readArchiveSettings()).toThrow("Invalid staging archive");
+});
+
+it.each([
+  { motionStore: "/local" },
+  { appStore: "/local" },
+  {
+    registry: {
+      products: [{ name: "motion", serviceUrl: STAGING_MOTION_SERVICE }],
+      motionDelivery: "import-map" as const,
+    },
+  },
+  {
+    registry: {
+      products: [{ name: "game", serviceUrl: STAGING_GAME_SERVICE }],
+      appDelivery: ["game"],
+    },
+  },
+] satisfies Partial<GatewayOptions>[])(
+  "rejects incomplete or local staging delivery",
+  (options) => {
+    expect(() =>
+      createGateway({ deployment: "staging", registry: { products: [] }, ...options }),
+    ).toThrow(/Staging requires packaged Motion|Staging App delivery/);
+  },
+);
+
+it.each([
+  { environment: "test", stable: "a".repeat(64), emergencyFallback: "a".repeat(64) },
+  { stable: "b4" },
+  { stable: "a".repeat(64), candidate: "b4", emergencyFallback: "a".repeat(64) },
+  { stable: "a".repeat(64), emergencyFallback: "b4" },
+])("does not resolve a foreign or mutable pointer graph", async (invalid) => {
+  const { audit: _, ...initial } = initialPointer({ environment: "staging", app: "game" });
+  const metadata = vi.fn<() => Promise<unknown>>();
+  const read = motionStartupReader(
+    metadata,
+    "/missing",
+    { products: [] },
+    async () => ({ ...initial, ...invalid }),
+    "game",
+    "staging",
+  );
+  expect(await read()).toEqual({ mismatch: true, unavailable: true });
+  expect(metadata).not.toHaveBeenCalled();
 });

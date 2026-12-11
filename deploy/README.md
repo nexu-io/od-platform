@@ -360,4 +360,6 @@ For P2, use `OD_POINTER_DDB_ENABLED=1`, `OD_POINTER_DDB_TABLE=refly-staging-od-r
 Both readers require the projected web identity token. Game uses the existing
 bounded five-second lease and immutable graph URLs; an invalid or unavailable
 selected graph cannot fall back to the packaged product. Management CLI staging
-scope is Game only, exact regional table and dedicated publisher identity.
+scope is Game only, exact regional table and dedicated publisher temporary role
+session (no local AWS profile). Staging metadata binds the graph to its actual
+remote host fingerprint; install local validation copies with `--environment staging`.

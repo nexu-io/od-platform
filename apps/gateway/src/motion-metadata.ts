@@ -30,6 +30,7 @@ export interface MotionRelease {
   schema: 1;
   version: string;
   source: string;
+  hostFingerprint?: string;
   manifest: ProductManifest;
   entry: string;
   entryStyles: string[];

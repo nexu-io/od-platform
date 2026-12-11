@@ -29,17 +29,19 @@ import {
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import {
-  isRecord,
   isReleaseVersion,
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
 } from "../../registry/motion-delivery.ts";
+import { GAME_FIXTURE_LINK } from "../../registry/game-fixture.ts";
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
 import {
   STAGING_ENV,
   STAGING_REGION,
   STAGING_POINTER_TABLE,
   STAGING_POINTER_PUBLISHER,
+  stagingServicesAreIsolated,
+  stagingMetadataMatches,
 } from "../../registry/staging-release.ts";
 import { assertStagingRole } from "./staging-aws.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
@@ -93,11 +95,8 @@ function target(name: "expect" | "to" | "fallback") {
 async function checkedRelease(artifact: string) {
   assertPublicTree(artifact);
   const metadata = await readJson(join(artifact, "release.json"));
-  if (
-    values.environment === STAGING_ENV &&
-    (!isRecord(metadata) || metadata.environment !== STAGING_ENV)
-  )
-    throw new Error("Staging pointer requires staging release metadata");
+  if (!stagingMetadataMatches(metadata, values.environment === STAGING_ENV))
+    throw new Error("Release metadata does not match staging scope");
   const release = readMotionRelease(metadata, app);
   const files = await artifactFiles(join(artifact, "files"));
   if (
@@ -181,6 +180,14 @@ async function readHostAsset(dir: string, url: string) {
 async function registryForRelease() {
   const registry = parseRegistry(await readFile(required("registry"), "utf8"));
   if (
+    values.environment === STAGING_ENV &&
+    (!stagingServicesAreIsolated(registry) ||
+      registry.motionDelivery ||
+      registry.links?.[GAME_FIXTURE_LINK])
+  )
+    throw new Error("Staging pointer requires isolated staging registry without fixture");
+
+  if (
     app === MOTION_PRODUCT
       ? registry.motionDelivery !== "import-map"
       : !registry.appDelivery?.includes(app)
@@ -208,7 +215,11 @@ async function validateTargets(
     if (release.version !== version) {
       throw new Error("Motion release directory does not match version");
     }
-    for (const host of hosts) checkMotionHost(release, host, service);
+    for (const host of hosts) {
+      if (values.environment === STAGING_ENV && release.hostFingerprint !== host.fingerprint)
+        throw new Error("Staging release host fingerprint mismatch");
+      checkMotionHost(release, host, service);
+    }
     if (symbolWarnings && app === MOTION_PRODUCT) {
       const expected: SymbolRelease = {
         product: MOTION_PRODUCT,

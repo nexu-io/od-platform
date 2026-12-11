@@ -1,11 +1,13 @@
 import type { Context } from "hono";
 import {
   TEST_APP_ARCHIVE_PREFIX,
-  isRecord,
   isReleaseVersion,
   isReleaseFile,
 } from "../../../registry/motion-delivery.ts";
-import { STAGING_APP_ARCHIVE_PREFIX, STAGING_ENV } from "../../../registry/staging-release.ts";
+import {
+  STAGING_APP_ARCHIVE_PREFIX,
+  stagingMetadataMatches,
+} from "../../../registry/staging-release.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { readMotionRelease, type MotionRelease } from "./motion-metadata.ts";
 import { releaseFileRequest } from "./motion-store.ts";
@@ -52,10 +54,7 @@ export function appArtifactArchive(
       throw new MetadataUnavailable(503);
     }
     const metadata: unknown = await response.json();
-    if (
-      archivePrefix === STAGING_APP_ARCHIVE_PREFIX &&
-      (!isRecord(metadata) || metadata.environment !== STAGING_ENV)
-    )
+    if (!stagingMetadataMatches(metadata, archivePrefix === STAGING_APP_ARCHIVE_PREFIX))
       throw new MetadataUnavailable(503);
     const release = readMotionRelease(metadata, app);
     if (release.version !== version) throw new MetadataUnavailable(503);

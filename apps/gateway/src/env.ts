@@ -186,7 +186,7 @@ export function readArchiveSettings() {
     if (
       bucket === undefined &&
       region === undefined &&
-      roleArn === undefined &&
+      (roleArn === undefined || roleArn === STAGING_ARCHIVE_READER) &&
       process.env.OD_APP_ARCHIVE_PREFIX === undefined &&
       process.env.OD_POINTER_DDB_ENABLED !== "1"
     )
@@ -196,6 +196,7 @@ export function readArchiveSettings() {
       region !== STAGING_REGION ||
       roleArn !== STAGING_ARCHIVE_READER ||
       !webIdentityTokenFile?.trim() ||
+      webIdentityTokenFile !== webIdentityTokenFile.trim() ||
       process.env.AWS_PROFILE !== undefined ||
       [
         process.env.OD_POINTER_DDB_READ_ROLE_ARN,
