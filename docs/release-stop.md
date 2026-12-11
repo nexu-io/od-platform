@@ -1,8 +1,8 @@
 # Online release stop decision
 
-The decision engine is read-only. This change installs no live collector,
-credentials, probes, alert delivery, schedule or pointer writer. It is callable
-by a future standalone guard; the replay command only accepts synthetic input.
+The decision engine is read-only; it has no live collector, credentials,
+probe client, alert delivery or pointer writer. The [standalone release guard](release-guard.md)
+consumes its decision. The replay command only accepts synthetic input.
 The existing [cutover stop gate](cutover-stop.md) remains the operator's
 legacy-to-gateway gate with its approved relative p99 and two-window policy.
 Both use the same verdict/freshness primitives. Do not run that sliding-window

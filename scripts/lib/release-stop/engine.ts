@@ -35,6 +35,20 @@ export type Incident = {
   at: number;
 };
 
+export function scopedIncident(event: unknown, stage: Stage, now: number): event is Incident {
+  return (
+    isRecord(event) &&
+    typeof event.confirmed === "boolean" &&
+    redLines.some((category) => event.category === category) &&
+    (event.channel === "alert" || event.channel === "probe") &&
+    isDeepStrictEqual(event.stage, stage) &&
+    typeof event.at === "number" &&
+    Number.isSafeInteger(event.at) &&
+    event.at >= stage.startedAt &&
+    event.at <= now
+  );
+}
+
 type Evidence = {
   metric: string;
   stableSamples: number;
@@ -95,16 +109,7 @@ export function stopEngine(stage: Stage, config = defaultStopPolicy) {
             evidence: [],
           };
     const incident = incidents.find(
-      (event): event is Incident =>
-        isRecord(event) &&
-        event.confirmed === true &&
-        redLines.some((category) => event.category === category) &&
-        (event.channel === "alert" || event.channel === "probe") &&
-        isDeepStrictEqual(event.stage, scope) &&
-        typeof event.at === "number" &&
-        Number.isSafeInteger(event.at) &&
-        event.at >= scope.startedAt &&
-        event.at <= now,
+      (event): event is Incident => scopedIncident(event, scope, now) && event.confirmed,
     );
     if (incident)
       stopped = stopped
