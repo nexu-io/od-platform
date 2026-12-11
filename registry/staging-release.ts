@@ -38,3 +38,7 @@ export function stagingMetadataMatches(value: unknown, staging: boolean) {
     ? value.environment === STAGING_ENV && isReleaseVersion(value.hostFingerprint)
     : value.environment !== STAGING_ENV;
 }
+export const STAGING_SHELL_PUBLISHER =
+  "arn:aws:iam::186593931982:role/refly-staging-od-gateway-assets-publisher";
+export const STAGING_GAME_ARTIFACT_PUBLISHER =
+  "arn:aws:iam::186593931982:role/refly-staging-od-game-artifact-publisher";

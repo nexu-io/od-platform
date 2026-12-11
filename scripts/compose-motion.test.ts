@@ -5,6 +5,12 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createGateway } from "../apps/gateway/src/app.ts";
 import { STARTUP_ASSET } from "../registry/document-startup.ts";
+import { buildStagingGraphs, checkedStagingGraph } from "./releases/staging-graphs.ts";
+import {
+  STAGING_ARCHIVE_BUCKET,
+  STAGING_GAME_ARTIFACT_PUBLISHER,
+  STAGING_REGION,
+} from "../registry/staging-release.ts";
 import { composeMotion } from "./compose-motion.ts";
 import { sha256, readSymbolManifest } from "./lib/symbol-manifest.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
@@ -394,6 +400,32 @@ it("composes route metadata with independent Motion delivery and host shared mod
     expect(receipt.url).toBe(`/__od/motion/${release.version}/${file}`);
     expect(receipt.jsSha256).toBe(release.files[file]);
   }
+  const graphs = join(dir.path, "staging-graphs");
+  const receipt = await buildStagingGraphs(
+    outDir,
+    artifact,
+    graphs,
+    "sha256:" + "a".repeat(64),
+    "b".repeat(40),
+    release.source,
+  );
+  expect(receipt.gameN).not.toBe(receipt.gamePrevious);
+  expect(Object.keys(receipt.hostFiles).length).toBeGreaterThan(10);
+  const motion = await checkedStagingGraph(join(graphs, "motion"), "motion");
+  expect(motion.files).toEqual(release.files);
+  await verifyStagingArchive(dir.path, graphs, [receipt.gamePrevious, receipt.gameN]);
+  const asset = Object.keys(receipt.hostFiles)[0]!;
+  writeFileSync(join(outDir, asset), "changed");
+  await expect(
+    buildStagingGraphs(
+      outDir,
+      artifact,
+      join(dir.path, "rejected"),
+      "sha256:" + "a".repeat(64),
+      "b".repeat(40),
+      release.source,
+    ),
+  ).rejects.toThrow("host asset does not match");
 }, 30_000);
 
 it("rejects a mismatched private package map before writing a composed artifact", () => {
@@ -430,3 +462,85 @@ it("stages an artifact-only release explicitly without building a host", () => {
   };
   expect(readSymbolManifest(remoteSymbolsDir).release.digest).toBe(release.version);
 }, 30_000);
+
+async function verifyStagingArchive(root: string, graphs: string, versions: string[]) {
+  const bucket = join(root, "staging-bucket");
+  const log = join(root, "archive-calls");
+  writeFileSync(
+    join(root, "aws"),
+    `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const args = process.argv.slice(2);
+const opt = name => args[args.indexOf(name) + 1];
+if (args[0] === "sts") {
+  console.log(JSON.stringify({ Account: "186593931982", Arn: process.env.FIXTURE_ROLE }));
+  process.exit(0);
+}
+assert.equal(opt("--bucket"), "${STAGING_ARCHIVE_BUCKET}");
+assert.equal(opt("--region"), "${STAGING_REGION}");
+const key = opt("--key");
+assert(key.startsWith("app-releases/staging/game/"));
+const object = path.join(process.env.FIXTURE_BUCKET, key);
+const operation = args[args.indexOf("s3api") + 1];
+fs.appendFileSync(process.env.FIXTURE_LOG, operation + " " + key + "\n");
+if (operation === "put-object") {
+  assert.equal(opt("--if-none-match"), "*");
+  fs.mkdirSync(path.dirname(object), { recursive: true });
+  if (fs.existsSync(object)) {
+    console.error("An error occurred (PreconditionFailed) when calling the PutObject operation");
+    process.exit(1);
+  }
+  fs.copyFileSync(opt("--body"), object, fs.constants.COPYFILE_EXCL);
+} else if (operation === "get-object") {
+  fs.copyFileSync(object, args.at(-1));
+} else process.exit(2);
+`,
+    { mode: 0o755 },
+  );
+  const role =
+    STAGING_GAME_ARTIFACT_PUBLISHER.replace("arn:aws:iam::", "arn:aws:sts::").replace(
+      ":role/",
+      ":assumed-role/",
+    ) + "/fixture";
+  const run = (overrides: Record<string, string> = {}) =>
+    spawnSync(process.execPath, ["scripts/releases/staging-archive.ts", "game", graphs], {
+      env: {
+        PATH: root + ":/usr/bin:/bin",
+        OD_ASSET_ARCHIVE_BUCKET: STAGING_ARCHIVE_BUCKET,
+        OD_ASSET_ARCHIVE_REGION: STAGING_REGION,
+        FIXTURE_ROLE: role,
+        FIXTURE_BUCKET: bucket,
+        FIXTURE_LOG: log,
+        ...overrides,
+      },
+      encoding: "utf8",
+    });
+  expect(run({ OD_ASSET_ARCHIVE_BUCKET: "foreign" }).status).toBe(1);
+  expect(run({ FIXTURE_ROLE: role.replace("staging", "test") }).status).toBe(1);
+  expect(existsSync(log)).toBe(false);
+  expect(run().status).toBe(0);
+  expect(run().status).toBe(0);
+  const calls = readFileSync(log, "utf8").trim().split("\n");
+  for (const [index, version] of versions.entries()) {
+    const local = join(graphs, index === 0 ? "game-previous" : "game-n");
+    const remote = join(bucket, "app-releases/staging/game", version);
+    const expected = await checkedStagingGraph(local, "game");
+    expect(await checkedStagingGraph(remote, "game")).toEqual(expected);
+    const prefix = "put-object app-releases/staging/game/" + version + "/";
+    expect(
+      calls
+        .filter((call) => call.startsWith(prefix))
+        .slice(0, 3)
+        .at(-1),
+    ).toBe(prefix + "release.json");
+  }
+  writeFileSync(
+    join(bucket, "app-releases/staging/game", versions[0]!, "files/version.js"),
+    "wrong",
+  );
+  const corrupt = run();
+  expect(corrupt.status).toBe(1);
+  expect(corrupt.stderr).toContain("archive digest mismatch");
+}

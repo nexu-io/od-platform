@@ -1,0 +1,11 @@
+{
+  "group": {
+    "staging": { "targets": ["runtime", "symbols", "staging-motion"] }
+  },
+  "target": {
+    "staging-motion": {
+      "inherits": ["gateway"],
+      "target": "staging-motion"
+    }
+  }
+}
