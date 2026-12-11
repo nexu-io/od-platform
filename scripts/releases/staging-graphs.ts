@@ -10,10 +10,11 @@ import {
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
 import composed from "../../compose/registry.motion.json" with { type: "json" };
 import fixture from "../../registry/game-fixture.json" with { type: "json" };
-import { isRecord, MOTION_PRODUCT, SHARED_BUILD_FILE } from "../../registry/motion-delivery.ts";
+import { MOTION_PRODUCT, SHARED_BUILD_FILE } from "../../registry/motion-delivery.ts";
 import { RELEASE_DIGEST } from "../../registry/release.ts";
 import {
   STAGING_ENV,
+  stagingMetadataMatches,
   STAGING_GAME_SERVICE,
   STAGING_MOTION_SERVICE,
 } from "../../registry/staging-release.ts";
@@ -24,7 +25,7 @@ import { fileSha256 } from "../lib/gateway-inventory.ts";
 export async function checkedStagingGraph(dir: string, app: string) {
   assertPublicTree(dir);
   const metadata: unknown = JSON.parse(await readFile(join(dir, "release.json"), "utf8"));
-  if (!isRecord(metadata) || metadata.environment !== STAGING_ENV)
+  if (!stagingMetadataMatches(metadata, true))
     throw new Error("Staging graph environment mismatch");
   const release = readMotionRelease(metadata, app);
   const files = await artifactFiles(join(dir, "files"));

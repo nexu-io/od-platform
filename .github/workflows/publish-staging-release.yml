@@ -112,7 +112,8 @@ jobs:
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "$container:/app/shell" "$work/shell"
           docker cp "$container:/app/release-manifest.json" "$work/shell/"
-          jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion"             '.sources.platform == $platform and .sources.motion == $motion' "$work/symbols/manifest.json" >/dev/null
+          jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion" \
+            '.sources.platform == $platform and .sources.motion == $motion' "$work/symbols/manifest.json" >/dev/null
           jq -e --arg motion "$motion" '.products["@opendesignai/motion"].source == $motion' "$work/shell/release-manifest.json" >/dev/null
           node scripts/verify-remote-host.ts "$work/shell" "$work/symbols"
           node scripts/releases/staging-graphs.ts "$work/shell" "$work/motion" "$work/graphs" "$digest" "$GITHUB_SHA" "$motion"

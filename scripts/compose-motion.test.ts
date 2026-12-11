@@ -88,6 +88,7 @@ function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
     join(dist, "App.js"),
     `
       import { createElement } from "react";
+      ${withRoute ? 'import { createRoot } from "react-dom/client"; if (typeof createRoot !== "function") throw new Error("Missing host renderer");' : ""}
       if (typeof createElement !== "function") {
         throw new Error("Missing host React");
       }
@@ -484,7 +485,7 @@ const key = opt("--key");
 assert(key.startsWith("app-releases/staging/game/"));
 const object = path.join(process.env.FIXTURE_BUCKET, key);
 const operation = args[args.indexOf("s3api") + 1];
-fs.appendFileSync(process.env.FIXTURE_LOG, operation + " " + key + "\n");
+fs.appendFileSync(process.env.FIXTURE_LOG, operation + " " + key + "\\n");
 if (operation === "put-object") {
   assert.equal(opt("--if-none-match"), "*");
   fs.mkdirSync(path.dirname(object), { recursive: true });
@@ -510,6 +511,9 @@ if (operation === "put-object") {
         PATH: fixtureRoot + ":/usr/bin:/bin",
         OD_ASSET_ARCHIVE_BUCKET: STAGING_ARCHIVE_BUCKET,
         OD_ASSET_ARCHIVE_REGION: STAGING_REGION,
+        AWS_ACCESS_KEY_ID: "fixture",
+        AWS_SECRET_ACCESS_KEY: "fixture",
+        AWS_SESSION_TOKEN: "fixture",
         FIXTURE_ROLE: role,
         FIXTURE_BUCKET: bucket,
         FIXTURE_LOG: log,
@@ -520,8 +524,10 @@ if (operation === "put-object") {
   expect(run({ OD_ASSET_ARCHIVE_BUCKET: "foreign" }).status).toBe(1);
   expect(run({ FIXTURE_ROLE: role.replace("staging", "test") }).status).toBe(1);
   expect(existsSync(log)).toBe(false);
-  expect(run().status).toBe(0);
-  expect(run().status).toBe(0);
+  const first = run();
+  expect({ status: first.status, stderr: first.stderr }).toEqual({ status: 0, stderr: "" });
+  const replay = run();
+  expect({ status: replay.status, stderr: replay.stderr }).toEqual({ status: 0, stderr: "" });
   const calls = readFileSync(log, "utf8").trim().split("\n");
   for (const [index, version] of versions.entries()) {
     const local = join(graphs, index === 0 ? "game-previous" : "game-n");
