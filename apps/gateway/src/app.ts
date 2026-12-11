@@ -7,6 +7,8 @@ import { CAMPAIGNS_PATH, CAMPAIGNS_TTL_MS } from "../../../registry/campaign-sch
 import { isPrPreviewPath } from "../../../registry/pr-preview.ts";
 import { RELEASE_HEADER } from "../../../registry/release.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
+import { designMachineRoute } from "../../../registry/design-test-machine.ts";
+import type { DesignMachineVerifier } from "./design-test-machine.ts";
 import { appArtifactArchive } from "./app-artifact-archive.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
@@ -79,6 +81,7 @@ export interface GatewayOptions {
   registry: GatewayRegistry;
   deployment?: string;
   designTest?: DesignTestAccess;
+  designMachine?: DesignMachineVerifier;
   prPreview?: PreviewRoutes<GatewayEnv>;
   prFrontendPreview?: (request: Request) => Promise<Response>;
   localRouting?: { product?: string; prefixes: readonly string[] };
@@ -152,6 +155,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       !registry.appDelivery?.includes(DESIGN_PRODUCT))
   )
     throw new Error("Design requires the fixed Test delivery and Access verifier");
+  if (options.designMachine && (options.deployment !== "test" || !designEnabled))
+    throw new Error("Design machine acceptance requires fixed Test Design");
   const admittedDesign = new WeakSet<Request>();
   const sharedSessionCookies = new Map(Object.entries(registry.sharedSessionCookies ?? {}));
   const isolatedCookies = new Map(Object.entries(registry.isolatedSessionCookiePrefixes ?? {}));
@@ -184,6 +189,35 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       : undefined;
   const audienceRequests = new WeakMap<Request, Request>();
   let visitorGate: ReturnType<typeof registerVisitorConsent>;
+  if (options.designMachine) {
+    const verifyMachine = options.designMachine;
+    app.use(async (c, next) => {
+      const decision = await verifyMachine(c.req.raw);
+      if (decision === "unmatched") return next();
+      const url = new URL(c.req.url);
+      if (isDesignTestHost(c.req.raw)) url.protocol = "https:";
+      const route = url.pathname === c.req.path ? designMachineRoute(url, c.req.method) : undefined;
+      const allowed =
+        decision === "admitted" &&
+        !!route &&
+        isDesignTestHost(c.req.raw) &&
+        (route !== "game-fixture" || fixtureEnabled);
+      console.log(
+        JSON.stringify({
+          event: "design_test_machine",
+          decision: allowed ? "allow" : "deny",
+          route: route ?? "outside-scope",
+        }),
+      );
+      if (!allowed) return c.text("Forbidden", 403, NO_STORE);
+      admittedDesign.add(c.req.raw);
+      for (const name of Array.from(c.req.raw.headers.keys())) {
+        if (name.startsWith("cf-access-") || name === "authorization" || name === "cookie")
+          c.req.raw.headers.delete(name);
+      }
+      return next();
+    });
+  }
   app.use(async (c, next) => {
     if (
       statisticsConsent &&

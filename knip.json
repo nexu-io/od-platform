@@ -52,6 +52,7 @@
       ],
       "entry": [
         "motion-smoke/mock-motion-server.ts",
+        "fixed-design-machine-acceptance.ts",
         "perf/{compare,gateway-probe,smoke}.ts",
         "playwright.visual.config.ts",
         "playwright.release.config.ts",
