@@ -1,4 +1,6 @@
 import { useContext, useState, useSyncExternalStore } from "react";
+import { STATISTICS_CONSENT_ORIGIN } from "../../../../../registry/statistics-consent.ts";
+import { StatisticsConsent } from "./StatisticsConsent.tsx";
 import { shellLocales } from "../../../../../registry/shell-locales.ts";
 import type { ThemePreference } from "../../styles/theme.ts";
 import { ThemeContext, useShell, useShellLanguage } from "../context.ts";
@@ -76,11 +78,31 @@ export function AppearanceSettings() {
 }
 
 export function PrivacySettings() {
+  const { session } = useShell();
+  const { account, loading, busy } = useSyncExternalStore(session.subscribe, session.snapshot);
+  return (
+    <div className="od-settings__card">
+      {window.location.origin === STATISTICS_CONSENT_ORIGIN ? (
+        !loading &&
+        !busy && (
+          <StatisticsConsent
+            key={JSON.stringify([account.state, "user" in account ? account.user?.id : undefined])}
+            fallback={<LegacyPrivacyChoice />}
+          />
+        )
+      ) : (
+        <LegacyPrivacyChoice />
+      )}
+    </div>
+  );
+}
+
+function LegacyPrivacyChoice() {
   const { tracking } = useShell();
   const { t } = useShellLanguage();
   const consent = useSyncExternalStore(tracking.subscribeConsent, tracking.consent);
   return (
-    <div className="od-settings__card">
+    <>
       <label className="od-settings__row">
         {t("Share usage data")}
         <input
@@ -92,6 +114,6 @@ export function PrivacySettings() {
       {navigator.doNotTrack === "1" && (
         <p role="status">{t("Your browser’s Do Not Track setting blocks usage data sharing.")}</p>
       )}
-    </div>
+    </>
   );
 }

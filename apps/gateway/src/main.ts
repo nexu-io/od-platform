@@ -19,6 +19,7 @@ import {
   readPort,
   readMetricsPort,
   readFeatureSettings,
+  readStatisticsConsentSettings,
   readVisitorConsentSettings,
   readTrafficDrillSettings,
   testTrafficDrillRequested,
@@ -40,6 +41,7 @@ import { GatewayMetrics, listenMetrics } from "./gateway-metrics.ts";
 import { createTrafficDrillStore } from "./traffic-drill.ts";
 import { createSyntheticVisitorKeys } from "./visitor-grants.ts";
 import { createSyntheticSessionController } from "./session-observation.ts";
+import { loadStatisticsConsent } from "./statistics-consent-runtime.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let port: number;
@@ -163,6 +165,13 @@ if (testTrafficDrillRequested && !drill)
 const visitorConsent = testTrafficDrillRequested ? drill?.visitorConsent : configuredVisitorConsent;
 const verifyDesign = designSettings && accessVerifier(designSettings.issuer, fetch, Date.now);
 const designAudience = designSettings?.audience;
+let statisticsConsent: Awaited<ReturnType<typeof loadStatisticsConsent>> | undefined;
+try {
+  const settings = readStatisticsConsentSettings();
+  if (settings) statisticsConsent = await loadStatisticsConsent(registry, settings);
+} catch {
+  console.warn("od-platform gateway: Test statistics consent disabled");
+}
 let draining = false;
 const app = createGateway({
   registry,
@@ -170,6 +179,7 @@ const app = createGateway({
   ...(verifyDesign &&
     designAudience && { designTest: (request: Request) => verifyDesign(request, designAudience) }),
   ...(visitorConsent && { visitorConsent }),
+  ...(statisticsConsent && { statisticsConsent }),
   ...(drill && { trafficDrillController: drill.controller }),
   ...(deployment === "test" && {
     testFeature: createTestFeatureDecision(registry, testFeatureInputs),

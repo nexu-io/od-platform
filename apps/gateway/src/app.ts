@@ -53,6 +53,11 @@ import {
   noteGatewayRoute,
   noteUpstreamResponse,
 } from "./request-observation.ts";
+import {
+  STATISTICS_CONSENT_PATH,
+  STATISTICS_CONSENT_COOKIE,
+} from "../../../registry/statistics-consent.ts";
+import type { createStatisticsConsent } from "./statistics-consent.ts";
 import { VISITOR_CONSENT_PATH, type SyntheticGate } from "../../../registry/visitor-consent.ts";
 import { gatewayRouteContract } from "./request-routes.ts";
 import {
@@ -81,6 +86,7 @@ export interface GatewayOptions {
   motionStore?: string;
   motionPointer?: CurrentPointerReader;
   releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
+  statisticsConsent?: ReturnType<typeof createStatisticsConsent>;
   appStore?: string;
   appArchive?: AssetArchive;
   appPointers?: ReadonlyMap<string, CurrentPointerReader>;
@@ -113,6 +119,7 @@ const GATEWAY_RESOURCES = new Set([
   REGISTRY_PATH,
   CAMPAIGNS_PATH,
   VISITOR_CONSENT_PATH,
+  STATISTICS_CONSENT_PATH,
   INSTALL_PATH,
 ]);
 
@@ -170,11 +177,28 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
           () => gate ?? observation?.gate(request, eventTimeMs) ?? { trustedSynthetic: false },
         )
     : undefined;
-  const releaseAudience = options.deployment === "test" ? options.releaseAudience : undefined;
+  const statisticsConsent = options.deployment === "test" ? options.statisticsConsent : undefined;
+  const releaseAudience =
+    options.deployment === "test"
+      ? (statisticsConsent?.audience ?? options.releaseAudience)
+      : undefined;
   const audienceRequests = new WeakMap<Request, Request>();
   let visitorGate: ReturnType<typeof registerVisitorConsent>;
   app.use(async (c, next) => {
     if (
+      statisticsConsent &&
+      c.req.path === STATISTICS_CONSENT_PATH &&
+      ["GET", "POST"].includes(c.req.method)
+    )
+      audienceRequests.set(
+        c.req.raw,
+        new Request(c.req.url, {
+          method: c.req.method,
+          headers: c.req.raw.headers,
+          signal: c.req.raw.signal,
+        }),
+      );
+    else if (
       releaseAudience &&
       c.req.method === "GET" &&
       c.req.header("Sec-Fetch-Dest") === "document" &&
@@ -216,19 +240,18 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       stripSyntheticSession(c.req.raw.headers);
       if (control && !controller) drillResponse = c.text("404 Not Found", 404, NO_STORE);
     }
-    if (c.req.path !== VISITOR_CONSENT_PATH) {
-      filterCookies(c.req.raw.headers, (pair) => !reservedVisitorCookie(cookieName(pair)));
-      stripSyntheticConsentHeader(c.req.raw.headers);
-    }
+    const permitted = (pair: string) =>
+      (c.req.path === VISITOR_CONSENT_PATH || !reservedVisitorCookie(cookieName(pair))) &&
+      (c.req.path === STATISTICS_CONSENT_PATH || !statisticsCookie(pair));
+    filterCookies(c.req.raw.headers, permitted);
+    if (c.req.path !== VISITOR_CONSENT_PATH) stripSyntheticConsentHeader(c.req.raw.headers);
     if (drillResponse) c.res = drillResponse;
     else await next();
-    if (c.req.path !== VISITOR_CONSENT_PATH) {
-      const cookies = c.res.headers.getSetCookie();
-      const allowed = cookies.filter((cookie) => !reservedVisitorCookie(cookieName(cookie)));
-      if (allowed.length !== cookies.length) {
-        c.res.headers.delete("set-cookie");
-        for (const cookie of allowed) c.res.headers.append("set-cookie", cookie);
-      }
+    const cookies = c.res.headers.getSetCookie();
+    const allowed = cookies.filter(permitted);
+    if (allowed.length !== cookies.length) {
+      c.res.headers.delete("set-cookie");
+      for (const cookie of allowed) c.res.headers.append("set-cookie", cookie);
     }
     const requestId = gatewayRequestId(c);
     if (requestId) c.header("X-OD-Request-Id", requestId);
@@ -311,6 +334,13 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
 
+  app.all(STATISTICS_CONSENT_PATH, async (c) => {
+    noteGatewayRoute(c);
+    const original = audienceRequests.get(c.req.raw);
+    return statisticsConsent && original
+      ? statisticsConsent.choice(original)
+      : c.body(null, 404, NO_STORE);
+  });
   visitorGate = registerVisitorConsent(
     app,
     options.deployment ?? "",
@@ -461,6 +491,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         customFetch(request) {
           setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
           stripPrPreviewRequest(request.headers);
+          if (statisticsConsent) request.headers.delete("cf-access-jwt-assertion");
+          request.headers.delete("x-od-statistics-choice");
+          request.headers.delete("x-od-statistics-revision");
           const requestId = gatewayRequestId(c);
           if (requestId) request.headers.set("X-OD-Request-Id", requestId);
           if (product === DESIGN_PRODUCT) {
@@ -622,6 +655,10 @@ function filterCookies(headers: Headers, permitsCookie: (pair: string) => boolea
   if (remaining.length === pairs.length) return;
   if (remaining.some((pair) => pair.trim())) headers.set("cookie", remaining.join(";"));
   else headers.delete("cookie");
+}
+
+function statisticsCookie(pair: string) {
+  return cookieName(pair).toLowerCase() === STATISTICS_CONSENT_COOKIE.toLowerCase();
 }
 
 function cookieName(pair: string): string {
