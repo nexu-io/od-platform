@@ -61,3 +61,13 @@ export function motionContinuityAccess() {
     throw new Error("Both machine Access credentials are required");
   return id && secret ? { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } : {};
 }
+
+export function hasStagingPublisherSession() {
+  return Boolean(
+    process.env.AWS_ACCESS_KEY_ID &&
+    process.env.AWS_SECRET_ACCESS_KEY &&
+    process.env.AWS_SESSION_TOKEN &&
+    process.env.AWS_PROFILE === undefined &&
+    process.env.AWS_DEFAULT_PROFILE === undefined,
+  );
+}

@@ -4,6 +4,10 @@ import {
   isReleaseVersion,
   isReleaseFile,
 } from "../../../registry/motion-delivery.ts";
+import {
+  STAGING_APP_ARCHIVE_PREFIX,
+  stagingMetadataMatches,
+} from "../../../registry/staging-release.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { readMotionRelease, type MotionRelease } from "./motion-metadata.ts";
 import { releaseFileRequest } from "./motion-store.ts";
@@ -30,9 +34,13 @@ class MetadataUnavailable extends Error {
   }
 }
 
-export function appArtifactArchive(archive: AssetArchive, app: string) {
+export function appArtifactArchive(
+  archive: AssetArchive,
+  app: string,
+  archivePrefix = TEST_APP_ARCHIVE_PREFIX,
+) {
   const cache = new Map<string, Promise<MotionRelease>>();
-  const prefix = "/" + TEST_APP_ARCHIVE_PREFIX + app + "/";
+  const prefix = "/" + archivePrefix + app + "/";
   async function fetchRelease(version: string) {
     const path = prefix + version + "/release.json";
     const response = await archive(
@@ -45,7 +53,10 @@ export function appArtifactArchive(archive: AssetArchive, app: string) {
       await response.body?.cancel();
       throw new MetadataUnavailable(503);
     }
-    const release = readMotionRelease(await response.json(), app);
+    const metadata: unknown = await response.json();
+    if (!stagingMetadataMatches(metadata, archivePrefix === STAGING_APP_ARCHIVE_PREFIX))
+      throw new MetadataUnavailable(503);
+    const release = readMotionRelease(metadata, app);
     if (release.version !== version) throw new MetadataUnavailable(503);
     return release;
   }

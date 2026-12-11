@@ -322,16 +322,16 @@ Set `OD_METRICS_PORT` to a valid port distinct from `PORT` to enable the Test-on
 scraper listener at `GET /metrics` (fixed Test: 8080, not the gateway Service).
 The two completion counters are alternative views of the same attempts; do not sum them.
 
-### Game fixture (fixed Test only)
+### Game fixture (fixed Test or isolated staging)
 
 Register the optional named destination `links.gameTestFixture: /game/app` in the
-Test registry. The destination is absent by default and only activates the fixture
-when `OD_DEPLOYMENT_ENV=test`. It requires an enabled Motion and shell directory,
+Test or isolated staging registry. The destination is absent by default and only activates the fixture
+when `OD_DEPLOYMENT_ENV=test` or `OD_DEPLOYMENT_ENV=staging`. It requires an enabled Motion and shell directory,
 and refuses to replace any registered Game. The normal registry file and Motion
 service, session cookie, and release pointer are unchanged.
 
 When enabled, the gateway adds the Game fixture to the public registry and points
-home to `/game/app`. The fixture module is served only by the Test gateway at
+home to `/game/app`. The fixture module is served only by the opted-in gateway at
 `/__od/game-fixture/v1/app.mjs` with no-store and is not a public shell asset.
 The fixture's API health response is synthetic; all other Game API and auth requests
 return 404 without an upstream call. The fixture reads only shell session state and
@@ -341,3 +341,25 @@ For fixed Test, set the named destination in the existing Test-only registry con
 after the release has passed its normal gates. Verify both replicas use the same
 image and opt-in, then check the registry, canonical route, and legacy Motion
 bookmarks in a browser. Remove the opt-in before registering a real Game service.
+
+### Isolated staging App delivery
+
+Keep `OD_DEPLOYMENT_ENV=staging` and the fixture/pointer switches off outside the
+approved rehearsal window. Motion is bundled B4 and its upstream must be the
+isolated namespace stub `http://od-staging-motion-stub.od-platform-staging.svc.cluster.local`.
+Game can be registered for App delivery only with the exact Game stub
+`http://od-staging-game-stub.od-platform-staging.svc.cluster.local`; the P1 fixture
+marker must be absent. Local file stores, local AWS profiles and any Test/prod
+service, table or asset archive are not staging fallbacks.
+
+For P2, use `OD_POINTER_DDB_ENABLED=1`, `OD_POINTER_DDB_TABLE=refly-staging-od-release-pointers`,
+`OD_POINTER_DDB_REGION=us-east-1`, `OD_POINTER_DDB_READ_ROLE_ARN=arn:aws:iam::186593931982:role/refly-staging-od-release-pointers-reader`,
+`OD_APP_ARCHIVE_PREFIX=app-releases/staging/`, `OD_ASSET_ARCHIVE_BUCKET=refly-staging-od-gateway-assets-186593931982`,
+`OD_ASSET_ARCHIVE_REGION=us-east-1` and the distinct
+`AWS_ROLE_ARN=arn:aws:iam::186593931982:role/refly-staging-od-gateway-assets-fixed-reader`.
+Both readers require the projected web identity token. Game uses the existing
+bounded five-second lease and immutable graph URLs; an invalid or unavailable
+selected graph cannot fall back to the packaged product. Management CLI staging
+scope is Game only, exact regional table and dedicated publisher temporary role
+session (no local AWS profile). Staging metadata binds the graph to its actual
+remote host fingerprint; install local validation copies with `--environment staging`.

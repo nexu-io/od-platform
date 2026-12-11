@@ -21,6 +21,11 @@ import {
 } from "./game-fixture.ts";
 import { FEATURE_PROBE_PATH, type FeatureProbeDecision } from "../../../registry/feature-probe.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
+import {
+  STAGING_APP_ARCHIVE_PREFIX,
+  STAGING_ENV,
+  stagingServicesAreIsolated,
+} from "../../../registry/staging-release.ts";
 import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
@@ -114,6 +119,9 @@ export function gatewayOwnsPath(path: string, prefixes: readonly string[]): bool
 type GatewayEnv = { Bindings: HttpBindings };
 
 export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
+  const staging = options.deployment === STAGING_ENV;
+  if (staging && !stagingServicesAreIsolated(options.registry))
+    throw new Error("Staging requires isolated synthetic services");
   const fixtureEnabled = gameFixtureEnabled(options.registry, options.deployment);
   if (fixtureEnabled && options.deployment === "staging" && options.registry.appDelivery?.length)
     throw new Error("The staging Game fixture cannot coexist with app delivery");
@@ -250,6 +258,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     options.visitorConsent?.shared && !controller ? undefined : options.visitorConsent,
   );
 
+  if (staging && (options.motionStore || registry.motionDelivery || options.appStore))
+    throw new Error("Staging requires packaged Motion and isolated App archives");
   const store = options.motionStore;
   const motion =
     registry.motionDelivery && store && options.shellDir
@@ -275,8 +285,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   for (const name of options.registry.appDelivery ?? []) {
     const pointer = options.appPointers?.get(name);
     const { appStore, appArchive, shellDir } = options;
+    if (staging && (name !== GAME_PRODUCT || !appArchive || appStore || !pointer || !shellDir))
+      throw new Error("Staging App delivery requires the isolated Game archive");
     if (
-      options.deployment !== "test" ||
+      (!staging && options.deployment !== "test") ||
       !pointer ||
       !shellDir ||
       Boolean(appStore) === Boolean(appArchive)
@@ -285,8 +297,22 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         "App pointer delivery requires Test, a reader, exactly one app store and shell directory",
       );
     if (appArchive) {
-      const remote = appArtifactArchive(appArchive, name);
-      readers.set(name, motionStartupReader(remote.read, shellDir, publicRegistry, pointer, name));
+      const remote = appArtifactArchive(
+        appArchive,
+        name,
+        staging ? STAGING_APP_ARCHIVE_PREFIX : undefined,
+      );
+      readers.set(
+        name,
+        motionStartupReader(
+          remote.read,
+          shellDir,
+          publicRegistry,
+          pointer,
+          name,
+          staging ? STAGING_ENV : undefined,
+        ),
+      );
       registerStore(name, remote.serve);
     } else if (appStore) {
       const root = join(appStore, name);

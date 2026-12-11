@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
+import { STAGING_APP_ARCHIVE_PREFIX } from "../../../registry/staging-release.ts";
 import { appArtifactArchive, isAppArchivePath } from "./app-artifact-archive.ts";
 import { readAppArchivePrefix } from "./env.ts";
 
@@ -38,4 +39,16 @@ it("does not cache invalid or missing release descriptors", async () => {
   await expect(store.read("a".repeat(64))).rejects.toThrow("Invalid Motion manifest");
   await expect(store.read("a".repeat(64))).rejects.toThrow("metadata unavailable");
   expect(archive).toHaveBeenCalledTimes(2);
+});
+
+it("rejects non-staging metadata without falling back to the Test prefix", async () => {
+  const archive = vi
+    .fn<(request: Request, path: string) => Promise<Response>>()
+    .mockResolvedValue(new Response("{}", { headers: { "Content-Length": "2" } }));
+  const store = appArtifactArchive(archive, "game", STAGING_APP_ARCHIVE_PREFIX);
+  const version = "a".repeat(64);
+  await expect(store.read(version)).rejects.toThrow("metadata unavailable");
+  expect(archive.mock.calls.map(([, path]) => path)).toEqual([
+    `/app-releases/staging/game/${version}/release.json`,
+  ]);
 });

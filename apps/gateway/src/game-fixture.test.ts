@@ -2,10 +2,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { STAGING_MOTION_SERVICE } from "../../../registry/staging-release.ts";
 import { GAME_FIXTURE_MODULE } from "../../../registry/game-fixture.ts";
 import { createGateway } from "./app.ts";
 
-const registry = { products: [{ name: "motion", serviceUrl: "http://motion.example" }] };
+const registry = { products: [{ name: "motion", serviceUrl: STAGING_MOTION_SERVICE }] };
 const optedIn = { ...registry, links: { gameTestFixture: "/game/app" } };
 let shellDir: string;
 beforeEach(async () => {

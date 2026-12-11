@@ -33,6 +33,17 @@ import {
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
 } from "../../registry/motion-delivery.ts";
+import { GAME_FIXTURE_LINK } from "../../registry/game-fixture.ts";
+import { GAME_PRODUCT } from "../../registry/game-routing.ts";
+import {
+  STAGING_ENV,
+  STAGING_REGION,
+  STAGING_POINTER_TABLE,
+  STAGING_POINTER_PUBLISHER,
+  stagingServicesAreIsolated,
+  stagingMetadataMatches,
+} from "../../registry/staging-release.ts";
+import { assertStagingRole } from "./staging-aws.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
 import { assertPublicTree } from "../lib/public-tree.ts";
 import { readReceiptWarnings, warnSymbols, type SymbolRelease } from "../lib/symbol-receipt.ts";
@@ -83,7 +94,10 @@ function target(name: "expect" | "to" | "fallback") {
 
 async function checkedRelease(artifact: string) {
   assertPublicTree(artifact);
-  const release = readMotionRelease(await readJson(join(artifact, "release.json")), app);
+  const metadata = await readJson(join(artifact, "release.json"));
+  if (!stagingMetadataMatches(metadata, values.environment === STAGING_ENV))
+    throw new Error("Release metadata does not match staging scope");
+  const release = readMotionRelease(metadata, app);
   const files = await artifactFiles(join(artifact, "files"));
   if (
     Object.keys(files).length !== Object.keys(release.files).length ||
@@ -166,6 +180,14 @@ async function readHostAsset(dir: string, url: string) {
 async function registryForRelease() {
   const registry = parseRegistry(await readFile(required("registry"), "utf8"));
   if (
+    values.environment === STAGING_ENV &&
+    (!stagingServicesAreIsolated(registry) ||
+      registry.motionDelivery ||
+      registry.links?.[GAME_FIXTURE_LINK])
+  )
+    throw new Error("Staging pointer requires isolated staging registry without fixture");
+
+  if (
     app === MOTION_PRODUCT
       ? registry.motionDelivery !== "import-map"
       : !registry.appDelivery?.includes(app)
@@ -193,7 +215,11 @@ async function validateTargets(
     if (release.version !== version) {
       throw new Error("Motion release directory does not match version");
     }
-    for (const host of hosts) checkMotionHost(release, host, service);
+    for (const host of hosts) {
+      if (values.environment === STAGING_ENV && release.hostFingerprint !== host.fingerprint)
+        throw new Error("Staging release host fingerprint mismatch");
+      checkMotionHost(release, host, service);
+    }
     if (symbolWarnings && app === MOTION_PRODUCT) {
       const expected: SymbolRelease = {
         product: MOTION_PRODUCT,
@@ -212,7 +238,20 @@ async function validateTargets(
 
 function pointerStore(): PointerStore {
   const key = { environment: required("environment"), app };
-  if (app !== MOTION_PRODUCT && !["local", "test"].includes(key.environment))
+  if (key.environment === STAGING_ENV) {
+    if (
+      app !== GAME_PRODUCT ||
+      values.table !== STAGING_POINTER_TABLE ||
+      values.region !== STAGING_REGION
+    )
+      throw new Error(
+        "Staging pointer management requires the exact staging Game table and region",
+      );
+    assertStagingRole(STAGING_POINTER_PUBLISHER);
+  } else if (values.table === STAGING_POINTER_TABLE) {
+    throw new Error("Staging pointer table cannot be used by another environment");
+  }
+  if (app !== MOTION_PRODUCT && !["local", "test", STAGING_ENV].includes(key.environment))
     throw new Error("Non-Motion pointer management is Test only");
   if (values.table !== undefined)
     return dynamoPointerStore(required("region"), required("table"), key);

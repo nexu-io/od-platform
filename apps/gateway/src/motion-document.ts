@@ -26,6 +26,7 @@ export function motionStartupReader(
   registry: PublishedRegistry,
   pointer?: CurrentPointerReader,
   app: string = MOTION_PRODUCT,
+  expectedEnvironment?: string,
 ) {
   const service = registry.services?.product;
   const read =
@@ -33,8 +34,22 @@ export function motionStartupReader(
     refreshingPointer(
       pointer,
       async (current) => {
-        if (current.app !== app) throw new Error("App pointer identity mismatch");
+        if (
+          current.app !== app ||
+          (expectedEnvironment && current.environment !== expectedEnvironment)
+        )
+          throw new Error("App pointer identity mismatch");
+        if (
+          expectedEnvironment &&
+          [current.stable, current.candidate, current.emergencyFallback].includes("b4")
+        )
+          throw new Error("Staging requires immutable App targets");
         const graph = await resolveMotion(store, shell, service, current, false, app);
+        if (
+          expectedEnvironment &&
+          (!graph || graph.release.hostFingerprint !== graph.host.fingerprint)
+        )
+          throw new Error("Staging graph host fingerprint mismatch");
         return graph && { ...graph, generation: current.generation };
       },
       undefined,
