@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import featureTree from "../../../registry/feature-tree.json" with { type: "json" };
+import { STAGING_MOTION_SERVICE } from "../../../registry/staging-release.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { createGateway } from "./app.ts";
 import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
@@ -66,6 +67,9 @@ it.each(["prod", "staging", "gr-a", "local", ""])(
     const app = gateway(
       { read: async () => registered(), identity: async () => actor },
       deployment,
+      deployment === "staging"
+        ? { products: [{ name: MOTION_PRODUCT, serviceUrl: STAGING_MOTION_SERVICE }] }
+        : registry,
     );
     expect((await app.request(FEATURE_PROBE_PATH)).status).toBe(404);
   },

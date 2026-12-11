@@ -1014,7 +1014,11 @@ it.each(["test", "staging"])(
     const fingerprint = readMotionHost(
       JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
     ).fingerprint;
-    const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
+    const gameBody = {
+      ...body,
+      manifest: { ...body.manifest, name: "game" },
+      ...(deployment === "staging" && { environment: "staging" }),
+    };
     const { version, artifactDir } = await artifact(temp.path, gameBody);
     const prefix = `/app-releases/${deployment}/game/` + version + "/";
     const archive = vi.fn<(request: Request, path: string) => Promise<Response>>(

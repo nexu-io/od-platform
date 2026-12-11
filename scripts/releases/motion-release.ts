@@ -29,6 +29,7 @@ import {
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import {
+  isRecord,
   isReleaseVersion,
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
@@ -91,7 +92,13 @@ function target(name: "expect" | "to" | "fallback") {
 
 async function checkedRelease(artifact: string) {
   assertPublicTree(artifact);
-  const release = readMotionRelease(await readJson(join(artifact, "release.json")), app);
+  const metadata = await readJson(join(artifact, "release.json"));
+  if (
+    values.environment === STAGING_ENV &&
+    (!isRecord(metadata) || metadata.environment !== STAGING_ENV)
+  )
+    throw new Error("Staging pointer requires staging release metadata");
+  const release = readMotionRelease(metadata, app);
   const files = await artifactFiles(join(artifact, "files"));
   if (
     Object.keys(files).length !== Object.keys(release.files).length ||

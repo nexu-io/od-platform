@@ -148,7 +148,11 @@ it.each(["", "production", "test", "staging", "GR-A"])(
   "does not register routes for deployment %j",
   async (deployment) => {
     const { preview, headers, verify } = fixture();
-    const gateway = createGateway({ registry, deployment, prPreview: preview });
+    const gateway = createGateway({
+      registry: deployment === "staging" ? { products: [] } : registry,
+      deployment,
+      prPreview: preview,
+    });
     const response = await gateway.request(
       `https://${PR_PREVIEW_HOST}${PR_PREVIEW_PATH}${paths[0]}`,
       {
