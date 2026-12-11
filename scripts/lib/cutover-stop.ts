@@ -94,7 +94,7 @@ function compare(legacy: Series, gateway: Series, start: number, end: number) {
       : null;
   const breaches = [];
   if (sufficient) {
-    if (p99Ratio !== null && p99Ratio >= 1 + p99Increase) breaches.push("p99");
+    if (p99Ratio !== null && p99Ratio >= 1 + p99Increase - 1e-12) breaches.push("p99");
     if (serverErrorDelta !== null && serverErrorDelta >= errorIncrease - 1e-12)
       breaches.push("5xx");
     if (errorDelta !== null && errorDelta >= errorIncrease - 1e-12) breaches.push("error");
@@ -113,7 +113,11 @@ function compare(legacy: Series, gateway: Series, start: number, end: number) {
   };
 }
 
-export function evaluateCutover(input: unknown, evaluatedAt = Date.now()) {
+export function evaluateCutover(
+  input: unknown,
+  evaluatedAt = Date.now(),
+  expectedMode: "observed" | "synthetic" = "observed",
+) {
   const { asOf, stageStartedAt, mode, legacy: rawLegacy, gateway: rawGateway } = record(input);
   const policy = { windowMs, minSamples, maxLagMs, p99Increase, errorIncrease, requiredWindows: 2 };
   const legacy = parseSeries(rawLegacy);
@@ -130,6 +134,15 @@ export function evaluateCutover(input: unknown, evaluatedAt = Date.now()) {
     legacy.capture === gateway.capture
   )
     return { verdict: "HOLD" as Verdict, reason: "INVALID_OR_UNMATCHED_INPUT", policy };
+
+  if (mode !== expectedMode)
+    return {
+      verdict: "HOLD" as Verdict,
+      reason: "INPUT_MODE_MISMATCH",
+      mode,
+      expectedMode,
+      policy,
+    };
 
   const windows = [
     compare(legacy, gateway, asOf - 2 * windowMs, asOf - windowMs),

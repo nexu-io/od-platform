@@ -8,6 +8,10 @@ write access to release controls.
 node scripts/check-cutover-stop.ts --evaluate /path/to/evidence.json
 ```
 
+The live command accepts only `mode: "observed"`. Test controls must explicitly
+use the separate `--replay-synthetic` flag with `mode: "synthetic"`; either
+command HOLDs on a mode mismatch. Replay alone bypasses the freshness check.
+
 Input fields: `mode` ("observed" or "synthetic"), `asOf` (closed UTC window
 endpoint, epoch milliseconds), `stageStartedAt` (last route/weight/version
 change), `legacy` and `gateway`. Each series has a common bounded `cohort`
