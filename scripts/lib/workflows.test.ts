@@ -281,13 +281,18 @@ it("restricts remote host builds to manual fixed Test registration", () => {
 it("pins the isolated Design publishing job to the manual caller and protected environment", () => {
   const caller = readFileSync(join(WORKFLOWS, "publish-design-test.yml"), "utf8");
   const publisher = readFileSync(join(WORKFLOWS, "publish-design-test-artifacts.yml"), "utf8");
-  const [, build, publish] = caller.split(/^ {2}(?:build|publish):$/m);
+  const [, build, attest, publish] = caller.split(/^ {2}(?:build|attest-build|publish):$/m);
   expect(caller).toMatch(/^on:\n {2}workflow_dispatch:/m);
   expect(caller).not.toMatch(/^ {2}(?:push|pull_request):/m);
   expect(build).not.toContain("id-token: write");
   expect(build).not.toContain("secrets.");
   expect(publish).toContain("inputs.publish && github.ref == 'refs/heads/main'");
-  expect(publish).toContain("needs: build");
+  expect(attest).toContain("needs: build");
+  expect(attest).toContain("id-token: write");
+  expect(attest).toContain("attestations: write");
+  expect(attest).not.toContain("secrets.");
+  expect(attest).not.toContain("aws-actions/configure-aws-credentials");
+  expect(publish).toContain("needs: [build, attest-build]");
   expect(publish).toContain("uses: ./.github/workflows/publish-design-test-artifacts.yml");
   expect(publish).not.toContain("secrets: inherit");
   expect(publish).toContain(

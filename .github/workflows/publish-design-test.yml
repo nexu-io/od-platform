@@ -91,8 +91,10 @@ jobs:
           root="$RUNNER_TEMP/design-artifacts"
           node scripts/releases/motion-release.ts pack --app design --build "$RUNNER_TEMP/design-product" --artifact "$root/candidate" --source "$OD_SOURCE"
           node scripts/releases/motion-release.ts pack --app design --build design-fallback/.tmp/od-platform-shell/product --artifact "$root/fallback" --source "$OD_FALLBACK"
-          (cd "$root" && sha256sum image.tar > image.sha256)
-          jq -n --arg source "$OD_SOURCE" --arg platform "$GITHUB_SHA" --arg fallback "$OD_FALLBACK" '{source:$source,platform:$platform,fallback:$fallback}' > "$root/build.json"
+          (cd "$root" && sha256sum image.tar candidate/release.json fallback/release.json > checksums.txt)
+          jq -n --arg source "$OD_SOURCE" --arg platform "$GITHUB_SHA" --arg fallback "$OD_FALLBACK" \
+            --arg run "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" --arg checksums "$(sha256sum "$root/checksums.txt" | cut -d' ' -f1)" \
+            '{$source,$platform,$fallback,$run,$checksums}' > "$root/build.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: design-test-build
@@ -100,12 +102,36 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
-  publish:
-    if: inputs.publish && github.ref == 'refs/heads/main'
+  attest-build:
+    if: github.ref == 'refs/heads/main'
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: design-test-build
+          path: ${{ runner.temp }}/design-artifacts
+      - name: Attest the immutable Test build outputs
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-path: |
+            ${{ runner.temp }}/design-artifacts/image.tar
+            ${{ runner.temp }}/design-artifacts/build.json
+            ${{ runner.temp }}/design-artifacts/*/release.json
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: [build, attest-build]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/publish-design-test-artifacts.yml
     with:
       source: ${{ inputs.source }}

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -66,6 +67,13 @@ def accepted_artifact(pr, sha, run, artifact, workflow_id):
     archive_hash = digest(archive)
     require(metadata["digest"] == f"sha256:{archive_hash}" and len(archive) <= MAX_BYTES + 65536,
             "Artifact archive digest or size mismatch")
+    with tempfile.TemporaryDirectory(prefix="od-preview-attestation-") as directory:
+        subject = Path(directory) / "od-frontend-preview.zip"
+        subject.write_bytes(archive)
+        call("gh", "attestation", "verify", str(subject), "--repo", REPO,
+             "--cert-identity", f"https://github.com/{REPO}/.github/workflows/pr-preview-build.yml@refs/heads/main",
+             "--source-ref", "refs/heads/main", "--source-digest", build["head_sha"],
+             "--deny-self-hosted-runners", "--predicate-type", "https://slsa.dev/provenance/v1")
     return archive, archive_hash, build["head_sha"]
 def read_graph(archive, expected):
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:

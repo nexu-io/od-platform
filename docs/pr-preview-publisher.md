@@ -1,5 +1,7 @@
 # Test mock preview publisher
 
+Release admission also requires [verified artifact provenance](artifact-provenance.md).
+
 Only from reviewed main, run `python3 scripts/preview/publish-envelope.py --help`.
 Register the exact PR/SHA pair in the reviewed lifecycle allowlist before signing.
 Use the main `pr-preview-build.yml` dispatch and immutable `od-frontend-preview`

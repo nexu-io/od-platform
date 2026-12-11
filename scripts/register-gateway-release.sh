@@ -7,6 +7,14 @@ set -euo pipefail
 source_sha="${ORBIT_RELEASE_SOURCE_SHA:-$GITHUB_SHA}"
 [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid release source SHA" >&2; exit 1; }
 
+source "$(dirname "$0")/lib/verify-attestation.sh"
+case "${1:-gateway}" in
+  gateway) signer=gateway-release ;;
+  staging) signer=publish-staging-release ;;
+  *) echo "Unknown gateway signer" >&2; exit 1 ;;
+esac
+verify_attestation "oci://ghcr.io/nexu-io/od-platform-gateway@$DIGEST" "$signer" "$source_sha" || { echo "Gateway provenance verification failed" >&2; exit 1; }
+
 if [[ -z "${SYMBOL_RECEIPT:-}" ]]; then
   symbol_audit="Symbol upload audit: shell@$DIGEST: missing-receipt"
 else

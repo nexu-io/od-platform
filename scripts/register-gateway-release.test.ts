@@ -29,7 +29,8 @@ it("registers the same gateway digest with a distinct key per target", async () 
   const sha = "b".repeat(40);
   const script = join(import.meta.dirname, "register-gateway-release.sh");
   const env = {
-    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: `${join(import.meta.dirname, "fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    FIXTURE_SIGNER: "gateway-release",
     ALL_PROXY: origin,
     NO_PROXY: "127.0.0.1",
     ORBIT_RELEASE_URL: `${origin}/releases`,
@@ -43,6 +44,20 @@ it("registers the same gateway digest with a distinct key per target", async () 
     GITHUB_RUN_ATTEMPT: "2",
     GITHUB_STEP_SUMMARY: summary,
   };
+
+  for (const denial of [
+    { FIXTURE_ATTESTATION: "missing" },
+    { FIXTURE_SIGNER: "wrong-workflow" },
+    { FIXTURE_SOURCE: "c".repeat(40) },
+  ]) {
+    await expect(
+      run("bash", [script], {
+        env: { ...env, ORBIT_APP_ID: "test-app", ORBIT_BUILD_TOKEN: "fixture", ...denial },
+        timeout: 4_000,
+      }),
+    ).rejects.toThrow("Gateway provenance verification failed");
+  }
+  expect(requests).toHaveLength(0);
 
   const receipt = join(dir.path, "receipt.json");
   writeFileSync(

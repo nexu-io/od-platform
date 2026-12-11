@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+
+verify_attestation() {
+  local subject="$1" workflow="$2" source="$3"
+  [[ "$source" =~ ^[0-9a-f]{40}$ ]] || return 1
+  gh attestation verify "$subject" \
+    --repo nexu-io/od-platform \
+    --cert-identity "https://github.com/nexu-io/od-platform/.github/workflows/$workflow.yml@refs/heads/main" \
+    --source-ref refs/heads/main --source-digest "$source" \
+    --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1 >/dev/null
+}

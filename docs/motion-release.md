@@ -1,5 +1,7 @@
 # Independent Motion releases
 
+Release admission also requires [verified artifact provenance](artifact-provenance.md).
+
 B4 is the default for every registry. An environment can opt in with
 `"motionDelivery": "import-map"` and an enabled Motion product. Build the shell with
 `--mode remote` for this environment. It includes the pinned B4 mount as a rollback target
