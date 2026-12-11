@@ -1,3 +1,4 @@
+import { createGateway } from "./app.ts";
 import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
   STAGING_POINTER_READER,
   STAGING_POINTER_TABLE,
   STAGING_REGION,
+  STAGING_MOTION_SERVICE,
 } from "../../../registry/staging-release.ts";
 import {
   readAppArchivePrefix,
@@ -119,4 +121,17 @@ it.each([
   );
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("Staging pointer");
+});
+
+it.each([
+  "http://openmotion-api.openmotion.svc.cluster.local",
+  "http://motion.example",
+  STAGING_MOTION_SERVICE + "/",
+])("rejects foreign or inexact staging service %s", (serviceUrl) => {
+  expect(() =>
+    createGateway({
+      deployment: "staging",
+      registry: { products: [{ name: "motion", serviceUrl }] },
+    }),
+  ).toThrow("requires isolated synthetic services");
 });

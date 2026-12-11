@@ -1,3 +1,4 @@
+import { STAGING_GAME_SERVICE } from "../../../registry/staging-release.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -1034,7 +1035,12 @@ it.each(["test", "staging"])(
     const gateway = createGateway({
       deployment,
       registry: {
-        products: [{ name: "game", serviceUrl: "http://game.example" }],
+        products: [
+          {
+            name: "game",
+            serviceUrl: deployment === "staging" ? STAGING_GAME_SERVICE : "http://game.example",
+          },
+        ],
         appDelivery: ["game"],
       },
       shellDir,

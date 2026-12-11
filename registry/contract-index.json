@@ -109,7 +109,7 @@
       },
       "sources": {
         "apps/gateway/src/app-artifact-archive.ts": "00ffa31b1677eeca9259f5892c16f06a7fe62a2cf8a07f2924151c70cac5b5c0",
-        "apps/gateway/src/app.ts": "3adf48b23901ea6b0bd8590f5d3431ac54e414add3723cc07dc3aad92625577e",
+        "apps/gateway/src/app.ts": "c67cc9b2e8c807e6d0bb60bf5d2baafe575e8ac238131bdd1090af259fe8ff40",
         "apps/gateway/src/archive-scheduler.ts": "765cec8a35237693633e1425dc3365de69201c21b9d0cd6bca441f11e9392d6d",
         "apps/gateway/src/asset-archive.ts": "4df6a93593a73713ac52f933db44be6d4ac8b2e032fab808959c5055bc3d3b8b",
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",
@@ -194,7 +194,7 @@
         "registry/shell-routes.ts": "410f3c1131a7c405dadc89e3f5bde9246b06febdcc7acf03ee9da500c61734a9",
         "registry/shell-settings.ts": "15b7e9a4f30266c52154108336b3ed3f0478651a933187ece7580b05578da9b4",
         "registry/source-maps.ts": "38cb3766ea108c6b6119381f24c1a38d7201c866809d2a8f43eba86a08c8b9af",
-        "registry/staging-release.ts": "3fac0c1531322363ede2159829caf0756f53f83495acc47c097601b67c3a76ad",
+        "registry/staging-release.ts": "f0b4dbe553f625bc9518c66b014e91f2c72c89c836313d31e997cdc7ce2b7222",
         "registry/visitor-consent.ts": "5be433151996ca03e42ab857124e36c6892fbabf583e8a03718eb6c73ffdb556",
         "scripts/lib/env.ts": "5dd496d9ded8f2a16851e81549bb19172b3a4027b5690d16eefed283bae1423b",
         "scripts/lib/pnpm.ts": "a6b0114638cc06af981209cde37d09ab47de49ab0cf914a943ab7c71af8efb1e",

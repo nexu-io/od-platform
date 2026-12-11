@@ -21,7 +21,12 @@ import {
 } from "./game-fixture.ts";
 import { FEATURE_PROBE_PATH, type FeatureProbeDecision } from "../../../registry/feature-probe.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
-import { STAGING_APP_ARCHIVE_PREFIX, STAGING_ENV } from "../../../registry/staging-release.ts";
+import {
+  STAGING_APP_ARCHIVE_PREFIX,
+  STAGING_ENV,
+  STAGING_GAME_SERVICE,
+  STAGING_MOTION_SERVICE,
+} from "../../../registry/staging-release.ts";
 import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
@@ -115,6 +120,21 @@ export function gatewayOwnsPath(path: string, prefixes: readonly string[]): bool
 type GatewayEnv = { Bindings: HttpBindings };
 
 export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
+  const staging = options.deployment === STAGING_ENV;
+  if (
+    staging &&
+    options.registry.products.some(
+      ({ name, serviceUrl }) =>
+        serviceUrl &&
+        !(
+          (name === MOTION_PRODUCT && serviceUrl === STAGING_MOTION_SERVICE) ||
+          (name === GAME_PRODUCT &&
+            serviceUrl === STAGING_GAME_SERVICE &&
+            options.registry.appDelivery?.includes(name))
+        ),
+    )
+  )
+    throw new Error("Staging requires isolated synthetic services");
   const fixtureEnabled = gameFixtureEnabled(options.registry, options.deployment);
   if (fixtureEnabled && options.deployment === "staging" && options.registry.appDelivery?.length)
     throw new Error("The staging Game fixture cannot coexist with app delivery");
@@ -251,7 +271,6 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     options.visitorConsent?.shared && !controller ? undefined : options.visitorConsent,
   );
 
-  const staging = options.deployment === STAGING_ENV;
   if (staging && (options.motionStore || registry.motionDelivery || options.appStore))
     throw new Error("Staging requires packaged Motion and isolated App archives");
   const store = options.motionStore;
