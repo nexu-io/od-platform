@@ -1,3 +1,5 @@
+import { fresh, type StopVerdict } from "./release-stop/policy.ts";
+
 const windowMs = 5 * 60 * 1000;
 const minSamples = 1000;
 const maxLagMs = 2 * 60 * 1000;
@@ -5,7 +7,6 @@ const p99Increase = 0.2;
 const errorIncrease = 0.01;
 type Outcome = "ok" | "5xx" | "error";
 type Sample = [number, number, Outcome];
-type Verdict = "STOP" | "HOLD" | "GO";
 type Series = {
   cohort: string;
   release: string;
@@ -133,11 +134,11 @@ export function evaluateCutover(
     legacy.cohort !== gateway.cohort ||
     legacy.capture === gateway.capture
   )
-    return { verdict: "HOLD" as Verdict, reason: "INVALID_OR_UNMATCHED_INPUT", policy };
+    return { verdict: "HOLD" as StopVerdict, reason: "INVALID_OR_UNMATCHED_INPUT", policy };
 
   if (mode !== expectedMode)
     return {
-      verdict: "HOLD" as Verdict,
+      verdict: "HOLD" as StopVerdict,
       reason: "INPUT_MODE_MISMATCH",
       mode,
       expectedMode,
@@ -148,11 +149,13 @@ export function evaluateCutover(
     compare(legacy, gateway, asOf - 2 * windowMs, asOf - windowMs),
     compare(legacy, gateway, asOf - windowMs, asOf),
   ];
-  const fresh = mode === "synthetic" || (evaluatedAt >= asOf && evaluatedAt - asOf <= maxLagMs);
+  const isFresh = mode === "synthetic" || fresh(asOf, evaluatedAt, maxLagMs);
   const valid =
-    fresh && stageStartedAt <= asOf - 2 * windowMs && windows.every((window) => window.sufficient);
+    isFresh &&
+    stageStartedAt <= asOf - 2 * windowMs &&
+    windows.every((window) => window.sufficient);
   const breached = windows.filter((window) => window.breaches.length > 0).length;
-  const verdict: Verdict = !valid
+  const verdict: StopVerdict = !valid
     ? "HOLD"
     : breached === 2
       ? "STOP"
@@ -161,7 +164,7 @@ export function evaluateCutover(
         : "GO";
   return {
     verdict,
-    reason: !fresh
+    reason: !isFresh
       ? "STALE_OR_FUTURE_WINDOW"
       : !valid
         ? "INSUFFICIENT_STAGE_COVERAGE_OR_SAMPLES"
