@@ -14,7 +14,10 @@ export type MachineDenyReason =
   | "jwt_kid"
   | "jwt_issuer"
   | "jwt_type"
-  | "jwt_audience"
+  | "jwt_audience_scalar_mismatch"
+  | "jwt_audience_array_mismatch"
+  | "jwt_audience_array_multiple"
+  | "jwt_audience_shape"
   | "jwt_subject"
   | "jwt_email_present"
   | "jwt_expiry_invalid"
@@ -146,7 +149,7 @@ export function designMachineVerifier(
     if (!guardedDigests.has(digest)) return "unmatched";
     const time = now();
     const until = permitted ? Date.parse(permitted.expiresAt) : 0;
-    // Keep the existing admission conditions and their order; only identify the deny stage.
+    // The machine identity checks and their ordering remain independent of the human verifier.
     if (!permitted) return deny("allowlist_missing_or_invalid");
     if (digest !== permitted.clientIdSha256) return deny("allowlist_digest_mismatch");
     if (until <= time) return deny("allowlist_deadline_expired");
@@ -158,8 +161,17 @@ export function designMachineVerifier(
     if (typeof header.kid !== "string") return deny("jwt_kid");
     if (claims.iss !== issuer) return deny("jwt_issuer");
     if (claims.type !== "app") return deny("jwt_type");
-    if (!Array.isArray(claims.aud) || claims.aud.length !== 1 || claims.aud[0] !== audience)
-      return deny("jwt_audience");
+    // RFC 7519 permits either representation of a single audience; never accept a multi-audience token.
+    if (typeof claims.aud === "string") {
+      if (claims.aud !== audience) return deny("jwt_audience_scalar_mismatch");
+    } else if (Array.isArray(claims.aud)) {
+      if (claims.aud.length > 1) return deny("jwt_audience_array_multiple");
+      if (claims.aud.length !== 1 || typeof claims.aud[0] !== "string")
+        return deny("jwt_audience_shape");
+      if (claims.aud[0] !== audience) return deny("jwt_audience_array_mismatch");
+    } else {
+      return deny("jwt_audience_shape");
+    }
     if (claims.sub !== "") return deny("jwt_subject");
     if (claims.email !== undefined) return deny("jwt_email_present");
     if (typeof claims.exp !== "number") return deny("jwt_expiry_invalid");

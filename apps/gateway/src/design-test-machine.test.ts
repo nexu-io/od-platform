@@ -100,6 +100,55 @@ describe("fixed Test machine identity", () => {
     expect(await verify(request({}, { alg: "HS256" }))).toBe("denied");
     expect(await verify(request({}, { kid: "unknown" }))).toBe("denied");
   });
+  it("accepts only the two exact single-audience representations, with signature and identity checks", async () => {
+    const verify = fixture();
+    const report = vi.fn<(reason: MachineDenyReason) => void>();
+    for (const aud of [audience, [audience]]) {
+      expect(await verify(request({ aud }), report)).toBe("admitted");
+    }
+    expect(report).not.toHaveBeenCalled();
+    const another = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    for (const aud of [audience, [audience]]) {
+      expect(await verify(request({ aud }, {}, another.privateKey))).toBe("denied");
+      expect(await verify(request({ aud, iss: "https://wrong.cloudflareaccess.com" }))).toBe(
+        "denied",
+      );
+      expect(await verify(request({ aud, sub: "synthetic-human" }))).toBe("denied");
+      expect(await verify(request({ aud, exp: tick / 1000 }))).toBe("denied");
+      expect(await verify(request({ aud, common_name: "unconfigured-machine.access" }))).toBe(
+        "unmatched",
+      );
+    }
+  });
+  it("classifies invalid audiences without accepting extras, coercing shapes or exposing claim values", async () => {
+    const verify = fixture();
+    const report = vi.fn<(reason: MachineDenyReason) => void>();
+    for (const [aud, reason] of [
+      ["other-audience", "jwt_audience_scalar_mismatch"],
+      ["", "jwt_audience_scalar_mismatch"],
+      [audience + " ", "jwt_audience_scalar_mismatch"],
+      [["other-audience"], "jwt_audience_array_mismatch"],
+      [[""], "jwt_audience_array_mismatch"],
+      [[audience + " "], "jwt_audience_array_mismatch"],
+      [[audience, "other-audience"], "jwt_audience_array_multiple"],
+      [["other-audience", audience], "jwt_audience_array_multiple"],
+      [[audience, audience], "jwt_audience_array_multiple"],
+      [[audience, null], "jwt_audience_array_multiple"],
+      [[], "jwt_audience_shape"],
+      [[null], "jwt_audience_shape"],
+      [[0], "jwt_audience_shape"],
+      [[[audience]], "jwt_audience_shape"],
+      [null, "jwt_audience_shape"],
+      [undefined, "jwt_audience_shape"],
+      [false, "jwt_audience_shape"],
+      [0, "jwt_audience_shape"],
+      [{ aud: audience }, "jwt_audience_shape"],
+    ] as const) {
+      report.mockClear();
+      expect(await verify(request({ aud }), report)).toBe("denied");
+      expect(report).toHaveBeenCalledExactlyOnceWith(reason);
+    }
+  });
   it("reports only fixed denial enums for the configured machine identity", async () => {
     const verify = fixture();
     const report = vi.fn<(reason: MachineDenyReason) => void>();
@@ -121,7 +170,7 @@ describe("fixed Test machine identity", () => {
       [request({}, { kid: undefined }), "jwt_kid"],
       [request({ iss: "https://wrong.cloudflareaccess.com" }), "jwt_issuer"],
       [request({ type: "org" }), "jwt_type"],
-      [request({ aud: [audience, audience] }), "jwt_audience"],
+      [request({ aud: [audience, audience] }), "jwt_audience_array_multiple"],
       [request({ sub: "synthetic-human" }), "jwt_subject"],
       [request({ email: "synthetic@example.invalid" }), "jwt_email_present"],
       [request({ exp: undefined }), "jwt_expiry_invalid"],
@@ -339,6 +388,8 @@ describe("fixed Test machine request scope", () => {
         designTest: (r) => realHuman(r, audience),
       });
       const machineHeader = request().headers;
+      const scalarMachineHeader = request({ aud: audience }).headers;
+      const invalidAudienceHeader = request({ aud: "synthetic-wrong-audience" }).headers;
       const retiredHeader = request({ common_name: "historical-machine.access" }).headers;
       const humanHeader = request({
         common_name: undefined,
@@ -348,6 +399,15 @@ describe("fixed Test machine request scope", () => {
       const denyHeader = request({ exp: tick / 1000 }).headers;
       const api = DESIGN_MACHINE_ORIGIN + "/api/design/api/projects";
       expect((await real.request(api, { headers: machineHeader })).status).toBe(200);
+      expect((await real.request(api, { headers: scalarMachineHeader })).status).toBe(200);
+      expect(
+        (
+          await real.request(DESIGN_MACHINE_ORIGIN + "/api/motion/projects", {
+            headers: scalarMachineHeader,
+          })
+        ).status,
+      ).toBe(403);
+      expect((await real.request(api, { headers: invalidAudienceHeader })).status).toBe(403);
       expect((await real.request(api, { headers: humanHeader })).status).toBe(200);
       expect((await real.request(api, { headers: denyHeader })).status).toBe(403);
       expect((await real.request(api, { headers: retiredHeader })).status).toBe(403);
@@ -388,11 +448,21 @@ describe("fixed Test machine request scope", () => {
           reason: "route_scope",
         }),
       );
+      expect(audit).toHaveBeenCalledWith(
+        JSON.stringify({
+          event: "design_test_machine",
+          decision: "deny",
+          route: "design",
+          reason: "jwt_audience_scalar_mismatch",
+        }),
+      );
       const machineLogs = audit.mock.calls
         .map((x) => x[0])
         .filter((x) => typeof x === "string" && x.includes('"event":"design_test_machine"'))
         .join(" ");
       expect(machineLogs).not.toContain(client);
+      expect(machineLogs).not.toContain("synthetic-wrong-audience");
+      expect(machineLogs).not.toContain(audience);
       expect(machineLogs).not.toContain("synthetic@example.invalid");
       expect(machineLogs).not.toContain("fixture-secret");
       expect(() => createGateway({ ...options, deployment: "prod" })).toThrow("Design requires");
