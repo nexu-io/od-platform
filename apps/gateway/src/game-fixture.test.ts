@@ -14,38 +14,42 @@ beforeEach(async () => {
 });
 afterEach(async () => rm(shellDir, { recursive: true, force: true }));
 
-it("exposes the fixture only through a Test opt-in, without calling an upstream", async () => {
-  const fetch = vi.fn<(request: Request) => Promise<Response>>();
-  const gateway = createGateway({
-    registry: optedIn,
-    shellDir,
-    deployment: "test",
-    fetch,
-  });
-  expect(await (await gateway.request("/__od/registry")).json()).toEqual({
-    products: [{ name: "motion" }, { name: "game", features: { platformGameFixture: true } }],
-    home: "/game/app",
-    links: { gameTestFixture: "/game/app" },
-  });
-  expect((await gateway.request("/game/app/editor/fixture")).status).toBe(200);
-  const module = await gateway.request(GAME_FIXTURE_MODULE);
-  expect(module.status).toBe(200);
-  expect(module.headers.get("content-type")).toContain("javascript");
-  expect(module.headers.get("cache-control")).toBe("no-store");
-  expect(module.headers.get("x-content-type-options")).toBe("nosniff");
-  expect(module.headers.get("cross-origin-resource-policy")).toBe("same-origin");
-  expect(await module.text()).toContain("export function mount");
-  expect(await (await gateway.request("/api/game/healthz")).json()).toEqual({
-    ok: true,
-    fixture: true,
-  });
-  expect((await gateway.request("/api/game/projects", { method: "POST" })).status).toBe(404);
-  expect((await gateway.request("/auth/game/me")).status).toBe(404);
-  expect(fetch).not.toHaveBeenCalled();
-});
+it.each(["test", "staging"])(
+  "exposes the opt-in fixture in %s without calling an upstream",
+  async (deployment) => {
+    const fetch = vi.fn<(request: Request) => Promise<Response>>();
+    const gateway = createGateway({
+      registry: optedIn,
+      shellDir,
+      deployment,
+      fetch,
+    });
+    expect(await (await gateway.request("/__od/registry")).json()).toEqual({
+      products: [{ name: "motion" }, { name: "game", features: { platformGameFixture: true } }],
+      home: "/game/app",
+      links: { gameTestFixture: "/game/app" },
+    });
+    expect((await gateway.request("/game/app/editor/fixture")).status).toBe(200);
+    const module = await gateway.request(GAME_FIXTURE_MODULE);
+    expect(module.status).toBe(200);
+    expect(module.headers.get("content-type")).toContain("javascript");
+    expect(module.headers.get("cache-control")).toBe("no-store");
+    expect(module.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(module.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(await module.text()).toContain("export function mount");
+    expect(await (await gateway.request("/api/game/healthz")).json()).toEqual({
+      ok: true,
+      fixture: true,
+    });
+    expect((await gateway.request("/api/game/projects", { method: "POST" })).status).toBe(404);
+    expect((await gateway.request("/auth/game/me")).status).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   ["test", false],
+  ["staging", false],
   ["prod", true],
   ["gr-a", true],
   ["", true],
@@ -58,15 +62,40 @@ it.each([
   expect((await gateway.request("/api/game/healthz")).status).toBe(404);
 });
 
-it("never replaces a registered Game or runs without Motion", () => {
-  const fixture = { shellDir, deployment: "test" };
-  expect(() => createGateway({ ...fixture, registry: { ...optedIn, products: [] } })).toThrow(
-    /requires Motion/,
-  );
+it.each(["test", "staging"])(
+  "never replaces a registered Game or runs without Motion in %s",
+  (deployment) => {
+    const fixture = { shellDir, deployment };
+    expect(() => createGateway({ ...fixture, registry: { ...optedIn, products: [] } })).toThrow(
+      /requires Motion/,
+    );
+    expect(() =>
+      createGateway({
+        ...fixture,
+        registry: { ...optedIn, products: [...registry.products, { name: "game" }] },
+      }),
+    ).toThrow(/cannot replace/);
+  },
+);
+
+it.each(["/game/app/", "/game", "https://fixture.invalid/game/app", ""])(
+  "does not admit an inexact staging marker %s",
+  async (marker) => {
+    const gateway = createGateway({
+      registry: { ...registry, links: { gameTestFixture: marker } },
+      shellDir,
+      deployment: "staging",
+    });
+    expect((await gateway.request(GAME_FIXTURE_MODULE)).status).toBe(404);
+  },
+);
+
+it("rejects staging fixture plus app delivery", () => {
   expect(() =>
     createGateway({
-      ...fixture,
-      registry: { ...optedIn, products: [...registry.products, { name: "game" }] },
+      registry: { ...optedIn, appDelivery: ["other"] },
+      shellDir,
+      deployment: "staging",
     }),
-  ).toThrow(/cannot replace/);
+  ).toThrow(/cannot coexist/);
 });

@@ -12,7 +12,8 @@ import type { GatewayRegistry } from "./registry.ts";
 
 export function gameFixtureEnabled(registry: GatewayRegistry, deployment: string | undefined) {
   return (
-    deployment === "test" && registry.links?.[GAME_FIXTURE_LINK] === productBasePath(manifest.name)
+    (deployment === "test" || deployment === "staging") &&
+    registry.links?.[GAME_FIXTURE_LINK] === productBasePath(manifest.name)
   );
 }
 

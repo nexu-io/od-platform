@@ -115,6 +115,8 @@ type GatewayEnv = { Bindings: HttpBindings };
 
 export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fixtureEnabled = gameFixtureEnabled(options.registry, options.deployment);
+  if (fixtureEnabled && options.deployment === "staging" && options.registry.appDelivery?.length)
+    throw new Error("The staging Game fixture cannot coexist with app delivery");
   const registry = fixtureEnabled ? gameFixtureRegistry(options.registry) : options.registry;
   const services = new Map(registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]));
   const sharedSessionCookies = new Map(Object.entries(registry.sharedSessionCookies ?? {}));
