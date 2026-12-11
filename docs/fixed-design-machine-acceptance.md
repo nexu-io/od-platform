@@ -24,6 +24,13 @@ receive no new Design admission or altered non-Design behavior. On a known machi
 denial the structured gateway audit includes a fixed reason enum (for example,
 `jwt_issued_at_future` or `jwks_unavailable`), never a claim, key, token, hash,
 request path or raw exception. The public response remains the same generic 403.
+The machine verifier accepts exactly the configured application AUD as one
+case-sensitive string or a singleton array containing that string ([RFC 7519,
+section 4.1.3](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3)). Extra
+audiences (including duplicates), empty values, wrong values and malformed
+shapes are rejected. The audience denial reasons distinguish scalar mismatch,
+array mismatch, multiple values and invalid shape without logging the claim.
+The issuer, signature, identity, time and route checks are unchanged.
 
 ## Authorized operator lifecycle
 
