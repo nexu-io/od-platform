@@ -1,0 +1,161 @@
+import { createHash, createPublicKey, createVerify } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-machine.ts";
+import { isRecord } from "../../../registry/motion-delivery.ts";
+
+type MachineDecision = "unmatched" | "denied" | "admitted";
+export type DesignMachineVerifier = (request: Request) => Promise<MachineDecision>;
+type Allowlist = { schema: 1; clientIdSha256: string; expiresAt: string };
+
+function decode(segment: string): Record<string, unknown> | undefined {
+  try {
+    const obj: unknown = JSON.parse(Buffer.from(segment, "base64url").toString("utf8"));
+    return isRecord(obj) ? obj : undefined;
+  } catch {
+    console.warn("Design machine JSON rejected");
+    return;
+  }
+}
+
+function allowlist(raw: string): Allowlist | undefined {
+  if (raw.length > 1024) return;
+  try {
+    const obj: unknown = JSON.parse(raw);
+    if (
+      !isRecord(obj) ||
+      Object.keys(obj).length !== 3 ||
+      obj.schema !== 1 ||
+      typeof obj.clientIdSha256 !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(obj.clientIdSha256) ||
+      typeof obj.expiresAt !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(obj.expiresAt) ||
+      !Number.isFinite(Date.parse(obj.expiresAt))
+    )
+      return;
+    return { schema: 1, clientIdSha256: obj.clientIdSha256, expiresAt: obj.expiresAt };
+  } catch {
+    console.warn("Design machine JSON rejected");
+    return;
+  }
+}
+
+export function designMachineVerifier(
+  issuer: string,
+  audience: string,
+  path: string,
+  fetcher: typeof fetch = fetch,
+  now: () => number = Date.now,
+  read: (path: string) => Promise<string> = (file) => readFile(file, "utf8"),
+): DesignMachineVerifier {
+  if (
+    !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/u.test(issuer) ||
+    !/^[a-f0-9]{64}$/u.test(audience) ||
+    path !== DESIGN_MACHINE_ALLOWLIST_PATH
+  )
+    throw new Error("Invalid fixed Test Design machine verifier");
+  let keys: readonly unknown[] = [];
+  let refreshAt = 0;
+  let loading: Promise<void> | undefined;
+  async function keyFor(kid: string) {
+    if (now() >= refreshAt) {
+      loading ??= (async () => {
+        const response = await fetcher(issuer + "/cdn-cgi/access/certs", {
+          redirect: "error",
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!response.ok) throw new Error("Access keys unavailable");
+        const document: unknown = await response.json();
+        if (!isRecord(document) || !Array.isArray(document.keys))
+          throw new Error("Access keys unavailable");
+        keys = document.keys;
+        refreshAt = now() + 60_000;
+      })().finally(() => {
+        loading = undefined;
+      });
+      await loading;
+    }
+    const key = keys.find(
+      (candidate): candidate is { kty: "RSA"; n: string; e: string } =>
+        isRecord(candidate) &&
+        candidate.kid === kid &&
+        candidate.kty === "RSA" &&
+        candidate.alg === "RS256" &&
+        candidate.use === "sig" &&
+        typeof candidate.n === "string" &&
+        typeof candidate.e === "string",
+    );
+    return key;
+  }
+  // Remember recently configured identities to deny them even during projection removal/rotation.
+  // The operator revokes the edge policy and token before removing the projection, including on restart.
+  const guardedDigests = new Set<string>();
+  return async (request) => {
+    const token = request.headers.get("cf-access-jwt-assertion") ?? "";
+    if (token.length > 16_384 || !/^[\w-]+\.[\w-]+\.[\w-]+$/u.test(token)) return "unmatched";
+    const [head, body, signature] = token.split(".") as [string, string, string];
+    const claims = decode(body);
+    if (
+      !claims ||
+      typeof claims.common_name !== "string" ||
+      !claims.common_name ||
+      claims.common_name.length > 256
+    )
+      return "unmatched";
+    const digest = createHash("sha256").update(claims.common_name).digest("hex");
+    const permitted = await read(path).then(allowlist, () => {
+      // fail-open: the optional projection is intentionally absent between rehearsals; no machine admission is granted.
+      return undefined;
+    });
+    if (permitted && !guardedDigests.has(permitted.clientIdSha256)) {
+      guardedDigests.add(permitted.clientIdSha256);
+      if (guardedDigests.size > 64) {
+        const oldest = guardedDigests.values().next().value;
+        if (oldest) guardedDigests.delete(oldest);
+      }
+    }
+    if (!guardedDigests.has(digest)) return "unmatched";
+    const time = now();
+    const until = permitted ? Date.parse(permitted.expiresAt) : 0;
+    if (
+      !permitted ||
+      digest !== permitted.clientIdSha256 ||
+      until <= time ||
+      until > time + 3_660_000
+    )
+      return "denied";
+    const header = decode(head);
+    const seconds = time / 1000;
+    if (
+      !header ||
+      header.alg !== "RS256" ||
+      typeof header.kid !== "string" ||
+      claims.iss !== issuer ||
+      claims.type !== "app" ||
+      !Array.isArray(claims.aud) ||
+      claims.aud.length !== 1 ||
+      claims.aud[0] !== audience ||
+      claims.sub !== "" ||
+      claims.email !== undefined ||
+      typeof claims.exp !== "number" ||
+      claims.exp <= seconds ||
+      typeof claims.iat !== "number" ||
+      claims.iat > seconds ||
+      (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf > seconds))
+    )
+      return "denied";
+    try {
+      const jwk = await keyFor(header.kid);
+      if (!jwk) return "denied";
+      const verifier = createVerify("RSA-SHA256");
+      verifier.update(`${head}.${body}`);
+      return verifier.verify(
+        createPublicKey({ key: jwk, format: "jwk" }),
+        Buffer.from(signature, "base64url"),
+      )
+        ? "admitted"
+        : "denied";
+    } catch {
+      return "denied";
+    }
+  };
+}

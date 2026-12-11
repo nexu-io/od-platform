@@ -98,3 +98,10 @@ export const rehearsal = {
   gameDeepLink: process.env.OD_REHEARSAL_GAME_DEEP_LINK,
   gameReadySelector: process.env.OD_REHEARSAL_GAME_READY_SELECTOR,
 };
+
+/** Operator-only fixed Test machine acceptance; credentials arrive by protected stdin, never env. */
+export const designMachineAcceptance = {
+  release: process.env.OD_EXPECTED_DESIGN_RELEASE,
+  output: process.env.OD_ACCEPTANCE_OUTPUT,
+  debugging: Boolean(process.env.DEBUG || process.env.PWDEBUG || process.env.NODE_DEBUG),
+};
