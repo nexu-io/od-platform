@@ -1,3 +1,4 @@
+import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-machine.ts";
 import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import {
   STAGING_ENV,
@@ -360,4 +361,16 @@ export function readDesignTestSettings() {
   )
     throw new Error("Invalid fixed Test Design Access settings");
   return { issuer, audience };
+}
+
+/** Optional fixed Test Design machine allowlist projection; unset outside its opt-in. */
+export function readDesignMachineSetting(
+  targetEnv: string | undefined,
+  designEnabled: boolean,
+  value = process.env.OD_DESIGN_TEST_MACHINE_ALLOWLIST_PATH,
+) {
+  if (!value) return;
+  if (targetEnv !== "test" || !designEnabled || value !== DESIGN_MACHINE_ALLOWLIST_PATH)
+    throw new Error("Invalid fixed Test Design machine configuration");
+  return value;
 }

@@ -26,6 +26,7 @@ import {
   readAppArchivePrefix,
   readPreviewSettings,
   readDesignTestSettings,
+  readDesignMachineSetting,
   readReleaseId,
   readShellHeaders,
   readShutdownTimeout,
@@ -33,6 +34,7 @@ import {
   shellDir,
 } from "./env.ts";
 import { loadPreview, startPreviewCleanup } from "./preview/config.ts";
+import { designMachineVerifier } from "./design-test-machine.ts";
 import { accessVerifier } from "./preview/access.ts";
 import { parseRegistry } from "./registry.ts";
 import { finishPendingRequests, observeRequest } from "./request-observation.ts";
@@ -51,6 +53,7 @@ let pointerSettings: ReturnType<typeof readPointerSettings>;
 let shellHeaders: ReturnType<typeof readShellHeaders>;
 let preview: Awaited<ReturnType<typeof loadPreview>>;
 let designSettings: ReturnType<typeof readDesignTestSettings>;
+let designMachinePath: ReturnType<typeof readDesignMachineSetting>;
 try {
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
@@ -61,6 +64,7 @@ try {
   pointerSettings = readPointerSettings();
   preview = await loadPreview(readPreviewSettings());
   designSettings = readDesignTestSettings();
+  designMachinePath = readDesignMachineSetting(deployment, Boolean(designSettings));
 } catch (error) {
   console.error(`od-platform gateway: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
@@ -169,6 +173,14 @@ const app = createGateway({
   deployment,
   ...(verifyDesign &&
     designAudience && { designTest: (request: Request) => verifyDesign(request, designAudience) }),
+  ...(designSettings &&
+    designMachinePath && {
+      designMachine: designMachineVerifier(
+        designSettings.issuer,
+        designSettings.audience,
+        designMachinePath,
+      ),
+    }),
   ...(visitorConsent && { visitorConsent }),
   ...(drill && { trafficDrillController: drill.controller }),
   ...(deployment === "test" && {
