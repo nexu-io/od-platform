@@ -5,6 +5,7 @@ import {
   DESIGN_MACHINE_ORIGIN,
   designMachineRoute,
 } from "../../../registry/design-test-machine.ts";
+import { STATISTICS_CONSENT_PATH } from "../../../registry/statistics-consent.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { designMachineVerifier } from "./design-test-machine.ts";
 import { readDesignMachineSetting } from "./env.ts";
@@ -185,6 +186,9 @@ describe("fixed Test machine request scope", () => {
     expect(designMachineRoute(new URL("https://other.invalid/design"), "GET")).toBeUndefined());
   it("restricts an admitted machine before all other routes and strips its credentials", async () => {
     const forwarded: Request[] = [];
+    const consentChoice = vi.fn<(request: Request) => Promise<Response>>(
+      async () => new Response(null, { status: 404 }),
+    );
     const audit = vi.spyOn(console, "log").mockImplementation(() => {});
     const realHuman = accessVerifier(
       issuer,
@@ -212,6 +216,7 @@ describe("fixed Test machine request scope", () => {
           ],
         ]),
         designTest: async () => false,
+        statisticsConsent: { audience: async () => undefined, choice: consentChoice },
         designMachine: async (r) =>
           r.headers.get("cf-access-jwt-assertion") === "machine" ? "admitted" : "unmatched",
         fetch: async (r) => {
@@ -240,9 +245,13 @@ describe("fixed Test machine request scope", () => {
         "/api/game/healthz",
         "/api/design/api/mcp",
         "/__od/visitor-consent",
+        STATISTICS_CONSENT_PATH,
       ])
         expect((await app.request(DESIGN_MACHINE_ORIGIN + path, { headers })).status).toBe(403);
       expect((await app.request("https://other.invalid/design", { headers })).status).toBe(403);
+      expect(consentChoice).not.toHaveBeenCalled();
+      expect((await app.request(DESIGN_MACHINE_ORIGIN + STATISTICS_CONSENT_PATH)).status).toBe(404);
+      expect(consentChoice).toHaveBeenCalledTimes(1);
       expect(forwarded).toHaveLength(1);
       expect((await app.request(DESIGN_MACHINE_ORIGIN + "/api/motion/projects")).status).toBe(200);
       expect(forwarded).toHaveLength(2);

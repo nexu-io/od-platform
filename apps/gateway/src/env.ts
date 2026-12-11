@@ -374,3 +374,35 @@ export function readDesignMachineSetting(
     throw new Error("Invalid fixed Test Design machine configuration");
   return value;
 }
+
+export function readStatisticsConsentSettings() {
+  const enabled = process.env.OD_STATISTICS_CONSENT_ENABLED;
+  if (process.env.OD_DEPLOYMENT_ENV !== "test" || enabled === undefined || enabled === "0") return;
+  const roleArn = process.env.OD_STATISTICS_CONSENT_ROLE_ARN;
+  const webIdentityTokenFile = process.env.AWS_WEB_IDENTITY_TOKEN_FILE;
+  const configFile = process.env.OD_STATISTICS_CONSENT_CONFIG_FILE;
+  const issuer = process.env.OD_STATISTICS_CONSENT_ACCESS_ISSUER;
+  const audience = process.env.OD_STATISTICS_CONSENT_ACCESS_AUDIENCE;
+  if (
+    enabled !== "1" ||
+    !roleArn ||
+    !/^arn:aws:iam::[0-9]{12}:role\/refly-test-od-statistics-consent$/u.test(roleArn) ||
+    !webIdentityTokenFile?.trim() ||
+    webIdentityTokenFile.trim() !== webIdentityTokenFile ||
+    !configFile ||
+    !configFile.startsWith("/") ||
+    !issuer ||
+    !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/u.test(issuer) ||
+    !audience ||
+    !/^[a-f0-9]{64}$/u.test(audience) ||
+    audience === process.env.OD_DESIGN_TEST_ACCESS_AUDIENCE?.trim() ||
+    [
+      process.env.AWS_ROLE_ARN,
+      process.env.OD_POINTER_DDB_READ_ROLE_ARN,
+      process.env.OD_FEATURE_DDB_READ_ROLE_ARN,
+      process.env.OD_PR_PREVIEW_ROLE_ARN,
+    ].some((role) => role?.trim() === roleArn)
+  )
+    throw new Error("Invalid Test statistics consent settings");
+  return { roleArn, webIdentityTokenFile, configFile, issuer, audience };
+}

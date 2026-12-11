@@ -123,7 +123,8 @@ export class GatewayMetrics {
     const readable =
       (route.startsWith("gateway.") &&
         route !== "gateway.draining" &&
-        route !== "gateway.visitor_consent") ||
+        route !== "gateway.visitor_consent" &&
+        route !== "gateway.statistics_consent") ||
       route.startsWith("shell.") ||
       route === "motion.release_asset" ||
       route === "preview.frontend";

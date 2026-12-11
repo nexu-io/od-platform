@@ -1,6 +1,6 @@
 import { STAGING_GAME_SERVICE } from "../../../registry/staging-release.ts";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -17,6 +17,13 @@ import { debugIdBanner, type SymbolManifest } from "../../../scripts/lib/symbol-
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { appArtifactArchive } from "./app-artifact-archive.ts";
 import { createGateway } from "./app.ts";
+import { createStatisticsConsent, type ConsentRecord } from "./statistics-consent.ts";
+import { consentKeys } from "./statistics-consent-keys.ts";
+import {
+  STATISTICS_CONSENT_PATH,
+  STATISTICS_CONSENT_ORIGIN,
+  type StatisticsConsentStatus,
+} from "../../../registry/statistics-consent.ts";
 import { motionStartupReader, type MotionStartupReader } from "./motion-document.ts";
 import { digest, readMotionHost } from "./motion-metadata.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
@@ -1297,6 +1304,69 @@ it("binds the same consented cohort on two gateways, then rebinds only on naviga
     await (await replicas[0]!.request("/motion/explore", rolloutNavigation())).text(),
     stable.version,
   );
+  let consent: ConsentRecord | undefined;
+  const config = {
+    active: "1",
+    lookup: randomBytes(32).toString("base64url"),
+    signing: { "1": randomBytes(32).toString("base64url") },
+  };
+  const verifiedReplicas = Array.from({ length: 2 }, () =>
+    createGateway({
+      deployment: "test",
+      registry,
+      shellDir,
+      motionStore: store,
+      motionPointer: fileCurrentReader(writer),
+      statisticsConsent: createStatisticsConsent({
+        keys: consentKeys(config),
+        store: {
+          async read() {
+            return consent;
+          },
+          async compareAndSet(_subject, expected, record) {
+            if (consent?.revision !== expected) return false;
+            consent = record;
+            return true;
+          },
+        },
+        admit: async () => true,
+        session: async () => ({ kind: "account", id: "fixture-0" }),
+        approvedAccounts: new Set(["fixture-0"]),
+        internalAccounts: new Set(),
+      }),
+    }),
+  );
+  const document = async (replica: (typeof verifiedReplicas)[number]) =>
+    (
+      await replica.request(STATISTICS_CONSENT_ORIGIN + "/motion/explore", rolloutNavigation())
+    ).text();
+  const path = STATISTICS_CONSENT_ORIGIN + STATISTICS_CONSENT_PATH;
+  const choiceHeaders = { "Sec-Fetch-Site": "same-origin", Origin: STATISTICS_CONSENT_ORIGIN };
+  const choose = async (action: "grant" | "revoke") => {
+    const status = await verifiedReplicas[0]!.request(path, { headers: choiceHeaders });
+    expect(status.status).toBe(200);
+    const value = (await status.json()) as StatisticsConsentStatus;
+    const response = await verifiedReplicas[1]!.request(path, {
+      method: "POST",
+      headers: {
+        ...choiceHeaders,
+        "x-od-statistics-choice": action,
+        "x-od-statistics-revision": value.revision,
+      },
+    });
+    expect(response.status).toBe(204);
+  };
+  for (const replica of verifiedReplicas)
+    expectRolloutBinding(await document(replica), stable.version);
+  await choose("grant");
+  for (const replica of verifiedReplicas) {
+    const html = await document(replica);
+    expectRolloutBinding(html, candidate.version);
+    expect(html).not.toContain("fixture-0");
+  }
+  await choose("revoke");
+  for (const replica of verifiedReplicas)
+    expectRolloutBinding(await document(replica), stable.version);
   await writer.compareAndSwap(1, { ...state, weight: 0 }, { ...audit, source: "guard" });
   await vi.waitFor(
     async () => {
