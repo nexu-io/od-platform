@@ -64,19 +64,22 @@ QA evidence.
 ## Test workbench probe decision
 
 The fixed Test gateway exposes `GET /__od/features/v1/motion.platform.flag-probe`.
+This deprecated N-1 QA endpoint retains its local Motion account-ID semantics.
 It returns a non-cacheable boolean decision and reason, with generation and digest
 only for a verified identity and validated registered snapshot. The adapter checks the image's reviewed
 metadata, actual Motion registry bound, trusted identity and workbench policy; it
 rejects stale/conflicting generations and never falls back to an old allow
 after a detected read failure. The gateway shares the App pointer lease
 primitive, with a two-second background refresh and a hard five-second
-lease from read start. It validates the snapshot on refresh, evaluates in
-memory per verified identity, and additionally enforces the policy's own
-absolute expiration. Missing, invalid or expired snapshots cannot allow;
-the first cold or idle read is bounded. Without a trusted reader and identity resolver the probe stays off. No management
+lease from read start. The gateway validates the published tree during the image build,
+then verifies registration digest, exact equality to that tree and policy at background refresh.
+The OpenFeature server provider evaluates in memory per verified identity, and enforces the
+policy's absolute expiration. Missing, cold, invalid or expired snapshots cannot allow;
+requests never await feature snapshot storage. Without a trusted reader and identity resolver the probe stays off. No management
 route or other-environment decision route is introduced. The evaluation/validation
 modules are Node-only; the decision and observation types are exported by contracts.
-Products use `subscribeFeatureDecision(sdk, nodeId, listener, { capability, report })` from
+Existing QA consumers may continue to use deprecated
+`subscribeFeatureDecision(sdk, nodeId, listener, { capability, report })` from
 `@opendesignai/shell-sdk`, rather than constructing gateway requests. It starts off, polls
 while visible, clears stale decisions on an account change, and returns an unsubscribe.
 The optional capability is a support check in addition to the gateway decision.
@@ -84,6 +87,83 @@ The report sink receives a sanitized event per read; it is not authorization, a 
 analytics event, or an approved QA receipt.
 The optional `OD_FEATURE_DDB_ENABLED=1` reader uses the dedicated Test IRSA role.
 Only verified OIDC cookie sessions from Motion's `/auth/me` and account scopes are supported.
+
+## Test OFREP workbench decisions
+
+New clients use the OFREP v1 bulk endpoint `POST /ofrep/v1/evaluate/flags`, currently
+mounted only in Test. Send `{"context":{"product":"motion"}}` as JSON. The product
+namespace is a selector, not authorization. The gateway selects an explicit
+browser-visible allowlist: currently only the Motion probe; other namespaces,
+including `shell`, return an empty flag set. The server ignores browser identity,
+consent and targeting attributes. Unknown, denied, anonymous and visitor subjects
+receive stable/off decisions. For this account-only probe, evaluation uses the
+canonical account ID from the #237 statistics consent authority after it verifies
+the fixed-Test admission, session and current consent. The legacy QA endpoint
+continues to evaluate its local-ID scopes; a new scope targeting canonical IDs
+requires the normal reviewed writer flow. No visitor-to-account linking is performed.
+
+The response is `{"flags":[{"key":"motion.platform.flag-probe","value":false,"reason":"DISABLED"}]}`,
+or an OFREP flag error with `errorCode` if an admitted evaluation cannot be made.
+No scope, account, digest, tree or internal policy is returned. The ETag hashes the
+evaluated response (not the caller or the snapshot), and clients echo it verbatim in
+`If-None-Match`. A match returns an empty 304, but consent is independently checked
+on every evaluation, including conditional requests. Browser/proxy caching is
+disabled. `od_feature_duration_seconds{phase="admission"}` includes the existing
+#237 strong-consistency read; `phase="evaluation"` measures the separate in-memory
+flag path. No positive consent cache is introduced.
+
+`GET /__od/features/v1/events` is a same-origin SSE invalidation channel, not an
+identity-bearing stream. It emits a `refresh` event on connection or when the local
+lease revision/status changes (checked every second), plus a heartbeat approximately
+every three seconds. No personal data, flag value or key is in the event. Clients
+must re-evaluate through OFREP; they also re-evaluate on heartbeats to check current
+consent. Each process permits 128 streams, time-limits them to 60 seconds and closes
+on drain/disconnect. The release build validates the JSON Schema 2020-12 and tree
+semantics; writer validation and CI comparison against the previous tree remain
+required. A new generation is read in the background every two seconds; a cold
+or expired lease fails closed rather than triggering a synchronous feature-store read.
+
+### SDK opt-in migration (next additive shell-sdk release)
+
+The shell may create `createShellFeatures()`; each product creates
+`createProductFeatures(sdk)` from its own bridge once per mount. These are independent
+mount-scoped domain wrappers with local providers, contexts, subscriptions and hooks.
+The published @openfeature/web-sdk 1.10.0 does not yet expose the isolated API factory
+([upstream issue](https://github.com/open-feature/js-sdk/issues/1373)); the wrapper does
+not expose or modify the global/default provider or context. Disposing replaces the
+domain provider with a no-op, clears its context/hooks/listeners and recycles the empty
+slot. Replace the implementation with isolated API instances when the official factory
+ships. This provides application-level isolation, not isolation from malicious
+same-origin code using the global OpenFeature singleton directly.
+
+```ts
+const flags = await createProductFeatures(sdk, {
+  context: { surface: "workbench" },
+});
+const render = () => {
+  showProbe(flags.getBoolean("motion.platform.flag-probe"));
+};
+const unsubscribe = flags.subscribe(render);
+render();
+// At unmount:
+unsubscribe();
+await flags.dispose();
+```
+
+Use `setContext` to replace a mount's local scalar context; it does not supply
+server targeting or authorization. Only the bridge-derived product namespace is
+sent. All evaluations default off; data stays in memory. The SDK clears stale
+values and cancels pending work on account/context/visibility change, falls back
+to two-second conditional polling on SSE failure or heartbeat timeout, retries
+SSE after five seconds and stops all work on disposal. A response has a maximum
+five-second local freshness lease measured from request start. An optional
+`report` sink runs via an OpenFeature hook on actual reads, unifying success and
+error observations by product/key without including caller context or identity.
+It is not a persisted tracking event, authorization or a QA receipt; only attach
+an approved, consent-gated telemetry sink. No new tracking event is registered and
+the default is no report. Older gateways lacking OFREP keep the new client off;
+older SDKs can keep using the deprecated QA interface. No product repository or
+published npm package changes as part of this migration.
 
 ## Game runtime 2.7a local adapter exercise
 

@@ -34,7 +34,8 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@opendesignai/contracts": "workspace:*"
+    "@opendesignai/contracts": "workspace:*",
+    "@openfeature/web-sdk": "1.10.0"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "catalog:",

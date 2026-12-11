@@ -195,6 +195,7 @@ const app = createGateway({
   ...(drill && { trafficDrillController: drill.controller }),
   ...(deployment === "test" && {
     testFeature: createTestFeatureDecision(registry, testFeatureInputs),
+    ...(metrics && { featureTiming: metrics.featureTiming.bind(metrics) }),
   }),
   campaignsPath,
   ...(shellDir ? { shellDir } : {}),

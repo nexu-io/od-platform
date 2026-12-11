@@ -99,9 +99,19 @@ export class GatewayMetrics {
   private evidence = new Counters();
   private earlyClose = new Counters();
   private duration = new Map<string, HistogramValue>();
+  private flagDuration = new Map<"admission" | "evaluation", HistogramValue>();
   private drill = new Counters();
   private drillDuration: HistogramValue = { count: 0, sum: 0, hits: buckets.map(() => 0) };
   private drillLastWrite = 0;
+
+  featureTiming(phase: "admission" | "evaluation", durationMs: number) {
+    let value = this.flagDuration.get(phase);
+    if (!value) {
+      value = { count: 0, sum: 0, hits: buckets.map(() => 0) };
+      this.flagDuration.set(phase, value);
+    }
+    observeHistogram(value, durationMs);
+  }
 
   trafficDrill(result: TrafficDrillResult, durationMs: number) {
     this.drill.add(`${serviceLabel},result="${result}"`);
@@ -124,7 +134,8 @@ export class GatewayMetrics {
       (route.startsWith("gateway.") &&
         route !== "gateway.draining" &&
         route !== "gateway.visitor_consent" &&
-        route !== "gateway.statistics_consent") ||
+        route !== "gateway.statistics_consent" &&
+        route !== "gateway.feature_bulk") ||
       route.startsWith("shell.") ||
       route === "motion.release_asset" ||
       route === "preview.frontend";
@@ -179,6 +190,12 @@ export class GatewayMetrics {
       `# TYPE ${name} histogram`,
     ];
     for (const [key, value] of this.duration) rows.push(...renderHistogram(name, key, value));
+    if (this.flagDuration.size) {
+      const flagName = "od_feature_duration_seconds";
+      rows.push(`# TYPE ${flagName} histogram`);
+      for (const [phase, value] of this.flagDuration)
+        rows.push(...renderHistogram(flagName, `${serviceLabel},phase="${phase}"`, value));
+    }
     const drill = this.drill.render("od_traffic_drill_records_total");
     if (drill.length) rows.push("# TYPE od_traffic_drill_records_total counter", ...drill);
     if (this.drillDuration.count) {
