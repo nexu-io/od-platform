@@ -120,7 +120,7 @@ describe("gateway shell", () => {
       "assets/app-aB2_cD3-.js": "fixture script",
       "assets/icon.svg": "<svg/>",
       "assets/help.html": "<!doctype html><title>Help</title>",
-      "design/existing.html": "<!doctype html><title>Existing product file</title>",
+      "example-design/existing.html": "<!doctype html><title>Existing product file</title>",
       "favicon.svg": "static collision",
       ".vite/manifest.json": "{}",
       "assets/.internal.json": "{}",
@@ -143,7 +143,7 @@ describe("gateway shell", () => {
     await mkdir(join(tempDir, "linked-index"));
     await symlink(outsideFile, join(shellDir, "external.txt"));
     await symlink(outsideFile, join(shellDir, "assets/external-12345678.js"));
-    await symlink(outsideFile, join(shellDir, "design/external.html"));
+    await symlink(outsideFile, join(shellDir, "example-design/external.html"));
     await symlink(outsideDir, join(shellDir, "external-dir"));
     await symlink(outsideFile, join(shellDir, "nested/index.html"));
     await symlink(outsideFile, join(tempDir, "linked-index/index.html"));
@@ -606,19 +606,72 @@ describe("gateway shell", () => {
     expect(await response.text()).not.toContain(page);
   });
 
+  it("keeps Design out of shell discovery until fixed Test Access is verified", async () => {
+    const startupDir = join(tempDir, "design-discovery-shell");
+    await mkdir(startupDir);
+    await writeFile(
+      join(startupDir, "index.html"),
+      '<!doctype html><head><title>Shell</title></head><body><div id="root"></div></body>',
+    );
+    const app = createGateway({
+      registry: {
+        ...registry,
+        products: [...registry.products, { name: "design", serviceUrl: "http://design.internal" }],
+        appDelivery: ["design"],
+      },
+      shellDir: startupDir,
+      deployment: "test",
+      appStore: startupDir,
+      appPointers: new Map([
+        [
+          "design",
+          async () => {
+            throw new Error("Unavailable Test graph");
+          },
+        ],
+      ]),
+      designTest: async (request) =>
+        request.headers.get("cf-access-jwt-assertion") === "verified-fixture",
+    });
+    const origin = "https://apps-test.powerformer.net";
+    for (const path of ["/", "/motion/explore"]) {
+      const ordinary = await app.request(origin + path, { headers: accept });
+      expect(ordinary.status).toBe(200);
+      const html = await ordinary.text();
+      expect(html).toContain('id="od-public-registry"');
+      expect(html).not.toContain('"name":"design"');
+      expect(ordinary.headers.get("cache-control")).toBe("no-store");
+    }
+    // A verified document exposes the full admitted registry.
+    const admitted = await app.request(origin + "/", {
+      headers: { ...accept, "cf-access-jwt-assertion": "verified-fixture" },
+    });
+    expect(admitted.status).toBe(200);
+    expect(await admitted.text()).toContain('"name":"design"');
+  });
+
+  it("preserves the legacy Motion design document while Design is disabled", async () => {
+    const response = await gateway().request("/design", { headers: accept });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(page);
+  });
+
   it("serves enabled product file-shaped document routes without swallowing asset misses", async () => {
     const app = createGateway({
       registry: {
-        products: [{ name: "design", serviceUrl: "http://design.example" }, { name: "disabled" }],
+        products: [
+          { name: "example-design", serviceUrl: "http://example-design.example" },
+          { name: "disabled" },
+        ],
       },
       shellDir,
     });
-    const route = "/design/projects/project/files/hello%20world.html";
+    const route = "/example-design/projects/project/files/hello%20world.html";
     const document = await app.request(route, { headers: accept });
     expect(document.status).toBe(200);
     expect(document.headers.get("vary")).toContain("Accept");
     expect(await document.text()).toContain(page);
-    const existing = await app.request("/design/existing.html", { headers: accept });
+    const existing = await app.request("/example-design/existing.html", { headers: accept });
     expect(existing.status).toBe(200);
     expect(await existing.text()).toContain("Existing product file");
     for (const method of ["HEAD", "POST"]) {
@@ -628,12 +681,12 @@ describe("gateway shell", () => {
       [route, { accept: "*/*" }],
       [route, { accept: "text/html;q=0,*/*" }],
       ["/disabled/projects/project/files/index.html", accept],
-      ["/design/.hidden/index.html", accept],
-      ["/design/%2ehidden/index.html", accept],
-      ["/%64esign/projects/project/files/index.html", accept],
-      ["/design//projects/project/files/index.html", accept],
-      ["/design/external.html", accept],
-      ["/design/projects/project/files/index.js.map", accept],
+      ["/example-design/.hidden/index.html", accept],
+      ["/example-design/%2ehidden/index.html", accept],
+      ["/%65xample-design/projects/project/files/index.html", accept],
+      ["/example-design//projects/project/files/index.html", accept],
+      ["/example-design/external.html", accept],
+      ["/example-design/projects/project/files/index.js.map", accept],
       ["/assets/missing.html", accept],
     ] as const) {
       expect((await app.request(path, { headers })).status).toBe(404);

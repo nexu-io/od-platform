@@ -25,6 +25,7 @@ import {
   readPointerSettings,
   readAppArchivePrefix,
   readPreviewSettings,
+  readDesignTestSettings,
   readReleaseId,
   readShellHeaders,
   readShutdownTimeout,
@@ -32,6 +33,7 @@ import {
   shellDir,
 } from "./env.ts";
 import { loadPreview, startPreviewCleanup } from "./preview/config.ts";
+import { accessVerifier } from "./preview/access.ts";
 import { parseRegistry } from "./registry.ts";
 import { finishPendingRequests, observeRequest } from "./request-observation.ts";
 import { GatewayMetrics, listenMetrics } from "./gateway-metrics.ts";
@@ -48,6 +50,7 @@ let releaseId: ReturnType<typeof readReleaseId>;
 let pointerSettings: ReturnType<typeof readPointerSettings>;
 let shellHeaders: ReturnType<typeof readShellHeaders>;
 let preview: Awaited<ReturnType<typeof loadPreview>>;
+let designSettings: ReturnType<typeof readDesignTestSettings>;
 try {
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
@@ -57,6 +60,7 @@ try {
   releaseId = readReleaseId();
   pointerSettings = readPointerSettings();
   preview = await loadPreview(readPreviewSettings());
+  designSettings = readDesignTestSettings();
 } catch (error) {
   console.error(`od-platform gateway: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
@@ -157,10 +161,14 @@ try {
 if (testTrafficDrillRequested && !drill)
   console.warn("od-platform gateway: restricted synthetic drill unavailable");
 const visitorConsent = testTrafficDrillRequested ? drill?.visitorConsent : configuredVisitorConsent;
+const verifyDesign = designSettings && accessVerifier(designSettings.issuer, fetch, Date.now);
+const designAudience = designSettings?.audience;
 let draining = false;
 const app = createGateway({
   registry,
   deployment,
+  ...(verifyDesign &&
+    designAudience && { designTest: (request: Request) => verifyDesign(request, designAudience) }),
   ...(visitorConsent && { visitorConsent }),
   ...(drill && { trafficDrillController: drill.controller }),
   ...(deployment === "test" && {

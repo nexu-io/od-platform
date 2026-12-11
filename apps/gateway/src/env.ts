@@ -346,3 +346,18 @@ export function readTrafficDrillSettings() {
     return;
   return { writer, grant, authority, ca };
 }
+
+export function readDesignTestSettings() {
+  const issuer = process.env.OD_DESIGN_TEST_ACCESS_ISSUER?.trim();
+  const audience = process.env.OD_DESIGN_TEST_ACCESS_AUDIENCE?.trim();
+  if (!issuer && !audience) return;
+  if (
+    process.env.OD_DEPLOYMENT_ENV !== "test" ||
+    !issuer ||
+    !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/u.test(issuer) ||
+    !audience ||
+    !/^[a-f0-9]{64}$/u.test(audience)
+  )
+    throw new Error("Invalid fixed Test Design Access settings");
+  return { issuer, audience };
+}

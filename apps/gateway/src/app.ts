@@ -11,6 +11,13 @@ import { appArtifactArchive } from "./app-artifact-archive.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
+import {
+  DESIGN_PRODUCT,
+  designTestHeaders,
+  isDesignTestHost,
+  isDesignTestPath,
+  type DesignTestAccess,
+} from "./design-test.ts";
 import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
 import { GAME_FIXTURE_MODULE, GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
 import {
@@ -65,6 +72,7 @@ import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./s
 export interface GatewayOptions {
   registry: GatewayRegistry;
   deployment?: string;
+  designTest?: DesignTestAccess;
   prPreview?: PreviewRoutes<GatewayEnv>;
   prFrontendPreview?: (request: Request) => Promise<Response>;
   localRouting?: { product?: string; prefixes: readonly string[] };
@@ -127,6 +135,15 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     throw new Error("The staging Game fixture cannot coexist with app delivery");
   const registry = fixtureEnabled ? gameFixtureRegistry(options.registry) : options.registry;
   const services = new Map(registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]));
+  const designEnabled = Boolean(services.get(DESIGN_PRODUCT));
+  if (
+    designEnabled &&
+    (options.deployment !== "test" ||
+      !options.designTest ||
+      !registry.appDelivery?.includes(DESIGN_PRODUCT))
+  )
+    throw new Error("Design requires the fixed Test delivery and Access verifier");
+  const admittedDesign = new WeakSet<Request>();
   const sharedSessionCookies = new Map(Object.entries(registry.sharedSessionCookies ?? {}));
   const isolatedCookies = new Map(Object.entries(registry.isolatedSessionCookiePrefixes ?? {}));
   const sharedCookieNames = new Set(sharedSessionCookies.values());
@@ -217,6 +234,12 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   const publicRegistry = publishRegistry(registry, options.localRouting?.product);
+  const registryWithoutDesign = designEnabled
+    ? {
+        ...publicRegistry,
+        products: publicRegistry.products.filter(({ name }) => name !== DESIGN_PRODUCT),
+      }
+    : publicRegistry;
   const isPageNavigation = (c: Context<GatewayEnv>) =>
     !!options.shellDir &&
     c.req.method === "GET" &&
@@ -225,6 +248,29 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     !gatewayOwnsPath(c.req.path, prefixes) &&
     !migration.paths.includes(c.req.path);
   const unavailableDocument = withReleaseMeta(unavailablePage, options.releaseId);
+  async function admitDesign(request: Request): Promise<boolean> {
+    if (!designEnabled || !options.designTest || !isDesignTestHost(request)) return false;
+    if (admittedDesign.has(request)) return true;
+    try {
+      if (!(await options.designTest(request))) return false;
+    } catch {
+      // fail-open: Keep the ordinary shell available; Design itself remains denied.
+      return false;
+    }
+    admittedDesign.add(request);
+    return true;
+  }
+  app.use(async (c, next) => {
+    if (
+      !designEnabled ||
+      (!isDesignTestPath(c.req.path) && !isDesignTestPath(new URL(c.req.url).pathname))
+    )
+      return next();
+    if (!options.designTest || !isDesignTestHost(c.req.raw))
+      return c.text("404 Not Found", 404, NO_STORE);
+    if (!(await admitDesign(c.req.raw))) return c.text("Forbidden", 403, NO_STORE);
+    return next();
+  });
   registerPreviewRoutes(
     app,
     options.deployment ?? "",
@@ -275,6 +321,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (motion) readers.set(MOTION_PRODUCT, motion);
   function registerStore(name: string, serve: (c: Context<GatewayEnv>) => Promise<Response>) {
     app.get(`${appReleasePath(name)}*`, async (c) => {
+      if (name === DESIGN_PRODUCT && !admittedDesign.has(c.req.raw))
+        return c.text("Forbidden", 403, NO_STORE);
       noteGatewayRoute(c, name === MOTION_PRODUCT ? undefined : "shell.asset", name);
       const response = await serve(c);
       if (response.status === 404) noteGatewayRoute(c, "unmatched");
@@ -320,9 +368,13 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       registerStore(name, (c) => serveMotionFile(c, root, name));
     }
   }
-  app.get(REGISTRY_PATH, (c) => {
+  app.get(REGISTRY_PATH, async (c) => {
     noteGatewayRoute(c);
-    return c.json(publicRegistry, 200, NO_STORE);
+    return c.json(
+      (await admitDesign(c.req.raw)) ? publicRegistry : registryWithoutDesign,
+      200,
+      NO_STORE,
+    );
   });
   if (fixtureEnabled && !options.shellDir)
     throw new Error("The Game Test fixture requires the shell");
@@ -363,6 +415,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (!product) return c.json({ error: "product_disabled" }, 404, NO_STORE);
     const serviceUrl = services.get(product);
     if (!serviceUrl) return c.json({ error: "product_disabled", product }, 404, NO_STORE);
+    if (product === DESIGN_PRODUCT && !admittedDesign.has(c.req.raw))
+      return c.text("Forbidden", 403, NO_STORE);
     noteGatewayRoute(c, undefined, product);
     if (fixtureEnabled && product === GAME_PRODUCT && serviceUrl === GAME_FIXTURE_ORIGIN)
       return gameFixtureResponse(c.req.raw);
@@ -396,6 +450,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
           stripPrPreviewRequest(request.headers);
           const requestId = gatewayRequestId(c);
           if (requestId) request.headers.set("X-OD-Request-Id", requestId);
+          if (product === DESIGN_PRODUCT) {
+            designTestHeaders(request.headers);
+            return fetchUpstream(request);
+          }
           if (sharedCookieNames.size || isolatedPrefixes.length) {
             filterCookies(request.headers, (pair) => {
               const name = cookieName(pair);
@@ -421,6 +479,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
     noteUpstreamResponse(c, response.status);
     stripPrPreviewResponse(response.headers);
+    if (product === DESIGN_PRODUCT) response.headers.delete("set-cookie");
     scopeCookies(
       response.headers,
       incoming.pathname,
@@ -468,20 +527,33 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     }
   }
   if (options.shellDir) {
-    app.get(
-      "*",
-      serveShell<GatewayEnv>(
-        options.shellDir,
-        publicRegistry,
-        campaigns,
-        {
-          ...options.shellHeaders,
-          requirePointer: Boolean(options.motionPointer || options.registry.appDelivery?.length),
-          assetArchive: options.assetArchive,
-          releaseId: options.releaseId,
-        },
-        readers,
-      ),
+    const headers = {
+      ...options.shellHeaders,
+      assetArchive: options.assetArchive,
+      releaseId: options.releaseId,
+    };
+    const fullShell = serveShell<GatewayEnv>(
+      options.shellDir,
+      publicRegistry,
+      campaigns,
+      {
+        ...headers,
+        requirePointer: Boolean(options.motionPointer || options.registry.appDelivery?.length),
+      },
+      readers,
+    );
+    const otherReaders = new Map([...readers].filter(([name]) => name !== DESIGN_PRODUCT));
+    const ordinaryShell = designEnabled
+      ? serveShell<GatewayEnv>(
+          options.shellDir,
+          registryWithoutDesign,
+          campaigns,
+          { ...headers, requirePointer: otherReaders.size > 0 },
+          otherReaders,
+        )
+      : fullShell;
+    app.get("*", async (c, next) =>
+      ((await admitDesign(c.req.raw)) ? fullShell : ordinaryShell)(c, next),
     );
   }
 

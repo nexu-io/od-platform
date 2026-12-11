@@ -1,0 +1,113 @@
+name: Publish Design fixed Test artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact reviewed OD integration branch tip
+        type: string
+        required: true
+      publish:
+        description: Publish verified artifacts to the isolated Test stores
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: design-fixed-test-artifacts
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      OD_SOURCE: ${{ inputs.source }}
+      OD_FALLBACK: a98a857d6683127168322c6d1022dd77cdfac935
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify exact integration line
+        run: |
+          [[ "$OD_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          tip=$(git ls-remote https://github.com/nexu-io/open-design.git refs/heads/heggria/od-platform-shell | cut -f1)
+          [[ "$tip" == "$OD_SOURCE" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nexu-io/open-design
+          ref: ${{ inputs.source }}
+          path: design-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nexu-io/open-design
+          ref: a98a857d6683127168322c6d1022dd77cdfac935
+          path: design-fallback
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Build retained fallback frame
+        working-directory: design-fallback
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.33.2 --activate
+          pnpm install --frozen-lockfile
+          pnpm --filter '@open-design/web^...' --workspace-concurrency=4 --if-present run build
+          pnpm --filter @open-design/web build:shell
+      - name: Build candidate image from archived exact source
+        run: |
+          work="$RUNNER_TEMP/design-build"
+          mkdir "$work"
+          git -C design-source archive "$OD_SOURCE" | tar -x -C "$work"
+          cp -a design-fallback/.tmp/od-platform-shell/frames "$work/fallback-frames"
+          docker build --platform linux/amd64 -f "$work/deploy/Dockerfile.shell-test" -t design-test-candidate:reviewed "$work"
+          mkdir "$RUNNER_TEMP/design-artifacts"
+          container=$(docker create design-test-candidate:reviewed)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/app/.tmp/od-platform-shell/product" "$RUNNER_TEMP/design-product"
+          docker save design-test-candidate:reviewed -o "$RUNNER_TEMP/design-artifacts/image.tar"
+      - name: Verify real daemon in an egress-isolated container
+        run: |
+          container=$(docker run -d --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,size=128m,uid=1001,gid=1001 \
+            --tmpfs /data:rw,size=512m,uid=1001,gid=1001 \
+            -e OD_DATA_DIR=/data -e OD_FIXED_TEST_SERVICE=1 \
+            -e OD_FIXED_TEST_ORIGIN=https://apps-test.powerformer.net design-test-candidate:reviewed)
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          docker exec -i "$container" node --input-type=module-typescript < design-source/deploy/shell-test-smoke.ts
+      - name: Pack immutable mount graphs
+        run: |
+          corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm --filter @opendesignai/contracts build
+          pnpm --filter @opendesignai/shell-sdk build
+          root="$RUNNER_TEMP/design-artifacts"
+          node scripts/releases/motion-release.ts pack --app design --build "$RUNNER_TEMP/design-product" --artifact "$root/candidate" --source "$OD_SOURCE"
+          node scripts/releases/motion-release.ts pack --app design --build design-fallback/.tmp/od-platform-shell/product --artifact "$root/fallback" --source "$OD_FALLBACK"
+          (cd "$root" && sha256sum image.tar > image.sha256)
+          jq -n --arg source "$OD_SOURCE" --arg platform "$GITHUB_SHA" --arg fallback "$OD_FALLBACK" '{source:$source,platform:$platform,fallback:$fallback}' > "$root/build.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: design-test-build
+          path: ${{ runner.temp }}/design-artifacts
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish-design-test-artifacts.yml
+    with:
+      source: ${{ inputs.source }}
+    secrets:
+      OD_DESIGN_TEST_ORBIT_BUILD_TOKEN: ${{ secrets.OD_DESIGN_TEST_ORBIT_BUILD_TOKEN }}
