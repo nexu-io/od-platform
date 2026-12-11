@@ -109,7 +109,7 @@
       },
       "sources": {
         "apps/gateway/src/app-artifact-archive.ts": "51e4299ee335eabde825a20f1768eb4383ba312d46f27743e80d2ae32dd78897",
-        "apps/gateway/src/app.ts": "7a56cbc472da4049d4321473ec16f23efee6f9ebf7c6abbd4ff5e076c2812310",
+        "apps/gateway/src/app.ts": "ad2ca7f2ba50546267b52b070ef808e981b0b74082588676437bd6d278f13632",
         "apps/gateway/src/archive-scheduler.ts": "765cec8a35237693633e1425dc3365de69201c21b9d0cd6bca441f11e9392d6d",
         "apps/gateway/src/asset-archive.ts": "4df6a93593a73713ac52f933db44be6d4ac8b2e032fab808959c5055bc3d3b8b",
         "apps/gateway/src/asset-headers.ts": "7a53443afc62d4ec492453d3ad138927eb00d0c02b07e8d2204bb900cd47b135",

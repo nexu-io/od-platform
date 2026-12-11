@@ -606,6 +606,50 @@ describe("gateway shell", () => {
     expect(await response.text()).not.toContain(page);
   });
 
+  it("keeps Design out of shell discovery until fixed Test Access is verified", async () => {
+    const startupDir = join(tempDir, "design-discovery-shell");
+    await mkdir(startupDir);
+    await writeFile(
+      join(startupDir, "index.html"),
+      '<!doctype html><head><title>Shell</title></head><body><div id="root"></div></body>',
+    );
+    const app = createGateway({
+      registry: {
+        ...registry,
+        products: [...registry.products, { name: "design", serviceUrl: "http://design.internal" }],
+        appDelivery: ["design"],
+      },
+      shellDir: startupDir,
+      deployment: "test",
+      appStore: startupDir,
+      appPointers: new Map([
+        [
+          "design",
+          async () => {
+            throw new Error("Unavailable Test graph");
+          },
+        ],
+      ]),
+      designTest: async (request) =>
+        request.headers.get("cf-access-jwt-assertion") === "verified-fixture",
+    });
+    const origin = "https://apps-test.powerformer.net";
+    for (const path of ["/", "/motion/explore"]) {
+      const ordinary = await app.request(origin + path, { headers: accept });
+      expect(ordinary.status).toBe(200);
+      const html = await ordinary.text();
+      expect(html).toContain('id="od-public-registry"');
+      expect(html).not.toContain('"name":"design"');
+      expect(ordinary.headers.get("cache-control")).toBe("no-store");
+    }
+    // A verified document exposes the full admitted registry.
+    const admitted = await app.request(origin + "/", {
+      headers: { ...accept, "cf-access-jwt-assertion": "verified-fixture" },
+    });
+    expect(admitted.status).toBe(200);
+    expect(await admitted.text()).toContain('"name":"design"');
+  });
+
   it("preserves the legacy Motion design document while Design is disabled", async () => {
     const response = await gateway().request("/design", { headers: accept });
     expect(response.status).toBe(200);

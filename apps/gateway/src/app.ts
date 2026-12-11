@@ -248,6 +248,17 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     !gatewayOwnsPath(c.req.path, prefixes) &&
     !migration.paths.includes(c.req.path);
   const unavailableDocument = withReleaseMeta(unavailablePage, options.releaseId);
+  async function admitDesign(request: Request): Promise<boolean> {
+    if (!designEnabled || !options.designTest || !isDesignTestHost(request)) return false;
+    if (admittedDesign.has(request)) return true;
+    try {
+      if (!(await options.designTest(request))) return false;
+    } catch {
+      return false;
+    }
+    admittedDesign.add(request);
+    return true;
+  }
   app.use(async (c, next) => {
     if (
       !designEnabled ||
@@ -256,8 +267,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       return next();
     if (!options.designTest || !isDesignTestHost(c.req.raw))
       return c.text("404 Not Found", 404, NO_STORE);
-    if (!(await options.designTest(c.req.raw))) return c.text("Forbidden", 403, NO_STORE);
-    admittedDesign.add(c.req.raw);
+    if (!(await admitDesign(c.req.raw))) return c.text("Forbidden", 403, NO_STORE);
     return next();
   });
   registerPreviewRoutes(
@@ -357,10 +367,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       registerStore(name, (c) => serveMotionFile(c, root, name));
     }
   }
-  app.get(REGISTRY_PATH, (c) => {
+  app.get(REGISTRY_PATH, async (c) => {
     noteGatewayRoute(c);
     return c.json(
-      isDesignTestHost(c.req.raw) ? publicRegistry : registryWithoutDesign,
+      (await admitDesign(c.req.raw)) ? publicRegistry : registryWithoutDesign,
       200,
       NO_STORE,
     );
@@ -541,7 +551,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
           otherReaders,
         )
       : fullShell;
-    app.get("*", (c, next) => (isDesignTestHost(c.req.raw) ? fullShell : ordinaryShell)(c, next));
+    app.get("*", async (c, next) =>
+      ((await admitDesign(c.req.raw)) ? fullShell : ordinaryShell)(c, next),
+    );
   }
 
   return app;

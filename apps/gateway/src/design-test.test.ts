@@ -75,6 +75,13 @@ describe("fixed Test Design admission", () => {
       expect((await app.request(fixed + path)).status).toBe(403);
     }
     expect(upstream).not.toHaveBeenCalled();
+    const registry = await app.request(fixed + "/__od/registry");
+    expect(registry.headers.get("cache-control")).toBe("no-store");
+    expect(await registry.json()).toMatchObject({ products: [{ name: "motion" }] });
+    const verified = createGateway(options());
+    expect(await (await verified.request(fixed + "/__od/registry")).json()).toMatchObject({
+      products: [{ name: "motion" }, { name: "design" }],
+    });
   });
 
   it("passes only safe headers to Design while preserving regular Motion forwarding", async () => {
