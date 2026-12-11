@@ -1,7 +1,13 @@
 import { defineConfig } from "tsdown";
-import { validatePublishedFeatureTree } from "./validate-feature-tree.ts";
+import featureTree from "../../registry/feature-tree.json" with { type: "json" };
+import { validateFeatureTree } from "../../registry/feature-tree.ts";
 
-validatePublishedFeatureTree();
+for (const warning of validateFeatureTree(
+  featureTree,
+  featureTree,
+  new Date().toISOString().slice(0, 10),
+))
+  console.warn(warning);
 
 export default defineConfig({
   entry: { main: "src/main.ts", "game-fixture-app": "../../fixtures/game-test/app.mjs" },
