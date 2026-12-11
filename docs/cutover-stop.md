@@ -48,3 +48,9 @@ checks separately. Any confirmed routing, security, billing or data-loss
 incident overrides statistics immediately. Latch STOP externally; future GO
 does not resume traffic or replace human approval. Low volume or missing
 telemetry cannot authorize promotion.
+
+The separate [online release stop engine](release-stop.md) shares the verdict
+and freshness contract; it uses cumulative aggregate confidence sequences for
+candidate rollout stages instead of this operator cutover's relative two-window
+policy. It does not consume these raw samples or run this heuristic on every
+online look.
