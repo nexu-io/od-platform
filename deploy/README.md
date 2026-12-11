@@ -368,7 +368,8 @@ The separate manual `publish-staging-release.yml` workflow is disabled unless
 the main-branch dispatch selects `publish: true` and repository variable
 `OD_STAGING_PUBLISH_ENABLED=true` is deliberately configured. Its protected
 GitHub environment `od-staging-publish` must approve the exact staging
-publisher role OIDC subject. It builds the pinned Motion package and a
+publisher role OIDC subject
+`repo:nexu-io@263625318/od-platform@1482228800:environment:od-staging-publish`. It builds the pinned Motion package and a
 remote-capable immutable gateway image, verifies the shared host files from the
 image, re-archives the checked Motion files and two distinct synthetic Game
 graphs, and records their source and SHA inventory. Graph metadata is written

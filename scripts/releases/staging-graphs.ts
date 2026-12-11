@@ -86,6 +86,16 @@ export function mount(element) {
   });
 }
 
+export async function readStagingHost(shell: string) {
+  assertPublicTree(shell);
+  const host = readMotionHost(JSON.parse(await readFile(join(shell, SHARED_BUILD_FILE), "utf8")));
+  for (const [url, hash] of Object.entries(host.files)) {
+    if (fileSha256(join(shell, url.slice(1))) !== hash)
+      throw new Error(`Staging host asset does not match metadata: ${url}`);
+  }
+  return host;
+}
+
 export async function buildStagingGraphs(
   shell: string,
   motion: string,
@@ -100,13 +110,8 @@ export async function buildStagingGraphs(
     !/^[a-f0-9]{40}$/.test(motionSource)
   )
     throw new Error("Staging graphs require pinned image and source revisions");
-  assertPublicTree(shell);
   assertPublicTree(motion);
-  const host = readMotionHost(JSON.parse(await readFile(join(shell, SHARED_BUILD_FILE), "utf8")));
-  for (const [url, hash] of Object.entries(host.files)) {
-    if (fileSha256(join(shell, url.slice(1))) !== hash)
-      throw new Error(`Staging host asset does not match metadata: ${url}`);
-  }
+  const host = await readStagingHost(shell);
   const { version: original, ...body } = readMotionRelease(
     JSON.parse(await readFile(join(motion, "release.json"), "utf8")),
   );

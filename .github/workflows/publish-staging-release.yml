@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'nexu-io/od-platform' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && vars.OD_STAGING_PUBLISH_ENABLED == 'true'
+    if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && vars.OD_STAGING_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: od-staging-publish
@@ -92,6 +92,7 @@ jobs:
           mkdir -p "$work"
           motion=$(jq -er '.commit' compose/motion-pin.json)
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
           docker buildx bake --file deploy/gateway-build.json --file deploy/staging-build.json staging \
             --allow="fs.write=$work" \
             --set gateway.args.OD_MOTION_TARBALL=.compose/motion.tgz \
@@ -109,7 +110,7 @@ jobs:
           digest=$(jq -er '.runtime."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$work/image.json")
           docker pull "$IMAGE@$digest"
           container=$(docker create "$IMAGE@$digest")
-          trap 'docker rm "$container" >/dev/null' EXIT
+          trap 'docker rm "$container" >/dev/null; docker logout ghcr.io >/dev/null' EXIT
           docker cp "$container:/app/shell" "$work/shell"
           docker cp "$container:/app/release-manifest.json" "$work/shell/"
           jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion" \
@@ -138,6 +139,9 @@ jobs:
           unset-current-credentials: true
       - name: Archive both immutable synthetic Game graphs
         run: node scripts/releases/staging-archive.ts game "$RUNNER_TEMP/staging-release/graphs"
+      - name: Clear the archive session before other services
+        run: |
+          printf '%s\n' AWS_ACCESS_KEY_ID= AWS_SECRET_ACCESS_KEY= AWS_SESSION_TOKEN= AWS_REGION= AWS_DEFAULT_REGION= >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: staging-release-graphs-${{ github.run_id }}-${{ github.run_attempt }}

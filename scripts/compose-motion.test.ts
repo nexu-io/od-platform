@@ -9,9 +9,11 @@ import { buildStagingGraphs, checkedStagingGraph } from "./releases/staging-grap
 import {
   STAGING_ARCHIVE_BUCKET,
   STAGING_GAME_ARTIFACT_PUBLISHER,
+  STAGING_SHELL_PUBLISHER,
   STAGING_REGION,
 } from "../registry/staging-release.ts";
 import { composeMotion } from "./compose-motion.ts";
+import { shellAssetHashes, fileSha256 } from "./lib/gateway-inventory.ts";
 import { sha256, readSymbolManifest } from "./lib/symbol-manifest.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 import type { DocumentStartup } from "../registry/document-startup.ts";
@@ -414,7 +416,7 @@ it("composes route metadata with independent Motion delivery and host shared mod
   expect(Object.keys(receipt.hostFiles).length).toBeGreaterThan(10);
   const motion = await checkedStagingGraph(join(graphs, "motion"), "motion");
   expect(motion.files).toEqual(release.files);
-  await verifyStagingArchive(dir.path, graphs, [receipt.gamePrevious, receipt.gameN]);
+  await verifyStagingArchive(dir.path, graphs, outDir, receipt);
   const asset = Object.keys(receipt.hostFiles)[0]!;
   writeFileSync(join(outDir, asset), "changed");
   await expect(
@@ -464,7 +466,20 @@ it("stages an artifact-only release explicitly without building a host", () => {
   expect(readSymbolManifest(remoteSymbolsDir).release.digest).toBe(release.version);
 }, 30_000);
 
-async function verifyStagingArchive(fixtureRoot: string, graphs: string, versions: string[]) {
+const assumed = (arn: string) =>
+  arn.replace("arn:aws:iam::", "arn:aws:sts::").replace(":role/", ":assumed-role/") + "/fixture";
+
+async function verifyStagingArchive(
+  fixtureRoot: string,
+  graphs: string,
+  shell: string,
+  receipt: Awaited<ReturnType<typeof buildStagingGraphs>>,
+) {
+  const versions = [receipt.gamePrevious, receipt.gameN];
+  const assets = shellAssetHashes(join(shell, "assets"));
+  const inventory = { schema: 1, assets };
+  writeFileSync(join(shell, "release-manifest.json"), JSON.stringify(inventory));
+
   const bucket = join(fixtureRoot, "staging-bucket");
   const log = join(fixtureRoot, "archive-calls");
   writeFileSync(
@@ -482,12 +497,17 @@ if (args[0] === "sts") {
 assert.equal(opt("--bucket"), "${STAGING_ARCHIVE_BUCKET}");
 assert.equal(opt("--region"), "${STAGING_REGION}");
 const key = opt("--key");
-assert(key.startsWith("app-releases/staging/game/"));
+const shell = process.env.FIXTURE_ROLE.includes("gateway-assets-publisher/");
+assert(shell ? key.startsWith("assets/") || key.startsWith("app-releases/staging/motion/") : key.startsWith("app-releases/staging/game/"));
 const object = path.join(process.env.FIXTURE_BUCKET, key);
 const operation = args[args.indexOf("s3api") + 1];
 fs.appendFileSync(process.env.FIXTURE_LOG, operation + " " + key + "\\n");
 if (operation === "put-object") {
   assert.equal(opt("--if-none-match"), "*");
+  if (process.env.PUT_ERROR) {
+    console.error("An error occurred (AccessDenied) when calling the PutObject operation");
+    process.exit(1);
+  }
   fs.mkdirSync(path.dirname(object), { recursive: true });
   if (fs.existsSync(object)) {
     console.error("An error occurred (PreconditionFailed) when calling the PutObject operation");
@@ -500,30 +520,61 @@ if (operation === "put-object") {
 `,
     { mode: 0o755 },
   );
-  const role =
-    STAGING_GAME_ARTIFACT_PUBLISHER.replace("arn:aws:iam::", "arn:aws:sts::").replace(
-      ":role/",
-      ":assumed-role/",
-    ) + "/fixture";
-  const run = (overrides: Record<string, string> = {}) =>
-    spawnSync(process.execPath, ["scripts/releases/staging-archive.ts", "game", graphs], {
-      env: {
-        PATH: fixtureRoot + ":/usr/bin:/bin",
-        OD_ASSET_ARCHIVE_BUCKET: STAGING_ARCHIVE_BUCKET,
-        OD_ASSET_ARCHIVE_REGION: STAGING_REGION,
-        AWS_ACCESS_KEY_ID: "fixture",
-        AWS_SECRET_ACCESS_KEY: "fixture",
-        AWS_SESSION_TOKEN: "fixture",
-        FIXTURE_ROLE: role,
-        FIXTURE_BUCKET: bucket,
-        FIXTURE_LOG: log,
-        ...overrides,
+  const role = assumed(STAGING_GAME_ARTIFACT_PUBLISHER);
+  const shellRole = assumed(STAGING_SHELL_PUBLISHER);
+  const run = (overrides: Record<string, string> = {}, scope = "game") =>
+    spawnSync(
+      process.execPath,
+      [
+        "scripts/releases/staging-archive.ts",
+        scope,
+        graphs,
+        ...(scope === "shell" ? [shell, receipt.image] : []),
+      ],
+      {
+        env: {
+          PATH: fixtureRoot + ":/usr/bin:/bin",
+          OD_ASSET_ARCHIVE_BUCKET: STAGING_ARCHIVE_BUCKET,
+          OD_ASSET_ARCHIVE_REGION: STAGING_REGION,
+          AWS_ACCESS_KEY_ID: "fixture",
+          AWS_SECRET_ACCESS_KEY: "fixture",
+          AWS_SESSION_TOKEN: "fixture",
+          FIXTURE_ROLE: role,
+          FIXTURE_BUCKET: bucket,
+          FIXTURE_LOG: log,
+          ...overrides,
+        },
+        encoding: "utf8",
       },
-      encoding: "utf8",
-    });
+    );
   expect(run({ OD_ASSET_ARCHIVE_BUCKET: "foreign" }).status).toBe(1);
   expect(run({ FIXTURE_ROLE: role.replace("staging", "test") }).status).toBe(1);
+  expect(run({}, "shell").status).toBe(1);
+  expect(run({ FIXTURE_ROLE: shellRole }).status).toBe(1);
   expect(existsSync(log)).toBe(false);
+  const denied = run({ FIXTURE_ROLE: shellRole, PUT_ERROR: "1" }, "shell");
+  expect(denied.status).toBe(1);
+  expect(denied.stderr).toContain("AccessDenied");
+  const manifestKey = `assets/.od-releases/${receipt.image}/manifest.json`;
+  expect(existsSync(join(bucket, manifestKey))).toBe(false);
+  const shellRun = run({ FIXTURE_ROLE: shellRole }, "shell");
+  expect({ status: shellRun.status, stderr: shellRun.stderr }).toEqual({ status: 0, stderr: "" });
+  const shellCalls = readFileSync(log, "utf8").trim().split("\n");
+  expect(shellCalls.at(-1)).toBe("get-object " + manifestKey);
+  expect(JSON.parse(readFileSync(join(bucket, manifestKey), "utf8"))).toEqual({
+    ...inventory,
+    releaseId: receipt.image,
+  });
+  for (const [file, hash] of Object.entries(assets)) {
+    expect(fileSha256(join(bucket, file))).toBe(hash);
+    expect(shellCalls).toContain("get-object " + file);
+  }
+  expect(
+    await checkedStagingGraph(
+      join(bucket, "app-releases/staging/motion", receipt.motion),
+      "motion",
+    ),
+  ).toEqual(await checkedStagingGraph(join(graphs, "motion"), "motion"));
   const first = run();
   expect({ status: first.status, stderr: first.stderr }).toEqual({ status: 0, stderr: "" });
   const replay = run();
