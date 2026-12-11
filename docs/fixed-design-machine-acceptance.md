@@ -20,7 +20,10 @@ or Game product authentication. The full-host Access application also covers
 existing direct ALB routes that do not reach the gateway; those continue to
 require their original product authorization. Do not describe the Access
 application itself as a path-level ACL. Unknown pre-existing machine identities
-receive no new Design admission or altered non-Design behavior.
+receive no new Design admission or altered non-Design behavior. On a known machine
+denial the structured gateway audit includes a fixed reason enum (for example,
+`jwt_issued_at_future` or `jwks_unavailable`), never a claim, key, token, hash,
+request path or raw exception. The public response remains the same generic 403.
 
 ## Authorized operator lifecycle
 

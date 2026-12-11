@@ -7,7 +7,7 @@ import {
 } from "../../../registry/design-test-machine.ts";
 import { STATISTICS_CONSENT_PATH } from "../../../registry/statistics-consent.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
-import { designMachineVerifier } from "./design-test-machine.ts";
+import { designMachineVerifier, type MachineDenyReason } from "./design-test-machine.ts";
 import { readDesignMachineSetting } from "./env.ts";
 import { accessVerifier } from "./preview/access.ts";
 
@@ -99,6 +99,82 @@ describe("fixed Test machine identity", () => {
     }
     expect(await verify(request({}, { alg: "HS256" }))).toBe("denied");
     expect(await verify(request({}, { kid: "unknown" }))).toBe("denied");
+  });
+  it("reports only fixed denial enums for the configured machine identity", async () => {
+    const verify = fixture();
+    const report = vi.fn<(reason: MachineDenyReason) => void>();
+    expect(await verify(request(), report)).toBe("admitted");
+    expect(await verify(request({ common_name: "unconfigured-machine.access" }), report)).toBe(
+      "unmatched",
+    );
+    expect(report).not.toHaveBeenCalled();
+    const another = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const invalidHeader = request();
+    const assertion = invalidHeader.headers.get("cf-access-jwt-assertion")!;
+    invalidHeader.headers.set(
+      "cf-access-jwt-assertion",
+      encode("not-an-object") + assertion.slice(assertion.indexOf(".")),
+    );
+    for (const [input, reason] of [
+      [invalidHeader, "jwt_header"],
+      [request({}, { alg: "HS256" }), "jwt_algorithm"],
+      [request({}, { kid: undefined }), "jwt_kid"],
+      [request({ iss: "https://wrong.cloudflareaccess.com" }), "jwt_issuer"],
+      [request({ type: "org" }), "jwt_type"],
+      [request({ aud: [audience, audience] }), "jwt_audience"],
+      [request({ sub: "synthetic-human" }), "jwt_subject"],
+      [request({ email: "synthetic@example.invalid" }), "jwt_email_present"],
+      [request({ exp: undefined }), "jwt_expiry_invalid"],
+      [request({ exp: tick / 1000 }), "jwt_expired"],
+      [request({ iat: undefined }), "jwt_issued_at_invalid"],
+      [request({ iat: tick / 1000 + 1 }), "jwt_issued_at_future"],
+      [request({ nbf: "invalid" }), "jwt_not_before_invalid"],
+      [request({ nbf: tick / 1000 + 1 }), "jwt_not_before_future"],
+      [request({}, { kid: "unknown" }), "jwks_key_unavailable"],
+      [request({}, {}, another.privateKey), "jwt_signature"],
+    ] as const) {
+      report.mockClear();
+      expect(await verify(input, report)).toBe("denied");
+      expect(report).toHaveBeenCalledExactlyOnceWith(reason);
+    }
+    report.mockClear();
+    const unavailable = fixture(
+      async () => config(),
+      () => tick,
+      async () => new Response("", { status: 503 }),
+    );
+    expect(await unavailable(request(), report)).toBe("denied");
+    expect(report).toHaveBeenCalledExactlyOnceWith("jwks_unavailable");
+  });
+  it("reports allowlist denial stages without reporting an unknown identity", async () => {
+    let value = config();
+    const verify = fixture(async () => value);
+    const report = vi.fn<(reason: MachineDenyReason) => void>();
+    expect(await verify(request(), report)).toBe("admitted");
+    expect(report).not.toHaveBeenCalled();
+    for (const [next, reason] of [
+      ["{}", "allowlist_missing_or_invalid"],
+      [
+        JSON.stringify({ ...JSON.parse(config()), expiresAt: new Date(tick - 1).toISOString() }),
+        "allowlist_deadline_expired",
+      ],
+      [
+        JSON.stringify({
+          ...JSON.parse(config()),
+          expiresAt: new Date(tick + 7_200_000).toISOString(),
+        }),
+        "allowlist_deadline_too_far",
+      ],
+      [
+        JSON.stringify({ ...JSON.parse(config()), clientIdSha256: "2".repeat(64) }),
+        "allowlist_digest_mismatch",
+      ],
+    ] as const) {
+      value = next;
+      report.mockClear();
+      expect(await verify(request(), report)).toBe("denied");
+      expect(report).toHaveBeenCalledExactlyOnceWith(reason);
+    }
   });
   it("fails closed on revoked, missing or expired projection and on unavailable keys", async () => {
     let value = config();
@@ -296,6 +372,29 @@ describe("fixed Test machine request scope", () => {
       expect((await real.request(plainApi, { headers: albHeaders })).status).toBe(200);
       expect(audit.mock.calls.map((x) => x[0]).join(" ")).not.toContain("fixture-secret");
       expect(audit).toHaveBeenCalledWith(expect.stringContaining('"event":"design_test_machine"'));
+      expect(audit).toHaveBeenCalledWith(
+        JSON.stringify({
+          event: "design_test_machine",
+          decision: "deny",
+          route: "design",
+          reason: "jwt_expired",
+        }),
+      );
+      expect(audit).toHaveBeenCalledWith(
+        JSON.stringify({
+          event: "design_test_machine",
+          decision: "deny",
+          route: "outside-scope",
+          reason: "route_scope",
+        }),
+      );
+      const machineLogs = audit.mock.calls
+        .map((x) => x[0])
+        .filter((x) => typeof x === "string" && x.includes('"event":"design_test_machine"'))
+        .join(" ");
+      expect(machineLogs).not.toContain(client);
+      expect(machineLogs).not.toContain("synthetic@example.invalid");
+      expect(machineLogs).not.toContain("fixture-secret");
       expect(() => createGateway({ ...options, deployment: "prod" })).toThrow("Design requires");
     } finally {
       audit.mockRestore();

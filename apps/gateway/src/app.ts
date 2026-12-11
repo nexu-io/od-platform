@@ -8,7 +8,7 @@ import { isPrPreviewPath } from "../../../registry/pr-preview.ts";
 import { RELEASE_HEADER } from "../../../registry/release.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import { designMachineRoute } from "../../../registry/design-test-machine.ts";
-import type { DesignMachineVerifier } from "./design-test-machine.ts";
+import type { DesignMachineVerifier, MachineDenyReason } from "./design-test-machine.ts";
 import { appArtifactArchive } from "./app-artifact-archive.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
@@ -192,7 +192,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (options.designMachine) {
     const verifyMachine = options.designMachine;
     app.use(async (c, next) => {
-      const decision = await verifyMachine(c.req.raw);
+      let denyReason: MachineDenyReason | undefined;
+      const decision = await verifyMachine(c.req.raw, (reason) => {
+        denyReason = reason;
+      });
       if (decision === "unmatched") return next();
       const url = new URL(c.req.url);
       if (isDesignTestHost(c.req.raw)) url.protocol = "https:";
@@ -207,6 +210,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
           event: "design_test_machine",
           decision: allowed ? "allow" : "deny",
           route: route ?? "outside-scope",
+          ...(!allowed && {
+            reason: decision === "denied" ? (denyReason ?? "verifier_denied") : "route_scope",
+          }),
         }),
       );
       if (!allowed) return c.text("Forbidden", 403, NO_STORE);

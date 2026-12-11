@@ -4,7 +4,33 @@ import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-mac
 import { isRecord } from "../../../registry/motion-delivery.ts";
 
 type MachineDecision = "unmatched" | "denied" | "admitted";
-export type DesignMachineVerifier = (request: Request) => Promise<MachineDecision>;
+export type MachineDenyReason =
+  | "allowlist_missing_or_invalid"
+  | "allowlist_digest_mismatch"
+  | "allowlist_deadline_expired"
+  | "allowlist_deadline_too_far"
+  | "jwt_header"
+  | "jwt_algorithm"
+  | "jwt_kid"
+  | "jwt_issuer"
+  | "jwt_type"
+  | "jwt_audience"
+  | "jwt_subject"
+  | "jwt_email_present"
+  | "jwt_expiry_invalid"
+  | "jwt_expired"
+  | "jwt_issued_at_invalid"
+  | "jwt_issued_at_future"
+  | "jwt_not_before_invalid"
+  | "jwt_not_before_future"
+  | "jwks_unavailable"
+  | "jwks_key_unavailable"
+  | "jwt_signature"
+  | "jwt_signature_error";
+export type DesignMachineVerifier = (
+  request: Request,
+  reportDeny?: (reason: MachineDenyReason) => void,
+) => Promise<MachineDecision>;
 type Allowlist = { schema: 1; clientIdSha256: string; expiresAt: string };
 
 function decode(segment: string): Record<string, unknown> | undefined {
@@ -89,7 +115,11 @@ export function designMachineVerifier(
   // Remember recently configured identities to deny them even during projection removal/rotation.
   // The operator revokes the edge policy and token before removing the projection, including on restart.
   const guardedDigests = new Set<string>();
-  return async (request) => {
+  return async (request, reportDeny) => {
+    const deny = (reason: MachineDenyReason): MachineDecision => {
+      reportDeny?.(reason);
+      return "denied";
+    };
     const token = request.headers.get("cf-access-jwt-assertion") ?? "";
     if (token.length > 16_384 || !/^[\w-]+\.[\w-]+\.[\w-]+$/u.test(token)) return "unmatched";
     const [head, body, signature] = token.split(".") as [string, string, string];
@@ -116,36 +146,38 @@ export function designMachineVerifier(
     if (!guardedDigests.has(digest)) return "unmatched";
     const time = now();
     const until = permitted ? Date.parse(permitted.expiresAt) : 0;
-    if (
-      !permitted ||
-      digest !== permitted.clientIdSha256 ||
-      until <= time ||
-      until > time + 3_660_000
-    )
-      return "denied";
+    // Keep the existing admission conditions and their order; only identify the deny stage.
+    if (!permitted) return deny("allowlist_missing_or_invalid");
+    if (digest !== permitted.clientIdSha256) return deny("allowlist_digest_mismatch");
+    if (until <= time) return deny("allowlist_deadline_expired");
+    if (until > time + 3_660_000) return deny("allowlist_deadline_too_far");
     const header = decode(head);
     const seconds = time / 1000;
-    if (
-      !header ||
-      header.alg !== "RS256" ||
-      typeof header.kid !== "string" ||
-      claims.iss !== issuer ||
-      claims.type !== "app" ||
-      !Array.isArray(claims.aud) ||
-      claims.aud.length !== 1 ||
-      claims.aud[0] !== audience ||
-      claims.sub !== "" ||
-      claims.email !== undefined ||
-      typeof claims.exp !== "number" ||
-      claims.exp <= seconds ||
-      typeof claims.iat !== "number" ||
-      claims.iat > seconds ||
-      (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf > seconds))
-    )
-      return "denied";
+    if (!header) return deny("jwt_header");
+    if (header.alg !== "RS256") return deny("jwt_algorithm");
+    if (typeof header.kid !== "string") return deny("jwt_kid");
+    if (claims.iss !== issuer) return deny("jwt_issuer");
+    if (claims.type !== "app") return deny("jwt_type");
+    if (!Array.isArray(claims.aud) || claims.aud.length !== 1 || claims.aud[0] !== audience)
+      return deny("jwt_audience");
+    if (claims.sub !== "") return deny("jwt_subject");
+    if (claims.email !== undefined) return deny("jwt_email_present");
+    if (typeof claims.exp !== "number") return deny("jwt_expiry_invalid");
+    if (claims.exp <= seconds) return deny("jwt_expired");
+    if (typeof claims.iat !== "number") return deny("jwt_issued_at_invalid");
+    if (claims.iat > seconds) return deny("jwt_issued_at_future");
+    if (claims.nbf !== undefined) {
+      if (typeof claims.nbf !== "number") return deny("jwt_not_before_invalid");
+      if (claims.nbf > seconds) return deny("jwt_not_before_future");
+    }
+    let jwk: Awaited<ReturnType<typeof keyFor>>;
     try {
-      const jwk = await keyFor(header.kid);
-      if (!jwk) return "denied";
+      jwk = await keyFor(header.kid);
+    } catch {
+      return deny("jwks_unavailable");
+    }
+    if (!jwk) return deny("jwks_key_unavailable");
+    try {
       const verifier = createVerify("RSA-SHA256");
       verifier.update(`${head}.${body}`);
       return verifier.verify(
@@ -153,9 +185,9 @@ export function designMachineVerifier(
         Buffer.from(signature, "base64url"),
       )
         ? "admitted"
-        : "denied";
+        : deny("jwt_signature");
     } catch {
-      return "denied";
+      return deny("jwt_signature_error");
     }
   };
 }
