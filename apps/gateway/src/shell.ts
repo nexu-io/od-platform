@@ -144,7 +144,17 @@ export function serveShell<E extends Env>(
       : undefined;
     let notFound = false;
     if (!file) {
-      if (extname(path) || (SHELL_ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path)))
+      // A product-owned filename can be a document route, not a static asset.
+      const productDocument =
+        productRoute &&
+        !documentPath.includes("//") &&
+        c.req.method === "GET" &&
+        acceptsHtml(c.req.header("Accept"));
+      if (extname(path) && productRoute) c.header("Vary", "Accept", { append: true });
+      if (
+        (extname(path) && !productDocument) ||
+        (SHELL_ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))
+      )
         return next();
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
