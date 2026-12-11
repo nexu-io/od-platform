@@ -363,3 +363,21 @@ selected graph cannot fall back to the packaged product. Management CLI staging
 scope is Game only, exact regional table and dedicated publisher temporary role
 session (no local AWS profile). Staging metadata binds the graph to its actual
 remote host fingerprint; install local validation copies with `--environment staging`.
+
+The separate manual `publish-staging-release.yml` workflow is disabled unless
+the main-branch dispatch selects `publish: true` and repository variable
+`OD_STAGING_PUBLISH_ENABLED=true` is deliberately configured. Its protected
+GitHub environment `od-staging-publish` must approve the exact staging
+publisher role OIDC subject
+`repo:nexu-io@263625318/od-platform@1482228800:environment:od-staging-publish`. It builds the pinned Motion package and a
+remote-capable immutable gateway image, verifies the shared host files from the
+image, re-archives the checked Motion files and two distinct synthetic Game
+graphs, and records their source and SHA inventory. Graph metadata is written
+last, conditional on object absence; existing objects must match exact bytes.
+It uses neither the Test archive nor the real Game build pipeline and does not
+write pointers or deploy. The optional `register_orbit` request requires a
+dedicated staging Orbit application ID and build-only token configured in
+`od-staging-publish`; the known Test/Prod/gr-a targets are rejected. Keep the
+repository variable disabled and do not configure or dispatch until the owner
+approves the staging publishing environment and target. Activation and sync are
+separate gates.

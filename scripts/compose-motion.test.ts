@@ -5,7 +5,15 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createGateway } from "../apps/gateway/src/app.ts";
 import { STARTUP_ASSET } from "../registry/document-startup.ts";
+import { buildStagingGraphs, checkedStagingGraph } from "./releases/staging-graphs.ts";
+import {
+  STAGING_ARCHIVE_BUCKET,
+  STAGING_GAME_ARTIFACT_PUBLISHER,
+  STAGING_SHELL_PUBLISHER,
+  STAGING_REGION,
+} from "../registry/staging-release.ts";
 import { composeMotion } from "./compose-motion.ts";
+import { shellAssetHashes, fileSha256 } from "./lib/gateway-inventory.ts";
 import { sha256, readSymbolManifest } from "./lib/symbol-manifest.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 import type { DocumentStartup } from "../registry/document-startup.ts";
@@ -82,6 +90,7 @@ function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
     join(dist, "App.js"),
     `
       import { createElement } from "react";
+      ${withRoute ? 'import { createRoot } from "react-dom/client"; if (typeof createRoot !== "function") throw new Error("Missing host renderer");' : ""}
       if (typeof createElement !== "function") {
         throw new Error("Missing host React");
       }
@@ -394,6 +403,32 @@ it("composes route metadata with independent Motion delivery and host shared mod
     expect(receipt.url).toBe(`/__od/motion/${release.version}/${file}`);
     expect(receipt.jsSha256).toBe(release.files[file]);
   }
+  const graphs = join(dir.path, "staging-graphs");
+  const receipt = await buildStagingGraphs(
+    outDir,
+    artifact,
+    graphs,
+    "sha256:" + "a".repeat(64),
+    "b".repeat(40),
+    release.source,
+  );
+  expect(receipt.gameN).not.toBe(receipt.gamePrevious);
+  expect(Object.keys(receipt.hostFiles).length).toBeGreaterThan(10);
+  const motion = await checkedStagingGraph(join(graphs, "motion"), "motion");
+  expect(motion.files).toEqual(release.files);
+  await verifyStagingArchive(dir.path, graphs, outDir, receipt);
+  const asset = Object.keys(receipt.hostFiles)[0]!;
+  writeFileSync(join(outDir, asset), "changed");
+  await expect(
+    buildStagingGraphs(
+      outDir,
+      artifact,
+      join(dir.path, "rejected"),
+      "sha256:" + "a".repeat(64),
+      "b".repeat(40),
+      release.source,
+    ),
+  ).rejects.toThrow("host asset does not match");
 }, 30_000);
 
 it("rejects a mismatched private package map before writing a composed artifact", () => {
@@ -430,3 +465,139 @@ it("stages an artifact-only release explicitly without building a host", () => {
   };
   expect(readSymbolManifest(remoteSymbolsDir).release.digest).toBe(release.version);
 }, 30_000);
+
+const assumed = (arn: string) =>
+  arn.replace("arn:aws:iam::", "arn:aws:sts::").replace(":role/", ":assumed-role/") + "/fixture";
+
+async function verifyStagingArchive(
+  fixtureRoot: string,
+  graphs: string,
+  shell: string,
+  receipt: Awaited<ReturnType<typeof buildStagingGraphs>>,
+) {
+  const versions = [receipt.gamePrevious, receipt.gameN];
+  const assets = shellAssetHashes(join(shell, "assets"));
+  const inventory = { schema: 1, assets };
+  writeFileSync(join(shell, "release-manifest.json"), JSON.stringify(inventory));
+
+  const bucket = join(fixtureRoot, "staging-bucket");
+  const log = join(fixtureRoot, "archive-calls");
+  writeFileSync(
+    join(fixtureRoot, "aws"),
+    `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const args = process.argv.slice(2);
+const opt = name => args[args.indexOf(name) + 1];
+if (args[0] === "sts") {
+  console.log(JSON.stringify({ Account: "186593931982", Arn: process.env.FIXTURE_ROLE }));
+  process.exit(0);
+}
+assert.equal(opt("--bucket"), "${STAGING_ARCHIVE_BUCKET}");
+assert.equal(opt("--region"), "${STAGING_REGION}");
+const key = opt("--key");
+const shell = process.env.FIXTURE_ROLE.includes("gateway-assets-publisher/");
+assert(shell ? key.startsWith("assets/") || key.startsWith("app-releases/staging/motion/") : key.startsWith("app-releases/staging/game/"));
+const object = path.join(process.env.FIXTURE_BUCKET, key);
+const operation = args[args.indexOf("s3api") + 1];
+fs.appendFileSync(process.env.FIXTURE_LOG, operation + " " + key + "\\n");
+if (operation === "put-object") {
+  assert.equal(opt("--if-none-match"), "*");
+  if (process.env.PUT_ERROR) {
+    console.error("An error occurred (AccessDenied) when calling the PutObject operation");
+    process.exit(1);
+  }
+  fs.mkdirSync(path.dirname(object), { recursive: true });
+  if (fs.existsSync(object)) {
+    console.error("An error occurred (PreconditionFailed) when calling the PutObject operation");
+    process.exit(1);
+  }
+  fs.copyFileSync(opt("--body"), object, fs.constants.COPYFILE_EXCL);
+} else if (operation === "get-object") {
+  fs.copyFileSync(object, args.at(-1));
+} else process.exit(2);
+`,
+    { mode: 0o755 },
+  );
+  const role = assumed(STAGING_GAME_ARTIFACT_PUBLISHER);
+  const shellRole = assumed(STAGING_SHELL_PUBLISHER);
+  const run = (overrides: Record<string, string> = {}, scope = "game") =>
+    spawnSync(
+      process.execPath,
+      [
+        "scripts/releases/staging-archive.ts",
+        scope,
+        graphs,
+        ...(scope === "shell" ? [shell, receipt.image] : []),
+      ],
+      {
+        env: {
+          PATH: fixtureRoot + ":/usr/bin:/bin",
+          OD_ASSET_ARCHIVE_BUCKET: STAGING_ARCHIVE_BUCKET,
+          OD_ASSET_ARCHIVE_REGION: STAGING_REGION,
+          AWS_ACCESS_KEY_ID: "fixture",
+          AWS_SECRET_ACCESS_KEY: "fixture",
+          AWS_SESSION_TOKEN: "fixture",
+          FIXTURE_ROLE: role,
+          FIXTURE_BUCKET: bucket,
+          FIXTURE_LOG: log,
+          ...overrides,
+        },
+        encoding: "utf8",
+      },
+    );
+  expect(run({ OD_ASSET_ARCHIVE_BUCKET: "foreign" }).status).toBe(1);
+  expect(run({ FIXTURE_ROLE: role.replace("staging", "test") }).status).toBe(1);
+  expect(run({}, "shell").status).toBe(1);
+  expect(run({ FIXTURE_ROLE: shellRole }).status).toBe(1);
+  expect(existsSync(log)).toBe(false);
+  const denied = run({ FIXTURE_ROLE: shellRole, PUT_ERROR: "1" }, "shell");
+  expect(denied.status).toBe(1);
+  expect(denied.stderr).toContain("AccessDenied");
+  const manifestKey = `assets/.od-releases/${receipt.image}/manifest.json`;
+  expect(existsSync(join(bucket, manifestKey))).toBe(false);
+  const shellRun = run({ FIXTURE_ROLE: shellRole }, "shell");
+  expect({ status: shellRun.status, stderr: shellRun.stderr }).toEqual({ status: 0, stderr: "" });
+  const shellCalls = readFileSync(log, "utf8").trim().split("\n");
+  expect(shellCalls.at(-1)).toBe("get-object " + manifestKey);
+  expect(JSON.parse(readFileSync(join(bucket, manifestKey), "utf8"))).toEqual({
+    ...inventory,
+    releaseId: receipt.image,
+  });
+  for (const [file, hash] of Object.entries(assets)) {
+    expect(fileSha256(join(bucket, file))).toBe(hash);
+    expect(shellCalls).toContain("get-object " + file);
+  }
+  expect(
+    await checkedStagingGraph(
+      join(bucket, "app-releases/staging/motion", receipt.motion),
+      "motion",
+    ),
+  ).toEqual(await checkedStagingGraph(join(graphs, "motion"), "motion"));
+  const first = run();
+  expect({ status: first.status, stderr: first.stderr }).toEqual({ status: 0, stderr: "" });
+  const replay = run();
+  expect({ status: replay.status, stderr: replay.stderr }).toEqual({ status: 0, stderr: "" });
+  const calls = readFileSync(log, "utf8").trim().split("\n");
+  for (const [index, version] of versions.entries()) {
+    const local = join(graphs, index === 0 ? "game-previous" : "game-n");
+    const remote = join(bucket, "app-releases/staging/game", version);
+    const expected = await checkedStagingGraph(local, "game");
+    expect(await checkedStagingGraph(remote, "game")).toEqual(expected);
+    const prefix = "put-object app-releases/staging/game/" + version + "/";
+    expect(
+      calls
+        .filter((call) => call.startsWith(prefix))
+        .slice(0, 3)
+        .at(-1),
+    ).toBe(prefix + "release.json");
+  }
+  writeFileSync(
+    join(bucket, "app-releases/staging/game", versions[0]!, "files/version.js"),
+    "wrong",
+  );
+  const corrupt = run();
+  expect(corrupt.status).toBe(1);
+  expect(corrupt.stderr).toContain("archive digest mismatch");
+}

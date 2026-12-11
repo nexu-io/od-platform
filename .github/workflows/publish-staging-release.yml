@@ -1,0 +1,157 @@
+name: Publish isolated staging release graphs
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Build and archive the isolated synthetic staging release
+        type: boolean
+        default: false
+      register_orbit:
+        description: Register the archived digest in the dedicated staging Orbit application
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: publish-isolated-staging
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && vars.OD_STAGING_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: od-staging-publish
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: ghcr.io/nexu-io/od-platform-gateway
+      OD_ASSET_ARCHIVE_BUCKET: refly-staging-od-gateway-assets-186593931982
+      OD_ASSET_ARCHIVE_REGION: us-east-1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the dedicated Orbit target if requested
+        if: inputs.register_orbit
+        env:
+          APP: ${{ vars.ORBIT_OD_STAGING_GATEWAY_APP_ID }}
+          FIXED_APP: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          GRA_APP: ${{ vars.ORBIT_OD_GRA_APP_ID }}
+        run: |
+          [[ "$APP" =~ ^app_[0-9a-f]{32}$ && "$APP" != "$FIXED_APP" && "$APP" != "$GRA_APP" ]]
+          jq -e --arg app "$APP" '[.. | objects | .orbitApp? // empty] | index($app) == null' scripts/env/catalog.json >/dev/null
+      - name: Fetch pinned Motion package source
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          commit=$(jq -er 'select(.repo == "nexu-io/openmotion") | .commit |
+            select(type == "string" and test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
+          git init --quiet .cache/openmotion
+          git -C .cache/openmotion fetch --depth=1 https://github.com/nexu-io/openmotion.git "$commit"
+          git -C .cache/openmotion checkout --quiet --detach FETCH_HEAD
+          test "$(git -C .cache/openmotion rev-parse HEAD)" = "$commit"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .cache/openmotion/.node-version
+          package-manager-cache: false
+      - name: Build the pinned Motion artifact
+        working-directory: .cache/openmotion
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:motion
+      - name: Pack the pinned Motion package
+        run: |
+          mkdir -p .compose
+          npm pack ./.cache/openmotion/packages/motion --ignore-scripts --pack-destination .compose --loglevel error
+          mv .compose/opendesignai-motion-*.tgz .compose/motion.tgz
+          cp -r .cache/openmotion/.artifacts/motion-package-sourcemaps .compose/
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @opendesignai/contracts build
+      - name: Build and verify the staging-only remote host and graphs
+        id: build
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          work="$RUNNER_TEMP/staging-release"
+          mkdir -p "$work"
+          motion=$(jq -er '.commit' compose/motion-pin.json)
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          docker buildx bake --file deploy/gateway-build.json --file deploy/staging-build.json staging \
+            --allow="fs.write=$work" \
+            --set gateway.args.OD_MOTION_TARBALL=.compose/motion.tgz \
+            --set "gateway.args.OD_MOTION_SOURCE=$motion" \
+            --set gateway.args.OD_TEST_REMOTE_HOST=1 \
+            --set "gateway.args.OD_PLATFORM_SOURCE=$GITHUB_SHA" \
+            --set 'runtime.labels.org.opencontainers.image.source=https://github.com/nexu-io/od-platform' \
+            --set "runtime.labels.org.opencontainers.image.revision=$GITHUB_SHA" \
+            --set "runtime.labels.ai.opendesign.motion.revision=$motion" \
+            --set "runtime.tags=$IMAGE:staging-run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --set runtime.output=type=registry \
+            --set "symbols.output=type=local,dest=$work/symbols" \
+            --set "staging-motion.output=type=local,dest=$work/motion" \
+            --metadata-file "$work/image.json"
+          digest=$(jq -er '.runtime."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$work/image.json")
+          docker pull "$IMAGE@$digest"
+          container=$(docker create "$IMAGE@$digest")
+          trap 'docker rm "$container" >/dev/null; docker logout ghcr.io >/dev/null' EXIT
+          docker cp "$container:/app/shell" "$work/shell"
+          docker cp "$container:/app/release-manifest.json" "$work/shell/"
+          jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion" \
+            '.sources.platform == $platform and .sources.motion == $motion' "$work/symbols/manifest.json" >/dev/null
+          jq -e --arg motion "$motion" '.products["@opendesignai/motion"].source == $motion' "$work/shell/release-manifest.json" >/dev/null
+          node scripts/verify-remote-host.ts "$work/shell" "$work/symbols"
+          node scripts/releases/staging-graphs.ts "$work/shell" "$work/motion" "$work/graphs" "$digest" "$GITHUB_SHA" "$motion"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::186593931982:role/refly-staging-od-gateway-assets-publisher
+          aws-region: us-east-1
+          allowed-account-ids: "186593931982"
+          unset-current-credentials: true
+      - name: Archive the independent Motion artifact and shell assets
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          work="$RUNNER_TEMP/staging-release"
+          node scripts/releases/staging-archive.ts shell "$work/graphs" "$work/shell" "$DIGEST"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::186593931982:role/refly-staging-od-game-artifact-publisher
+          aws-region: us-east-1
+          allowed-account-ids: "186593931982"
+          unset-current-credentials: true
+      - name: Archive both immutable synthetic Game graphs
+        run: node scripts/releases/staging-archive.ts game "$RUNNER_TEMP/staging-release/graphs"
+      - name: Clear the archive session before other services
+        run: |
+          printf '%s\n' AWS_ACCESS_KEY_ID= AWS_SECRET_ACCESS_KEY= AWS_SESSION_TOKEN= AWS_REGION= AWS_DEFAULT_REGION= >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-release-graphs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-release/graphs/
+          if-no-files-found: error
+      - name: Register the archived staging digest with Orbit
+        if: inputs.register_orbit
+        env:
+          ORBIT_APP_ID: ${{ vars.ORBIT_OD_STAGING_GATEWAY_APP_ID }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_STAGING_GATEWAY_BUILD_TOKEN }}
+          ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_STAGING_GATEWAY_APP_ID }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: bash scripts/register-gateway-release.sh
