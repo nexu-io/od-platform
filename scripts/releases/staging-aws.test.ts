@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { STAGING_ACCOUNT, STAGING_POINTER_PUBLISHER } from "../../registry/staging-release.ts";
 import { assertStagingRole } from "./staging-aws.ts";
 
-vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
+vi.mock("node:child_process", () => ({ execFileSync: vi.fn<typeof execFileSync>() }));
 const exec = vi.mocked(execFileSync);
 const role = STAGING_POINTER_PUBLISHER.split("/").at(-1);
 const arn = `arn:aws:sts::${STAGING_ACCOUNT}:assumed-role/${role}/fixture`;
