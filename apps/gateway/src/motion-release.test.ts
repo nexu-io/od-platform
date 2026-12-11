@@ -1173,9 +1173,9 @@ it("binds the same consented cohort on two gateways, then rebinds only on naviga
   await writer.compareAndSwap(0, state, audit);
   let audience: ReleaseAudience | undefined;
   const releaseAudience = vi.fn<() => Promise<ReleaseAudience | undefined>>(async () => audience);
-  const gateway = () =>
+  const gateway = (deployment = "test") =>
     createGateway({
-      deployment: "test",
+      deployment,
       registry,
       shellDir,
       motionStore: store,
@@ -1233,49 +1233,72 @@ it("binds the same consented cohort on two gateways, then rebinds only on naviga
   );
 }, 15_000);
 
-it("falls back to the independently validated stable graph when a lease expires after preparation", async () => {
-  using temp = tempDirectory("od-rollout-lease-");
-  const shellDir = join(temp.path, "shell");
-  const store = join(temp.path, "store");
-  await host(shellDir, "19.2.9");
-  const fingerprint = readMotionHost(
-    JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
-  ).fingerprint;
-  const stable = await artifact(join(store, "releases"), body);
-  const candidate = await artifact(join(store, "releases"), { ...body, source: "d".repeat(40) });
-  const { audit: _, ...initial } = initialPointer({ environment: "test", app: MOTION_PRODUCT });
-  const pointer: CurrentPointer = {
-    ...initial,
-    generation: 1,
-    stable: stable.version,
-    candidate: candidate.version,
-    rolloutId: "lease",
-    weight: 100,
-    approval: "test",
-    hostFingerprint: [fingerprint],
-  };
-  const pending = Promise.withResolvers<CurrentPointer>();
-  const read = vi
-    .fn<CurrentPointerReader>()
-    .mockResolvedValueOnce(pointer)
-    .mockReturnValue(pending.promise);
-  let now = 0;
-  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-  try {
-    const prepare = motionStartupReader(store, shellDir, publishRegistry(registry), read);
-    const audience = async (): Promise<ReleaseAudience> => ({
-      statisticsConsent: true,
-      subject: { kind: "account", id: pointer.rolloutId! },
+it.each([
+  { app: MOTION_PRODUCT, weight: 100, availableFallback: true },
+  { app: MOTION_PRODUCT, weight: 100, availableFallback: false },
+  { app: MOTION_PRODUCT, weight: 0, availableFallback: true },
+  { app: "game", weight: 100, availableFallback: true },
+])(
+  "enforces the hard lease for $app at weight $weight (fallback available: $availableFallback)",
+  async ({ app, weight, availableFallback }) => {
+    using temp = tempDirectory("od-rollout-lease-");
+    const shellDir = join(temp.path, "shell");
+    const store = join(temp.path, "store");
+    await host(shellDir, "19.2.9");
+    const fingerprint = readMotionHost(
+      JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
+    ).fingerprint;
+    const metadata = { ...body, manifest: { ...body.manifest, name: app } };
+    const stable = await artifact(join(store, "releases"), metadata);
+    const candidate = await artifact(join(store, "releases"), {
+      ...metadata,
+      source: "d".repeat(40),
     });
-    const select = await prepare(audience);
-    expect(select()).toMatchObject({ release: { version: candidate.version } });
-    now = 2_000;
-    expect((await prepare(audience))()).toMatchObject({ release: { version: candidate.version } });
-    now = 5_000;
-    expect(select()).toMatchObject({ release: { version: stable.version } });
-    expect((await prepare(audience))()).toMatchObject({ release: { version: stable.version } });
-  } finally {
-    pending.reject(new Error("offline"));
-    clock.mockRestore();
-  }
-});
+    const fallback = await artifact(join(store, "releases"), {
+      ...metadata,
+      source: "e".repeat(40),
+    });
+    const { audit: _, ...initial } = initialPointer({ environment: "test", app });
+    const pointer: CurrentPointer = {
+      ...initial,
+      generation: 1,
+      stable: stable.version,
+      candidate: candidate.version,
+      emergencyFallback: availableFallback ? fallback.version : "f".repeat(64),
+      rolloutId: "lease",
+      weight,
+      approval: "test",
+      hostFingerprint: [fingerprint],
+    };
+    const pending = Promise.withResolvers<CurrentPointer>();
+    const read = vi
+      .fn<CurrentPointerReader>()
+      .mockResolvedValueOnce(pointer)
+      .mockReturnValue(pending.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const prepare = motionStartupReader(store, shellDir, publishRegistry(registry), read, app);
+      const audience = async (): Promise<ReleaseAudience> => ({
+        statisticsConsent: true,
+        subject: { kind: "account", id: pointer.rolloutId! },
+      });
+      const select = await prepare(audience);
+      const active = weight === 100 ? candidate.version : stable.version;
+      expect(select()).toMatchObject({ release: { version: active } });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect((await prepare(audience))()).toMatchObject({ release: { version: active } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      const expired = (await prepare(audience))();
+      const expected =
+        app === MOTION_PRODUCT && weight > 0 && availableFallback
+          ? { release: { version: fallback.version } }
+          : { mismatch: true, unavailable: true };
+      expect(select()).toMatchObject(expected);
+      expect(expired).toMatchObject(expected);
+    } finally {
+      pending.reject(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+      vi.useRealTimers();
+    }
+  },
+);

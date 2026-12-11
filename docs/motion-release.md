@@ -164,12 +164,13 @@ refresh and a hard five-second lease measured from read start. Reads are
 strongly consistent; lower generations and conflicting same-generation
 contents cannot renew a lease. The first document after cold start or idle
 may wait for a bounded refresh. On a failed read, an existing lease may be
-used until expiry. An expired candidate-capable pointer selects only the
-previously validated stable graph (or emergency fallback on a known kill);
-an ordinary expired non-killed pointer without a candidate yields 503 when
-its graph is required. A confirmed newer revision invalidates the previous
-snapshot before graph validation. No unapproved packaged graph is substituted
-for other Apps. On other App documents, an unavailable binding prevents
+used until expiry. An expired Motion rollout or known kill may use only its
+separately validated emergency fallback, not an arbitrary stale stable or
+candidate graph. An expired ordinary Motion pointer or any expired non-Motion
+pointer yields 503 when its graph is required. If the fallback was unavailable
+when validating the last confirmed pointer, Motion also fails closed with 503.
+A confirmed newer revision invalidates the previous snapshot before graph
+validation. No unapproved packaged graph is substituted for other Apps. On other App documents, an unavailable binding prevents
 loading that App without disabling the available ones. The legacy Motion
 file pointer behavior, including its B4 fallback, is unchanged.
 

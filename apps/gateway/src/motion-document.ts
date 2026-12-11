@@ -57,17 +57,24 @@ export function motionStartupReader(
         return graph && { ...graph, generation: current.generation };
       };
       const baseline = await load(selectedRelease(current));
+      const optionalGraph = async (version: string) => {
+        try {
+          return { graph: await load(version) };
+        } catch {
+          console.warn("od-platform gateway: optional release graph unavailable");
+          return undefined;
+        }
+      };
       const candidate =
-        hasCandidate(current) && current.candidate
-          ? await load(current.candidate).then(
-              (graph) => ({ graph }),
-              () => {
-                console.warn("od-platform gateway: candidate graph unavailable");
-                return undefined;
-              },
-            )
+        hasCandidate(current) && current.candidate ? optionalGraph(current.candidate) : undefined;
+      const fallback =
+        app === MOTION_PRODUCT && (hasCandidate(current) || current.kill)
+          ? current.kill || current.emergencyFallback === current.stable
+            ? { graph: baseline }
+            : optionalGraph(current.emergencyFallback)
           : undefined;
-      return { current, baseline, candidate };
+      const [validatedCandidate, validatedFallback] = await Promise.all([candidate, fallback]);
+      return { current, baseline, candidate: validatedCandidate, fallback: validatedFallback };
     });
   if (read) {
     return async (audience?: () => Promise<ReleaseAudience | undefined>) => {
@@ -79,8 +86,8 @@ export function motionStartupReader(
       return () => {
         const snapshot = read.peek();
         if (snapshot.status === "stale") {
-          const { current, baseline } = snapshot.value;
-          return current.candidate || current.kill ? baseline : unavailablePointer;
+          const { fallback } = snapshot.value;
+          return fallback ? fallback.graph : unavailablePointer;
         }
         if (snapshot.status !== "ready") return unavailablePointer;
         const { current, baseline, candidate } = snapshot.value;

@@ -20,6 +20,7 @@ export function leasedSnapshot<S, T>(
   let nextRefresh = -Infinity;
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<void> | undefined;
+  let blocking: Promise<void> | undefined;
 
   function readFailure(reason: string) {
     missing = false;
@@ -113,7 +114,11 @@ export function leasedSnapshot<S, T>(
       const now = clock();
       const idle = now >= lastAccess + leaseMs;
       lastAccess = now;
-      if (!initialized || (idle && now >= nextRefresh)) await start();
+      if (!blocking && (!initialized || (idle && now >= nextRefresh)))
+        blocking = start().finally(() => {
+          blocking = undefined;
+        });
+      if (blocking) await blocking;
       else if (now >= nextRefresh) void start();
       return peek();
     },

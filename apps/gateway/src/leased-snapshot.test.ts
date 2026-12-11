@@ -32,14 +32,20 @@ it("bounds cold start and discards a late completion before permitting a fresh a
   expect(await snapshot.get()).toEqual({ status: "ready", value: "two" });
 });
 
-it("pauses idle work and rewarms a healthy lease on the next request", async () => {
+it("pauses idle work and coalesces concurrent cold wakeup requests onto the fresh lease", async () => {
   const read = vi.fn<() => Promise<Source>>().mockResolvedValue(first);
   const snapshot = fixture(read);
   expect(await snapshot.get()).toEqual({ status: "ready", value: "one" });
   await vi.advanceTimersByTimeAsync(20_000);
   expect(read).toHaveBeenCalledTimes(3);
-  read.mockResolvedValue(second);
-  expect(await snapshot.get()).toEqual({ status: "ready", value: "two" });
+  const waking = Promise.withResolvers<Source>();
+  read.mockReturnValue(waking.promise);
+  const requests = Promise.all([snapshot.get(), snapshot.get(), snapshot.get()]);
+  expect(read).toHaveBeenCalledTimes(4);
+  waking.resolve(second);
+  expect(await requests).toEqual(
+    Array.from({ length: 3 }, () => ({ status: "ready", value: "two" })),
+  );
   expect(read).toHaveBeenCalledTimes(4);
 });
 
