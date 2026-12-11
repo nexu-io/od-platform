@@ -1,7 +1,7 @@
 import { appReleasePath } from "../../../registry/motion-delivery.ts";
 
 export const DESIGN_PRODUCT = "design";
-export const DESIGN_TEST_HOST = "apps-test.powerformer.net";
+const DESIGN_TEST_HOST = "apps-test.powerformer.net";
 export type DesignTestAccess = (request: Request) => Promise<boolean>;
 
 const designPaths = ["/design", "/api/design", appReleasePath(DESIGN_PRODUCT).replace(/\/$/u, "")];

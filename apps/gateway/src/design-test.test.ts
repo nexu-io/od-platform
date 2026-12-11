@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { createGateway, type GatewayOptions } from "./app.ts";
-import { DESIGN_TEST_HOST } from "./design-test.ts";
 
 const designRegistry = {
   products: [
@@ -9,6 +8,7 @@ const designRegistry = {
   ],
   appDelivery: ["design"],
 };
+const DESIGN_TEST_HOST = "apps-test.powerformer.net";
 const fixed = "https://" + DESIGN_TEST_HOST;
 
 function options(overrides: Partial<GatewayOptions> = {}): GatewayOptions {
