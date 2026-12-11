@@ -30,9 +30,13 @@ class MetadataUnavailable extends Error {
   }
 }
 
-export function appArtifactArchive(archive: AssetArchive, app: string) {
+export function appArtifactArchive(
+  archive: AssetArchive,
+  app: string,
+  archivePrefix = TEST_APP_ARCHIVE_PREFIX,
+) {
   const cache = new Map<string, Promise<MotionRelease>>();
-  const prefix = "/" + TEST_APP_ARCHIVE_PREFIX + app + "/";
+  const prefix = "/" + archivePrefix + app + "/";
   async function fetchRelease(version: string) {
     const path = prefix + version + "/release.json";
     const response = await archive(

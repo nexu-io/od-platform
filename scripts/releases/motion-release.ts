@@ -33,6 +33,14 @@ import {
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
 } from "../../registry/motion-delivery.ts";
+import { GAME_PRODUCT } from "../../registry/game-routing.ts";
+import {
+  STAGING_ENV,
+  STAGING_REGION,
+  STAGING_POINTER_TABLE,
+  STAGING_POINTER_PUBLISHER,
+} from "../../registry/staging-release.ts";
+import { assertStagingRole } from "./staging-aws.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
 import { assertPublicTree } from "../lib/public-tree.ts";
 import { readReceiptWarnings, warnSymbols, type SymbolRelease } from "../lib/symbol-receipt.ts";
@@ -212,7 +220,20 @@ async function validateTargets(
 
 function pointerStore(): PointerStore {
   const key = { environment: required("environment"), app };
-  if (app !== MOTION_PRODUCT && !["local", "test"].includes(key.environment))
+  if (key.environment === STAGING_ENV) {
+    if (
+      app !== GAME_PRODUCT ||
+      values.table !== STAGING_POINTER_TABLE ||
+      values.region !== STAGING_REGION
+    )
+      throw new Error(
+        "Staging pointer management requires the exact staging Game table and region",
+      );
+    assertStagingRole(STAGING_POINTER_PUBLISHER);
+  } else if (values.table === STAGING_POINTER_TABLE) {
+    throw new Error("Staging pointer table cannot be used by another environment");
+  }
+  if (app !== MOTION_PRODUCT && !["local", "test", STAGING_ENV].includes(key.environment))
     throw new Error("Non-Motion pointer management is Test only");
   if (values.table !== undefined)
     return dynamoPointerStore(required("region"), required("table"), key);

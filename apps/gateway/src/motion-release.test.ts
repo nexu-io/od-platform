@@ -1000,67 +1000,73 @@ it("does not substitute a packaged Game graph on an unavailable pointer", async 
   expect(homeHtml).not.toContain("Game-AAAAAAAA.js");
 });
 
-it("reads immutable Game graph metadata and only declared files from the Test S3 archive", async () => {
-  using temp = tempDirectory("od-app-archive-");
-  const shellDir = join(temp.path, "shell");
-  await host(shellDir, "19.2.9");
-  await writeFile(
-    join(shellDir, "index.html"),
-    '<head><meta charset="UTF-8"></head><div id="root"></div>',
-  );
-  const fingerprint = readMotionHost(
-    JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
-  ).fingerprint;
-  const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
-  const { version, artifactDir } = await artifact(temp.path, gameBody);
-  const prefix = "/app-releases/test/game/" + version + "/";
-  const archive = vi.fn<(request: Request, path: string) => Promise<Response>>(
-    async (_request, path) => {
-      const file = path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
-      if (file !== "release.json" && file !== "files/App.js")
-        return new Response(null, { status: 404 });
-      const bytes = await readFile(join(artifactDir, file));
-      return new Response(bytes.toString("utf8"), {
-        headers: { "Content-Length": String(bytes.byteLength) },
-      });
-    },
-  );
-  const { audit: _, ...initial } = initialPointer({ environment: "test", app: "game" });
-  const gateway = createGateway({
-    deployment: "test",
-    registry: {
-      products: [{ name: "game", serviceUrl: "http://game.example" }],
-      appDelivery: ["game"],
-    },
-    shellDir,
-    appArchive: archive,
-    appPointers: new Map([
-      [
-        "game",
-        async () => ({
-          ...initial,
-          generation: 1,
-          stable: version,
-          emergencyFallback: version,
-          approval: "test",
-          hostFingerprint: [fingerprint],
-        }),
-      ],
-    ]),
-  });
-  const document = await gateway.request("/game/app/");
-  expect(document.status).toBe(200);
-  expect(await document.text()).toContain(`"version":"${version}"`);
-  const url = `/__od/releases/game/${version}/App.js`;
-  expect(await (await gateway.request(url)).text()).toBe(payload);
-  expect(await (await gateway.request(url)).text()).toBe(payload);
-  expect((await gateway.request(`/__od/releases/game/${version}/not-declared.js`)).status).toBe(
-    404,
-  );
-  expect((await gateway.request(`/__od/releases/game/${version}/release.json`)).status).toBe(404);
-  expect(archive.mock.calls.map(([, path]) => path)).toEqual([
-    prefix + "release.json",
-    prefix + "files/App.js",
-    prefix + "files/App.js",
-  ]);
-});
+it.each(["test", "staging"])(
+  "reads immutable Game graph metadata and only declared files from the %s S3 archive",
+  async (deployment) => {
+    using temp = tempDirectory("od-app-archive-");
+    const shellDir = join(temp.path, "shell");
+    await host(shellDir, "19.2.9");
+    await writeFile(
+      join(shellDir, "index.html"),
+      '<head><meta charset="UTF-8"></head><div id="root"></div>',
+    );
+    const fingerprint = readMotionHost(
+      JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
+    ).fingerprint;
+    const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
+    const { version, artifactDir } = await artifact(temp.path, gameBody);
+    const prefix = `/app-releases/${deployment}/game/` + version + "/";
+    const archive = vi.fn<(request: Request, path: string) => Promise<Response>>(
+      async (_request, path) => {
+        const file = path.startsWith(prefix) ? path.slice(prefix.length) : undefined;
+        if (file !== "release.json" && file !== "files/App.js")
+          return new Response(null, { status: 404 });
+        const bytes = await readFile(join(artifactDir, file));
+        return new Response(bytes.toString("utf8"), {
+          headers: { "Content-Length": String(bytes.byteLength) },
+        });
+      },
+    );
+    const { audit: _, ...initial } = initialPointer({
+      environment: deployment,
+      app: "game",
+    });
+    const gateway = createGateway({
+      deployment,
+      registry: {
+        products: [{ name: "game", serviceUrl: "http://game.example" }],
+        appDelivery: ["game"],
+      },
+      shellDir,
+      appArchive: archive,
+      appPointers: new Map([
+        [
+          "game",
+          async () => ({
+            ...initial,
+            generation: 1,
+            stable: version,
+            emergencyFallback: version,
+            approval: "test",
+            hostFingerprint: [fingerprint],
+          }),
+        ],
+      ]),
+    });
+    const document = await gateway.request("/game/app/");
+    expect(document.status).toBe(200);
+    expect(await document.text()).toContain(`"version":"${version}"`);
+    const url = `/__od/releases/game/${version}/App.js`;
+    expect(await (await gateway.request(url)).text()).toBe(payload);
+    expect(await (await gateway.request(url)).text()).toBe(payload);
+    expect((await gateway.request(`/__od/releases/game/${version}/not-declared.js`)).status).toBe(
+      404,
+    );
+    expect((await gateway.request(`/__od/releases/game/${version}/release.json`)).status).toBe(404);
+    expect(archive.mock.calls.map(([, path]) => path)).toEqual([
+      prefix + "release.json",
+      prefix + "files/App.js",
+      prefix + "files/App.js",
+    ]);
+  },
+);

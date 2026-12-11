@@ -1,4 +1,13 @@
 import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
+import {
+  STAGING_ENV,
+  STAGING_REGION,
+  STAGING_POINTER_TABLE,
+  STAGING_POINTER_READER,
+  STAGING_ARCHIVE_BUCKET,
+  STAGING_ARCHIVE_READER,
+  STAGING_APP_ARCHIVE_PREFIX,
+} from "../../../registry/staging-release.ts";
 import { RELEASE_DIGEST } from "../../../registry/release.ts";
 
 /**
@@ -25,6 +34,17 @@ export const appStore = process.env.OD_APP_STORE;
 
 export function readAppArchivePrefix() {
   const prefix = process.env.OD_APP_ARCHIVE_PREFIX;
+  if (process.env.OD_DEPLOYMENT_ENV === STAGING_ENV) {
+    if (prefix === undefined && process.env.OD_POINTER_DDB_ENABLED !== "1") return;
+    if (
+      prefix !== STAGING_APP_ARCHIVE_PREFIX ||
+      process.env.OD_POINTER_DDB_ENABLED !== "1" ||
+      process.env.OD_APP_STORE !== undefined ||
+      !readArchiveSettings()
+    )
+      throw new Error("Staging app delivery requires the isolated archive and pointer reader");
+    return prefix;
+  }
   if (prefix === undefined) return;
   if (
     process.env.OD_DEPLOYMENT_ENV !== "test" ||
@@ -159,10 +179,38 @@ export function readShutdownTimeout(): number {
 /** Optional archive bucket and its AWS region. EKS supplies the web identity settings. */
 export function readArchiveSettings() {
   const bucket = process.env.OD_ASSET_ARCHIVE_BUCKET;
-  if (!bucket) return;
   const region = process.env.OD_ASSET_ARCHIVE_REGION;
   const roleArn = process.env.AWS_ROLE_ARN;
   const webIdentityTokenFile = process.env.AWS_WEB_IDENTITY_TOKEN_FILE;
+  if (process.env.OD_DEPLOYMENT_ENV === STAGING_ENV) {
+    if (
+      bucket === undefined &&
+      region === undefined &&
+      roleArn === undefined &&
+      process.env.OD_APP_ARCHIVE_PREFIX === undefined &&
+      process.env.OD_POINTER_DDB_ENABLED !== "1"
+    )
+      return;
+    if (
+      bucket !== STAGING_ARCHIVE_BUCKET ||
+      region !== STAGING_REGION ||
+      roleArn !== STAGING_ARCHIVE_READER ||
+      !webIdentityTokenFile?.trim() ||
+      process.env.AWS_PROFILE !== undefined ||
+      [
+        process.env.OD_POINTER_DDB_READ_ROLE_ARN,
+        process.env.OD_PR_PREVIEW_ROLE_ARN,
+        process.env.OD_FEATURE_DDB_READ_ROLE_ARN,
+      ].some((role) => role?.trim() === roleArn)
+    )
+      throw new Error("Invalid staging archive reader settings");
+  }
+  if (
+    process.env.OD_DEPLOYMENT_ENV !== STAGING_ENV &&
+    (bucket === STAGING_ARCHIVE_BUCKET || roleArn === STAGING_ARCHIVE_READER)
+  )
+    throw new Error("Staging archive reader requires staging deployment");
+  if (!bucket) return;
   if (!region || !roleArn || !webIdentityTokenFile) {
     throw new Error("OD_ASSET_ARCHIVE_BUCKET requires OD_ASSET_ARCHIVE_REGION and IRSA");
   }
@@ -203,6 +251,29 @@ export function readPointerSettings() {
   const roleArn = process.env.OD_POINTER_DDB_READ_ROLE_ARN?.trim();
   const webIdentityTokenFile = process.env.AWS_WEB_IDENTITY_TOKEN_FILE?.trim();
   const profile = process.env.AWS_PROFILE?.trim();
+  if (process.env.OD_DEPLOYMENT_ENV === STAGING_ENV) {
+    if (
+      process.env.OD_POINTER_DDB_TABLE !== STAGING_POINTER_TABLE ||
+      process.env.OD_POINTER_DDB_REGION !== STAGING_REGION ||
+      process.env.OD_POINTER_DDB_READ_ROLE_ARN !== STAGING_POINTER_READER ||
+      !webIdentityTokenFile ||
+      process.env.AWS_PROFILE !== undefined ||
+      table === process.env.OD_FEATURE_DDB_TABLE?.trim() ||
+      [process.env.OD_FEATURE_DDB_READ_ROLE_ARN, process.env.OD_PR_PREVIEW_ROLE_ARN].some(
+        (role) => role?.trim() === roleArn,
+      ) ||
+      !readAppArchivePrefix()
+    )
+      throw new Error("Invalid staging pointer reader settings");
+    return {
+      table: STAGING_POINTER_TABLE,
+      region: STAGING_REGION,
+      roleArn: STAGING_POINTER_READER,
+      webIdentityTokenFile,
+    };
+  }
+  if (table === STAGING_POINTER_TABLE || roleArn === STAGING_POINTER_READER)
+    throw new Error("Staging pointer reader requires staging deployment");
   if (process.env.OD_DEPLOYMENT_ENV !== "test" || !table || !region) {
     throw new Error("DynamoDB pointers require test deployment, table and region");
   }
