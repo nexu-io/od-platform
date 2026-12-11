@@ -49,12 +49,13 @@ Use one schema-2 pointer per `(environment, app)`:
   increase weight, or change graphs. The guard can kill an unapproved legacy or
   initial record without inventing approval or host evidence; guard no-ops are
   rejected. No Orbit, Kubernetes or Helm writes.
-- The public document binds one graph. Existing #104 readers select stable (or
-  emergency on kill); they do not yet evaluate candidates, cookies or rules.
-  A host mismatch falls back through #104's packaged graph. O-01 will add
-  eligibility, deterministic bucketing, leased refresh and per-document
-  OpenFeature evaluation; T2-21 owns the generic app store. Boolean feature
-  projection and its registry are also deferred.
+- The public document binds one graph per App. The gateway evaluates kill,
+  consented verified targeting and deterministic rollout buckets over a
+  leased DynamoDB snapshot. Without a trusted audience resolver, the reader
+  selects stable (or emergency on kill); the legacy Motion file reader retains
+  its packaged B4 fallback. See [independent releases](../motion-release.md)
+  for the evaluation and Test authority boundary. Per-document OpenFeature
+  evaluation and general feature projection remain separate work.
 
 ## Consequences
 

@@ -67,8 +67,13 @@ The fixed Test gateway exposes `GET /__od/features/v1/motion.platform.flag-probe
 It returns a non-cacheable boolean decision and reason, with generation and digest
 only for a verified identity and validated registered snapshot. The adapter checks the image's reviewed
 metadata, actual Motion registry bound, trusted identity and workbench policy; it
-rejects stale/conflicting generations and never falls back to an old allow.
-Without a trusted reader and identity resolver the probe stays off. No management
+rejects stale/conflicting generations and never falls back to an old allow
+after a detected read failure. The gateway shares the App pointer lease
+primitive, with a two-second background refresh and a hard five-second
+lease from read start. It validates the snapshot on refresh, evaluates in
+memory per verified identity, and additionally enforces the policy's own
+absolute expiration. Missing, invalid or expired snapshots cannot allow;
+the first cold or idle read is bounded. Without a trusted reader and identity resolver the probe stays off. No management
 route or other-environment decision route is introduced. The evaluation/validation
 modules are Node-only; the decision and observation types are exported by contracts.
 Products use `subscribeFeatureDecision(sdk, nodeId, listener, { capability, report })` from

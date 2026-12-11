@@ -12,6 +12,7 @@ import {
 } from "../../../registry/shell-routes.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { motionDocumentHead, type MotionStartupReader } from "./motion-document.ts";
+import type { ReleaseAudience } from "./pointers/model.ts";
 import type { PublishedRegistry } from "./registry.ts";
 import { withDefaultLocale } from "./document-locale.ts";
 import { motionRouteLinks } from "./motion-route-startup.ts";
@@ -93,6 +94,7 @@ export async function renderDocument(
   asset: string | undefined,
   campaigns?: Awaited<ReturnType<ReturnType<typeof campaignSource>>>,
   readers?: ReadonlyMap<string, MotionStartupReader>,
+  audience?: () => Promise<ReleaseAudience | undefined>,
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;
   html = withDefaultLocale(html, registry.defaultLocale);
@@ -103,10 +105,13 @@ export async function renderDocument(
         serverTime: campaigns.serverTime.toISOString(),
       })
     : "";
-  const [startup, snapshots] = await Promise.all([
+  const [startup, prepared] = await Promise.all([
     readDocumentStartup(asset),
-    Promise.all([...(readers ?? [])].map(async ([app, read]) => [app, await read()] as const)),
+    Promise.all(
+      [...(readers ?? [])].map(async ([app, read]) => [app, await read(audience)] as const),
+    ),
   ]);
+  const snapshots = prepared.map(([app, select]) => [app, select()] as const);
   const redirect = matchShellRedirect(
     redirects,
     location,

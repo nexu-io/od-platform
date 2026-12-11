@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord, isReleaseVersion } from "../../../../registry/motion-delivery.ts";
 
@@ -299,7 +300,43 @@ export function advancePointer(
   };
 }
 
-// #104 has no cohort evaluation; candidate selection remains disabled until O-01.
-export function selectedRelease(pointer: ReleaseState): string {
-  return pointer.kill ? pointer.emergencyFallback : pointer.stable;
+export type ReleaseAudience = {
+  statisticsConsent: boolean;
+  subject: { kind: "account" | "visitor"; id: string };
+  internal?: boolean;
+  country?: string;
+};
+
+export function hasCandidate(pointer: ReleaseState) {
+  return (
+    !pointer.kill && pointer.candidate !== null && (pointer.weight > 0 || pointer.rules.length > 0)
+  );
+}
+
+export function selectedRelease(pointer: ReleaseState, audience?: ReleaseAudience): string {
+  if (pointer.kill) return pointer.emergencyFallback;
+  if (!pointer.candidate || !pointer.rolloutId || audience?.statisticsConsent !== true)
+    return pointer.stable;
+  const { subject } = audience;
+  if (
+    !subject ||
+    (subject.kind !== "account" && subject.kind !== "visitor") ||
+    typeof subject.id !== "string" ||
+    !subject.id ||
+    subject.id.trim() !== subject.id
+  )
+    return pointer.stable;
+  if (
+    pointer.rules.some((rule) =>
+      rule.kind === "internal"
+        ? subject.kind === "account" && audience.internal === true
+        : audience.country !== undefined && rule.countries.includes(audience.country),
+    )
+  )
+    return pointer.candidate;
+  const bucket = createHash("sha256")
+    .update(JSON.stringify([pointer.rolloutId, subject.kind, subject.id]))
+    .digest()
+    .readUInt32BE();
+  return bucket < (pointer.weight / 100) * 2 ** 32 ? pointer.candidate : pointer.stable;
 }

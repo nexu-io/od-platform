@@ -17,11 +17,17 @@ import { debugIdBanner, type SymbolManifest } from "../../../scripts/lib/symbol-
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { appArtifactArchive } from "./app-artifact-archive.ts";
 import { createGateway } from "./app.ts";
+import { motionStartupReader, type MotionStartupReader } from "./motion-document.ts";
 import { digest, readMotionHost } from "./motion-metadata.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
-import { initialPointer, readState, type CurrentPointer } from "./pointers/model.ts";
+import {
+  initialPointer,
+  readState,
+  type CurrentPointer,
+  type ReleaseAudience,
+} from "./pointers/model.ts";
 import { FilePointerStore, readMotionFilePointer } from "./pointers/file.ts";
-import type { GatewayRegistry } from "./registry.ts";
+import { publishRegistry, type GatewayRegistry } from "./registry.ts";
 
 const fixtureEnv = {
   PATH: `${resolve("scripts/fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
@@ -753,16 +759,20 @@ it("refreshes installed stable graphs, validates host approval, and retains only
       payload,
     );
     for (now of [4_000, 6_000]) {
-      const response = await app.request("/motion/explore");
-      expect(response.status).toBe(200);
-      expect(await response.text()).not.toContain(MOTION_RELEASE_SCRIPT);
+      await vi.waitFor(async () => {
+        const response = await app.request("/motion/explore");
+        expect(response.status).toBe(200);
+        expect(await response.text()).not.toContain(MOTION_RELEASE_SCRIPT);
+      });
     }
     for (now of [8_000, 10_000]) {
-      const response = await app.request("/motion/explore");
-      expect(response.status).toBe(503);
-      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      await vi.waitFor(async () => {
+        const response = await app.request("/motion/explore");
+        expect(response.status).toBe(503);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+      });
     }
-    expect(motionPointer).toHaveBeenCalledTimes(6);
+    expect(motionPointer.mock.calls.length).toBeGreaterThanOrEqual(5);
   } finally {
     clock.mockRestore();
   }
@@ -1192,5 +1202,211 @@ it.each(["test", "staging"])(
     );
     expect(install.status).toBe(1);
     expect(install.stderr).toContain("does not match staging scope");
+  },
+);
+
+const rolloutNavigation = (headers?: Record<string, string>) => ({
+  headers: { Accept: "text/html", "Sec-Fetch-Dest": "document", ...headers },
+});
+
+const expectRolloutBinding = (html: string, version: string) => {
+  expect(html).toContain(`"@od/motion":"${MOTION_RELEASES_PATH}${version}/App.js"`);
+  expect(html).toContain(`"version":"${version}"`);
+  expect(html).toContain(`href="${MOTION_RELEASES_PATH}${version}/app.css"`);
+};
+
+it("binds the same consented cohort on two gateways, then rebinds only on navigation or guard refresh", async () => {
+  using temp = tempDirectory("od-rollout-document-");
+  const shellDir = join(temp.path, "shell");
+  const store = join(temp.path, "store");
+  await host(shellDir, "19.2.9");
+  await writeFile(
+    join(shellDir, "index.html"),
+    '<head><meta charset="UTF-8"></head><div id="root"></div>',
+  );
+  const fingerprint = readMotionHost(
+    JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
+  ).fingerprint;
+  const stable = await artifact(join(store, "releases"), body);
+  const candidate = await artifact(join(store, "releases"), { ...body, source: "c".repeat(40) });
+  const writer = new FilePointerStore(store, { environment: "test", app: MOTION_PRODUCT });
+  const state = {
+    ...readState(await writer.read()),
+    stable: stable.version,
+    candidate: candidate.version,
+    rolloutId: "fixture-rollout",
+    weight: 50,
+    approval: "fixture",
+    hostFingerprint: [fingerprint],
+  };
+  const audit = {
+    actor: "test",
+    reason: "rollout",
+    source: "release" as const,
+    at: new Date().toISOString(),
+  };
+  await writer.compareAndSwap(0, state, audit);
+  let audience: ReleaseAudience | undefined;
+  const releaseAudience = vi.fn<() => Promise<ReleaseAudience | undefined>>(async () => audience);
+  const gateway = (deployment = "test") =>
+    createGateway({
+      deployment,
+      registry,
+      shellDir,
+      motionStore: store,
+      motionPointer: fileCurrentReader(writer),
+      releaseAudience,
+    });
+  const replicas = [gateway(), gateway()];
+  const documents = async (headers?: Record<string, string>) =>
+    Promise.all(
+      replicas.map(async (replica) => {
+        const response = await replica.request("/motion/explore", rolloutNavigation(headers));
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+        return response.text();
+      }),
+    );
+  for (const html of await documents({
+    Cookie: "__Host-od-consent=forged",
+    "X-Account-Id": "fixture-0",
+    "CF-IPCountry": "US",
+  }))
+    expectRolloutBinding(html, stable.version);
+  audience = { statisticsConsent: true, subject: { kind: "visitor", id: "fixture-2" } };
+  const original = await documents();
+  for (const html of original) expectRolloutBinding(html, candidate.version);
+  audience = { ...audience, subject: { kind: "account", id: "fixture-2" } };
+  for (const html of await documents()) expectRolloutBinding(html, stable.version);
+  audience = { ...audience, subject: { kind: "account", id: "fixture-0" } };
+  for (const html of await documents()) expectRolloutBinding(html, candidate.version);
+  const calls = releaseAudience.mock.calls.length;
+  const production = await gateway("prod").request("/motion/explore", rolloutNavigation());
+  expectRolloutBinding(await production.text(), stable.version);
+  for (const name of ["Sec-GPC", "DNT"]) {
+    for (const html of await documents({ [name]: "1" })) expectRolloutBinding(html, stable.version);
+  }
+  expect(releaseAudience).toHaveBeenCalledTimes(calls);
+  releaseAudience.mockRejectedValueOnce(new Error("identity unavailable"));
+  expectRolloutBinding(
+    await (await replicas[0]!.request("/motion/explore", rolloutNavigation())).text(),
+    stable.version,
+  );
+  releaseAudience.mockReturnValueOnce(new Promise<undefined>(() => {}));
+  expectRolloutBinding(
+    await (await replicas[0]!.request("/motion/explore", rolloutNavigation())).text(),
+    stable.version,
+  );
+  await writer.compareAndSwap(1, { ...state, weight: 0 }, { ...audit, source: "guard" });
+  await vi.waitFor(
+    async () => {
+      for (const html of await documents()) expectRolloutBinding(html, stable.version);
+    },
+    { timeout: 5_000 },
+  );
+  for (const html of original) expectRolloutBinding(html, candidate.version);
+  for (const replica of replicas) {
+    expect(
+      await (await replica.request(`${MOTION_RELEASES_PATH}${candidate.version}/App.js`)).text(),
+    ).toBe(payload);
+  }
+  await writer.compareAndSwap(
+    2,
+    { ...state, weight: 0, kill: true },
+    { ...audit, source: "guard" },
+  );
+  await vi.waitFor(
+    async () => {
+      for (const html of await documents()) expect(html).not.toContain(MOTION_RELEASE_SCRIPT);
+    },
+    { timeout: 5_000 },
+  );
+}, 15_000);
+
+function boundGraphVersion(snapshot: ReturnType<Awaited<ReturnType<MotionStartupReader>>>) {
+  if (!snapshot) return "b4";
+  return "mismatch" in snapshot ? "unavailable" : snapshot.release.version;
+}
+
+it.each([
+  { app: MOTION_PRODUCT, weight: 100, fallbackKind: "remote", kill: false },
+  { app: MOTION_PRODUCT, weight: 100, fallbackKind: "missing", kill: false },
+  { app: MOTION_PRODUCT, weight: 0, fallbackKind: "remote", kill: false },
+  { app: "game", weight: 100, fallbackKind: "remote", kill: false },
+  { app: MOTION_PRODUCT, weight: 0, fallbackKind: "remote", kill: true },
+  { app: MOTION_PRODUCT, weight: 0, fallbackKind: "b4", kill: true },
+  { app: "game", weight: 0, fallbackKind: "remote", kill: true },
+])(
+  "enforces the hard lease for $app at weight $weight (fallback $fallbackKind, kill $kill)",
+  async ({ app, weight, fallbackKind, kill }) => {
+    using temp = tempDirectory("od-rollout-lease-");
+    const shellDir = join(temp.path, "shell");
+    const store = join(temp.path, "store");
+    await host(shellDir, "19.2.9");
+    const fingerprint = readMotionHost(
+      JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
+    ).fingerprint;
+    const metadata = { ...body, manifest: { ...body.manifest, name: app } };
+    const stable = await artifact(join(store, "releases"), metadata);
+    const candidate = await artifact(join(store, "releases"), {
+      ...metadata,
+      source: "d".repeat(40),
+    });
+    const fallback = await artifact(join(store, "releases"), {
+      ...metadata,
+      source: "e".repeat(40),
+    });
+    const { audit: _, ...initial } = initialPointer({ environment: "test", app });
+    const pointer: CurrentPointer = {
+      ...initial,
+      generation: 1,
+      stable: stable.version,
+      candidate: candidate.version,
+      emergencyFallback:
+        fallbackKind === "remote"
+          ? fallback.version
+          : fallbackKind === "b4"
+            ? "b4"
+            : "f".repeat(64),
+      rolloutId: "lease",
+      weight,
+      kill,
+      approval: "test",
+      hostFingerprint: [fingerprint],
+    };
+    const pending = Promise.withResolvers<CurrentPointer>();
+    const read = vi
+      .fn<CurrentPointerReader>()
+      .mockResolvedValueOnce(pointer)
+      .mockReturnValue(pending.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const prepare = motionStartupReader(store, shellDir, publishRegistry(registry), read, app);
+      const audience = async (): Promise<ReleaseAudience> => ({
+        statisticsConsent: true,
+        subject: { kind: "account", id: pointer.rolloutId! },
+      });
+      const select = await prepare(audience);
+      const active = kill
+        ? pointer.emergencyFallback
+        : weight === 100
+          ? candidate.version
+          : stable.version;
+      expect(boundGraphVersion(select())).toBe(active);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(boundGraphVersion((await prepare(audience))())).toBe(active);
+      await vi.advanceTimersByTimeAsync(3_000);
+      const expired = (await prepare(audience))();
+      const expected =
+        app === MOTION_PRODUCT && (weight > 0 || kill) && fallbackKind !== "missing"
+          ? pointer.emergencyFallback
+          : "unavailable";
+      expect(boundGraphVersion(select())).toBe(expected);
+      expect(boundGraphVersion(expired)).toBe(expected);
+    } finally {
+      pending.reject(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+      vi.useRealTimers();
+    }
   },
 );

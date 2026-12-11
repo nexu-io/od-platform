@@ -5,6 +5,12 @@ import { dynamoCurrentReader } from "./dynamo.ts";
 import { initialPointer, selectedRelease, type CurrentPointer } from "./model.ts";
 import { refreshingPointer } from "./refresh.ts";
 
+afterEach(() => vi.useRealTimers());
+
+function useClock() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+}
+
 const key = { environment: "test", app: "motion" };
 const { audit: _, ...initial } = initialPointer(key);
 const stable = "a".repeat(64);
@@ -69,8 +75,8 @@ describe("compact DynamoDB pointer reader", () => {
   });
 });
 
-it("coalesces refreshes, retains a validated stable graph on read failure, and honors kill", async () => {
-  let now = 0;
+it("coalesces cold reads, refreshes in the background, retains a leased stable graph on read failure, and honors kill", async () => {
+  useClock();
   const read = vi
     .fn<() => Promise<CurrentPointer>>()
     .mockRejectedValueOnce(new Error("unavailable"))
@@ -81,23 +87,21 @@ it("coalesces refreshes, retains a validated stable graph on read failure, and h
   const choose = vi.fn<(pointer: CurrentPointer) => Promise<string>>(async (pointer) =>
     selectedRelease(pointer),
   );
-  const refresh = refreshingPointer(read, choose, () => now);
-  expect(await refresh()).toEqual({ mismatch: true, unavailable: true });
-  now = 2_000;
-  expect(await Promise.all([refresh(), refresh(), refresh()])).toEqual([stable, stable, stable]);
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(await refresh()).toBe(stable);
-  now = 4_000;
-  expect(await refresh()).toBe(stable);
-  now = 6_000;
-  expect(await refresh()).toBe("b4");
-  now = 8_000;
-  expect(await refresh()).toBe("b4");
+  const refresh = refreshingPointer(read, choose);
+  expect(await Promise.all([refresh.get(), refresh.get(), refresh.get()])).toEqual(
+    Array.from({ length: 3 }, () => ({ status: "unavailable" })),
+  );
+  expect(read).toHaveBeenCalledTimes(1);
+  for (const value of [stable, stable, "b4", "b4"]) {
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await refresh.get()).toEqual({ status: "ready", value });
+  }
+  expect(read).toHaveBeenCalledTimes(5);
   expect(choose).toHaveBeenCalledTimes(2);
 });
 
 it("does not retain an old selection after a confirmed unsafe graph", async () => {
-  let now = 0;
+  useClock();
   const read = vi
     .fn<() => Promise<CurrentPointer>>()
     .mockResolvedValueOnce(valid)
@@ -110,21 +114,18 @@ it("does not retain an old selection after a confirmed unsafe graph", async () =
     .mockRejectedValueOnce(new Error("unavailable"))
     .mockResolvedValueOnce(valid)
     .mockResolvedValueOnce({ ...initial, generation: 3 });
-  const refresh = refreshingPointer(
-    read,
-    async (pointer) => {
-      const target = selectedRelease(pointer);
-      if (target !== stable && target !== "b4") throw new Error("unknown graph");
-      return target;
-    },
-    () => now,
-  );
-  expect(await refresh()).toBe(stable);
-  for (now of [2_000, 4_000, 6_000]) {
-    expect(await refresh()).toEqual({ mismatch: true, unavailable: true });
+  const refresh = refreshingPointer(read, async (pointer) => {
+    const target = selectedRelease(pointer);
+    if (target !== stable && target !== "b4") throw new Error("unknown graph");
+    return target;
+  });
+  expect(await refresh.get()).toEqual({ status: "ready", value: stable });
+  for (let i = 0; i < 3; i++) {
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await refresh.get()).toEqual({ status: "unavailable" });
   }
-  now = 8_000;
-  expect(await refresh()).toBe("b4");
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(await refresh.get()).toEqual({ status: "ready", value: "b4" });
 });
 
 describe("gateway pointer settings", () => {
@@ -173,7 +174,7 @@ describe("gateway pointer settings", () => {
 });
 
 it("retains B4 as a known undefined value and rejects same-generation mutation", async () => {
-  let now = 0;
+  useClock();
   const read = vi
     .fn<() => Promise<CurrentPointer>>()
     .mockResolvedValueOnce(initial)
@@ -182,12 +183,11 @@ it("retains B4 as a known undefined value and rejects same-generation mutation",
   const validate = vi
     .fn<(pointer: CurrentPointer) => Promise<undefined>>()
     .mockResolvedValue(undefined);
-  const refresh = refreshingPointer(read, validate, () => now);
-  expect(await refresh()).toBeUndefined();
-  now = 2_000;
-  expect(await refresh()).toBeUndefined();
-  now = 4_000;
-  expect(await refresh()).toBeUndefined();
+  const refresh = refreshingPointer(read, validate);
+  for (let i = 0; i < 3; i++) {
+    expect(await refresh.get()).toEqual({ status: "ready", value: undefined });
+    await vi.advanceTimersByTimeAsync(i < 2 ? 2_000 : 0);
+  }
   expect(validate).toHaveBeenCalledTimes(1);
 });
 
@@ -207,23 +207,24 @@ it("rejects generation mismatch, illegal JSON and missing payload, and accepts a
   expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ abortSignal: expect.any(AbortSignal) });
 });
 
-it("expires the selected graph lease rather than serving it indefinitely on read failures", async () => {
-  let now = 0;
+it("expires the selected graph lease even during a stalled refresh", async () => {
+  useClock();
+  const stalled = Promise.withResolvers<CurrentPointer>();
   const read = vi
     .fn<() => Promise<CurrentPointer>>()
     .mockResolvedValueOnce(valid)
+    .mockReturnValueOnce(stalled.promise)
     .mockRejectedValue(new Error("unreachable"));
-  const refresh = refreshingPointer(
-    read,
-    async (pointer) => selectedRelease(pointer),
-    () => now,
-    5_000,
-  );
-  expect(await refresh()).toBe(stable);
-  now = 4_000;
-  expect(await refresh()).toBe(stable);
-  now = 5_000;
-  expect(await refresh()).toEqual({ mismatch: true, unavailable: true });
+  const refresh = refreshingPointer(read, async (pointer) => selectedRelease(pointer));
+  expect(await refresh.get()).toEqual({ status: "ready", value: stable });
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(await refresh.get()).toEqual({ status: "ready", value: stable });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await refresh.get()).toEqual({ status: "stale", value: stable });
+  await vi.advanceTimersByTimeAsync(2_000);
+  stalled.resolve({ ...valid, generation: 2, kill: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await refresh.get()).toEqual({ status: "stale", value: stable });
 });
 
 it("rejects a pointer table shared with feature decisions", () => {

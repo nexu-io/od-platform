@@ -25,6 +25,7 @@ import type { campaignSource } from "./campaigns.ts";
 import { renderDocument } from "./document-startup.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { withImportMapHash, type MotionStartupReader } from "./motion-document.ts";
+import type { ReleaseAudience } from "./pointers/model.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
@@ -40,6 +41,7 @@ interface ShellOptions extends Partial<ShellHeaders> {
   assetArchive?: AssetArchive | undefined;
   releaseId?: string | undefined;
   requirePointer?: boolean;
+  releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
 }
 
 const RESERVED_PATH =
@@ -170,6 +172,7 @@ export function serveShell<E extends Env>(
         readFile(file.real, "utf8"),
         notFound ? undefined : campaigns(),
       ]);
+      let audience: Promise<ReleaseAudience | undefined> | undefined;
       rendered = await renderDocument(
         html,
         registry,
@@ -183,6 +186,9 @@ export function serveShell<E extends Env>(
           readers?.has(MOTION_PRODUCT)
           ? undefined
           : readers,
+        headers?.releaseAudience && c.req.method === "GET" && !notFound
+          ? () => (audience ??= headers.releaseAudience!(c.req.raw))
+          : undefined,
       );
       if (!rendered && (headers?.requirePointer || headers?.releaseId))
         rendered = {

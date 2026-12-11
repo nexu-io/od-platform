@@ -11,7 +11,8 @@ import type { Redirect } from "../../../registry/shell-routes.ts";
 import { legacySettingsLocation } from "../../../registry/sections.ts";
 import { activeMotion, resolveMotion, type ReleaseMetadataReader } from "./motion-store.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
-import { refreshingPointer } from "./pointers/refresh.ts";
+import { refreshingPointer, unavailablePointer } from "./pointers/refresh.ts";
+import { hasCandidate, selectedRelease, type ReleaseAudience } from "./pointers/model.ts";
 import type { PublishedRegistry } from "./registry.ts";
 
 const EXPLORE_SHARED_HINTS: readonly SharedSpecifier[] = [
@@ -31,40 +32,83 @@ export function motionStartupReader(
   const service = registry.services?.product;
   const read =
     pointer &&
-    refreshingPointer(
-      pointer,
-      async (current) => {
-        if (
-          current.app !== app ||
-          (expectedEnvironment && current.environment !== expectedEnvironment)
-        )
-          throw new Error("App pointer identity mismatch");
-        if (
-          expectedEnvironment &&
-          [current.stable, current.candidate, current.emergencyFallback].includes("b4")
-        )
-          throw new Error("Staging requires immutable App targets");
-        const graph = await resolveMotion(store, shell, service, current, false, app);
+    refreshingPointer(pointer, async (current) => {
+      if (
+        current.app !== app ||
+        (expectedEnvironment && current.environment !== expectedEnvironment)
+      )
+        throw new Error("App pointer identity mismatch");
+      if (
+        expectedEnvironment &&
+        [current.stable, current.candidate, current.emergencyFallback].includes("b4")
+      )
+        throw new Error("Staging requires immutable App targets");
+      const load = async (version: string) => {
+        const graph = await resolveMotion(store, shell, service, {
+          version,
+          hostFingerprint: current.hostFingerprint,
+          app,
+        });
         if (
           expectedEnvironment &&
           (!graph || graph.release.hostFingerprint !== graph.host.fingerprint)
         )
           throw new Error("Staging graph host fingerprint mismatch");
         return graph && { ...graph, generation: current.generation };
-      },
-      undefined,
-      app === MOTION_PRODUCT ? Infinity : 5_000,
-    );
-  if (read) return read;
+      };
+      const baseline = await load(selectedRelease(current));
+      const optionalGraph = async (version: string) => {
+        try {
+          return { graph: await load(version) };
+        } catch {
+          console.warn("od-platform gateway: optional release graph unavailable");
+          return undefined;
+        }
+      };
+      const candidate =
+        hasCandidate(current) && current.candidate ? optionalGraph(current.candidate) : undefined;
+      const fallback =
+        app === MOTION_PRODUCT && (hasCandidate(current) || current.kill)
+          ? current.kill || current.emergencyFallback === current.stable
+            ? { graph: baseline }
+            : optionalGraph(current.emergencyFallback)
+          : undefined;
+      const [validatedCandidate, validatedFallback] = await Promise.all([candidate, fallback]);
+      return { current, baseline, candidate: validatedCandidate, fallback: validatedFallback };
+    });
+  if (read) {
+    return async (audience?: () => Promise<ReleaseAudience | undefined>) => {
+      const initial = await read.get();
+      const context =
+        initial.status === "ready" && initial.value.candidate && audience
+          ? await audience()
+          : undefined;
+      return () => {
+        const snapshot = read.peek();
+        if (snapshot.status === "stale") {
+          const { fallback } = snapshot.value;
+          return fallback ? fallback.graph : unavailablePointer;
+        }
+        if (snapshot.status !== "ready") return unavailablePointer;
+        const { current, baseline, candidate } = snapshot.value;
+        return candidate && selectedRelease(current, context) === current.candidate
+          ? candidate.graph
+          : baseline;
+      };
+    };
+  }
   if (typeof store !== "string")
     throw new Error("Archive delivery requires an explicit pointer reader");
-  return () => activeMotion(store, shell, service);
+  return async (_audience?: () => Promise<ReleaseAudience | undefined>) => {
+    const snapshot = await activeMotion(store, shell, service);
+    return () => snapshot;
+  };
 }
 
 export type MotionStartupReader = ReturnType<typeof motionStartupReader>;
 
 export function motionDocumentHead(
-  snapshot: Awaited<ReturnType<MotionStartupReader>>,
+  snapshot: ReturnType<Awaited<ReturnType<MotionStartupReader>>>,
   registry: PublishedRegistry,
   location: URL,
   redirect: Redirect | null,

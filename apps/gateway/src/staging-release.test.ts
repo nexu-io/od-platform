@@ -192,6 +192,6 @@ it.each([
     "game",
     "staging",
   );
-  expect(await read()).toEqual({ mismatch: true, unavailable: true });
+  expect((await read())()).toEqual({ mismatch: true, unavailable: true });
   expect(metadata).not.toHaveBeenCalled();
 });

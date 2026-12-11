@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+
+afterEach(() => vi.useRealTimers());
 import featureTree from "../../../registry/feature-tree.json" with { type: "json" };
 import { STAGING_MOTION_SERVICE } from "../../../registry/staging-release.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
@@ -140,6 +142,7 @@ it.each(["digest", "plane"] as const)("rejects an invalid registration %s", asyn
 });
 
 it("never falls back to an earlier allow after a kill or read failure", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const value = snapshot();
   const first = registered(value);
   let source = first;
@@ -154,15 +157,44 @@ it("never falls back to an earlier allow after a kill or read failure", async ()
   const decision = async () => (await app.request(FEATURE_PROBE_PATH)).json();
   expect(await decision()).toMatchObject({ value: true });
   unavailable = true;
+  await vi.advanceTimersByTimeAsync(2_000);
   expect(await decision()).toEqual({ value: false, reason: "ERROR" });
   unavailable = false;
   value.generation++;
   value.kills.push(probe);
   source = registered(value);
+  await vi.advanceTimersByTimeAsync(2_000);
   expect(await decision()).toMatchObject({ value: false, generation: 2 });
   source = first;
+  await vi.advanceTimersByTimeAsync(2_000);
   expect(await decision()).toEqual({ value: false, reason: "ERROR" });
   value.kills = [];
   source = registered(value);
+  await vi.advanceTimersByTimeAsync(2_000);
   expect(await decision()).toEqual({ value: false, reason: "ERROR" });
+});
+
+it("uses one leased feature snapshot across identities and denies at hard expiry during a hung read", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const source = registered();
+  const stalled = Promise.withResolvers<typeof source>();
+  const read = vi
+    .fn<() => Promise<typeof source>>()
+    .mockResolvedValueOnce(source)
+    .mockReturnValue(stalled.promise);
+  const app = gateway({ read, identity: async () => actor });
+  const decide = async () => (await app.request(FEATURE_PROBE_PATH)).json();
+  expect(await Promise.all([decide(), decide()])).toEqual(
+    Array.from({ length: 2 }, () => ({
+      value: true,
+      reason: "STATIC",
+      generation: 1,
+      digest: source.registration.digest,
+    })),
+  );
+  expect(read).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(await decide()).toMatchObject({ value: true });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await decide()).toEqual({ value: false, reason: "ERROR" });
 });

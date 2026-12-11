@@ -11,7 +11,7 @@ import {
 } from "../../../registry/motion-delivery.ts";
 import { assetMimeType, setAssetHeaders } from "./asset-headers.ts";
 import { readMotionFilePointer } from "./pointers/file.ts";
-import { selectedRelease, type ReleaseState } from "./pointers/model.ts";
+import { selectedRelease } from "./pointers/model.ts";
 import { checkMotionHost, readMotionHost, readMotionRelease } from "./motion-metadata.ts";
 
 const noStore = { "Cache-Control": "no-store" };
@@ -30,11 +30,9 @@ export async function resolveMotion(
   root: string | ReleaseMetadataReader,
   shell: string,
   service: string | undefined,
-  pointer: ReleaseState,
-  legacy = false,
-  app: string = MOTION_PRODUCT,
+  target: { version: string; hostFingerprint: readonly string[]; legacy?: boolean; app?: string },
 ) {
-  const active = selectedRelease(pointer);
+  const { version: active, app = MOTION_PRODUCT } = target;
   if (active === "b4") {
     if (app !== MOTION_PRODUCT) throw new Error("App has no approved release");
     return;
@@ -46,7 +44,7 @@ export async function resolveMotion(
     readJson(join(shell, SHARED_BUILD_FILE)),
   ]);
   const host = readMotionHost(hostMetadata);
-  if (!legacy && !pointer.hostFingerprint.includes(host.fingerprint))
+  if (!target.legacy && !target.hostFingerprint.includes(host.fingerprint))
     throw new Error("Motion host fingerprint is not approved by the pointer");
   const release = readMotionRelease(metadata, app);
   if (release.version !== active) throw new Error("Motion release version does not match pointer");
@@ -57,13 +55,11 @@ export async function resolveMotion(
 export async function activeMotion(root: string, shell: string, service: string | undefined) {
   try {
     const pointer = await readMotionFilePointer(root, MOTION_PRODUCT);
-    return await resolveMotion(
-      root,
-      shell,
-      service,
-      pointer,
-      pointer.audit.at(-1)?.source === "legacy",
-    );
+    return await resolveMotion(root, shell, service, {
+      version: selectedRelease(pointer),
+      hostFingerprint: pointer.hostFingerprint,
+      legacy: pointer.audit.at(-1)?.source === "legacy",
+    });
   } catch {
     return { mismatch: true } as const;
   }
