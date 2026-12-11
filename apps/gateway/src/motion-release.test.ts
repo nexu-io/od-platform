@@ -17,7 +17,7 @@ import { debugIdBanner, type SymbolManifest } from "../../../scripts/lib/symbol-
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { appArtifactArchive } from "./app-artifact-archive.ts";
 import { createGateway } from "./app.ts";
-import { motionStartupReader } from "./motion-document.ts";
+import { motionStartupReader, type MotionStartupReader } from "./motion-document.ts";
 import { digest, readMotionHost } from "./motion-metadata.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
 import {
@@ -1205,8 +1205,23 @@ it("binds the same consented cohort on two gateways, then rebinds only on naviga
   for (const html of await documents()) expectRolloutBinding(html, stable.version);
   audience = { ...audience, subject: { kind: "account", id: "fixture-0" } };
   for (const html of await documents()) expectRolloutBinding(html, candidate.version);
-  for (const html of await documents({ "Sec-GPC": "1" }))
-    expectRolloutBinding(html, stable.version);
+  const calls = releaseAudience.mock.calls.length;
+  const production = await gateway("prod").request("/motion/explore", rolloutNavigation());
+  expectRolloutBinding(await production.text(), stable.version);
+  for (const name of ["Sec-GPC", "DNT"]) {
+    for (const html of await documents({ [name]: "1" })) expectRolloutBinding(html, stable.version);
+  }
+  expect(releaseAudience).toHaveBeenCalledTimes(calls);
+  releaseAudience.mockRejectedValueOnce(new Error("identity unavailable"));
+  expectRolloutBinding(
+    await (await replicas[0]!.request("/motion/explore", rolloutNavigation())).text(),
+    stable.version,
+  );
+  releaseAudience.mockReturnValueOnce(new Promise<undefined>(() => {}));
+  expectRolloutBinding(
+    await (await replicas[0]!.request("/motion/explore", rolloutNavigation())).text(),
+    stable.version,
+  );
   await writer.compareAndSwap(1, { ...state, weight: 0 }, { ...audit, source: "guard" });
   await vi.waitFor(
     async () => {
@@ -1233,14 +1248,22 @@ it("binds the same consented cohort on two gateways, then rebinds only on naviga
   );
 }, 15_000);
 
+function boundGraphVersion(snapshot: ReturnType<Awaited<ReturnType<MotionStartupReader>>>) {
+  if (!snapshot) return "b4";
+  return "mismatch" in snapshot ? "unavailable" : snapshot.release.version;
+}
+
 it.each([
-  { app: MOTION_PRODUCT, weight: 100, availableFallback: true },
-  { app: MOTION_PRODUCT, weight: 100, availableFallback: false },
-  { app: MOTION_PRODUCT, weight: 0, availableFallback: true },
-  { app: "game", weight: 100, availableFallback: true },
+  { app: MOTION_PRODUCT, weight: 100, fallbackKind: "remote", kill: false },
+  { app: MOTION_PRODUCT, weight: 100, fallbackKind: "missing", kill: false },
+  { app: MOTION_PRODUCT, weight: 0, fallbackKind: "remote", kill: false },
+  { app: "game", weight: 100, fallbackKind: "remote", kill: false },
+  { app: MOTION_PRODUCT, weight: 0, fallbackKind: "remote", kill: true },
+  { app: MOTION_PRODUCT, weight: 0, fallbackKind: "b4", kill: true },
+  { app: "game", weight: 0, fallbackKind: "remote", kill: true },
 ])(
-  "enforces the hard lease for $app at weight $weight (fallback available: $availableFallback)",
-  async ({ app, weight, availableFallback }) => {
+  "enforces the hard lease for $app at weight $weight (fallback $fallbackKind, kill $kill)",
+  async ({ app, weight, fallbackKind, kill }) => {
     using temp = tempDirectory("od-rollout-lease-");
     const shellDir = join(temp.path, "shell");
     const store = join(temp.path, "store");
@@ -1264,9 +1287,15 @@ it.each([
       generation: 1,
       stable: stable.version,
       candidate: candidate.version,
-      emergencyFallback: availableFallback ? fallback.version : "f".repeat(64),
+      emergencyFallback:
+        fallbackKind === "remote"
+          ? fallback.version
+          : fallbackKind === "b4"
+            ? "b4"
+            : "f".repeat(64),
       rolloutId: "lease",
       weight,
+      kill,
       approval: "test",
       hostFingerprint: [fingerprint],
     };
@@ -1283,18 +1312,22 @@ it.each([
         subject: { kind: "account", id: pointer.rolloutId! },
       });
       const select = await prepare(audience);
-      const active = weight === 100 ? candidate.version : stable.version;
-      expect(select()).toMatchObject({ release: { version: active } });
+      const active = kill
+        ? pointer.emergencyFallback
+        : weight === 100
+          ? candidate.version
+          : stable.version;
+      expect(boundGraphVersion(select())).toBe(active);
       await vi.advanceTimersByTimeAsync(2_000);
-      expect((await prepare(audience))()).toMatchObject({ release: { version: active } });
+      expect(boundGraphVersion((await prepare(audience))())).toBe(active);
       await vi.advanceTimersByTimeAsync(3_000);
       const expired = (await prepare(audience))();
       const expected =
-        app === MOTION_PRODUCT && weight > 0 && availableFallback
-          ? { release: { version: fallback.version } }
-          : { mismatch: true, unavailable: true };
-      expect(select()).toMatchObject(expected);
-      expect(expired).toMatchObject(expected);
+        app === MOTION_PRODUCT && (weight > 0 || kill) && fallbackKind !== "missing"
+          ? pointer.emergencyFallback
+          : "unavailable";
+      expect(boundGraphVersion(select())).toBe(expected);
+      expect(boundGraphVersion(expired)).toBe(expected);
     } finally {
       pending.reject(new Error("offline"));
       await vi.advanceTimersByTimeAsync(0);
