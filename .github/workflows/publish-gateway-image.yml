@@ -48,6 +48,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
       id-token: write
     uses: ./.github/workflows/gateway-release.yml
     with:
@@ -81,6 +82,7 @@ jobs:
     environment: orbit-test
     permissions:
       contents: read
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,6 +90,7 @@ jobs:
       - name: Register the previously smoke-tested and archived digest
         env:
           ORBIT_APP_ID: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          GH_TOKEN: ${{ github.token }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN }}
           ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
           DIGEST: sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c

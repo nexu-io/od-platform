@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == attestation && "$2" == verify ]] || exit 1
+shift 3
+[[ "$1 $2 $3" == "--repo nexu-io/od-platform --cert-identity" ]] || exit 1
+[[ "$4" == "https://github.com/nexu-io/od-platform/.github/workflows/${FIXTURE_SIGNER:?}.yml@refs/heads/main" ]] || exit 1
+shift 4
+[[ "$1 $2" == "--source-ref refs/heads/main" ]] || exit 1
+shift 2
+if [[ "$1" == --source-digest ]]; then
+  [[ "$2" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  if [[ -n "${FIXTURE_SOURCE:-}" ]]; then
+    [[ "$2" == "$FIXTURE_SOURCE" ]] || exit 1
+  fi
+  shift 2
+fi
+[[ "$*" == "--deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1" ]] || exit 1
+[[ "${FIXTURE_ATTESTATION:-valid}" == valid ]] || exit 1

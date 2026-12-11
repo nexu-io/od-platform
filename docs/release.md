@@ -1,5 +1,7 @@
 # Releasing packages and the gateway image
 
+Release admission also requires [verified artifact provenance](artifact-provenance.md).
+
 The first release of `@opendesignai/contracts` and `@opendesignai/shell-sdk` is
 `0.1.0-alpha.0` on npm's `alpha` dist-tag. npm needs both packages to exist before
 the owner can configure trusted publishing for them.

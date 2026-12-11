@@ -1,13 +1,4 @@
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -45,6 +36,7 @@ import {
 } from "../../registry/staging-release.ts";
 import { assertStagingRole } from "./staging-aws.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
+import { verifyReleaseAttestation } from "../lib/release-attestation.ts";
 import { assertPublicTree } from "../lib/public-tree.ts";
 import { readReceiptWarnings, warnSymbols, type SymbolRelease } from "../lib/symbol-receipt.ts";
 
@@ -120,15 +112,19 @@ async function install(root: string, artifact: string) {
       await mkdir(join(destination, ".."), { recursive: true });
       await copyFile(join(artifact, "files", file), destination);
     }
-    await writeFile(join(staged, "release.json"), JSON.stringify(release, null, 2) + "\n");
-    await checkedRelease(staged);
+    await copyFile(join(artifact, "release.json"), join(staged, "release.json"));
+    const stagedRelease = await checkedRelease(staged);
+    if (stagedRelease.version !== release.version) throw new Error("Staged release changed");
+    await verifyReleaseAttestation(staged, app, values.environment, stagedRelease);
     const installed = releaseDirectory(root, release.version);
     try {
       await rename(staged, installed);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "EEXIST" && code !== "ENOTEMPTY") throw error;
-      if ((await checkedRelease(installed)).version !== release.version) throw error;
+      const existing = await checkedRelease(installed);
+      if (existing.version !== release.version) throw error;
+      await verifyReleaseAttestation(installed, app, values.environment, existing);
     }
     return release.version;
   } finally {
@@ -215,6 +211,12 @@ async function validateTargets(
     if (release.version !== version) {
       throw new Error("Motion release directory does not match version");
     }
+    await verifyReleaseAttestation(
+      releaseDirectory(root, version),
+      app,
+      values.environment,
+      release,
+    );
     for (const host of hosts) {
       if (values.environment === STAGING_ENV && release.hostFingerprint !== host.fingerprint)
         throw new Error("Staging release host fingerprint mismatch");

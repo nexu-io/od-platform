@@ -57,10 +57,19 @@ class PublisherTests(unittest.TestCase):
             "actions/artifacts/18": dict(id=18,name="od-frontend-preview",expired=False,size_in_bytes=len(archive.getvalue()),
                 digest="sha256:"+p.digest(archive.getvalue()),workflow_run=dict(id=17,head_sha=source)),
         }
+        attestation = {"accepted": True}
         original_call = p.call
         def call(*args, data=None):
             if args[0]=="node":
                 return original_call(*args,data=data)
+            if args[:3] == ("gh", "attestation", "verify"):
+                self.assertEqual(Path(args[3]).read_bytes(), archive.getvalue())
+                self.assertEqual(args[4:], ("--hostname", "github.com", "--repo", repo, "--cert-identity",
+                    f"https://github.com/{repo}/.github/workflows/pr-preview-build.yml@refs/heads/main", "--source-ref", "refs/heads/main",
+                    "--source-digest", source, "--deny-self-hosted-runners", "--predicate-type",
+                    "https://slsa.dev/provenance/v1"))
+                p.require(attestation["accepted"], "Attestation verification failed")
+                return b""
             if args[0]=="gh":
                 path=args[-1].removeprefix(f"repos/{repo}/")
                 return archive.getvalue() if path.endswith("/zip") else json.dumps(github[path]).encode()
@@ -76,6 +85,11 @@ class PublisherTests(unittest.TestCase):
             with patch.object(sys,"argv",args),patch.object(p,"call",side_effect=call):
                 with self.assertRaises(ValueError): p.registered(43,sha)
                 with self.assertRaises(ValueError): p.registered(42,"0"*40)
+                attestation["accepted"] = False
+                with self.assertRaisesRegex(ValueError, "Attestation verification failed"):
+                    p.main()
+                self.assertFalse((root/"envelope").exists())
+                attestation["accepted"] = True
                 p.main()
                 self.assertEqual((root/"envelope").stat().st_mode & 0o777,0o600)
                 with self.assertRaises(FileExistsError): p.main()

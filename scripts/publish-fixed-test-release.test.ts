@@ -33,7 +33,8 @@ it("publishes only the exact archived digest to the Test target and records the 
   const summary = join(dir.path, "summary.md");
   const evidence = join(dir.path, "fixed-test-publication-evidence.json");
   const env = {
-    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    PATH: `${join(import.meta.dirname, "fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    FIXTURE_SIGNER: "gateway-release",
     ALL_PROXY: origin,
     NO_PROXY: "127.0.0.1",
     ORBIT_PUBLICATION_URL: endpoint.href,
@@ -68,6 +69,18 @@ it("publishes only the exact archived digest to the Test target and records the 
   }
   expect(requests).toHaveLength(0);
   expect(existsSync(summary)).toBe(false);
+  expect(existsSync(evidence)).toBe(false);
+
+  for (const denial of [
+    { FIXTURE_ATTESTATION: "missing" },
+    { FIXTURE_SIGNER: "wrong-workflow" },
+    { FIXTURE_SOURCE: "c".repeat(40) },
+  ]) {
+    await expect(
+      run("bash", [script], { env: { ...env, ...denial }, timeout: 4_000 }),
+    ).rejects.toThrow("Gateway provenance verification failed");
+  }
+  expect(requests).toHaveLength(0);
   expect(existsSync(evidence)).toBe(false);
 
   const request = {

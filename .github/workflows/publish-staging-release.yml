@@ -27,6 +27,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
       id-token: write
     defaults:
       run:
@@ -119,6 +120,32 @@ jobs:
           node scripts/verify-remote-host.ts "$work/shell" "$work/symbols"
           node scripts/releases/staging-graphs.ts "$work/shell" "$work/motion" "$work/graphs" "$digest" "$GITHUB_SHA" "$motion"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the staging gateway digest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+      - name: Attest the staging graph descriptors and build receipt
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-path: |
+            ${{ runner.temp }}/staging-release/graphs/motion/release.json
+            ${{ runner.temp }}/staging-release/graphs/game-previous/release.json
+            ${{ runner.temp }}/staging-release/graphs/game-n/release.json
+            ${{ runner.temp }}/staging-release/graphs/receipt.json
+      - name: Verify the signed staging image, graph descriptors and receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          source scripts/lib/verify-attestation.sh
+          verify_attestation "oci://$IMAGE@$DIGEST" publish-staging-release "$GITHUB_SHA"
+          root="$RUNNER_TEMP/staging-release/graphs"
+          for subject in "$root"/{motion,game-previous,game-n}/release.json "$root/receipt.json"; do
+            verify_attestation "$subject" publish-staging-release "$GITHUB_SHA"
+          done
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::186593931982:role/refly-staging-od-gateway-assets-publisher
@@ -151,7 +178,8 @@ jobs:
         if: inputs.register_orbit
         env:
           ORBIT_APP_ID: ${{ vars.ORBIT_OD_STAGING_GATEWAY_APP_ID }}
+          GH_TOKEN: ${{ github.token }}
           ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_OD_STAGING_GATEWAY_BUILD_TOKEN }}
           ORBIT_IDEMPOTENCY_SCOPE: ${{ vars.ORBIT_OD_STAGING_GATEWAY_APP_ID }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: bash scripts/register-gateway-release.sh
+        run: bash scripts/register-gateway-release.sh staging

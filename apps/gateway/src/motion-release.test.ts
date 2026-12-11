@@ -2,7 +2,7 @@ import { STAGING_GAME_SERVICE } from "../../../registry/staging-release.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import {
   MOTION_RELEASE_SCRIPT,
@@ -22,6 +22,11 @@ import type { CurrentPointerReader } from "./pointers/dynamo.ts";
 import { initialPointer, readState, type CurrentPointer } from "./pointers/model.ts";
 import { FilePointerStore, readMotionFilePointer } from "./pointers/file.ts";
 import type { GatewayRegistry } from "./registry.ts";
+
+const fixtureEnv = {
+  PATH: `${resolve("scripts/fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+  FIXTURE_SIGNER: "ci",
+};
 
 const loading = { version: "1", html: '<div role="status">Opening…</div>', css: "" };
 const remoteLoading = { ...loading, html: '<div role="status">Remote opening…</div>' };
@@ -190,8 +195,20 @@ it("binds each document to one release and keeps old URLs available across rollb
     "--store",
     store,
   ];
+  const unsignedInstall = spawnSync(
+    process.execPath,
+    release("install", "--artifact", a.artifactDir),
+    {
+      encoding: "utf8",
+      env: { ...fixtureEnv, FIXTURE_ATTESTATION: "missing" },
+    },
+  );
+  expect(unsignedInstall.status).toBe(1);
+  expect(unsignedInstall.stderr).toContain("App release provenance verification failed");
   for (const { artifactDir } of [a, b]) {
-    execFileSync(process.execPath, release("install", "--artifact", artifactDir));
+    execFileSync(process.execPath, release("install", "--artifact", artifactDir), {
+      env: fixtureEnv,
+    });
   }
   let generation = 0;
   const activate = (from: string, to: string, ...extra: string[]) =>
@@ -217,20 +234,32 @@ it("binds each document to one release and keeps old URLs available across rollb
       "verify release lifecycle",
       ...extra,
     );
+  const wrongSigner = spawnSync(process.execPath, activate("b4", a.version), {
+    encoding: "utf8",
+    env: { ...fixtureEnv, FIXTURE_SIGNER: "foreign" },
+  });
+  expect(wrongSigner.status).toBe(1);
+  expect(wrongSigner.stderr).toContain("App release provenance verification failed");
+  expect((await readMotionFilePointer(store, MOTION_PRODUCT)).generation).toBe(0);
   const switchTo = (from: string, to: string, ...extra: string[]) => {
-    const result = spawnSync(process.execPath, activate(from, to, ...extra), { encoding: "utf8" });
+    const result = spawnSync(process.execPath, activate(from, to, ...extra), {
+      encoding: "utf8",
+      env: fixtureEnv,
+    });
     expect(result.status).toBe(0);
     generation++;
     return result.stderr;
   };
   const refused = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
     encoding: "utf8",
+    env: fixtureEnv,
   });
   expect(refused.status).toBe(1);
   expect(refused.stderr).toContain("host provides 20.0.0");
   await host(rolling, "19.2.9", { ...shellOffer(), capabilities: [] });
   const refusedOffer = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
     encoding: "utf8",
+    env: fixtureEnv,
   });
   expect(refusedOffer.status).toBe(1);
   expect(refusedOffer.stderr).toContain("missing-required-capabilities");
@@ -254,6 +283,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   await host(rolling, "19.2.9", shellOffer(), "shared-87654321.js");
   const missingShared = spawnSync(process.execPath, activate("b4", a.version, "--host", rolling), {
     encoding: "utf8",
+    env: fixtureEnv,
   });
   expect(missingShared.status).toBe(1);
   expect(missingShared.stderr).toContain("missing shared asset");
@@ -526,32 +556,37 @@ it("binds each document to one release and keeps old URLs available across rollb
       archiveSha256: digest("archive"),
     });
   }
-  execFileSync(
-    process.execPath,
-    release(
-      "set-pointer",
-      "--symbol-receipts-dir",
-      receiptDir,
-      "--environment",
-      "local",
-      "--expect-generation",
-      String(generation),
-      "--pointer",
-      configuration,
-      "--registry",
-      registryFile,
-      "--host",
-      shellDir,
-      "--host",
-      rolling,
-      "--actor",
-      "test",
-      "--reason",
-      "kill",
-      "--approval",
-      "test-approval",
-    ),
+  const ramp = release(
+    "set-pointer",
+    "--symbol-receipts-dir",
+    receiptDir,
+    "--environment",
+    "local",
+    "--expect-generation",
+    String(generation),
+    "--pointer",
+    configuration,
+    "--registry",
+    registryFile,
+    "--host",
+    shellDir,
+    "--host",
+    rolling,
+    "--actor",
+    "test",
+    "--reason",
+    "kill",
+    "--approval",
+    "test-approval",
   );
+  const unsignedRamp = spawnSync(process.execPath, ramp, {
+    encoding: "utf8",
+    env: { ...fixtureEnv, FIXTURE_ATTESTATION: "missing" },
+  });
+  expect(unsignedRamp.status).toBe(1);
+  expect(unsignedRamp.stderr).toContain("App release provenance verification failed");
+  expect((await readMotionFilePointer(store, MOTION_PRODUCT)).generation).toBe(generation);
+  execFileSync(process.execPath, ramp, { env: fixtureEnv });
   for (const gateway of [app, other]) {
     expect(await (await gateway.request("/motion/explore")).text()).not.toContain(
       'type="importmap"',
@@ -733,29 +768,69 @@ it("refreshes installed stable graphs, validates host approval, and retains only
   }
 });
 
-it("manages a Game release separately, rejecting cross-app artifacts and unverified fallback", async () => {
-  using temp = tempDirectory("od-game-release-");
+it("manages a Design release separately, rejecting cross-app artifacts and unverified fallback", async () => {
+  using temp = tempDirectory("od-design-release-");
   const shellDir = join(temp.path, "shell");
-  const store = join(temp.path, "game");
+  const store = join(temp.path, "design");
   const registryFile = join(temp.path, "registry.json");
   await host(shellDir, "19.2.9");
   await writeJson(registryFile, {
     ...registry,
-    products: [...registry.products, { name: "game", serviceUrl: "http://game.example" }],
-    appDelivery: ["game"],
+    products: [...registry.products, { name: "design", serviceUrl: "http://design.example" }],
+    appDelivery: ["design"],
   });
   const motion = await artifact(temp.path, body);
-  const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
-  const a = await artifact(temp.path, gameBody);
-  const b = await artifact(temp.path, { ...gameBody, source: "b".repeat(40) });
+  const designBody = { ...body, manifest: { ...body.manifest, name: "design" } };
+  const a = await artifact(temp.path, designBody);
+  const b = await artifact(temp.path, { ...designBody, source: "b".repeat(40) });
   const run = (...args: string[]) =>
     spawnSync(
       process.execPath,
-      ["scripts/releases/motion-release.ts", ...args, "--app", "game", "--store", store],
-      { encoding: "utf8" },
+      ["scripts/releases/motion-release.ts", ...args, "--app", "design", "--store", store],
+      { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_SIGNER: "publish-design-test" } },
     );
   const install = (artifactDir: string) => run("install", "--artifact", artifactDir);
   expect(install(motion.artifactDir).status).toBe(1);
+  const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
+  const game = await artifact(temp.path, gameBody);
+  const stagingGameBody = { ...gameBody, environment: "staging", hostFingerprint: "f".repeat(64) };
+  const stagingGame = await artifact(temp.path, stagingGameBody);
+  const installGame = (artifactDir: string, environment: string, signer: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        "scripts/releases/motion-release.ts",
+        "install",
+        "--artifact",
+        artifactDir,
+        "--app",
+        "game",
+        "--environment",
+        environment,
+        "--store",
+        join(temp.path, "game"),
+      ],
+      { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_SIGNER: signer } },
+    );
+  const unsignedGame = installGame(game.artifactDir, "test", "ci");
+  expect(unsignedGame.status).toBe(1);
+  expect(unsignedGame.stderr).toContain("No trusted build workflow");
+  expect(installGame(stagingGame.artifactDir, "staging", "publish-staging-release").status).toBe(0);
+  const stagingDesignBody = {
+    ...designBody,
+    environment: "staging",
+    hostFingerprint: "f".repeat(64),
+  };
+  const stagingDesign = await artifact(temp.path, stagingDesignBody);
+  const wrongEnvironment = run(
+    "install",
+    "--artifact",
+    stagingDesign.artifactDir,
+    "--environment",
+    "staging",
+  );
+  expect(wrongEnvironment.status).toBe(1);
+  expect(wrongEnvironment.stderr).toContain("No trusted build workflow");
   expect(install(a.artifactDir).status).toBe(0);
   expect(install(b.artifactDir).status).toBe(0);
   const activate = (generation: number, from: string, to: string, ...extra: string[]) =>
@@ -778,7 +853,7 @@ it("manages a Game release separately, rejecting cross-app artifacts and unverif
       "--actor",
       "test",
       "--reason",
-      "game rollback",
+      "design rollback",
       ...extra,
     );
   expect(activate(0, "b4", b.version).status).toBe(1);
@@ -787,7 +862,7 @@ it("manages a Game release separately, rejecting cross-app artifacts and unverif
   expect(activate(1, b.version, a.version).status).toBe(0);
   const status = JSON.parse(run("status", "--environment", "local").stdout);
   expect(status).toMatchObject({
-    app: "game",
+    app: "design",
     generation: 2,
     stable: a.version,
     emergencyFallback: a.version,

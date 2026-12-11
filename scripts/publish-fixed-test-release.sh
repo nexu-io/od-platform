@@ -14,6 +14,9 @@ rm -f "$evidence"
 }
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid release source SHA" >&2; exit 1; }
 
+source "$(dirname "$0")/lib/verify-attestation.sh"
+verify_attestation "oci://ghcr.io/nexu-io/od-platform-gateway@$DIGEST" gateway-release "$GITHUB_SHA" || { echo "Gateway provenance verification failed" >&2; exit 1; }
+
 build_id="$GITHUB_REPOSITORY:$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
 build_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 payload="$RUNNER_TEMP/fixed-test-publication.json"
