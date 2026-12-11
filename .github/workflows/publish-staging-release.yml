@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && inputs.publish && vars.OD_STAGING_PUBLISH_ENABLED == 'true'
+    if: github.repository == 'nexu-io/od-platform' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && vars.OD_STAGING_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: od-staging-publish
@@ -43,8 +43,10 @@ jobs:
         if: inputs.register_orbit
         env:
           APP: ${{ vars.ORBIT_OD_STAGING_GATEWAY_APP_ID }}
+          FIXED_APP: ${{ vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID }}
+          GRA_APP: ${{ vars.ORBIT_OD_GRA_APP_ID }}
         run: |
-          [[ "$APP" =~ ^app_[0-9a-f]{32}$ ]]
+          [[ "$APP" =~ ^app_[0-9a-f]{32}$ && "$APP" != "$FIXED_APP" && "$APP" != "$GRA_APP" ]]
           jq -e --arg app "$APP" '[.. | objects | .orbitApp? // empty] | index($app) == null' scripts/env/catalog.json >/dev/null
       - name: Fetch pinned Motion package source
         env:
@@ -98,6 +100,7 @@ jobs:
             --set "gateway.args.OD_PLATFORM_SOURCE=$GITHUB_SHA" \
             --set 'runtime.labels.org.opencontainers.image.source=https://github.com/nexu-io/od-platform' \
             --set "runtime.labels.org.opencontainers.image.revision=$GITHUB_SHA" \
+            --set "runtime.labels.ai.opendesign.motion.revision=$motion" \
             --set "runtime.tags=$IMAGE:staging-run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --set runtime.output=type=registry \
             --set "symbols.output=type=local,dest=$work/symbols" \
@@ -109,6 +112,8 @@ jobs:
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "$container:/app/shell" "$work/shell"
           docker cp "$container:/app/release-manifest.json" "$work/shell/"
+          jq -e --arg platform "$GITHUB_SHA" --arg motion "$motion"             '.sources.platform == $platform and .sources.motion == $motion' "$work/symbols/manifest.json" >/dev/null
+          jq -e --arg motion "$motion" '.products["@opendesignai/motion"].source == $motion' "$work/shell/release-manifest.json" >/dev/null
           node scripts/verify-remote-host.ts "$work/shell" "$work/symbols"
           node scripts/releases/staging-graphs.ts "$work/shell" "$work/motion" "$work/graphs" "$digest" "$GITHUB_SHA" "$motion"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
