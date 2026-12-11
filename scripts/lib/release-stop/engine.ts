@@ -26,7 +26,7 @@ export const redLines = [
   "copyright",
   "bad-graph",
 ] as const;
-export type RedLine = (typeof redLines)[number];
+type RedLine = (typeof redLines)[number];
 export type Incident = {
   stage: Stage;
   category: RedLine;

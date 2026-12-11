@@ -2,10 +2,10 @@ import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../../../registry/motion-delivery.ts";
 import type { Metric, Origin, Stage } from "./policy.ts";
 
-export type Rate = { kind: "rate"; bad: number; total: number };
-export type Histogram = { kind: "p75"; edges: number[]; counts: number[]; total: number };
+type Rate = { kind: "rate"; bad: number; total: number };
+type Histogram = { kind: "p75"; edges: number[]; counts: number[]; total: number };
 export type Distribution = Rate | Histogram;
-export type Aggregate = {
+type Aggregate = {
   stable: Distribution;
   candidate: Distribution;
 };
