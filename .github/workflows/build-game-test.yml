@@ -1,0 +1,47 @@
+name: Build signed Test Game fixtures
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-game-test.yml@refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Rebuild both pinned Test fixtures and compare historical descriptors
+        run: node scripts/releases/game-test-graphs.ts "$RUNNER_TEMP/game-test"
+      - name: Attest only the rebuilt descriptors
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-path: |
+            ${{ runner.temp }}/game-test/N-1/release.json
+            ${{ runner.temp }}/game-test/N/release.json
+      - name: Verify both subjects against this main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source scripts/lib/verify-attestation.sh
+          for graph in N-1 N; do
+            verify_attestation "$RUNNER_TEMP/game-test/$graph/release.json" build-game-test "$GITHUB_SHA"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: game-test-fixtures
+          path: ${{ runner.temp }}/game-test
+          if-no-files-found: error
+          retention-days: 7
