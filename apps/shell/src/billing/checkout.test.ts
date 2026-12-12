@@ -292,7 +292,7 @@ it("keeps a Game launch modal on the regular console handoff", async () => {
     placement,
     destination: "console",
   });
-  vi.stubGlobal("location", { ...location, href: shellOrigin + "/game?level=private" });
+  vi.stubGlobal("location", { ...location, href: shellOrigin + "/game/app?level=private" });
   await billing.openCheckout(
     { entryId, attribution: { campaignId: "game_launch", placement } },
     { name: "game", trackingProduct: "opengame" },

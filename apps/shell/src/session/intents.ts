@@ -1,5 +1,6 @@
 import {
   isInAppPath,
+  isProductRoute,
   isPlainObject,
   isJsonSerializable,
   type JsonObject,
@@ -8,6 +9,7 @@ import {
 } from "@opendesignai/contracts";
 import type { createPersistence } from "../storage/persistence.ts";
 import legacyClient from "../../../../registry/legacy-client.json" with { type: "json" };
+import migration from "../../../../registry/migration.json" with { type: "json" };
 import { intentGeneration } from "./sync.ts";
 
 type Storage = ReturnType<typeof createPersistence>["shell"];
@@ -21,12 +23,6 @@ const draft = legacyClient.draft;
 const bindingPrefix = "auth.intent-binding.";
 const lifetime = 30 * 60_000;
 const draftFields = draft.fields;
-const legacyRoutes = new Set(draft.routeRoots);
-
-function legacyIntent(intent: PendingIntent) {
-  const root = intent.returnTo.split(/[/?#]/u)[1] ?? "";
-  return root === "" || legacyRoutes.has(root);
-}
 
 export function isPendingIntent(value: unknown): value is PendingIntent & Record<string, unknown> {
   return (
@@ -60,7 +56,12 @@ function decodeOwner(value: Record<string, unknown>, current: Generation): Owner
   return undefined;
 }
 
-export function pendingIntents(storage: Storage) {
+export function pendingIntents(storage: Storage, resolvePath?: (returnTo: string) => string) {
+  function legacyIntent({ returnTo }: PendingIntent) {
+    const path = resolvePath?.(returnTo) ?? returnTo;
+    return isProductRoute(migration.product, path.split(/[?#]/u, 1)[0] ?? "");
+  }
+
   let confirmed: Owner | undefined;
   let interruptedBinding: string | undefined;
 

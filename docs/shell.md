@@ -244,20 +244,21 @@ providers (`src/products/mount-session.ts`, `src/bridge/product-bridge.ts`):
   bridge, warns about them and releases them. The bridge then refuses every call with
   `UNSUPPORTED`. An `unmount()` that does not settle within 10 s is given up on and logged.
 
-The shell offers `storage@1`, `projects@1`, `events@1`, `i18n@1`, `chrome@1` and `tracking@1` as `available`.
+The shell offers `storage@1`, `projects@1`, `events@1`, `i18n@1`, `chrome@1`, `tracking@1` and `campaigns@1` as `available`.
 `session@1` is `available` when `services.product` is configured and `degraded` otherwise.
 The providers in `src/bridge/placeholders.ts` report `degraded`.
 
-| Capability   | Shell behavior                                                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `session@1`  | Shares the account and active workspace, recovers from 401s, and preserves intents across sign-in.                                   |
-| `billing@1`  | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                                   |
-| `tracking@1` | Queues schema-validated events. `flush` sends queued events. Consent, Do Not Track and the deployment policy can disable collection. |
-| `i18n@1`     | Owns the active language and announces changes to live products.                                                                     |
-| `storage@1`  | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                            |
-| `projects@1` | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.                   |
-| `events@1`   | Delivers publications to live product bridges and shell subscribers. A product can publish under its own namespace.                  |
-| `chrome@1`   | Handles navigation, leave guards, titles, sign-in and opening settings.                                                              |
+| Capability    | Shell behavior                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `session@1`   | Shares the account and active workspace, recovers from 401s, and preserves intents across sign-in.                              |
+| `billing@1`   | `getSummary` → `{ available: false }`; upgrade and checkout → `{ opened: false }`.                                              |
+| `campaigns@1` | Lists active placements for the bound product and signals changes.                                                              |
+| `tracking@1`  | Validates event envelopes. `flush` sends queued events. Consent, Do Not Track and the deployment policy can disable collection. |
+| `i18n@1`      | Owns the active language and announces changes to live products.                                                                |
+| `storage@1`   | Reads and writes versioned per-product Web Storage keys and migrates manifest allowlisted keys on demand.                       |
+| `projects@1`  | Tracks the open project for the frame and validates its in-app `href` before updating or emitting `activeChanged`.              |
+| `events@1`    | Delivers publications to live product bridges and shell subscribers. A product can publish under its own namespace.             |
+| `chrome@1`    | Handles navigation, leave guards, titles, sign-in and opening settings.                                                         |
 
 The shell stores its own values under `od.shell.v1.*`. During the rollout, writes and removals
 also update the legacy copy for manifest allowlisted keys and shell-owned preferences,
@@ -593,9 +594,8 @@ What the shell does (`src/routing/history.ts`, `src/routing/navigation.ts`):
   unchecked: no leave flow, and the product's router may see a URL outside its base path. The
   coordinator reports it (`reportUnchecked()` in `diagnostics.ts`): a `console.warn` in
   development builds and a `traversal-without-index` event (`from`, `to`) in diagnostics builds.
-  The shell also submits `traversal_without_index` to the tracking provider. Until Motion adds
-  the event to the closed schema, the shell sends the index-presence flags to the diagnostics
-  endpoint when configured and consent permits it.
+  When configured and consent permits, the shell sends only the two index-presence flags
+  to the diagnostics endpoint. This path does not load a product event table.
 - **Navigation from the shell into the mounted product is a push followed by a marked
   `popstate`** (`syncRouters()`), which the product's router handles as a traversal. A replace
   is turned into a push (see the table).

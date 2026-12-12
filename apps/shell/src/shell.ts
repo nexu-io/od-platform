@@ -43,6 +43,7 @@ import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import { createViewProbe } from "./view-probe.ts";
 import { resolveSettingsSection } from "../../../registry/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 
 export interface Shell {
@@ -201,6 +202,11 @@ export function createShell(options: ShellOptions): Shell {
     storage: persistence.shell,
     tracking,
     href: () => options.history.href(),
+    resolveIntentPath(returnTo) {
+      const url = new URL(returnTo, "https://shell.invalid");
+      if (isProductRoute(GAME_PRODUCT, url.pathname)) return url.pathname;
+      return shell.redirect(url) ?? (url.pathname === "/" ? (home ?? "/") : url.pathname);
+    },
     trackingProduct: () => {
       const product = currentProduct();
       return product ? trackingProduct(product.name) : "shell";

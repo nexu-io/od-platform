@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { createHostBridge, storageKey, type TrackEvent } from "@opendesignai/contracts";
 import { expect, it, vi } from "vitest";
+import { createShell } from "../shell.ts";
+import type { HistoryCoordinator } from "../routing/history.ts";
 import { chromeProvider } from "../bridge/chrome.ts";
 import { createTracking } from "../tracking/tracking.ts";
 import { sessionApi } from "./api.ts";
@@ -15,6 +17,40 @@ import {
   stubLocation,
   autoLoadIframes,
 } from "./session-browser.fixture.ts";
+
+it.each([
+  [true, "/game/app/play?level=2", false],
+  [false, "/game/app/play", false],
+  [true, "/game/old-id#play", true],
+  [false, "/game/old-id", true],
+  [true, "/?utm_source=fixture", false],
+  [true, "/?project=previous", true],
+  [false, "/", true],
+] as const)("resolves draft ownership with Game enabled=%s at %s", (game, returnTo, legacy) => {
+  const { session, storage } = createShell({
+    registry: {
+      products: game ? [{ name: "motion" }, { name: "game" }] : [{ name: "motion" }],
+      home: game ? "/game/app" : "/motion/explore",
+    },
+    loaders: [],
+    history: {} as HistoryCoordinator,
+    ask: () => true,
+    setDocumentTitle() {},
+    defaultTitle: "OpenDesign",
+    storage: { dualWrite: false },
+  });
+  const data = { homeDraftSnapshot: "draft", autoResume: true };
+  try {
+    session.intents.save({ action: "resume", returnTo, data });
+    session.intents.restore();
+    expect(storage.get("auth.home-draft")).toBe(legacy ? "draft" : null);
+    session.intents.cancel();
+    expect(session.intents.read()?.intent.data?.autoResume).toBe(!legacy);
+  } finally {
+    storage.remove("auth.home-draft");
+    session.intents.clear();
+  }
+});
 
 it("E1: intent survives round-trip, cleared once cannot revive under dualWrite:true, expires at 30m", () => {
   vi.useFakeTimers();

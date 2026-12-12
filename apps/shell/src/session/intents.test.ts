@@ -61,7 +61,7 @@ describe("pending intents", () => {
     expect(intents.read()?.savedAt).toBe(draft.savedAt);
   });
 
-  it.each(["/alpha/explore", "/game/play"])(
+  it.each(["/alpha/explore", "/game/app/play"])(
     "round trips a bounded opaque payload for %s without legacy side effects",
     (returnTo) => {
       const { intents, storage } = setup();
