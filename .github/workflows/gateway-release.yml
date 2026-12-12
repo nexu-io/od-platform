@@ -31,6 +31,10 @@ permissions: {}
 
 jobs:
   publish:
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'
     name: Publish to GHCR
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -226,7 +230,7 @@ jobs:
   archive:
     name: Archive gateway assets
     needs: publish
-    if: needs.publish.outputs.digest != ''
+    if: needs.publish.outputs.digest != '' && github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'
     permissions:
       contents: read
       id-token: write
@@ -273,6 +277,8 @@ jobs:
     needs: [publish, smoke, archive]
     if: >-
       ${{ needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' &&
+          github.repository == 'nexu-io/od-platform' &&
+          github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main' &&
           vars.ORBIT_OD_GRA_APP_ID != '' && github.event_name == 'workflow_dispatch' &&
           inputs.register_orbit && !inputs.test_remote_host && vars.OD_ASSET_ARCHIVE_MODE == 'required' &&
           needs.publish.outputs.digest != '' && needs.archive.outputs.archived_digest == needs.publish.outputs.digest }}
@@ -331,6 +337,8 @@ jobs:
     needs: [publish, smoke, archive]
     if: >-
       ${{ needs.publish.outputs.motion != 'none' && github.ref == 'refs/heads/main' &&
+          github.repository == 'nexu-io/od-platform' &&
+          github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main' &&
           vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != '' && inputs.register_fixed_test &&
           vars.OD_ASSET_ARCHIVE_MODE == 'required' && needs.publish.outputs.digest != '' &&
           needs.archive.outputs.archived_digest == needs.publish.outputs.digest }}

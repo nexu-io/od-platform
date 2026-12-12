@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -103,7 +103,7 @@ jobs:
           retention-days: 2
 
   attest-build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -127,7 +127,7 @@ jobs:
             ${{ runner.temp }}/design-artifacts/fallback/release.json
 
   publish:
-    if: inputs.publish && github.ref == 'refs/heads/main'
+    if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
     needs: [build, attest-build]
     permissions:
       contents: read

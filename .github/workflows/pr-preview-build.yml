@@ -20,7 +20,7 @@ permissions: {}
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
