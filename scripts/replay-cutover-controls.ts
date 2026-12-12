@@ -53,17 +53,25 @@ function series(side: keyof Probe["cohorts"], measured: boolean) {
 }
 
 const controls = [
-  ["measured-small-sample", "HOLD", "INSUFFICIENT_STAGE_COVERAGE_OR_SAMPLES"],
-  ["replay-no-breach", "GO", "WITHIN_LIMITS"],
-  ["replay-one-window-p99", "HOLD", "ONE_WINDOW_BREACH"],
-  ["replay-two-window-p99", "STOP", "SUSTAINED_BREACH"],
-  ["replay-5xx", "STOP", "SUSTAINED_BREACH"],
-  ["replay-transport-error", "STOP", "SUSTAINED_BREACH"],
+  ["measured-small-sample", "HOLD", "INSUFFICIENT_STAGE_COVERAGE_OR_SAMPLES", [[], []]],
+  ["replay-no-breach", "GO", "WITHIN_LIMITS", [[], []]],
+  ["replay-one-window-p99", "HOLD", "ONE_WINDOW_BREACH", [["p99"], []]],
+  ["replay-two-window-p99", "STOP", "SUSTAINED_BREACH", [["p99"], ["p99"]]],
+  [
+    "replay-5xx",
+    "STOP",
+    "SUSTAINED_BREACH",
+    [
+      ["5xx", "error"],
+      ["5xx", "error"],
+    ],
+  ],
+  ["replay-transport-error", "STOP", "SUSTAINED_BREACH", [["error"], ["error"]]],
 ] as const;
 
 using temporary = tempDirectory("od-cutover-controls-");
 const input = join(temporary.path, "input.json");
-const cases = controls.map(([name, expected, reason]) => {
+const cases = controls.map(([name, expected, reason, breaches]) => {
   const measured = name === "measured-small-sample";
   const legacy = series("legacy", measured);
   const gateway = series("gateway", measured);
@@ -79,14 +87,24 @@ const cases = controls.map(([name, expected, reason]) => {
   writeFileSync(input, JSON.stringify(data));
   const run = spawnSync(
     process.execPath,
-    ["scripts/check-cutover-stop.ts", "--replay-synthetic", input],
+    [join(import.meta.dirname, "check-cutover-stop.ts"), "--replay-synthetic", input],
     { encoding: "utf8" },
+  );
+  if (run.error) throw run.error;
+  assert(
+    run.stdout.trim(),
+    `${name} produced no report: ${run.stderr || run.signal || run.status}`,
   );
   const report: ReturnType<typeof evaluateCutover> = JSON.parse(run.stdout);
   assert.equal(report.verdict, expected, name);
   assert.equal(run.status, { GO: 0, HOLD: 1, STOP: 2 }[expected], name);
   assert.equal(report.reason, reason, name);
   assert(report.windows);
+  assert.deepEqual(
+    report.windows.map((window) => window.breaches),
+    breaches,
+    name,
+  );
   if (name === "replay-no-breach") {
     for (const window of report.windows) {
       assert.equal(window.p99Ratio, 1);

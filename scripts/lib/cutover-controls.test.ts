@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { tempDirectory } from "./temp-directory.ts";
 
@@ -31,7 +31,8 @@ it.each([
     }),
   );
   const summary = JSON.parse(
-    execFileSync(process.execPath, ["scripts/replay-cutover-controls.ts", path], {
+    execFileSync(process.execPath, [resolve("scripts/replay-cutover-controls.ts"), path], {
+      cwd: temporary.path,
       encoding: "utf8",
     }),
   );
