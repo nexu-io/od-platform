@@ -36,7 +36,12 @@ it("keeps the offline and legacy coverage", () => {
       ),
     ).toThrow(/FF-11|YAML/);
   }
-  for (const field of ["apps/gateway/**", "old-motion-new-shell", "projects@2"]) {
+  for (const field of [
+    "apps/gateway/**",
+    "scripts/fetch-motion-ci.sh",
+    "old-motion-new-shell",
+    "projects@2",
+  ]) {
     expect(() => check(ci, matrix.replace(field, "other"))).toThrow(/FF-11/);
   }
   for (const commit of ["main", "a".repeat(39), "0".repeat(40)]) {

@@ -90,6 +90,7 @@ export function checkCompatibility(
         "packages/contracts/**",
         "packages/shell-sdk/**",
         "scripts/compose-motion*",
+        "scripts/fetch-motion-ci.sh",
         "e2e/motion-smoke/**",
         ".github/workflows/compat-matrix.yml",
       ].every((filter) => filters.includes(filter)),
