@@ -121,8 +121,12 @@ configured while serving B4 so older import-map documents can still download the
 The release commands never delete installed versions.
 
 The document binds the exact Motion release and shared shell exports before the first
-module. The gateway emits startup hints for the requested route. Direct Explore pages also
-hint up to three mapped shared modules used by the release. The independent artifact groups
+module. On Explore and Editor, the gateway preloads the shared modules that the release
+declares and their direct static dependencies listed in the host's fingerprinted
+`startup` metadata. The host build excludes shell imports and omits this list if it exceeds
+10 hints or 32 KiB gzip. Explore also preloads the rest of its static graph when that takes
+at most two additional requests. With no `startup` list, older hosts keep their previous
+behavior of up to three shared module hints on Explore only. The independent artifact groups
 Explore-only static modules and keeps modules used by other routes separate. Remote-capable
 shell builds keep packaged startup HTML and CSS in the document startup data. The initial
 shell JavaScript carries the fallback mount manifest and its header presentation flag.
