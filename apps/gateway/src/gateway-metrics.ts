@@ -45,7 +45,11 @@ const multiProductRoutes = new Set([
   "unmatched",
   "gateway.draining",
 ]);
-const gameProductRoutes = new Set(["gateway.game_fixture", "proxy.game_auth"]);
+const gameProductRoutes = new Set([
+  "gateway.game_fixture",
+  "proxy.game_auth",
+  "proxy.game_catalogue",
+]);
 function routeProduct(route: string, product: string) {
   if (gameProductRoutes.has(route)) return product === GAME_PRODUCT ? product : "other";
   if (multiProductRoutes.has(route)) return product;

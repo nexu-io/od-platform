@@ -21,6 +21,7 @@ import {
   type DesignTestAccess,
 } from "./design-test.ts";
 import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
+import { GAME_CATALOGUE_ROUTE, isGameCatalogueRead } from "./game-catalogue.ts";
 import { GAME_FIXTURE_MODULE, GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
 import {
   gameFixtureEnabled,
@@ -175,7 +176,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const app = new Hono<GatewayEnv>();
   if (options.responseHeaderHosts?.size)
     app.use(responseHeaders(options.responseHeaderHosts, registry.services?.auth));
-  const routeContract = gatewayRouteContract(services, fixtureEnabled);
+  const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);
   const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
   const controller =
     options.deployment === "test" && options.visitorConsent?.shared
@@ -527,14 +528,17 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     noteProxyTarget(c, product);
     const allowedSharedCookie = sharedSessionCookies.get(product);
     const isolatedPrefix = isolatedCookies.get(product);
+    const incoming = new URL(c.req.url);
+    const catalogue =
+      product === GAME_PRODUCT && isGameCatalogueRead(c.req.method, incoming.pathname);
     const permitsIsolatedCookie = (pair: string) => {
       const name = cookieName(pair);
+      if (catalogue && !isolatedPrefix) return pair.includes("=") && name === allowedSharedCookie;
       return isolatedPrefix
         ? pair.includes("=") && name.startsWith(isolatedPrefix)
         : !isolatedPrefixes.some((prefix) => name.startsWith(prefix));
     };
 
-    const incoming = new URL(c.req.url);
     const target = new URL(serviceUrl);
     const prefix = target.pathname.replace(/\/+$/, "");
     target.pathname = `${prefix}${incoming.pathname}`;
@@ -569,7 +573,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
             designTestHeaders(request.headers);
             return fetchUpstream(request);
           }
-          if (sharedCookieNames.size || isolatedPrefixes.length) {
+          if (catalogue || sharedCookieNames.size || isolatedPrefixes.length) {
             filterCookies(request.headers, (pair) => {
               const name = cookieName(pair);
               return (
@@ -594,7 +598,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
     noteUpstreamResponse(c, response);
     stripPrPreviewResponse(response.headers);
-    if (product === DESIGN_PRODUCT) response.headers.delete("set-cookie");
+    if (catalogue || product === DESIGN_PRODUCT) response.headers.delete("set-cookie");
     scopeCookies(
       response.headers,
       incoming.pathname,
@@ -604,11 +608,17 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       product === GAME_PRODUCT && isGameAuthPath(incoming.pathname) ? GAME_AUTH_PREFIX : undefined,
     );
     rewriteLocation(response.headers, target, prefix, incoming);
-    if (isolatedPrefix) response.headers.set("Cache-Control", "private, no-store");
+    if (catalogue || isolatedPrefix) response.headers.set("Cache-Control", "private, no-store");
     response.headers.delete(RELEASE_HEADER);
     return response;
   }
 
+  if (routeContract.gameCatalogue)
+    app.get(GAME_CATALOGUE_ROUTE, (c, next) =>
+      isGameCatalogueRead(c.req.method, new URL(c.req.url).pathname)
+        ? forward(c, GAME_PRODUCT)
+        : next(),
+    );
   app.all(`${API_PATH}/:product/*`, (c) => {
     const product = c.req.param("product");
     if (!services.has(product) && LEGACY_API_SEGMENTS.has(product)) return forward(c, fallback);

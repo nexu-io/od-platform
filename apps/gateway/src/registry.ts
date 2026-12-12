@@ -1,3 +1,4 @@
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import {
   isInAppPath,
@@ -33,6 +34,7 @@ export type GatewayRegistry = ProductRegistry &
     sharedSessionCookies?: Readonly<Record<string, string>>;
     isolatedSessionCookiePrefixes?: Readonly<Record<string, string>>;
     motionDelivery?: "import-map";
+    gameCatalogueOwner?: typeof GAME_PRODUCT;
     appDelivery?: string[];
   };
 
@@ -147,6 +149,12 @@ export function validateRegistry(value: unknown): string[] {
     ) {
       problems.push("motionDelivery requires an enabled Motion product");
     }
+  }
+  if (
+    "gameCatalogueOwner" in value &&
+    (value.gameCatalogueOwner !== GAME_PRODUCT || !servicesForDelivery.has(GAME_PRODUCT))
+  ) {
+    problems.push("gameCatalogueOwner requires game and its enabled service");
   }
   if ("appDelivery" in value) {
     if (
