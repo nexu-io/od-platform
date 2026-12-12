@@ -316,7 +316,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (SOURCE_MAP_PATH.test(c.req.path)) return c.notFound();
     return next();
   });
-  const campaigns = campaignSource(options.campaignsPath, options.campaignClock);
+  const campaigns = campaignSource(options.campaignsPath, options.campaignClock, options.releaseId);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   const publicRegistry = publishRegistry(registry, options.localRouting?.product);

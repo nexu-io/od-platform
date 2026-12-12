@@ -5,25 +5,38 @@ import { GAME_PRODUCT } from "../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../registry/motion-delivery.ts";
 import { STAGING_ENV } from "../../registry/staging-release.ts";
 import type { MotionRelease } from "../../apps/gateway/src/motion-metadata.ts";
+import { gameFixtures } from "../releases/game-test-graphs.ts";
+import { fileSha256 } from "./gateway-inventory.ts";
 
 const execute = promisify(execFile);
+
+function trustedSigner(
+  app: string,
+  environment: string | undefined,
+  descriptor: string,
+  release: MotionRelease,
+) {
+  if (environment === STAGING_ENV)
+    return [MOTION_PRODUCT, GAME_PRODUCT].includes(app) ? "publish-staging-release" : undefined;
+  if (app === MOTION_PRODUCT) return "ci";
+  if (app === "design") return "publish-design-test";
+  if (app === GAME_PRODUCT && environment === "test") {
+    const fixture = gameFixtures.find(({ graph }) => graph === release.version);
+    if (fixture && fileSha256(descriptor) === fixture.descriptor) return "build-game-test";
+  }
+}
 
 export async function verifyReleaseAttestation(
   directory: string,
   app: string,
   environment: string | undefined,
   release: MotionRelease,
+  platformSource?: string,
 ) {
-  const signer =
-    environment === STAGING_ENV
-      ? [MOTION_PRODUCT, GAME_PRODUCT].includes(app)
-        ? "publish-staging-release"
-        : undefined
-      : app === "design"
-        ? "publish-design-test"
-        : app === MOTION_PRODUCT
-          ? "ci"
-          : undefined;
+  const descriptor = join(directory, "release.json");
+  const signer = trustedSigner(app, environment, descriptor, release);
+  const source =
+    environment === STAGING_ENV && app === GAME_PRODUCT ? release.source : platformSource;
   if (!signer) throw new Error("No trusted build workflow for this App release");
   // The descriptor binds the product source and all file hashes; the certificate identifies the platform builder.
   try {
@@ -32,16 +45,14 @@ export async function verifyReleaseAttestation(
       [
         "attestation",
         "verify",
-        join(directory, "release.json"),
+        descriptor,
         "--repo",
         "nexu-io/od-platform",
         "--cert-identity",
         `https://github.com/nexu-io/od-platform/.github/workflows/${signer}.yml@refs/heads/main`,
         "--source-ref",
         "refs/heads/main",
-        ...(environment === STAGING_ENV && app === GAME_PRODUCT
-          ? ["--source-digest", release.source]
-          : []),
+        ...(source ? ["--source-digest", source] : []),
         "--deny-self-hosted-runners",
         "--predicate-type",
         "https://slsa.dev/provenance/v1",

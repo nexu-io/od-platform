@@ -66,6 +66,21 @@ opener policy that keeps popups) and the production preview and play origins. An
 whose previews or embedded frames live on other origins sets `OD_CSP_REPORT_ONLY` to its own
 policy.
 
+### Strict report-only trial
+
+Set `OD_SHELL_CSP_REPORT_ONLY=1` on a test gateway to replace the legacy report-only
+value (including any `OD_CSP_REPORT_ONLY` override) with the
+[trial policy](../apps/gateway/src/shell-csp.ts). Unset it or use `0` to restore the
+legacy behavior. All environments default to off. The trial leaves `OD_CSP` and
+existing import map hashes in enforced policies intact.
+
+Each shell document receives a fresh nonce on the before-paint theme script, critical
+host style, generated import map and validated startup stylesheet when present.
+The trial rejects inline style attributes in reports, allows same-origin connections
+and workers, and reports all frames. Use browser violation events to check integrations
+such as One Tap, playback and isolated previews before approving any additional sources.
+The policy has no reporting endpoint and sends no violation data off the page.
+
 ## Registry
 
 One JSON file per environment, `registry/products.json` in this repository; the gateway reads

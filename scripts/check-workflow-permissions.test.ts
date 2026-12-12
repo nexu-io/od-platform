@@ -143,3 +143,45 @@ it.each(["contract-candidate.yml", "extra.yml"])(
     }
   },
 );
+
+it("permits only the read-only CI observation call to the PR compatibility matrix", () => {
+  const permissions = { contents: "read" };
+  const caller = { uses: "./.github/workflows/compat-matrix.yml", with: { observe: true } };
+  const on = {
+    pull_request: null,
+    workflow_dispatch: null,
+    workflow_call: { inputs: { observe: { type: "boolean", default: false } } },
+  };
+  const testCall = (job = {}, smoke = {}, triggers: object = on, name = "consumer-smoke") =>
+    checkWorkflows(
+      new Map([
+        [
+          "ci.yml",
+          JSON.stringify({
+            permissions,
+            on: ["pull_request", "merge_group", "push"],
+            jobs: { [name]: { ...caller, ...job } },
+          }),
+        ],
+        [
+          "compat-matrix.yml",
+          JSON.stringify({
+            permissions,
+            on: triggers,
+            jobs: { smoke: { steps, ...smoke } },
+          }),
+        ],
+      ]),
+    );
+  expect(testCall()).toEqual([]);
+  expect(testCall({}, {}, on, "other")).not.toEqual([]);
+  expect(testCall({ uses: "./.github/workflows/gateway-release.yml" })).not.toEqual([]);
+  expect(testCall({ with: { observe: false } })).not.toEqual([]);
+  expect(testCall({ secrets: "inherit" })).not.toEqual([]);
+  expect(testCall({ permissions: { contents: "write" } })).not.toEqual([]);
+  expect(testCall({}, { permissions: { "id-token": "write" } })).not.toEqual([]);
+  expect(testCall({}, { environment: "prod" })).not.toEqual([]);
+  const workflow_call = { inputs: { observe: { type: "boolean", default: true } } };
+  expect(testCall({}, {}, { ...on, workflow_call })).not.toEqual([]);
+  expect(testCall({}, {}, { ...on, pull_request_target: null })).not.toEqual([]);
+});

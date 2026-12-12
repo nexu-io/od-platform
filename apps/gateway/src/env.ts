@@ -124,7 +124,10 @@ const DOCUMENT_HEADERS = [
 ] as const;
 
 export function readShellHeaders() {
+  const report = process.env.OD_SHELL_CSP_REPORT_ONLY ?? "0";
+  if (report !== "0" && report !== "1") throw new Error("OD_SHELL_CSP_REPORT_ONLY must be 0 or 1");
   return {
+    reportShellCsp: report === "1",
     preconnectOrigins: readPreconnectOrigins(),
     originAgentCluster: process.env.OD_ORIGIN_AGENT_CLUSTER === "1",
     documentHeaders: readDocumentHeaders(),

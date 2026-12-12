@@ -1,0 +1,86 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
+import { createGateway } from "./app.ts";
+import { readShellHeaders } from "./env.ts";
+
+const registry = { products: [{ name: "motion", serviceUrl: "https://motion.example" }] };
+const report = "Content-Security-Policy-Report-Only";
+const enforce = "Content-Security-Policy";
+let shellDir: string;
+
+beforeAll(async () => {
+  shellDir = await mkdtemp(join(tmpdir(), "od-shell-csp-"));
+  await writeFile(
+    join(shellDir, "index.html"),
+    '<html><head><style data-od-host>@layer od;</style><script id="od-initial-theme" data-od-locales="{}"></script><style></style><script></script></head><body><div id="root"></div></body></html>',
+  );
+  await writeFile(join(shellDir, "other.html"), "<title>Other</title>");
+  const loading = {
+    version: "1",
+    providesHeader: true,
+    html: "<div></div>",
+    css: '[data-od-startup="motion"] { margin: 0; }',
+  };
+  await writeFile(
+    join(shellDir, STARTUP_ASSET),
+    JSON.stringify({ motion: { loading, preload: [] } }),
+  );
+});
+afterAll(() => rm(shellDir, { recursive: true, force: true }));
+afterEach(() => vi.unstubAllEnvs());
+
+it("leaves the production policy and markup unchanged by default", async () => {
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "production");
+  vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", undefined);
+  vi.stubEnv("OD_CSP_REPORT_ONLY", "default-src 'self'");
+  const app = createGateway({ registry, shellDir, shellHeaders: readShellHeaders() });
+  const response = await app.request("/motion/explore");
+  expect(response.headers.get(report)).toBe("default-src 'self'");
+  expect(await response.text()).not.toContain(" nonce=");
+  vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", "true");
+  expect(readShellHeaders).toThrow(/OD_SHELL_CSP_REPORT_ONLY/u);
+});
+
+it("uses a fresh nonce only at trusted insertion sites and keeps the enforced policy", async () => {
+  vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", "1");
+  vi.stubEnv("OD_CSP", "frame-ancestors 'none'");
+  vi.stubEnv("OD_CSP_REPORT_ONLY", "default-src https:");
+  const app = createGateway({ registry, shellDir, shellHeaders: readShellHeaders() });
+  const nonces = new Set<string>();
+  const head = await app.request("/motion/explore", { method: "HEAD" });
+  expect(await head.text()).toBe("");
+  const headNonce = head.headers.get(report)?.match(/'nonce-([^']+)'/u)?.[1];
+  expect(headNonce).toBeTruthy();
+  for (let request = 0; request < 2; request++) {
+    const response = await app.request("/motion/explore");
+    const policy = response.headers.get(report);
+    const nonce = policy?.match(/'nonce-([^']+)'/u)?.[1] ?? "";
+    expect(Buffer.from(nonce, "base64")).toHaveLength(16);
+    nonces.add(nonce);
+    expect(policy).toContain(`script-src 'self' 'nonce-${nonce}'`);
+    expect(policy).toContain(`style-src-elem 'self' 'nonce-${nonce}'`);
+    expect(policy).toContain("style-src-attr 'none'");
+    expect(policy).not.toMatch(/unsafe-|https:|wss:|localhost|report-(?:uri|to)/u);
+    expect(response.headers.get(enforce)).toBe("frame-ancestors 'none'");
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    const html = await response.text();
+    expect(nonce).not.toBe(headNonce);
+    expect(Number(response.headers.get("Content-Length"))).toBe(Buffer.byteLength(html));
+    expect(html).toContain(`<script id="od-initial-theme" nonce="${nonce}"`);
+    expect(html).toContain(`<style data-od-host nonce="${nonce}">`);
+    expect(html).toContain(`<style data-od-host data-od-startup-style nonce="${nonce}">`);
+    expect(html.match(/ nonce=/gu)).toHaveLength(3);
+    expect(html).toContain("<style></style><script></script>");
+  }
+  expect(nonces.size).toBe(2);
+  const missing = await app.request("/unknown");
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get(report)).toContain("'nonce-");
+  for (const path of ["/other.html", "/__od/registry", "/assets/missing.js", "/__od/preview"]) {
+    const response = await app.request(path);
+    expect(response.headers.has(report)).toBe(false);
+  }
+});

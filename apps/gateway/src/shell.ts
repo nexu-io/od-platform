@@ -29,11 +29,13 @@ import type { ReleaseAudience } from "./pointers/model.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
+import { shellCsp } from "./shell-csp.ts";
 import { noteGatewayRoute } from "./request-observation.ts";
 
 export interface ShellHeaders {
   preconnectOrigins: readonly string[];
   originAgentCluster: boolean;
+  reportShellCsp?: boolean;
   documentHeaders?: Readonly<Record<string, string>>;
 }
 
@@ -166,6 +168,7 @@ export function serveShell<E extends Env>(
     const isIndex = file.filename === indexPath;
     if (!notFound) noteGatewayRoute(c, isIndex ? "shell.document" : "shell.asset");
     const startup = isIndex && !notFound ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
+    const csp = isIndex && headers?.reportShellCsp ? shellCsp() : undefined;
     let rendered;
     if (isIndex && location) {
       const [html, snapshot] = await Promise.all([
@@ -179,6 +182,7 @@ export function serveShell<E extends Env>(
         location,
         redirects,
         startup?.real,
+        csp?.attribute,
         snapshot,
         notFound &&
           !headers?.requirePointer &&
@@ -232,6 +236,10 @@ export function serveShell<E extends Env>(
           if (headers.originAgentCluster) response.headers.set("Origin-Agent-Cluster", "?1");
           for (const [name, value] of Object.entries(headers.documentHeaders ?? {})) {
             response.headers.set(name, withImportMapHash(name, value, rendered?.importMapHash));
+          }
+          if (csp) {
+            response.headers.set("Content-Security-Policy-Report-Only", csp.policy);
+            response.headers.set("Cache-Control", "private, no-store");
           }
         }
         const timing = [`odGateway;dur=${(performance.now() - started).toFixed(2)}`];

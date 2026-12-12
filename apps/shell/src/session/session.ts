@@ -78,9 +78,14 @@ export function createSession(options: SessionOptions) {
   let suppressOneTap = false;
   let hadSession = false;
   let optedOutInPage = false;
-  let recovery: Promise<AuthFailureOutcome> | undefined;
   let read:
-    | { controller: AbortController; promise: Promise<SessionAccount>; forced: boolean }
+    | {
+        controller: AbortController;
+        promise: Promise<SessionAccount>;
+        forced: boolean;
+        initialSilent?: { generation: string | undefined };
+        recovery?: Promise<AuthFailureOutcome>;
+      }
     | undefined;
   let recoveryReturnTo: string | undefined;
 
@@ -153,7 +158,7 @@ export function createSession(options: SessionOptions) {
     previous?.controller.abort();
   }
 
-  async function trySilent(signal: AbortSignal) {
+  function trySilent(signal: AbortSignal) {
     if (
       nativeLogin ||
       !api.silentComplete ||
@@ -162,7 +167,7 @@ export function createSession(options: SessionOptions) {
       window.parent !== window ||
       view.dev
     )
-      return false;
+      return;
     const url = api.loginUrl(
       new URLSearchParams({
         returnTo: api.silentComplete,
@@ -170,9 +175,7 @@ export function createSession(options: SessionOptions) {
         hook_id: "silent_sync",
       }),
     );
-    if (!url) return false;
-    await silentSignIn(url, signal);
-    return !signal.aborted;
+    if (url) return silentSignIn(url, signal);
   }
 
   const google = oneTap({
@@ -229,9 +232,26 @@ export function createSession(options: SessionOptions) {
       if (signal.aborted) return view.account;
       if (refresh === "revalidate" && next.account.state === "unavailable") return view.account;
       let localChange = change;
-      if (initial && next.account.state === "signed-out" && (await trySilent(signal))) {
-        next = await readSummary(true, signal);
-        if (next.account.state === "signed-in") localChange = "login";
+      if (initial && next.account.state === "signed-out" && read?.controller === controller) {
+        const generation = intentGeneration(storage)?.id;
+        const silent = trySilent(signal);
+        if (silent) {
+          read.initialSilent = { generation };
+          read.forced = true;
+          await silent;
+          if (signal.aborted) return view.account;
+          next = await readSummary(true, signal);
+          if (signal.aborted) return view.account;
+          if (next.generation !== intentGeneration(storage)?.id) {
+            next = await readSummary(true, signal);
+            if (signal.aborted) return view.account;
+            if (next.generation !== intentGeneration(storage)?.id)
+              next = accountState("unavailable");
+          }
+          delete read.initialSilent;
+          if (read.recovery) return publishRecovery(next);
+          if (next.account.state === "signed-in") localChange = "login";
+        }
       }
       if (signal.aborted) return view.account;
       if (next.account.state === "signed-in") {
@@ -286,6 +306,16 @@ export function createSession(options: SessionOptions) {
     if (!read && !view.busy) void load("revalidate");
   }
 
+  function publishRecovery(next: SessionSummary) {
+    if (next.account.state === "signed-in") {
+      publish(next, "login");
+      sync.publish("login");
+    } else {
+      publish(accountState("reauth-required", next.account.guestMode ?? view.account.guestMode));
+    }
+    return view.account;
+  }
+
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
     if (failure.status === 503 && failure.code?.toLowerCase() === "auth_unavailable") {
       update({ message: "Sign-in is temporarily unavailable." });
@@ -296,13 +326,17 @@ export function createSession(options: SessionOptions) {
       hadSession = true;
       optional(() => storage.set(hadSessionKey, "1", "session"));
     }
-    if (recovery) return recovery;
+    if (read?.recovery) return read.recovery;
     if (failure.returnTo !== undefined) recoveryReturnTo = failure.returnTo;
     const sessionExpired = hadSession || view.account.state === "signed-in";
     const outcome = { handled: true, kind: "auth_required", sessionExpired } as const;
     if (view.account.state === "reauth-required" || view.busy) return Promise.resolve(outcome);
-    cancelRead();
     google.cancel();
+    if (read?.initialSilent && read.initialSilent.generation === intentGeneration(storage)?.id) {
+      read.recovery = read.promise.then(() => outcome);
+      return read.recovery;
+    }
+    cancelRead();
     attemptedInitial = true;
     const controller = new AbortController();
     const { signal } = controller;
@@ -311,19 +345,12 @@ export function createSession(options: SessionOptions) {
       if (signal.aborted) return view.account;
       const next = await readSummary(true, signal);
       if (signal.aborted) return view.account;
-      if (next.account.state === "signed-in") {
-        publish(next, "login");
-        sync.publish("login");
-      } else {
-        publish(accountState("reauth-required", next.account.guestMode ?? view.account.guestMode));
-      }
-      return view.account;
+      return publishRecovery(next);
     })().finally(() => {
       if (read?.controller === controller) read = undefined;
-      recovery = undefined;
     });
-    read = { controller, promise, forced: true };
-    recovery = promise.then(() => outcome);
+    const recovery = promise.then(() => outcome);
+    read = { controller, promise, forced: true, recovery };
     return recovery;
   }
 
