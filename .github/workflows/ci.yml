@@ -19,7 +19,7 @@ concurrency:
 jobs:
   # The required check is reported as `harness-gates / harness-gates`.
   harness-gates:
-    uses: nexu-io/od-harness/.github/workflows/gates.yml@v2
+    uses: nexu-io/od-harness/.github/workflows/gates.yml@d0da7a9e31faa92af764f3f7b73ea4dd1518e02f # v2
     with:
       use-verify: true
       commands: |

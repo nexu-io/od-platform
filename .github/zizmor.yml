@@ -1,8 +1,4 @@
 rules:
-  unpinned-uses:
-    config:
-      policies:
-        nexu-io/od-harness/.github/workflows/gates.yml: ref-pin
   dangerous-triggers:
     ignore:
       # Read-only candidate job admits only successful same-repository main pushes and verifies CI before packing.
