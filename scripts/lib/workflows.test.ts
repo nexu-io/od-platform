@@ -20,6 +20,11 @@ describe("ci.yml", () => {
 
   it("cancels superseded runs of a pull request only, never a run on main or in the queue", () => {
     const concurrency = /^concurrency:\n((?: {2}.*\n)*)/m.exec(ci)?.[1] ?? "";
+    expect(concurrency).toContain(
+      "group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+    );
+    expect(ci).toContain("fetch-depth: 0");
+    expect(ci).toContain("bash scripts/check-ci-base.sh");
     expect(concurrency).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
   });
 });
