@@ -7,7 +7,6 @@ function binding(
   workflow: string,
   job: string,
   env: string,
-  resource: string,
   purpose: string,
 ): Identity {
   return {
@@ -21,7 +20,7 @@ function binding(
     workflow,
     job,
     env,
-    resource,
+    resource: null,
     actions: null,
     audience: null,
     consumer: workflow + "/" + job,
@@ -44,7 +43,6 @@ const entries = [
     gateway,
     "register-fixed-test",
     "orbit-test",
-    "ORBIT_OD_PLATFORM_GATEWAY_APP_ID",
     "register-and-publish-test",
   ),
   binding(
@@ -53,25 +51,15 @@ const entries = [
     "publish-gateway-image.yml",
     "register-bootstrap",
     "orbit-test",
-    "ORBIT_OD_PLATFORM_GATEWAY_APP_ID",
     "register-bootstrap",
   ),
-  binding(
-    "ORBIT_OD_GRA_BUILD_TOKEN",
-    "Orbit",
-    gateway,
-    "register",
-    "orbit-test",
-    "ORBIT_OD_GRA_APP_ID",
-    "register",
-  ),
+  binding("ORBIT_OD_GRA_BUILD_TOKEN", "Orbit", gateway, "register", "orbit-test", "register"),
   binding(
     "ORBIT_OD_STAGING_GATEWAY_BUILD_TOKEN",
     "Orbit",
     "publish-staging-release.yml",
     "publish",
     "od-staging-publish",
-    "ORBIT_OD_STAGING_GATEWAY_APP_ID",
     "register",
   ),
   binding(
@@ -80,18 +68,9 @@ const entries = [
     "publish-design-test-artifacts.yml",
     "publish",
     "orbit-test-design",
-    "OD_DESIGN_TEST_ORBIT_APP_ID",
     "register",
   ),
-  binding(
-    "SENTRY_AUTH_TOKEN",
-    "Sentry",
-    gateway,
-    "publish",
-    "main",
-    "SENTRY_PROJECT",
-    "upload-symbols",
-  ),
+  binding("SENTRY_AUTH_TOKEN", "Sentry", gateway, "publish", "repository", "upload-symbols"),
 ];
 
 export const platformLedger = { schema: "release-identity.v1", entries };
@@ -121,11 +100,16 @@ if (import.meta.main) {
             seed.env === row.env &&
             seed.consumer === row.consumer &&
             seed.issuer === row.issuer &&
-            seed.purpose === row.purpose &&
-            seed.resource === row.resource,
+            seed.purpose === row.purpose,
         )
       )
         throw new Error("Unknown binding");
+      if (
+        row.issuer === "Orbit" &&
+        row.resource !== null &&
+        !/^app_[a-f0-9]{32}$/.test(row.resource)
+      )
+        throw new Error("Invalid Orbit application");
       const { allowed, reasons, missing, reminder } = judgeIdentity(
         row,
         expected,

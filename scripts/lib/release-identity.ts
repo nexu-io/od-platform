@@ -115,7 +115,7 @@ export function judgeIdentity(
   const expires = timestamp(row.expiresAt);
   const rotate = timestamp(row.rotateBy);
   const lastUsed = timestamp(row.lastUsedAt);
-  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(operationEnd) || operationEnd < now)
+  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(operationEnd) || operationEnd <= now)
     reasons.push("window");
   if (
     !(issued <= checked && checked <= now && now - checked <= day) ||
@@ -128,9 +128,12 @@ export function judgeIdentity(
 
   const lifetime = deadline - issued;
   const threshold = thresholds.find(
-    ([duration]) => deadline - now <= duration && (duration === 0 || lifetime >= duration),
+    ([duration]) =>
+      deadline - now <= duration &&
+      (duration === 0 || row.issuedAt === null || lifetime > duration),
   )?.[1];
   const key = JSON.stringify([identityKey(row), deadline, threshold]);
-  const reminder = threshold && !sent.has(key) ? { key, threshold } : null;
+  const reminder =
+    threshold && row.state !== "revoked" && !sent.has(key) ? { key, threshold } : null;
   return { allowed: reasons.length === 0, reasons, missing, reminder };
 }

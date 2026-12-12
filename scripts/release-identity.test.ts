@@ -120,6 +120,7 @@ it("judges a configured binding offline and returns only a redacted decision", (
   const time = Date.now();
   const verified = {
     ...seed,
+    resource: "app_" + "1".repeat(32),
     state: "active",
     owner: "primary",
     backupOwner: "backup",
@@ -149,7 +150,27 @@ it("judges a configured binding offline and returns only a redacted decision", (
     reasons: [],
     threshold: null,
   });
+  expect(run({ ...verified, resource: "app_" + "2".repeat(32) }).status).toBe(1);
   const invalid = run({ ...verified, extra: "untrusted-input" });
   expect(invalid.status).toBe(1);
   expect(invalid.stdout + invalid.stderr).toBe("Invalid release identity request\n");
+});
+
+it("warns about known deadlines even without an issue date but denies admission", () => {
+  const result = check({ issuedAt: null, rotateBy: null, expiresAt: iso(6) });
+  expect(result.allowed).toBe(false);
+  expect(result.reminder?.threshold).toBe("24h");
+  expect(check({ state: "revoked", expiresAt: iso(6) }).reminder).toBeNull();
+  expect(judgeIdentity(active, expected, now, now).allowed).toBe(false);
+});
+
+it.each([168, 720])("skips the issue-time threshold on a %s hour cycle", (hours) => {
+  const row = { issuedAt: iso(0), checkedAt: iso(0), expiresAt: iso(hours), rotateBy: iso(hours) };
+  expect(check(row)).toMatchObject({ allowed: true, reminder: null });
+});
+
+it("leaves resource identity for the issuer and distinguishes repository secrets", () => {
+  const rows = readLedger(platformLedger);
+  expect(rows.every((row) => row.resource === null)).toBe(true);
+  expect(rows.find((row) => row.issuer === "Sentry")?.env).toBe("repository");
 });
