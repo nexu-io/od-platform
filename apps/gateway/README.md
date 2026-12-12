@@ -46,6 +46,8 @@ On matching hosts the gateway sets `nosniff` and defaults to
 responses use `no-referrer`. Documents, sensitive responses, errors and private APIs
 use `private, no-store`. Documents, identity routes, PR previews, APIs, errors and
 preflight responses get `X-Frame-Options: DENY` and a report-only framing policy.
+The shell's silent sign-in completion and recognized fixed Test Design frames use
+`SAMEORIGIN` and report `frame-ancestors 'self'` unless already denied.
 Existing enforced policies stay intact. Public campaign validators and immutable
 asset caching remain available.
 

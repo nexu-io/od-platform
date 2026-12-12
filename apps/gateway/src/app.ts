@@ -173,7 +173,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
   const app = new Hono<GatewayEnv>();
-  if (options.responseHeaderHosts?.size) app.use(responseHeaders(options.responseHeaderHosts));
+  if (options.responseHeaderHosts?.size)
+    app.use(responseHeaders(options.responseHeaderHosts, registry.services?.auth));
   const routeContract = gatewayRouteContract(services, fixtureEnabled);
   const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
   const controller =

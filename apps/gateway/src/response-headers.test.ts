@@ -1,6 +1,10 @@
 import { once } from "node:events";
 import { createServer, get, type IncomingMessage } from "node:http";
-import { getRequestListener } from "@hono/node-server";
+import { Hono } from "hono";
+import { responseHeaders } from "./response-headers.ts";
+import { motionReleaseBase } from "../../../registry/motion-delivery.ts";
+import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
+import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGateway } from "./app.ts";
 import { readResponseHeaderHosts } from "./env.ts";
@@ -165,4 +169,35 @@ describe("gateway response policies", () => {
       expect(headers.get("X-Frame-Options")).toBe("DENY");
     }
   });
+});
+
+it("applies private route policies to the gateway's decoded paths and absolute DNS hosts", async () => {
+  const app = createGateway({ ...options, fetch: async () => new Response("ok") });
+  for (const path of ["/%61pi/motion/data", "/%61uth/callback", "/%5f_od/registry", "/%68ealthz"]) {
+    const { headers, status } = await app.request(origin + "." + path);
+    expect(status).toBe(200);
+    expect(headers.get(hsts)).toBe("max-age=300");
+    expect(headers.get("X-Frame-Options")).toBe("DENY");
+    expect(headers.get("Cache-Control")).toBe("private, no-store");
+  }
+  const auth = await app.request(origin + "/%61uth/callback");
+  expect(auth.headers.get("Referrer-Policy")).toBe("no-referrer");
+});
+
+it("preserves immutable Motion and independent release files", async () => {
+  const app = new Hono<{ Bindings: HttpBindings }>();
+  app.use(responseHeaders(options.responseHeaderHosts));
+  app.get("*", (c) =>
+    c.body("module", 200, {
+      "Content-Type": "text/javascript",
+      "Cache-Control": IMMUTABLE_ASSET_CACHE,
+    }),
+  );
+  for (const product of ["motion", "game"]) {
+    const path = motionReleaseBase("a".repeat(64), product) + "App.js";
+    const { headers } = await app.request(origin + path);
+    expect(headers.get("Cache-Control")).toBe(IMMUTABLE_ASSET_CACHE);
+    expect(headers.get(hsts)).toBe("max-age=300");
+    expect(headers.has(report)).toBe(false);
+  }
 });
