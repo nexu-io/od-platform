@@ -283,7 +283,11 @@ it("finishes all pipelined responses on a draining connection before closing it"
   });
 }, 10_000);
 
-it.each(["prod", "test"])("drains on SIGTERM (%s)", async (deployment) => {
+it.each([
+  ["prod", undefined, false],
+  ["prod", "1", true],
+  ["test", undefined, true],
+] as const)("drains on SIGTERM (%s, %s)", async (deployment, enabled, observing) => {
   const requestStarted = Promise.withResolvers<ServerResponse>();
   const streamClosed = Promise.withResolvers<void>();
   const upstream = createHttpServer((request, response) => {
@@ -297,6 +301,7 @@ it.each(["prod", "test"])("drains on SIGTERM (%s)", async (deployment) => {
   }).listen(0, "127.0.0.1");
   await once(upstream, "listening");
   const port = await freePort();
+  const metricsPort = await freePort();
   const tmp = await mkdtemp(join(tmpdir(), "od-shutdown-"));
   const path = join(tmp, "products.json");
   const serviceUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
@@ -310,6 +315,9 @@ it.each(["prod", "test"])("drains on SIGTERM (%s)", async (deployment) => {
       OD_REGISTRY_PATH: path,
       OD_SHUTDOWN_TIMEOUT_MS: String(timeout),
       OD_DEPLOYMENT_ENV: deployment,
+      OD_METRICS_PORT: String(metricsPort),
+      OD_PROD_HTTP_OBSERVATION: enabled,
+      OD_TRAFFIC_DRILL_ENABLED: deployment === "prod" ? "1" : undefined,
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -327,6 +335,38 @@ it.each(["prod", "test"])("drains on SIGTERM (%s)", async (deployment) => {
     const [first] = (await once(stream, "data")) as [Buffer];
     expect(first.toString()).toBe("data: started\n\n");
     const streamEnd = once(stream, "close").catch((error: unknown) => error);
+
+    const health = get(origin + "/healthz?key=PRIVATE_VALUE", {
+      agent: false,
+      headers: {
+        cookie: "session=PRIVATE_VALUE",
+        authorization: "Bearer PRIVATE_VALUE",
+        "x-od-request-id": "PRIVATE_VALUE",
+        "x-od-client-family": "PRIVATE_VALUE",
+        "x-forwarded-for": "PRIVATE_VALUE",
+        "user-agent": "PRIVATE_VALUE",
+      },
+    });
+    const [received] = (await once(health, "response")) as [IncomingMessage];
+    await text(received);
+    const requestId = received.headers["x-od-request-id"];
+    expect(Boolean(requestId)).toBe(observing);
+    const scrape = get(`http://127.0.0.1:${metricsPort}/metrics`, { agent: false });
+    const body = await once(scrape, "response")
+      .then(([res]) => text(res))
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ECONNREFUSED") return "";
+        throw error;
+      });
+    expect(body.includes('od_http_admitted_total{service="od-gateway"} 2')).toBe(observing);
+    expect(
+      body.includes(
+        'od_ops_http_requests_total{surface="shell",backend="gateway",route_group="other",outcome="completed",status_class="2xx"} 1',
+      ),
+    ).toBe(observing);
+    expect(body).not.toContain("PRIVATE_VALUE");
+    expect(body).not.toContain("od_traffic_drill");
+    expect(observing || body === "").toBe(true);
 
     const socket = connect({ port, host: "127.0.0.1", signal: client.signal });
     const responses = text(socket).catch((error: unknown) => String(error));
@@ -365,7 +405,7 @@ it.each(["prod", "test"])("drains on SIGTERM (%s)", async (deployment) => {
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(events.filter((event) => event.outcome === "aborted")).toMatchObject(
-      deployment === "test"
+      observing
         ? [
             {
               event: "http_request_completed",
@@ -377,7 +417,16 @@ it.each(["prod", "test"])("drains on SIGTERM (%s)", async (deployment) => {
           ]
         : [],
     );
-    expect(events.length > 0).toBe(deployment === "test");
+    expect(events).toHaveLength(observing ? 4 : 0);
+    expect(stdout).not.toContain("PRIVATE_VALUE");
+    for (const event of events)
+      expect(event).toMatchObject({
+        env: deployment,
+        auth_state: "unknown",
+        auth_kind: "unknown",
+        identity_coverage: "not_collected",
+      });
+    expect(events.find((event) => event.route_id === "gateway.health")?.request_id).toBe(requestId);
   } finally {
     client.abort();
     child.kill("SIGKILL");

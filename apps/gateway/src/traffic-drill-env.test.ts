@@ -39,3 +39,31 @@ it("is off by default and rejects incomplete Test activation", async () => {
   vi.stubEnv("OD_TRAFFIC_DRILL_GRANT_PASSWORD", "a".repeat(64));
   expect(valid.readTrafficDrillSettings()).toBeUndefined();
 });
+
+it.each([
+  ["prod", "1", "prod"],
+  ["prod", "true", undefined],
+  ["prod", " 1", undefined],
+  ["prod", undefined, undefined],
+  ["test", "0", "test"],
+  ["staging", "1", undefined],
+  ["gr-a", "1", undefined],
+  ["production", "1", undefined],
+  ["", "1", undefined],
+] as const)("binds observation to deployment %s and opt-in %s", async (target, flag, expected) => {
+  vi.stubEnv("OD_PROD_HTTP_OBSERVATION", flag);
+  const env = await settings(target, undefined);
+  expect(env.observationEnv).toBe(expected);
+  expect(env.readMetricsPort(8787)).toBe(expected ? 8080 : undefined);
+  expect(env.testTrafficDrillRequested).toBe(false);
+});
+
+it("keeps the production metrics listener separate and the Test drill off", async () => {
+  vi.stubEnv("OD_PROD_HTTP_OBSERVATION", "1");
+  const env = await settings("prod", "1");
+  expect(env.readTrafficDrillSettings()).toBeUndefined();
+  expect(env.readMetricsPort(8787)).toBe(8080);
+  expect(() => env.readMetricsPort(8080)).toThrow("distinct from PORT");
+  vi.stubEnv("OD_METRICS_PORT", "65536");
+  expect(() => env.readMetricsPort(8787)).toThrow("valid port");
+});

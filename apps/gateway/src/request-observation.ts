@@ -10,6 +10,7 @@ import {
   matchedRoute,
   type SpecialRoute,
 } from "./request-routes.ts";
+import { proxyBackend, requestSurface, routeGroup } from "./http-dimensions.ts";
 import { statusBucket } from "./request-status.ts";
 import { classifyClient } from "./client-classifier.ts";
 import type { GatewayMetrics } from "./gateway-metrics.ts";
@@ -21,6 +22,9 @@ import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 type Outcome = "completed" | "aborted" | "stream_error";
 interface RequestFacts {
   requestId: string;
+  surface: string;
+  backend: string;
+  stream: boolean;
   intent: ReturnType<typeof routeIntent>;
   client: ReturnType<typeof classifyClient>;
   route: ReturnType<typeof matchedRoute>;
@@ -61,6 +65,11 @@ export function noteGatewayIngress(
   if (facts) {
     if (observeIdentity) facts.observeIdentity = observeIdentity;
     facts.intent = routeIntent(c.req.path, c.req.method, html(), originalPath, contract);
+    facts.surface = requestSurface(
+      originalPath,
+      facts.intent.route_namespace,
+      facts.intent.product,
+    );
     facts.client = classifyClient(c.req.path, facts.intent.route_namespace, (name) =>
       c.req.header(name),
     );
@@ -99,11 +108,19 @@ export function noteGatewayDrillFault(c: Context, documentRouteEnabled: boolean)
     facts.route = matchedRoute("/motion-api/*");
 }
 
-export function noteUpstreamResponse(c: Context, status: number | null) {
+export function noteProxyTarget(c: Context, product: string) {
+  const facts = pending.get(c.env?.outgoing);
+  if (facts) facts.backend = proxyBackend(product);
+}
+
+export function noteUpstreamResponse(c: Context, upstream: Response | null) {
   const facts = pending.get(c.env?.outgoing);
   if (facts) {
-    facts.upstreamStatus = status;
-    facts.upstreamFailed = status === null;
+    facts.stream = /^text\/event-stream(?:\s*;|$)/iu.test(
+      upstream?.headers.get("content-type") ?? "",
+    );
+    facts.upstreamStatus = upstream?.status ?? null;
+    facts.upstreamFailed = upstream === null;
   }
 }
 
@@ -164,10 +181,11 @@ export function finishPendingRequests() {
 export function observeRequest(
   request: IncomingMessage,
   response: ServerResponse,
+  mode: { env: "test"; drill?: TrafficSink | undefined } | { env: "prod" },
   release: string | undefined,
   metrics?: GatewayMetrics,
-  drill?: TrafficSink,
 ) {
+  const drill = mode.env === "test" ? mode.drill : undefined;
   metrics?.admit();
   const started = performance.now();
   const startedAtMs = Date.now();
@@ -182,6 +200,9 @@ export function observeRequest(
   const intent = routeIntent(path, request.method);
   const facts: RequestFacts = {
     requestId,
+    surface: requestSurface(path, intent.route_namespace, intent.product),
+    backend: "gateway",
+    stream: false,
     eventTimeMs: startedAtMs,
     trafficEnabled: !!drill,
     intent,
@@ -207,7 +228,10 @@ export function observeRequest(
     const event = {
       schema_version: 1,
       event: "http_request_completed",
-      env: "test",
+      env: mode.env,
+      surface: facts.surface,
+      backend: facts.backend,
+      route_group: routeGroup(facts.route.route_id, facts.intent, facts.stream, path),
       service: "od-gateway",
       host_group: host,
       release: release ?? null,
@@ -304,6 +328,7 @@ export function observeRequest(
         );
     }
     const eligibleIdentity =
+      mode.env === "test" &&
       allowIdentity &&
       outcome === "completed" &&
       event.error_origin === "gateway" &&
