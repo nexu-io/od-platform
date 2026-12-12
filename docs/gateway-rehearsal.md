@@ -62,17 +62,37 @@ and fails closed on missing prerequisites.
 This is an opt-in check for the later platform migration, not a gate on the
 standalone Game release. Keep all probes on fixed Test or private staging.
 
-In addition to the original HTTP and Motion bookmark checks, use
-`OD_REHEARSAL_GAME_MODE=platform` or `standalone` with
-`OD_REHEARSAL_GAME_DEEP_LINK=/game/<approved-path>`. The deep link must come from
-the approved Game route contract. Both modes require an artifact-approved,
-product-specific visible `OD_REHEARSAL_GAME_READY_SELECTOR`. Platform mode requires registry membership,
-the expected shell digest, an actual Game mount and preserved query/fragment
-on canonical and legacy bookmarks. Standalone mode requires the canonical
-URLs to stay unchanged, no shell release or shell frame, and the ready marker.
-Platform mode requires split phase. The registry membership check runs during
-split phase. Without a Game mode
-the original Motion-owned /game HTTP contract remains in effect.
+Set `OD_REHEARSAL_GAME_MODE=platform` or `standalone` and point
+`OD_REHEARSAL_GAME_MANIFEST` at an independently approved JSON file (absolute
+or repository relative). Supply both inputs together. With neither set, the
+original Motion-owned `/game` check remains in effect. A missing or incomplete
+manifest fails the selected Game run before any requests.
+
+The [contract tests](../e2e/tests/game-entry.spec.ts) show both file shapes.
+The examples are synthetic. For a real pass, use the product owner's approved
+paths and visible markers, set `artifact` to `real` and retain the approval with
+the results. A registry advertising the Game fixture only matches `fixture`.
+
+- Set `mode` to match the selected mode. Set `home` to the expected registry
+  home and `root` to the canonical Game path. Include the root and at least one
+  approved deep link in `entries`.
+- Each entry gives a unique `path`, its final `owner`, first HTTP `status`,
+  final browser `target` and a visible `marker` (a class, ID or double-quoted
+  data-testid selector). A 301 also needs the exact relative `location`.
+  Set `via` on each 301 to `motion` for a direct Motion redirect with no
+  release header or `gateway` for a proxied redirect carrying the approved
+  digest. Omit query strings and fragments. The rehearsal adds and checks both.
+- Platform requires split phase, Game at `/game/app`, and a home of
+  `/game/app` or `/motion/explore`. Game documents have owner `game` and
+  status 200. Include all three retained Motion paths with owner `motion`.
+  `/game` returns 301 to `/studios/game`. Both `/studios/game` and
+  `/motion/studios/game` return 200. All three end at `/motion/studios/game`.
+  Use the same mapping for any additional legacy suffixes.
+- Standalone accepts `/game` or `/game/app` as root. Its entries have owner
+  `standalone`, status 200, unchanged URLs and no shell frame or release.
+  Split phase also checks that Game is absent from the registry and that
+  the home remains `/motion/explore`. With root `/game/app`, split phase
+  retains the original direct Motion 301 check for `/game`.
 
 For fixed Test split phase set `OD_REHEARSAL_QA_FIXTURES` (required in strict mode) to a private file supplied by the
 QA fixture owner, with exactly two separately authorized synthetic accounts:
