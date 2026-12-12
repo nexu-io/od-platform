@@ -34,6 +34,7 @@ for (const path of ["/motion/explore", `/motion/editor/${encodeURIComponent(proj
         return { href, entry, crossOrigin, appliedMode: link?.crossOrigin };
       });
     });
+    expect(styles.some(({ entry }) => entry)).toBe(true);
     expect(styles.some(({ entry }) => !entry)).toBe(true);
     for (const { href, entry, crossOrigin, appliedMode } of styles) {
       expect(crossOrigin, href).toBe(entry ? null : "anonymous");
