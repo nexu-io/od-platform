@@ -6,6 +6,9 @@ import { boundedRouteId } from "./request-routes.ts";
 import type { TrafficDrillResult } from "./traffic-drill.ts";
 
 interface MetricEvent {
+  surface: string;
+  backend: string;
+  route_group: string;
   product: string;
   route_id: string;
   route_namespace: string;
@@ -92,12 +95,35 @@ function renderHistogram(name: string, key: string, value: HistogramValue) {
     `${name}_count{${key}} ${value.count}`,
   ];
 }
+const surfaces = new Set(["game", "motion", "design", "shell"]);
+const backends = new Set(["game", "motion", "design", "amr", "gateway"]);
+const routeGroups = new Set(["document", "api", "stream", "mcp", "auth", "preview", "asset"]);
+
+function opsKey(event: MetricEvent, statusClass: string) {
+  const surface = surfaces.has(event.surface) ? event.surface : "other";
+  const backend = backends.has(event.backend) ? event.backend : "other";
+  const group = routeGroups.has(event.route_group) ? event.route_group : "other";
+  const outcome =
+    event.outcome === "completed" || event.outcome === "stream_error" ? event.outcome : "aborted";
+  return `surface="${surface}",backend="${backend}",route_group="${group}",outcome="${outcome}",status_class="${statusClass === "other" ? "none" : statusClass}"`;
+}
+
+function recordDuration(values: Map<string, HistogramValue>, key: string, durationMs: number) {
+  let value = values.get(key);
+  if (!value) {
+    value = { count: 0, sum: 0, hits: buckets.map(() => 0) };
+    values.set(key, value);
+  }
+  observeHistogram(value, durationMs);
+}
+
 export class GatewayMetrics {
   private admitted = 0;
   private byRoute = new Counters();
   private classified = new Counters();
   private evidence = new Counters();
   private earlyClose = new Counters();
+  private operations = new Map<string, HistogramValue>();
   private duration = new Map<string, HistogramValue>();
   private flagDuration = new Map<"admission" | "evaluation", HistogramValue>();
   private drill = new Counters();
@@ -166,12 +192,8 @@ export class GatewayMetrics {
         : "other";
     const histogramRoute = histogramRoutes.has(route) ? route : "other";
     const histogramKey = `${serviceLabel},route_id="${histogramRoute}",method="${method === "GET" ? "GET" : "other"}",status_class="${statusClass}"`;
-    let value = this.duration.get(histogramKey);
-    if (!value) {
-      value = { count: 0, sum: 0, hits: buckets.map(() => 0) };
-      this.duration.set(histogramKey, value);
-    }
-    observeHistogram(value, event.duration_ms);
+    recordDuration(this.duration, histogramKey, event.duration_ms);
+    recordDuration(this.operations, opsKey(event, statusClass), event.duration_ms);
   }
 
   render() {
@@ -190,6 +212,13 @@ export class GatewayMetrics {
       `# TYPE ${name} histogram`,
     ];
     for (const [key, value] of this.duration) rows.push(...renderHistogram(name, key, value));
+    rows.push("# TYPE od_ops_http_requests_total counter");
+    for (const [key, value] of this.operations)
+      rows.push(`od_ops_http_requests_total{${key}} ${value.count}`);
+    const opsDuration = "od_ops_http_duration_seconds";
+    rows.push(`# TYPE ${opsDuration} histogram`);
+    for (const [key, value] of this.operations)
+      rows.push(...renderHistogram(opsDuration, key, value));
     if (this.flagDuration.size) {
       const flagName = "od_feature_duration_seconds";
       rows.push(`# TYPE ${flagName} histogram`);
@@ -211,7 +240,7 @@ export class GatewayMetrics {
   }
 }
 
-export function listenMetrics(metrics: GatewayMetrics, port: number) {
+export function listenMetrics(metrics: GatewayMetrics, port: number, env: "prod" | "test") {
   const server = createServer((request, response) => {
     if (request.method !== "GET" || request.url !== "/metrics") {
       response.writeHead(404).end();
@@ -224,6 +253,7 @@ export function listenMetrics(metrics: GatewayMetrics, port: number) {
     response.end(metrics.render());
   });
   server.on("error", () => console.warn("od-platform gateway: metrics listener unavailable"));
-  server.listen(port);
+  if (env === "test") server.listen(port);
+  else server.listen(port, "127.0.0.1");
   return server;
 }

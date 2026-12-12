@@ -305,7 +305,7 @@ Test verification, external audit delivery and the approval/activation gate;
 review network access, PITR restore, deletion protection and rollout recovery.
 No production table or runtime enablement is included here.
 
-### Fixed Test traffic observation
+### Gateway HTTP observation
 
 The gateway emits one privacy-minimized completion event per admitted HTTP request
 in `OD_DEPLOYMENT_ENV=test`. Classifier version 1 gives priority to known health-probe
@@ -318,9 +318,46 @@ Unknown/auth/identity coverage is explicit; no raw UA, IP, path, query or cookie
 The gateway generates a per-request `X-OD-Request-Id` for correlation at the origin,
 not a visitor identifier or a new request count for cache hits.
 
-Set `OD_METRICS_PORT` to a valid port distinct from `PORT` to enable the Test-only
-scraper listener at `GET /metrics` (fixed Test: 8080, not the gateway Service).
-The two completion counters are alternative views of the same attempts; do not sum them.
+The platform gateway team owns the permanent deployment setting
+`OD_PROD_HTTP_OBSERVATION`. Only the exact pair `OD_DEPLOYMENT_ENV=prod` and
+`OD_PROD_HTTP_OBSERVATION=1` enables production observation. Leave the switch unset
+until separate approval. Remove it and restart to disable. Other environments
+besides fixed Test and opted-in production ignore the metrics port and emit no
+completion events. The production observer generates a fresh request ID, replaces
+incoming IDs on proxy requests and echoes it on responses. It keeps authentication
+unknown and cannot activate Test session verification, consent or traffic drills.
+
+The v1 `http_request_completed` JSON line on stdout retains the existing fields and
+adds `surface`, `backend` and `route_group`. A surface describes the requested studio
+or product. The backend identifies the proxy destination, including failed attempts,
+or `gateway` for locally handled requests. For example, a legacy Game page can use
+Motion as its backend. Shared MCP traffic has surface `other` until the gateway can
+verify a product. MCP takes precedence over SSE. Other upstream event streams use
+`stream`. Client classes include health probes, CLI and tools. No class proves
+identity or eligibility.
+
+Set `OD_METRICS_PORT` to a decimal port distinct from `PORT` for `GET /metrics`.
+An invalid or unavailable port leaves HTTP serving and logs running. Fixed Test
+is configured to scrape port 8080 separately from the gateway Service. Production binds
+only to `127.0.0.1`. Preserve the existing `od_http_*` views. The additional
+`od_ops_http_requests_total` counter and `od_ops_http_duration_seconds` histogram
+use only surface, backend, route_group, outcome and status_class. Sum within one
+view. A client abort or stream error can follow a 2xx response. An abort before
+headers has null status and class `none`.
+
+#### Infrastructure handoff
+
+- Keep the Test chart switch scoped to Test. For approved production, provide a
+  trusted pod-local collector for loopback scraping. Restrict collection and
+  forwarding to authorized workloads. Keep the port out of Services and ingress.
+- Allowlist gateway completion lines in Alloy for restricted Loki storage. Bind
+  deployment, service, instance and region from trusted target metadata. Reject
+  mismatches. Keep request IDs and release digests out of index and metric labels.
+- Verify each replica independently with a synthetic request, its matching log and
+  a counter and histogram increment. Check denied public scrapes and alert on
+  missing targets or absent logs. Reconcile admission with completions allowing
+  for in-flight requests and counter resets. Direct product traffic bypassing this
+  gateway needs its own collection.
 
 ### Game fixture (fixed Test or isolated staging)
 

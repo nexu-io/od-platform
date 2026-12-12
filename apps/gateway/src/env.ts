@@ -148,8 +148,13 @@ function readPreconnectOrigins(): string[] {
   });
 }
 
+export const observationEnv =
+  deployment === "test" || (deployment === "prod" && process.env.OD_PROD_HTTP_OBSERVATION === "1")
+    ? deployment
+    : undefined;
+
 export function readMetricsPort(port: number): number | undefined {
-  if (deployment !== "test" || process.env.OD_METRICS_PORT === undefined) return;
+  if (!observationEnv || process.env.OD_METRICS_PORT === undefined) return;
   const value = process.env.OD_METRICS_PORT;
   const parsed = Number(value);
   if (/^[1-9][0-9]{0,4}$/u.test(value) && parsed <= 65_535 && parsed !== port) return parsed;

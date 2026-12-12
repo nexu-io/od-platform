@@ -55,6 +55,7 @@ import {
   noteGatewayDrillFault,
   noteGatewayIngress,
   noteGatewayRoute,
+  noteProxyTarget,
   noteUpstreamResponse,
 } from "./request-observation.ts";
 import {
@@ -519,6 +520,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     noteGatewayRoute(c, undefined, product);
     if (fixtureEnabled && product === GAME_PRODUCT && serviceUrl === GAME_FIXTURE_ORIGIN)
       return gameFixtureResponse(c.req.raw);
+    noteProxyTarget(c, product);
     const allowedSharedCookie = sharedSessionCookies.get(product);
     const isolatedPrefix = isolatedCookies.get(product);
     const permitsIsolatedCookie = (pair: string) => {
@@ -586,7 +588,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       clearTimeout(timer);
     }
 
-    noteUpstreamResponse(c, response.status);
+    noteUpstreamResponse(c, response);
     stripPrPreviewResponse(response.headers);
     if (product === DESIGN_PRODUCT) response.headers.delete("set-cookie");
     scopeCookies(

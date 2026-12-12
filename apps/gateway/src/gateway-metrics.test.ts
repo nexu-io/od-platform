@@ -6,6 +6,9 @@ import { expect, it } from "vitest";
 import { GatewayMetrics, listenMetrics } from "./gateway-metrics.ts";
 
 const base = {
+  surface: "motion",
+  backend: "motion",
+  route_group: "api",
   product: "motion",
   route_id: "proxy.api",
   route_namespace: "motion_api",
@@ -33,6 +36,8 @@ it("counts each completion in both bounded views and records duration/early-clos
     "od_http_requests_total",
     "od_http_classified_requests_total",
     "od_http_request_duration_seconds_count",
+    "od_ops_http_duration_seconds_count",
+    "od_ops_http_requests_total",
   ])
     expect(
       samples(metrics, name)
@@ -41,6 +46,14 @@ it("counts each completion in both bounded views and records duration/early-clos
     ).toBe(2);
   expect(metrics.render()).toContain('od_http_admitted_total{service="od-gateway"} 2');
   expect(metrics.render()).toContain('outcome="aborted"} 1');
+  const labels =
+    'surface="motion",backend="motion",route_group="api",outcome="aborted",status_class="none"';
+  expect(samples(metrics, "od_ops_http_requests_total")).toContain(
+    `od_ops_http_requests_total{${labels}} 1`,
+  );
+  expect(samples(metrics, "od_ops_http_duration_seconds_sum")).toContain(
+    `od_ops_http_duration_seconds_sum{${labels}} 0.03`,
+  );
   const buckets = samples(metrics, "od_http_request_duration_seconds_bucket").filter((line) =>
     line.includes('status_class="2xx"'),
   );
@@ -51,7 +64,16 @@ it("does not create series from raw request attributes or forbidden client/group
   const metrics = new GatewayMetrics();
   for (let i = 0; i < 10000; i++) {
     const raw = `FAKE_PRIVATE_${i}`;
-    const attributes = { route_namespace: raw, route_id: raw, product: raw, method: raw };
+    const attributes = {
+      route_namespace: raw,
+      route_id: raw,
+      product: raw,
+      method: raw,
+      surface: raw,
+      backend: raw,
+      route_group: raw,
+      outcome: raw,
+    };
     metrics.complete({
       ...base,
       ...attributes,
@@ -63,7 +85,15 @@ it("does not create series from raw request attributes or forbidden client/group
   metrics.complete({ ...base, route_namespace: "shell", client_type: "cli" });
   expect(metrics.render()).not.toContain("FAKE_PRIVATE");
   expect(metrics.render()).not.toContain('client_type="cli"');
-  expect(metrics.render().split("\n").length).toBeLessThan(50);
+  expect(samples(metrics, "od_ops_http_requests_total")).toHaveLength(2);
+  expect(samples(metrics, "od_ops_http_duration_seconds_count")).toHaveLength(2);
+  expect(samples(metrics, "od_http_request_duration_seconds_count")).toHaveLength(2);
+  expect(
+    metrics
+      .render()
+      .split("\n")
+      .filter((line) => !line.includes("od_ops_")).length,
+  ).toBeLessThan(50);
 });
 
 it.each([
@@ -88,9 +118,10 @@ it.each([
 
 it("serves only the separate scraper endpoint without admitting scrape traffic", async () => {
   const metrics = new GatewayMetrics();
-  const server = listenMetrics(metrics, 0);
+  const server = listenMetrics(metrics, 0, "prod");
   try {
     await once(server, "listening");
+    expect((server.address() as AddressInfo).address).toBe("127.0.0.1");
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const request = (path: string) =>
       new Promise<IncomingMessage>((resolve, reject) =>

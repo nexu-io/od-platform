@@ -18,6 +18,7 @@ import {
   motionStore,
   readPort,
   readMetricsPort,
+  observationEnv,
   readFeatureSettings,
   readStatisticsConsentSettings,
   readVisitorConsentSettings,
@@ -212,11 +213,20 @@ const app = createGateway({
 });
 if (preview) startPreviewCleanup(preview);
 const metricsServer =
-  metrics && metricsPort !== undefined ? listenMetrics(metrics, metricsPort) : undefined;
+  metrics && metricsPort !== undefined && observationEnv
+    ? listenMetrics(metrics, metricsPort, observationEnv)
+    : undefined;
 const handleRequest = getRequestListener(app.fetch);
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const server = createServer((request, response) => {
-  if (deployment === "test") observeRequest(request, response, releaseId, metrics, drill?.store);
+  if (observationEnv)
+    observeRequest(
+      request,
+      response,
+      observationEnv === "test" ? { env: "test", drill: drill?.store } : { env: "prod" },
+      releaseId,
+      metrics,
+    );
   const { socket } = request;
   let requests = requestsBySocket.get(socket);
   if (!requests) {
@@ -247,7 +257,7 @@ process.on("SIGTERM", () => {
     metricsServer?.closeAllConnections();
     metricsServer?.close();
     const exit = () => {
-      if (deployment === "test") process.stdout.write("", () => process.exit(error ? 1 : 0));
+      if (observationEnv) process.stdout.write("", () => process.exit(error ? 1 : 0));
       else process.exit(error ? 1 : 0);
     };
     if (drill)

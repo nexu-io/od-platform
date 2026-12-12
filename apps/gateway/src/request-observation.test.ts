@@ -37,7 +37,7 @@ async function observed(
   const app = createGateway({ registry, ...options });
   const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
   const server = createServer((incoming, response) => {
-    observeRequest(incoming, response, undefined, metrics, drill);
+    observeRequest(incoming, response, { env: "test", drill }, undefined, metrics);
     return handle(incoming, response);
   }).listen(0, "127.0.0.1");
   try {
@@ -185,12 +185,56 @@ it.each(["disconnect", "stream_error"])("finalizes pipelined responses on %s", a
                 { outcome: "stream_error", status: 200 },
               ];
         await vi.waitFor(() => expect(events()).toMatchObject(expected));
+        expect(events().map((event) => event.backend)).toEqual(["motion", "motion"]);
       } finally {
         client.destroy();
         first.resolve(new Response("fixture"));
         second.resolve(new Response("fixture"));
       }
     },
+  );
+});
+
+it("separates the requested surface from the handling backend without using raw labels", async () => {
+  const metrics = new GatewayMetrics();
+  await observed(
+    {
+      registry: {
+        products: [...registry.products, { name: "game", serviceUrl: "http://game.internal" }],
+      },
+      fetch: async (req) =>
+        new Response("fixture", {
+          headers: {
+            "Content-Type": req.url.endsWith("/events")
+              ? "text/event-stream; charset=utf-8"
+              : "text/plain",
+          },
+        }),
+    },
+    async (base, events) => {
+      for (const path of [
+        "/api/game/events",
+        "/studios/game/play",
+        "/api/design/private",
+        "/mcp",
+        "/auth/game/me",
+        "/healthz",
+      ])
+        await request(base + path);
+      expect(events().map((event) => [event.surface, event.backend, event.route_group])).toEqual([
+        ["game", "game", "stream"],
+        ["game", "motion", "document"],
+        ["design", "gateway", "api"],
+        ["other", "motion", "mcp"],
+        ["game", "game", "auth"],
+        ["shell", "gateway", "other"],
+      ]);
+      expect(metrics.render()).toContain(
+        'surface="game",backend="game",route_group="stream",outcome="completed",status_class="2xx"',
+      );
+    },
+    undefined,
+    metrics,
   );
 });
 
