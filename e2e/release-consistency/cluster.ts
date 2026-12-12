@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, type APIRequestContext } from "@playwright/test";
+import { expect, type APIRequestContext, type APIResponse } from "@playwright/test";
 import { RELEASE_DIGEST, RELEASE_HEADER } from "../../registry/release.ts";
 import { localArchiveEnv, releaseConsistency } from "../env.ts";
 
@@ -257,22 +257,19 @@ export async function createCluster(http: APIRequestContext) {
   }
 
   async function checkAssets(keep: readonly Version[] = ["A", "B"]) {
+    const start = performance.now();
     const all = Object.assign(
       {},
       ...keep.map((version) => release(version).manifest.assets),
     ) as Record<string, string>;
     for (const slot of [0, 1] as const) {
-      for (const [key, expected] of Object.entries(all)) {
-        const response = await http.get(direct(slot, key));
-        expect(response.status(), key).toBe(200);
-        expect(response.headers()[RELEASE_HEADER], key).toBe(release(versions.get(slot)!).digest);
-        const hash = createHash("sha256")
-          .update(await response.body())
-          .digest("hex");
-        expect(hash, key).toBe(expected);
-      }
+      await checkReplicaAssets(all, release(versions.get(slot)!).digest, (key) =>
+        http.get(direct(slot, key)),
+      );
     }
-    console.log(`Verified ${Object.keys(all).length} immutable assets on both replicas`);
+    console.log(
+      `Verified ${Object.keys(all).length} immutable assets on both replicas in ${Math.round(performance.now() - start)} ms`,
+    );
     return Object.keys(all).length;
   }
 
@@ -319,4 +316,28 @@ export async function createCluster(http: APIRequestContext) {
     checkVersions,
     close,
   };
+}
+
+export async function checkReplicaAssets(
+  assets: Record<string, string>,
+  digest: string,
+  read: (key: string) => Promise<Pick<APIResponse, "status" | "headers" | "body">>,
+) {
+  const entries = Object.entries(assets);
+  const batchSize = 4;
+  for (let index = 0; index < entries.length; index += batchSize) {
+    const results = await Promise.allSettled(
+      entries.slice(index, index + batchSize).map(async ([key, expected]) => {
+        const response = await read(key);
+        expect(response.status(), key).toBe(200);
+        expect(response.headers()[RELEASE_HEADER], key).toBe(digest);
+        const hash = createHash("sha256")
+          .update(await response.body())
+          .digest("hex");
+        expect(hash, key).toBe(expected);
+      }),
+    );
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
 }
