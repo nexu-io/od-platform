@@ -11,6 +11,7 @@ on:
       - "packages/shell-sdk/**"
       - "compose/**"
       - "scripts/compose-motion*"
+      - "scripts/fetch-motion-ci.sh"
       - "e2e/motion-smoke/**"
       - ".github/workflows/compat-matrix.yml"
   workflow_dispatch:
@@ -57,12 +58,10 @@ jobs:
           fi
           shell=$(jq -er '.previousShellCommit | select(test("^[0-9a-f]{40}$"))' compose/compat-matrix.json)
           printf 'motion=%s\nshell=%s\n' "$motion" "$shell" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: nexu-io/openmotion
-          ref: ${{ steps.pins.outputs.motion }}
-          path: .cache/openmotion
-          persist-credentials: false
+      - name: Fetch the pinned public Motion commit anonymously
+        env:
+          MOTION_COMMIT: ${{ steps.pins.outputs.motion }}
+        run: bash scripts/fetch-motion-ci.sh "$MOTION_COMMIT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.previousShell
         with:
@@ -72,8 +71,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .cache/openmotion/.node-version
-          cache: npm
-          cache-dependency-path: .cache/openmotion/package-lock.json
+          package-manager-cache: false
       - name: Build Motion package
         working-directory: .cache/openmotion
         run: |
