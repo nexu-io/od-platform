@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Internal operations evidence v1",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "event_time_ms",
+    "env",
+    "region",
+    "service",
+    "app",
+    "surface",
+    "operation",
+    "release",
+    "request_id",
+    "workspace_ref",
+    "operation_ref",
+    "kind"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "event_id": { "$ref": "#/$defs/ref" },
+    "event_time_ms": { "$ref": "#/$defs/instant" },
+    "env": { "enum": ["test", "staging", "prod"] },
+    "region": { "type": "string", "pattern": "^[a-z]{2}-[a-z]{2,12}-[1-9][0-9]?$" },
+    "service": { "type": "string" },
+    "app": { "enum": ["game", "motion", "design"] },
+    "surface": { "enum": ["game", "motion", "design", "shell", "other"] },
+    "operation": {
+      "enum": ["open", "play", "generate", "save", "preview", "publish", "export", "tool"]
+    },
+    "release": { "anyOf": [{ "$ref": "#/$defs/digest" }, { "const": "unknown" }] },
+    "request_id": { "$ref": "#/$defs/ref" },
+    "workspace_ref": { "$ref": "#/$defs/ref" },
+    "operation_ref": { "$ref": "#/$defs/ref" },
+    "kind": { "enum": ["attempt", "terminal", "settlement", "readback"] }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/attempt" },
+    { "$ref": "#/$defs/terminal" },
+    { "$ref": "#/$defs/settlement" },
+    { "$ref": "#/$defs/readback" }
+  ],
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "optionalRef": { "anyOf": [{ "$ref": "#/$defs/ref" }, { "type": "null" }] },
+    "digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "instant": { "type": "integer", "minimum": 1000000000000, "maximum": 9999999999999 },
+    "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "optionalCount": { "anyOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+    "match": { "enum": ["pass", "fail", "unknown", "N/A"] },
+    "producer": {
+      "type": "object",
+      "oneOf": [
+        {
+          "properties": {
+            "app": { "const": "game" },
+            "service": { "enum": ["game", "game-worker"] }
+          }
+        },
+        {
+          "properties": {
+            "app": { "const": "motion" },
+            "service": { "enum": ["motion", "motion-worker"] }
+          }
+        },
+        {
+          "properties": {
+            "app": { "const": "design" },
+            "service": { "enum": ["design", "design-worker"] }
+          }
+        }
+      ]
+    },
+    "attempt": {
+      "type": "object",
+      "$ref": "#/$defs/producer",
+      "required": [
+        "eligibility",
+        "deadline_ms",
+        "project_ref",
+        "task_ref",
+        "billing_expected",
+        "cohort",
+        "release_generation"
+      ],
+      "properties": {
+        "kind": { "const": "attempt" },
+        "service": { "enum": ["game", "motion", "design"] },
+        "eligibility": { "enum": ["eligible", "ineligible", "unknown"] },
+        "deadline_ms": { "$ref": "#/$defs/instant" },
+        "project_ref": { "$ref": "#/$defs/optionalRef" },
+        "task_ref": { "$ref": "#/$defs/optionalRef" },
+        "billing_expected": { "type": ["boolean", "null"] },
+        "cohort": { "enum": ["stable", "candidate", "synthetic", "unknown", null] },
+        "release_generation": { "$ref": "#/$defs/optionalCount" }
+      }
+    },
+    "terminal": {
+      "type": "object",
+      "$ref": "#/$defs/producer",
+      "required": ["job_ref", "result", "reason", "queue_ms", "artifact_ref", "revision", "digest"],
+      "properties": {
+        "kind": { "const": "terminal" },
+        "job_ref": { "$ref": "#/$defs/optionalRef" },
+        "result": { "enum": ["succeeded", "failed", "cancelled", "timed_out"] },
+        "reason": {
+          "enum": ["cancelled", "timeout", "rejected", "dependency", "internal", "unknown", null]
+        },
+        "queue_ms": { "$ref": "#/$defs/optionalCount" },
+        "artifact_ref": { "$ref": "#/$defs/optionalRef" },
+        "revision": { "$ref": "#/$defs/optionalCount" },
+        "digest": { "anyOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] }
+      }
+    },
+    "settlement": {
+      "type": "object",
+      "required": [
+        "authz_revision",
+        "execution_workspace_ref",
+        "charge_ref",
+        "ledger_revision",
+        "settlement_state",
+        "idempotency_ref"
+      ],
+      "properties": {
+        "kind": { "const": "settlement" },
+        "service": { "const": "amr" },
+        "authz_revision": { "$ref": "#/$defs/count" },
+        "execution_workspace_ref": { "$ref": "#/$defs/ref" },
+        "charge_ref": { "$ref": "#/$defs/optionalRef" },
+        "ledger_revision": { "$ref": "#/$defs/optionalCount" },
+        "settlement_state": { "enum": ["committed", "released", "reversed", "exempt", "pending"] },
+        "idempotency_ref": { "$ref": "#/$defs/ref" }
+      }
+    },
+    "readback": {
+      "type": "object",
+      "required": ["artifact_match", "acl_match", "ledger_match", "writer_match", "evidence_ref"],
+      "properties": {
+        "kind": { "const": "readback" },
+        "service": { "const": "od-readback" },
+        "artifact_match": { "$ref": "#/$defs/match" },
+        "acl_match": { "$ref": "#/$defs/match" },
+        "ledger_match": { "$ref": "#/$defs/match" },
+        "writer_match": { "$ref": "#/$defs/match" },
+        "evidence_ref": { "$ref": "#/$defs/ref" }
+      }
+    }
+  }
+}
