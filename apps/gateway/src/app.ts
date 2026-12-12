@@ -326,11 +326,14 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         products: publicRegistry.products.filter(({ name }) => name !== DESIGN_PRODUCT),
       }
     : publicRegistry;
+  const catalogueRead = (c: Context<GatewayEnv>) =>
+    routeContract.gameCatalogue && isGameCatalogueRead(c.req.method, new URL(c.req.url).pathname);
   const isPageNavigation = (c: Context<GatewayEnv>) =>
     !!options.shellDir &&
     c.req.method === "GET" &&
     c.req.header("Sec-Fetch-Dest") === "document" &&
     acceptsHtml(c.req.header("Accept")) &&
+    !catalogueRead(c) &&
     !gatewayOwnsPath(c.req.path, prefixes) &&
     !migration.paths.includes(c.req.path);
   const unavailableDocument = withReleaseMeta(unavailablePage, options.releaseId);
@@ -529,8 +532,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     const allowedSharedCookie = sharedSessionCookies.get(product);
     const isolatedPrefix = isolatedCookies.get(product);
     const incoming = new URL(c.req.url);
-    const catalogue =
-      product === GAME_PRODUCT && isGameCatalogueRead(c.req.method, incoming.pathname);
+    const catalogue = product === GAME_PRODUCT && catalogueRead(c);
     const permitsIsolatedCookie = (pair: string) => {
       const name = cookieName(pair);
       if (catalogue && !isolatedPrefix) return pair.includes("=") && name === allowedSharedCookie;
@@ -615,9 +617,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
   if (routeContract.gameCatalogue)
     app.get(GAME_CATALOGUE_ROUTE, (c, next) =>
-      isGameCatalogueRead(c.req.method, new URL(c.req.url).pathname)
-        ? forward(c, GAME_PRODUCT)
-        : next(),
+      catalogueRead(c) ? forward(c, GAME_PRODUCT) : next(),
     );
   app.all(`${API_PATH}/:product/*`, (c) => {
     const product = c.req.param("product");

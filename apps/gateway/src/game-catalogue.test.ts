@@ -133,3 +133,25 @@ it("forwards only the declared shared session and prevents catalogue cookie writ
   expect(await result.json()).toBe("og_session=approved");
   expect(result.headers.has("set-cookie")).toBe(false);
 });
+
+it.each([true, false])(
+  "keeps catalogue errors JSON on document navigation when draining is %s",
+  async (draining) => {
+    const gateway = createGateway({
+      registry,
+      shellDir: "unused",
+      isDraining: () => draining,
+      fetch: async () => {
+        throw new Error("unavailable");
+      },
+    });
+    const result = await gateway.request(catalogue, {
+      headers: { Accept: "text/html", "Sec-Fetch-Dest": "document" },
+    });
+    expect(result.status).toBe(draining ? 503 : 502);
+    expect(result.headers.get("content-type")).toContain("application/json");
+    expect(await result.json()).toMatchObject({
+      error: draining ? "gateway_draining" : "upstream_unavailable",
+    });
+  },
+);
