@@ -197,3 +197,27 @@ it.each([
     /must be/u,
   );
 });
+
+it("replaces identical cached campaigns across releases and revalidates within a release", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "od-campaigns-"));
+  tempDirs.push(directory);
+  const campaignsPath = join(directory, "campaigns.json");
+  await writeFile(campaignsPath, JSON.stringify(payload(campaign)));
+  const read = (releaseId: string, tag = "") =>
+    createGateway({ registry: { products: [] }, campaignsPath, releaseId }).request(
+      CAMPAIGNS_PATH,
+      {
+        headers: { "If-None-Match": tag },
+      },
+    );
+  const previous = await read("previous");
+  const current = await read("current", previous.headers.get("etag")!);
+  expect(current.status).toBe(200);
+  expect(current.headers.get("x-od-release")).toBe("current");
+  expect(await current.text()).toBe(await previous.text());
+  const tag = current.headers.get("etag")!;
+  expect(tag).not.toBe(previous.headers.get("etag"));
+  const cached = await read("current", tag);
+  expect(cached.status).toBe(304);
+  expect(cached.headers.get("x-od-release")).toBe("current");
+});
