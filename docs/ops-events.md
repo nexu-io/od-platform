@@ -28,7 +28,8 @@ distinct from successful delivery within the original deadline.
 ## Compatibility
 
 Install readers first. Within v1, add only optional fields after readers accept them.
-For a semantic change, dual-write the current and preceding major versions with the
+Before rolling readers back, stop emitting the new fields and drain outstanding
+receipts. For a semantic change, dual-write the current and preceding major versions with the
 same event ID. Dispatch each version to its own validator. Quarantine unsupported
 versions. Deduplicate exact retries by environment, service, schema version and event
 ID. Different content under that key is a conflict. Compare common normalized fields
