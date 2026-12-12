@@ -79,7 +79,9 @@ the results. A registry advertising the Game fixture only matches `fixture`.
 - Each entry gives a unique `path`, its final `owner`, first HTTP `status`,
   final browser `target` and a visible `marker` (a class, ID or double-quoted
   data-testid selector). A 301 also needs the exact relative `location`.
-  Omit query strings and fragments. The rehearsal adds and checks both.
+  Set `via` on each 301 to `motion` for a direct Motion redirect with no
+  release header or `gateway` for a proxied redirect carrying the approved
+  digest. Omit query strings and fragments. The rehearsal adds and checks both.
 - Platform requires split phase, Game at `/game/app`, and a home of
   `/game/app` or `/motion/explore`. Game documents have owner `game` and
   status 200. Include all three retained Motion paths with owner `motion`.
@@ -89,7 +91,8 @@ the results. A registry advertising the Game fixture only matches `fixture`.
 - Standalone accepts `/game` or `/game/app` as root. Its entries have owner
   `standalone`, status 200, unchanged URLs and no shell frame or release.
   Split phase also checks that Game is absent from the registry and that
-  the home remains `/motion/explore`.
+  the home remains `/motion/explore`. With root `/game/app`, split phase
+  retains the original direct Motion 301 check for `/game`.
 
 For fixed Test split phase set `OD_REHEARSAL_QA_FIXTURES` (required in strict mode) to a private file supplied by the
 QA fixture owner, with exactly two separately authorized synthetic accounts:

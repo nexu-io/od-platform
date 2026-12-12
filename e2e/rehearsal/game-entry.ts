@@ -9,6 +9,7 @@ interface Entry {
   owner: "game" | "motion" | "standalone";
   status: 200 | 301;
   location?: string;
+  via?: "gateway" | "motion";
   target: string;
   marker: string;
 }
@@ -37,12 +38,13 @@ export function gameContract(mode: string | undefined, file: string | undefined)
   requireEntry(home === "/motion/explore" || (hosted && home === root));
   const paths = new Set<string>();
   let deep = false;
-  for (const { path, owner, status, location, target, marker } of entries) {
+  for (const { path, owner, status, location, via, target, marker } of entries) {
     requireEntry(
       typeof path === "string" &&
         !paths.has(path) &&
         !/\/(?:login|logout|callback)(?:\/|$)/iu.test(path),
     );
+    requireEntry(status === 301 ? via === "gateway" || via === MOTION_PRODUCT : via === undefined);
     paths.add(path);
     requireEntry(
       typeof marker === "string" && /^(?:[.#][\w-]+|\[data-testid="[\w-]+"\])$/u.test(marker),
@@ -98,7 +100,9 @@ export function checkEntryResponse(
   expect(status, entry.path).toBe(entry.status);
   expect(headers["cf-cache-status"], entry.path).not.toBe("HIT");
   const shell = entry.owner !== "standalone" && entry.status === 200;
-  expect(headers["x-od-release"], entry.path).toBe(shell ? digest : undefined);
+  expect(headers["x-od-release"], entry.path).toBe(
+    shell || entry.via === "gateway" ? digest : undefined,
+  );
   if (shell) expect(headers["cache-control"], entry.path).toContain("no-store");
   if (entry.location) expect(headers.location, entry.path).toBe(entry.location + gameSearch);
 }
@@ -120,7 +124,6 @@ export async function visitEntry(page: Page, origin: string, entry: Entry, diges
   const shell = entry.owner !== "standalone";
   expect(headers["x-od-release"], entry.path).toBe(shell ? digest : undefined);
   expect(headers["cf-cache-status"], entry.path).not.toBe("HIT");
-  await expect(page).toHaveURL(origin + entry.target + query);
   const release = page.locator('meta[name="od-release"]');
   const frame = page.locator(".od-frame");
   if (shell) {
@@ -137,6 +140,7 @@ export async function visitEntry(page: Page, origin: string, entry: Entry, diges
     await expect(release).toHaveCount(0);
     await expect(page.locator(entry.marker)).toBeVisible();
   }
+  await expect(page).toHaveURL(origin + entry.target + query);
 }
 
 export function redirectDocument(url: URL, preserveFragment: boolean) {

@@ -28,6 +28,7 @@ const hosted = {
       path: "/game",
       owner: "motion",
       status: 301,
+      via: "motion",
       location: "/studios/game",
       target,
       marker: ".studio",
@@ -90,7 +91,14 @@ test("checks the approved fixture home, artifact, release and exact legacy redir
   checkEntryResponse(contract.entries[0]!, 200, headers, "current");
   expect(() => checkEntryResponse(contract.entries[0]!, 200, headers, "other")).toThrow();
   const legacy = contract.entries[2]!;
-  checkEntryResponse(legacy, 301, { location: "/studios/game" + gameSearch }, "current");
+  const redirect = { location: "/studios/game" + gameSearch };
+  checkEntryResponse(legacy, 301, redirect, "current");
+  const proxied = { ...legacy, via: "gateway" as const };
+  checkEntryResponse(proxied, 301, { ...redirect, "x-od-release": "current" }, "current");
+  expect(() => checkEntryResponse(proxied, 301, redirect, "current")).toThrow();
+  expect(() =>
+    checkEntryResponse(legacy, 301, { ...redirect, "x-od-release": "current" }, "current"),
+  ).toThrow();
   expect(() =>
     checkEntryResponse(legacy, 301, { location: "/studios/game?t=2" }, "current"),
   ).toThrow();

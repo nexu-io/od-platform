@@ -151,7 +151,7 @@ test("rehearsal original HTTP ownership and API error contract", async ({ reques
     expect.soft(response.status(), path).toBe(status);
     expect.soft(response.headers()["x-od-release"], path).toBeUndefined();
   }
-  if (!rehearsal.gameMode) {
+  if (!gameEntry || (gameEntry.mode === "standalone" && gameEntry.root !== "/game")) {
     const game = await get(request, "/game");
     expect.soft(game.status(), "/game").toBe(301);
     expect.soft(game.headers()["x-od-release"], "/game").toBeUndefined();
@@ -369,6 +369,7 @@ async function readOnly(page: Page, origin: string, preserveFragment = false) {
       return route.abort();
     }
   });
+  return () => followed.clear();
 }
 
 async function registryHome(request: APIRequestContext) {
@@ -418,13 +419,14 @@ test("rehearsal Game canonical paths follow the approved platform or standalone 
   test.skip(!gameEntry, "Requires an independently approved Game entry manifest");
   if (phase === "split") await registryHome(request);
   const origin = new URL(baseURL!).origin;
-  await readOnly(page, origin, true);
+  const resetRedirects = await readOnly(page, origin, true);
   for (const entry of gameEntry!.entries) {
     const response = await get(request, entry.path + gameSearch, {
       Accept: "text/html",
       "Sec-Fetch-Dest": "document",
     });
     checkEntryResponse(entry, response.status(), response.headers(), digest!);
+    resetRedirects();
     await visitEntry(page, origin, entry, digest!);
   }
 });
