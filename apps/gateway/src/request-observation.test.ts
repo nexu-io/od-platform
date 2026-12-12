@@ -12,6 +12,7 @@ import {
   type Grant,
   type GrantStore,
 } from "../../../registry/visitor-consent.ts";
+import { appReleasePath } from "../../../registry/motion-delivery.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { finishPendingRequests, observeRequest } from "./request-observation.ts";
@@ -315,6 +316,30 @@ it("attributes document errors, static assets, preview and drain to their handle
           ["unmatched", false, 404, "assets", null],
           ["preview.frontend", true, 200, "preview", null],
           ["gateway.draining", true, 503, "shell", "gateway.registry"],
+        ]);
+        expect(events().slice(1, 3)).toMatchObject([
+          { surface: "shell", route_group: "asset", status: 200 },
+          { surface: "shell", route_group: "asset", status: 404 },
+        ]);
+        for (const path of [
+          "/",
+          "/settings",
+          "/GAME/play",
+          "/Studios/Design",
+          ...["game", "design"].map((product) => appReleasePath(product) + "bundle.js"),
+        ])
+          await request(base + path);
+        expect(
+          events()
+            .slice(5)
+            .map(({ surface, route_group, status }) => [surface, route_group, status]),
+        ).toEqual([
+          ["shell", "document", 503],
+          ["shell", "document", 503],
+          ["game", "document", 503],
+          ["design", "document", 503],
+          ["game", "asset", 503],
+          ["design", "asset", 503],
         ]);
       },
     );

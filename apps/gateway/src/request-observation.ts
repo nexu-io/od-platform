@@ -231,7 +231,7 @@ export function observeRequest(
       env: mode.env,
       surface: facts.surface,
       backend: facts.backend,
-      route_group: routeGroup(facts.route.route_id, facts.intent.route_namespace, facts.stream),
+      route_group: routeGroup(facts.route.route_id, facts.intent, facts.stream, path),
       service: "od-gateway",
       host_group: host,
       release: release ?? null,
