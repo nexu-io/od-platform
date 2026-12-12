@@ -10,7 +10,7 @@ import {
   stubLocation,
   autoLoadIframes,
 } from "./session-browser.fixture.ts";
-import { memoryStore, persistence, setup, stubService } from "./session.fixture.ts";
+import { memoryStore, noTrack, persistence, setup, stubService } from "./session.fixture.ts";
 
 it("A1: 10 concurrent 401s + concurrent getAccount calls trigger only 1 silent login and 1 refresh", async () => {
   stubLocation();
@@ -172,45 +172,43 @@ it("isolates a reported expiry in a fresh tab and preserves the new device acros
   expect(reloaded.tracking.getDeviceId()).not.toBe(reauthDevice);
 });
 
-it.fails("A3 [M1]: 401 arriving during initial silent login should reuse the in-flight silent iframe", async () => {
-  stubLocation();
-  const pendingIframes: HTMLIFrameElement[] = [];
-  const originalAppendChild = document.body.appendChild.bind(document.body);
-  vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
-    if (node instanceof HTMLIFrameElement) {
-      pendingIframes.push(node);
-      return node;
-    }
-    return originalAppendChild(node);
-  }) as typeof document.body.appendChild);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => jsonResponse(401, {})),
-  );
+it.each(["signed-in", "reauth-required", "logout"])(
+  "A3: 401 during initial silent login shares one iframe (%s)",
+  async (result) => {
+    stubLocation();
+    const pendingIframes: HTMLIFrameElement[] = [];
+    const originalAppendChild = document.body.appendChild.bind(document.body);
+    vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
+      if (node instanceof HTMLIFrameElement) {
+        pendingIframes.push(node);
+        return node;
+      }
+      return originalAppendChild(node);
+    }) as typeof document.body.appendChild);
+    const service = stubService();
+    service.setAccount(null);
+    const { session } = setup({ track: noTrack });
+    const bootLoad = session.getAccount();
+    await vi.waitFor(() => expect(pendingIframes).toHaveLength(1));
 
-  const { storage } = createMemoryStorage();
-  const session = createSession({
-    product: "/product-service",
-    auth: "/auth",
-    pricing: undefined,
-    locale: "en",
-    storage,
-    tracking: createTracking("/product-service", storage),
-    trackingProduct: () => "openmotion",
-    track: async () => ({ ok: true, data: { accepted: true } }),
-    href: () => "/alpha/explore",
-    accountChanged: () => {},
-  });
+    const recovery = session.reportAuthFailure({ status: 401 });
+    expect(session.reportAuthFailure({ status: 401 })).toBe(recovery);
+    const forced = session.getAccount(true);
+    if (result === "signed-in") service.setAccount({ authenticated: true, user: { id: "user-a" } });
+    if (result === "logout") await session.signOut();
+    for (const frame of pendingIframes) frame.dispatchEvent(new Event("load"));
+    const [account, outcome, refreshed] = await Promise.all([bootLoad, recovery, forced]);
 
-  const bootLoad = session.getAccount();
-  await vi.waitFor(() => expect(pendingIframes).toHaveLength(1));
-
-  const r401 = session.reportAuthFailure({ status: 401 });
-  for (const f of pendingIframes) f.dispatchEvent(new Event("load"));
-  await Promise.all([bootLoad, r401]);
-
-  expect(pendingIframes).toHaveLength(1);
-});
+    expect(pendingIframes).toHaveLength(1);
+    expect(outcome).toEqual({ handled: true, kind: "auth_required", sessionExpired: false });
+    expect(
+      service.request.mock.calls.filter(([url]) => String(url).includes("refresh=true")),
+    ).toHaveLength(result === "logout" ? 0 : 1);
+    expect(session.snapshot().account.state).toBe(result === "logout" ? "signed-out" : result);
+    expect(refreshed).toEqual(account);
+    expect(account.state).toBe(result === "logout" ? "unavailable" : result);
+  },
+);
 
 it("A4: silent opt-out skips iframe; 503 auth_unavailable handled; 403 and bare 503 unhandled", async () => {
   stubLocation();
