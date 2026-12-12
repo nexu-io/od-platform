@@ -10,6 +10,7 @@ import {
 } from "../../../registry/design-test-machine.ts";
 import { serviceEndpoint } from "../../../registry/service-endpoint.ts";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
+import { isGameCatalogueRead } from "./game-catalogue.ts";
 import { isDesignTestHost } from "./design-test.ts";
 
 const HSTS = "Strict-Transport-Security";
@@ -61,7 +62,10 @@ function responsePolicy(
   const document = mime === "text/html" || mime === "application/xhtml+xml";
   const release =
     path.startsWith("/__od/") && headers.get("Cache-Control") === IMMUTABLE_ASSET_CACHE;
-  const api = (API.test(path) && !release) || mime === "text/event-stream";
+  const api =
+    isGameCatalogueRead(method, url.pathname) ||
+    (API.test(path) && !release) ||
+    mime === "text/event-stream";
   const sensitive = preview || identity || headers.has("Set-Cookie") || Boolean(url.search);
   const error = status >= 400;
 

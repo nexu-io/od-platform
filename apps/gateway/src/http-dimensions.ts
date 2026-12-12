@@ -31,7 +31,8 @@ export function requestSurface(path: string, namespace: string, product: string)
   if (studio) return productName(studio[1]?.toLowerCase() ?? "");
   if (/^\/(?:motion\/)?design(?:\/|$)/iu.test(path)) return DESIGN_PRODUCT;
   if (/^\/game(?:\/|$)/iu.test(path)) return GAME_PRODUCT;
-  if (namespace === "product_api") return productName(path.split("/", 3)[2] ?? "");
+  if (namespace === "product_api" && path.startsWith("/api/"))
+    return productName(path.split("/", 3)[2] ?? "");
   if ((namespace === "shell" || namespace === "assets") && product === "none") return "shell";
   if (namespace === "mcp" || namespace === "oauth") return "other";
   return productName(product);

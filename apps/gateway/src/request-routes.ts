@@ -4,7 +4,8 @@ import redirectTable from "../../../registry/redirects.json" with { type: "json"
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { CAMPAIGNS_PATH } from "../../../registry/campaign-schema.ts";
 import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
-import { GAME_FIXTURE_MODULE } from "../../../registry/game-fixture.ts";
+import { GAME_CATALOGUE_ROUTE, isGameCatalogueRead } from "./game-catalogue.ts";
+import { GAME_FIXTURE_MODULE, GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
 import { OFREP_BULK_PATH, FEATURE_EVENTS_PATH } from "../../../registry/feature-protocol.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
@@ -36,19 +37,26 @@ interface RouteContract {
   motion: boolean;
   game: GameRouting;
   gameFixture?: boolean;
+  gameCatalogue?: boolean;
   enabledProducts?: readonly string[];
 }
 
 export function gatewayRouteContract(
   services: ReadonlyMap<string, string | undefined>,
   gameFixture = false,
+  catalogueOwner?: string,
 ): RouteContract {
   const motion = Boolean(services.get(migration.product));
+  const game = services.get(GAME_PRODUCT);
   return {
     motion,
     gameFixture,
+    gameCatalogue:
+      catalogueOwner === GAME_PRODUCT &&
+      !gameFixture &&
+      Boolean(game && new URL(game).origin !== GAME_FIXTURE_ORIGIN),
     enabledProducts: [...services].filter(([, service]) => Boolean(service)).map(([name]) => name),
-    game: services.get(GAME_PRODUCT) ? "native" : motion ? "legacy" : "none",
+    game: game ? "native" : motion ? "legacy" : "none",
   };
 }
 
@@ -111,8 +119,19 @@ export function routeIntent(
   method: string | undefined,
   html = false,
   documentPath = path,
-  { motion, game, gameFixture, enabledProducts }: RouteContract = { motion: true, game: "legacy" },
+  { motion, game, gameFixture, gameCatalogue, enabledProducts }: RouteContract = {
+    motion: true,
+    game: "legacy",
+  },
 ) {
+  if (gameCatalogue && isGameCatalogueRead(method, documentPath)) {
+    return {
+      route_contract_version: 1,
+      route_namespace: "product_api",
+      expected_route_id: "proxy.game_catalogue",
+      product: GAME_PRODUCT,
+    };
+  }
   const nativeGame = game === "native" && isProductRoute(GAME_PRODUCT, documentPath);
   const gameAuth = game === "native" && isGameAuthPath(documentPath);
   const otherProduct = enabledProducts?.find(
@@ -177,6 +196,7 @@ export function routeIntent(
 }
 
 const proxyRoutes = new Map([
+  [GAME_CATALOGUE_ROUTE, "proxy.game_catalogue"],
   ["/api/:product/*", "proxy.api"],
   ["/api/*", "proxy.api_fallback"],
   ["/auth/*", "proxy.auth"],
