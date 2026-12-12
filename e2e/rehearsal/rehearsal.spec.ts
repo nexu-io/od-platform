@@ -21,6 +21,7 @@ import {
   redirectDocument,
   visitEntry,
 } from "./game-entry.ts";
+import { checkMotionBookmark } from "./motion-bookmark.ts";
 import { openEventStream, openMcpProbe } from "./rehearsal-protocol.ts";
 
 const { digest, phase } = rehearsal;
@@ -400,14 +401,10 @@ test("rehearsal registry and Motion bookmarks preserve query and fragment", asyn
   await documentRelease(request);
   await page.goto("/");
   await expect(page).toHaveURL(new URL(home, baseURL).href);
-  const query = "?t=1&t=2&next=%2F#bookmark";
-  for (const path of ["/explore", "/models", "/studios/shorts"]) {
-    await documentRelease(request, path + query.split("#")[0]);
-    const response = await page.goto(path + query);
-    expect(response?.status()).toBe(200);
-    await expect(page).toHaveURL(new URL("/motion" + path + query, baseURL).href);
-    await expect(page.locator(".od-frame")).toBeVisible();
-    await expect(page.locator('meta[name="od-release"]')).toHaveAttribute("content", digest!);
+  for (const name of ["explore", "models", "shorts"] as const) {
+    await checkMotionBookmark(page, baseURL!, name, digest!, (path) =>
+      documentRelease(request, path),
+    );
   }
 });
 
