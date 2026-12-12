@@ -12,6 +12,22 @@ The live command accepts only `mode: "observed"`. Test controls must explicitly
 use the separate `--replay-synthetic` flag with `mode: "synthetic"`; either
 command HOLDs on a mode mismatch. Replay alone bypasses the freshness check.
 
+To check the six offline controls from a sanitized fixed-Test root GET capture,
+run the following from the repository root.
+
+```sh
+node scripts/replay-cutover-controls.ts /path/to/c-fixed-test-probes.json
+```
+
+The capture uses `mode: "synthetic-test-probes"`, `method: "GET"`, `path: "/"`,
+`from`, `through` and `cohorts.legacy` and `cohorts.gateway`. Each cohort has an
+`image` and `observations` with `at`, `latencyMs` and `outcome`. The first case
+replays the short capture unchanged and expects HOLD for insufficient coverage.
+The other five use identical synthetic latencies on both sides before injecting
+a one-window or two-window slowdown, 5xx responses or transport errors. The
+summary records the input digest and each replay's windows, verdict and exit
+code. A successful run verifies the controls only and cannot authorize rollout.
+
 Input fields: `mode` ("observed" or "synthetic"), `asOf` (closed UTC window
 endpoint, epoch milliseconds), `stageStartedAt` (last route/weight/version
 change), `legacy` and `gateway`. Each series has a common bounded `cohort`
