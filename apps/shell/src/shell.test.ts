@@ -313,7 +313,7 @@ describe("billing@1", () => {
         setDocumentTitle() {},
         defaultTitle: "OpenDesign",
       });
-      expect(shell.billing.openCheckout({})).toEqual({ ok: true, data: { opened: true } });
+      expect(await shell.billing.openCheckout({})).toEqual({ ok: true, data: { opened: true } });
       const shellParams = new URL(assign.mock.calls[0]![0]).searchParams;
       expect(shellParams.get("od_origin")).toBe("beta-web");
       expect(shellParams.get("utm_source")).toBe("beta-web");

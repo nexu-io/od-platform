@@ -15,6 +15,7 @@ const targetPath = (href: string | undefined) =>
   new URL(href!, shellOrigin).searchParams.get("targetPath");
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -545,45 +546,55 @@ it.each([
   },
 );
 
-async function campaignClick(phase: string, selected: boolean) {
-  const gate = Promise.withResolvers<Response>();
-  vi.stubGlobal("fetch", () => gate.promise);
-  const { billing, campaigns, assign, track, url } = fixture();
-  if (phase === "pending") void campaigns.refresh();
-  if (phase === "ready") {
-    gate.resolve(campaignResponse());
-    await campaigns.refresh();
-  }
-  const clicked = billing.openCheckout(selected ? campaignRequest : {});
-  const navigationsAtClick = assign.mock.calls.length;
-  gate.resolve(campaignResponse());
-  await clicked;
-  return {
-    campaign: url().searchParams.get("utm_campaign"),
-    event: track.mock.lastCall?.[1].properties?.campaign_id,
-    navigationsAtClick,
-  };
+for (const [source, request] of [
+  ["selected campaign", campaignRequest],
+  ["default header", {}],
+  ["header hook", { hookId: "header_pricing", entryId }],
+] as const) {
+  it.each(["before", "pending", "ready"])(
+    `attributes a ${source} click once, config %s`,
+    async (phase) => {
+      const gate = Promise.withResolvers<Response>();
+      const send = vi.fn<typeof fetch>(() => gate.promise);
+      vi.stubGlobal("fetch", send);
+      const { billing, campaigns, assign, track, url } = fixture();
+      if (phase === "pending") void campaigns.refresh();
+      if (phase === "ready") {
+        gate.resolve(campaignResponse());
+        await campaigns.refresh();
+      }
+      const at = "2026-12-05T01:02:03.000Z";
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(at));
+      const clicked = billing.openCheckout(request);
+      vi.setSystemTime(Date.now() + 1000);
+      expect(assign).toHaveBeenCalledTimes(phase === "ready" ? 1 : 0);
+      gate.resolve(campaignResponse());
+      await clicked;
+      expect(send).toHaveBeenCalledOnce();
+      expect(assign).toHaveBeenCalledOnce();
+      expect(track).toHaveBeenCalledOnce();
+      const params = url().searchParams;
+      expect(params.get("utm_campaign")).toBe("winter");
+      expect(params.get("od_entry_at")).toBe(at);
+      const generated = expect.any(String);
+      expect(params.get("od_entry_id")).toEqual("entryId" in request ? entryId : generated);
+      expect(track.mock.lastCall?.[1].properties).toMatchObject({
+        entry_id: params.get("od_entry_id"),
+        campaign_id: active.id,
+      });
+    },
+  );
 }
 
-it.each(["before", "pending", "ready"])(
-  "waits for the selected campaign, config %s",
-  async (phase) => {
-    expect(await campaignClick(phase, true)).toEqual({
-      campaign: "winter",
-      event: active.id,
-      navigationsAtClick: phase === "ready" ? 1 : 0,
-    });
-  },
-);
-it("attributes a header click to the loaded campaign", async () => {
-  expect((await campaignClick("ready", false)).campaign).toBe("winter");
+it("keeps default header attribution when a late campaign excludes the audience", async () => {
+  const campaign = { ...active, audience: { products: ["other"] } };
+  vi.stubGlobal("fetch", async () => campaignResponse(campaign));
+  const { billing, track, url } = fixture();
+  await billing.openCheckout({});
+  expect(url().searchParams.get("utm_campaign")).toBeNull();
+  expect(track.mock.lastCall?.[1].properties).not.toHaveProperty("campaign_id");
 });
-it.fails.each(["before", "pending"])(
-  "attributes a header click to the campaign, config %s",
-  async (phase) => {
-    expect((await campaignClick(phase, false)).campaign).toBe("winter");
-  },
-);
 
 it.each([
   "A-A",

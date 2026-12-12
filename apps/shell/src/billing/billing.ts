@@ -342,7 +342,15 @@ export function createBilling(options: Options) {
     }
 
     const pending = campaigns.refresh();
-    if (openLink || !pending || !(campaignSelection.campaignId || campaignSelection.placement))
+    const defaultHeader =
+      !fromUpgrade &&
+      !requestedUrl &&
+      (request.hookId === undefined || request.hookId === "header_pricing");
+    if (
+      openLink ||
+      !pending ||
+      !(defaultHeader || campaignSelection.campaignId || campaignSelection.placement)
+    )
       return navigate();
     return pending.then(() => {
       const current = session.snapshot();
