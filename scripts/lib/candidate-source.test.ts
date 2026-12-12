@@ -8,7 +8,7 @@ const gate = "harness-gates / harness-gates";
 const input = {
   run: {
     id: 12,
-    run_attempt: 2,
+    run_attempt: 1,
     check_suite_id: 13,
     repository: repo,
     head_repository: repo,
@@ -25,7 +25,7 @@ const input = {
       name,
       id: index + 20,
       run_id: 12,
-      run_attempt: 2,
+      run_attempt: 1,
       head_sha: commit,
       status: "completed",
       conclusion: "success",
@@ -63,9 +63,17 @@ const input = {
     },
   ],
 };
-const metadata = (api: Record<string, unknown> = input) => candidateCiMetadata(commit, 12, 2, api);
+const metadata = (api: Record<string, unknown> = input) => candidateCiMetadata(commit, 12, 1, api);
 
 describe("candidate source provenance", () => {
+  it.each([2, 3])("blocks unauthorized main CI attempt %i", (attempt) => {
+    expect(() =>
+      candidateCiMetadata(commit, 12, attempt, {
+        ...input,
+        run: { ...input.run, run_attempt: attempt },
+      }),
+    ).toThrow("controller authorization");
+  });
   it("binds the exact merged commit's required checks", () => {
     expect(metadata()).toEqual({
       mergedPr: 1,
@@ -78,7 +86,7 @@ describe("candidate source provenance", () => {
     [{ run: { ...input.run, head_sha: "c".repeat(40) } }, "main CI run"],
     [{ run: { ...input.run, conclusion: "failure" } }, "main CI run"],
     [{ run: { ...input.run, id: 14 } }, "main CI run ID"],
-    [{ run: { ...input.run, run_attempt: 1 } }, "main CI attempt"],
+    [{ run: { ...input.run, run_attempt: 3 } }, "main CI attempt"],
     [{ jobs: { ...input.jobs, total_count: 3 } }, "pagination"],
     [{ jobs: { total_count: 1, jobs: [input.jobs.jobs[0]] } }, "required check browser-tests"],
     [{ checks: [{ ...input.checks[0], app: { id: 101 } }, input.checks[1]] }, gate],

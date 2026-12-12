@@ -75,6 +75,9 @@ function verifiedCheckIds(
   const attempt = numericId(run.run_attempt);
   assertIndex(expectedRun, runId, "main CI run ID");
   assertIndex(expectedAttempt, attempt, "main CI attempt");
+  // No retry controller key is enrolled for candidate issuance. Never accept a
+  // caller-provided classification or a green second attempt without that trust root.
+  if (attempt !== 1) throw new Error("Main CI retry lacks controller authorization");
   const suite = numericId(run.check_suite_id);
   const page = record(jobPage, "CI jobs");
   const jobs = records(page.jobs, "CI jobs");
