@@ -233,20 +233,22 @@ export function createSession(options: SessionOptions) {
       if (refresh === "revalidate" && next.account.state === "unavailable") return view.account;
       let localChange = change;
       if (initial && next.account.state === "signed-out" && read?.controller === controller) {
+        const generation = intentGeneration(storage)?.id;
         const silent = trySilent(signal);
         if (silent) {
-          const { generation } = next;
           read.initialSilent = { generation };
           read.forced = true;
           await silent;
           if (signal.aborted) return view.account;
           next = await readSummary(true, signal);
           if (signal.aborted) return view.account;
-          delete read.initialSilent;
-          if (generation !== intentGeneration(storage)?.id) {
-            cancelRead();
-            return load(true);
+          if (next.generation !== intentGeneration(storage)?.id) {
+            next = await readSummary(true, signal);
+            if (signal.aborted) return view.account;
+            if (next.generation !== intentGeneration(storage)?.id)
+              next = accountState("unavailable");
           }
+          delete read.initialSilent;
           if (read.recovery) return publishRecovery(next);
           if (next.account.state === "signed-in") localChange = "login";
         }
