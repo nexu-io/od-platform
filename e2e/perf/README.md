@@ -100,7 +100,9 @@ node scripts/check-motion-samples.ts samples.jsonl .compose/motion-release \
 The checker accepts schema 1 and requires seven successful cold visits per mode
 (`b4` and `candidate`), engine (Chromium and WebKit) and scenario (guest Explore,
 signed-in Explore and direct Editor). It reports failed attempts separately. It checks
-browser resource timings and proxy requests against the pinned route, hashes the
-observed files on disk, and rejects fallback loads in B7 and remote loads in B4.
+browser timings and proxy transfers for cold shell scripts, static route modules
+and route styles. It verifies the remote host metadata, hashes the observed release
+files on disk, and rejects fallback loads in B7 and remote loads in B4. A lazy
+request still pending when observation ends cannot satisfy a required transfer.
 Use the archived verifier and matching build outputs for historical runs without
 these observations. The general page comparison above has a different report format.

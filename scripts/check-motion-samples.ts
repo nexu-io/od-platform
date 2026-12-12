@@ -1,8 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readMotionRelease } from "../apps/gateway/src/motion-metadata.ts";
+import { readMotionHost, readMotionRelease } from "../apps/gateway/src/motion-metadata.ts";
 import { STARTUP_ASSET } from "../registry/document-startup.ts";
-import { isRecord, MOTION_RELEASES_PATH, motionReleaseBase } from "../registry/motion-delivery.ts";
+import {
+  isRecord,
+  MOTION_RELEASES_PATH,
+  motionReleaseBase,
+  SHARED_BUILD_FILE,
+} from "../registry/motion-delivery.ts";
 import { fileSha256 } from "./lib/gateway-inventory.ts";
 
 function read(path: string): unknown {
@@ -10,18 +15,21 @@ function read(path: string): unknown {
 }
 
 function fallbackEntries(host: string) {
+  readMotionHost(read(join(host, SHARED_BUILD_FILE)));
   const startup = read(join(host, STARTUP_ASSET));
   const paths = isRecord(startup) && isRecord(startup.motion) && startup.motion.preload;
   if (
     !Array.isArray(paths) ||
     !paths.length ||
-    !paths.every(
-      (path) => typeof path === "string" && path.startsWith("/assets/") && path.endsWith(".js"),
-    )
+    !paths.every((path) => typeof path === "string" && shellScript(path))
   ) {
     throw new Error("Missing packaged Motion fallback entries");
   }
   return new Set<string>(paths);
+}
+
+function shellScript(path: string) {
+  return path.startsWith("/assets/") && path.endsWith(".js");
 }
 
 function samplePaths(entries: unknown, required: Set<string> | undefined, editor: boolean) {
@@ -38,13 +46,12 @@ function samplePaths(entries: unknown, required: Set<string> | undefined, editor
     entries.map((entry) => {
       if (!isRecord(entry) || typeof entry.path !== "string") throw new Error("Invalid resource");
       const path = new URL(entry.path, "https://localhost").pathname;
+      if (!required || !(path.startsWith(MOTION_RELEASES_PATH) || shellScript(path))) return path;
       const pending = entry.status === undefined && entry.end === undefined && entry.bytes === 0;
-      if (
-        required &&
-        path.startsWith(MOTION_RELEASES_PATH) &&
-        entry.status !== 200 &&
-        (!pending || required.has(path))
-      ) {
+      if (pending && !entry.error && !required.has(path)) return path;
+      const transferred =
+        typeof entry.bytes === "number" && Number.isSafeInteger(entry.bytes) && entry.bytes > 0;
+      if (entry.status !== 200 || (required.has(path) && !transferred)) {
         throw new Error("Failed Motion transfer");
       }
       return path;
@@ -103,11 +110,15 @@ export function checkMotionSamples(
     cells.set(key, runs);
     const editor = scenario === "editor";
     const graph = release.routes[editor ? "editor" : "explore"];
-    const required = new Set(graph.modules.map((file) => prefix + file));
-    for (const paths of [
-      samplePaths(row.resourceEntries, undefined, editor),
-      samplePaths(row.networkLog, required, editor),
-    ]) {
+    const browser = samplePaths(row.resourceEntries, undefined, editor);
+    const scripts = [...browser].filter(shellScript);
+    if (!scripts.length) throw new Error("Missing cold shell scripts");
+    const required = new Set(scripts);
+    if (mode === "candidate") {
+      for (const file of [...graph.modules, ...graph.styles]) required.add(prefix + file);
+    }
+    const network = samplePaths(row.networkLog, required, editor);
+    for (const paths of [browser, network]) {
       for (const path of paths) {
         if (mode === "candidate" && fallback.has(path))
           throw new Error("B7 loaded packaged Motion");
@@ -123,8 +134,8 @@ export function checkMotionSamples(
         }
         verified.add(file);
       }
-      if (mode === "candidate" && [...required].some((path) => !paths.has(path))) {
-        throw new Error("Missing Motion route module");
+      if ([...required].some((path) => !paths.has(path))) {
+        throw new Error("Missing cold script or route resource");
       }
     }
   }

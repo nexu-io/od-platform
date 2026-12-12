@@ -3,15 +3,20 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { digest } from "../apps/gateway/src/motion-metadata.ts";
 import manifest from "../fixtures/product-alpha/open-design.json" with { type: "json" };
-import { motionReleaseBase } from "../registry/motion-delivery.ts";
+import {
+  motionReleaseBase,
+  sharedSpecifiers,
+  SHARED_BUILD_FILE,
+} from "../registry/motion-delivery.ts";
 import { checkMotionSamples } from "./check-motion-samples.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const entry = "entry.js";
+const script = "/assets/shell-12345678.js";
 const fallback = "/assets/local.js";
 const route = (modules: string[]) => ({
   modules: [entry, ...modules],
-  styles: [],
+  styles: ["entry.css", "view.css"],
   preload: [entry],
 });
 const body = {
@@ -19,11 +24,14 @@ const body = {
   source: "a".repeat(40),
   manifest: { ...manifest, name: "motion" },
   entry,
-  entryStyles: [],
+  entryStyles: ["entry.css"],
   shared: {},
   routes: { default: route([]), explore: route(["a.js", "b.js", "c.js"]), editor: route(["d.js"]) },
   files: Object.fromEntries(
-    [entry, "a.js", "b.js", "c.js", "d.js"].map((file) => [file, digest(file)]),
+    [entry, "entry.css", "view.css", "lazy.js", "a.js", "b.js", "c.js", "d.js"].map((file) => [
+      file,
+      digest(file),
+    ]),
   ),
 };
 const version = digest(JSON.stringify(body));
@@ -39,7 +47,10 @@ function matrix() {
           const graph = editor ? body.routes.editor : body.routes.explore;
           const paths = [
             editor ? "/motion/editor/fixture" : "/motion/explore",
-            ...(mode === "candidate" ? graph.modules.map((file) => prefix + file) : [fallback]),
+            script,
+            ...(mode === "candidate"
+              ? [...graph.styles, ...graph.modules].map((file) => prefix + file)
+              : [fallback]),
           ];
           rows.push({
             engine,
@@ -61,6 +72,7 @@ function matrix() {
             networkLog: paths.map<{ path: string; status?: number; bytes?: number }>((path) => ({
               path,
               status: 200,
+              bytes: 10,
             })),
           });
         }
@@ -78,6 +90,19 @@ function fixture(root: string) {
     join(root, ".od-startup.json"),
     JSON.stringify({ motion: { preload: [fallback] } }),
   );
+  const offer = { specVersion: "1", capabilities: [] };
+  const host = {
+    schema: 1,
+    files: { [script]: digest(script) },
+    offers: { connected: offer, standalone: offer },
+    imports: Object.fromEntries(
+      sharedSpecifiers.map((name) => [name, { url: script, version: "1.0.0" }]),
+    ),
+  };
+  writeFileSync(
+    join(root, SHARED_BUILD_FILE),
+    JSON.stringify({ ...host, fingerprint: digest(JSON.stringify(host)) }),
+  );
   const rows = matrix();
   const samples = join(root, "samples.jsonl");
   return {
@@ -93,22 +118,34 @@ it("accepts a small release graph and counts rejected attempts separately", () =
   using temp = tempDirectory("motion-samples-");
   const { rows, check } = fixture(temp.path);
   rows.push({ ...rows[0]!, run: 7, actionError: "failed" });
-  expect(check()).toEqual({ valid: 84, rejected: 1, verifiedFiles: 5 });
+  expect(check()).toEqual({ valid: 84, rejected: 1, verifiedFiles: 7 });
 });
 
 it("allows a pending lazy request but requires completed static imports", () => {
   using temp = tempDirectory("motion-samples-");
   const { rows, check } = fixture(temp.path);
   const log = rows[0]!.networkLog;
-  const pending = { path: prefix + "d.js", bytes: 0 };
+  const pending = { path: prefix + "lazy.js", bytes: 0 };
   log.push(pending);
-  expect(check().valid).toBe(84);
+  expect(check().verifiedFiles).toBe(8);
+  writeFileSync(join(temp.path, "files", "lazy.js"), "changed");
+  expect(() => check()).toThrow("hash mismatch");
+  pending.path = prefix + "unknown.js";
+  expect(() => check()).toThrow("outside the pinned");
+  pending.path = prefix + "view.css";
+  expect(() => check()).toThrow("Failed Motion transfer");
   pending.path = prefix + entry;
   expect(() => check()).toThrow("Failed Motion transfer");
 });
 
 it.each([
-  ["missing module", "Missing Motion route module"],
+  ["missing module", "Missing cold script or route resource"],
+  ["missing style", "Missing cold script or route resource"],
+  ["missing route CSS", "Missing cold script or route resource"],
+  ["cached B4", "Failed Motion transfer"],
+  ["empty B4", "Missing cold shell scripts"],
+  ["truncated B4", "Missing cold script or route resource"],
+  ["wrong host", "Invalid Motion host"],
   ["extra release", "outside the pinned"],
   ["unknown asset", "outside the pinned"],
   ["fallback", "B7 loaded packaged"],
@@ -123,6 +160,16 @@ it.each([
   using temp = tempDirectory("motion-samples-");
   const { rows, check } = fixture(temp.path);
   const first = rows[0]!;
+  const packaged = rows[7]!;
+  if (scenario === "cached B4") packaged.networkLog[1]!.status = 304;
+  if (scenario === "empty B4") packaged.resourceEntries.splice(1);
+  if (scenario === "truncated B4") packaged.networkLog.splice(1);
+  if (scenario === "wrong host") writeFileSync(join(temp.path, SHARED_BUILD_FILE), "{}");
+  if (scenario === "missing style") first.networkLog.splice(2, 1);
+  if (scenario === "missing route CSS") {
+    first.networkLog.splice(3, 1);
+    first.resourceEntries.splice(3, 1);
+  }
   if (scenario === "missing module") first.resourceEntries.pop();
   if (scenario === "extra release")
     first.networkLog.push({ path: motionReleaseBase("0".repeat(64)) + entry, status: 200 });
@@ -134,7 +181,11 @@ it.each([
   if (scenario === "missing action") first.actionMs = 0;
   if (scenario === "duplicate") first.run = 1;
   if (scenario === "changed file") writeFileSync(join(temp.path, "files", entry), "changed");
-  if (scenario === "unknown schema")
-    writeFileSync(join(temp.path, "release.json"), JSON.stringify({ ...body, schema: 2, version }));
-  expect(() => check(scenario === "wrong pin" ? "0".repeat(64) : version)).toThrow(reason);
+  let expected = scenario === "wrong pin" ? "0".repeat(64) : version;
+  if (scenario === "unknown schema") {
+    const other = { ...body, schema: 2 };
+    expected = digest(JSON.stringify(other));
+    writeFileSync(join(temp.path, "release.json"), JSON.stringify({ ...other, version: expected }));
+  }
+  expect(() => check(expected)).toThrow(reason);
 });
