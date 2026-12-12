@@ -9,5 +9,6 @@ unset OD_SMOKE_BASE_URL OD_SMOKE_IMAGE OD_SMOKE_STORAGE_STATE OD_SMOKE_PROJECT_I
 mkdir -p .compose
 output=$(mktemp -d .compose/motion-smoke.XXXXXXXX)
 trap 'rm -rf -- "$output"' EXIT
-VITE_OD_DIAGNOSTICS=1 VITE_OD_VIEW_PROBE=0 pnpm compose:motion --tarball "$tarball" --out-dir "$output"
-OD_SMOKE_SHELL_DIR="$output" pnpm e2e:motion "$@"
+VITE_OD_DIAGNOSTICS=1 VITE_OD_VIEW_PROBE=0 pnpm compose:motion --tarball "$tarball" \
+  --out-dir "$output/dist" --symbols-dir "$output/symbols"
+OD_SMOKE_SHELL_DIR="$output/dist" pnpm e2e:motion "$@"
