@@ -35,7 +35,7 @@ for repo in od-platform od-harness; do
   gh api --paginate --slurp "$api/commits/$sha/check-runs?filter=all&per_page=100" > "$dir/pages"
   rules > "$dir/end"
   cmp "$dir/rules" "$dir/end" >&2
-  [[ "$start" == "$(branch)" ]]
+  [[ "$start" == "$(branch)" ]] || exit 1
   digest=$(cat "$dir/rules" "$dir/details" | shasum -a 256 | cut -d' ' -f1)
   jq -en --arg repo "nexu-io/$repo" --argjson branch "$start" --arg digest "$digest" \
     --slurpfile rules "$dir/rules" --slurpfile details "$dir/details" --slurpfile pages "$dir/pages" \
