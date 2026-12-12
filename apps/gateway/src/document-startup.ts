@@ -187,7 +187,10 @@ export async function renderDocument(
     map ? `<script type="importmap"${nonceAttribute}>${map}</script>` : "",
     ...maps.flatMap((head) => [
       ...head.preload.map((href) => `<link rel="modulepreload" href="${href}" crossorigin>`),
-      ...head.styles.map((href) => `<link rel="preload" as="style" href="${href}">`),
+      ...head.styles.map((href) => {
+        const viteStyle = head.app === MOTION_PRODUCT && !head.config.styles.includes(href);
+        return `<link rel="preload" as="style" href="${href}"${viteStyle ? " crossorigin" : ""}>`;
+      }),
       jsonScript(head.configId, head.config),
     ]),
     ...resolved

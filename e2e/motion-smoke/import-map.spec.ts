@@ -3,6 +3,35 @@ import { motionSmoke } from "../env.ts";
 
 test.skip(!motionSmoke.motionStore, "Requires the independent Motion artifact and active pointer");
 
+for (const path of ["/motion/explore", `/motion/editor/${motionSmoke.mockProjectId}`]) {
+  test(`loads Motion from the document import map and reuses style preloads on ${path}`, async ({
+    page,
+  }) => {
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "stylesheet") requests.push(request.url());
+    });
+    await page.goto(path);
+    const ready =
+      path === "/motion/explore"
+        ? page.getByRole("navigation", { name: "Explore", exact: true })
+        : page.getByTestId("header-export");
+    await expect(ready).toBeVisible();
+    const styles = await page
+      .locator('link[rel="preload"][as="style"][href^="/__od/motion/"]')
+      .evaluateAll((links: HTMLLinkElement[]) =>
+        links.map(({ href, crossOrigin }) => ({ href, crossOrigin })),
+      );
+    expect(styles.map(({ crossOrigin }) => crossOrigin)).toEqual([null, "anonymous"]);
+    for (const { href } of styles) {
+      expect(
+        requests.filter((url) => url === href),
+        href,
+      ).toHaveLength(1);
+    }
+  });
+}
+
 test("loads Motion from the document import map and retries a failed entry", async ({ page }) => {
   let deny = true;
   await page.route("**/__od/motion/**/App-*.js", async (route) => {
