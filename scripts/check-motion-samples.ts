@@ -24,21 +24,27 @@ function fallbackEntries(host: string) {
   return new Set<string>(paths);
 }
 
-function samplePaths(entries: unknown, network: boolean, editor: boolean) {
+function samplePaths(entries: unknown, required: Set<string> | undefined, editor: boolean) {
   if (!Array.isArray(entries) || !entries.length) throw new Error("Missing Motion observations");
   const first = entries[0];
   if (!isRecord(first) || typeof first.path !== "string") throw new Error("Missing navigation");
   const route = new URL(first.path, "https://localhost").pathname;
   if (
     (editor ? !/^\/motion\/editor\/[^/]+$/.test(route) : route !== "/motion/explore") ||
-    (network ? first.status !== 200 : first.initiator !== "navigation" || first.protocol !== "h2")
+    (required ? first.status !== 200 : first.initiator !== "navigation" || first.protocol !== "h2")
   )
     throw new Error("Unexpected Motion navigation");
   return new Set(
     entries.map((entry) => {
       if (!isRecord(entry) || typeof entry.path !== "string") throw new Error("Invalid resource");
       const path = new URL(entry.path, "https://localhost").pathname;
-      if (network && path.startsWith(MOTION_RELEASES_PATH) && entry.status !== 200) {
+      const pending = entry.status === undefined && entry.end === undefined && entry.bytes === 0;
+      if (
+        required &&
+        path.startsWith(MOTION_RELEASES_PATH) &&
+        entry.status !== 200 &&
+        (!pending || required.has(path))
+      ) {
         throw new Error("Failed Motion transfer");
       }
       return path;
@@ -97,9 +103,10 @@ export function checkMotionSamples(
     cells.set(key, runs);
     const editor = scenario === "editor";
     const graph = release.routes[editor ? "editor" : "explore"];
+    const required = new Set(graph.modules.map((file) => prefix + file));
     for (const paths of [
-      samplePaths(row.resourceEntries, false, editor),
-      samplePaths(row.networkLog, true, editor),
+      samplePaths(row.resourceEntries, undefined, editor),
+      samplePaths(row.networkLog, required, editor),
     ]) {
       for (const path of paths) {
         if (mode === "candidate" && fallback.has(path))
@@ -116,7 +123,7 @@ export function checkMotionSamples(
         }
         verified.add(file);
       }
-      if (mode === "candidate" && graph.modules.some((file) => !paths.has(prefix + file))) {
+      if (mode === "candidate" && [...required].some((path) => !paths.has(path))) {
         throw new Error("Missing Motion route module");
       }
     }

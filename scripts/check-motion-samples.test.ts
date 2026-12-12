@@ -58,7 +58,10 @@ function matrix() {
               initiator: "navigation",
               protocol: "h2",
             })),
-            networkLog: paths.map((path) => ({ path, status: 200 })),
+            networkLog: paths.map<{ path: string; status?: number; bytes?: number }>((path) => ({
+              path,
+              status: 200,
+            })),
           });
         }
       }
@@ -91,6 +94,17 @@ it("accepts a small release graph and counts rejected attempts separately", () =
   const { rows, check } = fixture(temp.path);
   rows.push({ ...rows[0]!, run: 7, actionError: "failed" });
   expect(check()).toEqual({ valid: 84, rejected: 1, verifiedFiles: 5 });
+});
+
+it("allows a pending lazy request but requires completed static imports", () => {
+  using temp = tempDirectory("motion-samples-");
+  const { rows, check } = fixture(temp.path);
+  const log = rows[0]!.networkLog;
+  const pending = { path: prefix + "d.js", bytes: 0 };
+  log.push(pending);
+  expect(check().valid).toBe(84);
+  pending.path = prefix + entry;
+  expect(() => check()).toThrow("Failed Motion transfer");
 });
 
 it.each([
