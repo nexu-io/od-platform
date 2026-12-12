@@ -24,6 +24,8 @@ export const sharedSpecifiers = [
 
 export type SharedSpecifier = (typeof sharedSpecifiers)[number];
 
+export const MAX_MOTION_HOST_HINTS = 10;
+
 export function sharedPackage(specifier: SharedSpecifier): string {
   return specifier
     .split("/")

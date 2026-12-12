@@ -9,6 +9,7 @@ import {
 } from "@opendesignai/contracts";
 import { satisfies, valid, validRange } from "semver";
 import {
+  MAX_MOTION_HOST_HINTS,
   MOTION_PRODUCT,
   isRecord,
   isReleaseFile,
@@ -43,6 +44,7 @@ export interface MotionHostBuild {
   schema: 1;
   fingerprint: string;
   imports: Record<SharedSpecifier, { url: string; version: string }>;
+  startup?: { names: SharedSpecifier[]; url: string }[];
   offers: Record<"connected" | "standalone", HostOffer>;
   files: Record<string, string>;
 }
@@ -75,6 +77,24 @@ export function readMotionHost(value: unknown): MotionHostBuild {
   }
   const files = value.files;
   const imports = value.imports;
+  const startup = value.startup;
+  if (
+    startup !== undefined &&
+    (!Array.isArray(startup) ||
+      startup.length > MAX_MOTION_HOST_HINTS ||
+      !startup.every(
+        (hint: unknown) =>
+          isRecord(hint) &&
+          Array.isArray(hint.names) &&
+          hint.names.length > 0 &&
+          hint.names.length <= sharedSpecifiers.length &&
+          hint.names.every((key: unknown) => sharedSpecifiers.some((name) => name === key)) &&
+          isSharedUrl(hint.url) &&
+          Object.hasOwn(files, hint.url),
+      ))
+  ) {
+    throw new Error("Invalid Motion host startup hints");
+  }
   if (
     Object.keys(imports).length !== sharedSpecifiers.length ||
     sharedSpecifiers.some((name) => {

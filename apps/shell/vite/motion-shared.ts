@@ -9,6 +9,7 @@ import {
   type SharedSpecifier,
 } from "../../../registry/motion-delivery.ts";
 
+import { startupHints } from "./motion-host-startup.ts";
 import { shellOffer } from "../src/shell-offer.ts";
 
 const prefix = "\0od-motion-shared:";
@@ -62,13 +63,14 @@ export function motionShared(): Plugin {
     generateBundle: {
       order: "post",
       handler(_options, bundle) {
+        const entries = new Map([...refs].map(([name, ref]) => [name, this.getFileName(ref)]));
         const imports = Object.fromEntries(
-          [...refs].map(([specifier, ref]) => [
+          [...entries].map(([specifier, file]) => [
             specifier,
-            { url: `/${this.getFileName(ref)}`, version: versions.get(sharedPackage(specifier)) },
+            { url: `/${file}`, version: versions.get(sharedPackage(specifier)) },
           ]),
         );
-        const sources = new Set([...refs.values()].map((ref) => this.getFileName(ref)));
+        const sources = new Set(entries.values());
         const hashes = new Map<string, string>();
         for (const file of sources) {
           const chunk = bundle[file];
@@ -80,9 +82,12 @@ export function motionShared(): Plugin {
             sources.add(dependency);
           }
         }
+        const startup = startupHints(bundle, entries);
+        if (!startup) this.warn("Motion host startup hints unavailable or over budget");
         const body = {
           schema: 1,
           imports,
+          startup,
           files: Object.fromEntries([...hashes].toSorted()),
           offers: { connected: shellOffer("/"), standalone: shellOffer() },
         };

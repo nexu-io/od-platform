@@ -151,11 +151,23 @@ export function motionDocumentHead(
       app === MOTION_PRODUCT && (route === "explore" || route === "editor") ? route : "default"
     ];
 
-  const preload = inApp ? graph.preload.map(url) : [];
-  if (app === MOTION_PRODUCT && inApp && route === "explore") {
+  const preload = new Set(inApp ? graph.preload.map(url) : []);
+  if (
+    app === MOTION_PRODUCT &&
+    inApp &&
+    host.startup &&
+    (route === "explore" || route === "editor")
+  ) {
+    for (const { names, url: href } of host.startup) {
+      if (names.some((name) => Object.hasOwn(release.shared, name))) preload.add(href);
+    }
+    if (route === "explore" && graph.modules.length <= graph.preload.length + 2) {
+      for (const file of graph.modules) preload.add(url(file));
+    }
+  } else if (app === MOTION_PRODUCT && inApp && route === "explore") {
     for (const name of EXPLORE_SHARED_HINTS) {
       const { url: href } = host.imports[name];
-      if (Object.hasOwn(release.shared, name) && !preload.includes(href)) preload.push(href);
+      if (Object.hasOwn(release.shared, name)) preload.add(href);
     }
   }
 
@@ -164,7 +176,7 @@ export function motionDocumentHead(
     configId: releaseScriptId(app),
     app,
     config,
-    preload,
+    preload: [...preload],
     styles: inApp ? graph.styles.slice(0, 2).map(url) : [],
     loading: inApp ? release.manifest.od.app?.loading : undefined,
   };
