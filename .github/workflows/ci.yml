@@ -10,19 +10,20 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run it supersedes. Runs on main and in the merge queue
-# always finish: each one checks a commit that is, or is about to be, on main.
+# GitHub replaces pending runs in a shared group. Only PRs can supersede one another.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The required check is reported as `harness-gates / harness-gates`.
   harness-gates:
-    uses: nexu-io/od-harness/.github/workflows/gates.yml@v2
+    uses: nexu-io/od-harness/.github/workflows/gates.yml@d0da7a9e31faa92af764f3f7b73ea4dd1518e02f # v2
     with:
       use-verify: true
+      fetch-depth: 0
       commands: |
+        bash scripts/check-ci-base.sh
         pnpm format:check
         pnpm build
         pnpm size:first-load
