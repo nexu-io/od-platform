@@ -116,17 +116,14 @@ jobs:
           commit=$(jq -er 'select(.repo == "nexu-io/openmotion") | .commit |
             select(type == "string" and length == 40 and test("^[0-9a-f]{40}$"))' compose/motion-pin.json)
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: nexu-io/openmotion
-          ref: ${{ steps.motion-pin.outputs.commit }}
-          path: .cache/openmotion
-          persist-credentials: false
+      - name: Fetch the pinned public Motion commit anonymously
+        env:
+          MOTION_COMMIT: ${{ steps.motion-pin.outputs.commit }}
+        run: bash scripts/fetch-motion-ci.sh "$MOTION_COMMIT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .cache/openmotion/.node-version
-          cache: npm
-          cache-dependency-path: .cache/openmotion/package-lock.json
+          package-manager-cache: false
       - name: Build Motion package
         working-directory: .cache/openmotion
         run: |
