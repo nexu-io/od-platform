@@ -13,10 +13,22 @@ import {
 import { FEATURE_PROBE_PATH } from "../../registry/feature-probe.ts";
 import { rehearsal } from "../env.ts";
 import { motionPaths } from "../motion-smoke/motion-api.ts";
+import {
+  checkEntryRegistry,
+  checkEntryResponse,
+  gameContract,
+  gameSearch,
+  redirectDocument,
+  visitEntry,
+} from "./game-entry.ts";
 import { openEventStream, openMcpProbe } from "./rehearsal-protocol.ts";
 
 const { digest, phase } = rehearsal;
 const root = fileURLToPath(new URL("../../", import.meta.url));
+const gameEntry = gameContract(
+  rehearsal.gameMode,
+  rehearsal.gameManifest && resolvePath(root, rehearsal.gameManifest),
+);
 const matrix = [
   [motionPaths.ready, 200],
   [motionPaths.tracking, 200],
@@ -98,8 +110,6 @@ test.beforeEach(() => {
   if (rehearsal.gameMode) {
     expect(["apps-test.powerformer.net", "apps-staging.open-design.ai"]).toContain(url.hostname);
     if (rehearsal.gameMode === "platform") expect(phase).toBe("split");
-  } else {
-    expect(Boolean(rehearsal.gameDeepLink || rehearsal.gameReadySelector)).toBe(false);
   }
   if (rehearsal.qaFixtures) {
     expect(url.hostname).toBe("apps-test.powerformer.net");
@@ -327,7 +337,7 @@ test("rehearsal marked collector readback matches", () => {
   }
 });
 
-async function readOnly(page: Page, origin: string) {
+async function readOnly(page: Page, origin: string, preserveFragment = false) {
   const allowed = (url: URL) =>
     url.origin === origin && !/\/(?:login|logout|callback)(?:\/|$)/u.test(url.pathname);
   const followed = new Set<string>();
@@ -349,10 +359,9 @@ async function readOnly(page: Page, origin: string) {
         )
           return route.abort();
         followed.add(next.href);
-        const target = JSON.stringify(next.href).replaceAll("<", "\\u003c");
         return route.fulfill({
           contentType: "text/html",
-          body: `<!doctype html><script>location.replace(${target})</script>`,
+          body: redirectDocument(next, preserveFragment),
         });
       }
       return route.fulfill({ response });
@@ -362,28 +371,30 @@ async function readOnly(page: Page, origin: string) {
   });
 }
 
-test("rehearsal registry and Motion bookmarks preserve query and fragment", async ({
-  page,
-  request,
-  baseURL,
-}) => {
-  test.skip(phase !== "split");
+async function registryHome(request: APIRequestContext) {
   const registry = await get(request, "/__od/registry");
   expect(registry.status()).toBe(200);
   expect(registry.headers()["x-od-release"]).toBe(digest);
   expect(registry.headers()["cache-control"]).toContain("no-store");
   expect(registry.headers()["cf-cache-status"]).not.toBe("HIT");
   const { products, home } = (await registry.json()) as {
-    products: { name: string }[];
+    products: { name: string; features?: Record<string, boolean> }[];
     home: string;
   };
-  expect(home).toBe("/motion/explore");
+  checkEntryRegistry(gameEntry, { products, home });
   expect(products.every((entry) => !Object.hasOwn(entry, "serviceUrl"))).toBe(true);
   const names = products.map(({ name }) => name);
   expect(names).toContain("motion");
-  if (rehearsal.gameMode === "platform") expect(names).toContain("game");
-  if (rehearsal.gameMode === "standalone") expect(names).not.toContain("game");
+  return home;
+}
 
+test("rehearsal registry and Motion bookmarks preserve query and fragment", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(phase !== "split");
+  const home = await registryHome(request);
   await readOnly(page, new URL(baseURL!).origin);
   await documentRelease(request);
   await page.goto("/");
@@ -404,46 +415,17 @@ test("rehearsal Game canonical paths follow the approved platform or standalone 
   request,
   baseURL,
 }) => {
-  test.skip(!rehearsal.gameMode, "Requires an independently approved Game entry mode");
-  const platform = rehearsal.gameMode === "platform";
-  await readOnly(page, new URL(baseURL!).origin);
-  const query = "?t=1&t=2&next=%2F#bookmark";
-  const deep = rehearsal.gameDeepLink;
-  expect(Boolean(deep && /^\/game\/[\w-]+(?:\/[\w-]+)*$/u.test(deep))).toBe(true);
-  const ready = rehearsal.gameReadySelector?.trim();
-  expect(Boolean(ready && !/^(?:html|body|\*|:root)$/iu.test(ready))).toBe(true);
-  const paths = ["/game", deep!];
-  if (platform)
-    paths.push(...paths.flatMap((path) => ["/studios" + path, "/motion/studios" + path]));
-  for (const path of paths) {
-    const response = await get(request, path + query.split("#")[0], {
+  test.skip(!gameEntry, "Requires an independently approved Game entry manifest");
+  if (phase === "split") await registryHome(request);
+  const origin = new URL(baseURL!).origin;
+  await readOnly(page, origin, true);
+  for (const entry of gameEntry!.entries) {
+    const response = await get(request, entry.path + gameSearch, {
       Accept: "text/html",
       "Sec-Fetch-Dest": "document",
     });
-    expect(response.status(), path).toBe(200);
-    expect(response.headers()["x-od-release"], path).toBe(platform ? digest : undefined);
-    expect(response.headers()["cf-cache-status"], path).not.toBe("HIT");
-    if (platform) expect(response.headers()["cache-control"], path).toContain("no-store");
-    const navigation = await page.goto(path + query);
-    expect(navigation?.status(), path).toBe(200);
-    const target = path.replace(/^\/(?:motion\/)?studios\/game/u, "/game");
-    await expect(page).toHaveURL(new URL(target + query, baseURL).href);
-    if (platform) {
-      expect(navigation?.headers()["x-od-release"], path).toBe(digest);
-      await expect(page.locator(".od-frame")).toBeVisible();
-      await expect(page.locator('meta[name="od-release"]')).toHaveAttribute("content", digest!);
-      await expect(
-        page
-          .locator(".od-product-host:not([hidden]):not([data-od-preparing]) [data-od-product=game]")
-          .locator(ready!),
-      ).toBeVisible();
-      await expect(page.getByTestId("product-notice")).toHaveCount(0);
-    } else {
-      expect(navigation?.headers()["x-od-release"], path).toBeUndefined();
-      await expect(page.locator('meta[name="od-release"]')).toHaveCount(0);
-      await expect(page.locator(".od-frame")).toHaveCount(0);
-      await expect(page.locator(ready!)).toBeVisible();
-    }
+    checkEntryResponse(entry, response.status(), response.headers(), digest!);
+    await visitEntry(page, origin, entry, digest!);
   }
 });
 
