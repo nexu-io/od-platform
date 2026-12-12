@@ -1,5 +1,5 @@
 @layer od.components {
-  .od-motion-header-controls {
+  .od-chrome-header-controls {
     display: flex;
     flex-shrink: 0;
     align-items: center;
@@ -7,7 +7,7 @@
     white-space: nowrap;
   }
 
-  .od-motion-pricing {
+  .od-chrome-pricing {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -16,38 +16,38 @@
     gap: 6px;
     height: 30px;
     padding: 0 12px 1px;
-    border-radius: var(--motion-radius-step-9, 9px) !important;
+    border-radius: var(--od-radius-step-9, 9px) !important;
     border: 1px solid
-      color-mix(in srgb, var(--motion-black-friday-ink-light, currentColor) 18%, transparent);
-    background: var(--motion-black-friday-night, var(--od-color-surface));
-    color: var(--motion-black-friday-ink-light, var(--od-color-text));
-    font-family: var(--motion-font-sans, var(--od-font-sans));
-    font-size: var(--motion-text-md, 14px);
-    font-weight: var(--motion-weight-medium, 500);
+      color-mix(in srgb, var(--od-black-friday-ink-light, currentColor) 18%, transparent);
+    background: var(--od-black-friday-night, var(--od-color-surface));
+    color: var(--od-black-friday-ink-light, var(--od-color-text));
+    font-family: var(--od-font-sans);
+    font-size: var(--od-text-md, 14px);
+    font-weight: var(--od-weight-medium, 500);
     letter-spacing: -0.01em;
     line-height: 1;
     white-space: nowrap;
     text-decoration: none;
   }
 
-  .od-motion-pricing > svg {
+  .od-chrome-pricing > svg {
     flex: none;
-    color: var(--motion-black-friday-peach, currentColor);
+    color: var(--od-black-friday-peach, currentColor);
   }
 
-  .od-motion-pricing:hover {
-    border-color: var(--motion-black-friday-focus, currentColor);
+  .od-chrome-pricing:hover {
+    border-color: var(--od-black-friday-focus, currentColor);
     box-shadow:
-      0 0 0 1px var(--motion-black-friday-focus, currentColor),
+      0 0 0 1px var(--od-black-friday-focus, currentColor),
       0 6px 18px color-mix(in srgb, var(--od-black-friday-glow) 24%, transparent);
   }
 
-  .od-motion-pricing:focus-visible {
-    outline: 1.5px solid var(--motion-black-friday-peach, currentColor);
+  .od-chrome-pricing:focus-visible {
+    outline: 1.5px solid var(--od-black-friday-peach, currentColor);
     outline-offset: 2px;
   }
 
-  .od-motion-pricing .od-campaign-pricing__badge {
+  .od-chrome-pricing .od-campaign-pricing__badge {
     position: absolute;
     inset: auto auto -10px 50%;
     transform: translateX(-50%) skewX(-8deg);
@@ -55,11 +55,11 @@
     align-items: center;
     height: 15px;
     padding: 0 7px;
-    border-radius: var(--motion-radius-sm, 4px);
+    border-radius: var(--od-radius-sm, 4px);
     background: linear-gradient(135deg, var(--od-black-friday-peach), var(--od-black-friday-amber));
     box-shadow:
       0 4px 12px color-mix(in srgb, var(--od-black-friday-glow) 24%, transparent),
-      0 0 0 1.5px var(--motion-black-friday-night, var(--od-color-surface));
+      0 0 0 1.5px var(--od-black-friday-night, var(--od-color-surface));
     pointer-events: none;
     color: var(--od-black-friday-ember);
     font-size: 9.5px;
@@ -68,7 +68,7 @@
     text-transform: uppercase;
   }
 
-  .od-motion-pricing__corner {
+  .od-chrome-pricing__corner {
     position: absolute;
     inset: -8px -4px auto auto;
     z-index: 1;
@@ -80,7 +80,7 @@
     background: linear-gradient(135deg, var(--od-black-friday-peach), var(--od-black-friday-amber));
     box-shadow:
       0 2px 8px color-mix(in srgb, var(--od-black-friday-glow) 28%, transparent),
-      0 0 0 1.5px var(--motion-panel);
+      0 0 0 1.5px var(--od-panel);
     color: var(--od-black-friday-ember);
     font-size: 9.5px;
     font-weight: 700;
@@ -89,11 +89,11 @@
   }
 
   @media (max-width: 640px) {
-    .od-motion-pricing.od-campaign-pricing {
+    .od-chrome-pricing.od-campaign-pricing {
       padding: 0 8px;
       gap: 4px;
 
-      .od-motion-pricing__label {
+      .od-chrome-pricing__label {
         @apply od:sr-only;
       }
 
@@ -104,13 +104,13 @@
       }
     }
 
-    .od-motion-pricing .od-motion-pricing__corner {
+    .od-chrome-pricing .od-chrome-pricing__corner {
       inset-inline-end: -2px;
       padding-inline: 5px;
     }
   }
 
-  .od-motion-account-trigger {
+  .od-chrome-account-trigger {
     position: relative;
     display: grid;
     place-items: center;
@@ -129,7 +129,7 @@
     }
   }
 
-  .od-motion-avatar-frame {
+  .od-chrome-avatar-frame {
     display: grid;
     position: relative;
     place-items: center;
@@ -137,17 +137,17 @@
     height: 100%;
   }
 
-  .od-motion-avatar-loading {
+  .od-chrome-avatar-loading {
     width: 100%;
     height: 100%;
     border-radius: 50%;
   }
 
-  .od-motion-avatar-frame .om-default-avatar-icon-solid {
+  .od-chrome-avatar-frame .om-default-avatar-icon-solid {
     display: none;
   }
 
-  .od-motion-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  .od-chrome-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
     .om-default-avatar-icon-outline {
       display: none;
     }
@@ -156,7 +156,7 @@
     }
   }
 
-  .od-motion-avatar-ring {
+  .od-chrome-avatar-ring {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -164,39 +164,39 @@
     overflow: visible;
     pointer-events: none;
     fill: none;
-    stroke: var(--motion-border);
+    stroke: var(--od-border);
     stroke-width: 2;
 
     path + path {
-      stroke: var(--motion-brand);
+      stroke: var(--od-brand);
       stroke-linecap: round;
     }
   }
 
-  .od-motion-avatar-face {
+  .od-chrome-avatar-face {
     display: grid;
     place-items: center;
     width: 22px;
     height: 22px;
     border-radius: 50%;
-    background: var(--motion-hover);
-    color: var(--motion-text);
-    font-size: var(--motion-text-xs);
-    font-weight: var(--motion-weight-semibold);
+    background: var(--od-hover);
+    color: var(--od-text);
+    font-size: var(--od-text-xs);
+    font-weight: var(--od-weight-semibold);
     line-height: 1;
   }
 
-  :is(.od-motion-account-panel, .od-motion-account-submenu) {
+  :is(.od-chrome-account-panel, .od-chrome-account-submenu) {
     position: fixed;
     max-height: calc(100dvh - 58px);
     padding: 4px;
-    border: 1px solid var(--motion-border-subtle, var(--od-color-muted));
-    border-radius: var(--motion-radius-lg, 10px);
-    background: var(--motion-raised, var(--od-color-surface));
-    color: var(--motion-text, var(--od-color-text));
-    font: 13px/1.5 var(--motion-font-sans, var(--od-font-sans));
+    border: 1px solid var(--od-border-subtle, var(--od-color-muted));
+    border-radius: var(--od-radius-lg, 10px);
+    background: var(--od-raised, var(--od-color-surface));
+    color: var(--od-text, var(--od-color-text));
+    font: 13px/1.5 var(--od-font-sans);
     white-space: normal;
-    box-shadow: var(--motion-shadow-lg);
+    box-shadow: var(--od-shadow-lg);
 
     &:popover-open {
       display: grid;
@@ -209,20 +209,20 @@
       justify-content: space-between;
       gap: 12px;
       width: 100%;
-      min-height: var(--motion-control, 30px);
+      min-height: var(--od-control, 30px);
       padding: 6px 10px !important;
-      border-radius: var(--motion-radius-md, 8px);
+      border-radius: var(--od-radius-md, 8px);
       color: inherit;
       text-align: start;
       text-decoration: none;
     }
 
     [data-menu-row]:is(:hover, :focus-visible, [aria-pressed="true"]):not(:disabled) {
-      background: var(--motion-editor-menu-hover, var(--color-hover));
+      background: var(--od-editor-menu-hover, var(--color-hover));
     }
   }
 
-  .od-motion-account-panel {
+  .od-chrome-account-panel {
     --available-height: calc(100dvh - 58px);
     inset: 38px 8px auto auto;
     inset-block-start: anchor(bottom, 38px);
@@ -237,7 +237,7 @@
     hr {
       margin-block: 4px !important;
       border: 0;
-      border-block-start: 1px solid var(--motion-editor-menu-border, var(--motion-border));
+      border-block-start: 1px solid var(--od-editor-menu-border, var(--od-border));
     }
 
     .od-session-controls {
@@ -261,7 +261,7 @@
     }
   }
 
-  .od-motion-account-submenu {
+  .od-chrome-account-submenu {
     inset: auto 274px auto auto;
     inset-block-start: clamp(8px, anchor(top, 150px), max(8px, 100dvh - 328px));
     inset-inline-end: anchor(left, 274px);
@@ -276,12 +276,12 @@
     }
   }
 
-  .od-motion-account-identity {
+  .od-chrome-account-identity {
     display: grid;
     gap: 2px;
   }
 
-  .od-motion-account-panel .od-motion-account-balance {
+  .od-chrome-account-panel .od-chrome-account-balance {
     display: grid !important;
     justify-content: stretch;
     row-gap: 0 !important;
@@ -292,31 +292,31 @@
     }
   }
 
-  .od-motion-account-panel small {
-    font-size: var(--motion-text-xs, 11px);
-    color: var(--motion-muted);
+  .od-chrome-account-panel small {
+    font-size: var(--od-text-xs, 11px);
+    color: var(--od-muted);
   }
 
-  .od-motion-balance-line {
+  .od-chrome-balance-line {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
 
-  .od-motion-balance-line > span {
+  .od-chrome-balance-line > span {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    color: var(--motion-muted);
+    color: var(--od-muted);
     font-variant-numeric: tabular-nums;
   }
 
-  .od-motion-quota-meter {
+  .od-chrome-quota-meter {
     height: 4px;
     margin-block-start: 8px;
     border-radius: 999px;
-    background: var(--motion-border);
+    background: var(--od-border);
 
     &::before {
       content: "";
@@ -324,16 +324,16 @@
       width: var(--od-quota);
       height: 100%;
       border-radius: inherit;
-      background: var(--motion-brand);
+      background: var(--od-brand);
     }
   }
 
-  .od-motion-signout-icon {
+  .od-chrome-signout-icon {
     transform: scaleX(-1);
   }
 
   @media (max-width: 560px) {
-    .od-motion-header-controls {
+    .od-chrome-header-controls {
       gap: 2px;
     }
   }

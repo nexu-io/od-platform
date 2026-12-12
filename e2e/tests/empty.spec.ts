@@ -99,23 +99,26 @@ test("a production build says nothing about a back or forward it cannot place", 
   expect(log.filter((line) => line.includes("[od-shell]"))).toEqual([]);
 });
 
-test("an unavailable optional tracking schema does not reload the document", async ({ page }) => {
+test("unchecked traversal needs no product tracking table and does not reload the document", async ({
+  page,
+}) => {
   let documents = 0;
-  let missing = 0;
+  let schemaRequests = 0;
   page.on("request", (request) => {
     if (request.resourceType() === "document") documents += 1;
   });
-  await page.route(/\/assets\/motion-studio-[\w-]+\.jsonl$/, (route) => {
-    missing += 1;
+  await page.route(/\/assets\/[^/]+\.jsonl$/, (route) => {
+    schemaRequests += 1;
     return route.fulfill({ status: 404 });
   });
   await page.goto("/");
   await expect(page.getByTestId("empty-registry")).toBeVisible();
   await page.evaluate(() => history.pushState(null, "", "/plain"));
   await page.goBack();
-  await expect.poll(() => missing).toBeGreaterThan(0);
   await expect(page.getByTestId("empty-registry")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  expect(schemaRequests).toBe(0);
   expect(documents).toBe(1);
 });
 

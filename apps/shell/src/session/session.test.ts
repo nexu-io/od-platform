@@ -250,7 +250,7 @@ it.each(["QuotaExceededError", "SecurityError"] as const)(
       data: { started: true },
     });
     expect(assign).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining(`${auth}/login?returnTo=%2Falpha%2Fexplore`),
+      expect.stringContaining(`${auth}/login?returnTo=${encodeURIComponent(intent.returnTo)}`),
     );
   },
 );

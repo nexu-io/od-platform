@@ -1,3 +1,4 @@
+import { CHROME_HEADER_SLOTS } from "@opendesignai/contracts";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
@@ -7,7 +8,7 @@ import { CampaignBanner, CampaignModal, PricingEntry } from "./Campaigns.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 import { UpgradeDialog } from "./UpgradeDialog.tsx";
-import { MotionHeaderControls } from "./MotionHeaderControls.tsx";
+import { ChromeHeaderControls } from "./ChromeHeaderControls.tsx";
 import type { ProductHeaderContext } from "./product-header.ts";
 
 export function Frame() {
@@ -88,7 +89,7 @@ export function Frame() {
     scrollPositions,
     presentedEntries,
     brand:
-      availableHeader?.variant === "account-menu" ? (
+      availableHeader?.variant === CHROME_HEADER_SLOTS.accountMenu ? (
         switcher || null
       ) : (
         <div className="od-frame__brand">
@@ -97,8 +98,8 @@ export function Frame() {
         </div>
       ),
     actions:
-      availableHeader?.variant === "account-menu" ? (
-        <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
+      availableHeader?.variant === CHROME_HEADER_SLOTS.accountMenu ? (
+        <ChromeHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
       ) : (
         actions
       ),

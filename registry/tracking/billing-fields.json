@@ -1,0 +1,60 @@
+{
+  "common": {
+    "hook_id": [
+      "header_signin",
+      "settings_signin",
+      "template_use",
+      "private_link_gate",
+      "assets_empty",
+      "studio_generate",
+      "cloud_export",
+      "session_expired_401",
+      "header_pricing",
+      "bf_banner",
+      "bf_modal_image",
+      "bf_modal_discount",
+      "bf_hero",
+      "bf_hub",
+      "settings_subscription",
+      "studio_free_gate",
+      "model_picker_upgrade",
+      "studio_res_gate",
+      "failure_card_topup",
+      "mcp_oauth",
+      "template_prep_ai_media",
+      "export_done_upsell",
+      "silent_sync"
+    ],
+    "entry_id": "uuid",
+    "gate_reason": [
+      "guest_signin",
+      "plan_locked",
+      "insufficient_credits",
+      "quota_exhausted",
+      "resolution_locked",
+      "session_expired",
+      "other"
+    ],
+    "user_plan": "code",
+    "modality": ["image", "video", "audio"],
+    "studio_id": "slug",
+    "scene_id": "slug",
+    "model_provider": "slug",
+    "model_id": "code"
+  },
+  "optional": {
+    "ui_click": {
+      "campaign_id": ["black_friday_2026"],
+      "placement": ["popular", "catalog", "related", "random", "navigation", "black_friday"],
+      "interaction_method": ["pointer", "keyboard"]
+    },
+    "surface_view": {
+      "campaign_id": ["black_friday_2026"],
+      "placement": ["popular", "catalog", "related", "random", "navigation", "black_friday"]
+    },
+    "entitlement_refresh_result": {
+      "plan_before": "code",
+      "plan_after": "code"
+    }
+  }
+}

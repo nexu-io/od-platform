@@ -1,28 +1,46 @@
-import snapshotUrl from "../../../../registry/tracking/motion-studio.jsonl?url";
-import { readStaticAsset } from "../service.ts";
-import { shellEvents } from "./shell-schema.ts";
-import { parseEventSpecs } from "./schema-validation.ts";
+import { isPlainObject } from "@opendesignai/contracts";
 
-/** @internal Exported for its cache and retry tests. */
-export function createStudioSchema(read: () => Promise<string | undefined>) {
-  let pending: Promise<ReturnType<typeof parseEventSpecs> | undefined> | undefined;
-  let retryAt = 0;
-  return () => {
-    if (Date.now() < retryAt) return Promise.resolve(undefined);
-    pending ??= read()
-      .then((snapshot) => snapshot && new Map([...parseEventSpecs(snapshot), ...shellEvents]))
-      .catch(() => {
-        // fail-open: an unavailable schema drops optional product telemetry.
-        return undefined;
-      })
-      .then((events) => {
-        if (events) return events;
-        pending = undefined;
-        retryAt = Date.now() + 30_000;
-        return undefined;
-      });
-    return pending;
-  };
+const name = /^[a-zA-Z][a-zA-Z0-9_.:-]{0,127}$/u;
+const reserved = new Set([
+  "product",
+  "entrypoint",
+  "runtime",
+  "client_type",
+  "capture_source",
+  "event_schema_version",
+  "device_timezone",
+  "utc_offset_minutes",
+  "event_id",
+  "occurred_at",
+  "device_id",
+  "anonymous_id",
+  "user_id",
+  "constructor",
+  "prototype",
+]);
+
+export type Properties = Record<string, string | number | boolean>;
+
+export function validName(value: unknown): value is string {
+  return typeof value === "string" && name.test(value);
 }
 
-export const loadStudioEvents = createStudioSchema(() => readStaticAsset(snapshotUrl));
+export function validProperty(value: unknown): value is Properties[string] {
+  return (
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    (typeof value === "string" &&
+      value.length <= 512 &&
+      !Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+  );
+}
+
+export function validProperties(properties: unknown): properties is Properties {
+  return (
+    isPlainObject(properties) &&
+    Object.keys(properties).length <= 64 &&
+    Object.entries(properties).every(
+      ([key, value]) => validName(key) && !reserved.has(key) && validProperty(value),
+    )
+  );
+}

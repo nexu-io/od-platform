@@ -14,7 +14,7 @@ function nonShellConsentKeys(keys: Iterable<string>) {
   return [...keys].filter((key) => !key.startsWith("od.shell.v1.") && key.includes("consent"));
 }
 
-function setup(posthogEnabled: boolean, posthogProduct?: string) {
+function setup(posthogEnabled: boolean, posthogProduct?: string, allowlistEnabled = false) {
   const entries = new Map<string, string>();
   const storage = {
     getItem: (key: string) => entries.get(key) ?? null,
@@ -36,6 +36,7 @@ function setup(posthogEnabled: boolean, posthogProduct?: string) {
         return Response.json({
           enabled: true,
           posthogEnabled,
+          allowlistEnabled,
           tracert: { spmA: 10, endpoint: "/fixture/collect", environment: "test" },
         });
       }
@@ -74,10 +75,18 @@ afterEach(() => {
 });
 
 it("keeps the Game Tracert product without sending its event to Motion PostHog", async () => {
-  const { tracking, collected, batches } = setup(true, "openmotion");
+  const { tracking, collected, batches } = setup(true, "openmotion", true);
   try {
-    for (const product of ["opengame", "openmotion"]) {
-      await expect(tracking.track(product, event)).resolves.toEqual({
+    const game = { event: "game_round_started", entrypoint: "game_lobby" };
+    await expect(tracking.track("openmotion", game)).resolves.toEqual({
+      ok: true,
+      data: { accepted: false },
+    });
+    for (const [product, payload] of [
+      ["opengame", game],
+      ["openmotion", event],
+    ] as const) {
+      await expect(tracking.track(product, payload)).resolves.toEqual({
         ok: true,
         data: { accepted: true },
       });
@@ -85,12 +94,12 @@ it("keeps the Game Tracert product without sending its event to Motion PostHog",
     await tracking.flush();
     expect(collected).toEqual([
       expect.objectContaining({
-        event: event.event,
-        properties: expect.objectContaining({ product: "opengame" }),
+        event: game.event,
+        properties: expect.objectContaining({ product: "opengame", entrypoint: game.entrypoint }),
       }),
       expect.objectContaining({
         event: event.event,
-        properties: expect.objectContaining({ product: "openmotion" }),
+        properties: expect.objectContaining({ product: "openmotion", entrypoint: "studio" }),
       }),
     ]);
     expect(batches).toEqual([

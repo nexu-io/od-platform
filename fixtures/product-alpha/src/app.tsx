@@ -3,7 +3,7 @@
  * `ctx.basePath`), Tailwind CSS 4 without preflight, and `chrome@1` through the shell SDK.
  */
 import "./app.css";
-import type { MountContext, MountHandle } from "@opendesignai/contracts";
+import { CHROME_HEADER_SLOTS, type MountContext, type MountHandle } from "@opendesignai/contracts";
 import { connectShell } from "@opendesignai/shell-sdk";
 import { ShellProvider } from "@opendesignai/shell-sdk/react";
 import { createRoot } from "react-dom/client";
@@ -49,11 +49,14 @@ export async function mount(el: HTMLElement, ctx: MountContext): Promise<MountHa
             <header
               aria-label="Alpha header"
               className="alpha-header"
-              data-od-header-variant={headerVariant === "account-menu" ? headerVariant : undefined}
+              {...{
+                [CHROME_HEADER_SLOTS.variantAttribute]:
+                  headerVariant === CHROME_HEADER_SLOTS.accountMenu ? headerVariant : undefined,
+              }}
             >
-              <div data-od-header-slot="brand" />
+              <div {...{ [CHROME_HEADER_SLOTS.attribute]: CHROME_HEADER_SLOTS.brand }} />
               <nav aria-label="Alpha creative navigation">Alpha tools</nav>
-              <div data-od-header-slot="actions" />
+              <div {...{ [CHROME_HEADER_SLOTS.attribute]: CHROME_HEADER_SLOTS.actions }} />
             </header>
             <main>{content}</main>
           </>

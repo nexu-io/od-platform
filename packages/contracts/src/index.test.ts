@@ -82,6 +82,7 @@ describe("capability catalog v1", () => {
       "chrome@1",
       "events@1",
       "models@1",
+      "campaigns@1",
     ]);
   });
 

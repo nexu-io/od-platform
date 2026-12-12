@@ -1,29 +1,12 @@
 import type { LegacyStorageKey } from "@opendesignai/contracts";
 
+import legacyClient from "../../../../registry/legacy-client.json" with { type: "json" };
+
 export const LEGACY_THEME_KEY = "hf-studio-ui-preferences";
 
-export const SHELL_LEGACY_KEYS: readonly LegacyStorageKey[] = [
-  {
-    key: "campaign.black_friday_2026.dismissedOn",
-    legacy: "openmotion.black-friday-banner.dismissed-on",
-  },
-  {
-    key: "campaign.black_friday_2026.modalSeen",
-    legacy: "od_bf_magi2_modal_seen",
-    area: "session",
-  },
-  { key: "device-id", legacy: "openmotion:tracking:device_id" },
-  { key: "locale", legacy: "motion.studio.locale" },
-  { key: "theme", legacy: LEGACY_THEME_KEY },
-  { key: "auth.pending-intent", legacy: "openmotion.auth.pending-draft.v1", area: "session" },
-  { key: "auth.home-draft", legacy: "motion.home.draft.v1" },
-  { key: "auth.studio-drafts", legacy: "openmotion.studio.drafts.v1", area: "session" },
-  { key: "auth.had-session", legacy: "openmotion.auth.had-session.v1", area: "session" },
-  { key: "auth.one-tap-suppress-once", legacy: "od_onetap_suppressed_once", area: "session" },
-  { key: "auth.logout-sync", legacy: "om_onetap_logout_sync" },
-  { key: "auth.one-tap-attribution", legacy: "om_onetap_attribution_v1" },
-  { key: "auth.silent-opt-out", legacy: "om_od_silent_signin_opt_out" },
-];
+export const SHELL_LEGACY_KEYS: readonly LegacyStorageKey[] = legacyClient.storage.map(
+  ({ key, legacy, area }) => ({ key, legacy, ...(area === "session" && { area }) }),
+);
 
 export interface LegacyValue {
   key: string;
@@ -34,9 +17,7 @@ export interface LegacyValue {
 
 export function legacyValue(owner: string, key: string, area: string): LegacyValue {
   if (key !== LEGACY_THEME_KEY || area !== "local") {
-    const readOnly =
-      owner === "shell" &&
-      (key === "openmotion.black-friday-banner.dismissed-on" || key === "od_bf_magi2_modal_seen");
+    const readOnly = owner === "shell" && legacyClient.readOnly.includes(key);
     return { key, readOnly, read: (raw) => raw, merge: (value) => value };
   }
   const shell = owner === "shell";

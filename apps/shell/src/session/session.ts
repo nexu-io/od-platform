@@ -35,6 +35,7 @@ type SessionOptions = {
   storage: Storage;
   tracking: ReturnType<typeof createTracking>;
   trackingProduct(): string;
+  resolveIntentPath?(returnTo: string): string;
   pricingAttribution?(at: Date): PricingAttribution | undefined;
   track(event: TrackEvent, signal?: AbortSignal): Promise<unknown>;
   href(): string;
@@ -64,7 +65,7 @@ export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const api = sessionApi(options.product, options.auth);
   let billingHandoff = api.upgrade;
-  const intents = pendingIntents(storage);
+  const intents = pendingIntents(storage, options.resolveIntentPath);
   const attribution = oneTapAttribution(storage);
   const listeners = new Set<() => void>();
   let view: SessionView = {
@@ -193,7 +194,7 @@ export function createSession(options: SessionOptions) {
         authHandoff: !view.dev && view.upgradeHandoff ? api.upgrade : undefined,
         locale: options.locale,
         trackingProduct: options.trackingProduct(),
-        source: "openmotion_onetap",
+        source: "onetap",
         at,
         attribution: options.pricingAttribution?.(at),
         requireAuth: true,

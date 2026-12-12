@@ -1,5 +1,6 @@
 /** In-memory implementations of every v1 capability, used by the fake host. */
 import { hostErr, hostOk, type HostInvokeFailure } from "../bridge.ts";
+import type { CampaignPlacement } from "../capabilities/campaigns.ts";
 import type { BillingSummary } from "../capabilities/billing.ts";
 import type { LeaveGuard, NavigateRequest } from "../capabilities/chrome.ts";
 import { parseEventTopic } from "../capabilities/events.ts";
@@ -26,6 +27,7 @@ export interface FakeHostState {
   account: SessionAccount;
   billing: BillingSummary;
   models: ModelCatalog;
+  campaigns?: { serverTime: string; placements: CampaignPlacement[] };
   locale: string;
   locales: LocaleOption[];
   /** Storage as the host writes it, keyed by the full `storageKey()`, e.g. `od.motion.v1.drafts`. */
@@ -218,6 +220,23 @@ export function fakeProviders(
       },
       { acceptEvent: (event) => parseEventTopic(event) !== null },
     ),
+    provideCapability("campaigns@1", {
+      list: ({ placement }) => {
+        if (placement !== undefined && (typeof placement !== "string" || !placement.trim()))
+          return hostErr("INVALID_PARAMS", "placement must be a non-empty string");
+        const { serverTime, placements } = state.campaigns ?? {
+          serverTime: new Date().toISOString(),
+          placements: [],
+        };
+        return hostOk({
+          serverTime,
+          placements:
+            placement === undefined
+              ? placements
+              : placements.filter((slot) => slot.placement === placement),
+        });
+      },
+    }),
     provideCapability("models@1", {
       listModels: ({ kind }) =>
         hostOk(

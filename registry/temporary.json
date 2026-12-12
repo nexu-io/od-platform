@@ -43,14 +43,17 @@
         "apps/shell/src/styles/campaigns.css",
         "apps/shell/src/ui/settings/AccountCampaignOffer.tsx",
         "e2e/motion-smoke/black-friday-pricing.spec.ts",
-        "apps/shell/src/styles/motion-header.css",
+        "apps/shell/src/styles/chrome-header.css",
         "apps/shell/src/styles/tokens.css",
         "apps/shell/src/ui/Campaigns.tsx",
         "apps/shell/src/session/pricing.ts",
         "apps/shell/src/storage/legacy-preferences.ts",
         "apps/shell/src/campaigns/assets/bytedance-color.svg",
         "apps/shell/src/campaigns/assets/nano-banana-color.svg",
-        "apps/shell/src/campaigns/assets/openai.svg"
+        "apps/shell/src/campaigns/assets/openai.svg",
+        "registry/pricing-compatibility.json",
+        "registry/legacy-client.json",
+        "registry/tracking/billing-fields.json"
       ],
       "exit": "After the configured campaign window ends and active placements are verified inactive, remove campaign-specific copy, art, presentation branches and fixtures; preserve generic campaign placements and still-referenced immutable assets.",
       "removeBy": "2026-12-18"
@@ -62,7 +65,7 @@
       "introducedBy": "#22",
       "introducedOn": "2026-12-05",
       "files": [
-        "apps/shell/src/styles/motion-token-aliases.css",
+        "registry/motion-token-aliases.css",
         "apps/shell/src/styles/shell.css",
         "apps/shell/src/styles/theme.test.ts"
       ],
@@ -80,7 +83,8 @@
         "apps/shell/src/storage/legacy-rules.ts",
         "apps/shell/src/storage/persistence.ts",
         "apps/shell/src/storage/persistence.test.ts",
-        "apps/shell/src/main.tsx"
+        "apps/shell/src/main.tsx",
+        "registry/legacy-client.json"
       ],
       "exit": "After the standalone SPA rollback window closes, disable dual writes; after the migration retention window and verification that no supported release depends on old keys, remove legacy copies, one-time reads and rollout switch without discarding unmigrated user work.",
       "removeBy": "2027-01-19"
@@ -95,7 +99,8 @@
         "apps/shell/src/session/intents.ts",
         "apps/shell/src/session/sync.ts",
         "apps/shell/src/session/intents.test.ts",
-        "apps/shell/src/session/sync.test.ts"
+        "apps/shell/src/session/sync.test.ts",
+        "registry/legacy-client.json"
       ],
       "exit": "After all supported standalone and shell releases use the same session revision and draft ownership contract and old pending drafts are safely recovered or expired, remove legacy logout marker and pending-draft adaptation branches.",
       "removeBy": "2027-01-20"
@@ -250,6 +255,55 @@
       ],
       "exit": "After traversal_without_index is accepted by the Motion tracking schema and consent-aware delivery verified, remove the compatibility-only diagnostics fallback; keep unchecked traversal reporting and normal telemetry.",
       "removeBy": "2027-01-19"
+    },
+    {
+      "id": "legacy-desktop-runtime-global",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#123",
+      "introducedOn": "2026-12-08",
+      "files": [
+        "registry/legacy-client.json",
+        "apps/shell/src/desktop/runtime-global.ts",
+        "apps/shell/src/desktop/host.test.ts",
+        "apps/shell/src/desktop/pr-preview.test.ts"
+      ],
+      "exit": "After all supported desktop releases use the platform runtime global and the rollback window excludes clients using the old alias, remove the legacy global mapping and alias-only tests; keep the platform runtime discovery and preview guard.",
+      "removeBy": "2027-01-20"
+    },
+    {
+      "id": "legacy-pricing-attribution",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#123",
+      "introducedOn": "2026-12-08",
+      "files": [
+        "registry/pricing-compatibility.json",
+        "apps/shell/src/session/pricing-compatibility.ts",
+        "apps/shell/src/session/pricing.ts",
+        "apps/shell/src/billing/billing.ts",
+        "apps/shell/src/campaigns/runtime.ts"
+      ],
+      "exit": "After product touchpoints and campaign placements supply attribution and the checkout service accepts the product-neutral fields, remove legacy hook/source/placement aliases and old modal query keys; retain the generic pricing handoff.",
+      "removeBy": "2027-01-20"
+    },
+    {
+      "id": "legacy-tracking-policy",
+      "kind": "expand",
+      "owner": "platform",
+      "introducedBy": "#123",
+      "introducedOn": "2026-12-08",
+      "files": [
+        "registry/tracking/legacy-delivery.json",
+        "registry/tracking/billing-fields.json",
+        "registry/tracking/motion-source.json",
+        "registry/tracking/motion-studio.jsonl",
+        "apps/shell/src/tracking/delivery-policy.ts",
+        "apps/shell/src/billing/telemetry.ts",
+        "apps/shell/src/tracking/schema.test.ts"
+      ],
+      "exit": "After Motion owns its event policy and supported product telemetry no longer relies on the legacy analytics ingestion policy, remove compatibility allowlists, defaults and the pinned event table; keep product-neutral envelope validation and shell-owned event definitions.",
+      "removeBy": "2027-01-20"
     }
   ]
 }

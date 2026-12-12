@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type MouseEvent,
 } from "react";
-import type { CampaignCta } from "../../../../registry/campaign-types.ts";
+import type { CampaignCta } from "@opendesignai/contracts";
 import { campaignCountdownCopy, type CampaignView } from "../campaigns/runtime.ts";
 import { markStartup } from "../startup-timing.ts";
 import { billingUrl, isPublicPricingPath, pricingMode } from "../session/pricing.ts";
@@ -196,11 +196,11 @@ export function CampaignModal({ view }: { view: CampaignView }) {
 export function PricingEntry({
   pricing,
   badge,
-  motion = false,
+  compact = false,
 }: {
   pricing: string;
   badge: CampaignView | undefined;
-  motion?: boolean;
+  compact?: boolean;
 }) {
   const {
     navigation,
@@ -258,12 +258,12 @@ export function PricingEntry({
   const styling = {
     "aria-label": badge?.copy["pricing.label"],
     className:
-      [badge && "od-campaign-pricing", motion && "od-motion-pricing"].filter(Boolean).join(" ") ||
+      [badge && "od-campaign-pricing", compact && "od-chrome-pricing"].filter(Boolean).join(" ") ||
       undefined,
   };
   const label = (
     <>
-      {motion && (
+      {compact && (
         <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
           <defs>
             <linearGradient id={gradient}>
@@ -278,7 +278,7 @@ export function PricingEntry({
           />
         </svg>
       )}
-      <span className={motion ? "od-motion-pricing__label" : undefined}>Pricing</span>
+      <span className={compact ? "od-chrome-pricing__label" : undefined}>Pricing</span>
       {badge && (
         <span
           className="od-campaign-pricing__badge"
@@ -287,14 +287,14 @@ export function PricingEntry({
           <CampaignText view={badge} text={badge.copy[badge.text ?? "pricing.badge"] ?? ""} />
         </span>
       )}
-      {motion && !badge && (
-        <span className="od-motion-pricing__corner" aria-hidden="true">
+      {compact && !badge && (
+        <span className="od-chrome-pricing__corner" aria-hidden="true">
           {t("Free credits")}
         </span>
       )}
     </>
   );
-  const headerLink = (!activeBadge || motion) && headerPricingLink(entryId, activeBadge);
+  const headerLink = (!activeBadge || compact) && headerPricingLink(entryId, activeBadge);
   if (headerLink) {
     const detached = pricingMode(Boolean(desktop)) !== "web";
     const open = (event: MouseEvent<HTMLAnchorElement>) => {

@@ -4,7 +4,7 @@ import {
   type Campaign,
   type CampaignSlot,
 } from "../../../../registry/campaign-schema.ts";
-import type { CampaignPlacement } from "../../../../registry/campaign-types.ts";
+import type { CampaignPlacement } from "@opendesignai/contracts";
 import type { pricingMode } from "../session/pricing.ts";
 
 export type CampaignAudience = {

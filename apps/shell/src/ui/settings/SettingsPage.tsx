@@ -5,7 +5,7 @@ import { AccountSettings } from "./AccountSettings.tsx";
 import { AppearanceSettings, PrivacySettings } from "./Preferences.tsx";
 import { ModelSettings, SubscriptionSettings } from "./ServiceSettings.tsx";
 import { type SettingsSection, settingsSections } from "../../../../../registry/sections.ts";
-import { motionRepository, motionResources } from "./motion-resources.ts";
+import { supportRepository, supportResources } from "./support-resources.ts";
 
 const panels = {
   account: <AccountSettings />,
@@ -70,11 +70,11 @@ function Resources({ about = false }: { about?: boolean }) {
   return (
     <div className="od-settings__card">
       {about && (
-        <a href={motionRepository} target="_blank" rel="noreferrer">
+        <a href={supportRepository} target="_blank" rel="noreferrer">
           {t("View source code")}
         </a>
       )}
-      {Object.values(motionResources).map(({ label, href }) => (
+      {Object.values(supportResources).map(({ label, href }) => (
         <a key={href} href={href} target="_blank" rel="noreferrer">
           {t(label)}
         </a>

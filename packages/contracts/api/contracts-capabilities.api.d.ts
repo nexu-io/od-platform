@@ -115,6 +115,57 @@ export type BillingV1 = {
   };
 };
 export declare const BILLING_V1: CapabilityDefinition;
+export type CampaignCta =
+  | {
+      kind: "pricing" | "console" | "checkout";
+      medium: string;
+    }
+  | {
+      kind: "path";
+      medium: string;
+      to: string;
+    };
+export type CampaignMedia = {
+  kind: "image" | "video";
+  src: string;
+};
+export interface CampaignPlacement {
+  campaignId: string;
+  placement: string;
+  startsAt: string;
+  endsAt: string;
+  copy: Record<string, string>;
+  countdownEndsAt?: string;
+  media?: CampaignMedia[];
+  cta?: CampaignCta;
+  href?: string;
+}
+export type CampaignsV1 = {
+  methods: {
+    list: {
+      params: {
+        placement?: string;
+      };
+      result: {
+        serverTime: string;
+        placements: CampaignPlacement[];
+      };
+    };
+    rememberCheckout?: {
+      params: {
+        hookId: string;
+        entryId: string;
+        campaignId: string;
+        placement: string;
+      };
+      result: null;
+    };
+  };
+  events: {
+    changed: null;
+  };
+};
+export declare const CAMPAIGNS_V1: CapabilityDefinition;
 /** Products must treat a state they do not know like `unavailable`. */
 export type SessionState = "signed-in" | "signed-out" | "reauth-required" | "unavailable";
 export type SessionAccount = {
@@ -192,6 +243,13 @@ export type SessionV1 = {
   };
 };
 export declare const SESSION_V1: CapabilityDefinition;
+export declare const CHROME_HEADER_SLOTS: {
+  readonly attribute: "data-od-header-slot";
+  readonly brand: "brand";
+  readonly actions: "actions";
+  readonly variantAttribute: "data-od-header-variant";
+  readonly accountMenu: "account-menu";
+};
 export type NavigateRequest = {
   /** In-app path (`isInAppPath`), e.g. `/explore` or `/settings/models`. */
   to: string;
@@ -467,6 +525,7 @@ export declare const STORAGE_V1: CapabilityDefinition;
 export type TrackEvent = {
   event: string;
   properties?: JsonObject;
+  entrypoint?: string;
 };
 export type TrackingV1 = {
   methods: {
@@ -497,6 +556,7 @@ export type CapabilityRegistry = {
   "chrome@1": ChromeV1;
   "events@1": EventsV1;
   "models@1": ModelsV1;
+  "campaigns@1": CampaignsV1;
 };
 export type KnownCapabilityId = keyof CapabilityRegistry;
 /** Every capability this contract version defines. */

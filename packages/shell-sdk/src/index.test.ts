@@ -270,6 +270,7 @@ const V1_SURFACE: Record<string, { methods: string[]; events: string[] }> = {
   },
   "events@1": { methods: ["publish"], events: [] },
   "models@1": { methods: ["listModels"], events: ["catalogChanged"] },
+  "campaigns@1": { methods: ["list"], events: ["changed"] },
 };
 
 type Group = Record<string, (params?: unknown) => Promise<HostInvokeResult>> & {
@@ -349,13 +350,15 @@ describe("createShellSdk: every v1 capability", () => {
     for (const event of definition.events) {
       const callback = (payload: unknown) => delivered.push([event, payload]);
       const off = group.on(event, callback);
-      expect(subscribes.at(-1)).toEqual({ capability: id, event, callback });
+      expect(subscribes.at(-1)).toEqual({ capability: id, event, callback: expect.any(Function) });
       const subscribed = subscribes.at(-1)?.callback;
-      if (typeof subscribed === "function") subscribed("payload");
+      if (typeof subscribed === "function") subscribed(id === "campaigns@1" ? null : "payload");
       off();
     }
     expect(subscribes).toHaveLength(definition.events.length);
-    expect(delivered).toEqual(definition.events.map((event) => [event, "payload"]));
+    expect(delivered).toEqual(
+      definition.events.map((event) => [event, id === "campaigns@1" ? null : "payload"]),
+    );
   });
 
   it("reaches every capability of the fake shell through typed methods", async () => {

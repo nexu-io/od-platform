@@ -1,11 +1,15 @@
 import {
   isInAppPath,
+  isProductRoute,
   isPlainObject,
+  isJsonSerializable,
   type JsonObject,
   type PendingIntent,
   type SessionAccount,
 } from "@opendesignai/contracts";
 import type { createPersistence } from "../storage/persistence.ts";
+import legacyClient from "../../../../registry/legacy-client.json" with { type: "json" };
+import migration from "../../../../registry/migration.json" with { type: "json" };
 import { intentGeneration } from "./sync.ts";
 
 type Storage = ReturnType<typeof createPersistence>["shell"];
@@ -15,17 +19,10 @@ const guest: Owner = { accountId: null };
 export const hadSessionKey = "auth.had-session";
 const ownerKey = "auth.intent-owner";
 const pendingKey = "auth.pending-intent";
-const homeDraftKey = "auth.home-draft";
-const studioDraftsKey = "auth.studio-drafts";
+const draft = legacyClient.draft;
 const bindingPrefix = "auth.intent-binding.";
 const lifetime = 30 * 60_000;
-const draftFields = [
-  "templateId",
-  "instruction",
-  "projectId",
-  "homeDraftSnapshot",
-  "autoResume",
-] as const;
+const draftFields = draft.fields;
 
 export function isPendingIntent(value: unknown): value is PendingIntent & Record<string, unknown> {
   return (
@@ -34,7 +31,10 @@ export function isPendingIntent(value: unknown): value is PendingIntent & Record
     value.action.trim() !== "" &&
     isInAppPath(value.returnTo) &&
     (value.idempotencyKey === undefined || typeof value.idempotencyKey === "string") &&
-    (value.data === undefined || isPlainObject(value.data))
+    (value.data === undefined ||
+      (isPlainObject(value.data) &&
+        isJsonSerializable(value.data) &&
+        JSON.stringify(value.data).length <= 256 * 1024))
   );
 }
 
@@ -56,7 +56,12 @@ function decodeOwner(value: Record<string, unknown>, current: Generation): Owner
   return undefined;
 }
 
-export function pendingIntents(storage: Storage) {
+export function pendingIntents(storage: Storage, resolvePath?: (returnTo: string) => string) {
+  function legacyIntent({ returnTo }: PendingIntent) {
+    const path = resolvePath?.(returnTo) ?? returnTo;
+    return isProductRoute(migration.product, path.split(/[?#]/u, 1)[0] ?? "");
+  }
+
   let confirmed: Owner | undefined;
   let interruptedBinding: string | undefined;
 
@@ -125,10 +130,15 @@ export function pendingIntents(storage: Storage) {
   }
 
   function write(intent: PendingIntent, savedAt: number, owner: Owner, guestId?: string) {
-    const draft = intent.data ?? {};
-    const legacyFields = Object.fromEntries(
-      draftFields.filter((key) => key in draft).map((key) => [key, draft[key]]),
-    );
+    if (!isPendingIntent(intent)) throw new TypeError("Invalid pending intent");
+    const payload = intent.data ?? {};
+    const legacyFields = legacyIntent(intent)
+      ? Object.fromEntries(
+          draftFields
+            .filter((key) => Object.hasOwn(payload, key))
+            .map((key) => [key, payload[key]]),
+        )
+      : {};
     storage.set(
       pendingKey,
       JSON.stringify({
@@ -299,23 +309,36 @@ export function pendingIntents(storage: Storage) {
   }
 
   function hasDraft() {
-    const data = record()?.intent.data;
-    if (data && (data.instruction || data.templateId || data.homeDraftSnapshot)) return true;
-    if (storage.get(homeDraftKey)?.trim()) return true;
-    const raw = storage.get(studioDraftsKey, "session");
+    const intent = record()?.intent;
+    const data = intent?.data;
+    if (
+      intent &&
+      data &&
+      (legacyIntent(intent)
+        ? draft.meaningful.some((field) => data[field])
+        : Object.keys(data).length > 0)
+    )
+      return true;
+    if (storage.get(draft.homeKey)?.trim()) return true;
+    const raw = storage.get(draft.studioKey, "session");
     if (!raw) return false;
     try {
       const drafts: unknown = JSON.parse(raw);
       return (
         isPlainObject(drafts) &&
-        Object.values(drafts).some(
-          (draft: unknown) =>
-            isPlainObject(draft) &&
-            ((typeof draft.prompt === "string" && draft.prompt.trim() !== "") ||
-              (Array.isArray(draft.references) && draft.references.length > 0) ||
-              (isPlainObject(draft.relight) && Object.keys(draft.relight).length > 0) ||
-              (isPlainObject(draft.videoChoices) && Object.keys(draft.videoChoices).length > 0)),
-        )
+        Object.values(drafts).some((entry: unknown) => {
+          if (!isPlainObject(entry)) return false;
+          const text = entry[draft.textField];
+          const list = entry[draft.listField];
+          return (
+            (typeof text === "string" && text.trim() !== "") ||
+            (Array.isArray(list) && list.length > 0) ||
+            draft.objectFields.some((field) => {
+              const value = entry[field];
+              return isPlainObject(value) && Object.keys(value).length > 0;
+            })
+          );
+        })
       );
     } catch {
       // fail-open: an unreadable legacy draft cannot be offered for recovery.
@@ -324,18 +347,23 @@ export function pendingIntents(storage: Storage) {
   }
 
   function restore(pending = read()) {
-    const snapshot = pending?.intent.data?.homeDraftSnapshot;
-    if (typeof snapshot === "string" && snapshot && !storage.get(homeDraftKey))
-      storage.set(homeDraftKey, snapshot);
+    if (!pending || !legacyIntent(pending.intent)) return;
+    const snapshot = pending.intent.data?.[draft.restoreField];
+    if (typeof snapshot === "string" && snapshot && !storage.get(draft.homeKey))
+      storage.set(draft.homeKey, snapshot);
   }
 
   function cancel() {
     const pending = record();
     if (!pending) return;
     const { intent, savedAt } = pending;
-    if (intent.data?.instruction || intent.data?.homeDraftSnapshot) {
+    if (!legacyIntent(intent)) {
+      if (!intent.data || Object.keys(intent.data).length === 0) clear();
+      return;
+    }
+    if (draft.cancelFields.some((field) => intent.data?.[field])) {
       write(
-        { ...intent, data: { ...intent.data, autoResume: false } },
+        { ...intent, data: { ...intent.data, [draft.resumeField]: false } },
         savedAt,
         pending.owner,
         pending.guestId,

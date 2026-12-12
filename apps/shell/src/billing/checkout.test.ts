@@ -283,6 +283,26 @@ it.each(["signed-out", "signed-in"] as const)(
   },
 );
 
+it("keeps a Game launch modal on the regular console handoff", async () => {
+  const { billing, campaigns, url } = fixture();
+  const placement = "game:launchModal";
+  vi.spyOn(campaigns, "refresh").mockResolvedValue(undefined);
+  vi.spyOn(campaigns, "resolve").mockReturnValue({
+    campaignId: "game_launch",
+    placement,
+    destination: "console",
+  });
+  vi.stubGlobal("location", { ...location, href: shellOrigin + "/game/app?level=private" });
+  await billing.openCheckout(
+    { entryId, attribution: { campaignId: "game_launch", placement } },
+    { name: "game", trackingProduct: "opengame" },
+  );
+  expect(url().pathname).toBe(handoff);
+  expect(url().searchParams.get("od_origin")).toBe("opengame");
+  expect(url().searchParams.has("level")).toBe(false);
+  expect(url().searchParams.has("od_bf_placement")).toBe(false);
+});
+
 it("remembers native Motion campaign links without opening another page", async () => {
   const campaigns = createCampaignAttribution();
   vi.stubGlobal("fetch", async () =>

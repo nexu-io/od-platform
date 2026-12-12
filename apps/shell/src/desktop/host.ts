@@ -1,6 +1,8 @@
 import { isPlainObject } from "@opendesignai/contracts";
 import { isPrPreviewHost } from "../../../../registry/pr-preview.ts";
 
+import { readDesktopRuntime } from "./runtime-global.ts";
+
 type Descriptor = {
   methods?: unknown;
   events?: unknown;
@@ -55,7 +57,7 @@ export async function discoverDesktop(browser: Window): Promise<DesktopHost | un
   if (browser.parent !== browser) return;
   const origin = browser.location.origin;
   if (URL.canParse(origin) && isPrPreviewHost(new URL(origin))) return;
-  const bridge: unknown = Reflect.get(browser, "__OPENMOTION_HOST__");
+  const bridge = readDesktopRuntime(browser);
   if (!isBridge(bridge)) return;
   const discovery = await bounded(
     async () => Promise.all([bridge.info(), bridge.capabilities()]),

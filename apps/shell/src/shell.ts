@@ -18,7 +18,7 @@ import {
 import { createBilling } from "./billing/billing.ts";
 import { createCampaignAttribution } from "./billing/campaigns.ts";
 import { createCampaignRuntime, type CampaignView } from "./campaigns/runtime.ts";
-import { CAMPAIGNS_ID, createCampaignSource, type InlineCampaigns } from "./campaigns/source.ts";
+import { createCampaignSource, type InlineCampaigns } from "./campaigns/source.ts";
 import { chromeProvider, type ChromeHost } from "./bridge/chrome.ts";
 import { createEvents } from "./bridge/events.ts";
 import { createProjects, projectsProvider } from "./bridge/projects.ts";
@@ -43,6 +43,7 @@ import { createTracking, trackingProvider } from "./tracking/tracking.ts";
 import { createViewProbe } from "./view-probe.ts";
 import { resolveSettingsSection } from "../../../registry/sections.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 
 export interface Shell {
@@ -201,6 +202,11 @@ export function createShell(options: ShellOptions): Shell {
     storage: persistence.shell,
     tracking,
     href: () => options.history.href(),
+    resolveIntentPath(returnTo) {
+      const url = new URL(returnTo, "https://shell.invalid");
+      if (isProductRoute(GAME_PRODUCT, url.pathname)) return url.pathname;
+      return shell.redirect(url) ?? (url.pathname === "/" ? (home ?? "/") : url.pathname);
+    },
     trackingProduct: () => {
       const product = currentProduct();
       return product ? trackingProduct(product.name) : "shell";
@@ -238,7 +244,7 @@ export function createShell(options: ShellOptions): Shell {
     campaigns,
     homeProduct: () => billingProduct(routeProduct(home)),
     track: (product, event) => {
-      void tracking.track(product, event);
+      void tracking.track(product, event, undefined, true);
     },
     catalogChanged: () => {
       if (models.configured) models.invalidate();
@@ -295,7 +301,7 @@ export function createShell(options: ShellOptions): Shell {
         session.subscribe(listener),
       ],
       changed: () => {
-        sessions.broadcast(CAMPAIGNS_ID, "changed", null);
+        sessions.broadcast("campaigns@1", "changed", null);
       },
       track: (event) => {
         void shell.trackShell(event);
@@ -325,7 +331,7 @@ export function createShell(options: ShellOptions): Shell {
           const native = desktop?.hasMethod("window", "openExternal") ? desktop : undefined;
           if (!sameTab && !native) remember();
           await tracking.flushBeforeLeaving((signal) =>
-            tracking.track(billingContext.trackingProduct, event, signal),
+            tracking.track(billingContext.trackingProduct, event, signal, true),
           );
           if (native) {
             if (await openDesktopPricing(native, link.href)) remember();
@@ -350,7 +356,7 @@ export function createShell(options: ShellOptions): Shell {
         authHandoff: undefined,
         locale: i18n.getSnapshot().locale,
         trackingProduct: product.trackingProduct,
-        source: "openmotion_header_pricing",
+        source: "header",
         explicit: true,
         at,
         attribution,
@@ -370,7 +376,7 @@ export function createShell(options: ShellOptions): Shell {
     trackShell(event, href = options.history.href(), signal) {
       const product = routeProduct(href) ?? routeProduct(home);
       return product
-        ? tracking.track(trackingProduct(product.name), event, signal)
+        ? tracking.track(trackingProduct(product.name), event, signal, true)
         : Promise.resolve(hostOk({ accepted: false }));
     },
     navigation: unconnected,

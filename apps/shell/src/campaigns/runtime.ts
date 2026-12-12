@@ -1,16 +1,21 @@
 import {
   hostErr,
   hostOk,
+  provideCapability,
   type HostCapabilityProvider,
+  type CapabilityHandlers,
+  type CampaignsV1,
+  type CampaignPlacement,
   type TrackEvent,
 } from "@opendesignai/contracts";
-import type { CampaignPlacement, CampaignSeen } from "../../../../registry/campaign-types.ts";
+import type { CampaignSeen } from "../../../../registry/campaign-types.ts";
 import { billingEvent } from "../billing/telemetry.ts";
 import { billingUrl, productCampaignPricingUrl } from "../session/pricing.ts";
+import { pricingCompatibility } from "../session/pricing-compatibility.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { createCampaignFatigue } from "./fatigue.ts";
 import { projectPlacement, selectPlacements, type CampaignAudience } from "./selection.ts";
-import { CAMPAIGNS_ID, type createCampaignSource } from "./source.ts";
+import { type createCampaignSource } from "./source.ts";
 
 const shellSlots = [
   "shell.banner",
@@ -29,6 +34,7 @@ export type CampaignView = CampaignPlacement & {
   now: number;
   seen?: CampaignSeen;
   variant?: string;
+  hookId?: string;
   text?: string;
 };
 
@@ -45,10 +51,7 @@ type Options = {
 };
 
 function hookId(view: CampaignView) {
-  if (view.placement === "shell.pricingBadge") return "header_pricing";
-  if (view.variant === "image_unlimited") return "bf_modal_image";
-  if (view.variant === "annual_discount") return "bf_modal_discount";
-  return "bf_banner";
+  return view.hookId ?? pricingCompatibility.campaignHook(view.placement, view.variant);
 }
 
 export function campaignCountdownCopy(copy: CampaignPlacement["copy"]) {
@@ -152,6 +155,7 @@ export function createCampaignRuntime(options: Options) {
         preview: Boolean(preview),
         now,
         ...(candidate.slot.seen && { seen: candidate.slot.seen }),
+        ...(candidate.slot.hookId && { hookId: candidate.slot.hookId }),
         ...(candidate.slot.variant && { variant: candidate.slot.variant }),
         ...(candidate.slot.text && { text: candidate.slot.text }),
       };
@@ -241,42 +245,37 @@ export function createCampaignRuntime(options: Options) {
     provider(
       product: string,
       links: Readonly<Record<string, string>> = {},
-      rememberCheckout?: HostCapabilityProvider["methods"][string],
+      rememberCheckout?: CapabilityHandlers<CampaignsV1>["rememberCheckout"],
     ): HostCapabilityProvider {
-      return {
-        id: CAMPAIGNS_ID,
-        events: ["changed"],
-        methods: {
-          ...(rememberCheckout && { rememberCheckout }),
-          list({ placement }) {
-            if (placement !== undefined && (typeof placement !== "string" || !placement.trim()))
-              return hostErr("INVALID_PARAMS", "placement must be a non-empty string");
-            const { context, configured, now } = current();
-            const { chosen } = selectPlacements(configured, { ...context, product }, now);
-            const slots = productPlacements(product, chosen, context.locale, now).map((slot) => {
-              const kind = slot.cta?.kind;
-              const destination =
-                kind === "console"
-                  ? links.billingConsole
-                  : kind === "pricing"
-                    ? links.pricing
-                    : undefined;
-              const url = destination ? billingUrl(destination, location.origin) : undefined;
-              if (!url) return slot;
-              const href =
-                kind === "pricing" ? productCampaignPricingUrl(url, context.locale) : url;
-              return { ...slot, href: href.href };
-            });
-            return hostOk({
-              serverTime: new Date(now).toISOString(),
-              placements:
-                placement === undefined
-                  ? slots
-                  : slots.filter((slot) => slot.placement === placement),
-            });
-          },
+      return provideCapability("campaigns@1", {
+        ...(rememberCheckout && { rememberCheckout }),
+        list({ placement }) {
+          if (placement !== undefined && (typeof placement !== "string" || !placement.trim()))
+            return hostErr("INVALID_PARAMS", "placement must be a non-empty string");
+          const { context, configured, now } = current();
+          const { chosen } = selectPlacements(configured, { ...context, product }, now);
+          const slots = productPlacements(product, chosen, context.locale, now).map((slot) => {
+            const kind = slot.cta?.kind;
+            const destination =
+              kind === "console"
+                ? links.billingConsole
+                : kind === "pricing"
+                  ? links.pricing
+                  : undefined;
+            const url = destination ? billingUrl(destination, location.origin) : undefined;
+            if (!url) return slot;
+            const href = kind === "pricing" ? productCampaignPricingUrl(url, context.locale) : url;
+            return { ...slot, href: href.href };
+          });
+          return hostOk({
+            serverTime: new Date(now).toISOString(),
+            placements:
+              placement === undefined
+                ? slots
+                : slots.filter((slot) => slot.placement === placement),
+          });
         },
-      };
+      });
     },
     snapshot: () => views,
     subscribe(listener: () => void) {

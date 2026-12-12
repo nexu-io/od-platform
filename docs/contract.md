@@ -404,15 +404,24 @@ Use `attribution.campaignId` and `attribution.placement` to identify the campaig
 
 ### `tracking@1` — analytics
 
-| Method  | Params → data                                                                              |
-| ------- | ------------------------------------------------------------------------------------------ |
-| `track` | `{ event, properties? }` → `{ accepted }`. Fire and forget; `false` means tracking is off. |
-| `flush` | → `null`                                                                                   |
+| Method  | Params → data                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------------- |
+| `track` | `{ event, properties?, entrypoint? }` → `{ accepted }`. Fire and forget; `false` means tracking is off. |
+| `flush` | → `null`                                                                                                |
 
 The shell adds the product id, device id and identity. The product id is the manifest `name`,
 or `od.tracking.product` when a product sets it to continue an older series (§1.4);
-`TrackEvent` has no `product` field and the shell overwrites one if a product sends it anyway.
-Products own event names and property rules.
+`TrackEvent` has no `product` field; the shell rejects attempts to set it.
+Products own event names and property rules. The shell accepts bounded scalar properties,
+rejects reserved envelope fields, and uses the optional product entrypoint or its tracking id.
+Do not send personal or sensitive data.
+
+### `campaigns@1` — active campaign placements (optional)
+
+`list({ placement? })` returns `{ serverTime, placements }` scoped to the mounted product.
+Subscribe to `changed` (a null payload) and list again when the configuration changes.
+The SDK retains its existing optional `CampaignsClient`. The fake host can seed placements
+and emit the same event for product tests.
 
 ### `i18n@1` — language
 
@@ -477,7 +486,8 @@ header inside the mount root, with `data-od-header-slot="brand"` and
 `data-od-header-slot="actions"`. The shell can render its brand and product switcher in
 the first slot and its Settings, Pricing and account controls in the second. On that
 product's route the combined header replaces the shell's separate header and breadcrumb.
-Keep the slots visible and in flow, and let the shell own their contents. Hosts that do
+The marker names and the optional compact `account-menu` header variant are exported as
+`CHROME_HEADER_SLOTS`. Keep the slots visible and in flow, and let the shell own their contents. Hosts that do
 not support the slots leave them empty, and products should collapse empty slots.
 The shell's skip link focuses the product's visible main landmark when present. Routes without
 one can provide a neutral content container with `data-od-content` after the header. The shell
@@ -709,7 +719,7 @@ them.
   element inside it. A product that styles by theme copies `data-theme` to that root and keeps
   it in step. The shell writes no product's attribute on `<html>`.
 - Token variables are named `--od-*` (`--od-color-accent`). During the migration, existing
-  Motion names resolve through the [alias table](../apps/shell/src/styles/motion-token-aliases.css).
+  Motion names resolve through the [alias table](../registry/motion-token-aliases.css).
   B3 checks alias coverage. Motion migrates the callers in batches after B4, then the shell
   removes the aliases. See [Motion's migration](motion-migration.md#3-b3-theme-migration).
 
@@ -773,6 +783,11 @@ physical key, the copied value and removal.
      the manifest schema may gain optional properties in open objects and new definitions,
      but existing constraints must be preserved. A first publication requires an explicit
      reviewed bootstrap procedure rather than skipping this gate.
+
+  Both compatibility checks allow a type to move to another checked public entry only when
+  the original name is re-exported and the declaration and its type dependency closure are
+  proven unchanged. Unresolved bindings or removed private declarations still used by other
+  exports fail the check.
 
   `pnpm api:update` refuses to write snapshots if either compatibility check fails, so
   breaking changes are blocked by CI, not by review. `api:update` is only for additions.
