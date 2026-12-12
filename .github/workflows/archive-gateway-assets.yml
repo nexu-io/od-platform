@@ -15,6 +15,10 @@ permissions: {}
 
 jobs:
   archive:
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'
     name: Archive the published image assets
     runs-on: ubuntu-latest
     timeout-minutes: 15

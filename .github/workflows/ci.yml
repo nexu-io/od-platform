@@ -249,7 +249,7 @@ jobs:
 
   attest-motion:
     name: Attest the independent Motion release from main
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'
     needs: compose-motion
     runs-on: ubuntu-24.04
     timeout-minutes: 5

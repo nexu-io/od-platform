@@ -131,6 +131,7 @@ jobs:
           if-no-files-found: error
 
   archive-index:
+    if: github.repository == 'nexu-io/od-platform'
     name: Archive contract index
     needs: verify
     permissions:
@@ -142,6 +143,7 @@ jobs:
       manifest-sha256: ${{ needs.verify.outputs.manifest-sha256 }}
 
   publish:
+    if: github.repository == 'nexu-io/od-platform'
     name: Publish
     needs: [verify, archive-index]
     runs-on: ubuntu-latest

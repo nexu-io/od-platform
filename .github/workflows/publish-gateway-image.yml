@@ -44,7 +44,7 @@ jobs:
           exit 1
 
   release:
-    if: github.event_name == 'push' || !inputs.bootstrap_fixed_test
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test))
     permissions:
       contents: read
       packages: write
@@ -65,7 +65,7 @@ jobs:
 
   archive-bootstrap:
     name: Re-verify the fixed Test bootstrap RC archive
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'
     permissions:
       contents: read
       id-token: write
@@ -76,7 +76,7 @@ jobs:
   register-bootstrap:
     name: Register the original gr-a RC in the fixed platform application
     needs: archive-bootstrap
-    if: github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != '' && needs.archive-bootstrap.outputs.archived_digest == 'sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c'
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && vars.ORBIT_OD_PLATFORM_GATEWAY_APP_ID != '' && needs.archive-bootstrap.outputs.archived_digest == 'sha256:e5efb81189caad8a8f94a30bc0b8935e5db4de6c8eaf73ec4a9b0b270d33876c'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: orbit-test

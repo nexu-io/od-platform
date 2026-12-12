@@ -6,14 +6,15 @@ on:
     types: [completed]
     branches: [main]
 
-permissions:
-  contents: read
-  actions: read
-  checks: read
-  pull-requests: read
+permissions: {}
 
 jobs:
   candidate:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
     name: Build verified candidate
     if: >-
       github.event.workflow_run.event == 'push' &&

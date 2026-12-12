@@ -309,3 +309,21 @@ it("pins the isolated Design publishing job to the manual caller and protected e
   expect(publisher).toContain("environment: orbit-test-design");
   expect(publisher).toContain("secrets.OD_DESIGN_TEST_ORBIT_BUILD_TOKEN");
 });
+
+it("binds each job with a write grant to the platform repository before it starts", () => {
+  const missing: string[] = [];
+  for (const file of workflows) {
+    const text = readFileSync(join(WORKFLOWS, file), "utf8");
+    for (const job of text.split(/^  [\w-]+:$/m)) {
+      if (!/^      [\w-]+: write/m.test(job)) continue;
+      const condition = job.match(/^    if: .*(?:\n      .*)*/m)?.[0];
+      if (
+        !condition?.includes("github.repository == 'nexu-io/od-platform'") ||
+        (text.includes("  workflow_call:") && !condition.includes("github.workflow_ref"))
+      ) {
+        missing.push(file);
+      }
+    }
+  }
+  expect(missing).toEqual([]);
+});
