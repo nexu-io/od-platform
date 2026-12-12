@@ -48,6 +48,38 @@ function designFrame(request: Request) {
   );
 }
 
+function mediaType(headers: Headers) {
+  return headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
+}
+
+function isDocument(mime: string | undefined) {
+  return mime === "text/html" || mime === "application/xhtml+xml";
+}
+
+export function proxyResource(request: Request, forward: () => Promise<Response>) {
+  const path = new URL(request.url).pathname;
+  const readable = request.method === "GET" || request.method === "HEAD";
+  return readable && !API.test(path) && /\.x?html?$/iu.test(path)
+    ? proxyDocument(request, forward)
+    : forward();
+}
+
+export async function proxyDocument(request: Request, forward: () => Promise<Response>) {
+  // An edge can reuse the cached release header when identical upstream HTML returns 304.
+  request.headers.delete("If-None-Match");
+  request.headers.delete("If-Modified-Since");
+  const response = await forward();
+  if (response.status === 304)
+    return new Response(null, { status: 502, headers: { "Cache-Control": "no-store" } });
+  if ((response.ok || response.status >= 400) && isDocument(mediaType(response.headers))) {
+    response.headers.delete("ETag");
+    response.headers.delete("Last-Modified");
+    if (response.headers.get("Cache-Control") !== "no-store")
+      response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
+}
+
 function responsePolicy(
   url: URL,
   path: string,
@@ -58,8 +90,8 @@ function responsePolicy(
   const { method } = request;
   const preview = isPrPreviewHost(url) || isPrPreviewPath(path);
   const identity = IDENTITY.test(path) || path === silent;
-  const mime = headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
-  const document = mime === "text/html" || mime === "application/xhtml+xml";
+  const mime = mediaType(headers);
+  const document = isDocument(mime);
   const release =
     path.startsWith("/__od/") && headers.get("Cache-Control") === IMMUTABLE_ASSET_CACHE;
   const api =

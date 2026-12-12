@@ -308,6 +308,112 @@ describe("gateway shell", () => {
     expect(body).not.toContain("static collision");
   });
 
+  it.each([
+    "/studios/game",
+    "/studios/game/arcade/level",
+    "/game",
+    "/game/level",
+    "/web/inline-video.html",
+    "/mcp-ui/example.html",
+  ])("does not revalidate a prior release's proxied document at %s", async (path) => {
+    const etag = '"same-body"';
+    const modified = "Sat, 12 Dec 2026 10:00:00 GMT";
+    const replica = (releaseId: string) =>
+      createGateway({
+        registry,
+        shellDir,
+        releaseId,
+        fetch: async ({ headers }) => {
+          const cached =
+            headers.get("if-none-match") === etag || headers.get("if-modified-since") === modified;
+          return new Response(cached ? null : "Motion", {
+            status: cached ? 304 : 200,
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              "cache-control": "no-cache",
+              "last-modified": modified,
+              etag,
+              vary: "Accept-Encoding",
+            },
+          });
+        },
+      });
+    const old = await replica("old").request(path, { headers: { accept: "*/*" } });
+    expect(old.headers.get("x-od-release")).toBe("old");
+    expect(await old.text()).toBe("Motion");
+    const current = replica("current");
+    for (const [validator, value] of [
+      ["if-none-match", etag],
+      ["if-modified-since", modified],
+    ] as const) {
+      for (const method of ["GET", "HEAD"]) {
+        const result = await current.request(path, {
+          method,
+          headers: { accept: "*/*", [validator]: value },
+        });
+        expect(result.status).toBe(200);
+        expect(result.headers.get("x-od-release")).toBe("current");
+        expect(result.headers.get("cache-control")).toBe("private, no-store");
+        expect(result.headers.has("etag")).toBe(false);
+        expect(result.headers.has("last-modified")).toBe(false);
+        expect(await result.text()).toBe(method === "GET" ? "Motion" : "");
+        expect(result.headers.get("vary")).toBe(
+          path.startsWith("/studios/") ? "Accept-Encoding, Accept" : "Accept-Encoding",
+        );
+      }
+    }
+  });
+
+  it("serves release-marked studio navigations despite upstream validators", async () => {
+    const app = createGateway({ registry, shellDir, releaseId: "current" });
+    const html = await app.request("/studios/game", {
+      headers: { ...accept, "if-none-match": '"same-body"' },
+    });
+    expect(html.headers.get("vary")).toBe("Accept");
+    expect(await html.text()).toContain('<meta name="od-release" content="current">');
+  });
+
+  it("rejects an unsolicited document 304 without revalidating a cached release", async () => {
+    const app = createGateway({
+      registry,
+      shellDir,
+      releaseId: "current",
+      fetch: async () => new Response(null, { status: 304 }),
+    });
+    const result = await app.request("/studios/game");
+    expect(result.status).toBe(502);
+    expect(result.headers.get("cache-control")).toBe("no-store");
+    expect(result.headers.get("vary")).toBe("Accept");
+  });
+
+  it.each([
+    "/api/motion/projects",
+    "/motion-api/export.html",
+    "/editor-assets/app.js",
+    "/web/inline-video.js",
+    "/mcp-ui/app.css",
+  ])("retains upstream validators outside document proxies at %s", async (path) => {
+    const app = createGateway({
+      registry,
+      shellDir,
+      releaseId: "current",
+      fetch: async ({ headers }) =>
+        new Response(null, {
+          status: headers.has("if-none-match") && headers.has("if-modified-since") ? 304 : 200,
+          headers: { etag: '"asset"', "cache-control": "no-cache" },
+        }),
+    });
+    const result = await app.request(path, {
+      headers: {
+        "if-none-match": '"asset"',
+        "if-modified-since": "Sat, 12 Dec 2026 10:00:00 GMT",
+      },
+    });
+    expect(result.status).toBe(304);
+    expect(result.headers.get("etag")).toBe('"asset"');
+    expect(result.headers.get("cache-control")).toBe("no-cache");
+  });
+
   it("serves the exact Game mount without swallowing legacy Motion redirects", async () => {
     const composed = createGateway({
       registry: {
@@ -336,16 +442,27 @@ describe("gateway shell", () => {
       const app = createGateway({
         registry,
         shellDir,
-        fetch: async (request) =>
-          new URL(request.url).pathname.startsWith("/game")
-            ? new Response(null, { status: 301, headers: { location } })
+        fetch: async (request) => {
+          const headers = {
+            "content-type": "text/html",
+            "cache-control": "public, max-age=300",
+            etag: '"old"',
+          };
+          if (request.headers.has("if-none-match")) return new Response(null, { status: 304 });
+          return new URL(request.url).pathname.startsWith("/game")
+            ? new Response(null, { status: 301, headers: { ...headers, location } })
             : new Response("Motion standalone page", {
                 status: 404,
-                headers: { "content-type": "text/html", vary: "Accept-Encoding" },
-              }),
+                headers: { ...headers, vary: "Accept-Encoding" },
+              });
+        },
       });
-      const shortcut = await app.request(path, { headers: accept });
+      const shortcut = await app.request(path, {
+        headers: { ...accept, "if-none-match": '"old"' },
+      });
       expect(shortcut.status).toBe(301);
+      expect(shortcut.headers.get("cache-control")).toBe("public, max-age=300");
+      expect(shortcut.headers.get("etag")).toBe('"old"');
       expect(shortcut.headers.get("location")).toBe(location);
 
       const response = await app.request(location, { headers: accept });
@@ -360,6 +477,8 @@ describe("gateway shell", () => {
 
       const upstream = await app.request(location, { headers: { accept: "text/html;q=0" } });
       expect(upstream.status).toBe(404);
+      expect(upstream.headers.get("cache-control")).toBe("private, no-store");
+      expect(upstream.headers.has("etag")).toBe(false);
       expect(upstream.headers.get("vary")).toBe("Accept-Encoding, Accept");
       expect(await upstream.text()).toBe("Motion standalone page");
     },

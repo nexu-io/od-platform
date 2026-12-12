@@ -50,7 +50,7 @@ import {
   type PreviewRoutes,
 } from "./pr-preview.ts";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
-import { responseHeaders } from "./response-headers.ts";
+import { proxyDocument, proxyResource, responseHeaders } from "./response-headers.ts";
 import { withReleaseMeta } from "./release.ts";
 import {
   gatewayRequestId,
@@ -630,7 +630,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       isGameAuthPath(new URL(c.req.url).pathname) ? forward(c, GAME_PRODUCT) : next(),
     );
   for (const prefix of new Set([...SERVICE_PREFIXES, ...prefixes]))
-    app.all(`${prefix}/*`, (c) => forward(c, fallback));
+    app.all(`${prefix}/*`, (c) => proxyResource(c.req.raw, () => forward(c, fallback)));
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
   if (!options.localRouting) {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
@@ -638,14 +638,14 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       app.get("/game/*", (c, next) =>
         services.get(GAME_PRODUCT) && isProductRoute(GAME_PRODUCT, new URL(c.req.url).pathname)
           ? next()
-          : forward(c, fallback),
+          : proxyDocument(c.req.raw, () => forward(c, fallback)),
       );
       app.get("/studios/game/*", async (c, next) => {
         if (options.shellDir && acceptsHtml(c.req.header("Accept"))) {
           c.header("Vary", "Accept", { append: true });
           return next();
         }
-        const response = await forward(c, fallback);
+        const response = await proxyDocument(c.req.raw, () => forward(c, fallback));
         if (options.shellDir) response.headers.append("Vary", "Accept");
         return response;
       });
