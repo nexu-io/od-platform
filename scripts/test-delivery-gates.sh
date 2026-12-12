@@ -53,7 +53,13 @@ case "$endpoint" in
     jq -cn --arg sha "$sha" '{protected:true,name:"main",commit:{sha:$sha},
       protection:{enabled:false,required_status_checks:{checks:[],contexts:[]}}}' ;;
   */rulesets/1)
-    jq -cn --arg repo "$repo" '{id:1,source:$repo,enforcement:"active",bypass_actors:[]}' ;;
+    actors='[]'
+    if [[ "$CASE" == drift && "$repo" == nexu-io/od-harness ]]; then
+      if [[ -e "$MARKER" ]]; then actors='[{"actor_type":"RepositoryRole","bypass_mode":"always"}]'; fi
+      touch "$MARKER"
+    fi
+    jq -cn --arg repo "$repo" --argjson actors "$actors" \
+      '{id:1,source:$repo,enforcement:"active",bypass_actors:$actors}' ;;
   */commits/*/check-runs\?*)
     jq -cn --arg sha "$sha" --argjson names "$names" --arg mode "$CASE" --arg repo "$repo" '
       ($names | to_entries | map({id:(.key+1),name:.value,head_sha:$sha,
@@ -69,7 +75,8 @@ export PATH="$dir:$PATH"
 CASE=valid bash scripts/snapshot-delivery-gates.sh > "$dir/result"
 jq -e '(.branches|map(.repo))==["nexu-io/od-harness","nexu-io/od-platform"] and
   (.branches|map(.checks|length))==[1,2]' "$dir/result" >/dev/null
-for mode in spoof denied; do
+export MARKER="$dir/read-details"
+for mode in spoof denied drift; do
   if CASE=$mode bash scripts/snapshot-delivery-gates.sh > "$dir/result" 2>/dev/null; then exit 1; fi
   test ! -s "$dir/result"
 done

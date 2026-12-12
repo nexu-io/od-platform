@@ -25,16 +25,22 @@ for repo in od-platform od-harness; do
       jq -ceS 'select(length>0 and all(.[]; type=="array")) | add | select(length>0)'
   }
   rules > "$dir/rules"
-  jq -er 'map(.ruleset_id) | unique[] | select(type=="number")' "$dir/rules" |
-    while read -r id; do
-      gh api "$api/rulesets/$id" | jq -ceS --argjson id "$id" --arg repo "nexu-io/$repo" '
-        select(.id==$id and .source==$repo and .enforcement=="active" and
-          (.bypass_actors|type=="array")) |
-        {id,source,enforcement,bypass_actors,updated_at}'
-    done | jq -csS . > "$dir/details"
+  details() {
+    jq -er 'map(.ruleset_id) | unique[] | select(type=="number")' "$dir/rules" |
+      while read -r id; do
+        gh api "$api/rulesets/$id" | jq -ceS --argjson id "$id" --arg repo "nexu-io/$repo" '
+          select(.id==$id and .source==$repo and .enforcement=="active" and
+            (.bypass_actors|type=="array")) |
+          {id,source,enforcement,bypass_actors,updated_at}'
+      done | jq -csS .
+  }
+  details > "$dir/details"
   gh api --paginate --slurp "$api/commits/$sha/check-runs?filter=all&per_page=100" > "$dir/pages"
   rules > "$dir/end"
   cmp "$dir/rules" "$dir/end" >&2
+  # Bypass grants can change without changing the effective rule list.
+  details > "$dir/end-details"
+  cmp "$dir/details" "$dir/end-details" >&2
   [[ "$start" == "$(branch)" ]] || exit 1
   digest=$(cat "$dir/rules" "$dir/details" | shasum -a 256 | cut -d' ' -f1)
   jq -en --arg repo "nexu-io/$repo" --argjson branch "$start" --arg digest "$digest" \
