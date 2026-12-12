@@ -92,11 +92,17 @@ export async function renderDocument(
   location: URL,
   redirects: ReturnType<typeof compileRedirects>,
   asset: string | undefined,
+  nonceAttribute = "",
   campaigns?: Awaited<ReturnType<ReturnType<typeof campaignSource>>>,
   readers?: ReadonlyMap<string, MotionStartupReader>,
   audience?: () => Promise<ReleaseAudience | undefined>,
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;
+  if (nonceAttribute) {
+    html = html
+      .replace("<style data-od-host>", `<style data-od-host${nonceAttribute}>`)
+      .replace(/<script id="od-initial-theme"(?=[ >])/u, (tag) => tag + nonceAttribute);
+  }
   html = withDefaultLocale(html, registry.defaultLocale);
   const settings = jsonScript("od-public-registry", registry);
   const offers = campaigns?.document.campaigns.length
@@ -178,7 +184,7 @@ export async function renderDocument(
       })
     : undefined;
   const remoteHead = [
-    map ? `<script type="importmap">${map}</script>` : "",
+    map ? `<script type="importmap"${nonceAttribute}>${map}</script>` : "",
     ...maps.flatMap((head) => [
       ...head.preload.map((href) => `<link rel="modulepreload" href="${href}" crossorigin>`),
       ...head.styles.map((href) => `<link rel="preload" as="style" href="${href}">`),
@@ -202,7 +208,7 @@ export async function renderDocument(
   const loading = mapped ? mapped.loading : start?.loading;
   let css = "";
   if (product && isProductLoadingEntry(loading) && loading.version === "1") {
-    css = `<style data-od-host data-od-startup-style>@layer od.startup {${loading.css}}</style>`;
+    css = `<style data-od-host data-od-startup-style${nonceAttribute}>@layer od.startup {${loading.css}}</style>`;
     const route =
       product === MOTION_PRODUCT && isExploreHome(location, registry, redirect)
         ? ' data-od-startup-route="explore"'

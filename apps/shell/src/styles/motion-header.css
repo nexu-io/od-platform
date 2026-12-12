@@ -318,14 +318,7 @@
     border-radius: 999px;
     background: var(--motion-border);
 
-    &::before {
-      content: "";
-      display: block;
-      width: var(--od-quota);
-      height: 100%;
-      border-radius: inherit;
-      background: var(--motion-brand);
-    }
+    fill: var(--motion-brand);
   }
 
   .od-motion-signout-icon {

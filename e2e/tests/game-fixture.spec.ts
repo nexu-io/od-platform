@@ -46,3 +46,46 @@ test("mounts the Game Test fixture at the canonical route and keeps Motion bookm
     );
   }
 });
+
+test("the shell reports an untrusted inline script without blocking it", async ({ page }) => {
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (event) => {
+      if (event.blockedURI === "inline") {
+        const root = document.documentElement;
+        root.dataset.inlineViolation = `${event.disposition}:${event.effectiveDirective}`;
+      }
+    });
+  });
+  const navigation = await page.goto("/game/app");
+  await expect(page.getByTestId("game-test-fixture")).toBeVisible();
+  const headers = navigation!.headers();
+  const policy = headers["content-security-policy-report-only"];
+  expect(headers["content-security-policy"]).toBeUndefined();
+  expect(policy).toContain("style-src-attr 'none'");
+  expect(policy).not.toMatch(/unsafe-|report-uri|report-to/u);
+  const nonces = await page
+    .locator("#od-initial-theme, style[data-od-host]")
+    .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).nonce));
+  expect(nonces).toHaveLength(2);
+  expect(nonces[0]).toBeTruthy();
+  expect(nonces[0]).toBe(nonces[1]);
+  expect(policy).toContain(`'nonce-${nonces[0]}'`);
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-od-boot-locale", /.+/u);
+  expect(await root.getAttribute("data-inline-violation")).toBeNull();
+  await page.evaluate(() => {
+    const script = document.createElement("script");
+    script.nonce = "incorrect";
+    script.textContent = 'document.documentElement.dataset.probe = "ran"';
+    document.head.append(script);
+  });
+  await expect(root).toHaveAttribute("data-probe", "ran");
+  await expect(root).toHaveAttribute("data-inline-violation", "report:script-src-elem");
+  await root.evaluate((element) => element.setAttribute("style", "--probe: visible"));
+  await expect(root).toHaveAttribute("data-inline-violation", "report:style-src-attr");
+  await page.reload();
+  await expect(page.getByTestId("game-test-fixture")).toBeVisible();
+  expect(
+    await page.locator("#od-initial-theme").evaluate((node) => (node as HTMLElement).nonce),
+  ).not.toBe(nonces[0]);
+});

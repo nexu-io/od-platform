@@ -1,11 +1,4 @@
-import {
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type KeyboardEvent,
-} from "react";
+import { useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { CampaignView } from "../campaigns/runtime.ts";
 import { PricingEntry } from "./Campaigns.tsx";
 import { useShell, useShellLanguage } from "./context.ts";
@@ -163,11 +156,9 @@ export function MotionHeaderControls({
             </span>
             {quota !== undefined && (
               <>
-                <span
-                  className="od-motion-quota-meter"
-                  aria-hidden="true"
-                  style={{ "--od-quota": `${quota}%` } as CSSProperties}
-                />
+                <svg className="od-motion-quota-meter" aria-hidden="true" width="100%" height="4">
+                  <rect width={`${quota}%`} height="4" rx="2" />
+                </svg>
                 {wallet && (
                   <small>
                     {t("Available balance")} {wallet}

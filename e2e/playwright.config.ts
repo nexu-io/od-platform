@@ -98,6 +98,7 @@ export default defineConfig({
       env: {
         ...gateway(port.fixture, "e2e/game-fixture-registry.json", `${shellDir}/dist`).env,
         OD_DEPLOYMENT_ENV: "test",
+        OD_SHELL_CSP_REPORT_ONLY: "1",
       },
     },
     {

@@ -2,18 +2,6 @@ import { useEffect } from "react";
 import type { ShellProduct } from "../products/catalog.ts";
 
 const install = "npm install -D @opendesignai/dev-runtime@alpha";
-const panelStyles = `@layer od.components {
-  .od-dev-negotiation-panel {
-    width: min(100%, 36rem);
-    margin-inline: auto;
-    padding: 1rem;
-    border: 1px solid color-mix(in oklab, currentColor 25%, transparent);
-    border-radius: 0.375rem;
-    overflow-wrap: anywhere;
-  }
-  .od-dev-negotiation-panel dt { font-weight: 600; }
-  .od-dev-negotiation-panel dd { margin-block-end: 0.5rem; }
-}`;
 
 export function DevNegotiationPanel({ product }: { product: ShellProduct }) {
   const { name, negotiation, source } = product;
@@ -44,7 +32,6 @@ export function DevNegotiationPanel({ product }: { product: ShellProduct }) {
   };
   return (
     <aside className="od-dev-negotiation-panel" data-testid="od-dev-negotiation-panel">
-      <style data-od-host>{panelStyles}</style>
       <h2>Development negotiation</h2>
       <dl>
         {Object.entries(details).map(([label, value]) => (
