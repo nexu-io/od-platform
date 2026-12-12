@@ -130,3 +130,39 @@ describe("fixed Test Design admission", () => {
     expect(captured[1]?.headers.get("authorization")).toBe("Bearer synthetic");
   });
 });
+
+it("allows only the registered same-origin frames without weakening stricter upstream rules", async () => {
+  const app = createGateway(
+    options({
+      responseHeaderHosts: new Set(["apps-test.powerformer.net", "shell.example"]),
+      fetch: async (request) =>
+        new Response("ok", {
+          headers: {
+            "Content-Type": "text/html",
+            "X-Frame-Options": request.url.endsWith("?deny") ? "DENY" : "SAMEORIGIN",
+            "Referrer-Policy": "NO-REFERRER",
+          },
+        }),
+    }),
+  );
+  const report = "Content-Security-Policy-Report-Only";
+  const origin = "https://shell.example";
+  const frame = "/api/design/__od_frame/" + "a".repeat(64) + "/index.html";
+  const page = "/api/design/api/projects/p/preview/scope123/index.html";
+  for (const url of [origin + "/auth/silent-complete", fixed + frame, fixed + page]) {
+    const response = await app.request(url);
+    expect(response.headers.get("X-Frame-Options")).toBe("SAMEORIGIN");
+    expect(response.headers.get(report)).toBe("frame-ancestors 'self'");
+    expect(response.headers.get("Referrer-Policy")?.toLowerCase()).toBe("no-referrer");
+  }
+  for (const url of [
+    origin + page,
+    fixed + "/api/design/api/projects/preview/files",
+    fixed + page.replace("scope123", "bad"),
+    origin + "/auth/silent-complete?deny",
+    origin + "/auth/callback",
+  ]) {
+    const response = await app.request(url);
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+  }
+});

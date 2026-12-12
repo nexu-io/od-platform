@@ -30,6 +30,7 @@ import {
   readDesignTestSettings,
   readDesignMachineSetting,
   readReleaseId,
+  readResponseHeaderHosts,
   readShellHeaders,
   readShutdownTimeout,
   registryPath,
@@ -53,6 +54,7 @@ let assetArchive: ReturnType<typeof readAssetArchive>;
 let appArchivePrefix: ReturnType<typeof readAppArchivePrefix>;
 let releaseId: ReturnType<typeof readReleaseId>;
 let pointerSettings: ReturnType<typeof readPointerSettings>;
+let responseHeaderHosts: ReadonlySet<string>;
 let shellHeaders: ReturnType<typeof readShellHeaders>;
 let preview: Awaited<ReturnType<typeof loadPreview>>;
 let designSettings: ReturnType<typeof readDesignTestSettings>;
@@ -60,6 +62,7 @@ let designMachinePath: ReturnType<typeof readDesignMachineSetting>;
 try {
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
+  responseHeaderHosts = readResponseHeaderHosts();
   shellHeaders = readShellHeaders();
   appArchivePrefix = readAppArchivePrefix();
   assetArchive = readAssetArchive(appArchivePrefix);
@@ -205,6 +208,7 @@ const app = createGateway({
   ...(appStore && { appStore }),
   ...(appArchivePrefix && assetArchive && { appArchive: assetArchive }),
   appPointers,
+  responseHeaderHosts,
   shellHeaders,
   ...(preview && { prFrontendPreview: preview }),
   ...(assetArchive && { assetArchive }),

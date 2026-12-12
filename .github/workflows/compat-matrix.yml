@@ -15,16 +15,22 @@ on:
       - "e2e/motion-smoke/**"
       - ".github/workflows/compat-matrix.yml"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      observe:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: compat-matrix-${{ github.ref }}
+  group: compat-matrix-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   smoke:
+    continue-on-error: ${{ inputs.observe == true }}
     name: ${{ matrix.scenario }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -124,6 +130,12 @@ jobs:
         run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
       - name: Run Motion smoke
         run: OD_SMOKE_IMAGE=od-platform-gateway:compat pnpm e2e:motion
+      - name: Record scenario observation
+        if: always() && inputs.observe
+        env:
+          RESULT: ${{ job.status }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: printf 'Offline %s — %s\n' "$SCENARIO" "$RESULT" >> "$GITHUB_STEP_SUMMARY"
       - name: Keep traces of failed tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

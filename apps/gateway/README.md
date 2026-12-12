@@ -34,6 +34,30 @@ replaces its header's default value and a blank value leaves the header out. Val
 printable ASCII on one line for the gateway to start. The defaults are in
 [the shell guide](../../docs/shell.md#gateway-response-headers).
 
+## Opt-in response headers
+
+`OD_RESPONSE_HEADER_HOSTS` is a comma-separated list of approved, non-embeddable DNS
+hostnames. It defaults to empty in every environment. Use exact names without schemes,
+ports, wildcard labels or paths. Keep isolated playback and business embedding origins
+off this list. Ingress must validate the requested host before forwarding traffic.
+
+On matching hosts the gateway sets `nosniff` and defaults to
+`strict-origin-when-cross-origin`. Login, PR preview, query-bearing and cookie-setting
+responses use `no-referrer`. Documents, sensitive responses, errors and private APIs
+use `private, no-store`. Documents, identity routes, PR previews, APIs, errors and
+preflight responses get `X-Frame-Options: DENY` and a report-only framing policy.
+The shell's silent sign-in completion and recognized fixed Test Design frames use
+`SAMEORIGIN` and report `frame-ancestors 'self'` unless already denied.
+Existing enforced policies stay intact. Public campaign validators and immutable
+asset caching remain available.
+
+Direct HTTPS responses have an HSTS floor of 300 seconds. The gateway ignores
+forwarding headers for this decision. When TLS terminates at the edge, including
+with the HTTP listener in this repository, the edge owns HSTS on HTTPS, including
+redirects, cache hits and edge errors. Check there for exactly one header and retain
+stronger existing policies. Removing a host stops the rollout but cannot clear
+an HSTS policy already cached by clients.
+
 ## Routing and cache behavior
 
 | Request                                                                                         | Result                                                                                                                                          |

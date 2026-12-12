@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { parseDocument } from "yaml";
 import { workflowGuards } from "./lib/workflow-guards.ts";
 
@@ -45,7 +46,10 @@ const environments = new Map([
   ["publish-staging-release.yml/publish", "od-staging-publish"],
   ["publish-design-test-artifacts.yml/publish", "orbit-test-design"],
 ]);
+const observationCaller = "ci.yml/consumer-smoke";
+const observationMatrix = "compat-matrix.yml";
 const calls = new Map([
+  [observationCaller, observationMatrix],
   ["release.yml/archive-index", "archive-contract-index.yml"],
   ["release-dev-runtime.yml/archive-index", "archive-contract-index.yml"],
   ["gateway-release.yml/archive", "archive-gateway-assets.yml"],
@@ -130,6 +134,19 @@ function eventNames(value: unknown) {
   return names;
 }
 function trustedEvents(name: string, events: string[], on: unknown) {
+  // The same read-only matrix also runs directly on pull requests.
+  if (name === observationMatrix) {
+    return (
+      isDeepStrictEqual(events.toSorted(), [
+        "pull_request",
+        "workflow_call",
+        "workflow_dispatch",
+      ]) &&
+      isDeepStrictEqual(mapping(on).workflow_call, {
+        inputs: { observe: { type: "boolean", default: false } },
+      })
+    );
+  }
   if ([...calls.values()].includes(name))
     return events.length === 1 && events[0] === "workflow_call";
   if (name === "release.yml" || name === "release-dev-runtime.yml") {
@@ -242,7 +259,7 @@ function checkJob(id: string, job: Mapping, events: string[], workflows: Map<str
       job.uses !== "./.github/workflows/" + target ||
       !callee ||
       !eventNames(callee.on).includes("workflow_call") ||
-      untrusted
+      (id === observationCaller ? !isDeepStrictEqual(job.with, { observe: true }) : untrusted)
     )
       return "untrusted local call";
   } else if (Object.hasOwn(job, "uses")) {

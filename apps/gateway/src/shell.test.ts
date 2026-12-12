@@ -489,6 +489,27 @@ describe("gateway shell", () => {
       },
     );
 
+    it("separates shell document and immutable asset policies at the HTTPS edge", async () => {
+      const app = createGateway({
+        registry,
+        shellDir,
+        shellHeaders,
+        responseHeaderHosts: new Set(["shell.example"]),
+      });
+      const document = await app.request("https://shell.example/", { method: "HEAD" });
+      expect(document.headers.get("X-Frame-Options")).toBe("DENY");
+      expect(document.headers.get("Content-Security-Policy-Report-Only")).toBe(
+        "frame-ancestors 'none'",
+      );
+      expect(document.headers.has("Content-Security-Policy")).toBe(false);
+      expect(document.headers.get("Cache-Control")).toBe("private, no-store");
+      const asset = await app.request("https://shell.example/assets/app-aB2_cD3-.js");
+      expect(asset.headers.get("Strict-Transport-Security")).toBe("max-age=300");
+      expect(asset.headers.get("Cache-Control")).toContain("immutable");
+      expect(asset.headers.has("Content-Security-Policy-Report-Only")).toBe(false);
+      expect(await asset.text()).toBe("fixture script");
+    });
+
     it("omits the headers when the shell middleware has no header settings", async () => {
       const response = await gateway().request("/", { method: "HEAD", headers: accept });
       expect(response.status).toBe(200);

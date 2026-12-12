@@ -78,6 +78,22 @@ export function readPreviewSettings() {
   };
 }
 
+export function readResponseHeaderHosts() {
+  const value = process.env.OD_RESPONSE_HEADER_HOSTS?.trim();
+  if (!value) return new Set<string>();
+  const hosts = value.split(",").map((host) => host.trim().toLowerCase());
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+  for (const host of hosts) {
+    if (
+      host.length > 253 ||
+      !/\.[a-z][a-z0-9-]*$/u.test(host) ||
+      !host.split(".").every((part) => label.test(part))
+    )
+      throw new Error("OD_RESPONSE_HEADER_HOSTS requires exact DNS hostnames");
+  }
+  return new Set(hosts);
+}
+
 const DOCUMENT_HEADERS = [
   ["Content-Security-Policy", "OD_CSP", ""],
   [
