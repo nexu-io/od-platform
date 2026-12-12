@@ -56,7 +56,8 @@ const facade = {
 const debugId = randomUUID();
 const payload = `${debugIdBanner(debugId)}\nexport function mount() {}\n//# debugId=${debugId}\n`;
 const audio = "fixture audio";
-const route = { modules: ["App.js"], styles: ["app.css"], preload: ["App.js"] };
+const css = { "app.css": digest(""), "route.css": digest("") };
+const route = { modules: ["App.js"], styles: Object.keys(css), preload: ["App.js"] };
 const body = {
   schema: 1,
   source: "a".repeat(40),
@@ -74,7 +75,7 @@ const body = {
       app: { mount: { expose: "./App", version: "1" } },
     },
   },
-  files: { "App.js": digest(payload), "app.css": digest(""), "clip.m4a": digest(audio) },
+  files: { "App.js": digest(payload), ...css, "clip.m4a": digest(audio) },
   shared: {
     react: "^19.0.0",
     "react-dom/client": "^19.0.0",
@@ -103,7 +104,7 @@ async function artifact(
   await mkdir(join(artifactDir, "files"), { recursive: true });
   await writeJson(join(artifactDir, "release.json"), { ...metadata, version });
   await writeFile(join(artifactDir, "files", "App.js"), content);
-  await writeFile(join(artifactDir, "files", "app.css"), "");
+  for (const style of route.styles) await writeFile(join(artifactDir, "files", style), "");
   await writeFile(join(artifactDir, "files", "clip.m4a"), audio);
   return { version, artifactDir };
 }
@@ -477,6 +478,8 @@ it("binds each document to one release and keeps old URLs available across rollb
   );
   const explore = await (await app.request("/motion/explore")).text();
   expect(explore).toContain(routeMarker);
+  expect(explore).toContain('/app.css">');
+  expect(explore).toContain('/route.css" crossorigin>');
   expect(explore).not.toContain(localExplore);
   expect(explore).not.toContain(localCss);
   expect(modulePreloads(explore)).toEqual([
@@ -977,6 +980,7 @@ it("binds independent App generations across two gateways and retains both Game 
         expect(response.status).toBe(200);
         const html = await response.text();
         expect(html.match(/type="importmap"/g)).toHaveLength(1);
+        expect(html).toContain('/route.css">');
         expect(html).toContain(`"@od/game":"/__od/releases/game/${version}/App.js"`);
         expect(html).toContain(`"@od/motion":"${MOTION_RELEASES_PATH}${motion.version}/App.js"`);
         for (const [name, expected, expectedVersion] of [

@@ -3,13 +3,15 @@ import { motionSmoke } from "../env.ts";
 
 test.skip(!motionSmoke.motionStore, "Requires the independent Motion artifact and active pointer");
 
-for (const path of ["/motion/explore", `/motion/editor/${motionSmoke.mockProjectId}`]) {
+const projectId = motionSmoke.projectId ?? motionSmoke.mockProjectId;
+for (const path of ["/motion/explore", `/motion/editor/${encodeURIComponent(projectId)}`]) {
   test(`loads Motion from the document import map and reuses style preloads on ${path}`, async ({
     page,
   }) => {
-    const requests: string[] = [];
-    page.on("request", (request) => {
-      if (request.resourceType() === "stylesheet") requests.push(request.url());
+    const stylesheets: { url: string; status: number }[] = [];
+    page.on("response", (response) => {
+      if (response.request().resourceType() === "stylesheet")
+        stylesheets.push({ url: response.url(), status: response.status() });
     });
     await page.goto(path);
     const ready =
@@ -17,17 +19,26 @@ for (const path of ["/motion/explore", `/motion/editor/${motionSmoke.mockProject
         ? page.getByRole("navigation", { name: "Explore", exact: true })
         : page.getByTestId("header-export");
     await expect(ready).toBeVisible();
-    const styles = await page
-      .locator('link[rel="preload"][as="style"][href^="/__od/motion/"]')
-      .evaluateAll((links: HTMLLinkElement[]) =>
-        links.map(({ href, crossOrigin }) => ({ href, crossOrigin })),
-      );
-    expect(styles.map(({ crossOrigin }) => crossOrigin)).toEqual([null, "anonymous"]);
-    for (const { href } of styles) {
-      expect(
-        requests.filter((url) => url === href),
-        href,
-      ).toHaveLength(1);
+    const styles = await page.evaluate(() => {
+      const release = JSON.parse(document.getElementById("od-motion-release")!.textContent) as {
+        styles: string[];
+      };
+      const applied = [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')];
+      return [
+        ...document.querySelectorAll<HTMLLinkElement>(
+          'link[rel="preload"][as="style"][href^="/__od/motion/"]',
+        ),
+      ].map(({ href, crossOrigin }) => {
+        const entry = release.styles.includes(new URL(href).pathname);
+        const link = applied.find((item) => item.href === href && item.sheet);
+        return { href, entry, crossOrigin, appliedMode: link?.crossOrigin };
+      });
+    });
+    expect(styles.some(({ entry }) => !entry)).toBe(true);
+    for (const { href, entry, crossOrigin, appliedMode } of styles) {
+      expect(crossOrigin, href).toBe(entry ? null : "anonymous");
+      expect(appliedMode, href).toBe(crossOrigin);
+      expect(stylesheets.filter(({ url }) => url === href)).toEqual([{ url: href, status: 200 }]);
     }
   });
 }
