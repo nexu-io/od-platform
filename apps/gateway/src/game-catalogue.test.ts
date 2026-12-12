@@ -155,3 +155,19 @@ it.each([true, false])(
     });
   },
 );
+
+it("applies the approved host API policy and sends no cookies without a Game session binding", async () => {
+  const gateway = createGateway({
+    registry: { products, gameCatalogueOwner: "game" },
+    responseHeaderHosts: new Set(["shell.example"]),
+    fetch: async (request) => Response.json({ cookie: request.headers.get("cookie") }),
+  });
+  const response = await gateway.request("https://shell.example" + catalogue, {
+    headers: { cookie: "unrelated=private" },
+  });
+  expect(await response.json()).toEqual({ cookie: null });
+  expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+  expect(response.headers.get("Content-Security-Policy-Report-Only")).toContain(
+    "default-src 'none'",
+  );
+});

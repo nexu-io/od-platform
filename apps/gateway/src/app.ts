@@ -616,8 +616,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   }
 
   if (routeContract.gameCatalogue)
-    app.get(GAME_CATALOGUE_ROUTE, (c, next) =>
-      catalogueRead(c) ? forward(c, GAME_PRODUCT) : next(),
+    app.get(GAME_CATALOGUE_ROUTE, (c) =>
+      catalogueRead(c) ? forward(c, GAME_PRODUCT) : c.notFound(),
     );
   app.all(`${API_PATH}/:product/*`, (c) => {
     const product = c.req.param("product");

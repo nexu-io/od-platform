@@ -21,6 +21,24 @@ describe("gateway shell", () => {
   let tempDir: string;
   let shellDir: string;
 
+  it("keeps rejected Game catalogue reads out of the shell", async () => {
+    const catalogueApp = createGateway({
+      shellDir,
+      registry: {
+        products: [{ name: "game", serviceUrl: "https://game.example" }],
+        gameCatalogueOwner: "game",
+      },
+    });
+    for (const [method, path] of [
+      ["GET", "/cloud-api/games/billing"],
+      ["HEAD", "/cloud-api/games"],
+    ] as const) {
+      const response = await catalogueApp.request(path, { method, headers: accept });
+      expect(response.status).toBe(404);
+      expect(response.headers.get("content-type")).not.toContain("text/html");
+    }
+  });
+
   it("omits invalid startup markup from a built shell document", async () => {
     const startupDir = join(tempDir, "startup-shell");
     await mkdir(startupDir);
