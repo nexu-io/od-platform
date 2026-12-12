@@ -312,6 +312,19 @@ it("binds each document to one release and keeps old URLs available across rollb
   const settings = await app.request("/settings");
   const html = await settings.text();
   const map = /<script type="importmap">(.*?)<\/script>/.exec(html)?.[1] ?? "";
+  const trial = createGateway({
+    registry,
+    shellDir,
+    motionStore: store,
+    shellHeaders: { preconnectOrigins: [], originAgentCluster: false, reportShellCsp: true },
+  });
+  const trialPage = await trial.request("/settings");
+  const policy = trialPage.headers.get("Content-Security-Policy-Report-Only");
+  const nonce = policy?.match(/'nonce-([^']+)'/u)?.[1];
+  expect(nonce).toBeTruthy();
+  expect(await trialPage.text()).toContain(
+    `<script type="importmap" nonce="${nonce}">${map}</script>`,
+  );
   expect(map).toContain(a.version);
   expect(map).not.toContain(releaseId);
   expect(html).toContain(releaseMeta);

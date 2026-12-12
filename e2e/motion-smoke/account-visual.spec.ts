@@ -121,7 +121,10 @@ for (const width of [390, 1440]) {
           const balance = panel.getByRole("link", { name: /Remaining 40%/u });
           await expect(balance).toContainText("$24.50");
           await expect(balance).toHaveCSS("display", "grid");
-          await expect(balance.locator(".od-motion-quota-meter")).toHaveCSS("width", "228px");
+          const meter = balance.locator(".od-motion-quota-meter");
+          await expect(meter).toHaveCSS("width", "228px");
+          await expect(meter.locator("rect")).toHaveAttribute("width", "40%");
+          expect(await meter.getAttribute("style")).toBeNull();
         }
         await info.attach(`${state}-account-menu`, {
           body: await panel.screenshot(),
