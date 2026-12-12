@@ -801,6 +801,18 @@ CI runs them in the `browser-tests` job. Diagnostics for the tests (`window.odSh
 mount and unmount events with leftover counts, late unmounts, traversals the coordinator could
 not place) exist only in builds with `VITE_OD_DIAGNOSTICS=1`.
 
+For a local Motion directory smoke, place the packed tarball next to its
+`motion-package-sourcemaps/` directory. From the repository root run
+
+```sh
+bash scripts/smoke-motion.sh .compose/motion.tgz
+```
+
+Append `--grep 'unmounts Motion cleanly'` to run only the Settings round trip.
+The helper builds a temporary shell with diagnostics enabled and the view probe off,
+runs against the local mock, and removes the shell on exit. The ordinary
+`.compose/dist` build omits the diagnostics required to check unmount counts.
+
 Run the public language and responsive comparison against a deployed Test lane with:
 
 ```sh

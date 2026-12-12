@@ -307,7 +307,12 @@ test("unmounts Motion cleanly in settings and remounts with the shell theme", as
   await expect(motionStudio).toHaveAttribute("data-theme", initial ?? "");
   await markPage(page);
   const hasDiagnostics = !imageMode && (await page.evaluate(() => "odShellDiagnostics" in window));
-  if (!motionSmoke.baseURL && !imageMode) expect(hasDiagnostics).toBe(true);
+  if (!motionSmoke.baseURL && !imageMode) {
+    expect(
+      hasDiagnostics,
+      "Local Motion unmount checks require diagnostics. Run bash scripts/smoke-motion.sh .compose/motion.tgz",
+    ).toBe(true);
+  }
   const motionUnmounts = async () =>
     (await shellEvents(page)).filter(
       (event) => event.product === motion && event.type === "unmounted",
