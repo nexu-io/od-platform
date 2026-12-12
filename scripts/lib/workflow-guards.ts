@@ -8,6 +8,10 @@ export const workflowGuards = new Map([
     "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'",
   ],
   [
+    "build-game-test.yml/build",
+    "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-game-test.yml@refs/heads/main'",
+  ],
+  [
     "ci.yml/attest-motion",
     "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'",
   ],

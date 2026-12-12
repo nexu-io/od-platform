@@ -327,3 +327,21 @@ it("binds each job with a write grant to the platform repository before it start
   }
   expect(missing).toEqual([]);
 });
+
+it("signs only freshly rebuilt Game fixtures on a manual platform main dispatch", () => {
+  const workflow = readFileSync(join(WORKFLOWS, "build-game-test.yml"), "utf8");
+  expect(workflow).toContain("on:\n  workflow_dispatch:\n\npermissions: {}");
+  expect(workflow).toContain("github.repository == 'nexu-io/od-platform'");
+  expect(workflow).toContain("github.ref == 'refs/heads/main'");
+  expect(workflow).toContain(
+    "github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-game-test.yml@refs/heads/main'",
+  );
+  expect(workflow).not.toMatch(
+    /secrets\.|aws-actions|download-artifact|set-pointer|game-test-archive/,
+  );
+  expect(workflow).toMatch(
+    /node scripts\/releases\/game-test-graphs\.ts[^]*actions\/attest-build-provenance@[^]*verify_attestation[^]*actions\/upload-artifact@/,
+  );
+  for (const label of ["N-1", "N"]) expect(workflow).toContain(`/game-test/${label}/release.json`);
+  expect(workflow).toContain('build-game-test "$GITHUB_SHA"');
+});
