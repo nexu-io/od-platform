@@ -11,10 +11,10 @@ const facade = "/assets/shared-12345678.js";
 const dependency = "/assets/dependency-ABCDEFGH.js";
 const unused = "/assets/unused-12345678.js";
 const hints = [
-  { name: "react", url: facade },
-  { name: "react", url: dependency },
-  { name: "react-dom/client", url: facade },
-  { name: "react-router", url: unused },
+  { names: ["react"], url: facade },
+  { names: ["react-router", "react"], url: dependency },
+  { names: ["react-dom/client"], url: facade },
+  { names: ["react-router"], url: unused },
 ];
 
 function host(startup: unknown) {
@@ -34,7 +34,12 @@ function host(startup: unknown) {
   return readMotionHost({ ...body, fingerprint: digest(JSON.stringify(body)) });
 }
 
-function preloads(path: string, extra = ["shared.js", "view.js"], app = "motion") {
+function preloads(
+  path: string,
+  extra = ["shared.js", "view.js"],
+  app = "motion",
+  graph = host(hints),
+) {
   const entry = "App.js";
   const route = (view: string[], dependencies: string[]) => ({
     modules: [entry, ...view, ...dependencies],
@@ -62,12 +67,12 @@ function preloads(path: string, extra = ["shared.js", "view.js"], app = "motion"
     files: {},
   };
   const head = motionDocumentHead(
-    { release, host: host(hints) },
-    { products: [{ name: app }] },
+    { release, host: graph },
+    { products: [{ name: app }], home: "/motion/explore" },
     new URL(path, "https://shell.invalid"),
     null,
     app,
-    path.split("/")[1],
+    path.split("/")[1] || app,
   );
   if (!head || head === "mismatch") throw new Error("Missing document head");
   const base = motionReleaseBase(release.version, app);
@@ -83,6 +88,8 @@ it("hints only declared host imports and keeps each view on its own route", () =
     "shared.js",
     "view.js",
   ]);
+  expect(preloads("/motion")).toEqual(preloads("/motion/explore"));
+  expect(preloads("/")).toEqual(preloads("/motion/explore"));
   expect(preloads("/motion/editor/project")).toEqual(["App.js", "Editor.js", facade, dependency]);
   expect(preloads("/motion/other")).toEqual(["App.js"]);
   expect(preloads("/game/explore", [], "game")).toEqual(["App.js"]);
@@ -98,10 +105,26 @@ it("skips extra Explore modules when the graph exceeds the hint budget", () => {
   ]);
 });
 
+it("preserves old host behavior and binds the hint list to its fingerprint", () => {
+  const legacy = host(undefined);
+  expect(preloads("/motion/explore", ["extra.js"], "motion", legacy)).toEqual([
+    "App.js",
+    "Explore.js",
+  ]);
+  expect(preloads("/motion/editor", [], "motion", legacy)).toEqual(["App.js", "Editor.js"]);
+  expect(() => readMotionHost({ ...legacy, startup: hints })).toThrow(
+    "Invalid Motion host fingerprint",
+  );
+});
+
 it("rejects hints outside the host graph or request budget", () => {
   for (const invalid of [
-    [{ name: "unknown", url: facade }],
-    [{ name: "react", url: "/assets/other-12345678.js" }],
+    null,
+    {},
+    [null],
+    [{ names: [], url: facade }],
+    [{ names: ["unknown"], url: facade }],
+    [{ names: ["react"], url: "/assets/other-12345678.js" }],
     Array.from({ length: MAX_MOTION_HOST_HINTS + 1 }, () => hints[0]),
   ]) {
     expect(() => host(invalid)).toThrow("Invalid Motion host startup hints");

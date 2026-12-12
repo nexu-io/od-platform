@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createGateway } from "../apps/gateway/src/app.ts";
+import { readMotionHost } from "../apps/gateway/src/motion-metadata.ts";
+import { SHARED_BUILD_FILE } from "../registry/motion-delivery.ts";
 import { STARTUP_ASSET } from "../registry/document-startup.ts";
 import { buildStagingGraphs, checkedStagingGraph } from "./releases/staging-graphs.ts";
 import {
@@ -392,6 +394,8 @@ it("composes route metadata with independent Motion delivery and host shared mod
   });
   const startup = JSON.parse(readFileSync(join(outDir, STARTUP_ASSET), "utf8")) as DocumentStartup;
   expect(startup.motion?.explore?.assets.length).toBeGreaterThan(0);
+  const host = readMotionHost(JSON.parse(readFileSync(join(outDir, SHARED_BUILD_FILE), "utf8")));
+  expect(host.startup?.map(({ url }) => url)).toContain(host.imports.react.url);
   const release = JSON.parse(readFileSync(join(artifact, "release.json"), "utf8"));
   expect(release.routes.explore.modules.length).toBeGreaterThan(
     release.routes.default.modules.length,

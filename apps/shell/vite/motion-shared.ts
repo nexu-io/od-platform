@@ -1,57 +1,19 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire, findPackageJSON } from "node:module";
-import { gzipSync } from "node:zlib";
-import type { Plugin, Rolldown } from "vite";
+import type { Plugin } from "vite";
 import {
-  MAX_MOTION_HOST_HINTS,
   SHARED_BUILD_FILE,
   sharedPackage,
   sharedSpecifiers,
   type SharedSpecifier,
 } from "../../../registry/motion-delivery.ts";
 
+import { startupHints } from "./motion-host-startup.ts";
 import { shellOffer } from "../src/shell-offer.ts";
 
 const prefix = "\0od-motion-shared:";
 const require = createRequire(import.meta.url);
-
-const mountImports: readonly SharedSpecifier[] = [
-  "react-router",
-  "@opendesignai/shell-sdk/react",
-  "react-dom",
-  "react",
-  "react-dom/client",
-  "@opendesignai/shell-sdk",
-  "@opendesignai/contracts",
-  "react/jsx-runtime",
-];
-
-function startupHints(bundle: Rolldown.OutputBundle, entries: Map<SharedSpecifier, string>) {
-  const shell = Object.values(bundle).find(
-    (chunk) =>
-      chunk.type === "chunk" && chunk.isEntry && chunk.facadeModuleId?.endsWith("/index.html"),
-  );
-  if (shell?.type !== "chunk") return;
-  const hints: { name: SharedSpecifier; url: string }[] = [];
-  const files = new Set<string>();
-  let bytes = 0;
-  for (const name of mountImports) {
-    const file = entries.get(name);
-    const entry = file && bundle[file];
-    if (!entry || entry.type !== "chunk") return;
-    for (const path of [entry.fileName, ...entry.imports]) {
-      if (shell.imports.includes(path)) continue;
-      const dependency = bundle[path];
-      if (dependency?.type !== "chunk") return;
-      if (!files.has(path)) bytes += gzipSync(dependency.code, { level: 9 }).length;
-      files.add(path);
-      hints.push({ name, url: `/${path}` });
-      if (hints.length > MAX_MOTION_HOST_HINTS || bytes > 32 * 1024) return;
-    }
-  }
-  return hints;
-}
 
 export function motionShared(): Plugin {
   const versions = new Map<string, string>();
@@ -120,10 +82,12 @@ export function motionShared(): Plugin {
             sources.add(dependency);
           }
         }
+        const startup = startupHints(bundle, entries);
+        if (!startup) this.warn("Motion host startup hints unavailable or over budget");
         const body = {
           schema: 1,
           imports,
-          startup: startupHints(bundle, entries),
+          startup,
           files: Object.fromEntries([...hashes].toSorted()),
           offers: { connected: shellOffer("/"), standalone: shellOffer() },
         };

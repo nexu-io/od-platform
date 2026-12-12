@@ -158,8 +158,8 @@ export function motionDocumentHead(
     host.startup &&
     (route === "explore" || route === "editor")
   ) {
-    for (const { name, url: href } of host.startup) {
-      if (Object.hasOwn(release.shared, name)) preload.add(href);
+    for (const { names, url: href } of host.startup) {
+      if (names.some((name) => Object.hasOwn(release.shared, name))) preload.add(href);
     }
     if (route === "explore" && graph.modules.length <= graph.preload.length + 2) {
       for (const file of graph.modules) preload.add(url(file));

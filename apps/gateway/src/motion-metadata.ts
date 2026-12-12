@@ -44,7 +44,7 @@ export interface MotionHostBuild {
   schema: 1;
   fingerprint: string;
   imports: Record<SharedSpecifier, { url: string; version: string }>;
-  startup?: { name: SharedSpecifier; url: string }[];
+  startup?: { names: SharedSpecifier[]; url: string }[];
   offers: Record<"connected" | "standalone", HostOffer>;
   files: Record<string, string>;
 }
@@ -85,7 +85,10 @@ export function readMotionHost(value: unknown): MotionHostBuild {
       !startup.every(
         (hint: unknown) =>
           isRecord(hint) &&
-          sharedSpecifiers.some((name) => name === hint.name) &&
+          Array.isArray(hint.names) &&
+          hint.names.length > 0 &&
+          hint.names.length <= sharedSpecifiers.length &&
+          hint.names.every((key: unknown) => sharedSpecifiers.some((name) => name === key)) &&
           isSharedUrl(hint.url) &&
           Object.hasOwn(files, hint.url),
       ))
