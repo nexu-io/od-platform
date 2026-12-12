@@ -1,0 +1,107 @@
+import type { HttpBindings } from "@hono/node-server";
+import { isInAppPath } from "@opendesignai/contracts";
+import type { MiddlewareHandler } from "hono";
+import { CAMPAIGNS_PATH } from "../../../registry/campaign-schema.ts";
+import { isPrPreviewHost, isPrPreviewPath } from "../../../registry/pr-preview.ts";
+import {
+  DESIGN_MACHINE_FRAME_PREFIX,
+  designMachineApiPath,
+  designMachineRoute,
+} from "../../../registry/design-test-machine.ts";
+import { serviceEndpoint } from "../../../registry/service-endpoint.ts";
+import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
+import { isDesignTestHost } from "./design-test.ts";
+
+const HSTS = "Strict-Transport-Security";
+const REPORT = "Content-Security-Policy-Report-Only";
+const ANCESTORS = "frame-ancestors 'none'";
+const RESTRICTED = `default-src 'none'; ${ANCESTORS}; base-uri 'none'; form-action 'none'`;
+const IDENTITY = /^\/(?:auth|oauth|connect|login|__od\/session)(?:\/|$)/iu;
+const API = /^\/(?:api|motion-api|mcp|__od|healthz|readyz)(?:\/|$)/iu;
+
+function transportPolicy(headers: Headers, secure: boolean) {
+  if (!secure) {
+    headers.delete(HSTS);
+    return;
+  }
+  const current = headers.get(HSTS) ?? "";
+  const ages = current
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => /^max-age\b/iu.test(part));
+  const age = /^max-age\s*=\s*(?:"(\d+)"|(\d+))$/iu.exec(ages[0] ?? "");
+  if (current.includes(",") || ages.length !== 1 || !age || Number(age[1] ?? age[2]) < 300)
+    headers.set(HSTS, "max-age=300");
+}
+
+function designFrame(request: Request) {
+  if (!isDesignTestHost(request)) return false;
+  const url = new URL(request.url);
+  const projects = designMachineApiPath("projects/");
+  url.protocol = "https:";
+  return (
+    (url.pathname.startsWith(DESIGN_MACHINE_FRAME_PREFIX) ||
+      (url.pathname.startsWith(projects) &&
+        /^[^/]+\/preview\//u.test(url.pathname.slice(projects.length)))) &&
+    designMachineRoute(url, request.method) === "design"
+  );
+}
+
+function responsePolicy(
+  url: URL,
+  path: string,
+  { status, headers }: Response,
+  request: Request,
+  silent: string | undefined,
+) {
+  const { method } = request;
+  const preview = isPrPreviewHost(url) || isPrPreviewPath(path);
+  const identity = IDENTITY.test(path) || path === silent;
+  const mime = headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase();
+  const document = mime === "text/html" || mime === "application/xhtml+xml";
+  const release =
+    path.startsWith("/__od/") && headers.get("Cache-Control") === IMMUTABLE_ASSET_CACHE;
+  const api = (API.test(path) && !release) || mime === "text/event-stream";
+  const sensitive = preview || identity || headers.has("Set-Cookie") || Boolean(url.search);
+  const error = status >= 400;
+
+  headers.set("X-Content-Type-Options", "nosniff");
+  if (sensitive) headers.set("Referrer-Policy", "no-referrer");
+  else if (
+    !["no-referrer", "same-origin", "strict-origin"].includes(
+      headers.get("Referrer-Policy")?.toLowerCase() ?? "",
+    )
+  )
+    headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (sensitive || document || (api && path !== CAMPAIGNS_PATH) || error)
+    headers.set("Cache-Control", "private, no-store");
+  if (document || identity || api || error || preview || method === "OPTIONS") {
+    const embedded =
+      !preview &&
+      !error &&
+      (method === "GET" || method === "HEAD") &&
+      headers.get("X-Frame-Options")?.toUpperCase() !== "DENY" &&
+      (url.pathname === silent || designFrame(request));
+    headers.set("X-Frame-Options", embedded ? "SAMEORIGIN" : "DENY");
+    const policy = embedded ? "frame-ancestors 'self'" : document ? ANCESTORS : RESTRICTED;
+    if (!headers.get(REPORT)?.includes(policy)) headers.append(REPORT, policy);
+  }
+}
+
+export function responseHeaders(
+  hosts: ReadonlySet<string>,
+  auth = "/auth",
+): MiddlewareHandler<{ Bindings: HttpBindings }> {
+  const silent = serviceEndpoint(auth, "silent-complete", isInAppPath);
+  return async (c, next) => {
+    await next();
+    const url = new URL(c.req.url);
+    if (!hosts.has(url.hostname.replace(/\.$/u, ""))) return;
+    const socket = c.env?.incoming?.socket;
+    const secure =
+      url.protocol === "https:" &&
+      (!socket || ("encrypted" in socket && socket.encrypted === true));
+    transportPolicy(c.res.headers, secure);
+    responsePolicy(url, c.req.path, c.res, c.req.raw, silent);
+  };
+}
