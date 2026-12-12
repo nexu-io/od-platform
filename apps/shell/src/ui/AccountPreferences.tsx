@@ -1,11 +1,11 @@
 import { useContext, useId, useState } from "react";
 import { shellLocales } from "../../../../registry/shell-locales.ts";
 import { ThemeContext, useShell, useShellLanguage } from "./context.ts";
-import { MotionHeaderIcon } from "./motion-header-icons.tsx";
+import { ChromeHeaderIcon } from "./chrome-header-icons.tsx";
 
 const themes = { light: "Light", dark: "Dark", system: "Follow system" } as const;
 
-export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
+export function AccountPreferences({ onDone }: { onDone: () => void }) {
   const { i18n } = useShell();
   const { locale, t } = useShellLanguage();
   const theme = useContext(ThemeContext);
@@ -43,12 +43,12 @@ export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
             popoverTarget={appearance}
           >
             <span className="om-menu-label">
-              <MotionHeaderIcon icon="appearance" />
+              <ChromeHeaderIcon icon="appearance" />
               {t("Appearance")}
             </span>
             <span className="om-menu-detail">
               {t(themes[currentTheme])}
-              <MotionHeaderIcon icon="submenu" size={14} />
+              <ChromeHeaderIcon icon="submenu" size={14} />
             </span>
           </button>
           <div
@@ -56,7 +56,7 @@ export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
             popover="auto"
             role="dialog"
             data-menu-panel
-            className="od-motion-account-submenu"
+            className="od-chrome-account-submenu"
             aria-label={t("Appearance")}
           >
             {Object.entries(themes).map(([value, label]) => (
@@ -81,12 +81,12 @@ export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
         popoverTarget={language}
       >
         <span className="om-menu-label">
-          <MotionHeaderIcon icon="language" />
+          <ChromeHeaderIcon icon="language" />
           {t("Language")}
         </span>
         <span className="om-menu-detail">
           {shellLocales.find(({ code }) => code === locale)?.label}
-          <MotionHeaderIcon icon="submenu" size={14} />
+          <ChromeHeaderIcon icon="submenu" size={14} />
         </span>
       </button>
       <div
@@ -94,7 +94,7 @@ export function MotionAccountPreferences({ onDone }: { onDone: () => void }) {
         popover="auto"
         role="dialog"
         data-menu-panel
-        className="od-motion-account-submenu"
+        className="od-chrome-account-submenu"
         aria-label={t("Language")}
       >
         {shellLocales.map(({ code, label }) => (

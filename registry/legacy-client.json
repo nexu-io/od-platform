@@ -1,0 +1,97 @@
+{
+  "supportRepository": "https://github.com/nexu-io/openmotion",
+  "desktopBridge": "__OPENMOTION_HOST__",
+  "storage": [
+    {
+      "key": "campaign.black_friday_2026.dismissedOn",
+      "legacy": "openmotion.black-friday-banner.dismissed-on"
+    },
+    {
+      "key": "campaign.black_friday_2026.modalSeen",
+      "legacy": "od_bf_magi2_modal_seen",
+      "area": "session"
+    },
+    {
+      "key": "device-id",
+      "legacy": "openmotion:tracking:device_id"
+    },
+    {
+      "key": "locale",
+      "legacy": "motion.studio.locale"
+    },
+    {
+      "key": "theme",
+      "legacy": "hf-studio-ui-preferences"
+    },
+    {
+      "key": "auth.pending-intent",
+      "legacy": "openmotion.auth.pending-draft.v1",
+      "area": "session"
+    },
+    {
+      "key": "auth.home-draft",
+      "legacy": "motion.home.draft.v1"
+    },
+    {
+      "key": "auth.studio-drafts",
+      "legacy": "openmotion.studio.drafts.v1",
+      "area": "session"
+    },
+    {
+      "key": "auth.had-session",
+      "legacy": "openmotion.auth.had-session.v1",
+      "area": "session"
+    },
+    {
+      "key": "auth.one-tap-suppress-once",
+      "legacy": "od_onetap_suppressed_once",
+      "area": "session"
+    },
+    {
+      "key": "auth.logout-sync",
+      "legacy": "om_onetap_logout_sync"
+    },
+    {
+      "key": "auth.one-tap-attribution",
+      "legacy": "om_onetap_attribution_v1"
+    },
+    {
+      "key": "auth.silent-opt-out",
+      "legacy": "om_od_silent_signin_opt_out"
+    }
+  ],
+  "readOnly": ["openmotion.black-friday-banner.dismissed-on", "od_bf_magi2_modal_seen"],
+  "draft": {
+    "routeRoots": [
+      "motion",
+      "editor",
+      "create",
+      "cinema",
+      "sound",
+      "audio",
+      "studios",
+      "scenarios",
+      "skills",
+      "brand-kit",
+      "templates",
+      "explore",
+      "assets",
+      "model-hub",
+      "models",
+      "design",
+      "agent",
+      "super-agent",
+      "mcp-setup"
+    ],
+    "homeKey": "auth.home-draft",
+    "studioKey": "auth.studio-drafts",
+    "fields": ["templateId", "instruction", "projectId", "homeDraftSnapshot", "autoResume"],
+    "meaningful": ["instruction", "templateId", "homeDraftSnapshot"],
+    "restoreField": "homeDraftSnapshot",
+    "cancelFields": ["instruction", "homeDraftSnapshot"],
+    "resumeField": "autoResume",
+    "textField": "prompt",
+    "listField": "references",
+    "objectFields": ["relight", "videoChoices"]
+  }
+}

@@ -28,7 +28,7 @@ import {
   type JsonObject,
   type UniversalHostBridge,
 } from "@opendesignai/contracts";
-import type { CampaignPlacement } from "../../../registry/campaign-types.ts";
+import type { CampaignPlacement } from "@opendesignai/contracts";
 import { shellFetch } from "./fetch.ts";
 import { invoke, invokeLeaveConfirmation } from "./invoke.ts";
 

@@ -32,6 +32,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { format, type FormatConfig } from "oxfmt";
+import { resolveMovedTypes } from "./lib/api-moved-types.ts";
 import { USAGE, parseApiArgs } from "./lib/api-args.ts";
 import { apiOf, compareApis, splitStatements, type Api } from "./lib/api-diff.ts";
 import { checkPublishedApi } from "./lib/published-api.ts";
@@ -181,7 +182,12 @@ process.exit(failed ? 1 : 0);
 /** Prints, per entry, what the build adds to or breaks in the committed snapshots. */
 function summarize(indent: string) {
   for (const [entry, { api }] of built) {
-    const comparison = compareApis(committed.get(entry) ?? new Map(), api, entry);
+    const base = committed.get(entry) ?? new Map();
+    const comparison = compareApis(
+      base,
+      resolveMovedTypes(base, api, new Map([...built].map(([id, value]) => [id, value.api]))),
+      entry,
+    );
     const { breaking: changed, added, widened } = comparison;
     if (added.length === 0 && changed.length === 0 && widened.length === 0) continue;
     console.log(`${indent}${entry}, compared with the committed snapshot:`);
@@ -214,7 +220,11 @@ function checkBase(base: Base) {
   for (const [entry, api] of apis) {
     const { breaking: changes, widened } = compareApis(
       api,
-      built.get(entry)?.api ?? new Map(),
+      resolveMovedTypes(
+        api,
+        built.get(entry)?.api ?? new Map(),
+        new Map([...built].map(([id, value]) => [id, value.api])),
+      ),
       entry,
     );
     problems.push(...changes.map((change) => `${entry}: ${change}`));

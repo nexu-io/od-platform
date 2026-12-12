@@ -269,7 +269,8 @@ One-time reads from legacy storage continue for values without a current copy or
 
 ### Desktop host
 
-The shell discovers a top-level OpenMotion native bridge via its asynchronous runtime info
+The shell discovers a top-level native bridge under `window.__OD_HOST__` (with the
+legacy global mapped in `registry/legacy-client.json` during migration) via its asynchronous runtime info
 and capability descriptors before mounting a product. Only a compatible desktop host
 (contract major 1 and an available window capability, with matching origin if supplied)
 sets `ctx.env.mode` to `desktop`. Individual methods and events also require an advertised,
@@ -438,8 +439,11 @@ PostHog identity from the same-origin session and supplies the pilot's PostHog p
 When the configured service is `/motion-api`, only Motion events enter this legacy PostHog
 batch; other products can use the product-bound Tracert delivery, which retains their binding.
 
-The closed Studio schema comes from the Motion snapshot under `registry/tracking/`. The browser
-configuration's `allowlistEnabled` flag applies the additional cloud event and surface filters.
+The shell validates the tracking envelope, not a product event table. Products own event
+names and property policies. The Motion snapshot under `registry/tracking/` is migration
+data only; `allowlistEnabled` retains the legacy cloud delivery filter for the old series and
+shell telemetry, not for other products. The event entrypoint is supplied by the product or
+defaults to its tracking product id (the legacy series retains its existing entrypoint).
 The shell persists browser consent at `od.shell.v1.tracking-consent` and honors Do Not Track.
 It discards pending telemetry when consent is withdrawn. It uses the storage layer to migrate
 the existing browser device ID. The session provider can call `tracking.setIdentity` to update
@@ -680,7 +684,7 @@ theme uses its own saved preference and defaults to the system color scheme. A s
 `system` preference also follows system changes in web. The theme settings come from
 `od.shell.v1.theme`, migrated from the legacy Studio UI preferences.
 
-[`motion-token-aliases.css`](../apps/shell/src/styles/motion-token-aliases.css) is the
+[`motion-token-aliases.css`](../registry/motion-token-aliases.css) is the
 B3 coverage and codemod mapping. Each declaration inside `:where([data-od-ui])` is
 one mapping in the form `--motion-x: var(--od-x);`. The property is the legacy name
 and the argument of `var()` is the replacement. The shell imports this table as CSS.

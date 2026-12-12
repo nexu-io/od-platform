@@ -166,10 +166,10 @@ to C-02. The lint rule is not a substitute for that graph.
 
 Source imports from the SDK into registry are allowed only for these reviewed pure inputs:
 
-| Module                       | Reason                                   |
-| ---------------------------- | ---------------------------------------- |
-| `registry/campaign-types.ts` | Shared campaign placement types          |
-| `registry/release.ts`        | Release metadata names and digest format |
+| Module                       | Reason                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------- |
+| `registry/campaign-types.ts` | Legacy allowance for campaign metadata. The SDK now imports placement types from contracts. |
+| `registry/release.ts`        | Release metadata names and digest format                                                    |
 
 The existing routing-boundaries rule enforces this exact allowlist and rejects registry-to-app
 imports. Neither published package may import app source, and contracts may not depend on

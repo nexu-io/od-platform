@@ -11,11 +11,11 @@
 @layer od.theme, od.tokens, od.base, od.components, od.utilities;
 @import "tailwindcss/theme.css" layer(od.theme) prefix(od);
 @import "./tokens.css" layer(od.tokens);
-@import "./motion-token-aliases.css" layer(od.tokens);
+@import "../../../../registry/motion-token-aliases.css" layer(od.tokens);
 @import "tailwindcss/preflight.css" layer(od.base);
 @import "tailwindcss/utilities.css" layer(od.utilities);
 @import "./campaigns.css";
-@import "./motion-header.css";
+@import "./chrome-header.css";
 @source "../";
 
 @layer od.base {

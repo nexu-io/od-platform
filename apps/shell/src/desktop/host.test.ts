@@ -45,8 +45,19 @@ describe("native discovery", () => {
     Object.assign(browser.location, { origin: `https://${PR_PREVIEW_HOST}` });
     const readBridge = vi.fn<() => unknown>(() => bridge);
     Object.defineProperty(browser, "__OPENMOTION_HOST__", { get: readBridge });
+    Object.defineProperty(browser, "__OD_HOST__", { get: readBridge });
     expect(await discoverDesktop(browser)).toBeUndefined();
     expect(readBridge).not.toHaveBeenCalled();
+  });
+
+  it("prefers the platform runtime global over the legacy alias", async () => {
+    const { browser, bridge } = browserFixture();
+    const legacy = browserFixture().bridge;
+    Reflect.set(browser, "__OPENMOTION_HOST__", legacy);
+    Reflect.set(browser, "__OD_HOST__", bridge);
+    expect(await discoverDesktop(browser)).toBeDefined();
+    expect(bridge.info).toHaveBeenCalledOnce();
+    expect(legacy.info).not.toHaveBeenCalled();
   });
 
   it("gates methods and events by negotiated major, availability and descriptor membership", async () => {

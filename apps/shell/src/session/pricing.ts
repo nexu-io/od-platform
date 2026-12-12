@@ -1,12 +1,6 @@
 import { isInAppPath } from "@opendesignai/contracts";
 
-const medium = {
-  openmotion_bf_banner: "banner",
-  openmotion_bf_hero: "hero",
-  openmotion_bf_hub: "model_hub",
-  openmotion_header_pricing: "header",
-  openmotion_onetap: "onetap",
-} as const;
+import { pricingCompatibility } from "./pricing-compatibility.ts";
 
 const pricingPaths = new Map([["zh", "/zh/pricing"]]);
 const publicPricingPaths = ["/pricing", "/plans", "/zh/pricing"];
@@ -16,8 +10,10 @@ const modalControlKeys = new Set(
   `billing checkout plan interval workspaceId cloud_console_base
 od_origin od_entry_id od_entry_source od_entry_at od_conversion_source od_device_id od_placement_id od_campaign_id
 auth_token token access_token id_token code state od_auth od_flow od_flow_at redirect return_to email
-od_bf_seen bf_modal_preview bf_modal_variant od_campaign_preview
-targetPath requireAuth expectedAppUserId expectedSession unavailable reauth`.split(/\s+/u),
+od_campaign_preview
+targetPath requireAuth expectedAppUserId expectedSession unavailable reauth`
+    .split(/\s+/u)
+    .concat(pricingCompatibility.modal.controlKeys),
 );
 
 function matchesPath(path: string, prefixes: string[]) {
@@ -74,7 +70,7 @@ export function campaignPricingHref(options: {
   authHandoff: string | undefined;
   locale: string;
   trackingProduct: string;
-  source: keyof typeof medium;
+  source: string;
   requireAuth?: boolean;
   expectedAppUserId?: string;
   entryId?: string;
@@ -98,11 +94,11 @@ export function campaignPricingHref(options: {
   }
   const params = new URLSearchParams({
     od_origin: trackingProduct,
-    od_entry_source: attribution?.entrySource ?? "openmotion_manage_subscription",
+    od_entry_source: attribution?.entrySource ?? pricingCompatibility.entrySource,
     od_entry_id: options.entryId ?? crypto.randomUUID(),
     od_entry_at: (options.at ?? new Date()).toISOString(),
     utm_source: trackingProduct,
-    utm_medium: attribution?.medium ?? medium[source],
+    utm_medium: attribution?.medium ?? pricingCompatibility.medium(source),
     ...(attribution?.utmCampaign && { utm_campaign: attribution.utmCampaign }),
   });
   const attributionKeys = [...params.keys(), "utm_campaign"];
@@ -113,9 +109,9 @@ export function campaignPricingHref(options: {
       if (!owned.has(key)) params.append(key, value);
     }
     for (const [key, value] of Object.entries({
-      od_bf_source_origin: current.origin,
-      od_bf_source_path: current.pathname,
-      od_bf_placement: "black_friday_modal",
+      [pricingCompatibility.modal.originParam]: current.origin,
+      [pricingCompatibility.modal.pathParam]: current.pathname,
+      [pricingCompatibility.modal.placementParam]: pricingCompatibility.modal.placement,
     })) {
       url.searchParams.delete(key);
       params.set(key, value);

@@ -6,6 +6,14 @@
 import type { PendingIntent } from "./session.ts";
 import type { CapabilityDefinition } from "./types.ts";
 
+export const CHROME_HEADER_SLOTS = {
+  attribute: "data-od-header-slot",
+  brand: "brand",
+  actions: "actions",
+  variantAttribute: "data-od-header-variant",
+  accountMenu: "account-menu",
+} as const;
+
 export type NavigateRequest = {
   /** In-app path (`isInAppPath`), e.g. `/explore` or `/settings/models`. */
   to: string;

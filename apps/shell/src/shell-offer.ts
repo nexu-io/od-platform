@@ -1,6 +1,7 @@
 import {
   isInAppPath,
   BILLING_V1,
+  CAMPAIGNS_V1,
   CHROME_V1,
   EVENTS_V1,
   I18N_V1,
@@ -13,7 +14,6 @@ import {
 } from "@opendesignai/contracts";
 import { billingStatus } from "./billing/summary.ts";
 import { offerOf } from "./bridge/product-bridge.ts";
-import { CAMPAIGNS_ID } from "./campaigns/source.ts";
 import { serviceEndpoint } from "../../../registry/service-endpoint.ts";
 
 export function shellOffer(productService?: string): HostOffer {
@@ -22,7 +22,7 @@ export function shellOffer(productService?: string): HostOffer {
     { id: SESSION_V1.id, status: configured ? "available" : "degraded" },
     { id: BILLING_V1.id, ...billingStatus(configured) },
     ...(configured ? [MODELS_V1] : []),
-    { id: CAMPAIGNS_ID },
+    CAMPAIGNS_V1,
     TRACKING_V1,
     I18N_V1,
     EVENTS_V1,

@@ -21,6 +21,7 @@ import {
   pricingMode,
   reservePricingWindow,
 } from "../session/pricing.ts";
+import { pricingCompatibility } from "../session/pricing-compatibility.ts";
 import type { createSession } from "../session/session.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
@@ -47,19 +48,6 @@ type Options = {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const entryIdFor = (id: string | undefined) => (id && uuid.test(id) ? id : crypto.randomUUID());
 const optionalString = (value: unknown) => value === undefined || typeof value === "string";
-const placementSources = new Map<
-  string,
-  "openmotion_bf_banner" | "openmotion_bf_hero" | "openmotion_bf_hub"
->([
-  ["bf_banner", "openmotion_bf_banner"],
-  ["bf_hero", "openmotion_bf_hero"],
-  ["bf_hub", "openmotion_bf_hub"],
-]);
-const placements = new Map<string, string>([
-  ["bf_banner", "shell.banner"],
-  ["bf_modal_image", "shell.modal"],
-  ["bf_modal_discount", "shell.modal"],
-]);
 
 function validRequest(request: CheckoutRequest) {
   const { hookId, entryId, attribution } = request;
@@ -77,18 +65,11 @@ function checkoutScope(account: SessionAccount) {
 }
 
 function selection(request: CheckoutRequest, product: Product) {
-  const placementByHook =
-    request.hookId === "bf_hero"
-      ? `${product.name}:explore.hero`
-      : request.hookId === "bf_hub"
-        ? `${product.name}:modelHub.promo`
-        : placements.get(request.hookId ?? "");
-  const requestedPlacement = request.attribution?.placement;
-  const placement =
-    request.hookId === "studio_free_gate" &&
-    (requestedPlacement === undefined || requestedPlacement === request.hookId)
-      ? `${product.name}:studio.upgrade`
-      : (requestedPlacement ?? placementByHook);
+  const placement = pricingCompatibility.placement(
+    request.hookId,
+    request.attribution?.placement,
+    product.name,
+  );
   const campaignId = request.attribution?.campaignId;
   return { ...(campaignId && { campaignId }), ...(placement && { placement }) };
 }
@@ -172,7 +153,7 @@ export function createBilling(options: Options) {
         state: account.account.state,
       });
     const href = pricingHref(target, account, session.billingHandoff(), {
-      source: "openmotion_header_pricing",
+      source: "header",
       trackingProduct: product.trackingProduct,
       entryId,
       at,
@@ -269,7 +250,8 @@ export function createBilling(options: Options) {
         state,
       });
       const useConsole = campaign?.destination === "console";
-      const hostedModal = useConsole && campaign.placement === "motion:launchModal";
+      const hostedModal =
+        useConsole && campaign.placement === pricingCompatibility.modal.hostedPlacement;
       const target = requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl));
       if (!target) {
         popup?.close();
@@ -287,7 +269,7 @@ export function createBilling(options: Options) {
           ? session.billingHandoff()
           : undefined,
         {
-          source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
+          source: pricingCompatibility.source(request.hookId),
           trackingProduct: product.trackingProduct,
           entryId,
           at,
@@ -372,7 +354,9 @@ export function createBilling(options: Options) {
     return launch(request, product, entryId, false, active, modalSource, openLink);
   }
 
-  function rememberCampaignCheckout(params: Record<string, unknown>, product: Product) {
+  function rememberCampaignCheckout(params: unknown, product: Product) {
+    if (!isPlainObject(params))
+      return hostErr("INVALID_PARAMS", "Expected a product campaign placement and entry ID");
     const { hookId, entryId, campaignId, placement } = params;
     if (
       typeof hookId !== "string" ||

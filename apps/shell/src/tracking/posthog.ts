@@ -1,10 +1,10 @@
-import type { Properties } from "./schema-validation.ts";
+import type { Properties } from "./schema.ts";
 
 export interface StudioEvent {
   event: string;
   event_id: string;
   occurred_at: string;
-  entrypoint: "studio";
+  entrypoint: string;
   device_timezone: string | null;
   utc_offset_minutes: number;
   properties: Properties;

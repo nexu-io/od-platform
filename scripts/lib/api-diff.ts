@@ -80,6 +80,11 @@ type Member = {
   method: string | null;
 };
 export type Api = Map<string, string[]>;
+const apiSources = new WeakMap<Api, string>();
+
+export function apiText(api: Api) {
+  return apiSources.get(api);
+}
 
 const STATEMENT_HEAD =
   /^(export\s+)?(declare\s+)?(?:abstract\s+)?(?:async\s+)?(const\s+enum|function\*?|const|let|var|type|interface|class|enum|namespace|module)\s+([A-Za-z_$][\w$]*)/;
@@ -184,6 +189,7 @@ export function apiOf(text: string): Api {
     }
   }
   const api: Api = new Map();
+  apiSources.set(api, text);
   const exportedLocals = new Set<string>();
   for (const statement of statements) {
     if (statement.kind === "declaration" && statement.name && statement.exported) {

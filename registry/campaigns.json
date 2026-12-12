@@ -164,6 +164,7 @@
       },
       "placements": {
         "shell.pricingBadge": {
+          "hookId": "header_pricing",
           "text": "pricing.badge",
           "cta": {
             "kind": "pricing",
