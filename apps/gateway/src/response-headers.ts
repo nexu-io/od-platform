@@ -56,6 +56,14 @@ function isDocument(mime: string | undefined) {
   return mime === "text/html" || mime === "application/xhtml+xml";
 }
 
+export function proxyResource(request: Request, forward: () => Promise<Response>) {
+  const path = new URL(request.url).pathname;
+  const readable = request.method === "GET" || request.method === "HEAD";
+  return readable && !API.test(path) && /\.x?html?$/iu.test(path)
+    ? proxyDocument(request, forward)
+    : forward();
+}
+
 export async function proxyDocument(request: Request, forward: () => Promise<Response>) {
   // An edge can reuse the cached release header when identical upstream HTML returns 304.
   request.headers.delete("If-None-Match");
@@ -63,10 +71,11 @@ export async function proxyDocument(request: Request, forward: () => Promise<Res
   const response = await forward();
   if (response.status === 304)
     return new Response(null, { status: 502, headers: { "Cache-Control": "no-store" } });
-  if (response.ok && isDocument(mediaType(response.headers))) {
+  if ((response.ok || response.status >= 400) && isDocument(mediaType(response.headers))) {
     response.headers.delete("ETag");
     response.headers.delete("Last-Modified");
-    response.headers.set("Cache-Control", "private, no-store");
+    if (response.headers.get("Cache-Control") !== "no-store")
+      response.headers.set("Cache-Control", "private, no-store");
   }
   return response;
 }

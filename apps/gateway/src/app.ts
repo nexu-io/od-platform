@@ -50,7 +50,7 @@ import {
   type PreviewRoutes,
 } from "./pr-preview.ts";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
-import { proxyDocument, responseHeaders } from "./response-headers.ts";
+import { proxyDocument, proxyResource, responseHeaders } from "./response-headers.ts";
 import { withReleaseMeta } from "./release.ts";
 import {
   gatewayRequestId,
@@ -630,7 +630,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       isGameAuthPath(new URL(c.req.url).pathname) ? forward(c, GAME_PRODUCT) : next(),
     );
   for (const prefix of new Set([...SERVICE_PREFIXES, ...prefixes]))
-    app.all(`${prefix}/*`, (c) => forward(c, fallback));
+    app.all(`${prefix}/*`, (c) => proxyResource(c.req.raw, () => forward(c, fallback)));
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
   if (!options.localRouting) {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
