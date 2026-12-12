@@ -10,9 +10,6 @@ const WORKFLOWS = ".github/workflows";
 const workflows = readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name));
 const ci = readFileSync(join(WORKFLOWS, "ci.yml"), "utf8");
 
-/** The reusable workflow that runs the gates follows od-harness's major tag on purpose. */
-const TAGGED_WORKFLOWS = new Set(["nexu-io/od-harness/.github/workflows/gates.yml@v2"]);
-
 describe("ci.yml", () => {
   it("runs for pull requests, pushes to main and the merge queue", () => {
     const on = /^on:\n((?:[ ]+.*\n|\n)*)/m.exec(ci)?.[1] ?? "";
@@ -194,9 +191,7 @@ describe.each(workflows)("%s", (name) => {
   it("pins every action to a full commit SHA, with the version in a comment", () => {
     const loose = uses.filter(
       ({ ref, comment }) =>
-        !ref.startsWith("./") &&
-        !TAGGED_WORKFLOWS.has(ref) &&
-        !(/@[0-9a-f]{40}$/.test(ref) && /^# v\d/.test(comment)),
+        !ref.startsWith("./") && !(/@[0-9a-f]{40}$/.test(ref) && /^# v\d/.test(comment)),
     );
     expect(loose).toEqual([]);
   });
