@@ -74,7 +74,8 @@ jobs:
           mkdir -p "$dir"
           attempt="repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/attempts/$CI_ATTEMPT"
           gh api "$attempt" > "$dir/run.json"
-          gh api "$attempt/jobs?per_page=100" > "$dir/jobs.json"
+          gh api --paginate --slurp "$attempt/jobs?per_page=100" |
+            node scripts/attempt-jobs.ts "$CI_RUN_ID" "$CI_ATTEMPT" "$SOURCE_SHA" > "$dir/jobs.json"
           jq -er '.jobs[].id' "$dir/jobs.json" | while read -r id; do
             gh api "repos/$GITHUB_REPOSITORY/check-runs/$id"
           done | jq -s '.' > "$dir/checks.json"
@@ -116,16 +117,24 @@ jobs:
           diff <(printf '%s\n' "${members[@]}") <(unzip -Z1 "$zip" | LC_ALL=C sort)
           for member in "${members[@]}"; do unzip -p "$zip" "$member" > "$dir/$member"; done
           attempt="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          gh api "$attempt" | jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+          gh api "$attempt" > "$RUNNER_TEMP/candidate-run.json"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
             --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '
             .repository.full_name == $repo and .head_repository.full_name == $repo and
             .head_branch == "main" and .head_sha == $sha and .event == "workflow_run" and
-            .id == $run and .run_attempt == $attempt and .path == ".github/workflows/contract-candidate.yml"'
-          job=$(gh api "$attempt/jobs?per_page=100" | jq -er --argjson run "$GITHUB_RUN_ID" \
+            .id == $run and .run_attempt == $attempt and .path == ".github/workflows/contract-candidate.yml"' "$RUNNER_TEMP/candidate-run.json"
+          job=$(gh api --paginate --slurp "$attempt/jobs?per_page=100" |
+            node scripts/attempt-jobs.ts "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" |
+            jq -er --argjson run "$GITHUB_RUN_ID" \
             --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg sha "$GITHUB_SHA" '
-            select(.total_count == (.jobs | length)) | [.jobs[] |
+            [.jobs[] |
             select(.name == "Build verified candidate" and .run_id == $run and .run_attempt == $attempt
-            and .head_sha == $sha and .status == "in_progress")] | select(length == 1) | .[0].id')
+            and .head_sha == $sha)] | select(length == 1 and .[0].status == "in_progress") | .[0].id')
+          suite=$(jq -er '.check_suite_id | select(type == "number" and . > 0)' "$RUNNER_TEMP/candidate-run.json")
+          gh api "repos/$GITHUB_REPOSITORY/check-runs/$job" |
+            jq -e --argjson job "$job" --argjson suite "$suite" --arg sha "$GITHUB_SHA" '
+              .id == $job and .name == "Build verified candidate" and .head_sha == $sha and
+              .status == "in_progress" and .app.id == 15368 and .check_suite.id == $suite'
           jq --arg repo "$GITHUB_REPOSITORY" --argjson run "$GITHUB_RUN_ID" \
             --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson job "$job" \
             --argjson id "$PACK_ID" --arg hash "${PACK_DIGEST#sha256:}" --arg time "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
