@@ -1,0 +1,114 @@
+import { expect, it } from "vitest";
+import { checkWorkflows } from "./check-workflow-permissions.ts";
+
+const checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+const steps = [{ uses: checkout, with: { "persist-credentials": false } }];
+function check(job: object, changes: object = {}) {
+  return checkWorkflows(
+    new Map([
+      [
+        "ci.yml",
+        JSON.stringify({
+          on: ["pull_request", "merge_group"],
+          permissions: { contents: "read" },
+          jobs: { build: { steps, ...job } },
+          ...changes,
+        }),
+      ],
+    ]),
+  );
+}
+it("accepts explicit read-only checks and a main push only attestation", () => {
+  expect(check({})).toEqual([]);
+  const attest = { steps, permissions: { "id-token": "write", attestations: "write" } };
+  const job = {
+    ...attest,
+    if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'",
+  };
+  expect(check({}, { jobs: { "attest-motion": job } })).toEqual([]);
+  expect(check({}, { jobs: { "attest-motion": attest } })).not.toEqual([]);
+});
+it.each([
+  { permissions: "write-all" },
+  { permissions: { contents: "write" } },
+  { permissions: { "id-token": "write" } },
+  { permissions: { actions: "read" } },
+  { Permissions: { contents: "write" } },
+  { environment: "prod" },
+  { secrets: "inherit" },
+  { env: { NAME: "${{ secrets.EXAMPLE }}" } },
+  { steps: [{ uses: checkout }] },
+  { steps: [{ uses: checkout, with: { "persist-credentials": true } }] },
+  { steps: [{ uses: "actions/checkout@v6" }] },
+  { steps: [{ uses: "other/checkout@" + "a".repeat(40) }] },
+  { steps: [{ uses: "./local" }] },
+  { steps: [{ run: "echo ok", env: { NAME: "${{ secrets['EXAMPLE'] }}" } }] },
+  {
+    steps: [
+      { uses: "aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e" },
+    ],
+  },
+  { uses: "./.github/workflows/gateway-release.yml" },
+  { uses: "nexu-io/od-harness/.github/workflows/gates.yml@v2" },
+])("rejects unsafe jobs %j", (job) => {
+  expect(check(job)).not.toEqual([]);
+});
+
+it.each([
+  { permissions: "read-all" },
+  { permissions: null },
+  { permissions: { issues: "read" } },
+  { on: "pull_request_target" },
+  { on: ["workflow_run"] },
+  { env: { NAME: "${{ secrets.EXAMPLE }}" } },
+])("rejects unsafe workflow defaults %j", (fields) => {
+  expect(check({}, fields)).not.toEqual([]);
+});
+
+it("checks a reusable job even with a reviewed caller and rejects missing callees", () => {
+  const files = new Map([
+    [
+      "release.yml",
+      JSON.stringify({
+        on: { push: { tags: ["v[0-9]+.[0-9]+.[0-9]+*"] } },
+        permissions: {},
+        jobs: {
+          "archive-index": {
+            if: "github.repository == 'nexu-io/od-platform'",
+            permissions: { contents: "write" },
+            uses: "./.github/workflows/archive-contract-index.yml",
+          },
+        },
+      }),
+    ],
+  ]);
+  expect(checkWorkflows(files)).not.toEqual([]);
+  for (const scope of ["contents", "packages"]) {
+    files.set(
+      "archive-contract-index.yml",
+      JSON.stringify({
+        on: "workflow_call",
+        permissions: {},
+        jobs: {
+          archive: {
+            steps,
+            if: "github.repository == 'nexu-io/od-platform' && github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && github.workflow_ref == format('nexu-io/od-platform/.github/workflows/release.yml@{0}', github.ref)) || (startsWith(github.ref, 'refs/tags/dev-runtime-v') && github.workflow_ref == format('nexu-io/od-platform/.github/workflows/release-dev-runtime.yml@{0}', github.ref)))",
+            permissions: { [scope]: "write" },
+          },
+        },
+      }),
+    );
+    expect(checkWorkflows(files).length).toBe(scope === "contents" ? 0 : 1);
+  }
+});
+
+it("does not accept malformed, duplicate or aliased documents or echo their contents", () => {
+  for (const text of [
+    "on: [",
+    "permissions: {}\npermissions: {}",
+    "on: &alias pull_request\njobs: *alias",
+  ]) {
+    expect(checkWorkflows(new Map([["ci.yml", text]]))).toEqual(["ci.yml: invalid YAML"]);
+  }
+  expect(checkWorkflows(new Map())).not.toEqual([]);
+});
