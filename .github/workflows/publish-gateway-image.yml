@@ -44,7 +44,7 @@ jobs:
           exit 1
 
   release:
-    if: github.event_name == 'push' || !inputs.bootstrap_fixed_test
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test))
     permissions:
       contents: read
       packages: write

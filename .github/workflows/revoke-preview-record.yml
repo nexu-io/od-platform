@@ -3,12 +3,13 @@ name: Write Test preview revocation marker
 on:
   workflow_call:
 
-permissions:
-  pull-requests: read
-  id-token: write
+permissions: {}
 
 jobs:
   revoke:
+    permissions:
+      pull-requests: read
+      id-token: write
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/pr-preview-revoke.yml@refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
