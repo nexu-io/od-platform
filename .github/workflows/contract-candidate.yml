@@ -70,6 +70,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Candidate creation has side effects. Until a controller is enrolled,
+          # block retries and a new run ID for the same main push.
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$CI_ATTEMPT" == 1 ]]
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$SOURCE_SHA&per_page=100" |
+            jq -e --argjson id "$CI_RUN_ID" --arg sha "$SOURCE_SHA" '
+              length == 1 and .[0].total_count == 1 and (.[0].workflow_runs | length) == 1 and
+              (.[0].workflow_runs[0] | .id == $id and .head_sha == $sha and .run_attempt == 1)'
           dir="$RUNNER_TEMP/source"
           mkdir -p "$dir"
           attempt="repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/attempts/$CI_ATTEMPT"
