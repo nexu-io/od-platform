@@ -112,3 +112,34 @@ it("does not accept malformed, duplicate or aliased documents or echo their cont
   }
   expect(checkWorkflows(new Map())).not.toEqual([]);
 });
+
+const trusted = "github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'";
+it.each([
+  "${{ false }} && " + trusted,
+  "!(false && " + trusted + " && false)",
+  trusted + " || true",
+])("rejects unreviewed guard expressions %s", (condition) => {
+  const build = { steps, if: condition, permissions: { "id-token": "write" } };
+  const text = JSON.stringify({ on: "workflow_dispatch", permissions: {}, jobs: { build } });
+  expect(checkWorkflows(new Map([["pr-preview-build.yml", text]]))).not.toEqual([]);
+});
+
+it.each(["contract-candidate.yml", "extra.yml"])(
+  "rejects unexpected role and secret access in %s",
+  (file) => {
+    for (const step of [
+      { run: "echo ok", env: { TOKEN: "${{ secrets.EXAMPLE }}" } },
+      {
+        uses: "aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e",
+        with: { "role-to-assume": "untrusted" },
+      },
+    ]) {
+      const text = JSON.stringify({
+        on: file === "extra.yml" ? "workflow_dispatch" : "workflow_run",
+        permissions: {},
+        jobs: { candidate: { steps: [step] } },
+      });
+      expect(checkWorkflows(new Map([[file, text]]))).not.toEqual([]);
+    }
+  },
+);

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { parseDocument } from "yaml";
+import { workflowGuards } from "./lib/workflow-guards.ts";
 
 const attest = ["id-token", "attestations"];
 const publish = [...attest, "packages"];
@@ -64,11 +65,28 @@ const pins = new Set([
   "aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e",
   "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
 ]);
-const repository = "github.repository == 'nexu-io/od-platform'";
-const main = "github.ref == 'refs/heads/main'";
-const pushOnly = "github.event_name == 'push' && " + main + " && " + repository;
-const gatewayGuard =
-  "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test))";
+const roleJobs = new Set([
+  "archive-gateway-assets.yml/archive",
+  "gateway-release.yml/publish",
+  "gateway-release.yml/register",
+  "publish-design-test-artifacts.yml/publish",
+  "publish-staging-release.yml/publish",
+  "revoke-preview-record.yml/revoke",
+]);
+const sentry = ["SENTRY_ORG", "SENTRY_PROJECT", "SENTRY_AUTH_TOKEN"];
+const fixed = "ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN";
+const design = "OD_DESIGN_TEST_ORBIT_BUILD_TOKEN";
+const temporary = "ORBIT_OD_GRA_BUILD_TOKEN";
+const secretNames = new Map([
+  ["gateway-release.yml/publish", ["GITHUB_TOKEN", ...sentry]],
+  ["gateway-release.yml/register", [temporary]],
+  ["gateway-release.yml/register-fixed-test", [fixed]],
+  ["publish-design-test-artifacts.yml/publish", [design]],
+  ["publish-design-test.yml/publish", [design]],
+  ["publish-gateway-image.yml/release", [...sentry, temporary, fixed]],
+  ["publish-gateway-image.yml/register-bootstrap", [fixed]],
+  ["publish-staging-release.yml/publish", ["GITHUB_TOKEN", "ORBIT_OD_STAGING_GATEWAY_BUILD_TOKEN"]],
+]);
 
 type Mapping = Record<string, unknown>;
 function mapping(value: unknown): Mapping {
@@ -125,9 +143,18 @@ function trustedEvents(name: string, events: string[], on: unknown) {
       push.tags[0] === prefix + "[0-9]+.[0-9]+.[0-9]+*"
     );
   }
+  if (name === "contract-candidate.yml") {
+    const trigger = mapping(mapping(on).workflow_run);
+    return (
+      events.length === 1 &&
+      Object.keys(trigger).length === 3 &&
+      JSON.stringify(trigger.workflows) === '["CI"]' &&
+      JSON.stringify(trigger.types) === '["completed"]' &&
+      JSON.stringify(trigger.branches) === '["main"]'
+    );
+  }
   const eventsByWorkflow = new Map([
     ["ci.yml", ["push", "pull_request", "merge_group"]],
-    ["contract-candidate.yml", ["workflow_run"]],
     ["pr-preview-build.yml", ["workflow_dispatch"]],
     ["pr-preview-revoke.yml", ["workflow_dispatch", "schedule"]],
     ["publish-design-test.yml", ["workflow_dispatch"]],
@@ -174,84 +201,40 @@ function checkStep(step: Mapping, untrusted: boolean) {
     return "privileged action";
 }
 
-const archive = (tag: string, file: string) =>
-  "(startsWith(github.ref, 'refs/tags/" +
-  tag +
-  "') && github.workflow_ref == format('nexu-io/od-platform/.github/workflows/" +
-  file +
-  ".yml@{0}', github.ref))";
-
-function boundJob(id: string, condition: unknown, events: string[]) {
-  if (typeof condition !== "string") return false;
-  const expression = condition
-    .trim()
-    .replace(/^\$\{\{|\}\}$/g, "")
-    .trim();
-  const terms = expression.split(/\s*&&\s*/);
-  if (!terms.includes(repository)) return false;
-  if (id === "archive-contract-index.yml/archive") {
-    return (
-      expression.replace(/\s+/g, " ") ===
-      repository +
-        " && github.event_name == 'push' && (" +
-        archive("v", "release") +
-        " || " +
-        archive("dev-runtime-v", "release-dev-runtime") +
-        ")"
-    );
-  }
-  if (id.startsWith("release.yml/") || id.startsWith("release-dev-runtime.yml/"))
-    return expression === repository;
-  if (!terms.includes(main)) return false;
-  if (expression.replace(/'[^']*'/g, "").includes("'")) return false;
-  if (events.includes("workflow_call")) {
-    const caller = id.startsWith("revoke-preview-record.yml/")
-      ? "pr-preview-revoke.yml"
-      : id.startsWith("publish-design-test-artifacts.yml/")
-        ? "publish-design-test.yml"
-        : "publish-gateway-image.yml";
-    if (
-      !terms.includes(
-        "github.workflow_ref == 'nexu-io/od-platform/.github/workflows/" +
-          caller +
-          "@refs/heads/main'",
-      )
-    )
-      return false;
-  }
-  return !expression
-    .replace(
-      /\(github.event_name == '(?:schedule|push)' \|\| github.event_name == 'workflow_dispatch'\)/g,
-      "",
-    )
-    .includes("||");
+function privilegedInputs(id: string, job: Mapping) {
+  const allowed = secretNames.get(id);
+  if (
+    job.secrets &&
+    (!allowed || Object.keys(mapping(job.secrets)).some((key) => !allowed.includes(key)))
+  )
+    return false;
+  const text = JSON.stringify([{ ...job, secrets: undefined }, job.secrets]);
+  if (!roleJobs.has(id) && /role-to-assume|aws-actions\//i.test(text)) return false;
+  const remainder = text.replace(/\bsecrets\.(\w+)\b/gi, (ref: string, name: string) =>
+    allowed?.includes(name) ? "" : ref,
+  );
+  return !/\bsecrets\b/i.test(remainder);
 }
 
 function checkJob(id: string, job: Mapping, events: string[], workflows: Map<string, Mapping>) {
   policyKeys(job);
   const pr = events.some((name) => ["pull_request", "merge_group"].includes(name));
-  const untrusted = pr && !(id === "ci.yml/attest-motion" && job.if === pushOnly);
+  const guard = workflowGuards.get(id);
+  if (guard && (typeof job.if !== "string" || job.if.replace(/\s+/g, " ") !== guard))
+    return "unreviewed job condition";
+  const untrusted = pr && id !== "ci.yml/attest-motion";
   const grants = Object.hasOwn(job, "permissions") ? job.permissions : {};
   if (!permissions(grants, id)) return "unexpected job permission";
   if (typeof job.secrets === "string") return "inherited secrets";
   if (job.environment !== environments.get(id)) return "unexpected environment";
-  if (id === "ci.yml/attest-motion" && job.if !== pushOnly) return "attestation event guard";
-  if (id === "publish-gateway-image.yml/release" && job.if !== gatewayGuard)
-    return "gateway ref guard";
+  if (events.includes("workflow_run") && id !== "contract-candidate.yml/candidate")
+    return "unreviewed follow-up job";
+  if (!privilegedInputs(id, job)) return "unreviewed credentials";
   if (
     untrusted &&
-    (Object.values(mapping(grants)).includes("write") ||
-      job.environment ||
-      job.secrets ||
-      /\bsecrets\b|role-to-assume/i.test(JSON.stringify(job)))
+    (Object.values(mapping(grants)).includes("write") || job.environment || job.secrets)
   )
     return "privileged PR job";
-  if (
-    id !== "publish-gateway-image.yml/release" &&
-    (writes.has(id) || job.environment) &&
-    !boundJob(id, job.if, events)
-  )
-    return "missing privileged job guard";
   const target = calls.get(id);
   if (target) {
     const callee = workflows.get(target);
@@ -293,10 +276,11 @@ export function checkWorkflows(files: Map<string, string>) {
       const events = eventNames(workflow.on);
       if (!trustedEvents(name, events, workflow.on)) errors.push(name + ": unreviewed trigger");
       if (
-        events.some((event) => ["pull_request", "merge_group"].includes(event)) &&
-        /\bsecrets\b/i.test(JSON.stringify({ ...workflow, jobs: undefined }))
+        /\bsecrets\b|role-to-assume/i.test(
+          JSON.stringify({ ...workflow, jobs: undefined, on: undefined }),
+        )
       )
-        errors.push(name + ": PR environment secrets");
+        errors.push(name + ": workflow credentials");
       const jobs = Object.entries(mapping(workflow.jobs));
       if (!jobs.length) throw new Error("Missing jobs");
       for (const [job, value] of jobs) {
