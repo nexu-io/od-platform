@@ -16,6 +16,11 @@ const check = (workflow = ci, legacy = matrix) =>
 
 it("keeps the offline and legacy coverage", () => {
   expect(() => check()).not.toThrow();
+  expect(parse(matrix).concurrency).toEqual({
+    group:
+      "compat-matrix-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+  });
   for (const field of [
     "pull_request:",
     "merge_group:",
