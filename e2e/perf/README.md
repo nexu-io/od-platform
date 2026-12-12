@@ -85,3 +85,22 @@ node e2e/perf/smoke.ts
 The smoke test runs the CLI against a local static fixture and checks the visit order, browser
 metrics, TTI proxy, gateway request counts and process metrics, and both report formats. It is run
 on demand outside the default browser CI suite.
+
+## Validate Motion cold visits
+
+For the Motion weak-network acceptance run, keep the formal runner's JSONL observations,
+matching independent artifact and remote host. Use the release digest recorded before
+the run (`candidate.release` in its `builds.json`). From the repository root run
+
+```sh
+node scripts/check-motion-samples.ts samples.jsonl .compose/motion-release \
+  .compose/remote-shell "$(jq -r .candidate.release builds.json)"
+```
+
+The checker accepts schema 1 and requires seven successful cold visits per mode
+(`b4` and `candidate`), engine (Chromium and WebKit) and scenario (guest Explore,
+signed-in Explore and direct Editor). It reports failed attempts separately. It checks
+browser resource timings and proxy requests against the pinned route, hashes the
+observed files on disk, and rejects fallback loads in B7 and remote loads in B4.
+Use the archived verifier and matching build outputs for historical runs without
+these observations. The general page comparison above has a different report format.
