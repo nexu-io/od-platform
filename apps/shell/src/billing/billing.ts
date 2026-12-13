@@ -47,19 +47,17 @@ type Options = {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const entryIdFor = (id: string | undefined) => (id && uuid.test(id) ? id : crypto.randomUUID());
 const optionalString = (value: unknown) => value === undefined || typeof value === "string";
-const placementSources = new Map<
-  string,
-  "openmotion_bf_banner" | "openmotion_bf_hero" | "openmotion_bf_hub"
->([
-  ["bf_banner", "openmotion_bf_banner"],
-  ["bf_hero", "openmotion_bf_hero"],
-  ["bf_hub", "openmotion_bf_hub"],
-]);
 const placements = new Map<string, string>([
   ["bf_banner", "shell.banner"],
   ["bf_modal_image", "shell.modal"],
   ["bf_modal_discount", "shell.modal"],
 ]);
+
+function pricingSource(hookId: string | undefined) {
+  return hookId === "bf_banner" || hookId === "bf_hero" || hookId === "bf_hub"
+    ? hookId
+    : "header_pricing";
+}
 
 function validRequest(request: CheckoutRequest) {
   const { hookId, entryId, attribution } = request;
@@ -172,7 +170,7 @@ export function createBilling(options: Options) {
         state: account.account.state,
       });
     const href = pricingHref(target, account, session.billingHandoff(), {
-      source: "openmotion_header_pricing",
+      source: "header_pricing",
       trackingProduct: product.trackingProduct,
       entryId,
       at,
@@ -287,7 +285,7 @@ export function createBilling(options: Options) {
           ? session.billingHandoff()
           : undefined,
         {
-          source: placementSources.get(request.hookId ?? "") ?? "openmotion_header_pricing",
+          source: pricingSource(request.hookId),
           trackingProduct: product.trackingProduct,
           entryId,
           at,

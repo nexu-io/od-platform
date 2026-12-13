@@ -41,6 +41,53 @@
   "overrides": [
     {
       "files": [
+        "apps/shell/src/desktop/host.ts",
+        "apps/shell/src/desktop/pr-preview.ts",
+        "apps/shell/src/styles/theme-before-paint.ts"
+      ],
+      "rules": { "od/no-product-token": ["error", { "allow": ["__OPENMOTION_HOST__"] }] }
+    },
+    {
+      "files": ["apps/shell/src/session/pricing.ts", "registry/campaign-schema.ts"],
+      "rules": { "od/no-product-token": ["error", { "allow": ["openmotion_manage_subscription"] }] }
+    },
+    {
+      "files": ["apps/shell/src/storage/legacy-preferences.ts"],
+      "rules": {
+        "od/no-product-token": [
+          "error",
+          {
+            "allow": [
+              "openmotion.black-friday-banner.dismissed-on",
+              "openmotion:tracking:device_id",
+              "openmotion.auth.pending-draft.v1",
+              "openmotion.studio.drafts.v1",
+              "openmotion.auth.had-session.v1"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/shell/src/ui/settings/motion-resources.ts"],
+      "rules": {
+        "od/no-product-token": ["error", { "allow": ["https://github.com/nexu-io/openmotion"] }]
+      }
+    },
+    {
+      "files": ["packages/dev-runtime/src/cli/register.ts"],
+      "rules": { "od/no-product-token": ["error", { "allow": ["openmotion", "opengame"] }] }
+    },
+    {
+      "files": ["scripts/check-app-scaffold.ts"],
+      "rules": { "od/no-product-token": ["error", { "allow": ["openmotion"] }] }
+    },
+    {
+      "files": ["scripts/lib/compat-baseline.ts"],
+      "rules": { "od/no-product-token": ["error", { "allow": ["nexu-io/openmotion"] }] }
+    },
+    {
+      "files": [
         "packages/contracts/src/product-binding.ts",
         "packages/contracts/src/manifest.test.ts",
         "packages/contracts/src/example-manifest.test.ts",

@@ -1,11 +1,11 @@
 import { isInAppPath } from "@opendesignai/contracts";
 
 const medium = {
-  openmotion_bf_banner: "banner",
-  openmotion_bf_hero: "hero",
-  openmotion_bf_hub: "model_hub",
-  openmotion_header_pricing: "header",
-  openmotion_onetap: "onetap",
+  bf_banner: "banner",
+  bf_hero: "hero",
+  bf_hub: "model_hub",
+  header_pricing: "header",
+  onetap: "onetap",
 } as const;
 
 const pricingPaths = new Map([["zh", "/zh/pricing"]]);

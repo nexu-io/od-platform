@@ -350,7 +350,7 @@ export function createShell(options: ShellOptions): Shell {
         authHandoff: undefined,
         locale: i18n.getSnapshot().locale,
         trackingProduct: product.trackingProduct,
-        source: "openmotion_header_pricing",
+        source: "header_pricing",
         explicit: true,
         at,
         attribution,
