@@ -10,7 +10,7 @@ const base = {
   authHandoff: undefined,
   locale: "zh-CN",
   trackingProduct: "openmotion",
-  source: "openmotion_bf_banner",
+  source: "bf_banner",
   entryId,
   at,
 } as const;
@@ -51,11 +51,11 @@ describe("campaignPricingHref", () => {
   });
 
   it.each([
-    ["openmotion_bf_banner", "banner"],
-    ["openmotion_bf_hero", "hero"],
-    ["openmotion_bf_hub", "model_hub"],
-    ["openmotion_header_pricing", "header"],
-    ["openmotion_onetap", "onetap"],
+    ["bf_banner", "banner"],
+    ["bf_hero", "hero"],
+    ["bf_hub", "model_hub"],
+    ["header_pricing", "header"],
+    ["onetap", "onetap"],
   ] as const)("keeps the evergreen medium for %s", (source, medium) => {
     const url = new URL(
       campaignPricingHref({

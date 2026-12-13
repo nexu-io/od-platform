@@ -212,7 +212,7 @@ it("F1: open redirect payloads are rejected across all returnTo, prefix, and pri
       authHandoff: undefined,
       locale: "en",
       trackingProduct: "openmotion",
-      source: "openmotion_onetap",
+      source: "onetap",
     }),
   ).toBeUndefined();
   expect(
@@ -221,7 +221,7 @@ it("F1: open redirect payloads are rejected across all returnTo, prefix, and pri
       authHandoff: undefined,
       locale: "en",
       trackingProduct: "openmotion",
-      source: "openmotion_onetap",
+      source: "onetap",
     }),
   ).toBeUndefined();
 });
