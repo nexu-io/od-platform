@@ -1,3 +1,4 @@
+import { RELEASE_HEADER } from "../../../registry/release.ts";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
@@ -48,4 +49,21 @@ export function fetchWithHost(request: Request): Promise<Response> {
       upstream.end();
     }
   });
+}
+
+export function setForwardedHeaders(
+  headers: Headers,
+  incoming: URL,
+  remoteAddress: string | undefined,
+) {
+  const forwardedNames = [...headers.keys()].filter((name) => name.startsWith("x-forwarded-"));
+  for (const name of forwardedNames) headers.delete(name);
+  headers.delete("forwarded");
+  headers.delete(RELEASE_HEADER);
+  if (incoming.pathname === "/mcp") headers.set("host", incoming.host);
+  else headers.delete("host");
+  if (remoteAddress) headers.set("x-forwarded-for", remoteAddress);
+  headers.set("x-forwarded-host", incoming.host);
+  headers.set("x-forwarded-proto", incoming.protocol.slice(0, -1));
+  headers.set("x-forwarded-port", incoming.port || (incoming.protocol === "https:" ? "443" : "80"));
 }

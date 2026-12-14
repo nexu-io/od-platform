@@ -354,6 +354,7 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(build).toContain("registry/test-app-builds.json");
   expect(build).toContain('[[ "$SOURCE" == "$tip" ]]');
   expect(build).toContain('[[ "$(git rev-parse HEAD)" == "$SOURCE" ]]');
+  expect(build).toContain('npm run "build:$APP:hosted"');
   expect(build).toContain("include-hidden-files: true");
   expect(attest).toContain("needs: build");
   expect(attest).toContain("github.event_name == 'workflow_dispatch'");

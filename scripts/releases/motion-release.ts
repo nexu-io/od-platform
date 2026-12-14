@@ -18,6 +18,7 @@ import {
   type PointerStore,
 } from "../../apps/gateway/src/pointers/model.ts";
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
+import { gamePointerApp } from "../../apps/gateway/src/game-mount.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import {
   isReleaseVersion,
@@ -55,6 +56,7 @@ const {
     source: { type: "string" },
     builder: { type: "string" },
     registry: { type: "string" },
+    "game-test-partition": { type: "string" },
     host: { type: "string", multiple: true },
     "retained-host": { type: "string", multiple: true },
     to: { type: "string" },
@@ -273,7 +275,17 @@ async function validateTargets(
 }
 
 function pointerStore(): PointerStore {
-  const key = { environment: required("environment"), app };
+  const environment = required("environment");
+  const key = {
+    environment,
+    app: gamePointerApp(
+      app,
+      values["game-test-partition"],
+      environment,
+      values.table,
+      values.region,
+    ),
+  };
   if (key.environment === STAGING_ENV) {
     if (
       app !== GAME_PRODUCT ||
@@ -315,6 +327,8 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
   const current = await store.read();
   if (current.generation !== expected) throw new PointerConflict();
   const registry = await registryForRelease();
+  if (app === GAME_PRODUCT && registry.gameTestPartition !== values["game-test-partition"])
+    throw new Error("Game pointer does not match the registry partition");
   const state = setState
     ? readState(await readJson(required("pointer")))
     : {
