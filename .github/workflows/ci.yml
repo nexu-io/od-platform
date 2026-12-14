@@ -222,14 +222,16 @@ jobs:
           mkdir -m 700 "$RUNNER_TEMP/motion-symbols"
           pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium &
           chromium_pid=$!
+          build_status=0
           docker buildx bake --allow="fs.write=$RUNNER_TEMP/motion-symbols" --file deploy/gateway-build.json \
             --set gateway.args.OD_MOTION_TARBALL=.compose/motion.tgz \
             --set "gateway.args.OD_MOTION_SOURCE=$MOTION_SOURCE" \
             --set "gateway.args.OD_PLATFORM_SOURCE=$GITHUB_SHA" \
             --set runtime.tags=od-platform-gateway:motion-ci \
             --set runtime.output=type=docker \
-            --set "symbols.output=type=local,dest=$RUNNER_TEMP/motion-symbols"
+            --set "symbols.output=type=local,dest=$RUNNER_TEMP/motion-symbols" || build_status=$?
           wait "$chromium_pid"
+          if (( build_status != 0 )); then exit "$build_status"; fi
           container=$(docker create od-platform-gateway:motion-ci)
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "$container:/app/release-manifest.json" "$RUNNER_TEMP/motion-inventory.json"
