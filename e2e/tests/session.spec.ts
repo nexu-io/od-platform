@@ -225,6 +225,35 @@ test("requires interactive login after failed silent recovery without looping", 
   expect(upstream.silentCalls).toBe(1);
 });
 
+test("keeps the sign-in entry and other products usable while the session service returns 503", async ({
+  page,
+  upstream,
+}) => {
+  const summary = `**${prefix}/account/summary*`;
+  await page.route(summary, (route) =>
+    route.fulfill({ status: 503, json: { errorCode: "service_unavailable" } }),
+  );
+  await page.goto("/alpha/explore");
+  const controls = page.locator(".od-session-controls");
+  const notice = controls.getByRole("status").filter({ hasText: "retry shortly" });
+  const signIn = controls.getByRole("button", { name: "Sign in", exact: true });
+  await expect(notice).toBeVisible();
+  await expect(signIn).toBeEnabled();
+  await expect(account(page)).toContainText('"state":"unavailable"');
+
+  await page.getByLabel("Switch product").selectOption({ label: "Beta" });
+  await expect(page.getByTestId("beta-title")).toBeVisible();
+  await expect(notice).toBeVisible();
+  await expect(signIn).toBeEnabled();
+
+  upstream.signedIn = true;
+  await page.unroute(summary);
+  await controls.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(controls.getByRole("button", { name: "Sign out", exact: true })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(signIn).toHaveCount(0);
+});
+
 test("shows workspace, balance and expired-session actions in the product account menu", async ({
   page,
   upstream,

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useShell, useShellLanguage } from "./context.ts";
 import { MotionHeaderIcon } from "./motion-header-icons.tsx";
 
@@ -9,8 +9,21 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
     session.subscribe,
     session.snapshot,
   );
+  const [retrying, setRetrying] = useState(false);
   if (!session.configured || loading) return null;
   const statusMessage = message && t(message);
+  const unavailable = account.state === "unavailable";
+  const unavailableMessage = t(
+    "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.",
+  );
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      await session.getAccount();
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   return (
     <div className="od-session-controls">
@@ -48,7 +61,7 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
           )}
         </>
       )}
-      {(account.state === "signed-out" || account.state === "reauth-required") &&
+      {(account.state === "signed-out" || account.state === "reauth-required" || unavailable) &&
         session.canSignIn && (
           <button
             type="button"
@@ -68,6 +81,21 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
               : "Your session has expired. Sign in again to continue.",
           )}
         </span>
+      )}
+      {unavailable && (
+        <>
+          <span role="status" data-od-status="degraded" title={unavailableMessage}>
+            {unavailableMessage}
+          </span>
+          <button
+            type="button"
+            data-menu-row={motion || undefined}
+            disabled={busy || retrying}
+            onClick={() => void retry()}
+          >
+            {t("Retry")}
+          </button>
+        </>
       )}
       {statusMessage && (
         <span role="status" title={statusMessage}>
