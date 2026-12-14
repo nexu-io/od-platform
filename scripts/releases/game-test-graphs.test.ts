@@ -1,5 +1,17 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { promisify } from "node:util";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { digest } from "../../apps/gateway/src/motion-metadata.ts";
+import { execFile, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  unlinkSync,
+  mkdirSync,
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { productBasePath } from "../../packages/contracts/src/product-binding.ts";
@@ -72,6 +84,19 @@ it("fails closed on missing or unrelated attestations and wrong deployment scope
   expect(existsSync(join(temp.path, "store", "releases", gameFixtures[1].graph))).toBe(false);
 });
 
+function archiveEnvironment(root: string, overrides: object) {
+  return {
+    PATH: `${root}:${fixtures}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    FIXTURE_SIGNER: signer,
+    FIXTURE_SOURCE: source,
+    FIXTURE_ROLE: publisher,
+    AWS_ACCESS_KEY_ID: "fixture",
+    AWS_SECRET_ACCESS_KEY: "fixture",
+    AWS_SESSION_TOKEN: "fixture",
+    ...overrides,
+  };
+}
+
 function fakeArchive(root: string) {
   writeFileSync(
     join(root, "aws"),
@@ -83,6 +108,8 @@ const { hash } = require("node:crypto");
 const args = process.argv.slice(2);
 const option = name => args[args.indexOf(name) + 1];
 assert.equal(option("--region"), "us-east-1");
+assert.equal(option("--cli-connect-timeout"), "5");
+assert.equal(option("--cli-read-timeout"), "30");
 if (args.includes("get-caller-identity")) {
   console.log(process.env.FIXTURE_ROLE);
   process.exit(0);
@@ -116,16 +143,7 @@ if (op === "get-object") {
   ) =>
     spawnSync(process.execPath, args, {
       encoding: "utf8",
-      env: {
-        PATH: `${root}:${fixtures}:${dirname(process.execPath)}:/usr/bin:/bin`,
-        FIXTURE_SIGNER: signer,
-        FIXTURE_SOURCE: source,
-        FIXTURE_ROLE: publisher,
-        AWS_ACCESS_KEY_ID: "fixture",
-        AWS_SECRET_ACCESS_KEY: "fixture",
-        AWS_SESSION_TOKEN: "fixture",
-        ...overrides,
-      },
+      env: archiveEnvironment(root, overrides),
     });
 }
 
@@ -176,9 +194,7 @@ it("reads back every create or collision and never overwrites mismatched bytes",
   expect(readFileSync(existing, "utf8")).toBe("changed");
 }, 15_000);
 
-it("publishes signed multi-file graphs, switches two Test gateways and keeps old assets", async () => {
-  using temp = tempDirectory("test-app-delivery-");
-  const root = temp.path;
+async function testApp(root: string) {
   const store = join(root, "game");
   const build = join(root, "dist");
   const shellDir = join(root, "shell");
@@ -203,19 +219,20 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   writeFileSync(join(build, "App.js"), 'export const mount = () => import("./assets/lazy.js");');
   writeFileSync(join(build, "assets/game.css"), ".game { color: red }");
   const exec = fakeArchive(root);
+  const cli = (args: string[]) => [
+    "scripts/releases/motion-release.ts",
+    ...args,
+    "--app",
+    "game",
+    "--store",
+    store,
+    "--registry",
+    registryFile,
+    "--host",
+    shellDir,
+  ];
   const run = (args: string[], overrides = {}) =>
-    exec({ FIXTURE_SIGNER: "build-test-app", ...overrides }, [
-      "scripts/releases/motion-release.ts",
-      ...args,
-      "--app",
-      "game",
-      "--store",
-      store,
-      "--registry",
-      registryFile,
-      "--host",
-      shellDir,
-    ]);
+    exec({ FIXTURE_SIGNER: "build-test-app", ...overrides }, cli(args));
   const ok = (args: string[]) => {
     const result = run(args);
     expect(result.stderr).toBe("");
@@ -235,6 +252,13 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
     const args = ["archive", "--to", version, "--builder", source, "--source", sha];
     return { version, sha, release, args };
   };
+  return { build, store, shellDir, registryFile, run, ok, scope, prepare, cli };
+}
+
+it("publishes signed multi-file graphs, switches two Test gateways and keeps old assets", async () => {
+  using temp = tempDirectory("test-app-delivery-");
+  const root = temp.path;
+  const { store, shellDir, registryFile, run, ok, scope, prepare, cli } = await testApp(root);
   const previous = prepare("b");
   for (const overrides of [
     { FIXTURE_ROLE: publisher.replace("game", "other") },
@@ -286,6 +310,9 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   expect(run([...initial, ...table.slice(0, -1), "us-west-2"]).stderr).toContain(
     "fixed Test pointer",
   );
+  await checkDynamoReceipts(root, cli([...initial, ...table]), previous, () =>
+    ok([...previous.args, ...scope]),
+  );
   ok(initial);
   expect(run(initial).status).toBe(1);
   const pointer = new FilePointerStore(store, { environment: "test", app: "game" });
@@ -332,3 +359,92 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
     }
   }
 }, 30_000);
+
+async function checkDynamoReceipts(
+  root: string,
+  args: string[],
+  previous: { version: string },
+  recover: () => string,
+) {
+  const operations: string[] = [];
+  await using server = createServer((req, res) => {
+    operations.push(String(req.headers["x-amz-target"]).split(".").at(-1)!);
+    req.resume();
+    res.writeHead(200, { "Content-Type": "application/x-amz-json-1.0" });
+    res.end("{}");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing local DynamoDB endpoint");
+  const env = archiveEnvironment(root, {
+    FIXTURE_SIGNER: "build-test-app",
+    FIXTURE_ROLE: publisher.replace("game-artifact", "release-pointers"),
+    AWS_ENDPOINT_URL_DYNAMODB: "http://127.0.0.1:" + address.port,
+  });
+  const activate = () => promisify(execFile)(process.execPath, args, { env, timeout: 5000 });
+  const receipt = join(root, "game", "test-" + previous.version + ".sha256");
+  unlinkSync(receipt);
+  await expect(activate()).rejects.toMatchObject({ stderr: expect.stringContaining("ENOENT") });
+  writeFileSync(receipt, "invalid");
+  await expect(activate()).rejects.toMatchObject({
+    stderr: expect.stringContaining("Invalid Test App archive receipt"),
+  });
+  expect(operations).toEqual(["GetItem", "GetItem"]);
+  expect(recover()).toBe(previous.version);
+  await activate();
+  expect(operations.slice(2)).toEqual(["GetItem", "GetItem", "TransactWriteItems"]);
+}
+
+it.each(["index.html", "assets/app.d.ts", "assets/export.xml", "file.unknownextension"])(
+  "refuses %s before signing or archiving",
+  async (file) => {
+    using temp = tempDirectory("test-app-invalid-");
+    const { build, store, run, scope, prepare } = await testApp(temp.path);
+    const { release } = prepare("b");
+    writeFileSync(join(build, file), "invalid");
+    const artifact = join(temp.path, "invalid");
+    expect(
+      run(["pack", "--build", build, "--artifact", artifact, "--source", source]).stderr,
+    ).toContain("Unsupported Test App asset");
+    expect(existsSync(artifact)).toBe(false);
+    const { version: _, ...bodyWithoutVersion } = release;
+    bodyWithoutVersion.files = { ...release.files, [file]: digest("invalid") };
+    const version = digest(JSON.stringify(bodyWithoutVersion));
+    const dir = join(store, "releases", version);
+    cpSync(join(store, "releases", release.version), dir, { recursive: true });
+    writeFileSync(join(dir, "files", file), "invalid");
+    await writeJson(join(dir, "release.json"), { ...bodyWithoutVersion, version });
+    expect(
+      run(["archive", ...scope, "--to", version, "--source", release.source, "--builder", source])
+        .stderr,
+    ).toContain("Unsupported Test App asset");
+    expect(existsSync(join(temp.path, "calls"))).toBe(false);
+  },
+  15000,
+);
+
+it("checks serialized UTF-8 bytes before signing and refuses pinned rehearsal graphs in the App publisher", async () => {
+  using temp = tempDirectory("test-app-scope-");
+  const { build, run, scope } = await testApp(temp.path);
+  await writeJson(join(build, ".vite/game.json"), {
+    shared: body.shared,
+    manifest: { ...body.manifest, name: "game", description: "é".repeat(4 * 1024 * 1024) },
+  });
+  expect(
+    run(["pack", "--build", build, "--artifact", join(temp.path, "large"), "--source", source])
+      .stderr,
+  ).toContain("Oversized Test App metadata");
+  const root = join(temp.path, "fixtures");
+  await buildGameFixtures(root);
+  const { label, graph } = gameFixtures[0];
+  const dir = join(root, label);
+  const overrides = { FIXTURE_SIGNER: signer };
+  expect(run(["install", ...scope, "--artifact", dir], overrides).status).toBe(0);
+  const product = JSON.parse(readFileSync(join(dir, "release.json"), "utf8")).source;
+  expect(
+    run(["archive", ...scope, "--to", graph, "--source", product, "--builder", source], overrides)
+      .stderr,
+  ).toContain("Expected a registered Test App build");
+  expect(existsSync(join(temp.path, "calls"))).toBe(false);
+}, 15000);

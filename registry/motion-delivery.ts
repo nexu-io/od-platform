@@ -6,6 +6,7 @@ export const MOTION_ENTRY = "@od/motion";
 export const MOTION_RELEASES_PATH = "/__od/motion/";
 export const MOTION_RELEASE_SCRIPT = "od-motion-release";
 export const SHARED_BUILD_FILE = ".od-motion-host.json";
+export const APP_RELEASE_METADATA_LIMIT = 8 * 1024 * 1024;
 export const TEST_APP_ARCHIVE_PREFIX = "app-releases/test/";
 
 export const sharedSpecifiers = [

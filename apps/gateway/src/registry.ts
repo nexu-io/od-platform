@@ -180,7 +180,8 @@ export function validateRegistry(value: unknown): string[] {
           isObject(entry) &&
           entry.name === GAME_PRODUCT &&
           ((isObject(entry.features) && entry.features[GAME_FIXTURE_FEATURE] === true) ||
-            parseServiceUrl(entry.serviceUrl)?.hostname === new URL(GAME_FIXTURE_ORIGIN).hostname),
+            serviceHostname(parseServiceUrl(entry.serviceUrl)) ===
+              serviceHostname(new URL(GAME_FIXTURE_ORIGIN))),
       );
       if (fixture || (isObject(value.links) && GAME_FIXTURE_LINK in value.links))
         problems.push("Game appDelivery requires removal of the Game fixture settings");
@@ -282,6 +283,10 @@ function serviceAt(value: unknown, services: ReadonlyMap<string, string>): strin
   return undefined;
 }
 
+function serviceHostname(url: URL | null | undefined) {
+  return url?.hostname.replace(/\.+$/, "");
+}
+
 const DEFAULT_PORTS: Readonly<Record<string, string>> = { "http:": "80", "https:": "443" };
 
 /**
@@ -293,7 +298,7 @@ const DEFAULT_PORTS: Readonly<Record<string, string>> = { "http:": "80", "https:
  * `http://motion.internal:443` too.
  */
 function serviceHosts(url: URL): string[] {
-  const name = url.hostname.replace(/\.+$/, "");
+  const name = serviceHostname(url);
   if (url.port !== "") return [`${name}:${url.port}`];
   const port = DEFAULT_PORTS[url.protocol];
   return port ? [`${name}:default`, `${name}:${port}`] : [`${name}:default`];

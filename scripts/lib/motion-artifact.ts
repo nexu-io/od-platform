@@ -1,8 +1,18 @@
 import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { digest, readMotionRelease } from "../../apps/gateway/src/motion-metadata.ts";
-import { readJson } from "../../apps/gateway/src/motion-store.ts";
-import { MOTION_PRODUCT, isReleaseFile } from "../../registry/motion-delivery.ts";
+import {
+  digest,
+  readMotionRelease,
+  type MotionRelease,
+} from "../../apps/gateway/src/motion-metadata.ts";
+import { readJson, releaseFileRequest } from "../../apps/gateway/src/motion-store.ts";
+import testApps from "../../registry/test-app-builds.json" with { type: "json" };
+import {
+  MOTION_PRODUCT,
+  isReleaseFile,
+  APP_RELEASE_METADATA_LIMIT,
+  motionReleaseBase,
+} from "../../registry/motion-delivery.ts";
 import { assertPublicTree } from "./public-tree.ts";
 
 interface Chunk {
@@ -30,6 +40,17 @@ export async function artifactFiles(root: string): Promise<Record<string, string
   return Object.fromEntries(
     Object.entries(files).toSorted(([a], [b]) => (a < b ? -1 : Number(a > b))),
   );
+}
+
+export function validateTestBuild(release: MotionRelease, size: number) {
+  if (size > APP_RELEASE_METADATA_LIMIT) throw new Error("Oversized Test App metadata");
+  const name = release.manifest.name;
+  const base = motionReleaseBase(release.version, name);
+  for (const file of Object.keys(release.files)) {
+    // The gateway MIME table treats TypeScript declarations as MPEG transport streams.
+    if (/\.d\.[cm]?ts$/iu.test(file) || !releaseFileRequest(base + file, name))
+      throw new Error(`Unsupported Test App asset: ${file}`);
+  }
 }
 
 export async function buildMotionArtifact(
@@ -81,6 +102,8 @@ export async function buildMotionArtifact(
     files: await artifactFiles(build),
   };
   const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) }, app);
+  const metadata = JSON.stringify(release, null, 2) + "\n";
+  if (Object.hasOwn(testApps, app)) validateTestBuild(release, Buffer.byteLength(metadata));
   await mkdir(target);
   const files = join(target, "files");
   await mkdir(files);
@@ -89,7 +112,7 @@ export async function buildMotionArtifact(
     await mkdir(join(path, ".."), { recursive: true });
     await cp(join(build, file), path, { errorOnExist: true, force: false });
   }
-  await writeFile(join(target, "release.json"), JSON.stringify(release, null, 2) + "\n", {
+  await writeFile(join(target, "release.json"), metadata, {
     flag: "wx",
   });
   return release.version;
