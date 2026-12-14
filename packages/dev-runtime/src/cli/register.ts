@@ -1,11 +1,14 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { MOTION_PACKAGE } from "../../../../registry/motion-delivery.ts";
+import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
+import type { RedirectTable } from "../../../../registry/shell-routes.ts";
+import { MOTION_PACKAGE, MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import { join, dirname } from "node:path";
 import {
   RESERVED_PRODUCT_NAMES,
   isPlainObject,
   isProductName,
+  productBasePath,
   type ProductRegistry,
 } from "@opendesignai/contracts";
 import {
@@ -17,7 +20,34 @@ import {
 } from "./product.ts";
 
 const outputFile = "compose/apps.generated.json";
+const trackingOwners = new Map([
+  ["openmotion", MOTION_PRODUCT],
+  ["opengame", GAME_PRODUCT],
+]);
 type Claims = { owner: string | null; path: string }[];
+
+function checkRedirects(sections: RedirectTable["sections"], product: Registration, base: string) {
+  for (const section of sections) {
+    if (section.unlessEnabled === product.name) continue;
+    const sources = [
+      ...section.rules.map(({ from }) => from),
+      ...Object.keys(section.productBookmarks ?? {}),
+    ];
+    for (const source of sources) {
+      if (source === "/") continue;
+      const prefix = source.split(/\/[:*]/u, 1)[0] || "/";
+      const own = section.product === product.name;
+      // A literal nested mount takes precedence over a less specific legacy pattern.
+      const fallback = prefix !== source && base.startsWith(prefix + "/");
+      if (!own && !fallback && overlaps(prefix, base))
+        throw new Error(`path conflict: ${base} overlaps ${source} (${section.product})`);
+      for (const path of product.legacyRoutes) {
+        if (overlaps(prefix, path) && !(own && path === prefix))
+          throw new Error(`path conflict: ${path} overlaps ${source} (${section.product})`);
+      }
+    }
+  }
+}
 
 function overlaps(a: string, b: string) {
   const left = a.toLowerCase();
@@ -84,24 +114,11 @@ function reserved(root: string) {
     for (const path of Object.values(registry.services ?? {})) claims.push({ owner: null, path });
     for (const cookie of Object.values(registry.sharedSessionCookies ?? {})) cookies.add(cookie);
     for (const { name } of registry.products) {
-      claims.push({ owner: null, path: `/${name}` });
+      claims.push({ owner: null, path: productBasePath(name) });
       ids.add(name);
     }
   }
-  const redirects = readJson(join(root, "registry/redirects.json")) as {
-    sections: {
-      product: string;
-      productBookmarks?: Record<string, string>;
-      rules: { from: string }[];
-    }[];
-  };
-  for (const { product, rules, productBookmarks } of redirects.sections) {
-    ids.add(product);
-    for (const path of [...rules.map(({ from }) => from), ...Object.keys(productBookmarks ?? {})]) {
-      const prefix = path.split("/").find(Boolean);
-      if (prefix) claims.push({ owner: null, path: `/${prefix}` });
-    }
-  }
+  const { sections } = readJson(join(root, "registry/redirects.json")) as RedirectTable;
   const migration = readJson(join(root, "registry/migration.json")) as {
     prefixes: string[];
     paths: string[];
@@ -113,13 +130,11 @@ function reserved(root: string) {
     ...migration.legacyApiSegments.map((segment) => `/${segment}`),
   ])
     claims.push({ owner: null, path });
-  // Existing external IDs precede the K1 dictionary.
-  for (const id of ["openmotion", "opengame"]) ids.add(id);
-  return { claims, ids, cookies };
+  return { claims, ids, cookies, sections };
 }
 
 function generate(root: string, products: Registration[]) {
-  const { claims, ids, cookies } = reserved(root);
+  const { claims, ids, cookies, sections } = reserved(root);
   const index = readJson(join(root, "registry/contract-index.json")) as {
     producers: Record<string, unknown>;
   };
@@ -131,12 +146,23 @@ function generate(root: string, products: Registration[]) {
   ]);
   const names = new Set<string>();
   const owners = new Map([...ids].map((id) => [id, null as string | null]));
+  for (const { product } of sections) {
+    if (!owners.has(product)) owners.set(product, product);
+  }
   for (const product of products) {
     if (names.has(product.name)) throw new Error(`name conflict: ${product.name}`);
-    if (ids.has(product.appId)) throw new Error(`appId conflict: ${product.appId}`);
+    if (ids.has(product.appId) || trackingOwners.has(product.appId))
+      throw new Error(`appId conflict: ${product.appId}`);
     if (packages.has(product.pin.package))
       throw new Error(`package conflict: ${product.pin.package}`);
-    for (const value of [product.name, product.appId, ...Object.values(product.aliases)]) {
+    const { sourceProduct, ...aliases } = product.aliases;
+    const identities = [product.name, product.appId, ...Object.values(aliases)];
+    const reservedAlias = identities.find((id) => trackingOwners.has(id));
+    if (reservedAlias) throw new Error(`identity conflict: ${reservedAlias}`);
+    const sourceOwner = trackingOwners.get(sourceProduct);
+    if (sourceOwner && sourceOwner !== product.name)
+      throw new Error(`identity conflict: ${sourceProduct}`);
+    for (const value of [...identities, sourceProduct]) {
       if (owners.has(value) && owners.get(value) !== product.name)
         throw new Error(`identity conflict: ${value}`);
       owners.set(value, product.name);
@@ -148,8 +174,9 @@ function generate(root: string, products: Registration[]) {
     names.add(product.name);
     ids.add(product.appId);
     packages.add(product.pin.package);
-    for (const path of [`/${product.name}`, ...product.legacyRoutes])
-      claim(claims, product.name, path);
+    const base = productBasePath(product.name);
+    checkRedirects(sections, product, base);
+    for (const path of [base, ...product.legacyRoutes]) claim(claims, product.name, path);
   }
   const env = [...new Set(products.flatMap((product) => Object.keys(product.env)))].toSorted();
   const registries = Object.fromEntries(

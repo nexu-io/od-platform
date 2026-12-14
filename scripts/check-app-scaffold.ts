@@ -3,6 +3,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
+import gameExample from "../packages/contracts/smoke/external-product/game.open-design.json" with { type: "json" };
+import { productBasePath } from "../packages/contracts/src/product-binding.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 import { pack, type PackageToPack } from "./lib/packed-fixture.ts";
 import { pnpm } from "./lib/pnpm.ts";
@@ -202,6 +204,36 @@ for (const file of [
 const generatedFile = join(platform, "compose/apps.generated.json");
 const before = readFileSync(generatedFile, "utf8");
 const register = ["register", "--manifest", manifest, "--platform", platform, "--check"];
+const base = productBasePath("game");
+const gameManifest = JSON.parse(manifestOriginal);
+gameManifest.name = "game";
+gameManifest.od.tracking = gameExample.od.tracking;
+writeJson(manifest, gameManifest);
+const game = {
+  ...registration,
+  name: "game",
+  appId: "game-cloud",
+  aliases: {
+    sourceProduct: gameExample.od.tracking.product,
+    clientSource: "game-cloud",
+    hostFamily: "game-cloud",
+    od_origin: "game-cloud",
+  },
+  legacyRoutes: [],
+  smoke: { ...registration.smoke, routes: [base, base + "/example"] },
+};
+writeFileSync(css, '[data-od-product="game"] h1{color:red}');
+writeJson(product, game);
+assert.deepEqual(
+  run(...check).tck.map(({ route }: { route: string }) => route),
+  game.smoke.routes,
+);
+assert.equal(run(...register).after.apps.game.appId, game.appId);
+writeJson(product, { ...game, smoke: { ...game.smoke, routes: [base, base + "maker"] } });
+fails(/inside the product base path/, ...check);
+fails(/inside the product base path/, ...register);
+writeFileSync(manifest, manifestOriginal);
+writeFileSync(css, '[data-od-product="alpha"] h1{color:red}');
 writeJson(product, { ...registration, pin: { ...registration.pin, integrity: undefined } });
 fails(/integrity/, ...register);
 writeJson(product, { ...registration, appId: "openmotion" });

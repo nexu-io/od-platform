@@ -1,6 +1,7 @@
 import Ajv from "ajv";
 import {
   isProductManifest,
+  isProductRoute,
   productBinding,
   validateManifest,
   type ProductManifest,
@@ -151,9 +152,7 @@ export function validateRoutes(name: string, routes: string[]): void {
   if (
     !routes.length ||
     new Set(routes).size !== routes.length ||
-    routes.some(
-      (path) => !pattern.test(path) || (path !== `/${name}` && !path.startsWith(`/${name}/`)),
-    )
+    routes.some((path) => !pattern.test(path) || !isProductRoute(name, path))
   )
     throw new Error("routes must be unique literal paths inside the product base path");
 }

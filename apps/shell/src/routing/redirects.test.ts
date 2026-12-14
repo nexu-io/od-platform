@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { isInAppPath } from "@opendesignai/contracts";
+import { isInAppPath, productBasePath } from "@opendesignai/contracts";
 import { describe, expect, it } from "vitest";
 import table from "../../../../registry/redirects.json" with { type: "json" };
 import {
@@ -12,7 +12,7 @@ import {
 
 function compile(source: RedirectTable, gameEnabled = true) {
   const enabled = gameEnabled ? ["motion", "game"] : ["motion"];
-  return compileRedirects(source, (product) => enabled.includes(product)).rules;
+  return compileRedirects(source, (product) => enabled.includes(product), productBasePath).rules;
 }
 
 const redirectTable = table as RedirectTable;
@@ -21,6 +21,13 @@ const motionRules = compile(redirectTable, false);
 
 const at = (compiled: typeof rules, pathname: string) =>
   matchRedirect(compiled, { pathname, search: "", hash: "" }, isInAppPath)?.to;
+
+const compileStudio = (to: string) =>
+  compileRedirects(
+    { sections: [{ product: "game", rules: [{ from: "/old/:id/*", to }] }] },
+    () => true,
+    (name) => "/studios/" + name,
+  ).rules;
 
 const bad = (rule: RedirectRule) => compile({ sections: [{ product: "motion", rules: [rule] }] });
 
@@ -250,6 +257,25 @@ describe("the redirect table (registry/redirects.json)", () => {
   it("keeps encoded slashes and query values inside the target, under /motion", () => {
     expect(redirect("/editor/%2F%2Fevil.example")?.to).toBe("/motion/editor/%2F%2Fevil.example");
     expect(redirect("/editor?next=//evil.example")?.to).toBe("/motion/editor?next=//evil.example");
+  });
+
+  it("requires every literal segment of a product mount before dynamic targets", () => {
+    expect(at(compileStudio("/studios/game"), "/old/42")).toBe("/studios/game");
+    expect(at(compileStudio("/studios/game/:id/*"), "/old/42/edit")).toBe("/studios/game/42/edit");
+    for (const target of [
+      "/studios",
+      "/studios/gamemaker",
+      "/studios/other",
+      "/game/app",
+      "/studios/:id",
+      "/:id/game",
+      "/studios/*",
+      "/studios/game/../other",
+      "/studios/game/:missing",
+    ]) {
+      expect(() => compileStudio(target)).toThrow(RedirectTableError);
+    }
+    expect(at(compileStudio("/studios/game/:id/*"), "/old/../escape")).toBeUndefined();
   });
 
   it("refuses malformed rules", () => {

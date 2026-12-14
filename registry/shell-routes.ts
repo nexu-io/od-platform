@@ -69,7 +69,11 @@ const STATIC = /^[A-Za-z0-9._~-]+$/;
 /** @internal Exported for its tests; knip --production ignores it. */
 export class RedirectTableError extends Error {}
 
-export function compileRedirects(table: RedirectTable, enabled: (product: string) => boolean) {
+export function compileRedirects(
+  table: RedirectTable,
+  enabled: (product: string) => boolean,
+  productBasePath: (product: string) => string,
+) {
   const sections = table.sections.filter(
     ({ product, unlessEnabled, whenEnabled }) =>
       enabled(product) &&
@@ -79,8 +83,10 @@ export function compileRedirects(table: RedirectTable, enabled: (product: string
   const productBookmarks = sections.flatMap((section) =>
     Object.entries(section.productBookmarks ?? {}),
   );
-  const rules = sections.flatMap(({ product, rules: sectionRules }) =>
-    sectionRules.map((rule) => {
+  const rules = sections.flatMap(({ product, rules: sectionRules }) => {
+    const base = productBasePath(product);
+    const prefix = splitPath(base);
+    return sectionRules.map((rule) => {
       const pattern = parsePattern(rule.from, rule);
       const target = parsePattern(rule.to, rule);
       const params = new Set(pattern.flatMap((s) => (s.kind === "param" ? [s.name] : [])));
@@ -94,12 +100,17 @@ export function compileRedirects(table: RedirectTable, enabled: (product: string
           throw new RedirectTableError(`${rule.from} → ${rule.to}: * is not in from`);
         }
       }
-      if (target[0]?.kind !== "static" || target[0].value !== product) {
-        throw new RedirectTableError(`${rule.from} → ${rule.to}: must lead into /${product}`);
-      }
+      if (
+        !prefix?.length ||
+        !prefix.every((part, index) => {
+          const segment = target[index];
+          return segment?.kind === "static" && segment.value === part;
+        })
+      )
+        throw new RedirectTableError(`${rule.from} → ${rule.to}: must lead into ${base}`);
       return { product, rule, pattern, target, trailingSlash: rule.to.endsWith("/") };
-    }),
-  );
+    });
+  });
   return { rules, productBookmarks, gameEnabled: enabled("game") };
 }
 
@@ -192,7 +203,7 @@ function parsePattern(path: string, rule: RedirectRule): Segment[] {
     if (part === "*" && index === parts.length - 1) return { kind: "splat" };
     const param = PARAM.exec(part);
     if (param?.[1]) return { kind: "param", name: param[1] };
-    if (STATIC.test(part)) return { kind: "static", value: part };
+    if (part !== "." && part !== ".." && STATIC.test(part)) return { kind: "static", value: part };
     throw new RedirectTableError(`${rule.from} → ${rule.to}: bad segment ${JSON.stringify(part)}`);
   });
 }
