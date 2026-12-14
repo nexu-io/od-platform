@@ -101,12 +101,13 @@ it("binds independent App generations across two gateways and retains both Game 
   };
   await verify(1, b.version);
   const fixed = gateway(undefined, true);
+  const navigation = { headers: { accept: "text/html" } };
   const marker = `<meta name="${mount.previewMeta}" content="${mount.previewOrigin}">`;
   for (const path of ["/studios/game/play/catch-goose-3d", "/studios/game", "/game/app"]) {
-    expect(await (await fixed.request(path)).text()).toContain(marker);
-    expect(await (await replicas[0]!.request(path)).text()).not.toContain(marker);
+    expect(await (await fixed.request(path, navigation)).text()).toContain(marker);
+    expect(await (await replicas[0]!.request(path, navigation)).text()).not.toContain(marker);
   }
-  expect(await (await fixed.request("/motion/explore")).text()).not.toContain(marker);
+  expect(await (await fixed.request("/motion/explore", navigation)).text()).not.toContain(marker);
   const rollbackStarted = performance.now();
   await gameWriter.compareAndSwap(1, { ...state, stable: a.version }, change);
   await vi.waitFor(() => verify(2, a.version), { timeout: 5000, interval: 50 });
