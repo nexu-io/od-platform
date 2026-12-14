@@ -18,8 +18,10 @@ concurrency:
 jobs:
   # The required check is reported as `harness-gates / harness-gates`.
   harness-gates:
-    uses: nexu-io/od-harness/.github/workflows/gates.yml@d0da7a9e31faa92af764f3f7b73ea4dd1518e02f # v2
+    uses: nexu-io/od-harness/.github/workflows/gates.yml@b913d40184358a3c77c0995d5bcbcdeaaf6e89f1 # v0.7.0-alpha.4
     with:
+      timings: true
+      masking: true
       use-verify: true
       fetch-depth: 0
       commands: |
@@ -37,6 +39,32 @@ jobs:
         pnpm app-scaffold:pack
         pnpm license:check
         pnpm knip
+
+  harness-history:
+    # Run only after the reusable workflow validates the harness source and binary.
+    needs: harness-gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter od-platform
+      - name: Review test and CI history
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          hints=$(node_modules/.bin/od-harness history)
+          printf '~~~text\n%s\n~~~\n\n' "${hints:-No test or CI history findings.}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   browser-dev:
     runs-on: ubuntu-24.04

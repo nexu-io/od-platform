@@ -1,0 +1,562 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "profile": "od-platform-full-parallel-warm/darwin/arm64/15/node26",
+      "sources": ["1b01c1db204fb123a521f0125e03298aedfda376"],
+      "metrics": [
+        { "id": "command/api:check", "count": 3, "ms": 3614 },
+        { "id": "command/app-scaffold:pack", "count": 3, "ms": 30039 },
+        { "id": "command/build", "count": 3, "ms": 5441 },
+        { "id": "command/campaigns:check", "count": 3, "ms": 151 },
+        { "id": "command/check", "count": 3, "ms": 52227 },
+        { "id": "command/contract:pack", "count": 3, "ms": 9460 },
+        { "id": "command/dev-runtime:pack", "count": 3, "ms": 6280 },
+        { "id": "command/format:check", "count": 3, "ms": 139 },
+        { "id": "command/knip", "count": 3, "ms": 10559 },
+        { "id": "command/license:check", "count": 3, "ms": 499 },
+        { "id": "command/size:first-load", "count": 3, "ms": 333 },
+        { "id": "command/test", "count": 3, "ms": 37520 },
+        { "id": "command/typecheck", "count": 3, "ms": 7197 },
+        { "id": "command/verify", "count": 3, "ms": 5116 },
+        {
+          "id": "file/apps/gateway/src/app-artifact-archive.test.ts",
+          "count": 3,
+          "ms": 67.028564453125
+        },
+        { "id": "file/apps/gateway/src/app.test.ts", "count": 3, "ms": 648.27294921875 },
+        { "id": "file/apps/gateway/src/asset-archive.test.ts", "count": 3, "ms": 908.947998046875 },
+        {
+          "id": "file/apps/gateway/src/callback-continuity.test.ts",
+          "count": 3,
+          "ms": 88.86083984375
+        },
+        { "id": "file/apps/gateway/src/campaigns.test.ts", "count": 3, "ms": 197.19921875 },
+        { "id": "file/apps/gateway/src/client-classifier.test.ts", "count": 3, "ms": 4.1923828125 },
+        {
+          "id": "file/apps/gateway/src/design-test-machine.test.ts",
+          "count": 3,
+          "ms": 804.1298828125
+        },
+        { "id": "file/apps/gateway/src/design-test.test.ts", "count": 3, "ms": 193.130859375 },
+        {
+          "id": "file/apps/gateway/src/feature-decision.test.ts",
+          "count": 3,
+          "ms": 3383.044921875
+        },
+        { "id": "file/apps/gateway/src/feature-runtime.test.ts", "count": 3, "ms": 73.68505859375 },
+        { "id": "file/apps/gateway/src/game-catalogue.test.ts", "count": 3, "ms": 147.34423828125 },
+        { "id": "file/apps/gateway/src/game-fixture.test.ts", "count": 3, "ms": 284.5712890625 },
+        {
+          "id": "file/apps/gateway/src/gateway-metrics.test.ts",
+          "count": 3,
+          "ms": 158.151123046875
+        },
+        { "id": "file/apps/gateway/src/leased-snapshot.test.ts", "count": 3, "ms": 15.27294921875 },
+        { "id": "file/apps/gateway/src/main.test.ts", "count": 3, "ms": 33689.49755859375 },
+        { "id": "file/apps/gateway/src/migration.test.ts", "count": 3, "ms": 89.940673828125 },
+        { "id": "file/apps/gateway/src/motion-document.test.ts", "count": 3, "ms": 5.484619140625 },
+        {
+          "id": "file/apps/gateway/src/motion-release-generations.test.ts",
+          "count": 3,
+          "ms": 6238.517578125
+        },
+        {
+          "id": "file/apps/gateway/src/motion-release-rollout.test.ts",
+          "count": 3,
+          "ms": 4228.245849609375
+        },
+        {
+          "id": "file/apps/gateway/src/motion-release.test.ts",
+          "count": 3,
+          "ms": 23003.653564453125
+        },
+        {
+          "id": "file/apps/gateway/src/motion-route-startup.test.ts",
+          "count": 3,
+          "ms": 312.447021484375
+        },
+        { "id": "file/apps/gateway/src/pointers/model.test.ts", "count": 3, "ms": 7020.810546875 },
+        {
+          "id": "file/apps/gateway/src/pointers/refresh.test.ts",
+          "count": 3,
+          "ms": 42.780517578125
+        },
+        {
+          "id": "file/apps/gateway/src/pointers/store.test.ts",
+          "count": 3,
+          "ms": 296.909423828125
+        },
+        { "id": "file/apps/gateway/src/pr-preview.test.ts", "count": 3, "ms": 222.065673828125 },
+        { "id": "file/apps/gateway/src/preview/config.test.ts", "count": 3, "ms": 58.197021484375 },
+        { "id": "file/apps/gateway/src/preview/service.test.ts", "count": 3, "ms": 839.48828125 },
+        { "id": "file/apps/gateway/src/preview/store.test.ts", "count": 3, "ms": 3.768798828125 },
+        { "id": "file/apps/gateway/src/registry.test.ts", "count": 3, "ms": 28.86767578125 },
+        {
+          "id": "file/apps/gateway/src/request-observation.test.ts",
+          "count": 3,
+          "ms": 885.993408203125
+        },
+        { "id": "file/apps/gateway/src/request-routes.test.ts", "count": 3, "ms": 8.13623046875 },
+        {
+          "id": "file/apps/gateway/src/response-headers.test.ts",
+          "count": 3,
+          "ms": 182.3955078125
+        },
+        {
+          "id": "file/apps/gateway/src/session-observation.test.ts",
+          "count": 3,
+          "ms": 65.359619140625
+        },
+        { "id": "file/apps/gateway/src/shell-csp.test.ts", "count": 3, "ms": 96.713623046875 },
+        { "id": "file/apps/gateway/src/shell.test.ts", "count": 3, "ms": 1149.556396484375 },
+        { "id": "file/apps/gateway/src/source-maps.test.ts", "count": 3, "ms": 111.180419921875 },
+        {
+          "id": "file/apps/gateway/src/staging-release.test.ts",
+          "count": 3,
+          "ms": 2729.166259765625
+        },
+        {
+          "id": "file/apps/gateway/src/statistics-consent-runtime.test.ts",
+          "count": 3,
+          "ms": 14.222900390625
+        },
+        {
+          "id": "file/apps/gateway/src/statistics-consent-store.test.ts",
+          "count": 3,
+          "ms": 7.423583984375
+        },
+        {
+          "id": "file/apps/gateway/src/statistics-consent.test.ts",
+          "count": 3,
+          "ms": 1397.7900390625
+        },
+        {
+          "id": "file/apps/gateway/src/synthetic-session-authority.test.ts",
+          "count": 3,
+          "ms": 163.82373046875
+        },
+        {
+          "id": "file/apps/gateway/src/traffic-drill-env.test.ts",
+          "count": 3,
+          "ms": 57.98388671875
+        },
+        { "id": "file/apps/gateway/src/traffic-drill.test.ts", "count": 3, "ms": 7.88671875 },
+        {
+          "id": "file/apps/gateway/src/visitor-consent.test.ts",
+          "count": 3,
+          "ms": 488.601318359375
+        },
+        {
+          "id": "file/apps/gateway/src/visitor-grants.test.ts",
+          "count": 3,
+          "ms": 333.762451171875
+        },
+        { "id": "file/apps/shell/src/billing/campaigns.test.ts", "count": 3, "ms": 58.8408203125 },
+        { "id": "file/apps/shell/src/billing/checkout.test.ts", "count": 3, "ms": 762.25390625 },
+        { "id": "file/apps/shell/src/billing/services.test.ts", "count": 3, "ms": 110.7919921875 },
+        { "id": "file/apps/shell/src/bridge/bridge.test.ts", "count": 3, "ms": 6.46728515625 },
+        { "id": "file/apps/shell/src/bridge/events.test.ts", "count": 3, "ms": 7.168212890625 },
+        { "id": "file/apps/shell/src/campaigns/fatigue.test.ts", "count": 3, "ms": 4.708251953125 },
+        { "id": "file/apps/shell/src/campaigns/runtime.test.ts", "count": 3, "ms": 78.15380859375 },
+        { "id": "file/apps/shell/src/campaigns/source.test.ts", "count": 3, "ms": 101.0068359375 },
+        { "id": "file/apps/shell/src/chunk-reload.test.ts", "count": 3, "ms": 4.1298828125 },
+        { "id": "file/apps/shell/src/desktop/host.test.ts", "count": 3, "ms": 5.9794921875 },
+        { "id": "file/apps/shell/src/desktop/locale.test.ts", "count": 3, "ms": 62.87890625 },
+        { "id": "file/apps/shell/src/desktop/login.test.ts", "count": 3, "ms": 2.89990234375 },
+        {
+          "id": "file/apps/shell/src/desktop/pr-preview.test.ts",
+          "count": 3,
+          "ms": 2.236572265625
+        },
+        { "id": "file/apps/shell/src/desktop/tracking.test.ts", "count": 3, "ms": 125.6943359375 },
+        { "id": "file/apps/shell/src/diagnostics.test.ts", "count": 3, "ms": 4.6767578125 },
+        {
+          "id": "file/apps/shell/src/feature-workbench.test.ts",
+          "count": 3,
+          "ms": 18.541748046875
+        },
+        { "id": "file/apps/shell/src/i18n/i18n.test.ts", "count": 3, "ms": 186.84033203125 },
+        { "id": "file/apps/shell/src/products/catalog.test.ts", "count": 3, "ms": 7.30859375 },
+        {
+          "id": "file/apps/shell/src/products/dev-loader.test.ts",
+          "count": 3,
+          "ms": 115.2041015625
+        },
+        {
+          "id": "file/apps/shell/src/products/game-fixture-loader.test.ts",
+          "count": 3,
+          "ms": 8.540283203125
+        },
+        {
+          "id": "file/apps/shell/src/products/mount-session.test.ts",
+          "count": 3,
+          "ms": 519.87744140625
+        },
+        { "id": "file/apps/shell/src/registry.test.ts", "count": 3, "ms": 142.45361328125 },
+        { "id": "file/apps/shell/src/routing/history.test.ts", "count": 3, "ms": 217.19482421875 },
+        { "id": "file/apps/shell/src/routing/leave.test.ts", "count": 3, "ms": 12.33447265625 },
+        {
+          "id": "file/apps/shell/src/routing/navigation.test.ts",
+          "count": 3,
+          "ms": 321.4306640625
+        },
+        { "id": "file/apps/shell/src/routing/redirects.test.ts", "count": 3, "ms": 71.20556640625 },
+        { "id": "file/apps/shell/src/routing/release.test.ts", "count": 3, "ms": 1.7060546875 },
+        { "id": "file/apps/shell/src/routing/sections.test.ts", "count": 3, "ms": 8.07861328125 },
+        { "id": "file/apps/shell/src/service.test.ts", "count": 3, "ms": 55.120849609375 },
+        { "id": "file/apps/shell/src/session/account.test.ts", "count": 3, "ms": 77.7060546875 },
+        {
+          "id": "file/apps/shell/src/session/attribution.test.ts",
+          "count": 3,
+          "ms": 4.817138671875
+        },
+        {
+          "id": "file/apps/shell/src/session/desktop-session.test.ts",
+          "count": 3,
+          "ms": 219.33447265625
+        },
+        { "id": "file/apps/shell/src/session/intents.test.ts", "count": 3, "ms": 6.3232421875 },
+        { "id": "file/apps/shell/src/session/logout.test.ts", "count": 3, "ms": 81.85693359375 },
+        { "id": "file/apps/shell/src/session/one-tap.test.ts", "count": 3, "ms": 113.02587890625 },
+        { "id": "file/apps/shell/src/session/peer.test.ts", "count": 3, "ms": 53.55322265625 },
+        { "id": "file/apps/shell/src/session/pricing.test.ts", "count": 3, "ms": 5.49267578125 },
+        {
+          "id": "file/apps/shell/src/session/recovery.test.ts",
+          "count": 3,
+          "ms": 434.695556640625
+        },
+        { "id": "file/apps/shell/src/session/redirect.test.ts", "count": 3, "ms": 123.59521484375 },
+        {
+          "id": "file/apps/shell/src/session/session-boundaries.test.ts",
+          "count": 3,
+          "ms": 125.756103515625
+        },
+        {
+          "id": "file/apps/shell/src/session/session-generation.test.ts",
+          "count": 3,
+          "ms": 16.722412109375
+        },
+        {
+          "id": "file/apps/shell/src/session/session-ownership.test.ts",
+          "count": 3,
+          "ms": 77.476318359375
+        },
+        {
+          "id": "file/apps/shell/src/session/session-storage-recovery.test.ts",
+          "count": 3,
+          "ms": 116.14404296875
+        },
+        { "id": "file/apps/shell/src/session/session.test.ts", "count": 3, "ms": 132.416259765625 },
+        { "id": "file/apps/shell/src/session/sync.test.ts", "count": 3, "ms": 5.8642578125 },
+        { "id": "file/apps/shell/src/shell.test.ts", "count": 3, "ms": 572.595947265625 },
+        { "id": "file/apps/shell/src/storage/b3-keys.test.ts", "count": 3, "ms": 11.14208984375 },
+        {
+          "id": "file/apps/shell/src/storage/persistence.test.ts",
+          "count": 3,
+          "ms": 89.193115234375
+        },
+        { "id": "file/apps/shell/src/styles/theme.test.ts", "count": 3, "ms": 6.158447265625 },
+        {
+          "id": "file/apps/shell/src/tracking/navigation-metrics.test.ts",
+          "count": 3,
+          "ms": 4.17138671875
+        },
+        { "id": "file/apps/shell/src/tracking/posthog.test.ts", "count": 3, "ms": 10.80224609375 },
+        { "id": "file/apps/shell/src/tracking/rum.test.ts", "count": 3, "ms": 3.7294921875 },
+        { "id": "file/apps/shell/src/tracking/schema.test.ts", "count": 3, "ms": 27.69580078125 },
+        { "id": "file/apps/shell/src/tracking/sentry.test.ts", "count": 3, "ms": 465.746337890625 },
+        {
+          "id": "file/apps/shell/src/tracking/statistics-consent.test.ts",
+          "count": 3,
+          "ms": 22.281005859375
+        },
+        {
+          "id": "file/apps/shell/src/tracking/tracking.browser.test.ts",
+          "count": 3,
+          "ms": 204.98193359375
+        },
+        {
+          "id": "file/apps/shell/src/tracking/tracking.test.ts",
+          "count": 3,
+          "ms": 155.05322265625
+        },
+        { "id": "file/apps/shell/src/ui/frame.test.tsx", "count": 3, "ms": 358.61181640625 },
+        {
+          "id": "file/apps/shell/src/ui/product-header.test.ts",
+          "count": 3,
+          "ms": 705.528564453125
+        },
+        { "id": "file/apps/shell/src/ui/product-route.test.tsx", "count": 3, "ms": 176.0947265625 },
+        {
+          "id": "file/apps/shell/src/ui/product-warm-restore.test.tsx",
+          "count": 3,
+          "ms": 875.777099609375
+        },
+        { "id": "file/apps/shell/src/ui/routes.test.tsx", "count": 3, "ms": 4.5146484375 },
+        {
+          "id": "file/apps/shell/src/ui/session-controls.test.tsx",
+          "count": 3,
+          "ms": 221.427490234375
+        },
+        {
+          "id": "file/apps/shell/src/ui/settings/StatisticsConsent.test.tsx",
+          "count": 3,
+          "ms": 138.592529296875
+        },
+        { "id": "file/apps/shell/src/ui/startup-product.test.ts", "count": 3, "ms": 110.91015625 },
+        { "id": "file/apps/shell/src/view-probe.test.ts", "count": 3, "ms": 7.159423828125 },
+        { "id": "file/apps/shell/vite/compose.test.ts", "count": 3, "ms": 592.063720703125 },
+        { "id": "file/apps/shell/vite/config.test.ts", "count": 3, "ms": 2696.81396484375 },
+        { "id": "file/apps/shell/vite/final-symbols.test.ts", "count": 3, "ms": 1095.54833984375 },
+        { "id": "file/apps/shell/vite/host-styles.test.ts", "count": 3, "ms": 3.486083984375 },
+        {
+          "id": "file/apps/shell/vite/motion-host-startup.test.ts",
+          "count": 3,
+          "ms": 5.3076171875
+        },
+        { "id": "file/apps/shell/vite/tailwind-polyfill.test.ts", "count": 3, "ms": 2.169921875 },
+        {
+          "id": "file/fixtures/product-alpha/test/contract.test.ts",
+          "count": 3,
+          "ms": 736.35791015625
+        },
+        {
+          "id": "file/packages/contracts/src/desktop-compat.test.ts",
+          "count": 3,
+          "ms": 1.114501953125
+        },
+        {
+          "id": "file/packages/contracts/src/example-manifest.test.ts",
+          "count": 3,
+          "ms": 7.138427734375
+        },
+        {
+          "id": "file/packages/contracts/src/host-bridge.test.ts",
+          "count": 3,
+          "ms": 1096.81884765625
+        },
+        { "id": "file/packages/contracts/src/index.test.ts", "count": 3, "ms": 4.28955078125 },
+        { "id": "file/packages/contracts/src/json.test.ts", "count": 3, "ms": 2411.562255859375 },
+        { "id": "file/packages/contracts/src/manifest.test.ts", "count": 3, "ms": 57.188232421875 },
+        {
+          "id": "file/packages/contracts/src/negotiate-locale.test.ts",
+          "count": 3,
+          "ms": 4.38623046875
+        },
+        { "id": "file/packages/contracts/src/negotiate.test.ts", "count": 3, "ms": 5.255126953125 },
+        {
+          "id": "file/packages/contracts/src/testing/check-product.test.ts",
+          "count": 3,
+          "ms": 1631.244873046875
+        },
+        {
+          "id": "file/packages/contracts/src/testing/css-scan.test.ts",
+          "count": 3,
+          "ms": 705.270263671875
+        },
+        {
+          "id": "file/packages/contracts/src/testing/fake-host.test.ts",
+          "count": 3,
+          "ms": 68.226318359375
+        },
+        {
+          "id": "file/packages/contracts/src/testing/runtime-effects.test.ts",
+          "count": 3,
+          "ms": 257.283935546875
+        },
+        {
+          "id": "file/packages/contracts/src/testing/runtime-timers.test.ts",
+          "count": 3,
+          "ms": 100.8154296875
+        },
+        {
+          "id": "file/packages/dev-runtime/src/cli/preview.test.ts",
+          "count": 3,
+          "ms": 135.151611328125
+        },
+        {
+          "id": "file/packages/dev-runtime/src/cli/register.test.ts",
+          "count": 3,
+          "ms": 352.044921875
+        },
+        {
+          "id": "file/packages/dev-runtime/src/gateway.test.ts",
+          "count": 3,
+          "ms": 348.875732421875
+        },
+        { "id": "file/packages/dev-runtime/src/index.test.ts", "count": 3, "ms": 3.228759765625 },
+        {
+          "id": "file/packages/dev-runtime/src/negotiation.test.ts",
+          "count": 3,
+          "ms": 3.35986328125
+        },
+        { "id": "file/packages/dev-runtime/src/vite.test.ts", "count": 3, "ms": 218.53271484375 },
+        { "id": "file/packages/shell-sdk/src/campaigns.test.ts", "count": 3, "ms": 3.916015625 },
+        { "id": "file/packages/shell-sdk/src/features.test.ts", "count": 3, "ms": 46.083740234375 },
+        { "id": "file/packages/shell-sdk/src/fetch.test.ts", "count": 3, "ms": 166.37841796875 },
+        { "id": "file/packages/shell-sdk/src/index.test.ts", "count": 3, "ms": 16.644775390625 },
+        {
+          "id": "file/packages/shell-sdk/src/openfeature.test.ts",
+          "count": 3,
+          "ms": 224.30126953125
+        },
+        {
+          "id": "file/packages/shell-sdk/src/react/capabilities.test.tsx",
+          "count": 3,
+          "ms": 141.343017578125
+        },
+        {
+          "id": "file/packages/shell-sdk/src/react/document-title.test.tsx",
+          "count": 3,
+          "ms": 243.667236328125
+        },
+        {
+          "id": "file/packages/shell-sdk/src/react/i18n.test.tsx",
+          "count": 3,
+          "ms": 340.23583984375
+        },
+        {
+          "id": "file/packages/shell-sdk/src/react/leave-guard.test.tsx",
+          "count": 3,
+          "ms": 131.920166015625
+        },
+        {
+          "id": "file/packages/shell-sdk/src/react/mounts.test.tsx",
+          "count": 3,
+          "ms": 260.691162109375
+        },
+        {
+          "id": "file/packages/shell-sdk/src/react/signatures.test.ts",
+          "count": 3,
+          "ms": 2.13623046875
+        },
+        {
+          "id": "file/packages/shell-sdk/src/react/tracker.test.tsx",
+          "count": 3,
+          "ms": 192.177734375
+        },
+        {
+          "id": "file/scripts/archive-gateway-assets.test.ts",
+          "count": 3,
+          "ms": 3515.341552734375
+        },
+        { "id": "file/scripts/attempt-jobs.test.ts", "count": 3, "ms": 4.12890625 },
+        { "id": "file/scripts/check-api.test.ts", "count": 3, "ms": 1532.213134765625 },
+        { "id": "file/scripts/check-first-load.test.ts", "count": 3, "ms": 3103.8974609375 },
+        { "id": "file/scripts/check-main-publication.test.ts", "count": 3, "ms": 4066.01513671875 },
+        { "id": "file/scripts/check-metrics.test.ts", "count": 3, "ms": 4.902099609375 },
+        { "id": "file/scripts/check-motion-samples.test.ts", "count": 3, "ms": 351.738037109375 },
+        { "id": "file/scripts/check-temporary.test.ts", "count": 3, "ms": 2970.39306640625 },
+        {
+          "id": "file/scripts/check-workflow-permissions.test.ts",
+          "count": 3,
+          "ms": 100.01611328125
+        },
+        { "id": "file/scripts/check.test.ts", "count": 3, "ms": 1531.88916015625 },
+        { "id": "file/scripts/compose-motion.test.ts", "count": 3, "ms": 24214.780029296875 },
+        { "id": "file/scripts/delivery-gates.test.ts", "count": 3, "ms": 2963.95654296875 },
+        { "id": "file/scripts/env/status.test.ts", "count": 3, "ms": 74.008544921875 },
+        { "id": "file/scripts/lib/api-args.test.ts", "count": 3, "ms": 3.2607421875 },
+        { "id": "file/scripts/lib/api-diff.test.ts", "count": 3, "ms": 483.35400390625 },
+        { "id": "file/scripts/lib/archive-files.test.ts", "count": 3, "ms": 2.037841796875 },
+        { "id": "file/scripts/lib/candidate-archive.test.ts", "count": 3, "ms": 2899.902587890625 },
+        {
+          "id": "file/scripts/lib/candidate-delivery.test.ts",
+          "count": 3,
+          "ms": 1973.619384765625
+        },
+        { "id": "file/scripts/lib/candidate-source.test.ts", "count": 3, "ms": 16.5419921875 },
+        { "id": "file/scripts/lib/ci-attempt.test.ts", "count": 3, "ms": 4.241943359375 },
+        { "id": "file/scripts/lib/compat-baseline.test.ts", "count": 3, "ms": 2031.722900390625 },
+        { "id": "file/scripts/lib/consumer-build.test.ts", "count": 3, "ms": 9647.827880859375 },
+        { "id": "file/scripts/lib/consumer-producer.test.ts", "count": 3, "ms": 4304.488525390625 },
+        {
+          "id": "file/scripts/lib/contract-index-archive.test.ts",
+          "count": 3,
+          "ms": 1836.3349609375
+        },
+        { "id": "file/scripts/lib/contract-index.test.ts", "count": 3, "ms": 5869.298095703125 },
+        { "id": "file/scripts/lib/contract-receipt.test.ts", "count": 3, "ms": 32.039306640625 },
+        { "id": "file/scripts/lib/contract-release.test.ts", "count": 3, "ms": 11598.96484375 },
+        { "id": "file/scripts/lib/cutover-controls.test.ts", "count": 3, "ms": 1809.10888671875 },
+        { "id": "file/scripts/lib/cutover-stop.test.ts", "count": 3, "ms": 570.379150390625 },
+        { "id": "file/scripts/lib/feature-change.test.ts", "count": 3, "ms": 18.62548828125 },
+        { "id": "file/scripts/lib/feature-evaluation.test.ts", "count": 3, "ms": 51.140625 },
+        { "id": "file/scripts/lib/feature-observation.test.ts", "count": 3, "ms": 66.787841796875 },
+        {
+          "id": "file/scripts/lib/feature-runtime-service.test.ts",
+          "count": 3,
+          "ms": 24.699951171875
+        },
+        { "id": "file/scripts/lib/feature-tree.test.ts", "count": 3, "ms": 3438.86572265625 },
+        { "id": "file/scripts/lib/feature-write-policy.test.ts", "count": 3, "ms": 20.1376953125 },
+        { "id": "file/scripts/lib/feature-writer.test.ts", "count": 3, "ms": 21.57861328125 },
+        {
+          "id": "file/scripts/lib/fixed-design-machine-diagnostics.test.ts",
+          "count": 3,
+          "ms": 4.4619140625
+        },
+        { "id": "file/scripts/lib/http-contract.test.ts", "count": 3, "ms": 48.315673828125 },
+        {
+          "id": "file/scripts/lib/http-shadow-controls.test.ts",
+          "count": 3,
+          "ms": 1375.275146484375
+        },
+        {
+          "id": "file/scripts/lib/http-shadow-inputs.test.ts",
+          "count": 3,
+          "ms": 3280.576416015625
+        },
+        { "id": "file/scripts/lib/http-shadow.test.ts", "count": 3, "ms": 3830.326416015625 },
+        { "id": "file/scripts/lib/installed-contract.test.ts", "count": 3, "ms": 3494.09912109375 },
+        { "id": "file/scripts/lib/lint-scope.test.ts", "count": 3, "ms": 2.561767578125 },
+        { "id": "file/scripts/lib/motion-ci-fetch.test.ts", "count": 3, "ms": 89.397705078125 },
+        { "id": "file/scripts/lib/motion-continuity.test.ts", "count": 3, "ms": 11.18505859375 },
+        {
+          "id": "file/scripts/lib/neutral-entry-pack.test.ts",
+          "count": 3,
+          "ms": 2039.190185546875
+        },
+        { "id": "file/scripts/lib/npm-consumption.test.ts", "count": 3, "ms": 17745.94580078125 },
+        { "id": "file/scripts/lib/ops-event.test.ts", "count": 3, "ms": 99.44580078125 },
+        { "id": "file/scripts/lib/package-boundary.test.ts", "count": 3, "ms": 461.579345703125 },
+        { "id": "file/scripts/lib/public-tree.test.ts", "count": 3, "ms": 1256.490478515625 },
+        { "id": "file/scripts/lib/published-api.test.ts", "count": 3, "ms": 33884.611572265625 },
+        { "id": "file/scripts/lib/release-publication.test.ts", "count": 3, "ms": 2426.5263671875 },
+        {
+          "id": "file/scripts/lib/release-stop/controller.test.ts",
+          "count": 3,
+          "ms": 1050.706787109375
+        },
+        {
+          "id": "file/scripts/lib/release-stop/engine.test.ts",
+          "count": 3,
+          "ms": 899.765869140625
+        },
+        { "id": "file/scripts/lib/remote-host.test.ts", "count": 3, "ms": 6.795166015625 },
+        { "id": "file/scripts/lib/shared-api-config.test.ts", "count": 3, "ms": 165.08056640625 },
+        { "id": "file/scripts/lib/workflows.test.ts", "count": 3, "ms": 14.358154296875 },
+        {
+          "id": "file/scripts/publish-fixed-test-release.test.ts",
+          "count": 3,
+          "ms": 1097.641845703125
+        },
+        { "id": "file/scripts/publish-symbols.test.ts", "count": 3, "ms": 6736.520263671875 },
+        {
+          "id": "file/scripts/register-gateway-release.test.ts",
+          "count": 3,
+          "ms": 1655.826416015625
+        },
+        { "id": "file/scripts/release-identity.test.ts", "count": 3, "ms": 323.159423828125 },
+        {
+          "id": "file/scripts/releases/game-test-graphs.test.ts",
+          "count": 3,
+          "ms": 35879.984619140625
+        },
+        { "id": "file/scripts/releases/staging-aws.test.ts", "count": 3, "ms": 9.2861328125 },
+        { "id": "file/scripts/routing-boundaries.test.ts", "count": 3, "ms": 446.819091796875 }
+      ]
+    }
+  ]
+}
