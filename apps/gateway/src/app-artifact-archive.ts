@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import {
+  APP_RELEASE_METADATA_LIMIT,
   TEST_APP_ARCHIVE_PREFIX,
   isReleaseVersion,
   isReleaseFile,
@@ -12,7 +13,6 @@ import type { AssetArchive } from "./asset-archive.ts";
 import { readMotionRelease, type MotionRelease } from "./motion-metadata.ts";
 import { releaseFileRequest } from "./motion-store.ts";
 
-const metadataLimit = 8 * 1024 * 1024;
 const cacheLimit = 32;
 
 export function isAppArchivePath(path: string, prefix: string) {
@@ -49,7 +49,7 @@ export function appArtifactArchive(
     );
     if (!response.ok) throw new MetadataUnavailable(response.status === 404 ? 404 : 503);
     const length = Number(response.headers.get("Content-Length"));
-    if (!Number.isSafeInteger(length) || length <= 0 || length > metadataLimit) {
+    if (!Number.isSafeInteger(length) || length <= 0 || length > APP_RELEASE_METADATA_LIMIT) {
       await response.body?.cancel();
       throw new MetadataUnavailable(503);
     }

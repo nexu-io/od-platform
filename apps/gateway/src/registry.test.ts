@@ -378,6 +378,7 @@ it("refuses every Game fixture marker when the registry opts into Game release d
     { links: { gameTestFixture: productBasePath("game") } },
     { products: [{ ...game, features: { platformGameFixture: true } }] },
     { products: [{ ...game, serviceUrl: "https://game-fixture.invalid:4173" }] },
+    { products: [{ ...game, serviceUrl: "http://GAME-fixture.invalid.:4173" }] },
   ])
     expect(validateRegistry({ ...registry, ...override })).toContain(
       "Game appDelivery requires removal of the Game fixture settings",
