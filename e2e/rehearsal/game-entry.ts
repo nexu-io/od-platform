@@ -54,12 +54,13 @@ export function gameContract(mode: string | undefined, file: string | undefined)
     );
     const destination = hosted && gamePageTarget(path, root);
     if (destination) {
-      requireEntry(
-        owner === GAME_PRODUCT &&
-          status === 200 &&
-          location === undefined &&
-          target === destination,
-      );
+      requireEntry(owner === GAME_PRODUCT && target === destination);
+      if (status === 301) {
+        requireEntry(
+          (path === "/game" || path.startsWith("/game/")) &&
+            location === root + path.slice("/game".length),
+        );
+      } else requireEntry(status === 200 && location === undefined);
       if (path === destination && path.startsWith(root + "/") && path.length > root.length + 1)
         deep = true;
       continue;

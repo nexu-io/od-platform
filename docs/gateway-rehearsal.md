@@ -86,6 +86,9 @@ the results. A registry advertising the Game fixture only matches `fixture`.
   `/motion/explore`. Include the Game root `/studios/game`, a known deep link
   and both entry aliases `/game` and `/game/app`. The gateway serves these
   documents with status 200 and owner `game`. Both aliases lead to the root.
+  Where ingress still forwards an alias to Motion, record its 301 explicitly.
+  The only accepted location replaces the initial `/game` with the mount and
+  keeps the entire suffix. The final owner remains Game.
   Include the explicit Motion link `/motion/studios/game` with owner `motion`.
   Legacy Motion IDs under `/game` still use the 301 through `/studios/game`.
 - Standalone accepts `/game` or `/game/app` as root. Its entries have owner

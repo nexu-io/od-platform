@@ -40,13 +40,7 @@ const hosted = {
       target: root,
       marker: '[data-testid="game-test-fixture"]',
     })),
-    ...[target].map((path) => ({
-      path,
-      owner: "motion",
-      status: 200,
-      target,
-      marker: ".studio",
-    })),
+    { path: target, owner: "motion", status: 200, target, marker: ".studio" },
   ],
 };
 const standalone = {
@@ -83,6 +77,21 @@ test("rejects missing samples, conflicting ownership, unapproved aliases and mar
     [{ ...entries[0]!, marker: "" }, ...entries.slice(1)],
   ])
     expect(() => load({ ...hosted, entries: invalid })).toThrow();
+});
+
+const redirected = (location: string) =>
+  load({
+    ...hosted,
+    entries: hosted.entries.map((entry) =>
+      entry.path === "/game" ? { ...entry, status: 301, via: "motion", location } : entry,
+    ),
+  });
+
+test("accepts the exact direct Motion 301 to Game while ingress still owns the alias", () => {
+  const entry = redirected(root).entries.find((candidate) => candidate.path === "/game")!;
+  checkEntryResponse(entry, 301, { location: root + gameSearch }, "current");
+  expect(() => redirected("/game")).toThrow();
+  expect(() => redirected("/motion/studios/game")).toThrow();
 });
 
 test("checks the approved fixture home, artifact, release and exact legacy redirect", () => {
