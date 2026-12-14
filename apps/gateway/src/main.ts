@@ -6,6 +6,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { fromIni } from "@aws-sdk/credential-provider-ini";
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { gamePointerApp, mountedReader } from "./game-mount.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { createGateway } from "./app.ts";
@@ -121,7 +122,14 @@ function createPointerReader(settings: NonNullable<ReturnType<typeof readPointer
             clientConfig: { region, maxAttempts: 1, requestHandler },
           }),
   });
-  return (app: string) => dynamoCurrentReader(client, table, { environment: deployment, app });
+  return (app: string) => {
+    const key = gamePointerApp(app, registry.gameTestPartition, deployment, table, region);
+    return mountedReader(
+      app,
+      key,
+      dynamoCurrentReader(client, table, { environment: deployment, app: key }),
+    );
+  };
 }
 
 let metricsPort: number | undefined;

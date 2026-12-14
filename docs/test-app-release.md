@@ -28,8 +28,8 @@ Motion, Design, staging and pinned Game rehearsal producers separate.
 
 Dispatch **Build signed fixed Test App** from platform main with `app=game`
 and the reviewed 40-character product commit at the tip of `pilot/mfe`. The
-workflow has no deployment or AWS step. It runs `npm ci --prefix packages/game`
-and `npm run build:game` in the product checkout. The product must supply
+workflow has no deployment or AWS step. It runs `node packages/game/build/install-hosted.mjs`
+and `npm run build:game:hosted` in the product checkout. The product must supply
 `packages/game/dist` with the following contents before the first dispatch.
 
 - A browser ESM entry exposing the mount, lazy chunks and public assets with
@@ -91,3 +91,21 @@ assets, absence of the fixture module, a real service response and unchanged
 Motion. To roll back, activate the retained version with the latest generation.
 Check that old lazy imports still work. Restore the fixture configuration before
 returning to a bundled host. See [host rollout and leases](motion-release.md#additional-app-management-localtest).
+
+## Isolated Game rehearsal
+
+For the fixed Test gateway, set the private registry field
+`gameTestPartition` to the reserved `game-mount-<suffix>` value and use the
+same value with `--game-test-partition` on every pointer command, including
+`status`. The publisher requires matching values for writes. Keep `--app game`
+for the signed graphs. Only the DynamoDB identity changes. The gateway reads
+the isolated key and retains the Game archive URLs. It never falls back to the
+ordinary Game partition.
+
+This mode exposes anonymous JSON reads for health, the public games list,
+the external feed and agent runtimes. The gateway creates a new upstream
+request, without browser credentials. Other Game API calls, writes, Game
+authentication and redirects are unavailable. Keep the Motion callback and
+session unchanged. Restore the prior signed version with a new generation
+before disabling delivery, restoring the fixture and removing the two Test
+network rules. Keep the audit rows and both signed graphs for existing pages.

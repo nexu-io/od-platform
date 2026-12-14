@@ -18,6 +18,7 @@ import {
   type PointerStore,
 } from "../../apps/gateway/src/pointers/model.ts";
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
+import { gamePointerApp } from "../../apps/gateway/src/game-mount.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import {
   isReleaseVersion,
@@ -55,6 +56,7 @@ const {
     source: { type: "string" },
     builder: { type: "string" },
     registry: { type: "string" },
+    "game-test-partition": { type: "string" },
     host: { type: "string", multiple: true },
     "retained-host": { type: "string", multiple: true },
     to: { type: "string" },
@@ -273,7 +275,19 @@ async function validateTargets(
 }
 
 function pointerStore(): PointerStore {
-  const key = { environment: required("environment"), app };
+  if (app !== GAME_PRODUCT && values["game-test-partition"] !== undefined)
+    throw new Error("Game partition requires Game");
+  const environment = required("environment");
+  const key = {
+    environment,
+    app: gamePointerApp(
+      app,
+      values["game-test-partition"],
+      environment,
+      values.table,
+      values.region,
+    ),
+  };
   if (key.environment === STAGING_ENV) {
     if (
       app !== GAME_PRODUCT ||
@@ -308,13 +322,20 @@ function expectedGeneration() {
   return generation;
 }
 
+async function pointerRegistry() {
+  const registry = await registryForRelease();
+  if (app === GAME_PRODUCT && registry.gameTestPartition !== values["game-test-partition"])
+    throw new Error("Game pointer does not match the registry partition");
+  return registry;
+}
+
 async function commitPointer(root: string, store: PointerStore, setState: boolean) {
   if (values.table && values.environment !== STAGING_ENV && app !== MOTION_PRODUCT)
     await checkTestPointerPublisher(app, required("environment"), values.table, required("region"));
+  const registry = await pointerRegistry();
   const expected = expectedGeneration();
   const current = await store.read();
   if (current.generation !== expected) throw new PointerConflict();
-  const registry = await registryForRelease();
   const state = setState
     ? readState(await readJson(required("pointer")))
     : {
@@ -388,7 +409,7 @@ try {
     }
     case "check-hosts": {
       const root = resolve(required("store"));
-      const registry = await registryForRelease();
+      const registry = await pointerRegistry();
       const state = await readStatus();
       await validateTargets(
         root,
@@ -398,6 +419,7 @@ try {
       break;
     }
     case "status":
+      if (app === GAME_PRODUCT && values.registry) await pointerRegistry();
       console.log(JSON.stringify(await readStatus(), null, 2));
       break;
     default:

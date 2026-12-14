@@ -1,3 +1,4 @@
+import { readTestGame } from "./game-mount.ts";
 import { serveGameRequest } from "./game-document.ts";
 import { join } from "node:path";
 import type { HttpBindings } from "@hono/node-server";
@@ -12,7 +13,7 @@ import type { DesignMachineVerifier, MachineDenyReason } from "./design-test-mac
 import { appArtifactArchive } from "./app-artifact-archive.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
-import { fetchWithHost } from "./fetch-with-host.ts";
+import { fetchWithHost, setForwardedHeaders } from "./fetch-with-host.ts";
 import {
   DESIGN_PRODUCT,
   designTestHeaders,
@@ -147,6 +148,8 @@ export function gatewayOwnsPath(path: string, prefixes: readonly string[]): bool
 type GatewayEnv = { Bindings: HttpBindings };
 
 export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
+  if (options.registry.gameTestPartition && options.deployment !== "test")
+    throw new Error("Game mount requires fixed Test");
   const staging = options.deployment === STAGING_ENV;
   if (staging && !stagingServicesAreIsolated(options.registry))
     throw new Error("Staging requires isolated synthetic services");
@@ -528,6 +531,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     noteGatewayRoute(c, undefined, product);
     if (fixtureEnabled && product === GAME_PRODUCT && serviceUrl === GAME_FIXTURE_ORIGIN)
       return gameFixtureResponse(c.req.raw);
+    if (product === GAME_PRODUCT && registry.gameTestPartition)
+      return readTestGame(c.req.raw, fetchUpstream, timeoutMs, {
+        start: () => noteProxyTarget(c, product),
+        finish: (result) => noteUpstreamResponse(c, result),
+      });
     noteProxyTarget(c, product);
     const allowedSharedCookie = sharedSessionCookies.get(product);
     const isolatedPrefix = isolatedCookies.get(product);
@@ -703,19 +711,6 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   }
 
   return app;
-}
-
-function setForwardedHeaders(headers: Headers, incoming: URL, remoteAddress: string | undefined) {
-  const forwardedNames = [...headers.keys()].filter((name) => name.startsWith("x-forwarded-"));
-  for (const name of forwardedNames) headers.delete(name);
-  headers.delete("forwarded");
-  headers.delete(RELEASE_HEADER);
-  if (incoming.pathname === "/mcp") headers.set("host", incoming.host);
-  else headers.delete("host");
-  if (remoteAddress) headers.set("x-forwarded-for", remoteAddress);
-  headers.set("x-forwarded-host", incoming.host);
-  headers.set("x-forwarded-proto", incoming.protocol.slice(0, -1));
-  headers.set("x-forwarded-port", incoming.port || (incoming.protocol === "https:" ? "443" : "80"));
 }
 
 function stripServicePath(path: string, prefix: string): string | undefined {

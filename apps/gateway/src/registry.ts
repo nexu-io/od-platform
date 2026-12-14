@@ -3,6 +3,7 @@ import {
   GAME_FIXTURE_FEATURE,
   GAME_FIXTURE_ORIGIN,
 } from "../../../registry/game-fixture.ts";
+import { GAME_PARTITION, GAME_TEST_SERVICE } from "./game-mount.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import {
@@ -41,6 +42,7 @@ export type GatewayRegistry = ProductRegistry &
     motionDelivery?: "import-map";
     gameCatalogueOwner?: typeof GAME_PRODUCT;
     appDelivery?: string[];
+    gameTestPartition?: string;
   };
 
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
@@ -187,6 +189,18 @@ export function validateRegistry(value: unknown): string[] {
         problems.push("Game appDelivery requires removal of the Game fixture settings");
     }
   }
+  if (
+    "gameTestPartition" in value &&
+    (typeof value.gameTestPartition !== "string" ||
+      !GAME_PARTITION.test(value.gameTestPartition) ||
+      !Array.isArray(value.appDelivery) ||
+      !value.appDelivery.includes(GAME_PRODUCT) ||
+      !value.products.some(
+        (entry: unknown) =>
+          isObject(entry) && entry.name === GAME_PRODUCT && entry.serviceUrl === GAME_TEST_SERVICE,
+      ))
+  )
+    problems.push("gameTestPartition requires isolated fixed Test Game delivery");
   if ("home" in value && !isInAppPath(value.home)) {
     problems.push("home must be an in-app path such as /<product>/<page>");
   }
