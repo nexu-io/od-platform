@@ -275,6 +275,8 @@ async function validateTargets(
 }
 
 function pointerStore(): PointerStore {
+  if (app !== GAME_PRODUCT && values["game-test-partition"] !== undefined)
+    throw new Error("Game partition requires Game");
   const environment = required("environment");
   const key = {
     environment,
@@ -320,15 +322,20 @@ function expectedGeneration() {
   return generation;
 }
 
-async function commitPointer(root: string, store: PointerStore, setState: boolean) {
-  if (values.table && values.environment !== STAGING_ENV && app !== MOTION_PRODUCT)
-    await checkTestPointerPublisher(app, required("environment"), values.table, required("region"));
-  const expected = expectedGeneration();
-  const current = await store.read();
-  if (current.generation !== expected) throw new PointerConflict();
+async function pointerRegistry() {
   const registry = await registryForRelease();
   if (app === GAME_PRODUCT && registry.gameTestPartition !== values["game-test-partition"])
     throw new Error("Game pointer does not match the registry partition");
+  return registry;
+}
+
+async function commitPointer(root: string, store: PointerStore, setState: boolean) {
+  if (values.table && values.environment !== STAGING_ENV && app !== MOTION_PRODUCT)
+    await checkTestPointerPublisher(app, required("environment"), values.table, required("region"));
+  const registry = await pointerRegistry();
+  const expected = expectedGeneration();
+  const current = await store.read();
+  if (current.generation !== expected) throw new PointerConflict();
   const state = setState
     ? readState(await readJson(required("pointer")))
     : {
@@ -402,7 +409,7 @@ try {
     }
     case "check-hosts": {
       const root = resolve(required("store"));
-      const registry = await registryForRelease();
+      const registry = await pointerRegistry();
       const state = await readStatus();
       await validateTargets(
         root,
@@ -412,6 +419,7 @@ try {
       break;
     }
     case "status":
+      if (app === GAME_PRODUCT && values.registry) await pointerRegistry();
       console.log(JSON.stringify(await readStatus(), null, 2));
       break;
     default:

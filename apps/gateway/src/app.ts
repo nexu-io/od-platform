@@ -532,7 +532,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (fixtureEnabled && product === GAME_PRODUCT && serviceUrl === GAME_FIXTURE_ORIGIN)
       return gameFixtureResponse(c.req.raw);
     if (product === GAME_PRODUCT && registry.gameTestPartition)
-      return readTestGame(c.req.raw, fetchUpstream, timeoutMs);
+      return readTestGame(c.req.raw, fetchUpstream, timeoutMs, {
+        start: () => noteProxyTarget(c, product),
+        finish: (result) => noteUpstreamResponse(c, result),
+      });
     noteProxyTarget(c, product);
     const allowedSharedCookie = sharedSessionCookies.get(product);
     const isolatedPrefix = isolatedCookies.get(product);

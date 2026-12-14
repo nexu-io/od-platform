@@ -306,6 +306,11 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   ];
   const initial = activate("0", "b4", b);
   const table = ["--table", "refly-test-od-release-pointers", "--region", "us-east-1"];
+  for (const action of ["check-hosts", "status"]) {
+    expect(
+      run([action, ...scope, ...table, "--game-test-partition", "game-mount-trial"]).stderr,
+    ).toContain("Game pointer does not match");
+  }
   expect(run([...initial, ...table]).stderr).toContain("dedicated Test publisher");
   expect(run([...initial, ...table.slice(0, -1), "us-west-2"]).stderr).toContain(
     "fixed Test pointer",

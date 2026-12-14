@@ -54,6 +54,7 @@ export async function readTestGame(
   request: Request,
   upstream: (request: Request) => Promise<Response>,
   timeout: number,
+  observe: { start(): void; finish(result: Response | null): void },
 ) {
   const incoming = new URL(request.url);
   const path = publicPaths.get(incoming.pathname);
@@ -64,18 +65,21 @@ export async function readTestGame(
     const value = incoming.searchParams.get(name);
     if (value !== null) target.searchParams.set(name, value);
   }
-  const deadline = AbortSignal.timeout(timeout);
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), timeout);
+  observe.start();
   try {
     const result = await upstream(
       new Request(target, {
         headers: { Accept: "application/json" },
         redirect: "manual",
-        signal: AbortSignal.any([request.signal, deadline]),
+        signal: AbortSignal.any([request.signal, deadline.signal]),
       }),
     );
+    observe.finish(result);
     if (
       !result.ok ||
-      !/^application\/json(?:;|$)/iu.test(result.headers.get("content-type") ?? "")
+      !/^application\/json(?:\s*;|$)/iu.test(result.headers.get("content-type") ?? "")
     ) {
       await result.body?.cancel();
       return new Response(null, { status: result.status >= 400 ? result.status : 502, headers });
@@ -89,6 +93,9 @@ export async function readTestGame(
       },
     });
   } catch {
-    return new Response(null, { status: deadline.aborted ? 504 : 502, headers });
+    observe.finish(null);
+    return new Response(null, { status: deadline.signal.aborted ? 504 : 502, headers });
+  } finally {
+    clearTimeout(timer);
   }
 }

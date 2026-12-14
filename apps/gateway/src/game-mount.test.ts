@@ -55,6 +55,10 @@ it("only forwards public reads and does not relay sessions, access headers or re
   const send = vi.fn<(request: Request) => Promise<Response>>(async () =>
     Response.json({ ok: true }, { headers: { "Set-Cookie": "other=value" } }),
   );
+  const observe = {
+    start: vi.fn<() => void>(),
+    finish: vi.fn<(result: Response | null) => void>(),
+  };
   const request = (path: string, method = "GET") =>
     readTestGame(
       new Request("https://fixed.invalid" + path, {
@@ -67,6 +71,7 @@ it("only forwards public reads and does not relay sessions, access headers or re
       }),
       send,
       1000,
+      observe,
     );
   for (const path of [
     "/auth/game/me",
@@ -77,6 +82,7 @@ it("only forwards public reads and does not relay sessions, access headers or re
     expect((await request(path)).status).toBe(404);
   expect((await request("/api/game/games", "POST")).status).toBe(404);
   expect(send).not.toHaveBeenCalled();
+  expect(observe.start).not.toHaveBeenCalled();
   const response = await request("/api/game/games?limit=3&private=value");
   const upstream = send.mock.calls[0]![0];
   expect(upstream.url).toBe(GAME_TEST_SERVICE + "/cloud-api/games?limit=3");
@@ -86,4 +92,9 @@ it("only forwards public reads and does not relay sessions, access headers or re
   expect(await response.json()).toEqual({ ok: true });
   send.mockResolvedValueOnce(Response.redirect("https://other.invalid"));
   expect((await request("/api/game/healthz")).status).toBe(502);
+  expect(observe.finish).toHaveBeenLastCalledWith(expect.objectContaining({ status: 302 }));
+  send.mockRejectedValueOnce(new Error("unavailable"));
+  expect((await request("/api/game/games")).status).toBe(502);
+  expect(observe.start).toHaveBeenCalledTimes(3);
+  expect(observe.finish).toHaveBeenLastCalledWith(null);
 });
