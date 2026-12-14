@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { MOTION_PRODUCT } from "../../registry/motion-delivery.ts";
-import { GAME_PRODUCT } from "../../registry/game-routing.ts";
+import { productBasePath } from "@opendesignai/contracts";
+import { GAME_PRODUCT, gamePageTarget } from "../../registry/game-routing.ts";
 import { GAME_FIXTURE_FEATURE } from "../../registry/game-fixture.ts";
 
 interface Entry {
@@ -34,7 +35,9 @@ export function gameContract(mode: string | undefined, file: string | undefined)
   const hosted = mode === "platform";
   requireEntry(contract.mode === mode && Array.isArray(entries));
   requireEntry(artifact === "real" || (hosted && artifact === "fixture"));
-  requireEntry(root === "/game/app" || (!hosted && root === "/game"));
+  requireEntry(
+    hosted ? root === productBasePath(GAME_PRODUCT) : root === "/game" || root === "/game/app",
+  );
   requireEntry(home === "/motion/explore" || (hosted && home === root));
   const paths = new Set<string>();
   let deep = false;
@@ -49,10 +52,22 @@ export function gameContract(mode: string | undefined, file: string | undefined)
     requireEntry(
       typeof marker === "string" && /^(?:[.#][\w-]+|\[data-testid="[\w-]+"\])$/u.test(marker),
     );
-    if (path === root || path.startsWith(root + "/")) {
+    const destination = hosted && gamePageTarget(path, root);
+    if (destination) {
+      requireEntry(
+        owner === GAME_PRODUCT &&
+          status === 200 &&
+          location === undefined &&
+          target === destination,
+      );
+      if (path === destination && path.startsWith(root + "/") && path.length > root.length + 1)
+        deep = true;
+      continue;
+    }
+    if (!hosted && (path === root || path.startsWith(root + "/"))) {
       const suffix = path.slice(root.length);
       requireEntry(/^(?:\/[\w-]+)*\/?$/u.test(suffix));
-      requireEntry(owner === (hosted ? GAME_PRODUCT : "standalone") && target === path);
+      requireEntry(owner === "standalone" && target === path);
       requireEntry(status === 200 && location === undefined);
       if (suffix.length > 1) deep = true;
       continue;
@@ -69,7 +84,7 @@ export function gameContract(mode: string | undefined, file: string | undefined)
   }
   requireEntry(deep && paths.has(root));
   if (hosted) {
-    for (const path of ["/game", "/studios/game", "/motion/studios/game"])
+    for (const path of ["/game", "/game/app", "/motion/studios/game"])
       requireEntry(paths.has(path));
   }
   return contract;

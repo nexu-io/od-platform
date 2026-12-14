@@ -9,7 +9,7 @@ import {
   visitEntry,
 } from "../rehearsal/game-entry.ts";
 
-const root = "/game/app";
+const root = "/studios/game";
 const target = "/motion/studios/game";
 const hosted = {
   mode: "platform",
@@ -25,15 +25,22 @@ const hosted = {
       marker: '[data-testid="game-test-fixture"]',
     })),
     {
-      path: "/game",
+      path: "/game/old-id",
       owner: "motion",
       status: 301,
       via: "motion",
-      location: "/studios/game",
-      target,
+      location: "/studios/game/old-id",
+      target: target + "/old-id",
       marker: ".studio",
     },
-    ...["/studios/game", target].map((path) => ({
+    ...["/game", "/game/app"].map((path) => ({
+      path,
+      owner: "game",
+      status: 200,
+      target: root,
+      marker: '[data-testid="game-test-fixture"]',
+    })),
+    ...[target].map((path) => ({
       path,
       owner: "motion",
       status: 200,
@@ -91,7 +98,7 @@ test("checks the approved fixture home, artifact, release and exact legacy redir
   checkEntryResponse(contract.entries[0]!, 200, headers, "current");
   expect(() => checkEntryResponse(contract.entries[0]!, 200, headers, "other")).toThrow();
   const legacy = contract.entries[2]!;
-  const redirect = { location: "/studios/game" + gameSearch };
+  const redirect = { location: "/studios/game/old-id" + gameSearch };
   checkEntryResponse(legacy, 301, redirect, "current");
   const proxied = { ...legacy, via: "gateway" as const };
   checkEntryResponse(proxied, 301, { ...redirect, "x-od-release": "current" }, "current");
