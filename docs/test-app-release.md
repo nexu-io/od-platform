@@ -1,0 +1,93 @@
+# Fixed Test App releases
+
+## Interface design
+
+A product supplies a browser-ready ESM build. The platform owns packing, signing,
+archive verification and the pointer protocol. Game is the first product on this
+path. Fixed Test opts in separately for each product.
+
+| Boundary     | Contract                                                                                                                                                                                                                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registration | A reviewed build policy binds the App name to a repository, integration branch and dedicated Test publisher. A manual platform main build checks the requested product SHA against the branch tip. Only the platform job packs and signs the descriptor. Product code runs in a read-only job.                |
+| Release      | Schema 1 `release.json` binds the product manifest, source SHA, entry, shared ranges, routes, styles and every relative file's SHA-256. Its `version` hashes the JSON body without that field. The CLI installs the attested artifact under a per-product store.                                              |
+| Archive      | Under `app-releases/test/<app>/<version>/`, create `files/<relative-path>` conditionally, verify every read-back including collisions, then create and verify `release.json`. A partial upload never changes the pointer.                                                                                     |
+| Pointer      | The separate pointer publisher uses schema 2 at `test#<app>`, sort key `current`. Each generation CAS appends an audit row in the same transaction. Validate stable, optional candidate and immutable emergency fallback against all serving hosts. Rollback advances the generation and retains old objects. |
+| Registry     | Add an enabled product with a service URL and its name in `appDelivery`. Remove the Game fixture link, feature and synthetic upstream when enabling real Game. The gateway publishes no internal URLs. The default registry stays unchanged.                                                                  |
+| Gateway      | A new document binds `@od/<app>` and its observed generation. Only declared files resolve at `/__od/releases/<app>/<version>/<relative-path>`. Old pages keep their URLs. A missing binding fails the affected App document closed. Motion keeps its existing delivery mode and URL space.                    |
+
+The existing Test archive prefix and pointer reader select the remote store.
+This change grants no cloud access. Enabling a service, changing network policy
+and switching a deployed pointer each require separate Test rollout coordination.
+
+## Producer handoff
+
+Register the repository, branch and artifact publisher in
+[`test-app-builds.json`](../registry/test-app-builds.json) through review. Each
+additional App needs its own prefix grants and publisher. Keep the existing
+Motion, Design, staging and pinned Game rehearsal producers separate.
+
+Dispatch **Build signed fixed Test App** from platform main with `app=game`
+and the reviewed 40-character product commit at the tip of `pilot/mfe`. The
+workflow has no deployment or AWS step. It runs `npm ci --prefix packages/game`
+and `npm run build:game` in the product checkout. The product must supply
+`packages/game/dist` with the following contents before the first dispatch.
+
+- A browser ESM entry exposing the mount, lazy chunks and public assets with
+  release-relative URLs. Keep type declarations, source maps and standalone
+  HTML out of this distribution. No imports from a shared editor asset root.
+- `.vite/manifest.json` with one entry, its CSS and static imports.
+- `.vite/game.json` with `manifest` (the product's `open-design.json`) and
+  `shared` (external host specifiers and compatible semver ranges, including
+  React and its renderer). Substitute the registered name throughout for another App.
+
+The platform archives the packed `app-release` workflow artifact for seven days.
+Retain both approved builds, their platform and product SHAs and the serving
+shell metadata for rollback. Download the packed output from each reviewed run.
+Keep the operator store private and isolated by environment and App.
+
+## Stage an approved release
+
+Use a prospective Test registry with an enabled service and `"appDelivery": ["game"]`.
+Keep the existing Motion entry and home. Repeat for both versions. With the
+dedicated temporary App publisher session and no profile, run the following
+commands for each downloaded artifact. Specify every serving host with `--host`.
+
+```sh
+cli=scripts/releases/motion-release.ts
+version=$(node "$cli" install --app game --environment test --store "$STORE" --artifact "$ARTIFACT")
+node "$cli" archive --app game --environment test --store "$STORE" --to "$version" \
+  --source "$PRODUCT_SHA" --builder "$PLATFORM_SHA" --registry "$REGISTRY" --host "$SHELL_DIR"
+```
+
+The archive command pins the platform signer and builder commit, checks the
+product SHA, validates files and host compatibility and verifies S3 reads.
+On success it records the descriptor digest in `$STORE/test-<version>.sha256`.
+This local receipt guards against skipping the upload. It cannot prove current
+readability by a gateway. Re-run the same archive command to recover a lost
+receipt. A collision with different content stops the operation.
+
+## Switch after independent Test approval
+
+Verify that the remote-capable shell is pinned, that both gateway identities
+can read both graphs and that the real API is reachable from both Pods.
+Use a separate temporary Test pointer publisher session. Read the current
+generation and selected release before preparing the switch.
+
+```sh
+node "$cli" status --environment test --app game \
+  --table refly-test-od-release-pointers --region us-east-1
+node "$cli" activate --environment test --app game --store "$STORE" \
+  --table refly-test-od-release-pointers --region us-east-1 \
+  --registry "$REGISTRY" --host "$SHELL_DIR" --expect-generation "$GENERATION" \
+  --expect "$CURRENT" --to "$NEXT" --fallback "$PREVIOUS" \
+  --actor "$OPERATOR" --reason "$CHANGE_REFERENCE" --approval "$APPROVAL_REFERENCE"
+```
+
+Use `b4` as the expected initial selection only for a new key. For an existing
+key use the observed state, even on the first real cutover. Keep stable and
+fallback on approved hosted builds. A conflict requires a fresh read and review.
+After the registry switch verify two new documents, their generation and
+assets, absence of the fixture module, a real service response and unchanged
+Motion. To roll back, activate the retained version with the latest generation.
+Check that old lazy imports still work. Restore the fixture configuration before
+returning to a bundled host. See [host rollout and leases](motion-release.md#additional-app-management-localtest).

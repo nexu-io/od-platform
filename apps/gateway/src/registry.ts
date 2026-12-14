@@ -1,3 +1,8 @@
+import {
+  GAME_FIXTURE_LINK,
+  GAME_FIXTURE_FEATURE,
+  GAME_FIXTURE_ORIGIN,
+} from "../../../registry/game-fixture.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import {
@@ -169,6 +174,16 @@ export function validateRegistry(value: unknown): string[] {
       )
     ) {
       problems.push("appDelivery must list distinct enabled non-Motion products");
+    } else if (value.appDelivery.includes(GAME_PRODUCT)) {
+      const fixture = value.products.some(
+        (entry: unknown) =>
+          isObject(entry) &&
+          entry.name === GAME_PRODUCT &&
+          ((isObject(entry.features) && entry.features[GAME_FIXTURE_FEATURE] === true) ||
+            parseServiceUrl(entry.serviceUrl)?.hostname === new URL(GAME_FIXTURE_ORIGIN).hostname),
+      );
+      if (fixture || (isObject(value.links) && GAME_FIXTURE_LINK in value.links))
+        problems.push("Game appDelivery requires removal of the Game fixture settings");
     }
   }
   if ("home" in value && !isInAppPath(value.home)) {

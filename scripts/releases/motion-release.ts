@@ -34,6 +34,7 @@ import {
   stagingServicesAreIsolated,
   stagingMetadataMatches,
 } from "../../registry/staging-release.ts";
+import { archiveTestApp, checkArchiveReceipt, checkTestPointerPublisher } from "./test-archive.ts";
 import { assertStagingRole } from "./staging-aws.ts";
 import { artifactFiles, buildMotionArtifact } from "../lib/motion-artifact.ts";
 import { verifyReleaseAttestation } from "../lib/release-attestation.ts";
@@ -52,6 +53,7 @@ const {
     artifact: { type: "string" },
     build: { type: "string" },
     source: { type: "string" },
+    builder: { type: "string" },
     registry: { type: "string" },
     host: { type: "string", multiple: true },
     "retained-host": { type: "string", multiple: true },
@@ -193,6 +195,46 @@ async function registryForRelease() {
   return registry;
 }
 
+async function validatedRelease(
+  root: string,
+  version: string,
+  hosts: Awaited<ReturnType<typeof readHostCohort>>,
+  service: string | undefined,
+  builder?: string,
+) {
+  const directory = releaseDirectory(root, version);
+  const release = await checkedRelease(directory);
+  if (release.version !== version)
+    throw new Error("Motion release directory does not match version");
+  await verifyReleaseAttestation(directory, app, values.environment, release, builder);
+  for (const host of hosts) {
+    if (values.environment === STAGING_ENV && release.hostFingerprint !== host.fingerprint)
+      throw new Error("Staging release host fingerprint mismatch");
+    checkMotionHost(release, host, service);
+  }
+  return release;
+}
+
+async function archive() {
+  const root = resolve(required("store"));
+  const version = target("to");
+  const builder = required("builder");
+  if (
+    values.environment !== "test" ||
+    app === MOTION_PRODUCT ||
+    version === "b4" ||
+    !/^[a-f0-9]{40}$/.test(builder) ||
+    !values.host?.length
+  )
+    throw new Error("Archive requires a Test App version, platform builder SHA and host");
+  const registry = await registryForRelease();
+  const hosts = await readHostCohort(values.host);
+  const release = await validatedRelease(root, version, hosts, registry.services?.product, builder);
+  if (release.source !== required("source")) throw new Error("Unexpected product source");
+  await archiveTestApp(root, release);
+  return version;
+}
+
 async function validateTargets(
   root: string,
   versions: string[],
@@ -207,21 +249,13 @@ async function validateTargets(
         throw new Error("Non-Motion releases require an immutable fallback");
       continue;
     }
-    const release = await checkedRelease(releaseDirectory(root, version));
-    if (release.version !== version) {
-      throw new Error("Motion release directory does not match version");
-    }
-    await verifyReleaseAttestation(
-      releaseDirectory(root, version),
-      app,
-      values.environment,
-      release,
-    );
-    for (const host of hosts) {
-      if (values.environment === STAGING_ENV && release.hostFingerprint !== host.fingerprint)
-        throw new Error("Staging release host fingerprint mismatch");
-      checkMotionHost(release, host, service);
-    }
+    const release = await validatedRelease(root, version, hosts, service);
+    if (
+      values.table &&
+      values.environment === "test" &&
+      (action === "activate" || action === "set-pointer")
+    )
+      await checkArchiveReceipt(root, release);
     if (symbolWarnings && app === MOTION_PRODUCT) {
       const expected: SymbolRelease = {
         product: MOTION_PRODUCT,
@@ -275,6 +309,8 @@ function expectedGeneration() {
 }
 
 async function commitPointer(root: string, store: PointerStore, setState: boolean) {
+  if (values.table && values.environment !== STAGING_ENV && app !== MOTION_PRODUCT)
+    await checkTestPointerPublisher(app, required("environment"), values.table, required("region"));
   const expected = expectedGeneration();
   const current = await store.read();
   if (current.generation !== expected) throw new PointerConflict();
@@ -335,6 +371,9 @@ try {
     case "install":
       console.log(await install(resolve(required("store")), resolve(required("artifact"))));
       break;
+    case "archive":
+      console.log(await archive());
+      break;
     case "activate":
     case "set-pointer":
       await commitPointer(resolve(required("store")), pointerStore(), action === "set-pointer");
@@ -363,7 +402,7 @@ try {
       break;
     default:
       throw new Error(
-        "Specify pack, install, activate, set-pointer, migrate, rollback-migration, check-hosts, or status",
+        "Specify pack, install, archive, activate, set-pointer, migrate, rollback-migration, check-hosts, or status",
       );
   }
 } catch (error) {

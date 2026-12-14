@@ -144,6 +144,9 @@ APIs continue using the environment's existing gateway configuration.
 
 ## Additional App management (local/Test)
 
+For registered hosted builds, follow the [fixed Test App release procedure](test-app-release.md).
+It covers the signed producer, archive upload and verified pointer switch.
+
 The management adapter also accepts `--app <name>` (default: `motion`).
 For a non-Motion app, use its own store directory, an enabled registry entry
 and explicit `--environment local` or `test`. The artifact manifest must name

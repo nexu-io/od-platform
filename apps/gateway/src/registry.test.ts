@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { RESERVED_PRODUCT_NAMES } from "@opendesignai/contracts";
+import { productBasePath, RESERVED_PRODUCT_NAMES } from "@opendesignai/contracts";
 import {
   isRegistryLink,
   parseRegistry,
@@ -368,4 +368,18 @@ describe("isRegistryLink", () => {
       expect(isRegistryLink(value)).toBe(false);
     }
   });
+});
+
+it("refuses every Game fixture marker when the registry opts into Game release delivery", () => {
+  const game = { name: "game", serviceUrl: "http://game.example" };
+  const registry = { appDelivery: ["game"], products: [game] };
+  expect(validateRegistry(registry)).toEqual([]);
+  for (const override of [
+    { links: { gameTestFixture: productBasePath("game") } },
+    { products: [{ ...game, features: { platformGameFixture: true } }] },
+    { products: [{ ...game, serviceUrl: "https://game-fixture.invalid:4173" }] },
+  ])
+    expect(validateRegistry({ ...registry, ...override })).toContain(
+      "Game appDelivery requires removal of the Game fixture settings",
+    );
 });

@@ -1,0 +1,110 @@
+name: Build signed fixed Test App
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Registered Test App name
+        required: true
+        type: string
+      source:
+        description: Reviewed product integration branch tip (40 hex characters)
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  APP: ${{ inputs.app }}
+  SOURCE: ${{ inputs.source }}
+
+jobs:
+  build:
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require a registered repository and the exact integration tip
+        id: product
+        run: |
+          [[ "$APP" =~ ^[a-z][a-z0-9-]{0,63}$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          repo=$(jq -er --arg app "$APP" '.[$app].repository' registry/test-app-builds.json)
+          branch=$(jq -er --arg app "$APP" '.[$app].branch' registry/test-app-builds.json)
+          tip=$(git ls-remote --exit-code "https://github.com/$repo.git" "refs/heads/$branch" | cut -f1)
+          [[ "$SOURCE" == "$tip" ]]
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.product.outputs.repo }}
+          ref: ${{ inputs.source }}
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Build the hosted ESM distribution without signing permissions
+        working-directory: product
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$SOURCE" ]]
+          npm ci --prefix "packages/$APP"
+          npm run "build:$APP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-dist
+          path: product/packages/${{ inputs.app }}/dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  attest:
+    if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @opendesignai/contracts build
+          pnpm --filter @opendesignai/shell-sdk build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-dist
+          path: ${{ runner.temp }}/app-dist
+      - name: Bind the product source and inventory without executing the distribution
+        run: |
+          node scripts/releases/motion-release.ts pack --app "$APP" --source "$SOURCE" \
+            --build "$RUNNER_TEMP/app-dist" --artifact "$RUNNER_TEMP/app-release"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-path: ${{ runner.temp }}/app-release/release.json
+      - name: Verify the signed descriptor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source scripts/lib/verify-attestation.sh
+          verify_attestation "$RUNNER_TEMP/app-release/release.json" build-test-app "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-release
+          path: ${{ runner.temp }}/app-release
+          if-no-files-found: error
+          retention-days: 7

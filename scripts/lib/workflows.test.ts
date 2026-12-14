@@ -345,3 +345,21 @@ it("signs only freshly rebuilt Game fixtures on a manual platform main dispatch"
   for (const label of ["N-1", "N"]) expect(workflow).toContain(`/game-test/${label}/release.json`);
   expect(workflow).toContain('build-game-test "$GITHUB_SHA"');
 });
+
+it("isolates the registered product build from Test App signing and deployment", () => {
+  const workflow = readFileSync(join(WORKFLOWS, "build-test-app.yml"), "utf8");
+  const [build, attest] = workflow.split("\n  attest:\n");
+  expect(workflow).not.toMatch(/secrets\.|aws-actions|set-pointer| archive | activate /);
+  expect(build).not.toMatch(/: write|actions\/attest-/);
+  expect(build).toContain("registry/test-app-builds.json");
+  expect(build).toContain('[[ "$SOURCE" == "$tip" ]]');
+  expect(build).toContain('[[ "$(git rev-parse HEAD)" == "$SOURCE" ]]');
+  expect(build).toContain("include-hidden-files: true");
+  expect(attest).toContain("needs: build");
+  expect(attest).toContain("github.event_name == 'workflow_dispatch'");
+  expect(attest).toContain("build-test-app.yml@refs/heads/main");
+  expect(attest).not.toMatch(/npm run|working-directory: product|repository: \$\{\{/);
+  expect(attest).toMatch(
+    /actions\/download-artifact@[^]*motion-release\.ts pack --app "\$APP" --source "\$SOURCE"[^]*actions\/attest-build-provenance@[^]*app-release\/release\.json[^]*verify_attestation[^]*build-test-app "\$GITHUB_SHA"/,
+  );
+});
