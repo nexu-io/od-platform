@@ -31,6 +31,7 @@ import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
 import { shellCsp } from "./shell-csp.ts";
+import { isVersionedModelBookmark } from "./request-routes.ts";
 import { noteGatewayRoute } from "./request-observation.ts";
 
 export interface ShellHeaders {
@@ -155,13 +156,16 @@ export function serveShell<E extends Env>(
     let notFound = false;
     if (!file) {
       // A product-owned filename can be a document route, not a static asset.
+      const ownedRoute =
+        productRoute ||
+        (redirect?.product === MOTION_PRODUCT && isVersionedModelBookmark(documentPath));
       const productDocument =
-        productRoute &&
+        ownedRoute &&
         direct !== GAME_PRODUCT &&
         !documentPath.includes("//") &&
         c.req.method === "GET" &&
         acceptsHtml(c.req.header("Accept"));
-      if (extname(path) && productRoute) c.header("Vary", "Accept", { append: true });
+      if (extname(path) && ownedRoute) c.header("Vary", "Accept", { append: true });
       if (
         (extname(path) && !productDocument) ||
         (SHELL_ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))
