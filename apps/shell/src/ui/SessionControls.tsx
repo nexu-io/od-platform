@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
+import { sessionUnavailableMessage } from "../session/session.ts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { MotionHeaderIcon } from "./motion-header-icons.tsx";
 
@@ -9,8 +10,23 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
     session.subscribe,
     session.snapshot,
   );
+  const [retrying, setRetrying] = useState(false);
+  const status = useId();
   if (!session.configured || loading) return null;
   const statusMessage = message && t(message);
+  const unavailable = account.state === "unavailable";
+  const unavailableMessage = t(sessionUnavailableMessage);
+  const unavailableStatus = statusMessage
+    ? `${unavailableMessage} ${statusMessage}`
+    : unavailableMessage;
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      await session.getAccount();
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   return (
     <div className="od-session-controls">
@@ -48,7 +64,7 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
           )}
         </>
       )}
-      {(account.state === "signed-out" || account.state === "reauth-required") &&
+      {(account.state === "signed-out" || account.state === "reauth-required" || unavailable) &&
         session.canSignIn && (
           <button
             type="button"
@@ -69,7 +85,24 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
           )}
         </span>
       )}
-      {statusMessage && (
+      {unavailable && (
+        <>
+          <span id={status} role="status" data-od-status="degraded" title={unavailableStatus}>
+            {unavailableStatus}
+          </span>
+          <button
+            type="button"
+            title={unavailableMessage}
+            aria-describedby={status}
+            data-menu-row={motion || undefined}
+            disabled={busy || retrying}
+            onClick={() => void retry()}
+          >
+            {t("Retry")}
+          </button>
+        </>
+      )}
+      {statusMessage && !unavailable && (
         <span role="status" title={statusMessage}>
           {statusMessage}
         </span>
