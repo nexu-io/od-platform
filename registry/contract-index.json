@@ -127,7 +127,7 @@
         "apps/gateway/src/game-catalogue.ts": "a7d6394c95b61b4c8a90808b39e1e09338c2c9916c97226613369519919c821c",
         "apps/gateway/src/game-document.ts": "0e278711f0d5c9b4a6ca054f8e85144655b03adec98cdb9a9df49ec96e480a88",
         "apps/gateway/src/game-fixture.ts": "7afe952b673385d37ce59987440061625c9647e6e81210da0b6946b7b8e87e2f",
-        "apps/gateway/src/game-mount.ts": "175308b7f8b4e4636bd8d909a030b3c893cca1c499e03eeffa0230d6111d1c15",
+        "apps/gateway/src/game-mount.ts": "f5c49ff16f14dba0d88cce8e1ddaf01fae5619b46dbf78251b18a5ce157da494",
         "apps/gateway/src/gateway-metrics.ts": "d4e77b13bfe4ba0bccf22792a4bc3feaa234b413a9c632061aeaa1bca6037ff7",
         "apps/gateway/src/http-dimensions.ts": "83a483bef4edd504d0dcb92e0f769feba54db39ce2f421ce29975ece883da295",
         "apps/gateway/src/leased-snapshot.ts": "02fd7b0f0ea98d05d25bff233d45102af478207e8e0c6b8333d0869dc9772414",

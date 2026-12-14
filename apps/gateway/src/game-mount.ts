@@ -83,7 +83,9 @@ function publicTarget(incoming: URL) {
   return target;
 }
 
-function matchesTemplate(pathname: string, data: Record<string, unknown>) {
+function matchesTemplate(pathname: string, value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const data = value as Record<string, unknown>;
   if (pathname === card)
     return (
       data.id === mount.template &&
@@ -132,7 +134,7 @@ export async function readTestGame(
       await result.body?.cancel();
       return new Response(null, { status: result.status >= 400 ? result.status : 502, headers });
     }
-    let body: BodyInit | null = result.body;
+    let body: typeof result.body | string = result.body;
     if (incoming.pathname === card || incoming.pathname === preview) {
       const data = await result.json();
       if (!matchesTemplate(incoming.pathname, data))
