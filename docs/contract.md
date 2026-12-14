@@ -10,7 +10,7 @@ This is the contract between the od-platform shell and openX product apps (Motio
 | `@opendesignai/shell-sdk`         | A typed layer over the bridge that product code calls. Depends on `@opendesignai/contracts` and lazy-loads the OpenFeature Web SDK for optional feature evaluations ([guide](feature-tree.md#sdk-opt-in-migration-next-additive-shell-sdk-release)). |
 | `@opendesignai/shell-sdk/react`   | React adapters for products moving off the shell's modules ([migration](motion-migration.md#1-moving-off-the-shell-modules)). Requires React and React DOM `^19.2.0`.                                                                                |
 
-Version `0.1.0-alpha.2` (Apache-2.0). The contract stays in pre-release until Game joins Motion.
+Version `0.1.0-alpha.3` (Apache-2.0). The contract stays in pre-release until Game joins Motion.
 The packages are published to the public npm registry under the `alpha` dist-tag. Releases
 after the [manual first release](release.md) use npm trusted publishing (OIDC) from CI.
 

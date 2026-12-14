@@ -29,9 +29,9 @@ try {
     },
     dependencies: {
       "@opendesignai/contracts": contracts.version,
-      "@opendesignai/shell-sdk": "0.1.0-alpha.2",
+      "@opendesignai/shell-sdk": "0.1.0-alpha.3",
     },
-    devDependencies: { "@opendesignai/dev-runtime": "0.1.0-alpha.0", vite: "8.4.1" },
+    devDependencies: { "@opendesignai/dev-runtime": "0.1.0-alpha.1", vite: "8.4.1" },
   });
   json("open-design.json", {
     specVersion: "1",

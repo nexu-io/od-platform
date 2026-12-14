@@ -1,6 +1,6 @@
 {
   "name": "@opendesignai/dev-runtime",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "private": false,
   "description": "Run a product inside the OpenDesign shell with a single Vite development server.",
   "license": "Apache-2.0",
