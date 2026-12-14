@@ -24,7 +24,11 @@ pnpm check
 Node 25 and later do not ship corepack, so pnpm is installed with npm, at the version
 `packageManager` in `package.json` pins; when that pin changes, install the new version.
 
-`pnpm check` runs what CI runs. The lint rules, the file size budget and the baseline ratchet
+`pnpm check` runs verification, formatting checks and the build in order, then runs five groups
+in parallel. Use `pnpm check:serial` on machines with limited CPU or memory. In CI, `pnpm check`
+keeps the serial order.
+
+The lint rules, the file size budget and the baseline ratchet
 come from [od-harness](https://github.com/nexu-io/od-harness) (`@opendesignai/harness`), the
 gates shared by the OpenDesign repositories; CI calls its reusable workflow, and the required
 check is `harness-gates / harness-gates`. The repository adopted it with no baselines. Its own
