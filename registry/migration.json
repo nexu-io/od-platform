@@ -2,6 +2,7 @@
   "product": "motion",
   "legacyApiSegments": [
     "assets",
+    "cutover-status",
     "environment",
     "events",
     "fonts",
