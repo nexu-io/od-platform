@@ -6,14 +6,24 @@ import { hasStagingPublisherSession as hasTemporaryPublisherSession } from "../l
 import { fileSha256 } from "../lib/gateway-inventory.ts";
 import { tempDirectory } from "../lib/temp-directory.ts";
 import type { MotionRelease } from "../../apps/gateway/src/motion-metadata.ts";
-import { releaseDirectory, releaseFileRequest } from "../../apps/gateway/src/motion-store.ts";
-import { appReleasePath, TEST_APP_ARCHIVE_PREFIX } from "../../registry/motion-delivery.ts";
+import { archiveFiles } from "../lib/archive-files.ts";
+import { validateTestBuild } from "../lib/motion-artifact.ts";
+import { releaseDirectory } from "../../apps/gateway/src/motion-store.ts";
+import { TEST_APP_ARCHIVE_PREFIX } from "../../registry/motion-delivery.ts";
 import testApps from "../../registry/test-app-builds.json" with { type: "json" };
 import { gameFixtures } from "./game-test-graphs.ts";
 
 const execute = promisify(execFile);
 const account = "186593931982";
-const aws = ["--region", "us-east-1", "--no-cli-pager"];
+const aws = [
+  "--region",
+  "us-east-1",
+  "--no-cli-pager",
+  "--cli-connect-timeout",
+  "5",
+  "--cli-read-timeout",
+  "30",
+];
 
 export async function checkTestPublisher(role: string) {
   if (!hasTemporaryPublisherSession()) throw new Error("Expected a temporary publisher session");
@@ -110,17 +120,11 @@ export async function archiveTestApp(root: string, release: MotionRelease) {
     throw new Error("Expected a registered Test App build");
   const directory = releaseDirectory(root, version);
   const metadata = descriptor(root, release);
+  validateTestBuild(release, (await stat(metadata)).size);
   const hash = fileSha256(metadata);
-  if ((await stat(metadata)).size > 8 * 1024 * 1024) throw new Error("Oversized Test App metadata");
-  const files = Object.entries(release.files);
-  for (const [file] of files) {
-    if (!releaseFileRequest(appReleasePath(name) + version + "/" + file, name))
-      throw new Error(`Unsupported Test App asset: ${file}`);
-  }
   await checkTestPublisher(policy.publisher);
   const prefix = `${TEST_APP_ARCHIVE_PREFIX}${name}/${version}/`;
-  for (const [file, sha] of files)
-    await publishTestObject(prefix + "files/" + file, join(directory, "files", file), sha);
+  await archiveFiles(join(directory, "files"), prefix + "files/", release.files, publishTestObject);
   await publishTestObject(prefix + "release.json", metadata, hash);
   await writeFile(receipt(root, release), hash);
 }

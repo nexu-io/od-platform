@@ -14,6 +14,7 @@ import {
 } from "../../registry/staging-release.ts";
 import { RELEASE_DIGEST } from "../../registry/release.ts";
 import { assetArchiveBucket, assetArchiveRegion } from "../lib/env.ts";
+import { archiveFiles } from "../lib/archive-files.ts";
 import { fileSha256, shellAssetHashes } from "../lib/gateway-inventory.ts";
 import { tempDirectory } from "../lib/temp-directory.ts";
 import { assertStagingRole } from "./staging-aws.ts";
@@ -61,24 +62,12 @@ async function upload(key: string, file: string, sha256: string, contentType?: s
   if (fileSha256(downloaded) !== sha256) throw new Error(`Staging archive digest mismatch: ${key}`);
 }
 
-async function archiveFiles(dir: string, prefix: string, inventory: Record<string, string>) {
-  const files = Object.entries(inventory);
-  for (let start = 0; start < files.length; start += 8) {
-    const results = await Promise.allSettled(
-      files
-        .slice(start, start + 8)
-        .map(([file, hash]) => upload(prefix + file, join(dir, file), hash)),
-    );
-    for (const result of results) if (result.status === "rejected") throw result.reason;
-  }
-}
-
 async function archiveGraph(dir: string, app: string, version: string, hostFingerprint: string) {
   const release = await checkedStagingGraph(dir, app);
   if (release.version !== version || release.hostFingerprint !== hostFingerprint)
     throw new Error("Staging graph differs from the build receipt");
   const prefix = `${STAGING_APP_ARCHIVE_PREFIX}${app}/${release.version}/`;
-  await archiveFiles(join(dir, "files"), prefix + "files/", release.files);
+  await archiveFiles(join(dir, "files"), prefix + "files/", release.files, upload);
   const metadata = join(dir, "release.json");
   await upload(prefix + "release.json", metadata, fileSha256(metadata), "application/json");
   console.log(`Verified immutable staging ${app} graph ${release.version}`);
@@ -98,7 +87,7 @@ async function archiveShell(dir: string, digest: string, hostFingerprint: string
     !isDeepStrictEqual(inventory.assets, assets)
   )
     throw new Error("Staging image assets differ from the release manifest");
-  await archiveFiles(dir, "", assets);
+  await archiveFiles(dir, "", assets, upload);
   using temp = tempDirectory("od-staging-release-");
   const manifest = join(temp.path, "manifest.json");
   await writeFile(manifest, JSON.stringify({ ...inventory, releaseId: digest }) + "\n");
