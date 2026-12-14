@@ -115,6 +115,14 @@ export function boundedProduct(product: string) {
   return products.has(product) ? product : "other";
 }
 
+export function isVersionedModelBookmark(path: string) {
+  return (
+    /^\/(?:models|model-hub)\//i.test(path) &&
+    !/\/%2e/i.test(path) &&
+    /\d\.\d+(?:[-_][\w-]+)?\/?$/.test(path)
+  );
+}
+
 export function routeIntent(
   path: string,
   method: string | undefined,
@@ -158,7 +166,10 @@ export function routeIntent(
   const registeredProduct = enabledProducts?.some(
     (name) => name !== GAME_PRODUCT && isProductRoute(name, documentPath),
   );
-  const productDocument = Boolean(registeredProduct && method === "GET" && html);
+  const productDocument =
+    method === "GET" &&
+    html &&
+    (registeredProduct || (motion && isVersionedModelBookmark(documentPath)));
   const documentEligible =
     !path.includes("/.") &&
     !(gameRoute.document && /%2f|%5c/iu.test(documentPath)) &&

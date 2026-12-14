@@ -834,6 +834,9 @@ describe("gateway shell", () => {
     ["/models/seedream-5.5", "GET", "text/html;q=0"],
     ["/models/seedream-5.5", "HEAD", "text/html"],
     ["/models/seedream-5.5.js", "GET", "text/html"],
+    ["/models/%2ehidden-5.5", "GET", "text/html"],
+    ["/models//seedream-5.5", "GET", "text/html"],
+    ["/models/seedream-5.5.map", "GET", "text/html"],
     ["/models/missing.css", "GET", "text/html"],
     ["/editor/scene-5.5", "GET", "text/html"],
     ["/motion/missing.css/", "HEAD", "text/html"],
@@ -909,6 +912,7 @@ describe("gateway shell", () => {
     "/models/opendesign%3Agpt-image-2.6-flare?t=1&t=2&next=%2F",
     "/models/opendesign%3Aseedream-5.5",
     "/models/fal%3Aprovider%2Fvideo-2.1",
+    "/models/seedream-5.5/",
     "/models/hub/fable-5.2",
     "/model-hub/fable-5.2",
   ])("serves versioned Motion bookmarks as HTML documents for %s", async (path) => {
