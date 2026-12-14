@@ -368,7 +368,10 @@ and refuses to replace any registered Game. The normal registry file and Motion
 service, session cookie, and release pointer are unchanged.
 
 When enabled, the gateway adds the Game fixture to the public registry and points
-home to `/game/app`. The fixture module is served only by the opted-in gateway at
+home to `/studios/game`. Keep the exact old marker during a rolling update.
+The new gateway also recognizes `/studios/game` as the marker. Before restoring
+an older gateway, restore the old marker and verify it on every replica first.
+The fixture module is served only by the opted-in gateway at
 `/__od/game-fixture/v1/app.mjs` with no-store and is not a public shell asset.
 The fixture's API health response is synthetic; all other Game API and auth requests
 return 404 without an upstream call. The fixture reads only shell session state and

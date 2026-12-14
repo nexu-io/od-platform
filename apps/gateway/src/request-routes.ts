@@ -4,6 +4,7 @@ import redirectTable from "../../../registry/redirects.json" with { type: "json"
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { CAMPAIGNS_PATH } from "../../../registry/campaign-schema.ts";
 import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
+import { gameRequest } from "./game-document.ts";
 import { GAME_CATALOGUE_ROUTE, isGameCatalogueRead } from "./game-catalogue.ts";
 import { GAME_FIXTURE_MODULE, GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
 import { OFREP_BULK_PATH, FEATURE_EVENTS_PATH } from "../../../registry/feature-protocol.ts";
@@ -132,7 +133,8 @@ export function routeIntent(
       product: GAME_PRODUCT,
     };
   }
-  const nativeGame = game === "native" && isProductRoute(GAME_PRODUCT, documentPath);
+  const gameRoute = gameRequest(documentPath, game === "native", html);
+  const nativeGame = gameRoute.game;
   const gameAuth = game === "native" && isGameAuthPath(documentPath);
   const otherProduct = enabledProducts?.find(
     (name) =>
@@ -151,12 +153,15 @@ export function routeIntent(
       : registered;
   const gameProxy =
     motion &&
-    !nativeGame &&
+    !gameRoute.document &&
     (/^\/game(?:\/|$)/u.test(path) || (!html && /^\/studios\/game(?:\/|$)/u.test(path)));
-  const registeredProduct = enabledProducts?.some((name) => isProductRoute(name, documentPath));
+  const registeredProduct = enabledProducts?.some(
+    (name) => name !== GAME_PRODUCT && isProductRoute(name, documentPath),
+  );
   const productDocument = Boolean(registeredProduct && method === "GET" && html);
   const documentEligible =
     !path.includes("/.") &&
+    !(gameRoute.document && /%2f|%5c/iu.test(documentPath)) &&
     (!extname(path) || productDocument) &&
     (!SHELL_ASSET_PATH.test(path) || LEGACY_ASSETS_PAGE.test(path));
   const knownDocument =

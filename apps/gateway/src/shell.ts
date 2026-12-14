@@ -2,6 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { isProductRoute, isInAppPath, productBasePath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
@@ -146,7 +147,8 @@ export function serveShell<E extends Env>(
     const indexPath = join(rootDir, "index.html");
     const location = !file || file.filename === indexPath ? new URL(c.req.url) : undefined;
     const documentPath = location?.pathname ?? path;
-    const productRoute = [...products].some((name) => isProductRoute(name, documentPath));
+    const direct = [...products].find((name) => isProductRoute(name, documentPath));
+    const productRoute = Boolean(direct);
     const redirect = location
       ? matchShellRedirect(redirects, location, isInAppPath, productRoute)
       : undefined;
@@ -155,6 +157,7 @@ export function serveShell<E extends Env>(
       // A product-owned filename can be a document route, not a static asset.
       const productDocument =
         productRoute &&
+        direct !== GAME_PRODUCT &&
         !documentPath.includes("//") &&
         c.req.method === "GET" &&
         acceptsHtml(c.req.header("Accept"));

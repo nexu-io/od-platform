@@ -305,7 +305,9 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   );
   const verify = async (version: string) => {
     for (const gateway of gateways) {
-      const page = await gateway.request(productBasePath("game") + "/");
+      const page = await gateway.request(productBasePath("game") + "/", {
+        headers: { Accept: "text/html" },
+      });
       expect(page.status).toBe(200);
       const html = await page.text();
       expect(html).toContain(`"@od/game":"/__od/releases/game/${version}/App.js"`);

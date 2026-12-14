@@ -15,20 +15,24 @@ beforeEach(async () => {
 });
 afterEach(async () => rm(shellDir, { recursive: true, force: true }));
 
-it.each(["test", "staging"])(
-  "exposes the opt-in fixture in %s without calling an upstream",
-  async (deployment) => {
+it.each(
+  ["test", "staging"].flatMap((deployment) =>
+    ["/game/app", "/studios/game"].map((marker) => [deployment, marker] as const),
+  ),
+)(
+  "exposes the opt-in fixture in %s with marker %s without calling an upstream",
+  async (deployment, marker) => {
     const fetch = vi.fn<(request: Request) => Promise<Response>>();
     const gateway = createGateway({
-      registry: optedIn,
+      registry: { ...registry, links: { gameTestFixture: marker } },
       shellDir,
       deployment,
       fetch,
     });
     expect(await (await gateway.request("/__od/registry")).json()).toEqual({
       products: [{ name: "motion" }, { name: "game", features: { platformGameFixture: true } }],
-      home: "/game/app",
-      links: { gameTestFixture: "/game/app" },
+      home: "/studios/game",
+      links: { gameTestFixture: "/studios/game" },
     });
     expect((await gateway.request("/game/app/editor/fixture")).status).toBe(200);
     const module = await gateway.request(GAME_FIXTURE_MODULE);
@@ -79,17 +83,22 @@ it.each(["test", "staging"])(
   },
 );
 
-it.each(["/game/app/", "/game", "https://fixture.invalid/game/app", ""])(
-  "does not admit an inexact staging marker %s",
-  async (marker) => {
-    const gateway = createGateway({
-      registry: { ...registry, links: { gameTestFixture: marker } },
-      shellDir,
-      deployment: "staging",
-    });
-    expect((await gateway.request(GAME_FIXTURE_MODULE)).status).toBe(404);
-  },
-);
+it.each([
+  "/studios/game/",
+  "/studios/gamemaker",
+  "/Studios/game",
+  "/game/app/",
+  "/game",
+  "https://fixture.invalid/game/app",
+  "",
+])("does not admit an inexact staging marker %s", async (marker) => {
+  const gateway = createGateway({
+    registry: { ...registry, links: { gameTestFixture: marker } },
+    shellDir,
+    deployment: "staging",
+  });
+  expect((await gateway.request(GAME_FIXTURE_MODULE)).status).toBe(404);
+});
 
 it("rejects staging fixture plus app delivery", () => {
   expect(() =>
