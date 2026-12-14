@@ -215,18 +215,23 @@ jobs:
           path: .compose/dist/.vite/first-load.json
           include-hidden-files: true
           retention-days: 7
-      - name: Build composed gateway image
+      - name: Build composed gateway image and install Chromium
         env:
           MOTION_SOURCE: ${{ steps.motion-pin.outputs.commit }}
         run: |
           mkdir -m 700 "$RUNNER_TEMP/motion-symbols"
+          pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium &
+          chromium_pid=$!
+          build_status=0
           docker buildx bake --allow="fs.write=$RUNNER_TEMP/motion-symbols" --file deploy/gateway-build.json \
             --set gateway.args.OD_MOTION_TARBALL=.compose/motion.tgz \
             --set "gateway.args.OD_MOTION_SOURCE=$MOTION_SOURCE" \
             --set "gateway.args.OD_PLATFORM_SOURCE=$GITHUB_SHA" \
             --set runtime.tags=od-platform-gateway:motion-ci \
             --set runtime.output=type=docker \
-            --set "symbols.output=type=local,dest=$RUNNER_TEMP/motion-symbols"
+            --set "symbols.output=type=local,dest=$RUNNER_TEMP/motion-symbols" || build_status=$?
+          wait "$chromium_pid"
+          if (( build_status != 0 )); then exit "$build_status"; fi
           container=$(docker create od-platform-gateway:motion-ci)
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "$container:/app/release-manifest.json" "$RUNNER_TEMP/motion-inventory.json"
@@ -241,10 +246,8 @@ jobs:
             .source == $revision and (.version | type == "string") and (.tarballSha256 | test("^[0-9a-f]{64}$"))
           ' "$RUNNER_TEMP/motion-inventory.json"
           jq -e '.startup[".od-startup.json"].document.motion.preload | length > 0' "$RUNNER_TEMP/motion-inventory.json"
-      - name: Install Chromium
-        run: pnpm --filter @opendesignai/e2e exec playwright install --with-deps chromium
       - name: Smoke test the composed gateway image
-        run: OD_SMOKE_IMAGE=od-platform-gateway:motion-ci pnpm e2e:motion
+        run: OD_SMOKE_IMAGE=od-platform-gateway:motion-ci pnpm e2e:motion --workers=2
       - name: Exercise the opt-in Motion view probe
         run: |
           VITE_OD_VIEW_PROBE=1 pnpm compose:motion --tarball .compose/motion.tgz --out-dir .compose/probe-dist
