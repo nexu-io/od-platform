@@ -34,7 +34,7 @@ import {
   artifact,
   host,
   documentHost,
-} from "./motion-release.fixture.ts";
+} from "../../../scripts/lib/motion-release-fixture.ts";
 
 const fixtureEnv = {
   PATH: `${resolve("scripts/fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
@@ -69,8 +69,8 @@ it("binds each document to one release and keeps old URLs available across rollb
   const rolling = join(temp.path, "rolling");
   const registryFile = join(temp.path, "registry.json");
   await writeJson(registryFile, registry);
-  await host(shellDir, "19.2.9", shellOffer());
-  await host(rolling, "20.0.0", shellOffer());
+  await host(shellDir, "19.2.9");
+  await host(rolling, "20.0.0");
   await writeFile(
     join(shellDir, "index.html"),
     '<head><meta charset="UTF-8"><script type="module" src="/assets/main-AAAAAAAA.js"></script></head><div id="root"></div>',
@@ -417,7 +417,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   expect(switchTo(b.version, a.version, "--symbol-receipts-dir", receiptDir)).toContain(
     "missing-metadata",
   );
-  await host(shellDir, "20.0.0", shellOffer());
+  await host(shellDir, "20.0.0");
   const mismatch = await (await app.request("/motion/explore")).text();
   expect(mismatch).toContain("od-motion-release-mismatch");
   expect(mismatch).toContain(releaseMeta);
@@ -446,7 +446,7 @@ it("binds each document to one release and keeps old URLs available across rollb
     }),
   );
   expect(status).toEqual(pointer);
-  await host(shellDir, "19.2.9", shellOffer());
+  await host(shellDir, "19.2.9");
   const configuration = join(temp.path, "configuration.json");
   await writeJson(configuration, {
     stable: a.version,
@@ -592,7 +592,7 @@ it("uses the DynamoDB pointer independently of the legacy file and fails closed 
   using temp = tempDirectory("od-pointer-document-");
   const shellDir = join(temp.path, "shell");
   const store = join(temp.path, "store");
-  await host(shellDir, "19.2.9", shellOffer());
+  await host(shellDir, "19.2.9");
   await mkdir(store);
   await writeFile(join(store, "pointer.json"), "unreadable legacy pointer");
   await writeFile(
@@ -647,7 +647,7 @@ it("refreshes installed stable graphs, validates host approval, and retains only
   using temp = tempDirectory("od-pointer-refresh-document-");
   const shellDir = join(temp.path, "shell");
   const store = join(temp.path, "store");
-  await host(shellDir, "19.2.9", shellOffer());
+  await host(shellDir, "19.2.9");
   await writeFile(
     join(shellDir, "index.html"),
     '<head><meta charset="UTF-8"></head><div id="root"></div>',
@@ -714,7 +714,7 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
   const shellDir = join(temp.path, "shell");
   const store = join(temp.path, "design");
   const registryFile = join(temp.path, "registry.json");
-  await host(shellDir, "19.2.9", shellOffer());
+  await host(shellDir, "19.2.9");
   await writeJson(registryFile, {
     ...registry,
     products: [...registry.products, { name: "design", serviceUrl: "http://design.example" }],
@@ -888,7 +888,7 @@ it.each(["test", "staging"])(
   async (deployment) => {
     using temp = tempDirectory("od-app-archive-");
     const shellDir = join(temp.path, "shell");
-    const fingerprint = await documentHost(shellDir, shellOffer());
+    const fingerprint = await documentHost(shellDir);
     const gameBody = {
       ...body,
       manifest: { ...body.manifest, name: "game" },
@@ -1013,7 +1013,7 @@ it.each([
     using temp = tempDirectory("od-rollout-lease-");
     const shellDir = join(temp.path, "shell");
     const store = join(temp.path, "store");
-    await host(shellDir, "19.2.9", shellOffer());
+    await host(shellDir, "19.2.9");
     const fingerprint = readMotionHost(
       JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
     ).fingerprint;

@@ -6,7 +6,6 @@ import {
   MOTION_RELEASES_PATH,
   MOTION_PRODUCT,
 } from "../../../registry/motion-delivery.ts";
-import { shellOffer } from "../../shell/src/shell-offer.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
 import { createStatisticsConsent, type ConsentRecord } from "./statistics-consent.ts";
@@ -25,7 +24,7 @@ import {
   artifact,
   documentHost,
   fileCurrentReader,
-} from "./motion-release.fixture.ts";
+} from "../../../scripts/lib/motion-release-fixture.ts";
 
 const rolloutNavigation = (headers?: Record<string, string>) => ({
   headers: { Accept: "text/html", "Sec-Fetch-Dest": "document", ...headers },
@@ -41,7 +40,7 @@ it("binds the same consented cohort on two gateways, then rebinds only on naviga
   using temp = tempDirectory("od-rollout-document-");
   const shellDir = join(temp.path, "shell");
   const store = join(temp.path, "store");
-  const fingerprint = await documentHost(shellDir, shellOffer());
+  const fingerprint = await documentHost(shellDir);
   const stable = await artifact(join(store, "releases"), body);
   const candidate = await artifact(join(store, "releases"), { ...body, source: "c".repeat(40) });
   const writer = new FilePointerStore(store, { environment: "test", app: MOTION_PRODUCT });

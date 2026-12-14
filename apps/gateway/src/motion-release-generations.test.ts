@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
-import { shellOffer } from "../../shell/src/shell-offer.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
 import { digest } from "./motion-metadata.ts";
@@ -14,7 +13,7 @@ import {
   artifact,
   documentHost,
   fileCurrentReader,
-} from "./motion-release.fixture.ts";
+} from "../../../scripts/lib/motion-release-fixture.ts";
 
 it("binds independent App generations across two gateways and retains both Game graphs", async () => {
   using temp = tempDirectory("od-multi-app-release-");
@@ -22,7 +21,7 @@ it("binds independent App generations across two gateways and retains both Game 
   const motionStore = join(temp.path, "motion");
   const appStore = join(temp.path, "apps");
   const gameStore = join(appStore, "game");
-  const fingerprint = await documentHost(shellDir, shellOffer());
+  const fingerprint = await documentHost(shellDir);
   const motion = await artifact(join(motionStore, "releases"), body);
   const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
   const a = await artifact(join(gameStore, "releases"), gameBody);

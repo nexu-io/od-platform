@@ -1,13 +1,13 @@
-import type { HostOffer } from "@opendesignai/contracts";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { SHARED_BUILD_FILE, sharedSpecifiers } from "../../../registry/motion-delivery.ts";
-import { debugIdBanner } from "../../../scripts/lib/symbol-manifest.ts";
-import { digest, readMotionHost } from "./motion-metadata.ts";
-import type { CurrentPointerReader } from "./pointers/dynamo.ts";
-import type { FilePointerStore } from "./pointers/file.ts";
-import type { GatewayRegistry } from "./registry.ts";
+import { SHARED_BUILD_FILE, sharedSpecifiers } from "../../registry/motion-delivery.ts";
+import { shellOffer } from "../../apps/shell/src/shell-offer.ts";
+import { debugIdBanner } from "./symbol-manifest.ts";
+import { digest, readMotionHost } from "../../apps/gateway/src/motion-metadata.ts";
+import type { CurrentPointerReader } from "../../apps/gateway/src/pointers/dynamo.ts";
+import type { FilePointerStore } from "../../apps/gateway/src/pointers/file.ts";
+import type { GatewayRegistry } from "../../apps/gateway/src/registry.ts";
 
 export const loading = { version: "1", html: '<div role="status">Opening…</div>', css: "" };
 export const registry: GatewayRegistry = {
@@ -75,7 +75,7 @@ export async function artifact(
 export async function host(
   shell: string,
   version: string,
-  offering: HostOffer,
+  offering = shellOffer(),
   file = "shared-12345678.js",
 ) {
   const url = `/assets/${file}`;
@@ -102,8 +102,8 @@ export async function host(
   });
 }
 
-export async function documentHost(shellDir: string, offering: HostOffer) {
-  await host(shellDir, "19.2.9", offering);
+export async function documentHost(shellDir: string) {
+  await host(shellDir, "19.2.9");
   await writeFile(
     join(shellDir, "index.html"),
     '<head><meta charset="UTF-8"></head><div id="root"></div>',
