@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
+import { productBasePath } from "../../packages/contracts/src/product-binding.ts";
 import { createGateway } from "../../apps/gateway/src/app.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import { FilePointerStore } from "../../apps/gateway/src/pointers/file.ts";
@@ -304,7 +305,7 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   );
   const verify = async (version: string) => {
     for (const gateway of gateways) {
-      const page = await gateway.request("/game/app/");
+      const page = await gateway.request(productBasePath("game") + "/");
       expect(page.status).toBe(200);
       const html = await page.text();
       expect(html).toContain(`"@od/game":"/__od/releases/game/${version}/App.js"`);
