@@ -1,4 +1,5 @@
-import { readTestGame } from "./game-mount.ts";
+import { mountedGame, gamePath } from "./game-session.ts";
+import type { readGameSigning } from "./env.ts";
 import { serveGameRequest } from "./game-document.ts";
 import { join } from "node:path";
 import type { HttpBindings } from "@hono/node-server";
@@ -86,6 +87,7 @@ import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./s
 export interface GatewayOptions {
   registry: GatewayRegistry;
   deployment?: string;
+  gameSigning?: ReturnType<typeof readGameSigning>;
   designTest?: DesignTestAccess;
   designMachine?: DesignMachineVerifier;
   prPreview?: PreviewRoutes<GatewayEnv>;
@@ -176,7 +178,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fetchUpstream = options.fetch ?? fetch;
   const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
-  const app = new Hono<GatewayEnv>();
+  const app = new Hono<GatewayEnv>(options.gameSigning ? { getPath: gamePath } : {});
   if (options.responseHeaderHosts?.size)
     app.use(responseHeaders(options.responseHeaderHosts, registry.services?.auth));
   const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);
@@ -311,6 +313,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
+  const game = mountedGame(options, timeoutMs);
   app.notFound((c) => {
     noteGatewayRoute(c, "unmatched");
     return c.text("404 Not Found", 404, NO_STORE);
@@ -531,11 +534,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     noteGatewayRoute(c, undefined, product);
     if (fixtureEnabled && product === GAME_PRODUCT && serviceUrl === GAME_FIXTURE_ORIGIN)
       return gameFixtureResponse(c.req.raw);
-    if (product === GAME_PRODUCT && registry.gameTestPartition)
-      return readTestGame(c.req.raw, fetchUpstream, timeoutMs, {
-        start: () => noteProxyTarget(c, product),
-        finish: (result) => noteUpstreamResponse(c, result),
-      });
+    if (product === GAME_PRODUCT && registry.gameTestPartition) return game(c);
     noteProxyTarget(c, product);
     const allowedSharedCookie = sharedSessionCookies.get(product);
     const isolatedPrefix = isolatedCookies.get(product);

@@ -17,6 +17,7 @@ import {
   campaignsPath,
   deployment,
   motionStore,
+  readGameSigning,
   readPort,
   readMetricsPort,
   observationEnv,
@@ -190,6 +191,7 @@ try {
 }
 let draining = false;
 const app = createGateway({
+  gameSigning: readGameSigning(),
   registry,
   deployment,
   ...(verifyDesign &&

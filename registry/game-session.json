@@ -1,0 +1,5 @@
+{
+  "motionService": "http://openmotion-fixed-test-api.openmotion.svc.cluster.local",
+  "audience": "opengame:fixed-test:cloud-api",
+  "issuer": "od-platform:fixed-test:game-mount-1214"
+}
