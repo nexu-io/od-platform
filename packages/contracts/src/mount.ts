@@ -41,7 +41,7 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Where the product is mounted: `productBasePath(name)`, e.g. `/motion` or `/game/app`. The
+   * Where the product is mounted: `productBasePath(name)`, e.g. `/motion` or `/studios/game`. The
    * product's router uses it as its basename and handles every path below it. Navigation to
    * other products or shell pages goes through `chrome@1`.
    */

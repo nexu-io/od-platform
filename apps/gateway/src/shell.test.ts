@@ -414,6 +414,91 @@ describe("gateway shell", () => {
     expect(result.headers.get("cache-control")).toBe("no-cache");
   });
 
+  it("preloads only the resolved owner of the Game page or retained bookmark", async () => {
+    const root = await mkdtemp(join(tempDir, "game-startup-"));
+    await writeFile(join(root, "index.html"), '<head></head><body><div id="root"></div></body>');
+    const names = ["motion", "game"];
+    await writeFile(
+      join(root, STARTUP_ASSET),
+      JSON.stringify(
+        Object.fromEntries(names.map((name) => [name, { preload: ["/assets/" + name + ".js"] }])),
+      ),
+    );
+    const app = createGateway({
+      registry: {
+        products: names.map((name) => ({ name, serviceUrl: "http://" + name + ".example" })),
+      },
+      shellDir: root,
+    });
+    for (const [path, owner] of [
+      ["/studios/game", "game"],
+      ["/game/app", "game"],
+      ["/?page=game&id=p", "game"],
+      ["/studios/game/shorts", "motion"],
+      ["/studios/game/old-id", "motion"],
+    ] as const) {
+      const html = await (await app.request(path, { headers: accept })).text();
+      expect(html.match(/\/assets\/\w+\.js/gu)).toEqual(["/assets/" + owner + ".js"]);
+    }
+  });
+
+  it("separates Game document aliases from Motion machine reads across both methods", async () => {
+    const products = [
+      { name: "motion", serviceUrl: "http://motion.example" },
+      { name: "game", serviceUrl: "http://game.example" },
+    ];
+    const fetch = vi.fn<() => Promise<Response>>(
+      async () => new Response("upstream", { headers: { "Content-Type": "application/json" } }),
+    );
+    const combined = createGateway({ registry: { products }, shellDir, fetch });
+    for (const path of [
+      "/studios/game",
+      "/game",
+      "/game/editor",
+      "/studios/game/editor",
+      "/studios/game/play/saved",
+      "/game/app/editor/id",
+      "/studios/game/app/editor/id",
+    ]) {
+      for (const method of ["GET", "HEAD"]) {
+        const res = await combined.request(path, { method, headers: accept });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("Content-Type")).toContain("text/html");
+        expect(await res.text()).toBe(method === "HEAD" ? "" : page);
+        expect(res.headers.get("Vary")?.includes("Accept") ?? false).toBe(
+          !path.startsWith("/game/app"),
+        );
+      }
+      expect((await combined.request(path, { method: "POST", headers: accept })).status).toBe(404);
+    }
+    for (const path of [
+      "/studios/game/missing.js",
+      "/studios/game//editor",
+      "/studios/game/play%2Fid",
+      "/game/app/missing.css",
+    ])
+      expect((await combined.request(path, { headers: accept })).status).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
+    for (const type of ["*/*", "application/json", "text/html;q=0"]) {
+      for (const method of ["GET", "HEAD"]) {
+        const machine = await combined.request("/studios/game", {
+          method,
+          headers: { accept: type },
+        });
+        expect(machine.headers.get("Content-Type")).toContain("application/json");
+        expect(machine.headers.get("Vary")).toContain("Accept");
+        const alias = await combined.request("/game/app", { method, headers: { accept: type } });
+        expect(alias.headers.get("Content-Type")).toContain("text/html");
+      }
+    }
+    expect(fetch).toHaveBeenCalledTimes(6);
+    const single = createGateway({ registry: { products: products.slice(1) }, shellDir, fetch });
+    expect((await single.request("/studios/game", { headers: accept })).status).toBe(200);
+    expect((await single.request("/studios/game")).status).toBe(404);
+    expect((await single.request("/studios/game/shorts", { headers: accept })).status).toBe(404);
+    expect(fetch).toHaveBeenCalledTimes(6);
+  });
+
   it("serves the exact Game mount without swallowing legacy Motion redirects", async () => {
     const composed = createGateway({
       registry: {

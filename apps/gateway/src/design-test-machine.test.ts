@@ -280,7 +280,7 @@ describe("fixed Test machine request scope", () => {
     ["GET", "/api/design/api/projects/p/preview/scope123/index.html"],
     ["GET", "/api/design/api/projects/p/preview-url?file=index.html"],
     ["OPTIONS", "/api/design/api/projects/p/preview/scope123/theme.css"],
-    ["GET", "/game/app"],
+    ["GET", "/studios/game"],
     ["GET", "/api/game/healthz"],
     ["GET", "/motion/explore"],
   ])("allows only scoped %s %s", (method, path) =>
@@ -292,6 +292,7 @@ describe("fixed Test machine request scope", () => {
     ["GET", "/api/projects"],
     ["POST", "/api/game/healthz"],
     ["GET", "/game/old-id"],
+    ["GET", "/game/app"],
     ["GET", "/motion/project/real"],
     ["POST", "/auth/login"],
     ["GET", "/mcp"],

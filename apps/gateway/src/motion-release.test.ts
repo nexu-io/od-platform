@@ -859,7 +859,7 @@ it("does not substitute a packaged Game graph on an unavailable pointer", async 
   const gameFirst = { ...options.registry, products: options.registry.products.toReversed() };
   const explicitHome = createGateway({
     ...options,
-    registry: { ...gameFirst, home: "/game/app/" },
+    registry: { ...gameFirst, home: "/studios/game/" },
     deployment: "test",
   });
   for (const path of ["/", "//"]) {

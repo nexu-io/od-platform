@@ -1,4 +1,4 @@
-import { isProductRoute } from "@opendesignai/contracts";
+import { serveGameRequest } from "./game-document.ts";
 import { join } from "node:path";
 import type { HttpBindings } from "@hono/node-server";
 import { Hono, type Context } from "hono";
@@ -50,7 +50,7 @@ import {
   type PreviewRoutes,
 } from "./pr-preview.ts";
 import { publishRegistry, type GatewayRegistry } from "./registry.ts";
-import { proxyDocument, proxyResource, responseHeaders } from "./response-headers.ts";
+import { proxyResource, responseHeaders } from "./response-headers.ts";
 import { withReleaseMeta } from "./release.ts";
 import {
   gatewayRequestId,
@@ -634,22 +634,20 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
   if (!options.localRouting) {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
-    if (services.get(migration.product)) {
-      app.get("/game/*", (c, next) =>
-        services.get(GAME_PRODUCT) && isProductRoute(GAME_PRODUCT, new URL(c.req.url).pathname)
-          ? next()
-          : proxyDocument(c.req.raw, () => forward(c, fallback)),
-      );
-      app.get("/studios/game/*", async (c, next) => {
-        if (options.shellDir && acceptsHtml(c.req.header("Accept"))) {
-          c.header("Vary", "Accept", { append: true });
-          return next();
-        }
-        const response = await proxyDocument(c.req.raw, () => forward(c, fallback));
-        if (options.shellDir) response.headers.append("Vary", "Accept");
-        return response;
-      });
-    }
+    const motionEnabled = Boolean(services.get(migration.product));
+    const gameEnabled = Boolean(services.get(GAME_PRODUCT));
+    if (motionEnabled || gameEnabled)
+      for (const path of ["/game/*", "/studios/game/*"])
+        app.get(path, (c, next) =>
+          serveGameRequest(
+            c,
+            next,
+            gameEnabled,
+            Boolean(options.shellDir),
+            acceptsHtml(c.req.header("Accept")),
+            motionEnabled ? () => forward(c, fallback) : undefined,
+          ),
+        );
   }
   if (options.shellDir) {
     const headers = {

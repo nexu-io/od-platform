@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
+import { GAME_PRODUCT, gamePageTarget } from "../../../../registry/game-routing.ts";
 import type { RedirectTable } from "../../../../registry/shell-routes.ts";
 import { MOTION_PACKAGE, MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import { join, dirname } from "node:path";
@@ -41,31 +41,43 @@ function overlaps(a: string, b: string) {
 }
 
 function checkRedirects(sections: RedirectTable["sections"], product: Registration, base: string) {
+  const claims = [];
   for (const section of sections) {
     if (section.unlessEnabled === product.name) continue;
     const sources = [
-      ...section.rules.map(({ from }) => from),
-      ...Object.keys(section.productBookmarks ?? {}),
+      ...section.rules.map(({ from }) => ({ source: from, bookmark: undefined })),
+      ...Object.entries(section.productBookmarks ?? {}).map(([source, bookmark]) => ({
+        source,
+        bookmark,
+      })),
     ];
     const own = section.product === product.name;
-    const prefixes = [];
-    for (const source of sources) {
+    for (const { source, bookmark } of sources) {
       if (source === "/") continue;
       const literal = source.split(/\/[:*]/u, 1)[0] || "/";
       const prefix = normalized(literal);
-      prefixes.push(prefix);
+      claims.push({ source, prefix, own, owner: section.product });
       // A literal nested mount takes precedence over a less specific legacy pattern.
       const fallback = literal !== source && normalized(base).startsWith(prefix + "/");
-      if (!own && !fallback && overlaps(prefix, base))
+      const suffix = source.slice(base.length);
+      const retained =
+        product.name === GAME_PRODUCT &&
+        section.product === MOTION_PRODUCT &&
+        section.whenEnabled === product.name &&
+        source.startsWith(base + "/") &&
+        /^\/[\w~-]+$/u.test(suffix) &&
+        !gamePageTarget(source, base) &&
+        bookmark === "/game" + suffix;
+      if (!own && !fallback && !retained && overlaps(prefix, base))
         throw new Error(`path conflict: ${base} overlaps ${source} (${section.product})`);
     }
-    for (const path of product.legacyRoutes) {
-      if (own && prefixes.some((prefix) => prefix !== "/" && contains(prefix, normalized(path))))
-        continue;
-      const conflict = prefixes.find((prefix) => overlaps(prefix, path));
-      if (conflict)
-        throw new Error(`path conflict: ${path} overlaps ${conflict} (${section.product})`);
-    }
+  }
+  const owned = claims.filter(({ own, prefix }) => own && prefix !== "/");
+  for (const path of product.legacyRoutes) {
+    const covered = owned.some(({ prefix }) => contains(prefix, normalized(path)));
+    const conflict = claims.find(({ own, prefix }) => !(own && covered) && overlaps(prefix, path));
+    if (conflict)
+      throw new Error(`path conflict: ${path} overlaps ${conflict.source} (${conflict.owner})`);
   }
 }
 

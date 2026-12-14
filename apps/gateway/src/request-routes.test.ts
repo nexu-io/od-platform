@@ -139,3 +139,25 @@ it("preserves the bounded Motion route contract when Motion is enabled", () => {
       .expected_route_id,
   ).toBe("shell.document");
 });
+
+it.each([
+  ["/game", "GET", true, "product_web", "shell.document"],
+  ["/studios/game", "HEAD", true, "product_web", "shell.document"],
+  ["/studios/game/shorts", "GET", true, "motion_web", "shell.document"],
+  ["/studios/game/app/editor/id", "GET", true, "product_web", "shell.document"],
+  ["/studios/game/editor/id", "HEAD", false, "motion_web", "proxy.game"],
+  ["/game/app/editor/id", "HEAD", false, "product_web", "shell.document"],
+  ["/studios/game/missing.js", "GET", true, "motion_web", null],
+  ["/studios/game", "POST", true, "product_web", null],
+] as const)(
+  "classifies the selected Game route for %s %s HTML=%s",
+  (path, method, html, route_namespace, expected_route_id) => {
+    expect(
+      routeIntent(path, method, html, path, {
+        motion: true,
+        game: "native",
+        enabledProducts: ["motion", "game"],
+      }),
+    ).toMatchObject({ route_namespace, expected_route_id });
+  },
+);

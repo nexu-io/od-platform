@@ -432,7 +432,9 @@ async function run() {
       assertion = "game-document-http-200";
       assert.equal(
         (
-          await page.goto(DESIGN_MACHINE_ORIGIN + "/game/app", { waitUntil: "domcontentloaded" })
+          await page.goto(DESIGN_MACHINE_ORIGIN + "/studios/game", {
+            waitUntil: "domcontentloaded",
+          })
         )?.status(),
         200,
       );

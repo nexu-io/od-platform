@@ -6,6 +6,7 @@ import {
   RedirectTableError,
   compileRedirects,
   matchRedirect,
+  matchShellRedirect,
   type RedirectRule,
   type RedirectTable,
 } from "../../../../registry/shell-routes.ts";
@@ -164,7 +165,9 @@ describe("the redirect table (registry/redirects.json)", () => {
         expect(at(compiled, "/studios/game")).toBe(target);
         expect(at(compiled, "/studios/shorts")).toBe("/motion/studios/shorts");
         expect(at(compiled, "/studios/game/hook")).toBe(`${target}/hook`);
-        expect(at(compiled, "/studios/game/arcade/level")).toBe(`${target}/arcade/level`);
+        expect(at(compiled, "/studios/game/arcade/level")).toBe(
+          enabled ? undefined : `${target}/arcade/level`,
+        );
       }
     },
   );
@@ -278,6 +281,20 @@ describe("the redirect table (registry/redirects.json)", () => {
     expect(at(compileStudio("/studios/game/:id/*"), "/old/../escape")).toBeUndefined();
   });
 
+  it("validates every segment when a host prepends a studio namespace", () => {
+    const prefix = "/studio/studios/";
+    const compileWithPrefix = (to: string) =>
+      compileRedirects(
+        { sections: [{ product: "game", rules: [{ from: "/old", to }] }] },
+        () => true,
+        (name) => prefix + name,
+      );
+    expect(at(compileWithPrefix("/studio/studios/game").rules, "/old")).toBe(
+      "/studio/studios/game",
+    );
+    expect(() => compileWithPrefix("/studios/game")).toThrow(RedirectTableError);
+  });
+
   it("refuses malformed rules", () => {
     expect(() => bad({ from: "/a/:id", to: "/motion/:other" })).toThrow(RedirectTableError);
     expect(() => bad({ from: "/a", to: "/motion/*" })).toThrow(RedirectTableError);
@@ -332,10 +349,22 @@ describe("the redirect table (registry/redirects.json)", () => {
     );
     // Each row has an example in MIGRATION; the second table: /studios/game is Game's.
     expect(rows.slice(1).every(({ id }) => MIGRATION.some(([route]) => route === id))).toBe(true);
+    const active = compileRedirects(redirectTable, () => true, productBasePath);
     const motionFromRules = Object.fromEntries(motionRules.map(({ rule }) => [rule.from, rule.to]));
     for (const from of ["/game/*", "/studios/game/*"]) {
       const row = doc.split("\n").find((line) => line.startsWith(`| \`${from}\``));
-      expect(paths(row ?? "")).toEqual([from, fromRules[from] ?? from, motionFromRules[from]]);
+      const pathname = from.replace("*", "old-id");
+      const fallback = matchShellRedirect(
+        active,
+        { pathname, search: "", hash: "" },
+        isInAppPath,
+        pathname.startsWith(active.gameBase + "/"),
+      );
+      expect(paths(row ?? "")).toEqual([
+        from,
+        fallback?.to.replace("old-id", "*"),
+        motionFromRules[from],
+      ]);
     }
   });
 });

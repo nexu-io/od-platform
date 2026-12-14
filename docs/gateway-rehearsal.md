@@ -82,12 +82,15 @@ the results. A registry advertising the Game fixture only matches `fixture`.
   Set `via` on each 301 to `motion` for a direct Motion redirect with no
   release header or `gateway` for a proxied redirect carrying the approved
   digest. Omit query strings and fragments. The rehearsal adds and checks both.
-- Platform requires split phase, Game at `/game/app`, and a home of
-  `/game/app` or `/motion/explore`. Game documents have owner `game` and
-  status 200. Include all three retained Motion paths with owner `motion`.
-  `/game` returns 301 to `/studios/game`. Both `/studios/game` and
-  `/motion/studios/game` return 200. All three end at `/motion/studios/game`.
-  Use the same mapping for any additional legacy suffixes.
+- Platform requires split phase and a home of `/studios/game` or
+  `/motion/explore`. Include the Game root `/studios/game`, a known deep link
+  and both entry aliases `/game` and `/game/app`. The gateway serves these
+  documents with status 200 and owner `game`. Both aliases lead to the root.
+  Where ingress still forwards an alias to Motion, record its 301 explicitly.
+  The only accepted location replaces the initial `/game` with the mount and
+  keeps the entire suffix. The final owner remains Game.
+  Include the explicit Motion link `/motion/studios/game` with owner `motion`.
+  Legacy Motion IDs under `/game` still use the 301 through `/studios/game`.
 - Standalone accepts `/game` or `/game/app` as root. Its entries have owner
   `standalone`, status 200, unchanged URLs and no shell frame or release.
   Split phase also checks that Game is absent from the registry and that

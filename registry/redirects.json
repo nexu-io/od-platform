@@ -4,11 +4,19 @@
     {
       "product": "motion",
       "unlessEnabled": "game",
-      "rules": [{ "from": "/", "when": "query-or-hash", "to": "/motion/" }]
+      "rules": [
+        { "from": "/", "when": "query-or-hash", "to": "/motion/" },
+        { "from": "/studios/game/*", "to": "/motion/studios/game/*" }
+      ]
     },
     {
       "product": "motion",
       "whenEnabled": "game",
+      "productBookmarks": {
+        "/studios/game/shorts": "/game/shorts",
+        "/studios/game/arcade": "/game/arcade",
+        "/studios/game/text-to-video": "/game/text-to-video"
+      },
       "rules": [{ "from": "/", "when": "motion-bookmark", "to": "/motion/" }]
     },
     {
@@ -49,8 +57,7 @@
         { "from": "/super-agent", "to": "/motion/super-agent" },
         { "from": "/mcp-setup", "to": "/motion/mcp-setup" },
         { "from": "/mcp-setup/:client", "to": "/motion/mcp-setup/:client" },
-        { "from": "/game/*", "to": "/motion/studios/game/*" },
-        { "from": "/studios/game/*", "to": "/motion/studios/game/*" }
+        { "from": "/game/*", "to": "/motion/studios/game/*" }
       ]
     }
   ]

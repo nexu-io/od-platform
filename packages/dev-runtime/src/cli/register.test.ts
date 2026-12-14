@@ -1,21 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { productBasePath } from "@opendesignai/contracts";
 import { generateRegistration, registrationDraft } from "./register.ts";
-
-vi.mock(import("@opendesignai/contracts"), async (load) => {
-  const actual = await load();
-  const mounts = new Map([["game", "/studios/game"]]);
-  const base = (name: string) => mounts.get(name) ?? actual.productBasePath(name);
-  return {
-    ...actual,
-    productBasePath: base,
-    isProductRoute: (name: string, path: string) =>
-      path === base(name) || path.startsWith(base(name) + "/"),
-  };
-});
 
 let root: string;
 function write(path: string, data: unknown) {
@@ -188,4 +176,52 @@ it("reserves foreign trailing-slash prefixes for mounts and service claims", () 
   write("registry/redirects.json", { sections });
   write("registry/products.json", { products: [], services: { api: "/reserved/" } });
   expect(() => draft({ ...game, legacyRoutes: ["/Reserved/child"] })).toThrow("path conflict");
+});
+
+it("uses all of the owner's sections without hiding a foreign source or losing its spelling", () => {
+  const own = [
+    {
+      product: "game",
+      whenEnabled: "motion",
+      rules: [{ from: "/game/app/", to: "/studios/game" }],
+    },
+    { product: "game", rules: [{ from: "/Game/*", to: "/studios/game/*" }] },
+  ];
+  const candidate = { ...game, legacyRoutes: ["/game"] };
+  write("registry/redirects.json", { sections: own });
+  expect(draft(candidate)).toMatchObject({ conflicts: "pass" });
+  write("registry/redirects.json", {
+    sections: [
+      ...own,
+      { product: "other", rules: [{ from: "/GaMe/Other/:id", to: "/other/:id" }] },
+    ],
+  });
+  expect(() => draft(candidate)).toThrow("overlaps /GaMe/Other/:id (other)");
+});
+
+it("only exempts gated literal Motion bookmarks from the Game mount check", () => {
+  const retained = {
+    product: "motion",
+    whenEnabled: "game",
+    rules: [],
+    productBookmarks: { "/studios/game/shorts": "/game/shorts" },
+  };
+  write("registry/redirects.json", { sections: [retained] });
+  expect(draft(game)).toMatchObject({ conflicts: "pass" });
+  expect(() => draft({ ...game, legacyRoutes: ["/studios/game/shorts"] })).toThrow("path conflict");
+  for (const section of [
+    { ...retained, product: "other" },
+    { ...retained, whenEnabled: "other" },
+    { ...retained, rules: [{ from: "/studios/game/shorts", to: "/motion/shorts" }] },
+    ...["", "/editor", "/app", "/explore", "/play", "/*", "/:path", "/shorts/child"].map(
+      (suffix) => ({
+        ...retained,
+        productBookmarks: { ["/studios/game" + suffix]: "/game" + suffix },
+      }),
+    ),
+    { ...retained, productBookmarks: { "/studios/game/shorts": "/other" } },
+  ]) {
+    write("registry/redirects.json", { sections: [section] });
+    expect(() => draft(game)).toThrow("path conflict");
+  }
 });

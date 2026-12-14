@@ -426,7 +426,7 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Where the product is mounted: `productBasePath(name)`, e.g. `/motion` or `/game/app`. The
+   * Where the product is mounted: `productBasePath(name)`, e.g. `/motion` or `/studios/game`. The
    * product's router uses it as its basename and handles every path below it. Navigation to
    * other products or shell pages goes through `chrome@1`.
    */
@@ -534,7 +534,7 @@ export interface ProductBinding {
   /** `od.app.nav`, resolved against `basePath`; empty when the manifest has none. */
   nav: ProductNavLink[];
 }
-/** Mount basename: /game/app for Game, /<name> for other products. */
+/** Mount basename: /studios/game for Game, /<name> for other products. */
 export declare function productBasePath(name: string): string;
 export declare function isProductRoute(name: string, pathname: string): boolean;
 /** The path prefix of a product's API on the gateway: `/api/<name>`. */

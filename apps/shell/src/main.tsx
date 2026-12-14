@@ -122,6 +122,7 @@ shell.navigation = createNavigation({
   history,
   sessions: shell.sessions,
   guards: shell.guards,
+  redirect: (location) => shell.redirect(location),
   products: shell.products.map((product) => product.name),
   goBack: () => window.history.back(),
   afterProductLeave: release.afterProductLeave,

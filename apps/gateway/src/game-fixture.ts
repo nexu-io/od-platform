@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { productApiPrefix, productBasePath } from "@opendesignai/contracts";
+import { GAME_APP_ALIAS } from "../../../registry/game-routing.ts";
 import manifest from "../../../registry/game-fixture.json" with { type: "json" };
 import {
   GAME_FIXTURE_FEATURE,
@@ -11,9 +12,10 @@ import { setAssetHeaders } from "./asset-headers.ts";
 import type { GatewayRegistry } from "./registry.ts";
 
 export function gameFixtureEnabled(registry: GatewayRegistry, deployment: string | undefined) {
+  const marker = registry.links?.[GAME_FIXTURE_LINK];
   return (
     (deployment === "test" || deployment === "staging") &&
-    registry.links?.[GAME_FIXTURE_LINK] === productBasePath(manifest.name)
+    (marker === GAME_APP_ALIAS || marker === productBasePath(manifest.name))
   );
 }
 
@@ -26,6 +28,7 @@ export function gameFixtureRegistry(registry: GatewayRegistry): GatewayRegistry 
   return {
     ...registry,
     home: productBasePath(manifest.name),
+    links: { ...registry.links, [GAME_FIXTURE_LINK]: productBasePath(manifest.name) },
     products: [
       ...registry.products,
       {

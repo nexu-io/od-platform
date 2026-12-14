@@ -9,7 +9,7 @@ import {
   visitEntry,
 } from "../rehearsal/game-entry.ts";
 
-const root = "/game/app";
+const root = "/studios/game";
 const target = "/motion/studios/game";
 const hosted = {
   mode: "platform",
@@ -25,21 +25,22 @@ const hosted = {
       marker: '[data-testid="game-test-fixture"]',
     })),
     {
-      path: "/game",
+      path: "/game/old-id",
       owner: "motion",
       status: 301,
       via: "motion",
-      location: "/studios/game",
-      target,
+      location: "/studios/game/old-id",
+      target: target + "/old-id",
       marker: ".studio",
     },
-    ...["/studios/game", target].map((path) => ({
+    ...["/game", "/game/app"].map((path) => ({
       path,
-      owner: "motion",
+      owner: "game",
       status: 200,
-      target,
-      marker: ".studio",
+      target: root,
+      marker: '[data-testid="game-test-fixture"]',
     })),
+    { path: target, owner: "motion", status: 200, target, marker: ".studio" },
   ],
 };
 const standalone = {
@@ -78,6 +79,21 @@ test("rejects missing samples, conflicting ownership, unapproved aliases and mar
     expect(() => load({ ...hosted, entries: invalid })).toThrow();
 });
 
+const redirected = (location: string) =>
+  load({
+    ...hosted,
+    entries: hosted.entries.map((entry) =>
+      entry.path === "/game" ? { ...entry, status: 301, via: "motion", location } : entry,
+    ),
+  });
+
+test("accepts the exact direct Motion 301 to Game while ingress still owns the alias", () => {
+  const entry = redirected(root).entries.find((candidate) => candidate.path === "/game")!;
+  checkEntryResponse(entry, 301, { location: root + gameSearch }, "current");
+  expect(() => redirected("/game")).toThrow();
+  expect(() => redirected("/motion/studios/game")).toThrow();
+});
+
 test("checks the approved fixture home, artifact, release and exact legacy redirect", () => {
   const contract = load(hosted);
   const registry = {
@@ -91,7 +107,7 @@ test("checks the approved fixture home, artifact, release and exact legacy redir
   checkEntryResponse(contract.entries[0]!, 200, headers, "current");
   expect(() => checkEntryResponse(contract.entries[0]!, 200, headers, "other")).toThrow();
   const legacy = contract.entries[2]!;
-  const redirect = { location: "/studios/game" + gameSearch };
+  const redirect = { location: "/studios/game/old-id" + gameSearch };
   checkEntryResponse(legacy, 301, redirect, "current");
   const proxied = { ...legacy, via: "gateway" as const };
   checkEntryResponse(proxied, 301, { ...redirect, "x-od-release": "current" }, "current");

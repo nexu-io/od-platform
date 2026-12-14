@@ -9,7 +9,7 @@ test("mounts the Game Test fixture at the canonical route and keeps Motion bookm
   const registry = await request.get("/__od/registry");
   expect(await registry.json()).toMatchObject({
     products: [{ name: "motion" }, { name: "game", features: { platformGameFixture: true } }],
-    home: "/game/app",
+    home: "/studios/game",
   });
   expect(await (await request.get(`${productApiPrefix("game")}/healthz`)).json()).toEqual({
     ok: true,
@@ -17,14 +17,22 @@ test("mounts the Game Test fixture at the canonical route and keeps Motion bookm
   });
   const fixture = page.getByTestId("game-test-fixture");
   for (const [from, to] of [
-    ["/", "/game/app"],
-    ["/?utm_source=fixture#landing", "/game/app?utm_source=fixture#landing"],
-    ["/game/app/editor/fixture-id", "/game/app/editor/fixture-id"],
+    ["/", "/studios/game"],
+    ["/game", "/studios/game"],
+    ["/game/app", "/studios/game"],
+    [
+      "/?page=game&id=X&tab=a&tab=b&next=%2F#play",
+      "/studios/game?game=X&tab=a&tab=b&next=%2F#play",
+    ],
+    ["/game/app/editor/fixture-id", "/studios/game/editor/fixture-id"],
+    ["/studios/game/app/explore", "/studios/game/explore"],
+    ["/?utm_source=fixture#landing", "/studios/game?utm_source=fixture#landing"],
+    ["/studios/game/editor/fixture-id", "/studios/game/editor/fixture-id"],
   ] as const) {
     expect((await page.goto(from))?.status()).toBe(200);
     await expect(page).toHaveURL(new URL(to, baseURL).href);
     await expect(fixture).toBeVisible();
-    await expect(fixture).toContainText("Mount: /game/app");
+    await expect(fixture).toContainText("Mount: /studios/game");
     await expect(fixture).toContainText("Product: game");
     await expect(fixture).toContainText("Shell session: unavailable");
     await expect(fixture).toContainText("Tracking capability: available");
@@ -34,6 +42,8 @@ test("mounts the Game Test fixture at the canonical route and keeps Motion bookm
   await expect(fixture).toHaveCount(0);
   for (const [from, to] of [
     ["/game/old-id?source=bookmark#play", "/motion/studios/game/old-id?source=bookmark#play"],
+    ["/studios/game/shorts", "/motion/studios/game/shorts"],
+    ["/studios/game/arcade/level", "/motion/studios/game/arcade/level"],
     ["/motion/studios/game/old-id", "/motion/studios/game/old-id"],
     ["/?project=old-id#project/old-id", "/motion/?project=old-id#project/old-id"],
   ] as const) {
@@ -56,7 +66,7 @@ test("the shell reports an untrusted inline script without blocking it", async (
       }
     });
   });
-  const navigation = await page.goto("/game/app");
+  const navigation = await page.goto("/studios/game");
   await expect(page.getByTestId("game-test-fixture")).toBeVisible();
   const headers = navigation!.headers();
   const policy = headers["content-security-policy-report-only"];
@@ -88,4 +98,40 @@ test("the shell reports an untrusted inline script without blocking it", async (
   expect(
     await page.locator("#od-initial-theme").evaluate((node) => (node as HTMLElement).nonce),
   ).not.toBe(nonces[0]);
+});
+
+test("opens cached five-minute redirect targets without a reverse redirect or extra history entry", async ({
+  page,
+  baseURL,
+  context,
+}) => {
+  const query = "?tab=a&tab=b&next=%2F#play";
+  await page.route("**/game/app/editor/old?*", (route) =>
+    route.fulfill({
+      status: 301,
+      headers: {
+        location: "/studios/game/app/editor/old?tab=a&tab=b&next=%2F",
+        "cache-control": "public, max-age=300",
+      },
+    }),
+  );
+  const canonical = new URL("/studios/game/editor/old" + query, baseURL).href;
+  const fixture = page.getByTestId("game-test-fixture");
+  await page.goto("/motion/explore");
+  const response = await page.goto("/game/app/editor/old" + query);
+  expect(response?.status()).toBe(200);
+  expect((await response?.request().redirectedFrom()?.response())?.status()).toBe(301);
+  await expect(page).toHaveURL(canonical);
+  await expect(fixture).toHaveCount(1);
+  await page.reload();
+  await expect(fixture).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(new URL("/motion/explore", baseURL).href);
+  await page.goForward();
+  await expect(page).toHaveURL(canonical);
+  await expect(fixture).toBeVisible();
+  const tab = await context.newPage();
+  await tab.goto("/studios/game/play/saved" + query);
+  await expect(tab.getByTestId("game-test-fixture")).toBeVisible();
+  await expect(tab).toHaveURL(new URL("/studios/game/play/saved" + query, baseURL).href);
 });

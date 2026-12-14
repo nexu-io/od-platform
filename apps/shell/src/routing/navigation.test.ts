@@ -6,7 +6,12 @@ import { createSessions, type SessionEntry } from "../products/sessions.ts";
 
 const ORIGIN = "https://shell.test";
 
-function setup(href: string, mounted: string | null, index: number | null = 1) {
+function setup(
+  href: string,
+  mounted: string | null,
+  index: number | null = 1,
+  redirect?: (location: URL) => string | null,
+) {
   let current = href;
   let popHandler: PopHandler | null = null;
   const historyListeners = new Set<() => void>();
@@ -57,7 +62,8 @@ function setup(href: string, mounted: string | null, index: number | null = 1) {
     history,
     sessions,
     guards,
-    products: ["alpha", "beta"],
+    products: ["alpha", "beta", "game", "motion"],
+    ...(redirect && { redirect }),
     goBack,
     afterProductLeave,
   });
@@ -85,6 +91,35 @@ async function settled() {
 }
 
 describe("createNavigation", () => {
+  it("resolves Game aliases and Motion bookmarks before checking unsaved work", async () => {
+    const bookmark = "/studios/game/shorts";
+    const { navigation, router, guards, ask, emitted, traverse } = setup(
+      "/studios/game",
+      "game",
+      1,
+      ({ pathname }) =>
+        pathname === bookmark
+          ? "/motion" + pathname
+          : pathname === "/game/app/editor/id"
+            ? "/studios/game/editor/id"
+            : null,
+    );
+    guards.set("game", { message: "Unsaved" });
+    ask.mockReturnValue(false);
+    navigation.navigate("/game/app/editor/id");
+    await settled();
+    expect(router.navigate).toHaveBeenCalledWith("/studios/game/editor/id");
+    expect(ask).not.toHaveBeenCalled();
+    navigation.navigate(bookmark);
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith("Unsaved"));
+    const { decision, resume } = traverse(bookmark);
+    expect(decision).toBe("hold");
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(emitted).toEqual(["leaveRequested", "leaveRequested"]);
+    expect(resume).not.toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledOnce();
+  });
+
   it("pushes into the mounted product and makes its router follow", async () => {
     const { navigation, router, history } = setup("/alpha", "alpha");
     navigation.navigate("/alpha/explore", { replace: true });

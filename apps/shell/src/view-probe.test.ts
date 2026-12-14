@@ -93,7 +93,7 @@ it("does not publish a pending report after navigation away and back before pres
 });
 
 it.each([
-  ["/game/app/editor/p_42", true],
+  ["/studios/game/editor/p_42", true],
   ["/game/studios/p_42", false],
 ])("only publishes a Game view within its mount at %s", async (href, allowed) => {
   const dataset: DOMStringMap = {};

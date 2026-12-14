@@ -1,3 +1,4 @@
+import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import { isProductRoute } from "@opendesignai/contracts";
 /**
  * How the shell moves between products and its own pages without two routers fighting over
@@ -39,6 +40,7 @@ export interface NavigationOptions {
   guards: LeaveGuards;
   /** Names of the products that have a route. */
   products: readonly string[];
+  redirect?: (location: URL) => string | null;
   goBack(): void;
   afterProductLeave?(): void;
 }
@@ -52,6 +54,17 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
     leaving = product;
     for (const listener of listeners) listener();
   };
+  const destination = (url: URL) => {
+    const { pathname, searchParams } = url;
+    if (
+      products.includes(GAME_PRODUCT) &&
+      (isProductRoute(GAME_PRODUCT, pathname) ||
+        /^\/game(?:\/|$)/u.test(pathname) ||
+        (pathname === "/" && searchParams.get("page") === GAME_PRODUCT))
+    )
+      return options.redirect?.(url);
+  };
+  const owner = (url: URL) => productOf(destination(url) ?? url.pathname);
   const productOf = (path: string): string | null => {
     const pathname = new URL(path, "https://shell.invalid").pathname;
     return products.find((name) => isProductRoute(name, pathname)) ?? null;
@@ -65,7 +78,7 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
     ({ from, to }, resume) => {
       if (busy) return "hold";
       const mounted = sessions.mounted();
-      if (!mounted || productOf(from.pathname) !== mounted || productOf(to.pathname) === mounted) {
+      if (!mounted || owner(from) !== mounted || owner(to) === mounted) {
         return "pass";
       }
       busy = true;
@@ -90,9 +103,11 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
 
   const navigate: ShellNavigation["navigate"] = (to, { replace = false, onNavigated } = {}) => {
     if (busy) return;
+    to = destination(new URL(to, "https://shell.invalid")) ?? to;
     const mounted = sessions.mounted();
     const before = history.href();
-    const from = mounted && productOf(before) === mounted ? mounted : null;
+    const from =
+      mounted && owner(new URL(before, "https://shell.invalid")) === mounted ? mounted : null;
     const target = productOf(to);
     busy = true;
     void (async () => {

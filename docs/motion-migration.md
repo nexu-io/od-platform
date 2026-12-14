@@ -191,7 +191,7 @@ is the input for B3, which moves Motion's router under the `/motion` basename.
   Skills, Scenarios and Brand kit included. The MCP setup page is Motion's during the pilot; its
   final owner is decided together with C6. Settings and the 404 page are the shell's; the
   settings page's MCP section (`/settings/mcp`) only links to `/motion/mcp-setup` during the
-  pilot. Game owns only `/game/app/*` when enabled. Motion keeps the old Game studio bookmarks.
+  pilot. Game mounts at `/studios/game` when enabled. Motion keeps its previous studio bookmarks.
 - **`/` is the shell's.** It leads to the registry's `home`, which is `/motion/explore` during
   the pilot, as `/` leads to `/explore` today; without `home`, or when `home` leads into a
   product that is not enabled, to the first enabled product that can load, else the first
@@ -228,20 +228,28 @@ Shell URLs:
 | `/` (47, redirects to `/explore` today)     | `/`, redirecting to the registry's `home`, `/motion/explore` during the pilot | shell |
 
 Game bookmarks keep their query strings and fragments in both configurations.
+In this table a known page is `explore`, `editor`, `editor/:id`, `play` or `play/:slug`.
+In the two fallback rows, `*` excludes the roots, aliases and known pages listed above them.
 
-| Bookmark                 | Game enabled             | Game disabled, Motion enabled |
-| ------------------------ | ------------------------ | ----------------------------- |
-| `/game`                  | `/motion/studios/game`   | `/motion/studios/game`        |
-| `/game/*`                | `/motion/studios/game/*` | `/motion/studios/game/*`      |
-| `/studios/game`          | `/motion/studios/game`   | `/motion/studios/game`        |
-| `/studios/game/*`        | `/motion/studios/game/*` | `/motion/studios/game/*`      |
-| `/motion/studios/game`   | `/motion/studios/game`   | `/motion/studios/game`        |
-| `/motion/studios/game/*` | `/motion/studios/game/*` | `/motion/studios/game/*`      |
+| Bookmark                                    | Game enabled             | Game disabled, Motion enabled     |
+| ------------------------------------------- | ------------------------ | --------------------------------- |
+| `/game`                                     | `/studios/game`          | `/motion/studios/game`            |
+| `/studios/game`                             | `/studios/game`          | `/motion/studios/game`            |
+| `/game/app`, `/studios/game/app`            | `/studios/game`          | `/motion/studios/game/app`        |
+| Known page under `/game` or `/studios/game` | `/studios/game/<page>`   | `/motion/studios/game/<page>`     |
+| Known page under either app alias           | `/studios/game/<page>`   | `/motion/studios/game/app/<page>` |
+| `/game/*` (fallback)                        | `/motion/studios/game/*` | `/motion/studios/game/*`          |
+| `/studios/game/*` (fallback)                | `/motion/studios/game/*` | `/motion/studios/game/*`          |
+| `/motion/studios/game`                      | `/motion/studios/game`   | `/motion/studios/game`            |
+| `/motion/studios/game/*`                    | `/motion/studios/game/*` | `/motion/studios/game/*`          |
 
-The exception is the exact `/game/app` subtree when Game is enabled: the gateway serves
-the shell, not Motion's legacy redirect. The gateway preserves Motion's cached redirects
-from other `/game` paths to `/studios/game`. HTML navigation to those destinations
-loads the shell and follows the Motion rule above; other GET and HEAD requests go to Motion.
+With Game enabled, the shell maps the old `/game/app` link and a cached
+`/studios/game/app` redirect to the single mount. The root, explore, editor
+and play pages keep their query and fragment. Other historical suffixes,
+including shorts, arcade/level, text-to-video and old IDs, still resolve to
+Motion when available. Explicit Motion links always stay there. The gateway
+varies on Accept for browser navigations and preserves Motion's machine reads.
+A cached five-minute redirect to the new mount needs no reverse redirect.
 
 The old `providers` and `local` settings sections open Models. The `general` section opens
 Appearance, which now contains the language control. The shell recognizes both path and

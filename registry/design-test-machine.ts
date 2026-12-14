@@ -126,7 +126,9 @@ export function designMachineRoute(url: URL, method: string): DesignMachineRoute
   if (read && path === "/motion/explore") return "motion-entry";
   if (
     read &&
-    (path === "/game/app" || path === GAME_FIXTURE_MODULE || path === DESIGN_MACHINE_GAME_HEALTH)
+    (path === "/studios/game" ||
+      path === GAME_FIXTURE_MODULE ||
+      path === DESIGN_MACHINE_GAME_HEALTH)
   )
     return "game-fixture";
 }

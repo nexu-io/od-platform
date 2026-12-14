@@ -539,19 +539,44 @@ describe("createShell", () => {
     const search = "?game=arcade&source=old";
     const hash = "#play";
     const location = { pathname, search, hash };
-    for (const products of [[{ name: "motion" }], [{ name: "motion" }, { name: "game" }]]) {
-      expect(shellFor({ products }).shell.redirect(location)).toBe(
-        `${motionTarget}${search}${hash}`,
-      );
-    }
-    expect(shellFor({ products: [{ name: "game" }] }).shell.redirect(location)).toBeNull();
+    expect(shellFor({ products: [{ name: "motion" }] }).shell.redirect(location)).toBe(
+      `${motionTarget}${search}${hash}`,
+    );
   });
 
   it.each([
-    ["/game/app/editor/p_1", "", "", null],
+    ["/studios/game/editor/p_1", "", "", null],
+    ["/game/editor", "?lang=en", "#new", "/studios/game/editor?lang=en#new"],
+    ["/game/editor/", "", "", "/studios/game/editor/"],
+    ["/studios/game/editor", "", "", null],
+    ["/studios/game/editor/", "", "", null],
+    ["/studios/game", "", "", null],
+    ["/game", "?game=id", "#play", "/studios/game?game=id#play"],
+    ["/game/app/editor/p_1", "", "", "/studios/game/editor/p_1"],
+    ["/studios/game/app/explore", "?x=1&x=2", "#play", "/studios/game/explore?x=1&x=2#play"],
+    ["/game/old-id", "", "", "/motion/studios/game/old-id"],
+    ["/studios/game/old-id", "", "", "/motion/studios/game/old-id"],
+    ["/studios/game/shorts", "", "", "/motion/studios/game/shorts"],
+    ["/studios/game/arcade/level", "", "", "/motion/studios/game/arcade/level"],
+    ["/game/application", "", "", "/motion/studios/game/application"],
+    ["/Game/app", "", "", "/motion/studios/game/app"],
+    [
+      "/",
+      "?page=game&id=X%2FY&tab=a&tab=b&next=%2F",
+      "#play",
+      "/studios/game?game=X%2FY&tab=a&tab=b&next=%2F#play",
+    ],
+    ["/", "?id=old&game=new&page=game", "", "/studios/game?game=new"],
+    ["/", "?page=game&game=&id=old", "", "/studios/game?game=old"],
+    ["/", "?page=game&id=", "", "/studios/game"],
+    ["/", "?page=game&page=skills", "", "/motion/?page=game&page=skills"],
+    ["/", "?page=game&checkout=success", "", "/motion/?page=game&checkout=success"],
+    ["/", "?page=game", "#project/p", "/motion/?page=game#project/p"],
+    ["/", "?page=game&session=x", "", "/motion/?page=game&session=x"],
+    ["/", "?page=game&embed=1", "", "/motion/?page=game&embed=1"],
     ["/motion/studios/game/p_1", "", "", null],
-    ["/", "?utm_source=partner", "#landing", "/game/app?utm_source=partner#landing"],
-    ["/", "", "#landing", "/game/app#landing"],
+    ["/", "?utm_source=partner", "#landing", "/studios/game?utm_source=partner#landing"],
+    ["/", "", "#landing", "/studios/game#landing"],
     [
       "/",
       "?checkout=success&from=pricing",
@@ -559,7 +584,7 @@ describe("createShell", () => {
       "/motion/explore?checkout=success&from=pricing#return",
     ],
     ["/", "?embed=0&embed=1&checkout=cancel", "", "/motion/?embed=0&embed=1&checkout=cancel"],
-    ["/", "?page=unknown", "", "/game/app?page=unknown"],
+    ["/", "?page=unknown", "", "/studios/game?page=unknown"],
     [
       "/",
       "?page=skills&od_entry_source=partner",
@@ -570,20 +595,28 @@ describe("createShell", () => {
   ])("routes composed location %s%s%s", (pathname, search, hash, target) => {
     const { shell } = shellFor({
       products: [{ name: "motion" }, { name: "game" }],
-      home: "/game/app",
+      home: "/studios/game",
     });
-    expect(shell.home).toBe("/game/app");
+    expect(shell.home).toBe("/studios/game");
     expect(shell.redirect({ pathname, search, hash })).toBe(target);
+  });
+
+  it("normalizes old app links only once when Game runs alone", () => {
+    const { shell } = shellFor({ products: [{ name: "game" }] });
+    for (const path of ["/game", "/game/app/", "/studios/game/app"]) {
+      expect(shell.redirect({ pathname: path, search: "", hash: "" })).toBe("/studios/game");
+    }
+    expect(shell.redirect({ pathname: "/studios/game", search: "", hash: "" })).toBeNull();
   });
 
   it("preserves configured home parameters alongside new root attribution", () => {
     const { shell } = shellFor({
       products: [{ name: "motion" }, { name: "game" }],
-      home: "/game/app?tab=new#default",
+      home: "/studios/game?tab=new#default",
     });
     expect(shell.redirect({ pathname: "/", search: "?", hash: "#" })).toBeNull();
     expect(shell.redirect({ pathname: "/", search: "?utm_content=a%20b", hash: "#landing" })).toBe(
-      "/game/app?utm_content=a%20b&tab=new#landing",
+      "/studios/game?utm_content=a%20b&tab=new#landing",
     );
   });
 
