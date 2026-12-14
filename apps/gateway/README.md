@@ -132,3 +132,26 @@ docker stop od-platform-gateway
 For an environment registry, mount a readable JSON file into the container and set
 `OD_REGISTRY_PATH` to its container path. The image runs as the `node` user and listens on
 port 8787 by default. Configure the probes and termination grace period in the deployment.
+
+### Fixed Test Game session
+
+Leave all four settings unset for anonymous delivery. The gateway accepts the complete set
+only in Test on partition `game-mount-1214` with the pinned Game and Motion services and
+the Motion `om_session` binding. The catalog and protected routes accept direct TLS or a single
+`X-Forwarded-Proto: https` header from a Test load balancer peer in the
+[registered ingress subnets](../../registry/game-session.json). These match the fixed Test
+gateway's `albIngressCidrs` in infra/apps. Health, external feed and runtime directory
+requests use the anonymous proxy regardless of the browser session or ingress protocol.
+
+| Setting                    | Default | Meaning                                                                           |
+| -------------------------- | ------- | --------------------------------------------------------------------------------- |
+| `OD_GAME_SIGNING_KEY_PATH` | Unset   | Absolute path to the read-only Ed25519 PKCS#8 PEM mount                           |
+| `OD_GAME_SIGNING_KID`      | Unset   | Unique key ID for this window, 1–64 ASCII letters, digits, underscores or hyphens |
+| `OD_GAME_SIGNING_START`    | Unset   | First allowed signing time in integer Unix seconds                                |
+| `OD_GAME_SIGNING_END`      | Unset   | Latest allowed expiry in integer Unix seconds, at most 24 hours after start       |
+
+Both replicas read the same immutable window at startup. Enable the verifier first and remove
+gateway signing first at rollback. When configured, the gateway rejects protected traffic outside
+the window, including a catalog request with a stale session. Anonymous delivery continues for
+health, external feed, runtime directory and the catalog without a session. The published bookmark
+preview remains available only in the original unsigned configuration.

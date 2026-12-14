@@ -1,5 +1,8 @@
+import { generateKeyPairSync } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import session from "../../../registry/game-session.json" with { type: "json" };
 import mount from "../../../registry/game-mount.json" with { type: "json" };
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
@@ -57,17 +60,34 @@ it("binds independent App generations across two gateways and retains both Game 
     change,
   );
   await gameWriter.compareAndSwap(0, state, change);
-  const gateway = (motionPointer = fileCurrentReader(motionWriter), mounted = false) =>
+  const gateway = (
+    motionPointer = fileCurrentReader(motionWriter),
+    mounted = false,
+    signingPath?: string,
+  ) =>
     createGateway({
       deployment: "test",
+      ...(signingPath && {
+        gameSigning: {
+          path: signingPath,
+          kid: "unit-test",
+          start: "1800000000",
+          end: "1800003600",
+        },
+      }),
       registry: {
         ...registry,
         products: [
-          ...registry.products,
+          ...(mounted
+            ? [{ name: "motion", serviceUrl: session.motionService }]
+            : registry.products),
           { name: "game", serviceUrl: mounted ? mount.serviceUrl : "http://game.example" },
         ],
         appDelivery: ["game"],
-        ...(mounted && { gameTestPartition: "game-mount-probe" }),
+        ...(mounted && {
+          gameTestPartition: "game-mount-1214",
+          sharedSessionCookies: { motion: "om_session" },
+        }),
       },
       shellDir,
       motionStore,
@@ -101,6 +121,13 @@ it("binds independent App generations across two gateways and retains both Game 
   };
   await verify(1, b.version);
   const fixed = gateway(undefined, true);
+  const testKey = join(temp.path, "unit-test.pem");
+  await writeFile(
+    testKey,
+    generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }),
+    { mode: 0o600 },
+  );
+  const signed = gateway(undefined, true, testKey);
   const navigation = { headers: { accept: "text/html" } };
   const marker = `<meta name="${mount.previewMeta}" content="${mount.previewOrigin}">`;
   for (const path of [
@@ -110,6 +137,9 @@ it("binds independent App generations across two gateways and retains both Game 
     "/?page=game&game=catch-goose-3d",
   ]) {
     expect(await (await fixed.request(path, navigation)).text()).toContain(marker);
+    const response = await signed.request(path, navigation);
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain(marker);
     expect(await (await replicas[0]!.request(path, navigation)).text()).not.toContain(marker);
   }
   for (const path of [

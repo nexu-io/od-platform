@@ -430,3 +430,15 @@ export function readStatisticsConsentSettings() {
     throw new Error("Invalid Test statistics consent settings");
   return { roleArn, webIdentityTokenFile, configFile, issuer, audience };
 }
+
+export function readGameSigning() {
+  const settings = Object.keys(process.env).filter((name) => name.startsWith("OD_GAME_SIGNING_"));
+  if (!settings.length) return;
+  if (settings.length !== 4) throw new Error("Invalid Game signing settings");
+  return {
+    path: process.env.OD_GAME_SIGNING_KEY_PATH,
+    kid: process.env.OD_GAME_SIGNING_KID,
+    start: process.env.OD_GAME_SIGNING_START,
+    end: process.env.OD_GAME_SIGNING_END,
+  };
+}
