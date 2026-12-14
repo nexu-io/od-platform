@@ -10,24 +10,28 @@ const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as
 };
 const serial = manifest.scripts["check:serial"]!.split(" && ");
 
-function run(failure = "", ci = false) {
+function fixture(source: string, ci = false) {
   using dir = tempDirectory("od-check-");
   const cli = join(dir.path, "pnpm.cjs");
-  writeFileSync(
-    cli,
+  if (source) writeFileSync(cli, source);
+  return spawnSync(process.execPath, [join(root, "scripts/check.ts")], {
+    cwd: dir.path,
+    env: { npm_execpath: source ? cli : join(dir.path, "missing-pnpm"), CI: String(ci) },
+    encoding: "utf8",
+    timeout: 15000,
+  });
+}
+
+function run(failure = "", ci = false) {
+  return fixture(
     `const step = process.argv[2];
      if (step === ${JSON.stringify(failure)}) {
        console.log("first line");
        process.stderr.write("last line");
        process.exitCode = 7;
      }`,
+    ci,
   );
-  return spawnSync(process.execPath, [join(root, "scripts/check.ts")], {
-    cwd: dir.path,
-    env: { npm_execpath: cli, CI: String(ci) },
-    encoding: "utf8",
-    timeout: 15000,
-  });
 }
 
 it("runs every serial check once and prepares all build outputs first", () => {
@@ -61,5 +65,28 @@ it("runs the original serial chain in CI", () => {
   const result = run("check:serial", true);
   expect(result.status).toBe(7);
   expect(result.stdout).toContain("pnpm check:serial");
+  expect(result.stderr).toBe("last line");
   expect(result.stdout).not.toContain("pnpm verify");
+});
+
+it("reports a missing pnpm executable as a failed command", () => {
+  const result = fixture("");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("ENOENT");
+});
+
+it.skipIf(process.platform === "win32")("forwards interrupts to grandchildren", () => {
+  const result = fixture(`
+    require("node:child_process").spawn(process.execPath, ["-e", \`
+      process.on("SIGINT", () => {
+        console.log("grandchild interrupted");
+        clearTimeout(deadline);
+      });
+      const deadline = setTimeout(() => process.exitCode = 1, 5000);
+      process.kill(\${process.ppid}, "SIGINT");
+    \`], { stdio: "inherit" });
+  `);
+  expect(result.status).toBe(130);
+  expect(result.stdout).toContain("grandchild interrupted");
+  expect(result.stdout).not.toContain("format:check");
 });
