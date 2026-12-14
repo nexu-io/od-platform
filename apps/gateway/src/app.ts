@@ -660,6 +660,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (options.shellDir) {
     const headers = {
       ...options.shellHeaders,
+      testGamePreview: Boolean(registry.gameTestPartition),
       assetArchive: options.assetArchive,
       releaseId: options.releaseId,
       ...(releaseAudience && {

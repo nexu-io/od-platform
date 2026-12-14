@@ -50,6 +50,61 @@ const publicPaths = new Map([
   ["/api/game/agent-runtimes", "/cloud-api/agent-runtimes"],
 ]);
 
+const templatePath = `/games/${mount.template}`;
+const card = `/api/game${templatePath}/card`;
+const preview = `/api/game${templatePath}/preview-url`;
+
+function publicTarget(incoming: URL) {
+  const { pathname, searchParams } = incoming;
+  if (pathname === card && !incoming.search)
+    return new URL(`/cloud-api${templatePath}/card`, GAME_TEST_SERVICE);
+  if (pathname === preview) {
+    const warm = searchParams.get("warm");
+    if (
+      searchParams.get("kind") !== "template" ||
+      searchParams.get("templatePublicationId") !== mount.publication ||
+      (warm !== null && warm !== "1") ||
+      searchParams.size !== (warm ? 3 : 2)
+    )
+      return;
+    const target = new URL(`/cloud-api${templatePath}/preview-url`, GAME_TEST_SERVICE);
+    target.searchParams.set("kind", "template");
+    target.searchParams.set("templatePublicationId", mount.publication);
+    if (warm) target.searchParams.set("warm", warm);
+    return target;
+  }
+  const path = publicPaths.get(pathname);
+  if (!path) return;
+  const target = new URL(path, GAME_TEST_SERVICE);
+  for (const name of ["limit", "offset", "cursor", "locale", "category", "sort"]) {
+    const value = searchParams.get(name);
+    if (value !== null) target.searchParams.set(name, value);
+  }
+  return target;
+}
+
+function matchesTemplate(pathname: string, value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const data = value as Record<string, unknown>;
+  if (pathname === card)
+    return (
+      data.id === mount.template &&
+      data.source === "template" &&
+      data.status === "published" &&
+      data.templatePublicationId === mount.publication
+    );
+  if (data.kind !== "template" || data.isolated !== true || typeof data.url !== "string")
+    return false;
+  const url = new URL(data.url);
+  return (
+    url.origin === mount.previewOrigin &&
+    !url.username &&
+    !url.password &&
+    url.pathname.startsWith(`/motion-api${templatePath}/play/`) &&
+    url.searchParams.get("templatePublicationId") === mount.publication
+  );
+}
+
 export async function readTestGame(
   request: Request,
   upstream: (request: Request) => Promise<Response>,
@@ -57,14 +112,9 @@ export async function readTestGame(
   observe: { start(): void; finish(result: Response | null): void },
 ) {
   const incoming = new URL(request.url);
-  const path = publicPaths.get(incoming.pathname);
   const headers = { "Cache-Control": "no-store" };
-  if (!path || request.method !== "GET") return new Response(null, { status: 404, headers });
-  const target = new URL(path, GAME_TEST_SERVICE);
-  for (const name of ["limit", "offset", "cursor", "locale", "category", "sort"]) {
-    const value = incoming.searchParams.get(name);
-    if (value !== null) target.searchParams.set(name, value);
-  }
+  const target = request.method === "GET" && publicTarget(incoming);
+  if (!target) return new Response(null, { status: 404, headers });
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), timeout);
   observe.start();
@@ -84,7 +134,14 @@ export async function readTestGame(
       await result.body?.cancel();
       return new Response(null, { status: result.status >= 400 ? result.status : 502, headers });
     }
-    return new Response(result.body, {
+    let body: typeof result.body | string = result.body;
+    if (incoming.pathname === card || incoming.pathname === preview) {
+      const data = await result.json();
+      if (!matchesTemplate(incoming.pathname, data))
+        return new Response(null, { status: 502, headers });
+      body = JSON.stringify(data);
+    }
+    return new Response(body, {
       status: result.status,
       headers: {
         ...headers,

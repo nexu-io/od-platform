@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import mount from "../../../registry/game-mount.json" with { type: "json" };
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
@@ -56,13 +57,17 @@ it("binds independent App generations across two gateways and retains both Game 
     change,
   );
   await gameWriter.compareAndSwap(0, state, change);
-  const gateway = (motionPointer = fileCurrentReader(motionWriter)) =>
+  const gateway = (motionPointer = fileCurrentReader(motionWriter), mounted = false) =>
     createGateway({
       deployment: "test",
       registry: {
         ...registry,
-        products: [...registry.products, { name: "game", serviceUrl: "http://game.example" }],
+        products: [
+          ...registry.products,
+          { name: "game", serviceUrl: mounted ? mount.serviceUrl : "http://game.example" },
+        ],
         appDelivery: ["game"],
+        ...(mounted && { gameTestPartition: "game-mount-probe" }),
       },
       shellDir,
       motionStore,
@@ -95,6 +100,27 @@ it("binds independent App generations across two gateways and retains both Game 
     );
   };
   await verify(1, b.version);
+  const fixed = gateway(undefined, true);
+  const navigation = { headers: { accept: "text/html" } };
+  const marker = `<meta name="${mount.previewMeta}" content="${mount.previewOrigin}">`;
+  for (const path of [
+    "/studios/game/play/catch-goose-3d",
+    "/studios/game",
+    "/game/app",
+    "/?page=game&game=catch-goose-3d",
+  ]) {
+    expect(await (await fixed.request(path, navigation)).text()).toContain(marker);
+    expect(await (await replicas[0]!.request(path, navigation)).text()).not.toContain(marker);
+  }
+  for (const path of [
+    "/motion/explore",
+    "/studios/game/shorts",
+    "/studios/game/arcade",
+    "/studios/game/text-to-video",
+    "/game/app/other",
+  ]) {
+    expect(await (await fixed.request(path, navigation)).text()).not.toContain(marker);
+  }
   const rollbackStarted = performance.now();
   await gameWriter.compareAndSwap(1, { ...state, stable: a.version }, change);
   await vi.waitFor(() => verify(2, a.version), { timeout: 5000, interval: 50 });
