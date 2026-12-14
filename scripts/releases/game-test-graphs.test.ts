@@ -1,7 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { createGateway } from "../../apps/gateway/src/app.ts";
+import { parseRegistry } from "../../apps/gateway/src/registry.ts";
+import { FilePointerStore } from "../../apps/gateway/src/pointers/file.ts";
+import { body, documentHost, fileCurrentReader, writeJson } from "../lib/motion-release-fixture.ts";
+import { checkArchiveReceipt } from "./test-archive.ts";
 import { tempDirectory } from "../lib/temp-directory.ts";
 import { buildGameFixtures, gameFixtures } from "./game-test-graphs.ts";
 
@@ -104,24 +109,23 @@ if (op === "get-object") {
 `,
     { mode: 0o755 },
   );
-  return (overrides = {}) =>
-    spawnSync(
-      process.execPath,
-      ["scripts/releases/game-test-archive.ts", join(root, "build"), source],
-      {
-        encoding: "utf8",
-        env: {
-          PATH: `${root}:${fixtures}:${dirname(process.execPath)}:/usr/bin:/bin`,
-          FIXTURE_SIGNER: signer,
-          FIXTURE_SOURCE: source,
-          FIXTURE_ROLE: publisher,
-          AWS_ACCESS_KEY_ID: "fixture",
-          AWS_SECRET_ACCESS_KEY: "fixture",
-          AWS_SESSION_TOKEN: "fixture",
-          ...overrides,
-        },
+  return (
+    overrides = {},
+    args = ["scripts/releases/game-test-archive.ts", join(root, "build"), source],
+  ) =>
+    spawnSync(process.execPath, args, {
+      encoding: "utf8",
+      env: {
+        PATH: `${root}:${fixtures}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        FIXTURE_SIGNER: signer,
+        FIXTURE_SOURCE: source,
+        FIXTURE_ROLE: publisher,
+        AWS_ACCESS_KEY_ID: "fixture",
+        AWS_SECRET_ACCESS_KEY: "fixture",
+        AWS_SESSION_TOKEN: "fixture",
+        ...overrides,
       },
-    );
+    });
 }
 
 it("checks both descriptors, files, builder SHA and role before the first write", async () => {
@@ -136,7 +140,7 @@ it("checks both descriptors, files, builder SHA and role before the first write"
   ])
     expect(archive(overrides).stderr).toContain("provenance verification failed");
   expect(archive({ FIXTURE_ROLE: publisher.replace("test", "staging") }).stderr).toContain(
-    "dedicated Test Game",
+    "dedicated Test publisher",
   );
   for (const path of ["files/App.js", "release.json"]) {
     const file = join(build, "N", path);
@@ -170,3 +174,158 @@ it("reads back every create or collision and never overwrites mismatched bytes",
   expect(archive().stderr).toContain("archive digest mismatch");
   expect(readFileSync(existing, "utf8")).toBe("changed");
 }, 15_000);
+
+it("publishes signed multi-file graphs, switches two Test gateways and keeps old assets", async () => {
+  using temp = tempDirectory("test-app-delivery-");
+  const root = temp.path;
+  const store = join(root, "game");
+  const build = join(root, "dist");
+  const shellDir = join(root, "shell");
+  const registryFile = join(root, "registry.json");
+  await documentHost(shellDir);
+  await writeJson(registryFile, {
+    products: [
+      { name: "motion", serviceUrl: "http://motion.example" },
+      { name: "game", serviceUrl: "http://game.example" },
+    ],
+    appDelivery: ["game"],
+  });
+  mkdirSync(join(build, ".vite"), { recursive: true });
+  mkdirSync(join(build, "assets"));
+  await writeJson(join(build, ".vite/manifest.json"), {
+    app: { file: "App.js", isEntry: true, css: ["assets/game.css"] },
+  });
+  await writeJson(join(build, ".vite/game.json"), {
+    manifest: { ...body.manifest, name: "game" },
+    shared: body.shared,
+  });
+  writeFileSync(join(build, "App.js"), 'export const mount = () => import("./assets/lazy.js");');
+  writeFileSync(join(build, "assets/game.css"), ".game { color: red }");
+  const exec = fakeArchive(root);
+  const run = (args: string[], overrides = {}) =>
+    exec({ FIXTURE_SIGNER: "build-test-app", ...overrides }, [
+      "scripts/releases/motion-release.ts",
+      ...args,
+      "--app",
+      "game",
+      "--store",
+      store,
+      "--registry",
+      registryFile,
+      "--host",
+      shellDir,
+    ]);
+  const ok = (args: string[]) => {
+    const result = run(args);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    return result.stdout.trim();
+  };
+  const scope = ["--environment", "test"];
+  const prepare = (label: string) => {
+    const sha = label.repeat(40);
+    const dir = join(root, label);
+    writeFileSync(join(build, "assets/lazy.js"), label);
+    const version = ok(["pack", "--build", build, "--artifact", dir, "--source", sha]);
+    const installArgs = ["install", ...scope, "--artifact", dir];
+    expect(run(installArgs, { FIXTURE_SIGNER: signer }).status).toBe(1);
+    expect(ok(installArgs)).toBe(version);
+    const release = JSON.parse(readFileSync(join(dir, "release.json"), "utf8"));
+    const args = ["archive", "--to", version, "--builder", source, "--source", sha];
+    return { version, sha, release, args };
+  };
+  const previous = prepare("b");
+  for (const overrides of [
+    { FIXTURE_ROLE: publisher.replace("game", "other") },
+    { FIXTURE_SOURCE: previous.sha },
+    { FIXTURE_ATTESTATION: "unsigned" },
+  ])
+    expect(run([...previous.args, ...scope], overrides).status).toBe(1);
+  expect(run([...previous.args, "--environment", "prod"]).status).toBe(1);
+  expect(run([...previous.args.slice(0, -1), source, ...scope]).stderr).toContain("product source");
+  expect(existsSync(join(root, "calls"))).toBe(false);
+  expect(run([...previous.args, ...scope], { FIXTURE_DENY: "1" }).status).toBe(1);
+  expect(existsSync(join(root, "app-releases/test/game", previous.version, "release.json"))).toBe(
+    false,
+  );
+  const publish = async ({ args, release, version }: ReturnType<typeof prepare>) => {
+    await expect(checkArchiveReceipt(store, release)).rejects.toThrow("ENOENT");
+    expect(ok([...args, ...scope])).toBe(version);
+    await checkArchiveReceipt(store, release);
+    expect(readFileSync(join(root, "calls"), "utf8").trim().split("\n").slice(-2)).toEqual(
+      ["put-object", "get-object"].map(
+        (op) => op + " app-releases/test/game/" + version + "/release.json",
+      ),
+    );
+    return version;
+  };
+  const a = await publish(previous);
+  const b = await publish(prepare("c"));
+  const activate = (generation: string, from: string, to: string) => [
+    "activate",
+    ...scope,
+    "--expect-generation",
+    generation,
+    "--expect",
+    from,
+    "--to",
+    to,
+    "--fallback",
+    a,
+    "--actor",
+    "operator",
+    "--approval",
+    "test",
+    "--reason",
+    "switch",
+  ];
+  const initial = activate("0", "b4", b);
+  const table = ["--table", "refly-test-od-release-pointers", "--region", "us-east-1"];
+  expect(run([...initial, ...table]).stderr).toContain("dedicated Test publisher");
+  expect(run([...initial, ...table.slice(0, -1), "us-west-2"]).stderr).toContain(
+    "fixed Test pointer",
+  );
+  ok(initial);
+  expect(run(initial).status).toBe(1);
+  const pointer = new FilePointerStore(store, { environment: "test", app: "game" });
+  const gateways = [1, 2].map(() =>
+    createGateway({
+      deployment: "test",
+      shellDir,
+      registry: parseRegistry(readFileSync(registryFile, "utf8")),
+      appPointers: new Map([["game", fileCurrentReader(pointer)]]),
+      appArchive: async (_request, path) => {
+        const file = join(root, path);
+        if (!existsSync(file)) return new Response(null, { status: 404 });
+        const bytes = readFileSync(file);
+        return new Response(bytes, { headers: { "content-length": String(bytes.length) } });
+      },
+    }),
+  );
+  const verify = async (version: string) => {
+    for (const gateway of gateways) {
+      const page = await gateway.request("/game/app/");
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain(`"@od/game":"/__od/releases/game/${version}/App.js"`);
+      expect(html).toContain(`/__od/releases/game/${version}/assets/game.css`);
+    }
+  };
+  await verify(b);
+  ok(activate("1", b, a));
+  await vi.waitFor(() => verify(a), { timeout: 5000 });
+  for (const gateway of gateways) {
+    expect(await (await gateway.request("/__od/registry")).json()).toEqual({
+      products: [{ name: "motion" }, { name: "game" }],
+    });
+    expect((await gateway.request("/__od/game-fixture/v1/app.mjs")).status).toBe(404);
+    for (const [version, expected] of [
+      [a, "b"],
+      [b, "c"],
+    ]) {
+      const base = "/__od/releases/game/" + version + "/";
+      expect(await (await gateway.request(base + "assets/lazy.js")).text()).toBe(expected);
+      expect((await gateway.request(base + "release.json")).status).toBe(404);
+    }
+  }
+}, 30_000);

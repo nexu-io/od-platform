@@ -755,7 +755,7 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
     );
   const unsignedGame = installGame(game.artifactDir, "test", "ci");
   expect(unsignedGame.status).toBe(1);
-  expect(unsignedGame.stderr).toContain("No trusted build workflow");
+  expect(unsignedGame.stderr).toContain("App release provenance verification failed");
   expect(installGame(stagingGame.artifactDir, "staging", "publish-staging-release").status).toBe(0);
   const stagingDesignBody = {
     ...designBody,

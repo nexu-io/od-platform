@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import testApps from "../../registry/test-app-builds.json" with { type: "json" };
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../registry/motion-delivery.ts";
 import { STAGING_ENV } from "../../registry/staging-release.ts";
@@ -22,8 +23,10 @@ function trustedSigner(
   if (app === "design") return "publish-design-test";
   if (app === GAME_PRODUCT && environment === "test") {
     const fixture = gameFixtures.find(({ graph }) => graph === release.version);
-    if (fixture && fileSha256(descriptor) === fixture.descriptor) return "build-game-test";
+    if (fixture)
+      return fileSha256(descriptor) === fixture.descriptor ? "build-game-test" : undefined;
   }
+  if (environment === "test" && Object.hasOwn(testApps, app)) return "build-test-app";
 }
 
 export async function verifyReleaseAttestation(

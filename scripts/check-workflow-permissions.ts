@@ -9,6 +9,7 @@ const index = ["contents"];
 const oidc = ["id-token"];
 const writes = new Map<string, string[]>([
   ["build-game-test.yml/build", attest],
+  ["build-test-app.yml/attest", attest],
   ["ci.yml/attest-motion", attest],
   ["archive-contract-index.yml/archive", index],
   ["archive-gateway-assets.yml/archive", oidc],
@@ -173,6 +174,7 @@ function trustedEvents(name: string, events: string[], on: unknown) {
   }
   const eventsByWorkflow = new Map([
     ["build-game-test.yml", ["workflow_dispatch"]],
+    ["build-test-app.yml", ["workflow_dispatch"]],
     ["ci.yml", ["push", "pull_request", "merge_group"]],
     ["pr-preview-build.yml", ["workflow_dispatch"]],
     ["pr-preview-revoke.yml", ["workflow_dispatch", "schedule"]],
