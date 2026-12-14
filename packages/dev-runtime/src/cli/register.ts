@@ -26,6 +26,20 @@ const trackingOwners = new Map([
 ]);
 type Claims = { owner: string | null; path: string }[];
 
+function normalized(path: string) {
+  return path.toLowerCase().replace(/\/+$/, "") || "/";
+}
+
+function contains(prefix: string, path: string) {
+  return prefix === "/" || prefix === path || path.startsWith(prefix + "/");
+}
+
+function overlaps(a: string, b: string) {
+  const left = normalized(a);
+  const right = normalized(b);
+  return contains(left, right) || contains(right, left);
+}
+
 function checkRedirects(sections: RedirectTable["sections"], product: Registration, base: string) {
   for (const section of sections) {
     if (section.unlessEnabled === product.name) continue;
@@ -33,32 +47,26 @@ function checkRedirects(sections: RedirectTable["sections"], product: Registrati
       ...section.rules.map(({ from }) => from),
       ...Object.keys(section.productBookmarks ?? {}),
     ];
+    const own = section.product === product.name;
+    const prefixes = [];
     for (const source of sources) {
       if (source === "/") continue;
-      const prefix = source.split(/\/[:*]/u, 1)[0] || "/";
-      const own = section.product === product.name;
+      const literal = source.split(/\/[:*]/u, 1)[0] || "/";
+      const prefix = normalized(literal);
+      prefixes.push(prefix);
       // A literal nested mount takes precedence over a less specific legacy pattern.
-      const fallback = prefix !== source && base.startsWith(prefix + "/");
+      const fallback = literal !== source && normalized(base).startsWith(prefix + "/");
       if (!own && !fallback && overlaps(prefix, base))
         throw new Error(`path conflict: ${base} overlaps ${source} (${section.product})`);
-      for (const path of product.legacyRoutes) {
-        if (overlaps(prefix, path) && !(own && path === prefix))
-          throw new Error(`path conflict: ${path} overlaps ${source} (${section.product})`);
-      }
+    }
+    for (const path of product.legacyRoutes) {
+      if (own && prefixes.some((prefix) => prefix !== "/" && contains(prefix, normalized(path))))
+        continue;
+      const conflict = prefixes.find((prefix) => overlaps(prefix, path));
+      if (conflict)
+        throw new Error(`path conflict: ${path} overlaps ${conflict} (${section.product})`);
     }
   }
-}
-
-function overlaps(a: string, b: string) {
-  const left = a.toLowerCase();
-  const right = b.toLowerCase();
-  return (
-    left === "/" ||
-    right === "/" ||
-    left === right ||
-    left.startsWith(right + "/") ||
-    right.startsWith(left + "/")
-  );
 }
 
 function claim(claims: Claims, owner: string, path: string) {
