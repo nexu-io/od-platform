@@ -1,0 +1,158 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { productBasePath } from "@opendesignai/contracts";
+import { generateRegistration, registrationDraft } from "./register.ts";
+
+vi.mock(import("@opendesignai/contracts"), async (load) => {
+  const actual = await load();
+  const mounts = new Map([["game", "/studios/game"]]);
+  const base = (name: string) => mounts.get(name) ?? actual.productBasePath(name);
+  return {
+    ...actual,
+    productBasePath: base,
+    isProductRoute: (name: string, path: string) =>
+      path === base(name) || path.startsWith(base(name) + "/"),
+  };
+});
+
+let root: string;
+function write(path: string, data: unknown) {
+  const file = join(root, path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(data));
+  return file;
+}
+function product(name: string) {
+  const repo = "fixture/" + name;
+  return {
+    name,
+    repo,
+    appId: name + "-cloud",
+    owner: ["fixture"],
+    aliases: { sourceProduct: name, clientSource: name, hostFamily: name, od_origin: name },
+    tier: "L0",
+    pin: {
+      repo,
+      commit: "a".repeat(40),
+      package: name,
+      version: "1.0.0",
+      integrity: "sha512-" + "a".repeat(86) + "==",
+    },
+    delivery: "import-map",
+    env: {},
+    session: {},
+    legacyRoutes: [],
+    smoke: {
+      routes: [productBasePath(name)],
+      firstLoadBudget: { gzip: 10000 },
+    },
+    kase: {},
+  };
+}
+const game = product("game");
+const manifest = {
+  specVersion: "1",
+  name: "game",
+  title: "Game",
+  version: "1.0.0",
+  od: { kind: "product", capabilities: [], app: { mount: { expose: "./App", version: "1" } } },
+};
+const sections = [
+  { product: "motion", rules: [{ from: "/studios/:studioId", to: "/motion/studios/:studioId" }] },
+  {
+    product: "motion",
+    unlessEnabled: "game",
+    rules: [{ from: "/studios/game/*", to: "/motion/studios/game/*" }],
+  },
+  {
+    product: "game",
+    rules: [
+      { from: "/game/*", to: "/studios/game/*" },
+      { from: "/studios/game/old", to: "/studios/game" },
+    ],
+  },
+];
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "od-mount-"));
+  for (const path of [
+    "registry/products.json",
+    "compose/registry.motion.json",
+    "deploy/registry.local.json",
+  ])
+    write(path, { products: [] });
+  write("registry/contract-index.json", { producers: {} });
+  write("registry/migration.json", { paths: [], prefixes: [], legacyApiSegments: [] });
+  write("registry/redirects.json", { sections });
+  write("compose/apps.generated.json", generateRegistration(root));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function draft(data: object) {
+  write("candidate/product.json", data);
+  return registrationDraft(root, write("candidate/open-design.json", manifest));
+}
+
+it("admits the bound subtree alongside its own redirects and the generic studio fallback only once", () => {
+  expect(draft(game)).toMatchObject({ after: { apps: { game: { appId: game.appId } } } });
+  write("products/game/product.json", game);
+  write("compose/apps.generated.json", generateRegistration(root));
+  expect(() => draft(game)).toThrow("name conflict");
+});
+
+it("reserves other studio IDs, services, product names and explicit foreign claims", () => {
+  for (const path of [
+    "/studios",
+    "/studios/other",
+    "/studios/gamemaker",
+    "/STUDIOS/Other",
+    "/settings",
+  ])
+    expect(() => draft({ ...game, legacyRoutes: [path] })).toThrow("path conflict");
+  write("registry/redirects.json", {
+    sections: [
+      ...sections,
+      { product: "other", rules: [{ from: "/studios/game/editor", to: "/other" }] },
+    ],
+  });
+  expect(() => draft(game)).toThrow("path conflict");
+  write("registry/redirects.json", { sections });
+  write("registry/products.json", { products: [], services: { api: "/studios/game/api" } });
+  expect(() => draft(game)).toThrow("path conflict");
+  write("registry/products.json", { products: [{ name: "game" }] });
+  expect(() => draft(game)).toThrow("identity conflict");
+});
+
+it("rejects duplicate App IDs, alias collisions and unrelated products claiming a redirect owner's name", () => {
+  const alpha = product("alpha");
+  write("products/alpha/product.json", alpha);
+  write("compose/apps.generated.json", generateRegistration(root));
+  expect(() => draft({ ...game, appId: alpha.appId })).toThrow("appId conflict");
+  for (const od_origin of ["alpha", "motion", "opengame", "api"])
+    expect(() => draft({ ...game, aliases: { ...game.aliases, od_origin } })).toThrow(
+      "identity conflict",
+    );
+  write("products/alpha/product.json", {
+    ...alpha,
+    aliases: { ...alpha.aliases, hostFamily: "game" },
+  });
+  expect(() => generateRegistration(root)).toThrow("identity conflict");
+});
+
+it("keeps historical tracking IDs exclusive to their source product and out of App IDs", () => {
+  const alpha = product("alpha");
+  const aliases = { ...game.aliases, sourceProduct: "opengame" };
+  write("products/game/product.json", { ...game, aliases });
+  expect(generateRegistration(root).apps.game?.sourceProduct).toBe(aliases.sourceProduct);
+  write("registry/products.json", { products: [{ name: aliases.sourceProduct }] });
+  expect(() => generateRegistration(root)).toThrow("identity conflict");
+  write("registry/products.json", { products: [] });
+  write("products/alpha/product.json", {
+    ...alpha,
+    aliases: { ...alpha.aliases, sourceProduct: aliases.sourceProduct },
+  });
+  expect(() => generateRegistration(root)).toThrow("identity conflict");
+  write("products/alpha/product.json", { ...alpha, appId: aliases.sourceProduct });
+  expect(() => generateRegistration(root)).toThrow("appId conflict");
+});

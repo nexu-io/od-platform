@@ -93,8 +93,11 @@ the shape has not yet been finalized by T1-02). Example fields:
 
 The manifest name and version must match; the manifest tracking product must
 match sourceProduct. A product's base route and legacy claims may not overlap
-another product or an existing reserved platform path. Legacy claims are
-reserved for review, not installed as redirects. The four alias fields are
+another product or an existing reserved platform path. Derive smoke routes
+from the product binding. A literal nested mount takes precedence over a
+broader parameterized redirect. A redirect section can identify its own
+product before registration, but cannot reserve another product's mount.
+Legacy claims are reserved for review, not installed as redirects. The four alias fields are
 explicit and never inferred as billing credentials. Do not put credentials
 in any of these files. A service URL must be HTTP(S), without userinfo, query
 or fragment; only an approved environment with a service URL enables a
@@ -170,7 +173,8 @@ Use the [Game manifest fixture](../packages/contracts/smoke/external-product/gam
 as a starting point, not a registration. Replace its fixture version with the
 actual package version and export `./App` and `./open-design.json`. The product
 ID is `game`; `opengame` is its analytics alias, not a separate API or session
-namespace. Review the actual required and optional capabilities with the owner.
+namespace. In a registration, use that alias only for `aliases.sourceProduct`
+and choose a distinct appId. Review the actual required and optional capabilities with the owner.
 
 The hosted entry receives `mount(el, ctx)`; use `ctx.basePath` as the router
 basename (do not infer it from the API or analytics ID). The sample link only

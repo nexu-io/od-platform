@@ -2,7 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { isProductRoute, isInAppPath } from "@opendesignai/contracts";
+import { isProductRoute, isInAppPath, productBasePath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
@@ -111,7 +111,11 @@ export function serveShell<E extends Env>(
   readers?: ReadonlyMap<string, MotionStartupReader>,
 ): MiddlewareHandler<E> {
   const products = new Set(registry.products.map(({ name }) => name));
-  const redirects = compileRedirects(redirectTable as RedirectTable, (name) => products.has(name));
+  const redirects = compileRedirects(
+    redirectTable as RedirectTable,
+    (name) => products.has(name),
+    productBasePath,
+  );
   return async (c, next) => {
     const started = performance.now();
     const path = c.req.path;

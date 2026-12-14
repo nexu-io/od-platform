@@ -5,6 +5,7 @@ import {
   isInAppPath,
   productApiPrefix,
   productBinding,
+  productBasePath,
   type BillingSummary,
   type CheckoutRequest,
   type HostCapabilityProvider,
@@ -129,8 +130,10 @@ export function createShell(options: ShellOptions): Shell {
   const viewProbe = options.viewDataset && createViewProbe(options.history, options.viewDataset);
   const guards = createLeaveGuards(options.ask);
   const productsByName = new Map(products.map((product) => [product.name, product]));
-  const redirects = compileRedirects(redirectTable as RedirectTable, (product) =>
-    productsByName.has(product),
+  const redirects = compileRedirects(
+    redirectTable as RedirectTable,
+    (product) => productsByName.has(product),
+    productBasePath,
   );
   const storageSettings = new Map(
     products.flatMap(({ name, manifest }) =>
