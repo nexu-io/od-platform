@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { tempDirectory } from "./lib/temp-directory.ts";
@@ -48,19 +48,32 @@ it("times each local step and keeps advisory failures out of the result", () => 
     const [step, ...args] = process.argv.slice(2);
     if (step === "test") {
       console.log(args.join(" "));
+      const file = args.find(a => a.startsWith("--outputFile=")).slice(13);
+      const result = { name: process.cwd() + "/case.test.ts", status: "passed", startTime: 10, endTime: 22 };
+      const duplicate = { ...result, name: "duplicate.ts" };
+      require("node:fs").writeFileSync(file, JSON.stringify({ success: true, testResults: [
+        result, duplicate, duplicate, { ...result, name: "../outside.ts" },
+        { ...result, name: "failed.ts", status: "failed" }
+      ] }));
     }
     if (step === "exec") {
       const sample = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-      console.log(args.slice(0, 3).join(" "), Object.keys(sample.metrics).toSorted().join(","));
+      console.log(args.join(" "), sample.profile, sample.load, sample.metrics["file/case.test.ts"]);
+      console.log(Object.keys(sample.metrics).toSorted().join(","));
       process.exitCode = 9;
     }`);
   expect(result.status).toBe(0);
   expect(result.stdout).toContain(
     "--reporter=default --reporter=./scripts/check-json-reporter.ts --outputFile=",
   );
+  const output = /--outputFile=(.+)/.exec(result.stdout)?.[1];
+  expect(output).toBeTruthy();
+  expect(existsSync(output!)).toBe(false);
+  expect(result.stdout).toContain("od-harness perf report - od-platform-full-parallel-warm/");
+  expect(result.stdout).toMatch(process.platform === "win32" ? /unknown 12/ : /(normal|busy) 12/);
   const ids = serial.map((command) => "command/" + command.split(" ")[1]);
   expect(result.stdout).toContain(
-    "od-harness perf report " + [...ids, "command/check"].toSorted().join(","),
+    [...ids, "command/check", "file/case.test.ts"].toSorted().join(","),
   );
   expect(result.stderr).toContain("report unavailable");
 });

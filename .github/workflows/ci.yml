@@ -41,6 +41,8 @@ jobs:
         pnpm knip
 
   harness-history:
+    # Run only after the reusable workflow validates the harness source and binary.
+    needs: harness-gates
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     continue-on-error: true

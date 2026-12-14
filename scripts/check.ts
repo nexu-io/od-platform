@@ -1,8 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { createInterface } from "node:readline";
+import type { JsonTestResults } from "vitest/node";
 import { npmExecPath, runningInCi } from "./lib/env.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
@@ -32,7 +34,32 @@ function prepareReport() {
 const report = prepareReport();
 const vitest = report && join(report.path, "vitest.json");
 const started = performance.now();
-const load = (loadavg()[0] ?? 0) >= availableParallelism() ? "busy" : "normal";
+const load = windows
+  ? "unknown"
+  : (loadavg()[0] ?? 0) >= availableParallelism()
+    ? "busy"
+    : "normal";
+
+function recordFiles(file: string) {
+  try {
+    const root = realpathSync.native(".");
+    const results: JsonTestResults = JSON.parse(readFileSync(file, "utf8"));
+    if (!results.success) return;
+    const seen = new Set<string>();
+    for (const test of results.testResults) {
+      if (test.status !== "passed" || !(test.startTime > 0 && test.endTime > test.startTime))
+        continue;
+      const path = relative(root, test.name);
+      if (!path || isAbsolute(path) || path.startsWith(".." + sep)) continue;
+      const id = "file/" + path.split(sep).join("/");
+      if (seen.has(id)) delete metrics[id];
+      else metrics[id] = test.endTime - test.startTime;
+      seen.add(id);
+    }
+  } catch {
+    console.warn("Performance: could not import Vitest timings.");
+  }
+}
 
 function showTimings() {
   const profile = [
@@ -43,16 +70,8 @@ function showTimings() {
     "node" + process.versions.node.split(".")[0],
   ].join("/");
   const runId = randomUUID();
-  const args = [
-    "exec",
-    "od-harness",
-    "perf",
-    "report",
-    "--profile",
-    profile,
-    "-",
-    ...(vitest ? [vitest] : []),
-  ];
+  if (vitest) recordFiles(vitest);
+  const args = ["exec", "od-harness", "perf", "report", "-"];
   const result = spawnSync(nodeCli ? process.execPath : pnpm, nodeCli ? [pnpm, ...args] : args, {
     input: JSON.stringify({ success: true, profile, run: runId, source: runId, load, metrics }),
     stdio: ["pipe", "inherit", "inherit"],
