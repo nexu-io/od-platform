@@ -60,6 +60,9 @@ function optional<T>(operation: () => T): T | undefined {
   }
 }
 
+export const sessionUnavailableMessage =
+  "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.";
+
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const api = sessionApi(options.product, options.auth);

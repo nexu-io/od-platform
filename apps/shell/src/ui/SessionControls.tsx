@@ -1,4 +1,5 @@
-import { useState, useSyncExternalStore } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
+import { sessionUnavailableMessage } from "../session/session.ts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { MotionHeaderIcon } from "./motion-header-icons.tsx";
 
@@ -10,12 +11,14 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
     session.snapshot,
   );
   const [retrying, setRetrying] = useState(false);
+  const status = useId();
   if (!session.configured || loading) return null;
   const statusMessage = message && t(message);
   const unavailable = account.state === "unavailable";
-  const unavailableMessage = t(
-    "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.",
-  );
+  const unavailableMessage = t(sessionUnavailableMessage);
+  const unavailableStatus = statusMessage
+    ? `${unavailableMessage} ${statusMessage}`
+    : unavailableMessage;
   const retry = async () => {
     setRetrying(true);
     try {
@@ -84,11 +87,13 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
       )}
       {unavailable && (
         <>
-          <span role="status" data-od-status="degraded" title={unavailableMessage}>
-            {unavailableMessage}
+          <span id={status} role="status" data-od-status="degraded" title={unavailableStatus}>
+            {unavailableStatus}
           </span>
           <button
             type="button"
+            title={unavailableMessage}
+            aria-describedby={status}
             data-menu-row={motion || undefined}
             disabled={busy || retrying}
             onClick={() => void retry()}
@@ -97,7 +102,7 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
           </button>
         </>
       )}
-      {statusMessage && (
+      {statusMessage && !unavailable && (
         <span role="status" title={statusMessage}>
           {statusMessage}
         </span>

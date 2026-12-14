@@ -254,6 +254,65 @@ test("keeps the sign-in entry and other products usable while the session servic
   await expect(signIn).toHaveCount(0);
 });
 
+test("leaves loading for the notice when the session request never answers", async ({
+  page,
+  upstream,
+}) => {
+  await page.clock.install();
+  const summary = `**${prefix}/account/summary*`;
+  const hung = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(summary, async (route) => {
+    hung.resolve();
+    await release.promise;
+    await route.abort("timedout");
+  });
+  try {
+    await page.goto("/alpha/explore");
+    await hung.promise;
+    await expect(page.getByLabel("Switch product")).toBeVisible();
+    const controls = page.locator(".od-session-controls");
+    await expect(controls).toHaveCount(0);
+
+    await page.clock.fastForward(15_000);
+    await expect(controls.getByRole("status")).toContainText("retry shortly");
+    await expect(controls.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
+    await expect(account(page)).toContainText('"state":"unavailable"');
+    expect(upstream.signedIn).toBe(false);
+  } finally {
+    release.resolve();
+  }
+});
+
+test("marks the collapsed account menu while the session service returns 503", async ({
+  page,
+  upstream,
+}) => {
+  const summary = `**${prefix}/account/summary*`;
+  await page.route(summary, (route) =>
+    route.fulfill({ status: 503, json: { errorCode: "service_unavailable" } }),
+  );
+  await page.goto("/alpha/explore?productHeader=account-menu");
+  const header = page.getByRole("banner", { name: "Alpha header" });
+  const trigger = header.getByRole("button", { name: "Account menu", exact: true });
+  await expect(trigger).toHaveAttribute("data-od-status", "degraded");
+  await expect(trigger).toHaveAttribute("title", /retry shortly/u);
+  await expect(trigger).toHaveAccessibleDescription(/retry shortly/u);
+  await expect(header.getByRole("status")).toHaveCount(0);
+
+  await trigger.click();
+  await expect(header.getByRole("status")).toContainText("retry shortly");
+  await expect(
+    header.getByRole("button", { name: "Sign in with OpenDesign", exact: true }),
+  ).toBeVisible();
+
+  upstream.signedIn = true;
+  await page.unroute(summary);
+  await header.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(trigger).not.toHaveAttribute("data-od-status");
+  await expect(trigger).toHaveAttribute("title", "Account menu");
+});
+
 test("shows workspace, balance and expired-session actions in the product account menu", async ({
   page,
   upstream,

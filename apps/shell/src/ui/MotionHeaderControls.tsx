@@ -1,5 +1,6 @@
 import { useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import type { CampaignView } from "../campaigns/runtime.ts";
+import { sessionUnavailableMessage } from "../session/session.ts";
 import { PricingEntry } from "./Campaigns.tsx";
 import { useShell, useShellLanguage } from "./context.ts";
 import { MotionAccountPreferences } from "./MotionAccountPreferences.tsx";
@@ -50,11 +51,16 @@ export function MotionHeaderControls({
   const { t } = useShellLanguage();
   const { account, billing, loading } = useSyncExternalStore(session.subscribe, session.snapshot);
   const menu = useId();
+  const degraded = useId();
   const panel = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const closeMenu = () => panel.current?.hidePopover?.();
   const signedIn = account.state === "signed-in";
   const needsSignIn = account.state === "reauth-required";
+  const unavailable =
+    session.configured && !loading && account.state === "unavailable"
+      ? t(sessionUnavailableMessage)
+      : undefined;
   const userName = account.user?.name?.trim() || account.user?.email?.trim() || t("Account");
   const initial =
     segmenter?.segment(userName)[Symbol.iterator]().next().value?.segment ??
@@ -79,10 +85,12 @@ export function MotionHeaderControls({
         type="button"
         className="od-motion-account-trigger om-nav-item om-account-trigger"
         aria-label={t("Account menu")}
-        title={t("Account menu")}
+        title={unavailable ?? t("Account menu")}
         aria-expanded={expanded}
         aria-controls={menu}
+        aria-describedby={unavailable && degraded}
         data-reauth={needsSignIn || undefined}
+        data-od-status={unavailable && "degraded"}
         popoverTarget={menu}
       >
         <span
@@ -118,6 +126,11 @@ export function MotionHeaderControls({
           )}
         </span>
       </button>
+      {unavailable && (
+        <span id={degraded} hidden>
+          {unavailable}
+        </span>
+      )}
       <div
         ref={panel}
         id={menu}

@@ -118,7 +118,7 @@
     height: 30px;
     padding: 0;
 
-    &[data-reauth]::after {
+    &:is([data-reauth], [data-od-status="degraded"])::after {
       content: "";
       position: absolute;
       inset: 2px 2px auto auto;
