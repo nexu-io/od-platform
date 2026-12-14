@@ -830,6 +830,12 @@ describe("gateway shell", () => {
   it.each([
     ["/motion/projects", "POST", "text/html"],
     ["/missing.js", "GET", "*/*"],
+    ["/models/seedream-5.5", "GET", "*/*"],
+    ["/models/seedream-5.5", "GET", "text/html;q=0"],
+    ["/models/seedream-5.5", "HEAD", "text/html"],
+    ["/models/seedream-5.5.js", "GET", "text/html"],
+    ["/models/missing.css", "GET", "text/html"],
+    ["/editor/scene-5.5", "GET", "text/html"],
     ["/motion/missing.css/", "HEAD", "text/html"],
     ["/assets/missing.js", "GET", "text/html"],
     ["/assets/missing.js/", "GET", "text/html"],
@@ -897,6 +903,27 @@ describe("gateway shell", () => {
     const response = await gateway().request("/design", { headers: accept });
     expect(response.status).toBe(200);
     expect(await response.text()).toContain(page);
+  });
+
+  it.each([
+    "/models/opendesign%3Agpt-image-2.6-flare?t=1&t=2&next=%2F",
+    "/models/opendesign%3Aseedream-5.5",
+    "/models/fal%3Aprovider%2Fvideo-2.1",
+    "/models/hub/fable-5.2",
+    "/model-hub/fable-5.2",
+  ])("serves versioned Motion bookmarks as HTML documents for %s", async (path) => {
+    const response = await gateway().request(path, { headers: accept });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("vary")).toContain("Accept");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe(page);
+  });
+
+  it("requires an enabled redirect owner for versioned model bookmarks", async () => {
+    const app = createGateway({ registry: { products: [{ name: "motion" }] }, shellDir });
+    const response = await app.request("/models/seedream-5.5", { headers: accept });
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain(page);
   });
 
   it("serves enabled product file-shaped document routes without swallowing asset misses", async () => {

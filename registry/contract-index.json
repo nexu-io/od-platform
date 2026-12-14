@@ -148,7 +148,7 @@
         "apps/gateway/src/response-headers.ts": "63eb2e94229322c3ca857026475b00fff081768753ed01fa2346d32749a991e9",
         "apps/gateway/src/session-observation.ts": "0e89ecc61cb66aec107f97e418d42d39e06c5e9039266ed068871327df066fc7",
         "apps/gateway/src/shell-csp.ts": "5e4b6dfe1c2e5b65174515b11e0776fd6f785f75c5890b399c99e474805cb215",
-        "apps/gateway/src/shell.ts": "50781e23889ef845c4a8f52cec0456e66e7d7ea4f366154eaf6335873276346c",
+        "apps/gateway/src/shell.ts": "7a21ae661587f52db9f38767712a0c7619875a7f0f352f1a3a820e6157dba8cb",
         "apps/gateway/src/statistics-consent-keys.ts": "959cf3e568956841639d36d0492c90b16a716f4bfdb50a3431b4948acffeb5b1",
         "apps/gateway/src/statistics-consent.ts": "b9ed6edacb45b7f919ee891f49898011680c0f9b120259a08534a1b0b5871369",
         "apps/gateway/src/traffic-drill.ts": "ba6d11198212fff7909c8ce57ea4e7a704e239c21004247de6638e8cbe569464",

@@ -155,13 +155,18 @@ export function serveShell<E extends Env>(
     let notFound = false;
     if (!file) {
       // A product-owned filename can be a document route, not a static asset.
+      const versionedModel =
+        redirect?.product === MOTION_PRODUCT &&
+        /^\/(?:models|model-hub)\//.test(redirect.rule) &&
+        /\d\.\d+(?:[-_][\w-]+)?\/?$/.test(documentPath);
+      const ownedRoute = productRoute || versionedModel;
       const productDocument =
-        productRoute &&
+        ownedRoute &&
         direct !== GAME_PRODUCT &&
         !documentPath.includes("//") &&
         c.req.method === "GET" &&
         acceptsHtml(c.req.header("Accept"));
-      if (extname(path) && productRoute) c.header("Vary", "Accept", { append: true });
+      if (extname(path) && ownedRoute) c.header("Vary", "Accept", { append: true });
       if (
         (extname(path) && !productDocument) ||
         (SHELL_ASSET_PATH.test(path) && !LEGACY_ASSETS_PAGE.test(path))
