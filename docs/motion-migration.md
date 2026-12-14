@@ -228,16 +228,20 @@ Shell URLs:
 | `/` (47, redirects to `/explore` today)     | `/`, redirecting to the registry's `home`, `/motion/explore` during the pilot | shell |
 
 Game bookmarks keep their query strings and fragments in both configurations.
-The table shows the base rules before the page-specific exceptions below.
+In this table a known page is `explore`, `editor`, `editor/:id`, `play` or `play/:slug`.
+In the two fallback rows, `*` excludes the roots, aliases and known pages listed above them.
 
-| Bookmark                 | Game enabled             | Game disabled, Motion enabled |
-| ------------------------ | ------------------------ | ----------------------------- |
-| `/game`                  | `/studios/game`          | `/motion/studios/game`        |
-| `/game/*`                | `/motion/studios/game/*` | `/motion/studios/game/*`      |
-| `/studios/game`          | `/studios/game`          | `/motion/studios/game`        |
-| `/studios/game/*`        | `/studios/game/*`        | `/motion/studios/game/*`      |
-| `/motion/studios/game`   | `/motion/studios/game`   | `/motion/studios/game`        |
-| `/motion/studios/game/*` | `/motion/studios/game/*` | `/motion/studios/game/*`      |
+| Bookmark                                    | Game enabled             | Game disabled, Motion enabled     |
+| ------------------------------------------- | ------------------------ | --------------------------------- |
+| `/game`                                     | `/studios/game`          | `/motion/studios/game`            |
+| `/studios/game`                             | `/studios/game`          | `/motion/studios/game`            |
+| `/game/app`, `/studios/game/app`            | `/studios/game`          | `/motion/studios/game/app`        |
+| Known page under `/game` or `/studios/game` | `/studios/game/<page>`   | `/motion/studios/game/<page>`     |
+| Known page under either app alias           | `/studios/game/<page>`   | `/motion/studios/game/app/<page>` |
+| `/game/*` (fallback)                        | `/motion/studios/game/*` | `/motion/studios/game/*`          |
+| `/studios/game/*` (fallback)                | `/motion/studios/game/*` | `/motion/studios/game/*`          |
+| `/motion/studios/game`                      | `/motion/studios/game`   | `/motion/studios/game`            |
+| `/motion/studios/game/*`                    | `/motion/studios/game/*` | `/motion/studios/game/*`          |
 
 With Game enabled, the shell maps the old `/game/app` link and a cached
 `/studios/game/app` redirect to the single mount. The root, explore, editor

@@ -198,7 +198,7 @@
         "registry/feature-tree.json": "3bfa037154b6f741606e7633e2f77b7e6562be1257b4eaae109c4f0e65bdadde",
         "registry/game-fixture.json": "8a3b19b7230115bc334fab1894ebb5bec61dec011980e6f15e6014808d1d4569",
         "registry/game-fixture.ts": "48104e675fc729bdda13186574df0786c94dceac95e718d068d8e874c0f6a1ac",
-        "registry/game-routing.ts": "30d3397255279f5f33cd2584d4ded86fb9e415cff03bea7322d45685ae2a0eaf",
+        "registry/game-routing.ts": "471d43ef78b6e8e5d3aa6c3d66bbd5f7fffb70965357e6f206934dab71696dc4",
         "registry/migration.json": "d1ba063f0d29a631aa9d7daa0fc47759458305b9329b7cbee4fde4785a78c574",
         "registry/motion-delivery.ts": "ebb560721ff3f45efc4c3e0ffac8b7e9b0be4104769cf301b88895f45d02d914",
         "registry/motion-route-startup.ts": "c07fb426890c8ad81be9051e3e2a094c14e8a0aac130d4a6ce82099e2d22ef38",

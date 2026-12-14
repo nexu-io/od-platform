@@ -18,7 +18,6 @@ export function gamePageTarget(path: string, base: string) {
   if (!root) return;
   const suffix = path.slice(root.length);
   if (!suffix || suffix === "/") return root === base ? path : base;
-  if (root === "/game" && /^\/editor\/?$/u.test(suffix)) return;
   if (/^\/(?:explore|editor(?:\/[\w~-]+)?|play(?:\/[\w~-]+)?)\/?$/u.test(suffix))
     return base + suffix;
 }

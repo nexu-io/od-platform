@@ -546,6 +546,10 @@ describe("createShell", () => {
 
   it.each([
     ["/studios/game/editor/p_1", "", "", null],
+    ["/game/editor", "?lang=en", "#new", "/studios/game/editor?lang=en#new"],
+    ["/game/editor/", "", "", "/studios/game/editor/"],
+    ["/studios/game/editor", "", "", null],
+    ["/studios/game/editor/", "", "", null],
     ["/studios/game", "", "", null],
     ["/game", "?game=id", "#play", "/studios/game?game=id#play"],
     ["/game/app/editor/p_1", "", "", "/studios/game/editor/p_1"],

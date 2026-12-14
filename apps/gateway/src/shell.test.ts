@@ -454,6 +454,8 @@ describe("gateway shell", () => {
     for (const path of [
       "/studios/game",
       "/game",
+      "/game/editor",
+      "/studios/game/editor",
       "/studios/game/play/saved",
       "/game/app/editor/id",
       "/studios/game/app/editor/id",

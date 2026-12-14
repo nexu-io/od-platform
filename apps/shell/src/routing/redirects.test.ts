@@ -6,6 +6,7 @@ import {
   RedirectTableError,
   compileRedirects,
   matchRedirect,
+  matchShellRedirect,
   type RedirectRule,
   type RedirectTable,
 } from "../../../../registry/shell-routes.ts";
@@ -348,10 +349,22 @@ describe("the redirect table (registry/redirects.json)", () => {
     );
     // Each row has an example in MIGRATION; the second table: /studios/game is Game's.
     expect(rows.slice(1).every(({ id }) => MIGRATION.some(([route]) => route === id))).toBe(true);
+    const active = compileRedirects(redirectTable, () => true, productBasePath);
     const motionFromRules = Object.fromEntries(motionRules.map(({ rule }) => [rule.from, rule.to]));
     for (const from of ["/game/*", "/studios/game/*"]) {
       const row = doc.split("\n").find((line) => line.startsWith(`| \`${from}\``));
-      expect(paths(row ?? "")).toEqual([from, fromRules[from] ?? from, motionFromRules[from]]);
+      const pathname = from.replace("*", "old-id");
+      const fallback = matchShellRedirect(
+        active,
+        { pathname, search: "", hash: "" },
+        isInAppPath,
+        pathname.startsWith(active.gameBase + "/"),
+      );
+      expect(paths(row ?? "")).toEqual([
+        from,
+        fallback?.to.replace("old-id", "*"),
+        motionFromRules[from],
+      ]);
     }
   });
 });
