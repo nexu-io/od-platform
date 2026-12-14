@@ -37,9 +37,9 @@ export interface ProductBinding {
   nav: ProductNavLink[];
 }
 
-const productMountPaths = new Map([["game", "/game/app"]]);
+const productMountPaths = new Map([["game", "/studios/game"]]);
 
-/** Mount basename: /game/app for Game, /<name> for other products. */
+/** Mount basename: /studios/game for Game, /<name> for other products. */
 export function productBasePath(name: string): string {
   return productMountPaths.get(name) ?? `/${name}`;
 }

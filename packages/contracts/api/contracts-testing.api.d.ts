@@ -84,7 +84,7 @@ interface FakeHostOptions {
   status?: Readonly<Partial<Record<CapabilityId, HostCapabilityStatus>>>;
   /** Highest manifest `specVersion` the fake host accepts; defaults to this package's. */
   specVersion?: string;
-  /** `MountContext.basePath`; defaults to `/<product>`, the only one a real shell uses. */
+  /** `MountContext.basePath`; defaults to `productBasePath(product)`. */
   basePath?: string;
   /** `MountContext.env`; defaults to `{ mode: "web", features: {} }`. */
   env?: Partial<RuntimeEnv>;

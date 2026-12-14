@@ -5,8 +5,10 @@ import motionManifest from "../examples/motion.open-design.json" with { type: "j
 import schemaJson from "../schema/product-manifest.v1.json" with { type: "json" };
 import { describeCapability, CAPABILITIES_V1 } from "./capabilities/catalog.ts";
 import { validateManifest, type ProductManifest } from "./manifest.ts";
+import { createFakeHost } from "./testing/fake-host.ts";
 import { negotiate } from "./negotiate.ts";
 import {
+  isProductRoute,
   productApiPrefix,
   productBasePath,
   productBinding,
@@ -108,7 +110,7 @@ describe("product binding", () => {
     };
     expect(productBinding(legacy)).toEqual({
       product: "game",
-      basePath: "/game/app",
+      basePath: "/studios/game",
       apiPrefix: "/api/game",
       trackingProduct: "game-web",
       storageSchemaVersion: 4,
@@ -130,13 +132,22 @@ describe("product binding", () => {
     };
     const [link] = productBinding(manifest).nav;
     expect(link).toEqual({
-      href: "/game/app/skills",
+      href: "/studios/game/skills",
       label: "Skills",
       label_i18n: { "zh-CN": "技能" },
     });
     expect(link?.label_i18n).not.toBe(labels);
   });
 
+  it("gives Game one exact nested basename in both real and fake hosts", () => {
+    const base = productBasePath("game");
+    expect(base).toBe("/studios/game");
+    expect(createFakeHost({ product: "game" }).context().basePath).toBe(base);
+    expect(resolveProductPath(base, "/")).toBe(base);
+    expect(isProductRoute("game", base + "/editor/id")).toBe(true);
+    for (const path of ["/game/app", "/studios/gamemaker", "/Studios/game"])
+      expect(isProductRoute("game", path)).toBe(false);
+  });
   it("formats base paths, API prefixes and paths inside a product", () => {
     expect(productBasePath("motion")).toBe("/motion");
     expect(productApiPrefix("game")).toBe("/api/game");
