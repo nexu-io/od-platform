@@ -1,4 +1,8 @@
 {
+  "ingressSubnets": [
+    { "network": "10.10.0.0", "prefix": 24 },
+    { "network": "10.10.1.0", "prefix": 24 }
+  ],
   "motionService": "http://openmotion-fixed-test-api.openmotion.svc.cluster.local",
   "audience": "opengame:fixed-test:cloud-api",
   "issuer": "od-platform:fixed-test:game-mount-1214"

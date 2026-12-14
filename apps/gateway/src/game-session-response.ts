@@ -52,10 +52,15 @@ export async function boundedJson(response: Response, limit: number): Promise<un
   try {
     for (;;) {
       const chunk = await reader.read();
-      if (chunk.done) return JSON.parse(text + decoder.decode());
-      bytes += chunk.value.byteLength;
-      if (bytes > limit) return;
-      text += decoder.decode(chunk.value, { stream: true });
+      try {
+        if (chunk.done) return JSON.parse(text + decoder.decode());
+        bytes += chunk.value.byteLength;
+        if (bytes > limit) return;
+        text += decoder.decode(chunk.value, { stream: true });
+      } catch (error) {
+        if (error instanceof SyntaxError || error instanceof TypeError) return;
+        throw error;
+      }
     }
   } finally {
     void reader.cancel().catch(() => undefined);

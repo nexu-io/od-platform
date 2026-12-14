@@ -137,8 +137,11 @@ port 8787 by default. Configure the probes and termination grace period in the d
 
 Leave all four settings unset for anonymous delivery. The gateway accepts the complete set
 only in Test on partition `game-mount-1214` with the pinned Game and Motion services and
-the Motion `om_session` binding. The Test load balancer must supply a single HTTPS protocol
-header from the ingress subnets `10.10.0.0/24` or `10.10.1.0/24`. Direct TLS is also accepted.
+the Motion `om_session` binding. The catalog and protected routes accept direct TLS or a single
+`X-Forwarded-Proto: https` header from a Test load balancer peer in the
+[registered ingress subnets](../../registry/game-session.json). These match the fixed Test
+gateway's `albIngressCidrs` in infra/apps. Health, external feed and runtime directory
+requests use the anonymous proxy regardless of the browser session or ingress protocol.
 
 | Setting                    | Default | Meaning                                                                           |
 | -------------------------- | ------- | --------------------------------------------------------------------------------- |

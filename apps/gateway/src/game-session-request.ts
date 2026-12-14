@@ -1,4 +1,6 @@
 import type { IncomingMessage } from "node:http";
+import { BlockList, isIP } from "node:net";
+import session from "../../../registry/game-session.json" with { type: "json" };
 import { isRecord } from "../../../registry/motion-delivery.ts";
 import { isDesignTestHost } from "./design-test.ts";
 import { failure, jsonMedia } from "./game-session-response.ts";
@@ -82,15 +84,16 @@ function canonicalSearch(raw: string | undefined, names: string[]) {
   if (sorted.size === query.size && search.length <= 2048) return "?" + search;
 }
 
+const ingress = new BlockList();
+for (const { network, prefix } of session.ingressSubnets) ingress.addSubnet(network, prefix);
+
 function trustedTransport(incoming: IncomingMessage, request: Request) {
   const peer = incoming.socket.remoteAddress;
   if (new URL(request.url).protocol === "https:")
     return "encrypted" in incoming.socket && incoming.socket.encrypted === true;
-  return (
-    !!peer &&
-    /^(?:::ffff:)?10\.10\.[01]\.\d{1,3}$/u.test(peer) &&
-    incoming.headersDistinct["x-forwarded-proto"]?.[0] === "https"
-  );
+  if (!peer || incoming.headersDistinct["x-forwarded-proto"]?.[0] !== "https") return false;
+  const family = isIP(peer);
+  return family !== 0 && ingress.check(peer, family === 6 ? "ipv6" : "ipv4");
 }
 
 function browserHeaders(incoming: IncomingMessage, request: Request, write: boolean) {
@@ -107,17 +110,10 @@ function browserHeaders(incoming: IncomingMessage, request: Request, write: bool
     if ((h[name]?.length ?? 0) > 1) return failure(400);
   }
   if (
-    ["x-od-game-assertion", "x-http-method-override", "x-method-override", "x-http-method"].some(
-      (name) => h[name] !== undefined,
-    )
-  )
-    return failure(400);
-  if (
     h.host?.[0] !== testHost ||
     !isDesignTestHost(request) ||
     !trustedTransport(incoming, request) ||
     (h["x-forwarded-proto"] && h["x-forwarded-proto"][0] !== "https") ||
-    (h["sec-fetch-site"] && h["sec-fetch-site"][0] !== "same-origin") ||
     ((write || h.origin) && h.origin?.[0] !== gameOrigin)
   )
     return failure(403);
@@ -144,20 +140,29 @@ export function admission(incoming: IncomingMessage | undefined, request: Reques
   const path = split < 0 ? raw : raw.slice(0, split);
   if (
     path !== new URL(request.url).pathname ||
-    !path.startsWith("/api/game/") ||
+    !path.startsWith("/") ||
     /%|\.\.|\/\/|\/$/u.test(path)
   )
     return failure(400);
-  const publicOnly = method === "GET" && anonymous.has(path);
+  if (!path.startsWith("/api/game/")) return failure(404);
+  if (
+    ["x-od-game-assertion", "x-http-method-override", "x-method-override", "x-http-method"].some(
+      (name) => incoming.headersDistinct[name] !== undefined,
+    )
+  )
+    return failure(400);
+  if (method === "GET" && anonymous.has(path)) return { public: true } as const;
   const names = fields(method, path);
-  if (!publicOnly && !names) return failure(404);
+  if (!names) return failure(404);
   const write = method !== "GET";
   const error = browserHeaders(incoming, request, write);
   if (error) return error;
   const cookie = sessionCookie(incoming.headersDistinct.cookie);
   if (cookie instanceof Response) return cookie;
-  if (publicOnly || (!cookie && path === catalog && !write)) return { public: true } as const;
-  const query = canonicalSearch(split < 0 ? undefined : raw.slice(split + 1), names ?? []);
+  if (!cookie && path === catalog && !write) return { public: true } as const;
+  const site = incoming.headersDistinct["sec-fetch-site"];
+  if (site && site[0] !== "same-origin") return failure(403);
+  const query = canonicalSearch(split < 0 ? undefined : raw.slice(split + 1), names);
   if (query === undefined) return failure(400);
   if (!cookie) return failure(401);
   return {
