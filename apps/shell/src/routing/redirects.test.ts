@@ -164,7 +164,9 @@ describe("the redirect table (registry/redirects.json)", () => {
         expect(at(compiled, "/studios/game")).toBe(target);
         expect(at(compiled, "/studios/shorts")).toBe("/motion/studios/shorts");
         expect(at(compiled, "/studios/game/hook")).toBe(`${target}/hook`);
-        expect(at(compiled, "/studios/game/arcade/level")).toBe(`${target}/arcade/level`);
+        expect(at(compiled, "/studios/game/arcade/level")).toBe(
+          enabled ? undefined : `${target}/arcade/level`,
+        );
       }
     },
   );
@@ -276,6 +278,20 @@ describe("the redirect table (registry/redirects.json)", () => {
       expect(() => compileStudio(target)).toThrow(RedirectTableError);
     }
     expect(at(compileStudio("/studios/game/:id/*"), "/old/../escape")).toBeUndefined();
+  });
+
+  it("validates every segment when a host prepends a studio namespace", () => {
+    const prefix = "/studio/studios/";
+    const compileWithPrefix = (to: string) =>
+      compileRedirects(
+        { sections: [{ product: "game", rules: [{ from: "/old", to }] }] },
+        () => true,
+        (name) => prefix + name,
+      );
+    expect(at(compileWithPrefix("/studio/studios/game").rules, "/old")).toBe(
+      "/studio/studios/game",
+    );
+    expect(() => compileWithPrefix("/studios/game")).toThrow(RedirectTableError);
   });
 
   it("refuses malformed rules", () => {

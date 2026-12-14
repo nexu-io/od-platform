@@ -559,7 +559,7 @@ show a recovery link, with the frame still available when the error was in a chi
 ## Two routers, one history
 
 The shell's router (react-router 8, data router) owns each product subtree; the mounted product brings
-its own router with basename `productBasePath(name)` (`/game/app` for Game). Both listen to the same `window.history`, and each
+its own router with basename `productBasePath(name)` (`/studios/game` for Game). Both listen to the same `window.history`, and each
 learns about a URL change only from its own calls and from `popstate`. Left alone, that
 breaks in four ways, each seen in the browser tests with the corresponding part of the shell
 switched off:
@@ -651,13 +651,19 @@ at startup (`src/routing/redirects.ts`):
 - Patterns are segments: static, `:param` or a final `*`. A target uses only the parameters
   of its pattern and must lie under its section's product.
 - The most specific active rule wins segment by segment (static, then `:param`, then `*`).
-  The `/studios/game/*` rule takes precedence over `/studios/:studioId`.
+  When Game is disabled, `/studios/game/*` takes precedence over `/studios/:studioId`.
+  When enabled, Game owns the exact mount and known pages. The old `/game/app`
+  and cached `/studios/game/app` links resolve once to the same mount. Retained
+  Motion bookmarks take precedence before the product router runs.
 - The query string and the hash are kept; `*` keeps the rest of the path.
 - Checkout returns with `checkout=success` or `checkout=cancel` use the Motion Explore
   rule after checking for legacy bookmarks. When Game is disabled, root attribution
   (`utm_*`, `od_entry_*`) also uses that rule.
 - `query-or-hash` sends other root queries or hashes to Motion while Game is disabled.
-  With Game enabled, only known Motion bookmark indicators select Motion; ordinary query
+  With Game enabled, a single unambiguous `page=game` selects Game. The shell
+  consumes that key and uses the old `id` as `game` if no explicit value is set.
+  Checkout, settings and other conflicting bookmark intents retain precedence.
+  Known Motion bookmark indicators select Motion and ordinary query
   and hash values follow the configured home with the original parameters preserved.
 - A section is active when its destination product is enabled and the product named by its
   optional `unlessEnabled` field is disabled and optional `whenEnabled` field is enabled. Existing product routes take precedence, with the

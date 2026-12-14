@@ -163,15 +163,14 @@ export function createShell(options: ShellOptions): Shell {
   const routeProduct = (href: string | null) => {
     const pathname = href?.split(/[?#]/, 1)[0] ?? "";
     const direct = products.find(({ name }) => isProductRoute(name, pathname));
-    if (direct) return direct;
-    if (!href || !redirects.gameEnabled || !isInAppPath(pathname)) return;
+    if (!href || !redirects.gameEnabled || !isInAppPath(pathname)) return direct;
     const target = matchShellRedirect(
       redirects,
       new URL(href, "https://shell.invalid"),
       isInAppPath,
-      false,
+      Boolean(direct),
     );
-    return (target && productsByName.get(target.product)) || undefined;
+    return target ? productsByName.get(target.product) : direct;
   };
   const i18n = createI18n({
     storage: persistence.shell,

@@ -25,7 +25,7 @@ it("requires the Test registry marker and binds Game tracking through its manife
   expect(game.source?.kind).toBe("fixture");
   expect(productBinding(game.manifest!)).toMatchObject({
     product: "game",
-    basePath: "/game/app",
+    basePath: "/studios/game",
     apiPrefix: productApiPrefix(GAME_PRODUCT),
     trackingProduct: "opengame",
   });

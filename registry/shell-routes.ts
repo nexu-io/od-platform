@@ -5,6 +5,8 @@
  * `/studios/game` wins over `/studios/:studioId`. The query string and the hash are kept as
  * they are.
  */
+import { GAME_PRODUCT, gamePageTarget, gameQueryTarget } from "./game-routing.ts";
+
 export const SETTINGS_PATH = "/settings";
 
 const SETTINGS_PAGE = new RegExp(`^${SETTINGS_PATH}(?:/[^/]+)?/*$`, "i");
@@ -111,7 +113,12 @@ export function compileRedirects(
       return { product, rule, pattern, target, trailingSlash: rule.to.endsWith("/") };
     });
   });
-  return { rules, productBookmarks, gameEnabled: enabled("game") };
+  return {
+    rules,
+    productBookmarks,
+    gameEnabled: enabled(GAME_PRODUCT),
+    gameBase: productBasePath(GAME_PRODUCT),
+  };
 }
 
 export function matchShellRedirect(
@@ -120,14 +127,27 @@ export function matchShellRedirect(
   isInAppPath: (path: string) => boolean,
   productRoute: boolean,
 ): Redirect | null {
-  const { pathname, search, hash } = location;
+  const { pathname } = location;
+  const search = location.search.startsWith("?") ? location.search : "";
+  const hash = location.hash.startsWith("#") ? location.hash : "";
   const bookmark = redirects.productBookmarks.find(
     ([from]) => pathname === from || pathname.startsWith(`${from}/`),
   );
-  if (productRoute && !bookmark) return null;
   let target = pathname;
+  const { gameEnabled, gameBase } = redirects;
   if (bookmark) target = `${bookmark[1]}${pathname.slice(bookmark[0].length)}`;
+  else if (gameEnabled && pathname !== "/") {
+    const destination = gamePageTarget(pathname, gameBase);
+    if (destination) {
+      if (destination === pathname) return null;
+      return { product: GAME_PRODUCT, rule: pathname, to: destination + search + hash };
+    }
+    if (pathname.startsWith(gameBase + "/")) target = "/game" + pathname.slice(gameBase.length);
+    else if (productRoute) return null;
+  } else if (productRoute) return null;
   else if (pathname === "/") {
+    const destination = gameEnabled && gameQueryTarget(search, hash, gameBase);
+    if (destination) return { product: GAME_PRODUCT, rule: "/", to: destination };
     const checkout = new URLSearchParams(search).get("checkout");
     if (
       (!redirects.gameEnabled ||
