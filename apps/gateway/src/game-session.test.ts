@@ -205,11 +205,13 @@ it("requires the complete fixed Test signing configuration", async () => {
     { gameTestPartition: "game-mount-other" },
     { appDelivery: [] },
     { sharedSessionCookies: { motion: "other" } },
-    ...registry.products.map((item) => ({
-      products: registry.products.map((p) =>
-        p === item ? { ...p, serviceUrl: "http://other.invalid" } : p,
-      ),
-    })),
+    ...registry.products.map((item) => {
+      const serviceUrl =
+        item.serviceUrl === GAME_TEST_SERVICE
+          ? "http://opengame-api.opengame.svc.cluster.local"
+          : "http://other.invalid";
+      return { products: registry.products.map((p) => (p === item ? { ...p, serviceUrl } : p)) };
+    }),
   ])
     expect(() => createGateway({ ...options, registry: { ...registry, ...change } })).toThrow(
       /Game signing|fixed Test/u,
@@ -276,7 +278,7 @@ it("signs the exact commit bytes, uses the lesser role and drops all browser aut
 });
 
 it("canonicalizes queries once and signs each read with an empty origin and fresh UUID", async () => {
-  const id = "ebefbc63-f55e-4d9f-95b7-202570c11aef";
+  const id = mount.publication;
   const ids = new Set();
   for (const [suffix, target] of [
     ["/games?sort=newest&%6cimit=10&cursor=a%20b%2B", "/games?limit=10&cursor=a+b%2B&sort=newest"],
@@ -590,9 +592,7 @@ it("classifies Motion and Game deadlines without retrying either request", async
 });
 
 it("does not log credentials, identifiers, query values or body data", async () => {
-  const response = await call(
-    "/games/privateGame/card?templatePublicationId=ebefbc63-f55e-4d9f-95b7-202570c11aef",
-  );
+  const response = await call("/games/privateGame/card?templatePublicationId=" + mount.publication);
   expect(response.status).toBe(200);
   expect(
     (
@@ -604,9 +604,8 @@ it("does not log credentials, identifiers, query values or body data", async () 
   ).toBe(200);
   const logs = JSON.stringify(vi.mocked(console.log).mock.calls);
   expect(logs).toContain(response.headers["x-od-request-id"]);
-  expect(logs).not.toMatch(
-    /privateGame|privateTitle|ebefbc63|om_session|fixture|workspace1|app1|eyJ/u,
-  );
+  expect(logs).not.toContain(mount.publication.slice(0, 8));
+  expect(logs).not.toMatch(/privateGame|privateTitle|om_session|fixture|workspace1|app1|eyJ/u);
 });
 
 it("keeps public probes and directories independent of browser credentials", async () => {

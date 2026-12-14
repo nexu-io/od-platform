@@ -13,6 +13,26 @@ const registry = {
   gameTestPartition: partition,
 };
 
+it("pins the fixed Test mount to the isolated Orbit service and preview origin", () => {
+  expect(GAME_TEST_SERVICE).toBe(
+    "http://opengame-0-42c8cb46.orbit-opengame-42c8cb46.svc.cluster.local:4173",
+  );
+  expect(mount.previewOrigin).toBe("https://preview-opengame-mfe-mount-od.powerformer.net");
+  for (const serviceUrl of [
+    "http://opengame-api.opengame.svc.cluster.local",
+    mount.serviceUrl.replace(":4173", ""),
+    mount.serviceUrl.replace(":4173", ":4174"),
+    mount.serviceUrl.replace(".cluster.local", ""),
+    mount.serviceUrl.replace("http:", "https:"),
+    mount.serviceUrl + "/",
+  ]) {
+    const products = [{ name: "game", serviceUrl }];
+    expect(() => parseRegistry(JSON.stringify({ ...registry, products }))).toThrow(
+      "gameTestPartition requires isolated fixed Test Game delivery",
+    );
+  }
+});
+
 it("keeps the partition private and rejects misbound registries", () => {
   const parsed = parseRegistry(JSON.stringify(registry));
   expect(publishRegistry(parsed)).toEqual({ products: [{ name: "game" }] });
@@ -156,7 +176,7 @@ it("only reads the published bookmark and its isolated template preview", async 
   for (const invalid of [
     { isolated: false },
     { kind: "project" },
-    { url: url.replace(mount.previewOrigin, "https://other.invalid") },
+    { url: url.replace(mount.previewOrigin, "https://preview.open-design.unsafe.powerformer.net") },
     { url: url.replace(mount.publication, "other") },
     { url: url.replace(mount.template, "other") },
   ]) {
