@@ -2,7 +2,8 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
+import { GAME_PRODUCT, isGameAppAlias } from "../../../registry/game-routing.ts";
+import mount from "../../../registry/game-mount.json" with { type: "json" };
 import { isProductRoute, isInAppPath, productBasePath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
@@ -42,6 +43,7 @@ export interface ShellHeaders {
 }
 
 interface ShellOptions extends Partial<ShellHeaders> {
+  testGamePreview?: boolean;
   assetArchive?: AssetArchive | undefined;
   releaseId?: string | undefined;
   requirePointer?: boolean;
@@ -219,7 +221,15 @@ export function serveShell<E extends Env>(
         return c.html(withReleaseMeta(unavailablePage, headers?.releaseId), 503, {
           "Cache-Control": "no-store",
         });
-      const html = withReleaseMeta(rendered.html, headers?.releaseId);
+      const showPreview =
+        headers?.testGamePreview && (direct === GAME_PRODUCT || isGameAppAlias(documentPath));
+      const document = showPreview
+        ? rendered.html.replace(
+            "</head>",
+            `<meta name="${mount.previewMeta}" content="${mount.previewOrigin}"></head>`,
+          )
+        : rendered.html;
+      const html = withReleaseMeta(document, headers?.releaseId);
       response = c.newResponse(c.req.method === "HEAD" ? null : html, notFound ? 404 : 200, {
         "Content-Length": String(Buffer.byteLength(html)),
       });
