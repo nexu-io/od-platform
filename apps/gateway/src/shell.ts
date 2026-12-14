@@ -2,7 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { GAME_PRODUCT, isGameAppAlias } from "../../../registry/game-routing.ts";
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import mount from "../../../registry/game-mount.json" with { type: "json" };
 import { isProductRoute, isInAppPath, productBasePath } from "@opendesignai/contracts";
 import type { Env, MiddlewareHandler } from "hono";
@@ -222,7 +222,7 @@ export function serveShell<E extends Env>(
           "Cache-Control": "no-store",
         });
       const showPreview =
-        headers?.testGamePreview && (direct === GAME_PRODUCT || isGameAppAlias(documentPath));
+        headers?.testGamePreview && !notFound && (redirect?.product ?? direct) === GAME_PRODUCT;
       const document = showPreview
         ? rendered.html.replace(
             "</head>",
