@@ -1,6 +1,6 @@
 import { STAGING_GAME_SERVICE } from "../../../registry/staging-release.ts";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -9,134 +9,42 @@ import {
   MOTION_RELEASES_PATH,
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
-  sharedSpecifiers,
 } from "../../../registry/motion-delivery.ts";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import { shellOffer } from "../../shell/src/shell-offer.ts";
-import { debugIdBanner, type SymbolManifest } from "../../../scripts/lib/symbol-manifest.ts";
+import type { SymbolManifest } from "../../../scripts/lib/symbol-manifest.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { appArtifactArchive } from "./app-artifact-archive.ts";
 import { createGateway } from "./app.ts";
-import { createStatisticsConsent, type ConsentRecord } from "./statistics-consent.ts";
-import { consentKeys } from "./statistics-consent-keys.ts";
-import {
-  STATISTICS_CONSENT_PATH,
-  STATISTICS_CONSENT_ORIGIN,
-  type StatisticsConsentStatus,
-} from "../../../registry/statistics-consent.ts";
 import { motionStartupReader, type MotionStartupReader } from "./motion-document.ts";
 import { digest, readMotionHost } from "./motion-metadata.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
+import { initialPointer, type CurrentPointer, type ReleaseAudience } from "./pointers/model.ts";
+import { readMotionFilePointer } from "./pointers/file.ts";
+import { publishRegistry } from "./registry.ts";
 import {
-  initialPointer,
-  readState,
-  type CurrentPointer,
-  type ReleaseAudience,
-} from "./pointers/model.ts";
-import { FilePointerStore, readMotionFilePointer } from "./pointers/file.ts";
-import { publishRegistry, type GatewayRegistry } from "./registry.ts";
+  loading,
+  registry,
+  facade,
+  debugId,
+  payload,
+  audio,
+  body,
+  writeJson,
+  artifact,
+  host,
+  documentHost,
+} from "./motion-release.fixture.ts";
 
 const fixtureEnv = {
   PATH: `${resolve("scripts/fixtures/attestation")}:${dirname(process.execPath)}:/usr/bin:/bin`,
   FIXTURE_SIGNER: "ci",
 };
 
-const loading = { version: "1", html: '<div role="status">Opening…</div>', css: "" };
 const remoteLoading = { ...loading, html: '<div role="status">Remote opening…</div>' };
-const registry: GatewayRegistry = {
-  motionDelivery: "import-map",
-  products: [{ name: "motion", serviceUrl: "http://motion.example" }],
-};
-const facade = {
-  "react-router": "/assets/router-11111111.js",
-  "@opendesignai/shell-sdk/react": "/assets/sdk-react-22222222.js",
-  "react-dom": "/assets/dom-33333333.js",
-  "react/jsx-runtime": "/assets/jsx-runtime-44444444.js",
-};
-const debugId = randomUUID();
-const payload = `${debugIdBanner(debugId)}\nexport function mount() {}\n//# debugId=${debugId}\n`;
-const audio = "fixture audio";
-const css = { "app.css": digest(""), "route.css": digest("") };
-const route = { modules: ["App.js"], styles: Object.keys(css), preload: ["App.js"] };
-const body = {
-  schema: 1,
-  source: "a".repeat(40),
-  entry: "App.js",
-  entryStyles: ["app.css"],
-  routes: { default: route, explore: route, editor: route },
-  manifest: {
-    specVersion: "1",
-    name: "motion",
-    title: "Motion",
-    version: "1.0.0",
-    od: {
-      kind: "product",
-      capabilities: ["chrome@1"],
-      app: { mount: { expose: "./App", version: "1" } },
-    },
-  },
-  files: { "App.js": digest(payload), ...css, "clip.m4a": digest(audio) },
-  shared: {
-    react: "^19.0.0",
-    "react-dom/client": "^19.0.0",
-    "react-router": "^19.0.0",
-    "@opendesignai/shell-sdk/react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "react/jsx-runtime": "^19.0.0",
-  },
-};
 
 function modulePreloads(markup: string) {
   return [...markup.matchAll(/rel="modulepreload" href="([^"]+)"/g)].map(([, href]) => href);
-}
-
-async function writeJson(file: string, data: unknown) {
-  await writeFile(file, JSON.stringify(data));
-}
-
-async function artifact(
-  root: string,
-  metadata: typeof body & { manifest: { od: { app: { loading?: typeof loading } } } },
-  content = payload,
-) {
-  const version = digest(JSON.stringify(metadata));
-  const artifactDir = join(root, version);
-  await mkdir(join(artifactDir, "files"), { recursive: true });
-  await writeJson(join(artifactDir, "release.json"), { ...metadata, version });
-  await writeFile(join(artifactDir, "files", "App.js"), content);
-  for (const style of route.styles) await writeFile(join(artifactDir, "files", style), "");
-  await writeFile(join(artifactDir, "files", "clip.m4a"), audio);
-  return { version, artifactDir };
-}
-
-async function host(
-  shell: string,
-  version: string,
-  offering = shellOffer(),
-  file = "shared-12345678.js",
-) {
-  const url = `/assets/${file}`;
-  await mkdir(join(shell, "assets"), { recursive: true });
-  await writeFile(join(shell, url), payload);
-  const named: Partial<Record<(typeof sharedSpecifiers)[number], string>> = facade;
-  const imports = Object.fromEntries(
-    sharedSpecifiers.map((name) => [name, { url: named[name] ?? url, version }]),
-  );
-  const files = { [url]: digest(payload) };
-  for (const href of Object.values(facade)) {
-    await writeFile(join(shell, href), payload);
-    files[href] = digest(payload);
-  }
-  const metadata = {
-    schema: 1,
-    imports,
-    offers: { connected: offering, standalone: offering },
-    files,
-  };
-  await writeJson(join(shell, SHARED_BUILD_FILE), {
-    ...metadata,
-    fingerprint: digest(JSON.stringify(metadata)),
-  });
 }
 
 it("rejects installation of a release with an accidental source map", async () => {
@@ -161,8 +69,8 @@ it("binds each document to one release and keeps old URLs available across rollb
   const rolling = join(temp.path, "rolling");
   const registryFile = join(temp.path, "registry.json");
   await writeJson(registryFile, registry);
-  await host(shellDir, "19.2.9");
-  await host(rolling, "20.0.0");
+  await host(shellDir, "19.2.9", shellOffer());
+  await host(rolling, "20.0.0", shellOffer());
   await writeFile(
     join(shellDir, "index.html"),
     '<head><meta charset="UTF-8"><script type="module" src="/assets/main-AAAAAAAA.js"></script></head><div id="root"></div>',
@@ -509,7 +417,7 @@ it("binds each document to one release and keeps old URLs available across rollb
   expect(switchTo(b.version, a.version, "--symbol-receipts-dir", receiptDir)).toContain(
     "missing-metadata",
   );
-  await host(shellDir, "20.0.0");
+  await host(shellDir, "20.0.0", shellOffer());
   const mismatch = await (await app.request("/motion/explore")).text();
   expect(mismatch).toContain("od-motion-release-mismatch");
   expect(mismatch).toContain(releaseMeta);
@@ -538,7 +446,7 @@ it("binds each document to one release and keeps old URLs available across rollb
     }),
   );
   expect(status).toEqual(pointer);
-  await host(shellDir, "19.2.9");
+  await host(shellDir, "19.2.9", shellOffer());
   const configuration = join(temp.path, "configuration.json");
   await writeJson(configuration, {
     stable: a.version,
@@ -684,7 +592,7 @@ it("uses the DynamoDB pointer independently of the legacy file and fails closed 
   using temp = tempDirectory("od-pointer-document-");
   const shellDir = join(temp.path, "shell");
   const store = join(temp.path, "store");
-  await host(shellDir, "19.2.9");
+  await host(shellDir, "19.2.9", shellOffer());
   await mkdir(store);
   await writeFile(join(store, "pointer.json"), "unreadable legacy pointer");
   await writeFile(
@@ -739,7 +647,7 @@ it("refreshes installed stable graphs, validates host approval, and retains only
   using temp = tempDirectory("od-pointer-refresh-document-");
   const shellDir = join(temp.path, "shell");
   const store = join(temp.path, "store");
-  await host(shellDir, "19.2.9");
+  await host(shellDir, "19.2.9", shellOffer());
   await writeFile(
     join(shellDir, "index.html"),
     '<head><meta charset="UTF-8"></head><div id="root"></div>',
@@ -806,7 +714,7 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
   const shellDir = join(temp.path, "shell");
   const store = join(temp.path, "design");
   const registryFile = join(temp.path, "registry.json");
-  await host(shellDir, "19.2.9");
+  await host(shellDir, "19.2.9", shellOffer());
   await writeJson(registryFile, {
     ...registry,
     products: [...registry.products, { name: "design", serviceUrl: "http://design.example" }],
@@ -903,142 +811,6 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
   expect(await readFile(join(store, "releases", b.version, "files/App.js"), "utf8")).toBe(payload);
 }, 15_000);
 
-function fileCurrentReader(store: FilePointerStore): CurrentPointerReader {
-  return async () => {
-    const { audit: _, ...current } = await store.read();
-    return current;
-  };
-}
-
-it("binds independent App generations across two gateways and retains both Game graphs", async () => {
-  using temp = tempDirectory("od-multi-app-release-");
-  const shellDir = join(temp.path, "shell");
-  const motionStore = join(temp.path, "motion");
-  const appStore = join(temp.path, "apps");
-  const gameStore = join(appStore, "game");
-  await host(shellDir, "19.2.9");
-  await writeFile(
-    join(shellDir, "index.html"),
-    '<head><meta charset="UTF-8"></head><div id="root"></div>',
-  );
-  const fingerprint = readMotionHost(
-    JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
-  ).fingerprint;
-  const motion = await artifact(join(motionStore, "releases"), body);
-  const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
-  const a = await artifact(join(gameStore, "releases"), gameBody);
-  const nextPayload = payload + "\nexport const version = 2;";
-  const b = await artifact(
-    join(gameStore, "releases"),
-    {
-      ...gameBody,
-      source: "b".repeat(40),
-      files: { ...gameBody.files, "App.js": digest(nextPayload) },
-    },
-    nextPayload,
-  );
-  const motionWriter = new FilePointerStore(motionStore, { environment: "test", app: "motion" });
-  const gameWriter = new FilePointerStore(gameStore, { environment: "test", app: "game" });
-  const change = {
-    actor: "test",
-    reason: "fixture release",
-    at: new Date().toISOString(),
-    source: "release" as const,
-  };
-  const state = {
-    ...readState(await gameWriter.read()),
-    stable: b.version,
-    emergencyFallback: a.version,
-    hostFingerprint: [fingerprint],
-    approval: "test",
-  };
-  await motionWriter.compareAndSwap(
-    0,
-    { ...state, stable: motion.version, emergencyFallback: "b4" },
-    change,
-  );
-  await gameWriter.compareAndSwap(0, state, change);
-  const gateway = (motionPointer = fileCurrentReader(motionWriter)) =>
-    createGateway({
-      deployment: "test",
-      registry: {
-        ...registry,
-        products: [...registry.products, { name: "game", serviceUrl: "http://game.example" }],
-        appDelivery: ["game"],
-      },
-      shellDir,
-      motionStore,
-      motionPointer,
-      appStore,
-      appPointers: new Map([["game", fileCurrentReader(gameWriter)]]),
-    });
-  const replicas = [gateway(), gateway()];
-  const verify = async (generation: number, version: string) => {
-    await Promise.all(
-      replicas.map(async (replica) => {
-        const response = await replica.request("/game/app/");
-        expect(response.status).toBe(200);
-        const html = await response.text();
-        expect(html.match(/type="importmap"/g)).toHaveLength(1);
-        expect(html).toContain('/route.css">');
-        expect(html).toContain(`"@od/game":"/__od/releases/game/${version}/App.js"`);
-        expect(html).toContain(`"@od/motion":"${MOTION_RELEASES_PATH}${motion.version}/App.js"`);
-        for (const [name, expected, expectedVersion] of [
-          ["game", generation, version],
-          ["motion", 1, motion.version],
-        ] as const) {
-          const config = new RegExp(`id="od-${name}-release">([^<]+)</script>`).exec(html)?.[1];
-          expect(JSON.parse(config ?? "null")).toMatchObject({
-            generation: expected,
-            version: expectedVersion,
-          });
-        }
-      }),
-    );
-  };
-  await verify(1, b.version);
-  const rollbackStarted = performance.now();
-  await gameWriter.compareAndSwap(1, { ...state, stable: a.version }, change);
-  await vi.waitFor(() => verify(2, a.version), { timeout: 5000, interval: 50 });
-  const rollbackMs = performance.now() - rollbackStarted;
-  await gameWriter.compareAndSwap(2, state, change);
-  await vi.waitFor(() => verify(3, b.version), { timeout: 5000, interval: 50 });
-  const started = performance.now();
-  await gameWriter.compareAndSwap(3, { ...state, kill: true }, { ...change, source: "guard" });
-  await vi.waitFor(() => verify(4, a.version), { timeout: 5000, interval: 50 });
-  const killMs = performance.now() - started;
-  expect(killMs).toBeLessThan(5_000);
-  console.log(
-    JSON.stringify({
-      fixture: "local-dual-gateway",
-      rollbackMs,
-      killMs,
-      motionVersion: motion.version,
-      gameN: b.version,
-      gamePrevious: a.version,
-    }),
-  );
-  expect((await motionWriter.read()).generation).toBe(1);
-  for (const replica of replicas) {
-    const response = await replica.request(`/__od/releases/game/${b.version}/App.js`);
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe(nextPayload);
-    expect((await replica.request(`/__od/releases/game/${motion.version}/App.js`)).status).toBe(
-      404,
-    );
-  }
-  const unavailableMotion = gateway(async () => {
-    throw new Error("Motion pointer unavailable");
-  });
-  const gameDocument = await unavailableMotion.request("/game/app/");
-  expect(gameDocument.status).toBe(200);
-  const gameHtml = await gameDocument.text();
-  expect(gameHtml).toContain(`"@od/game":"/__od/releases/game/${a.version}/App.js"`);
-  expect(gameHtml).toContain('id="od-motion-release">null</script>');
-  expect(gameHtml).not.toContain('"@od/motion"');
-  expect((await unavailableMotion.request("/motion/explore")).status).toBe(503);
-}, 20_000);
-
 it("does not substitute a packaged Game graph on an unavailable pointer", async () => {
   using temp = tempDirectory("od-game-unavailable-");
   const shellDir = temp.path;
@@ -1116,14 +888,7 @@ it.each(["test", "staging"])(
   async (deployment) => {
     using temp = tempDirectory("od-app-archive-");
     const shellDir = join(temp.path, "shell");
-    await host(shellDir, "19.2.9");
-    await writeFile(
-      join(shellDir, "index.html"),
-      '<head><meta charset="UTF-8"></head><div id="root"></div>',
-    );
-    const fingerprint = readMotionHost(
-      JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
-    ).fingerprint;
+    const fingerprint = await documentHost(shellDir, shellOffer());
     const gameBody = {
       ...body,
       manifest: { ...body.manifest, name: "game" },
@@ -1229,187 +994,6 @@ it.each(["test", "staging"])(
   },
 );
 
-const rolloutNavigation = (headers?: Record<string, string>) => ({
-  headers: { Accept: "text/html", "Sec-Fetch-Dest": "document", ...headers },
-});
-
-const expectRolloutBinding = (html: string, version: string) => {
-  expect(html).toContain(`"@od/motion":"${MOTION_RELEASES_PATH}${version}/App.js"`);
-  expect(html).toContain(`"version":"${version}"`);
-  expect(html).toContain(`href="${MOTION_RELEASES_PATH}${version}/app.css"`);
-};
-
-it("binds the same consented cohort on two gateways, then rebinds only on navigation or guard refresh", async () => {
-  using temp = tempDirectory("od-rollout-document-");
-  const shellDir = join(temp.path, "shell");
-  const store = join(temp.path, "store");
-  await host(shellDir, "19.2.9");
-  await writeFile(
-    join(shellDir, "index.html"),
-    '<head><meta charset="UTF-8"></head><div id="root"></div>',
-  );
-  const fingerprint = readMotionHost(
-    JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
-  ).fingerprint;
-  const stable = await artifact(join(store, "releases"), body);
-  const candidate = await artifact(join(store, "releases"), { ...body, source: "c".repeat(40) });
-  const writer = new FilePointerStore(store, { environment: "test", app: MOTION_PRODUCT });
-  const state = {
-    ...readState(await writer.read()),
-    stable: stable.version,
-    candidate: candidate.version,
-    rolloutId: "fixture-rollout",
-    weight: 50,
-    approval: "fixture",
-    hostFingerprint: [fingerprint],
-  };
-  const audit = {
-    actor: "test",
-    reason: "rollout",
-    source: "release" as const,
-    at: new Date().toISOString(),
-  };
-  await writer.compareAndSwap(0, state, audit);
-  let audience: ReleaseAudience | undefined;
-  const releaseAudience = vi.fn<() => Promise<ReleaseAudience | undefined>>(async () => audience);
-  const gateway = (deployment = "test") =>
-    createGateway({
-      deployment,
-      registry,
-      shellDir,
-      motionStore: store,
-      motionPointer: fileCurrentReader(writer),
-      releaseAudience,
-    });
-  const replicas = [gateway(), gateway()];
-  const documents = async (headers?: Record<string, string>) =>
-    Promise.all(
-      replicas.map(async (replica) => {
-        const response = await replica.request("/motion/explore", rolloutNavigation(headers));
-        expect(response.status).toBe(200);
-        expect(response.headers.get("Cache-Control")).toBe("no-store");
-        return response.text();
-      }),
-    );
-  for (const html of await documents({
-    Cookie: "__Host-od-consent=forged",
-    "X-Account-Id": "fixture-0",
-    "CF-IPCountry": "US",
-  }))
-    expectRolloutBinding(html, stable.version);
-  audience = { statisticsConsent: true, subject: { kind: "visitor", id: "fixture-2" } };
-  const original = await documents();
-  for (const html of original) expectRolloutBinding(html, candidate.version);
-  audience = { ...audience, subject: { kind: "account", id: "fixture-2" } };
-  for (const html of await documents()) expectRolloutBinding(html, stable.version);
-  audience = { ...audience, subject: { kind: "account", id: "fixture-0" } };
-  for (const html of await documents()) expectRolloutBinding(html, candidate.version);
-  const calls = releaseAudience.mock.calls.length;
-  const production = await gateway("prod").request("/motion/explore", rolloutNavigation());
-  expectRolloutBinding(await production.text(), stable.version);
-  for (const name of ["Sec-GPC", "DNT"]) {
-    for (const html of await documents({ [name]: "1" })) expectRolloutBinding(html, stable.version);
-  }
-  expect(releaseAudience).toHaveBeenCalledTimes(calls);
-  releaseAudience.mockRejectedValueOnce(new Error("identity unavailable"));
-  expectRolloutBinding(
-    await (await replicas[0]!.request("/motion/explore", rolloutNavigation())).text(),
-    stable.version,
-  );
-  releaseAudience.mockReturnValueOnce(new Promise<undefined>(() => {}));
-  expectRolloutBinding(
-    await (await replicas[0]!.request("/motion/explore", rolloutNavigation())).text(),
-    stable.version,
-  );
-  let consent: ConsentRecord | undefined;
-  const config = {
-    active: "1",
-    lookup: randomBytes(32).toString("base64url"),
-    signing: { "1": randomBytes(32).toString("base64url") },
-  };
-  const verifiedReplicas = Array.from({ length: 2 }, () =>
-    createGateway({
-      deployment: "test",
-      registry,
-      shellDir,
-      motionStore: store,
-      motionPointer: fileCurrentReader(writer),
-      statisticsConsent: createStatisticsConsent({
-        keys: consentKeys(config),
-        store: {
-          async read() {
-            return consent;
-          },
-          async compareAndSet(_subject, expected, record) {
-            if (consent?.revision !== expected) return false;
-            consent = record;
-            return true;
-          },
-        },
-        admit: async () => true,
-        session: async () => ({ kind: "account", id: "fixture-0" }),
-        approvedAccounts: new Set(["fixture-0"]),
-        internalAccounts: new Set(),
-      }),
-    }),
-  );
-  const document = async (replica: (typeof verifiedReplicas)[number]) =>
-    (
-      await replica.request(STATISTICS_CONSENT_ORIGIN + "/motion/explore", rolloutNavigation())
-    ).text();
-  const path = STATISTICS_CONSENT_ORIGIN + STATISTICS_CONSENT_PATH;
-  const choiceHeaders = { "Sec-Fetch-Site": "same-origin", Origin: STATISTICS_CONSENT_ORIGIN };
-  const choose = async (action: "grant" | "revoke") => {
-    const status = await verifiedReplicas[0]!.request(path, { headers: choiceHeaders });
-    expect(status.status).toBe(200);
-    const value = (await status.json()) as StatisticsConsentStatus;
-    const response = await verifiedReplicas[1]!.request(path, {
-      method: "POST",
-      headers: {
-        ...choiceHeaders,
-        "x-od-statistics-choice": action,
-        "x-od-statistics-revision": value.revision,
-      },
-    });
-    expect(response.status).toBe(204);
-  };
-  for (const replica of verifiedReplicas)
-    expectRolloutBinding(await document(replica), stable.version);
-  await choose("grant");
-  for (const replica of verifiedReplicas) {
-    const html = await document(replica);
-    expectRolloutBinding(html, candidate.version);
-    expect(html).not.toContain("fixture-0");
-  }
-  await choose("revoke");
-  for (const replica of verifiedReplicas)
-    expectRolloutBinding(await document(replica), stable.version);
-  await writer.compareAndSwap(1, { ...state, weight: 0 }, { ...audit, source: "guard" });
-  await vi.waitFor(
-    async () => {
-      for (const html of await documents()) expectRolloutBinding(html, stable.version);
-    },
-    { timeout: 5_000 },
-  );
-  for (const html of original) expectRolloutBinding(html, candidate.version);
-  for (const replica of replicas) {
-    expect(
-      await (await replica.request(`${MOTION_RELEASES_PATH}${candidate.version}/App.js`)).text(),
-    ).toBe(payload);
-  }
-  await writer.compareAndSwap(
-    2,
-    { ...state, weight: 0, kill: true },
-    { ...audit, source: "guard" },
-  );
-  await vi.waitFor(
-    async () => {
-      for (const html of await documents()) expect(html).not.toContain(MOTION_RELEASE_SCRIPT);
-    },
-    { timeout: 5_000 },
-  );
-}, 15_000);
-
 function boundGraphVersion(snapshot: ReturnType<Awaited<ReturnType<MotionStartupReader>>>) {
   if (!snapshot) return "b4";
   return "mismatch" in snapshot ? "unavailable" : snapshot.release.version;
@@ -1429,7 +1013,7 @@ it.each([
     using temp = tempDirectory("od-rollout-lease-");
     const shellDir = join(temp.path, "shell");
     const store = join(temp.path, "store");
-    await host(shellDir, "19.2.9");
+    await host(shellDir, "19.2.9", shellOffer());
     const fingerprint = readMotionHost(
       JSON.parse(await readFile(join(shellDir, SHARED_BUILD_FILE), "utf8")),
     ).fingerprint;
