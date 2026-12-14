@@ -156,3 +156,36 @@ it("keeps historical tracking IDs exclusive to their source product and out of A
   write("products/alpha/product.json", { ...alpha, appId: aliases.sourceProduct });
   expect(() => generateRegistration(root)).toThrow("appId conflict");
 });
+
+it("accepts the owner's exact paths and descendants across case and trailing slashes", () => {
+  const owner = {
+    product: game.name,
+    rules: [
+      { from: "/Game/*", to: "/studios/game/*" },
+      { from: "/game/app/", to: "/studios/game" },
+      { from: "/legacy/Play/", to: "/studios/game" },
+    ],
+  };
+  write("registry/redirects.json", { sections: [owner] });
+  for (const path of ["/game", "/GAME/app", "/game/App/editor", "/legacy/play", "/Legacy/PLAY/42"])
+    expect(draft({ ...game, legacyRoutes: [path] })).toMatchObject({ conflicts: "pass" });
+  for (const path of ["/", "/legacy"])
+    expect(() => draft({ ...game, legacyRoutes: [path] })).toThrow("path conflict");
+  write("registry/redirects.json", {
+    sections: [owner, { product: "alpha", rules: [{ from: "/game/app/", to: "/alpha" }] }],
+  });
+  expect(() => draft({ ...game, legacyRoutes: ["/GAME/App/42"] })).toThrow("path conflict");
+  expect(draft({ ...game, legacyRoutes: ["/game/application"] })).toMatchObject({
+    conflicts: "pass",
+  });
+});
+
+it("reserves foreign trailing-slash prefixes for mounts and service claims", () => {
+  write("registry/redirects.json", {
+    sections: [{ product: "other", rules: [{ from: "/STUDIOS/", to: "/other" }] }],
+  });
+  expect(() => draft(game)).toThrow("path conflict");
+  write("registry/redirects.json", { sections });
+  write("registry/products.json", { products: [], services: { api: "/reserved/" } });
+  expect(() => draft({ ...game, legacyRoutes: ["/Reserved/child"] })).toThrow("path conflict");
+});

@@ -176,7 +176,7 @@
         "packages/dev-runtime/src/cli/mount-route.ts": "6342e0332befd29de54a2d474bccdf63fc6ddaea3cbb9e3bd5100184c882e6a9",
         "packages/dev-runtime/src/cli/preview.ts": "423d7f1befd09558d5966cb2725157cfbacbea2721e200031c72559b7d37b5c6",
         "packages/dev-runtime/src/cli/product.ts": "1550e769bf6dc42b9af7d6b610121d321f615a352e3d58349b11a3df9c364efd",
-        "packages/dev-runtime/src/cli/register.ts": "914e80a581a7219103c697d12dea743345693cbae3c06bff2c9e36716b2f27b4",
+        "packages/dev-runtime/src/cli/register.ts": "3c3a7703f6d0b376aeb40c14696c10d072bb130a449ea9a7328682710a7e7153",
         "packages/dev-runtime/src/gateway.ts": "7f2794095e4d9af63faeff433954b1ddc9d0611d4588b4de666141ada4bf513d",
         "packages/dev-runtime/src/index.ts": "26e368502f24c59d9c493473089e5bb0b9e86305465e0816c2aecdcf1563857b",
         "packages/dev-runtime/src/negotiation.ts": "717f1c8be61aed20e5d6e99f6f4fed0ef6e8702f8fcda653161994411528c4d7",
