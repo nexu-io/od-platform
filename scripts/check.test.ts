@@ -43,6 +43,28 @@ it("runs every serial check once and prepares all build outputs first", () => {
   expect(result.stdout.match(/exit 0/g)).toHaveLength(5);
 });
 
+it("times each local step and keeps advisory failures out of the result", () => {
+  const result = fixture(`
+    const [step, ...args] = process.argv.slice(2);
+    if (step === "test") {
+      console.log(args.join(" "));
+    }
+    if (step === "exec") {
+      const sample = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      console.log(args.slice(0, 3).join(" "), Object.keys(sample.metrics).toSorted().join(","));
+      process.exitCode = 9;
+    }`);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain(
+    "--reporter=default --reporter=./scripts/check-json-reporter.ts --outputFile=",
+  );
+  const ids = serial.map((command) => "command/" + command.split(" ")[1]);
+  expect(result.stdout).toContain(
+    "od-harness perf report " + [...ids, "command/check"].toSorted().join(","),
+  );
+  expect(result.stderr).toContain("report unavailable");
+});
+
 it("stops before the parallel groups if verification fails", () => {
   const result = run("verify");
   expect(result.status).toBe(7);

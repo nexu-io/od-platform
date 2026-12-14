@@ -8,8 +8,8 @@ documented in od-harness (`docs/rules/`, also in `node_modules/@opendesignai/har
 
 ## What runs
 
-- **CI** runs `od-harness verify --ci --base "$HARNESS_BASE_REF"` through the `v2` release of
-  `gates.yml`.
+- **CI** runs `od-harness verify --ci --base "$HARNESS_BASE_REF"` through the commit of
+  `gates.yml` pinned in `.github/workflows/ci.yml`.
   `.harness/config.json` enables the incremental duplication and unused code gates, the agent
   instruction check, and checks that the generated hooks and instructions are up to date. The
   workflow then runs format, build, API snapshots and base comparison, typecheck, tests, packed
@@ -22,7 +22,20 @@ documented in od-harness (`docs/rules/`, also in `node_modules/@opendesignai/har
 When there is none (a first push), gates.yml sets it to `HEAD` and the API base comparison is
 skipped.
 
-## No baselines
+### Advisory pilot
+
+For one week after adoption, review command timings and potential test masking in the
+`harness-gates` job summary. Only `harness-history` adds `actions: read` for the history report.
+Its failures do not block CI. Record confirmed issues with an issue link, owner and expiry in
+`.harness/known-issues.json`. Review false positives before changing the pilot settings.
+
+Local `pnpm check` times the existing parallel schedule and reads file durations from a temporary
+JSON report from the same Vitest run. The initial reference uses three successful runs after a
+warm-up on macOS arm64 with 15 available CPUs, Node 26.13.1 and pnpm 12.26.0. The total is wall
+time. CI and other profiles need separate samples. See the
+[baseline procedure](https://github.com/nexu-io/od-harness/blob/v0.7.0-alpha.4/docs/perf.md).
+
+## No lint debt
 
 od-platform adopted od-harness with no existing debt, so it has no `oxlint-suppressions.json` and
 no `.harness/size-baseline.json`. Every violation fails the gate and is fixed in the change that
@@ -54,7 +67,7 @@ the repository keeps these settings:
 | `no-console`, allowing `log`, `warn`, `error`     | Scripts and the gateway report through these three; other console methods (`debug`, `info`, `trace`, …) are leftover debugging. In no preset.                                                                                                             |
 | `import/no-cycle`: error                          | Keeps the module graph acyclic, so modules and packages can be split and moved. In no preset.                                                                                                                                                             |
 | `import/no-unassigned-import`, allowing `*.css`   | An import for its side effects only is allowed for stylesheets alone. In no preset.                                                                                                                                                                       |
-| `eslint-comments/no-restricted-disable`: `*`      | No inline disable comment for any rule ([No baselines](#no-baselines)). The base preset restricts only `od/*` and `rules-of-hooks`; a repository without baselines has no reason to allow the rest, and allowing it later would mean clearing them first. |
+| `eslint-comments/no-restricted-disable`: `*`      | No inline disable comment for any rule ([No lint debt](#no-lint-debt)). The base preset restricts only `od/*` and `rules-of-hooks`; a repository without baselines has no reason to allow the rest, and allowing it later would mean clearing them first. |
 | `od/no-product-literal`: `products`               | Lists `opengame`, `openmotion`, `game` and `motion`. The default has only the full names, because in product code `game` and `motion` are ordinary words; on the platform the short ids are product identities (manifest `name`, `/api/<name>/`).         |
 | `od/no-shell-imports-product`: `shell`, `product` | See [Shell and product boundary](#shell-and-product-boundary).                                                                                                                                                                                            |
 

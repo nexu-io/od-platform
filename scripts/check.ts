@@ -1,6 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { availableParallelism, loadavg } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { npmExecPath, runningInCi } from "./lib/env.ts";
+import { tempDirectory } from "./lib/temp-directory.ts";
 
 const pnpm = npmExecPath?.includes("pnpm") ? npmExecPath : "pnpm";
 const nodeCli = /\.[cm]?js$/.test(pnpm);
@@ -14,6 +18,48 @@ const groups = {
 const windows = process.platform === "win32";
 const active = new Map<number, NodeJS.Timeout | undefined>();
 let interrupted = 0;
+const metrics: Record<string, number> = {};
+
+function prepareReport() {
+  if (runningInCi) return;
+  try {
+    return tempDirectory("od-platform-check-");
+  } catch {
+    console.warn("Performance: could not prepare a temporary directory.");
+  }
+}
+
+const report = prepareReport();
+const vitest = report && join(report.path, "vitest.json");
+const started = performance.now();
+const load = (loadavg()[0] ?? 0) >= availableParallelism() ? "busy" : "normal";
+
+function showTimings() {
+  const profile = [
+    "od-platform-full-parallel-warm",
+    process.platform,
+    process.arch,
+    availableParallelism(),
+    "node" + process.versions.node.split(".")[0],
+  ].join("/");
+  const runId = randomUUID();
+  const args = [
+    "exec",
+    "od-harness",
+    "perf",
+    "report",
+    "--profile",
+    profile,
+    "-",
+    ...(vitest ? [vitest] : []),
+  ];
+  const result = spawnSync(nodeCli ? process.execPath : pnpm, nodeCli ? [pnpm, ...args] : args, {
+    input: JSON.stringify({ success: true, profile, run: runId, source: runId, load, metrics }),
+    stdio: ["pipe", "inherit", "inherit"],
+    timeout: 10000,
+  });
+  if (result.status !== 0) console.warn("Performance: report unavailable.");
+}
 
 function stop(signal: "SIGINT" | "SIGTERM" | "SIGHUP") {
   if (interrupted) return;
@@ -50,6 +96,13 @@ async function run(group: string, steps: string[]) {
     if (interrupted) return interrupted;
     const args = step.split(" ");
     console.log(`[${group}] pnpm ${step}`);
+    if (step === "test" && vitest)
+      args.push(
+        "--reporter=default",
+        "--reporter=./scripts/check-json-reporter.ts",
+        "--outputFile=" + vitest,
+      );
+    const start = performance.now();
     const child = spawn(nodeCli ? process.execPath : pnpm, nodeCli ? [pnpm, ...args] : args, {
       detached: !windows,
       stdio: runningInCi ? "inherit" : ["ignore", "pipe", "pipe"],
@@ -77,6 +130,11 @@ async function run(group: string, steps: string[]) {
       active.delete(pid);
     }
     if (code !== 0) return code;
+    if (!runningInCi) {
+      const ms = Math.round(performance.now() - start);
+      metrics["command/" + args[0]] = ms;
+      console.log(prefix, ms, "ms");
+    }
   }
   return 0;
 }
@@ -100,3 +158,17 @@ async function check() {
 
 const result = await check();
 process.exitCode = interrupted || result;
+try {
+  if (!runningInCi && process.exitCode === 0) {
+    metrics["command/check"] = Math.round(performance.now() - started);
+    showTimings();
+  }
+} catch {
+  console.warn("Performance: report unavailable.");
+} finally {
+  try {
+    report?.remove();
+  } catch {
+    console.warn("Performance: could not remove temporary files.");
+  }
+}

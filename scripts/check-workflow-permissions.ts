@@ -31,6 +31,7 @@ const writes = new Map<string, string[]>([
   ["release.yml/publish", oidc],
 ]);
 const reads = new Map<string, string[]>([
+  ["ci.yml/harness-history", ["actions"]],
   ["contract-candidate.yml/candidate", ["actions", "checks", "pull-requests"]],
   ["pr-preview-build.yml/build", ["actions", "pull-requests"]],
   ["pr-preview-revoke.yml/revoke", ["pull-requests"]],
@@ -61,7 +62,7 @@ const calls = new Map([
   ["pr-preview-revoke.yml/revoke", "revoke-preview-record.yml"],
 ]);
 const harness =
-  "nexu-io/od-harness/.github/workflows/gates.yml@d0da7a9e31faa92af764f3f7b73ea4dd1518e02f";
+  "nexu-io/od-harness/.github/workflows/gates.yml@b913d40184358a3c77c0995d5bcbcdeaaf6e89f1";
 const pins = new Set([
   "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
   "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",

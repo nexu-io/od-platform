@@ -28,6 +28,16 @@ it("accepts explicit read-only checks and a main push only attestation", () => {
   expect(check({}, { jobs: { "attest-motion": job } })).toEqual([]);
   expect(check({}, { jobs: { "attest-motion": attest } })).not.toEqual([]);
 });
+it("limits Actions history access to read-only on the advisory job", () => {
+  const history = (actions: string) =>
+    check(
+      {},
+      { jobs: { "harness-history": { steps, permissions: { contents: "read", actions } } } },
+    );
+  expect(history("read")).toEqual([]);
+  expect(history("write")).not.toEqual([]);
+  expect(check({ permissions: { actions: "read" } })).not.toEqual([]);
+});
 it.each([
   { permissions: "write-all" },
   { permissions: { contents: "write" } },
