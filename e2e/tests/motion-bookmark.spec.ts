@@ -61,3 +61,37 @@ for (const [fault, stage] of [
     }
   });
 }
+
+const modelPath = "/models/opendesign%3Aelevenlabs-v3?t=1&t=2&next=%2F";
+const modelUrl = "/motion" + modelPath + "#bookmark";
+
+for (const [scenario, mountedUrl] of [
+  ["preserved", modelUrl],
+  ["query reordered", modelUrl.replace("t=1&t=2", "t=2&t=1")],
+  ["fragment dropped", modelUrl.replace("#bookmark", "")],
+] as const) {
+  test(`checks the mounted model bookmark (${scenario})`, async ({ page, baseURL }) => {
+    await page.route("**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        headers: { "x-od-release": digest },
+        body: `<meta name="od-release" content="${digest}"><div class="od-frame">Shell</div>
+          <script>history.replaceState(null, "", ${JSON.stringify(modelUrl)})</script>`,
+      }),
+    );
+    const result = checkMotionBookmark(page, baseURL!, "models", digest, async (path) => {
+      expect(path).toBe(modelPath);
+    });
+    const assertion =
+      mountedUrl === modelUrl
+        ? expect(result).resolves.toBeUndefined()
+        : expect(result).rejects.toThrow("Motion bookmark models failed at mounted-url");
+    await Promise.all([
+      assertion,
+      page.locator(".od-frame").evaluate((frame, url) => {
+        history.replaceState(null, "", url);
+        frame.innerHTML = '<header class="om-discovery-heading"><p>elevenlabs-v3</p></header>';
+      }, mountedUrl),
+    ]);
+  });
+}

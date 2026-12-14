@@ -408,6 +408,20 @@ test("rehearsal registry and Motion bookmarks preserve query and fragment", asyn
   }
 });
 
+for (const name of ["missingModel", "missingHub", "brandKit", "settingsBrandKit"] as const) {
+  test(`rehearsal Motion bookmarks follow the cloud fallback for ${name}`, async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    test.skip(phase !== "split");
+    await readOnly(page, new URL(baseURL!).origin);
+    await checkMotionBookmark(page, baseURL!, name, digest!, (path) =>
+      documentRelease(request, path),
+    );
+  });
+}
+
 test("rehearsal Game canonical paths follow the approved platform or standalone entry", async ({
   page,
   request,
