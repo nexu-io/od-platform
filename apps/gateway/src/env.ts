@@ -124,18 +124,25 @@ const DOCUMENT_HEADERS = [
   ["X-Content-Type-Options", "OD_CONTENT_TYPE_OPTIONS", "nosniff"],
 ] as const;
 
-export function readShellHeaders() {
-  const gameModelOrigin = process.env.OD_GAME_MODEL_PREVIEW_ORIGIN?.trim();
+function readGameOrigin(name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_ORIGIN") {
+  const origin = process.env[name]?.trim();
   if (
-    gameModelOrigin &&
-    (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(gameModelOrigin) ||
-      URL.parse(gameModelOrigin)?.origin !== gameModelOrigin)
+    origin &&
+    (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin) ||
+      URL.parse(origin)?.origin !== origin)
   )
-    throw new Error("OD_GAME_MODEL_PREVIEW_ORIGIN requires one canonical HTTPS DNS origin");
+    throw new Error(name + " requires one canonical HTTPS DNS origin");
+  return origin;
+}
+
+export function readShellHeaders() {
+  const gameModelOrigin = readGameOrigin("OD_GAME_MODEL_PREVIEW_ORIGIN");
+  const gameStorageOrigin = readGameOrigin("OD_GAME_STORAGE_ORIGIN");
   const report = process.env.OD_SHELL_CSP_REPORT_ONLY ?? "0";
   if (report !== "0" && report !== "1") throw new Error("OD_SHELL_CSP_REPORT_ONLY must be 0 or 1");
   return {
     ...(gameModelOrigin && { gameModelOrigin }),
+    ...(gameStorageOrigin && { gameStorageOrigin }),
     reportShellCsp: report === "1",
     preconnectOrigins: readPreconnectOrigins(),
     originAgentCluster: process.env.OD_ORIGIN_AGENT_CLUSTER === "1",

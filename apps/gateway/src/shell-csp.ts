@@ -9,14 +9,18 @@ const gameSources = [
   "frame-src " + mount.fixedPreviewOrigin,
 ];
 
-export function withModelPreview(policy: string, origin: string) {
+export function withGameOrigins(policy: string, model?: string, storage?: string) {
+  if (!model && !storage) return policy;
   return policy
     .split(";")
     .map((directive) => {
-      if (!/^\s*(?:connect|frame)-src(?:\s|$)/iu.test(directive)) return directive;
       const sources = directive.trim().split(/\s+/u);
-      if (sources.includes(origin)) return directive;
-      return directive.replace(/\s+'none'/giu, "").trimEnd() + " " + origin;
+      const name = sources[0]?.toLowerCase();
+      if (name !== "connect-src" && name !== "frame-src") return directive;
+      const origins = name === "connect-src" ? [model, storage] : [model];
+      const extra = [...new Set(origins)].filter((origin) => origin && !sources.includes(origin));
+      if (!extra.length) return directive;
+      return directive.replace(/\s+'none'/giu, "").trimEnd() + " " + extra.join(" ");
     })
     .join(";");
 }

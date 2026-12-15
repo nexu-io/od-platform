@@ -33,7 +33,7 @@ import type { ReleaseAudience } from "./pointers/model.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
-import { shellCsp, withModelPreview } from "./shell-csp.ts";
+import { shellCsp, withGameOrigins } from "./shell-csp.ts";
 import { isVersionedModelBookmark } from "./request-routes.ts";
 import { noteGatewayRoute } from "./request-observation.ts";
 
@@ -42,6 +42,7 @@ export interface ShellHeaders {
   originAgentCluster: boolean;
   reportShellCsp?: boolean;
   gameModelOrigin?: string;
+  gameStorageOrigin?: string;
   documentHeaders?: Readonly<Record<string, string>>;
 }
 
@@ -270,8 +271,11 @@ export function serveShell<E extends Env>(
           }
           const report = "Content-Security-Policy-Report-Only";
           const policy = csp?.policy ?? response.headers.get(report);
-          if (gameDocument && headers.gameModelOrigin && policy) {
-            response.headers.set(report, withModelPreview(policy, headers.gameModelOrigin));
+          if (gameDocument && policy) {
+            response.headers.set(
+              report,
+              withGameOrigins(policy, headers.gameModelOrigin, headers.gameStorageOrigin),
+            );
           } else if (csp) {
             response.headers.set(report, csp.policy);
           }
