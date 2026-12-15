@@ -36,9 +36,24 @@ export function laneCookies(headers: Headers, motion: boolean) {
   };
 }
 
+function attribute(attrs: string[], name: string) {
+  const part = attrs.findLast((a) => a.split("=", 1)[0]?.trim().toLowerCase() === name);
+  return part?.slice(part.indexOf("=") + 1).trim();
+}
+
+function cleared(attrs: string[]) {
+  const age = attribute(attrs, "max-age");
+  if (age !== undefined) return age === "0";
+  const expires = attribute(attrs, "expires");
+  return expires !== undefined && Date.parse(expires) <= Date.now();
+}
+
 export function scopedCookie(cookie: string, path: string) {
   const [pair = "", ...attrs] = cookie.split(";");
-  const lifetime = attrs.filter((a) => /^\s*(?:max-age|expires)=/iu.test(a));
+  const lifetime = attrs.flatMap((a) => {
+    const match = /^\s*(max-age|expires)\s*=\s*(.+)$/iu.exec(a);
+    return match ? [` ${match[1]}=${match[2]?.trim()}`] : [];
+  });
   return [pair, ...lifetime, " Secure", " HttpOnly", " SameSite=Lax", " Path=" + path].join(";");
 }
 
@@ -48,13 +63,9 @@ export function copyLaneCookies(source: Headers, dest: Headers, base: string, lo
     const [pair = "", ...attrs] = raw.split(";");
     const name = cookieName(pair);
     if (!allowed(name, motion, true) || !pair.startsWith(name + "=")) continue;
-    if (
-      logout &&
-      !name.endsWith("_oidc_intent") &&
-      !(pair === name + "=" && attrs.some((a) => /^\s*max-age=0$/iu.test(a)))
-    )
+    if (logout && !name.endsWith("_oidc_intent") && !(pair === name + "=" && cleared(attrs)))
       continue;
-    const original = attrs.find((a) => /^\s*path=/iu.test(a))?.split("=")[1];
+    const original = attribute(attrs, "path");
     const path =
       !motion && (original === "/auth" || original === "/auth/one-tap") ? original : base;
     dest.append("set-cookie", scopedCookie(raw, path));

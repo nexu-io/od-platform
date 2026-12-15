@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { createServer, type RequestListener } from "node:http";
+import { createServer, get, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,6 +14,8 @@ import {
   payload,
   writeJson,
 } from "../../../scripts/lib/motion-release-fixture.ts";
+import { getRequestListener } from "@hono/node-server";
+import { observeRequest } from "./request-observation.ts";
 import { createGateway } from "./app.ts";
 import { readMotionMount } from "./env.ts";
 
@@ -206,7 +208,7 @@ it("checks both sessions on each private request and streams the original method
       });
     },
   });
-  const path = "/api/projects/a%2Fb?x=%2F&x=2+3";
+  const path = "/api/projects/a%20b?x=%2F&x=2+3";
   const response = await app.request(svc + path, { method: "PATCH", headers, body: "payload" });
   expect(await response.text()).toBe("payload");
   expect(calls.map((r) => [r.url, r.headers.get("cookie")])).toEqual([
@@ -373,7 +375,7 @@ it("streams 500 MiB with bounded producer lead even past the response deadline",
   });
   const stream = new ReadableStream({
     async pull(controller) {
-      if (produced === mib) await delay(250);
+      if (produced < 6 * mib) await delay(50);
       controller.enqueue(chunk);
       produced += chunk.length;
       lead = Math.max(lead, produced - received);
@@ -389,7 +391,7 @@ it("streams 500 MiB with bounded producer lead even past the response deadline",
 it("delivers SSE before completion and propagates disconnect after the header timeout", async () => {
   const closed = Promise.withResolvers<void>();
   using server = await upstream((req, res) => {
-    res.setHeader("content-type", "text/event-stream");
+    res.setHeader("content-type", "Text/Event-Stream; charset=utf-8");
     res.write("data: first\n\n");
     res.once("close", () => closed.resolve());
     setTimeout(() => res.write("data: next\n\n"), 300);
@@ -600,4 +602,215 @@ it("accepts a single local login return and keeps callback transactions scoped",
       "omm_oidc_silent_abcdef1234567890=tx; Secure; HttpOnly; SameSite=Lax; Path=/motion",
     ]);
   }
+});
+
+it("rejects ambiguous service paths before any session lookup or service dispatch", async () => {
+  const send = vi.fn<(req: Request) => Promise<Response>>(async () => Response.json(identity()));
+  const app = createGateway({ ...options, fetch: send });
+  for (const [method, path] of [
+    ["POST", "//motion-api/account/workspaces/switch"],
+    ["POST", "/motion-api/account/workspaces/switch/"],
+    ["POST", "/motion-api/account/workspaces/%73witch"],
+    ["POST", "/motion-api/Account/workspaces/switch"],
+    ["POST", "/auth//logout"],
+    ["POST", "/auth/logout/"],
+    ["POST", "/auth/%6cogout"],
+    ["POST", "/AUTH/LOGOUT"],
+    ["GET", "//auth/login"],
+    ["GET", "/auth/login/"],
+    ["GET", "/auth/%6Cogin"],
+    ["GET", "/auth/Login"],
+    ["GET", "/auth/Callback"],
+    ["GET", "/auth/%73ilent-complete"],
+    ["GET", "/oauth/authorize/"],
+    ["GET", "/web/..%2fapi/projects"],
+    ["GET", "/mcp-ui/a%2F..%2Fprivate"],
+    ["GET", "/web/file%5Cname"],
+    ["GET", "/web/%2eindex"],
+    ["GET", "/api/%00"],
+    ["GET", "/api/%0a"],
+    ["GET", "/api/%0D"],
+    ["GET", "/api/%zz"],
+    ["GET", "/auth/%256cogout"],
+  ] as const) {
+    const response = await app.request(svc + path, { method, headers });
+    expect(response.status).toBe(400);
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("checks raw service paths before URL normalization and observes session responses", async () => {
+  const app = createGateway(options);
+  const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
+  const server = createServer((req, res) => {
+    observeRequest(req, res, { env: "test" }, undefined);
+    return handle(req, res);
+  }).listen(0, "127.0.0.1");
+  try {
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const read = (path: string) =>
+      new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+        get({ hostname: "127.0.0.1", port, path, headers: { host: "lane.example" } }, (res) => {
+          res.resume();
+          resolve(res);
+        }).on("error", reject);
+      });
+    const raw = await read("/motion/_svc/web/%2e%2e/api/projects");
+    expect(raw.statusCode).toBe(404);
+    const probe = await read("/motion/_shell/session");
+    expect(probe.statusCode).toBe(200);
+    expect(probe.headers["x-od-request-id"]).toBeTruthy();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+it("drains before session lookups, repair, logout and business requests", async () => {
+  const send = vi.fn<(req: Request) => Promise<Response>>(async () => Response.json(identity()));
+  const app = createGateway({ ...options, fetch: send, isDraining: () => true });
+  for (const [method, url] of [
+    ["GET", shell + "/session"],
+    ["POST", shell + "/logout"],
+    ["POST", svc + "/auth/logout"],
+    ["POST", svc + "/motion-api/account/workspaces/switch"],
+    ["GET", svc + "/api/projects"],
+    ["GET", svc + "/oauth/authorize"],
+  ] as const) {
+    const res = await app.request(url, { method, headers });
+    expect(res.status).toBe(503);
+    expect(res.headers.get("connection")).toBe("close");
+    expect(await res.json()).toEqual({ error: "gateway_draining" });
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("applies the configured transport and privacy headers to local lane responses", async () => {
+  const app = createGateway({
+    ...options,
+    responseHeaderHosts: new Set(["lane.example"]),
+    fetch: async () => Response.json({ ok: true }),
+  });
+  for (const [method, url, status] of [
+    ["GET", shell + "/session", 200],
+    ["POST", shell + "/logout", 200],
+    ["GET", svc + "/api/projects", 401],
+    ["GET", svc + "/oauth/authorize", 302],
+    ["POST", svc + "/auth/logout", 401],
+    ["POST", svc + "/motion-api/account/workspaces/switch", 400],
+  ] as const) {
+    const res = await app.request(url, { method, headers: { origin } });
+    expect(res.status).toBe(status);
+    expect(Object.fromEntries(res.headers)).toMatchObject({
+      "strict-transport-security": "max-age=300",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
+      "cache-control": "private, no-store",
+    });
+  }
+});
+
+it("pins every silent login to exactly one completion URL", async () => {
+  const app = createGateway({
+    ...options,
+    fetch: async (req) => Response.json(new URL(req.url).searchParams.getAll("returnTo")),
+  });
+  for (const query of [
+    "prompt=none",
+    "prompt=none&returnTo=/motion/editor/1",
+    "prompt=none&returnTo=/motion/_svc/oauth/authorize",
+    "prompt=login&prompt=none&returnTo=/motion&returnTo=/motion/editor",
+    "prompt=none&returnTo=/motion/_svc/auth/silent-complete",
+  ]) {
+    const res = await app.request(svc + "/auth/login?" + query);
+    expect(await res.json()).toEqual(["/motion/_svc/auth/silent-complete"]);
+  }
+});
+
+it("strips credentials from public reads and protocol preflights only on their exact routes", async () => {
+  const app = createGateway({
+    ...options,
+    fetch: async (req) =>
+      Response.json({
+        method: req.method,
+        cookie: req.headers.get("cookie"),
+        auth: req.headers.get("authorization"),
+      }),
+  });
+  const authHeaders = {
+    origin: "https://client.example",
+    cookie: cookies,
+    authorization: "Bearer example",
+  };
+  for (const [method, url] of [
+    ["GET", svc + "/web/index.html"],
+    ["HEAD", svc + "/editor-assets/app.js"],
+    ["GET", svc + "/connect/integration"],
+    ["GET", svc + "/install.md"],
+    ["OPTIONS", svc + "/mcp"],
+    ["OPTIONS", svc + "/oauth/token"],
+    ["OPTIONS", svc + "/oauth/register"],
+    ["OPTIONS", svc + "/oauth/revoke"],
+    ["OPTIONS", origin + "/.well-known/oauth-authorization-server/motion/_svc"],
+    ["OPTIONS", origin + "/.well-known/oauth-protected-resource/motion/_svc/mcp"],
+  ] as const) {
+    const res = await app.request(url, { method, headers: authHeaders });
+    expect(res.status).toBe(200);
+    if (method === "HEAD") continue;
+    expect(await res.json()).toEqual({ method, cookie: null, auth: null });
+  }
+  const denied = await app.request(svc + "/oauth/authorize", {
+    method: "OPTIONS",
+    headers: authHeaders,
+  });
+  expect(denied.status).toBe(403);
+});
+
+it("normalizes logout cookie whitespace and handles expiration-only clearing with Max-Age precedence", async () => {
+  const expires = "Thu, 01 Jan 1970 00:00:00 GMT";
+  const app = createGateway({
+    ...options,
+    fetch: async (req) =>
+      Response.json(
+        { ok: true },
+        {
+          headers: req.url.startsWith(motion)
+            ? []
+            : [
+                ["set-cookie", "om_onetap_ctx=; Path=/auth ; Max-Age = 0 ; Secure"],
+                ["set-cookie", "om_session=; Expires=" + expires + "; Path=/"],
+                ["set-cookie", "om_oidc_tx=; Max-Age=60; Expires=" + expires],
+              ],
+        },
+      ),
+  });
+  const res = await app.request(shell + "/logout", { method: "POST", headers });
+  expect(res.headers.getSetCookie()).toEqual([
+    "om_onetap_ctx=; Max-Age=0; Secure; HttpOnly; SameSite=Lax; Path=/auth",
+    "om_session=; Expires=" + expires + "; Secure; HttpOnly; SameSite=Lax; Path=/",
+  ]);
+});
+
+it("aborts a stalled request stream without waiting for upload completion", async () => {
+  const closed = Promise.withResolvers<void>();
+  using server = await upstream((req, res) => {
+    req.resume();
+    res.once("close", () => closed.resolve());
+  });
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(16));
+    },
+  });
+  const result = await server.app.request(svc + "/api/projects/import", {
+    method: "POST",
+    headers,
+    body: stream,
+    duplex: "half",
+  });
+  expect(result.status).toBe(504);
+  expect(await result.json()).toMatchObject({ error: "upstream_timeout" });
+  await closed.promise;
 });

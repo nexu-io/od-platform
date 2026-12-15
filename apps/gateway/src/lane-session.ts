@@ -11,24 +11,59 @@ const switchPath = "/motion-api/account/workspaces/switch";
 type Send = (request: Request) => Promise<Response>;
 type Jar = NonNullable<ReturnType<typeof laneCookies>>;
 
+const discovery = new Set([
+  "/.well-known/oauth-authorization-server/motion/_svc",
+  "/.well-known/oauth-protected-resource/motion/_svc/mcp",
+]);
+const oauth = new Set(["/oauth/register", "/oauth/token", "/oauth/revoke"]);
+const controlled = new Set([
+  switchPath,
+  "/auth/logout",
+  "/auth/login",
+  "/auth/callback",
+  "/auth/silent-complete",
+  "/oauth/authorize",
+  "/mcp",
+  ...oauth,
+  ...discovery,
+]);
+
+export function invalidServicePath(path: string) {
+  if (/\\|\/\/|%(?:2f|5c|2e)/iu.test(path)) return failure(400);
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    return failure(400);
+  }
+  if (/\p{Cc}|%[a-f0-9]{2}/iu.test(decoded)) return failure(400);
+  const normalized = decoded.replace(/\/$/u, "").toLowerCase();
+  if (controlled.has(normalized) && path !== normalized) return failure(400);
+}
+
+function externalProtocol(path: string, method: string) {
+  return (
+    (path === "/mcp" && ["GET", "POST", "DELETE"].includes(method)) ||
+    (method === "POST" && oauth.has(path))
+  );
+}
+
 export function publicService(path: string, method: string) {
-  if (path === "/mcp" && ["GET", "POST", "DELETE", "OPTIONS"].includes(method)) return true;
-  if (method === "POST" && ["/oauth/register", "/oauth/token", "/oauth/revoke"].includes(path))
-    return true;
+  if (externalProtocol(path, method)) return true;
+  if (method === "OPTIONS") return path === "/mcp" || oauth.has(path) || discovery.has(path);
   return (
     (method === "GET" || method === "HEAD") &&
-    ([
-      "/install.md",
-      "/connect/integration",
-      "/connect/config",
-      "/connect/guide",
-      "/__hyperframes_config",
-      "/preview-browser-export.js",
-      "/favicon.svg",
-      "/favicon.ico",
-      "/.well-known/oauth-authorization-server/motion/_svc",
-      "/.well-known/oauth-protected-resource/motion/_svc/mcp",
-    ].includes(path) ||
+    (discovery.has(path) ||
+      [
+        "/install.md",
+        "/connect/integration",
+        "/connect/config",
+        "/connect/guide",
+        "/__hyperframes_config",
+        "/preview-browser-export.js",
+        "/favicon.svg",
+        "/favicon.ico",
+      ].includes(path) ||
       /^\/(?:mcp-ui|design-system|web|editor-assets|guide-assets|icons\/timeline)(?:\/|$)/u.test(
         path,
       ))
@@ -156,6 +191,7 @@ export function laneSession(mount: MotionMount, motionService: string, send: Sen
     for (const name of overrides) request.headers.delete(name);
     if (service && publicService(service, method)) {
       request.headers.delete("cookie");
+      if (!externalProtocol(service, method)) request.headers.delete("authorization");
       return;
     }
     const login =
@@ -178,7 +214,8 @@ export function laneSession(mount: MotionMount, motionService: string, send: Sen
     const motion = laneCookies(request.headers, true);
     if (!game || !motion) return failure(400);
     request.headers.delete("authorization");
-
+    if (motion.all) request.headers.set("cookie", motion.all);
+    else request.headers.delete("cookie");
     if (login) return;
     function endpoint(base: string, path: string, cookie: string, body?: string) {
       const post = path !== "/auth/me";

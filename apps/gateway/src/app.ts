@@ -2,6 +2,7 @@ import { cookieName, scopeCookies, rewriteLocation } from "./proxy-response.ts";
 import {
   mountLocation,
   mountedGateway,
+  mountedService,
   mountRegistry,
   motionServicePath,
   type MotionMount,
@@ -422,10 +423,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
 
-  if (mount)
-    app.use((c, next) =>
-      motionServicePath(new URL(c.req.url).pathname, mount) ? forward(c, MOTION_PRODUCT) : next(),
-    );
+  if (mount && motionService)
+    app.use(mountedService(mount, motionService, options.fetch, (c) => forward(c, MOTION_PRODUCT)));
   app.all(STATISTICS_CONSENT_PATH, async (c) => {
     noteGatewayRoute(c);
     const original = audienceRequests.get(c.req.raw);
@@ -590,12 +589,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
     const deadline = new AbortController();
     const signal = AbortSignal.any([c.req.raw.signal, deadline.signal]);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const startTimeout = () => {
-      timer = setTimeout(() => deadline.abort(), timeoutMs);
-    };
-    const uploading = mount && c.req.raw.body && !options.fetch;
-    if (!uploading) startTimeout();
+    const timer = setTimeout(() => deadline.abort(), timeoutMs);
     let response: Response;
     try {
       signal.throwIfAborted();
@@ -634,7 +628,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
             });
           }
           if (mount && !options.fetch)
-            return fetchWithHost(request, uploading ? { sent: startTimeout } : {});
+            return fetchWithHost(request, { progress: () => timer.refresh() });
           return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },
       });
@@ -653,7 +647,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     stripPrPreviewResponse(response.headers);
     if (catalogue || product === DESIGN_PRODUCT) response.headers.delete("set-cookie");
     if (mount) {
-      if (response.headers.get("content-type")?.startsWith("text/event-stream"))
+      if (response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream"))
         response.headers.set("X-Accel-Buffering", "no");
       mountLocation(response.headers, target, mount);
     } else {
@@ -762,7 +756,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     );
   }
 
-  return mount && motionService ? mountedGateway(app, mount, motionService, options.fetch) : app;
+  return mount ? mountedGateway(app, mount) : app;
 }
 
 function filterCookies(headers: Headers, permitsCookie: (pair: string) => boolean): void {
