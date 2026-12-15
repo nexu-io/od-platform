@@ -23,6 +23,7 @@ export type PairState =
   | (typeof states)[number]
   | "unavailable"
   | "project_unavailable"
+  | "previous_account_project"
   | "logout_pending"
   | "game_logout_pending"
   | "continue"

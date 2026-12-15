@@ -320,6 +320,7 @@
     "This page could not be opened": "이 페이지를 열 수 없습니다",
     "This product cannot be opened here.": "여기에서는 이 제품을 열 수 없습니다.",
     "This product failed to start.": "이 제품을 시작하지 못했습니다.",
+    "This project is not in your current account.": "현재 계정에 이 프로젝트가 없습니다.",
     "This setting applies to MCP and Studio on this installation and is kept after restart.": "이 설정은 이 설치의 MCP와 Studio에 적용되며 다시 시작해도 유지됩니다.",
     "This version ({current}) is no longer supported. Update to {required} or later to keep using OpenDesign.": "현재 버전({current})은 더 이상 지원되지 않습니다. OpenDesign을 계속 사용하려면 {required} 이상으로 업데이트하세요.",
     "Timed segments and words": "타임스탬프가 있는 구간 및 단어",

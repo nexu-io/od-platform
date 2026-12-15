@@ -954,6 +954,40 @@ it.each([
   }
 });
 
+it("returns to the project list without retrying a previous account's project", async () => {
+  stubLocation(editor);
+  const { send } = gateway("account_mismatch");
+  const { shell, close } = boot();
+  const { host, root } = renderFrame(shell);
+  try {
+    await shell.session.getAccount();
+    send.mockImplementation(async (url) => {
+      if (url === openProject) return Response.json({ ok: false }, { status: 404 });
+      if (String(url).includes("account/summary")) return Response.json(signedInPayload());
+      if (url === "/motion/_shell/session") return Response.json({ state: "matched" });
+      return Response.json({ ok: true });
+    });
+    await shell.session.align(false);
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("This project is not in your current account."),
+    );
+    expect(host.querySelector("button, #od-main-content")).toBeNull();
+    const link = host.querySelector("a");
+    expect(link?.textContent).toBe("Project list");
+    expect(link?.getAttribute("href")).toBe(mount.mountBase);
+    expect(send.mock.calls.filter(([url]) => url === openProject)).toHaveLength(1);
+    await shell.session.getAccount(true);
+    expect(shell.session.snapshot().pair).toBe("previous_account_project");
+    window.history.replaceState(null, "", mount.mountBase);
+    await shell.session.getAccount(true);
+    await vi.waitFor(() => expect(host.querySelector("#od-main-content")).not.toBeNull());
+    expect(send.mock.calls.filter(([url]) => url === openProject)).toHaveLength(2);
+  } finally {
+    root.unmount();
+    close();
+  }
+});
+
 it.each([403, 404, 410])(
   "offers recovery without mounting a denied project (%s)",
   async (status) => {
