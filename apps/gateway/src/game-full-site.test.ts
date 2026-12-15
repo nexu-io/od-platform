@@ -153,8 +153,9 @@ it("preserves the mounted listener output and forwards only the complementary ro
   const on = await fixture(handler);
   for (const path of [
     "/motion",
-    "/motion/project%2Ename",
-    "/motion/%E6%96%87%E4%BB%B6%20v2%2Etxt",
+    "/motion/",
+    "/motion/project.name",
+    "/motion/%E6%96%87%E4%BB%B6%20v2.txt",
     "/motion/_shell/healthz",
     "/motion/_shell/readyz",
     "/motion/_shell/session",
@@ -170,12 +171,18 @@ it("preserves the mounted listener output and forwards only the complementary ro
   for (const path of [
     "/",
     "/motionary",
+    "/motionx",
+    "/api/motion",
+    "/motion-api/games/abc/play/%E6%96%87%E4%BB%B6%20v2.txt?name=a%2Fb&next=%252E",
+    "/motion-api/.config/.hidden",
+    "/motion-api/games/a%20b/%23%40%26.txt",
+    "/motion-api/games/abc/play/index.html?name=%2f%25%6dotion",
     "/motion;v=1",
     "/a/..;/motion",
     "/assets/%E6%96%87%E4%BB%B6%20v2%2Etxt",
     "/files/.config/100%25.json",
     "/game//assets/%2Ehidden?path=//motion",
-    "/foo/a%2fb/%2e%2e/%2e%2e/motionary",
+    "/foo/a%2fb/%2e%2e/%2e%2e/game",
     "/foo/a%5cb/%2E./../game?file=release%2Enotes",
     "/assets/bundle%2Ejs?next=/motion",
     ...migration.paths,
@@ -212,7 +219,6 @@ const ambiguousPaths = [
   "/%6dotion",
   "//motion",
   "//example.test/motion/_shell/session",
-  "//[invalid/path",
   "/motion%2F_svc",
   "/motion%255c_svc",
   "/a/../motion",
@@ -258,6 +264,18 @@ const ambiguousPaths = [
   "/a/%252e%252e/../motion/_svc/api/projects",
   "/a/%252e%252e/%2e%2e/motion",
   "//%6dotion/%2f../_svc",
+
+  "/a/../%6dotion/%2e/../_svc/api/projects",
+  "/./%6dotion/%2e/..",
+  "//%6dotion/%2e%2e/_svc",
+  "/a/y%252fz/%252e%252e/../%256dotion",
+  "/a/b%2f../../y%252fz/../c%252f../motion",
+  "/y%2fz/../a/b%252f../%252e%252e/motion",
+
+  "/motion/project%2Ename",
+  "/motion/%E6%96%87%E4%BB%B6%20v2%2Etxt",
+  "/foo/a%2fb/%2e%2e/%2e%2e/motionary",
+  "/motion-api/publish/wechat/state/a%2Fb/confirm-upload",
 ];
 
 it("rejects ambiguous ownership before forwarding and retains mounted service checks", async () => {
@@ -267,6 +285,20 @@ it("rejects ambiguous ownership before forwarding and retains mounted service ch
     expect((await read(path)).status).toBe(400);
   }
   expect(game).not.toHaveBeenCalled();
+});
+
+it("requires canonical segments whenever the decoded path contains motion", () => {
+  for (const segment of [".", "..", "a//b", "a\\b", "%", "%xx", "%25", "%2525"]) {
+    expect(gameFullSiteRoute("/api/" + segment + "/MotionData", mount)).toBe("invalid");
+  }
+  for (const char of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_~/\\%") {
+    const escape = "%" + char.charCodeAt(0).toString(16);
+    expect(gameFullSiteRoute("/motion-api/file" + escape, mount)).toBe("invalid");
+  }
+  expect(gameFullSiteRoute("/api/%256dotion", mount)).toBe("invalid");
+  expect(gameFullSiteRoute("/api/%252525256dotion", mount)).toBe("invalid");
+  expect(gameFullSiteRoute("//[invalid/path", mount)).toBe("upstream");
+  expect(gameFullSiteRoute("/game//a/../file%25?name=motion", mount)).toBe("upstream");
 });
 
 function previousOwner(path: string) {
@@ -324,6 +356,12 @@ it("preserves prior routing exclusions and checks URL parsing before and after d
     "%252e%252e",
     "b%2f..",
     "b%5c..",
+    "y%252fz",
+    "b%252f..",
+    "c%252f..",
+    "y%2fz",
+    "%6dotion",
+    "%256dotion",
     "%2f",
     "%5c",
     "\\",
@@ -343,6 +381,10 @@ it("preserves prior routing exclusions and checks URL parsing before and after d
         for (const target of [
           "/./motion/" + middle,
           "/a/" + middle + "/motion",
+          "/a/" + middle + "/%256dotion",
+          "/a/b%2f../../" + middle + "/motion",
+          "/y%2fz/../" + middle + "/motion",
+          "/a/../%6dotion/" + middle + "/_svc/api/projects",
           "/./" + middle + "/motion/_svc",
           "/./" + middle + "/motion/_shell",
           ...discovery.map((path) => "/./" + middle + path),

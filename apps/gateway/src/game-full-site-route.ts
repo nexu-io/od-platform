@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import { motionServicePath, type MotionMount } from "./motion-mount.ts";
 
 function owner(path: string, mount: MotionMount) {
@@ -9,61 +8,36 @@ function owner(path: string, mount: MotionMount) {
   return "upstream";
 }
 
-function decodeLayer(path: string) {
-  // URL parsing re-escapes non-ASCII bytes, which cannot introduce route delimiters or names.
-  return path.replace(/%([0-7][\da-f])/giu, (_, hex: string) =>
-    String.fromCharCode(Number.parseInt(hex, 16)),
-  );
-}
-
-function consistentOwner(
-  raw: string,
-  mount: MotionMount,
-  original: ReturnType<typeof owner>,
-  mode: "url" | "collapsed" | "decode-first",
-) {
+function decodedPath(raw: string) {
   let path = raw;
   for (let depth = 0; depth < 5; depth++) {
-    const input = mode === "decode-first" ? decodeLayer(path) : path;
-    if (mode === "decode-first" && input === path) return true;
-    if (owner(input.toLowerCase(), mount) !== original) return false;
-    let normalized = input;
-    if (mode !== "collapsed") {
-      const url = URL.parse(input, mount.exitOrigin);
-      if (!url || owner(url.pathname.toLowerCase(), mount) !== original) return false;
-      if (mode === "url") normalized = url.pathname;
-    }
-    if (mode !== "url") {
-      const slashes = input.replaceAll("\\", "/");
-      const dots = slashes.replace(/%2e/giu, ".");
-      if (dots !== slashes && owner(posix.normalize(slashes).toLowerCase(), mount) !== original)
-        return false;
-      const collapsed = posix.normalize(dots);
-      if (owner(collapsed.toLowerCase(), mount) !== original) return false;
-      if (original !== "upstream" && (collapsed !== dots || slashes !== input)) return false;
-      if (mode === "collapsed") normalized = collapsed;
-    }
-    if (mode === "decode-first") {
-      path = input;
-    } else {
-      const decoded = decodeLayer(normalized);
-      if (decoded === normalized || decoded === path) return true;
-      path = decoded;
-    }
+    const decoded = path.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
+    if (decoded === path) return path.replaceAll("\\", "/").toLowerCase();
+    path = decoded;
   }
-  return false;
+}
+
+function canonicalPath(raw: string) {
+  if (raw.includes("//") || raw.includes("\\") || /\/\.{1,2}(?:\/|$)/u.test(raw)) return false;
+  for (const match of raw.matchAll(/%([\da-f]{2})?/giu)) {
+    if (!match[1]) return false;
+    const byte = String.fromCharCode(Number.parseInt(match[1], 16));
+    if (/[A-Za-z0-9._~/%\\-]/u.test(byte)) return false;
+  }
+  return true;
 }
 
 export function gameFullSiteRoute(target: string, mount: MotionMount) {
   const raw = target.split("?", 1)[0] ?? "";
   if (Buffer.byteLength(raw) > 8192) return "too-long";
   if (!target.startsWith("/") || target.includes("#")) return "invalid";
+  const decoded = decodedPath(raw);
+  if (decoded === undefined) return "invalid";
+  // Every mounted route, including both discovery paths, contains the mount name.
+  if (!decoded.includes(mount.mountBase.slice(1))) return "upstream";
+  if (!canonicalPath(raw)) return "invalid";
   const original = owner(raw, mount);
-  if (
-    !consistentOwner(raw, mount, original, "url") ||
-    !consistentOwner(raw, mount, original, "collapsed") ||
-    !consistentOwner(raw, mount, original, "decode-first")
-  )
-    return "invalid";
-  return original;
+  return owner(raw.toLowerCase(), mount) === original ? original : "invalid";
 }
