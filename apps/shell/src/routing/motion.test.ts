@@ -22,7 +22,7 @@ import {
   signedInPayload,
 } from "../session/session-browser.fixture.ts";
 import { installHistoryCoordinator } from "./history.ts";
-import { startSessionRequest } from "../session/startup-session.ts";
+import { startSessionRequest, takeSessionRequest } from "../session/startup-session.ts";
 import { editorProject, motionExit } from "./motion.ts";
 
 beforeEach(() => {
@@ -638,6 +638,10 @@ function renderFrame(shell: ReturnType<typeof createShell>) {
 
 it.each([
   [editor, "42"],
+  ["/motion/editor/42//", "42"],
+  ["/motion/editor//?project=42", "42"],
+  ["/motion//?project=42", "42"],
+  ["/motion//#project/42", "42"],
   ["/motion/editor/p%2B1/?project=other", "p+1"],
   ["/motion/editor?project=p#project/other", "p"],
   ["/motion/#project/p?t=3", "p"],
@@ -833,22 +837,162 @@ it.each([403, 404, 410])(
   },
 );
 
-it.each(["account_mismatch", "workspace_mismatch"])(
-  "honors a gateway %s on the project read",
-  async (state) => {
+it.each([
+  ["account_mismatch", 200],
+  ["workspace_mismatch", 200],
+  ["account_mismatch", 403],
+  ["workspace_mismatch", 403],
+] as const)(
+  "honors a gateway %s on the project read with summary status %s",
+  async (state, status) => {
     stubLocation(editor);
     const { send } = gateway("matched");
     const { shell, close } = boot();
     try {
+      const clear = vi.spyOn(shell.session.intents, "clear");
       send
         .mockImplementationOnce(async () => Response.json({ state: "matched" }))
-        .mockImplementationOnce(async () => Response.json(signedInPayload()))
+        .mockImplementationOnce(async () =>
+          Response.json(status === 200 ? signedInPayload() : { state }, { status }),
+        )
         .mockImplementationOnce(async () => Response.json({ state }, { status: 403 }));
       await shell.session.getAccount();
       expect(shell.session.snapshot().pair).toBe(state);
+      expect(clear).toHaveBeenCalledOnce();
       expect(shell.session.snapshot().account.state).toBe("unavailable");
     } finally {
       close();
     }
   },
 );
+
+it.each([
+  ["/motion", editor, false],
+  [editor, "/motion", false],
+  [editor, "/motion/editor/43", false],
+  [editor, "/motion/editor/43", true],
+] as const)(
+  "preserves the live frame on %s → %s during refresh (forced %s)",
+  async (from, to, force) => {
+    stubLocation(from);
+    const { send } = gateway("matched");
+    const { shell, close } = boot();
+    await shell.session.getAccount();
+    const { host, root } = renderFrame(shell);
+    const summary = Promise.withResolvers<Response>();
+    try {
+      const frame = host.querySelector("#od-main-content");
+      expect(frame).not.toBeNull();
+      send.mockClear();
+      send
+        .mockImplementationOnce(async () => Response.json({ state: "matched" }))
+        .mockImplementationOnce(() => summary.promise);
+      if (!force) shell.session.revalidate();
+      const result = shell.session.getAccount(force);
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(from === editor ? 3 : 2));
+      window.history.pushState(null, "", to);
+      const target = editorProject(mount, to);
+      send.mockImplementationOnce(async () => Response.json({ ok: true, projectId: target }));
+      summary.resolve(Response.json(signedInPayload()));
+      await result;
+      const checks = send.mock.calls
+        .map(([url]) => url)
+        .filter((url) => String(url).includes("preview/open"));
+      expect(checks).toEqual([
+        ...(from === editor ? [openProject] : []),
+        ...(target ? [openProject.replace("42", target)] : []),
+      ]);
+      expect(shell.session.snapshot().pair).toBe("matched");
+      expect(host.querySelector("#od-main-content")).toBe(frame);
+    } finally {
+      root.unmount();
+      close();
+    }
+  },
+);
+
+it.each(["abort", "alias", "target", "pagehide"])(
+  "discards an unclaimed startup request on %s",
+  (reason) => {
+    stubLocation(editor);
+    const { send } = gateway("matched");
+    const { shell, close } = boot();
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    try {
+      const controller = new AbortController();
+      beginStartup(shell);
+      if (reason === "abort") controller.abort();
+      if (reason === "alias") stubLocation("/motion/settings");
+      if (reason === "target") stubLocation("/motion/editor/43");
+      if (reason === "pagehide") {
+        const hide = add.mock.calls.find(([name]) => name === "pagehide")?.[1];
+        if (typeof hide !== "function") throw new Error("Missing pagehide listener");
+        hide(new Event("pagehide"));
+      }
+      expect(remove.mock.calls.some(([name]) => name === "storage")).toBe(reason === "pagehide");
+      expect(takeSessionRequest(document, controller.signal)).toBeUndefined();
+      expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      expect(remove).toHaveBeenCalledWith("storage", expect.any(Function));
+    } finally {
+      close();
+    }
+  },
+);
+
+it("rejects a matched startup response from a different release after handoff", async () => {
+  stubLocation(editor);
+  vi.stubGlobal(Symbol.for("od.shell.release.v1"), undefined);
+  const meta = document.createElement("meta");
+  meta.name = "od-release";
+  meta.content = "sha256:" + "a".repeat(64);
+  document.head.append(meta);
+  const { send, session } = holdChecks();
+  const { shell, close } = boot();
+  try {
+    beginStartup(shell);
+    shell.session.start();
+    const result = shell.session.getAccount();
+    session.resolve(
+      Response.json(
+        { state: "matched" },
+        {
+          headers: { "X-OD-Release": "sha256:" + "b".repeat(64) },
+        },
+      ),
+    );
+    await result;
+    expect(shell.session.snapshot().pair).toBe("unavailable");
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    close();
+    meta.remove();
+  }
+});
+
+it("bounds a live route recheck and discards the response if the target moves again", async () => {
+  const { send } = gateway("matched");
+  const { shell, close } = boot();
+  try {
+    await shell.session.getAccount();
+    const summary = Promise.withResolvers<Response>();
+    const project = Promise.withResolvers<Response>();
+    send
+      .mockClear()
+      .mockImplementationOnce(async () => Response.json({ state: "matched" }))
+      .mockImplementationOnce(() => summary.promise)
+      .mockImplementationOnce(() => project.promise);
+    const result = shell.session.getAccount(true);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    window.history.pushState(null, "", editor);
+    summary.resolve(Response.json(signedInPayload()));
+    await vi.waitFor(() => expect(send.mock.calls[2]?.[0]).toBe(openProject));
+    window.history.pushState(null, "", "/motion/editor/43");
+    project.resolve(opened());
+    await result;
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(shell.session.snapshot().pair).toBe("unavailable");
+  } finally {
+    close();
+  }
+});

@@ -1,6 +1,6 @@
 import { subscribeReleaseMismatch } from "@opendesignai/shell-sdk";
 import { motionMount } from "../../../../registry/shell-mount.ts";
-import { motionExit } from "../routing/motion.ts";
+import { editorProject, motionExit } from "../routing/motion.ts";
 import { requestService } from "../service.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { ShellStorage } from "../storage/preference.ts";
@@ -48,23 +48,39 @@ export function startSessionRequest(doc: StartupDocument, storage: ShellStorage)
   const controller = new AbortController();
   const cancel = () => controller.abort();
   const stop = subscribeReleaseMismatch(cancel);
-  const request = requestService(prefix + "/session", { signal: controller.signal });
+  if (controller.signal.aborted) {
+    stop();
+    return;
+  }
   const changed = () => {
     if (stamp(storage) !== generation) cancel();
   };
-  window.addEventListener("storage", changed);
-  window.addEventListener("pagehide", cancel, { once: true });
-  doc[startup] = (signal) => {
+  const detach = () => {
     delete doc[startup];
     window.removeEventListener("pagehide", cancel);
     window.removeEventListener("storage", changed);
-    if (!signal || controller.signal.aborted || stamp(storage) !== generation) {
+  };
+  controller.signal.addEventListener("abort", detach, { once: true });
+  controller.signal.addEventListener("abort", stop, { once: true });
+  window.addEventListener("storage", changed);
+  window.addEventListener("pagehide", cancel, { once: true });
+  const request = requestService(prefix + "/session", { signal: controller.signal });
+  doc[startup] = (signal) => {
+    const current = location.pathname + location.search + location.hash;
+    if (
+      !signal ||
+      signal.aborted ||
+      motionExit(mount, current, current) ||
+      editorProject(mount, current) !== editorProject(mount, href) ||
+      stamp(storage) !== generation
+    ) {
       cancel();
-      stop();
       return;
     }
+    controller.signal.removeEventListener("abort", detach);
+    detach();
     signal.addEventListener("abort", cancel, { once: true });
-    return request.finally(stop);
+    return request.then((response) => (controller.signal.aborted ? null : response)).finally(stop);
   };
 }
 

@@ -47,7 +47,7 @@ export function motionExit(mount: MotionMount, to: string, current: string) {
 export function editorProject(mount: MotionMount, href: string) {
   const url = new URL(href, mount.exitOrigin);
   if (!motionPath(url.pathname)) return;
-  const path = url.pathname.slice(mount.mountBase.length).replace(/\/$/u, "");
+  const path = url.pathname.slice(mount.mountBase.length).replace(/\/+$/u, "");
   if (path && path !== "/editor" && !/^\/editor\/[^/]+$/u.test(path)) return;
   if (!path && ![null, "editor", "api"].includes(url.searchParams.get("page"))) return;
   const segment = path.startsWith("/editor/") ? path.slice("/editor/".length) : undefined;

@@ -131,14 +131,24 @@ export function createSession(options: SessionOptions) {
     const unavailable = { ...accountState("unavailable"), pair: "unavailable" as const };
     if (stale()) return unavailable;
     const project = mounted.project(options.href());
-    const [summary, access] = await Promise.all([
+    const [summary, initialAccess] = await Promise.all([
       api.summary(force, signal),
       mounted.verifyProject(project, signal),
     ]);
-    if (signal.aborted || stale() || project !== mounted.project(options.href()))
-      return unavailable;
+    if (signal.aborted || stale()) return unavailable;
+    if (initialAccess === "account_mismatch" || initialAccess === "workspace_mismatch")
+      return { ...unavailable, pair: initialAccess };
     if (summary.account.state !== "signed-in")
       return { ...summary, generation, pair: "unavailable" };
+    const current = mounted.project(options.href());
+    let access: PairState = initialAccess;
+    if (project !== current) {
+      if (view.loading || view.pair !== "matched" || initialAccess === "unavailable")
+        return unavailable;
+      access = await mounted.verifyProject(current, signal);
+      if (signal.aborted || stale() || current !== mounted.project(options.href()))
+        return unavailable;
+    }
     if (access !== "matched" && access !== "project_unavailable")
       return { ...unavailable, pair: access };
     return { ...summary, generation, pair: access };
