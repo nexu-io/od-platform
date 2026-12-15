@@ -150,6 +150,7 @@ it("preserves the mounted listener output and forwards only the complementary ro
   const on = await fixture(handler);
   for (const path of [
     "/motion",
+    "/motion/project%2Ename",
     "/motion/_shell/healthz",
     "/motion/_shell/readyz",
     "/motion/_shell/session",
@@ -165,6 +166,9 @@ it("preserves the mounted listener output and forwards only the complementary ro
   for (const path of [
     "/",
     "/motionary",
+    "/foo/a%2fb/%2e%2e/%2e%2e/motionary",
+    "/foo/a%5cb/%2E./../game?file=release%2Enotes",
+    "/assets/bundle%2Ejs?next=/motion",
     ...migration.paths,
     ...migration.prefixes,
     ...migration.legacyApiSegments.map((segment) => "/api/" + segment),
@@ -204,6 +208,13 @@ it("rejects ambiguous ownership before forwarding and retains mounted service ch
     "/motion%2F_svc",
     "/motion%255c_svc",
     "/a/../motion",
+    "/foo/a%2fb/%2e%2e/%2e%2e/motion",
+    "/foo/a%2fb/%2e%2e/%2e%2e/motion/_svc/api/projects",
+    "/foo/a%2fb/%2e%2e/%2e%2e/.well-known/oauth-authorization-server/motion/_svc",
+    "/foo/a%2fb/%2e./../motion",
+    "/foo/a%5cb/%2e%2e/%2e%2e/motion",
+    "/foo/a%2Fb/.%2E/%2E%2e/motion/_shell/session",
+    "/foo/a%252fb/%252E%252e/%252e%252E/%256dotion",
     "/foo/a%2fb/../../%6dotion",
     "/foo/a%2fb/../../%6dotion/_svc/api/projects",
     "/foo/a%5cb/../../%6dotion/_svc/mcp",

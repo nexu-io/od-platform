@@ -32,10 +32,14 @@ function route(target: string, mount: MotionMount) {
   for (let depth = 0; depth < 5; depth++) {
     const next = new Set<string>();
     for (const path of candidates) {
-      const normalized = posix.normalize(path.replaceAll("\\", "/"));
+      const slashes = path.replaceAll("\\", "/");
+      const normalized = posix.normalize(slashes);
       if (original !== "upstream" && normalized !== path) return "invalid";
-      // Removing dot segments before decoding can discard an encoded separator.
-      for (const variant of path === normalized ? [path] : [path, normalized]) {
+      const variants = new Set([path, normalized]);
+      // URL parsers can remove encoded dot segments while separators are still encoded.
+      const dots = slashes.replace(/%2e/giu, ".");
+      if (dots !== slashes) variants.add(posix.normalize(dots));
+      for (const variant of variants) {
         if (owner(variant.toLowerCase(), mount) !== original) return "invalid";
         const decoded = variant.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
           String.fromCharCode(Number.parseInt(hex, 16)),
