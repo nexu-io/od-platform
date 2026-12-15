@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { createHostBridge } from "@opendesignai/contracts";
+import { sessionProvider } from "./provider.ts";
 import { expect, it, vi } from "vitest";
 import { createGameSession, gameLoginUrl } from "./game-oidc.ts";
 import { setup, stubService } from "./session.fixture.ts";
@@ -7,7 +9,7 @@ import { parsePublicRegistry } from "../registry.ts";
 
 vi.mock("./silent.ts", () => ({ silentSignIn: vi.fn<typeof silentSignIn>(async () => {}) }));
 
-async function fixture(status: number) {
+async function fixture(status: number, logoutStatus = 200) {
   const service = stubService();
   const { session } = setup();
   const account = await session.getAccount();
@@ -22,12 +24,16 @@ async function fixture(status: number) {
     calls.push(path);
     if (path.endsWith("/logout")) {
       if (init?.method !== "POST") return new Response(null, { status: 405 });
-      return Response.json({ ok: true });
+      return Response.json({ ok: true }, { status: logoutStatus });
     }
     return Response.json({}, { status });
   });
   return {
     gate,
+    service,
+    restoreLogout() {
+      logoutStatus = 200;
+    },
     session,
     clear,
     account,
@@ -144,4 +150,64 @@ it("cancels in-flight session checks before signing out of both products", async
   expect(cancelled).toHaveBeenCalledBefore(logout);
   await vi.waitFor(() => expect(gate.snapshot()).toBe("ready"));
   stop();
+});
+
+it.each(["refresh", "remount"])(
+  "retries failed revocation before probing on %s",
+  async (action) => {
+    const { gate, calls, account, restoreLogout } = await fixture(200, 503);
+    let stop = gate.subscribe(vi.fn<() => void>());
+    await vi.waitFor(() => expect(gate.snapshot()).toBe("ready"));
+    gate.changed({ ...account, user: { id: "next" } });
+    await vi.waitFor(() => expect(gate.snapshot()).toBe("unavailable"));
+    expect(calls).toEqual(["/auth/game/me", "/auth/game/logout"]);
+    restoreLogout();
+    if (action === "refresh") gate.refresh();
+    else {
+      stop();
+      stop = gate.subscribe(vi.fn<() => void>());
+    }
+    await vi.waitFor(() => expect(gate.snapshot()).toBe("ready"));
+    expect(calls).toEqual([
+      "/auth/game/me",
+      "/auth/game/logout",
+      "/auth/game/logout",
+      "/auth/game/me",
+    ]);
+    stop();
+  },
+);
+
+it("keeps the gate closed while the shell account is unavailable", async () => {
+  const { gate, session, service, calls } = await fixture(200);
+  const stop = gate.subscribe(vi.fn<() => void>());
+  await vi.waitFor(() => expect(gate.snapshot()).toBe("ready"));
+  service.setAccount(undefined);
+  await session.getAccount(true);
+  expect(gate.snapshot()).toBe("unavailable");
+  gate.refresh();
+  await vi.waitFor(() => expect(gate.snapshot()).toBe("unavailable"));
+  expect(calls).toEqual(["/auth/game/me"]);
+  service.setAccount({ authenticated: true, user: { id: "back" } });
+  await session.getAccount(true);
+  await vi.waitFor(() => expect(gate.snapshot()).toBe("ready"));
+  stop();
+});
+
+it.each([true, false])("rechecks the shell session on a Game 401 (expired %s)", async (expired) => {
+  const { session, service } = await fixture(200);
+  const recheck = vi.fn<() => void>();
+  const { bridge } = createHostBridge({
+    info: { hostKind: "test", shellVersion: "0.0.0", specVersion: "1", product: "game" },
+    providers: [sessionProvider(session, "game", recheck)],
+  });
+  service.request.mockClear();
+  if (expired) service.setAccount(null);
+  const result = await bridge.invoke("session@1", "reportAuthFailure", { status: 401 });
+  expect(result).toMatchObject({ ok: true, data: { handled: true } });
+  expect(
+    service.request.mock.calls.some(([input]) => String(input).includes("/account/summary")),
+  ).toBe(true);
+  expect(session.snapshot().account.state).toBe(expired ? "reauth-required" : "signed-in");
+  expect(recheck).toHaveBeenCalledTimes(expired ? 0 : 1);
 });

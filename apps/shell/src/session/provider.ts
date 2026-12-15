@@ -34,8 +34,13 @@ export function sessionProvider(
           );
         }
         if (recheck && status === 401 && session?.snapshot().account.state === "signed-in") {
-          recheck();
-          return hostOk({ handled: true, kind: "auth_required", sessionExpired: true });
+          const account = await session.getAccount(true);
+          if (account.state === "signed-in") {
+            recheck();
+            return hostOk({ handled: true, kind: "auth_required", sessionExpired: true });
+          }
+          if (account.state === "unavailable")
+            return hostOk({ handled: true, kind: "auth_unavailable" });
         }
         return hostOk(session ? await session.reportAuthFailure(failure) : { handled: false });
       },

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { createGameSession } from "../session/game-oidc.ts";
+import { setup as accountSetup, stubService } from "../session/session.fixture.ts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
@@ -13,7 +15,8 @@ import { createShellRouter } from "./routes.tsx";
 let version = 0;
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
-async function setup() {
+async function setup(gameSession?: ReturnType<typeof createGameSession>) {
+  const first = gameSession ? "game" : "alpha";
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   const fontLoad = vi.fn<() => Promise<unknown>>(() => new Promise(() => {}));
@@ -21,7 +24,7 @@ async function setup() {
     configurable: true,
     value: { check: () => false, load: fontLoad },
   });
-  window.history.replaceState(null, "", "/alpha/explore");
+  window.history.replaceState(null, "", gameSession ? "/studios/game" : "/alpha/explore");
   const history = installHistoryCoordinator();
   const unmount = vi.fn<() => void>();
   const mount = vi.fn<ProductModule["mount"]>((element) => {
@@ -41,7 +44,7 @@ async function setup() {
   });
   const load = vi.fn<() => Promise<ProductModule>>(async () => ({ mount }));
   const shell = createShell({
-    registry: { products: [{ name: "alpha" }, { name: "beta" }] },
+    registry: { products: [{ name: first }, { name: "beta" }] },
     loaders: [
       {
         sourceFor: ({ name }) => ({
@@ -69,13 +72,14 @@ async function setup() {
     setDocumentTitle() {},
     defaultTitle: "OpenDesign",
   });
+  if (gameSession) shell.gameSession = gameSession;
   const router = createShellRouter(shell);
   shell.navigation = createNavigation({
     router,
     history,
     sessions: shell.sessions,
     guards: shell.guards,
-    products: ["alpha", "beta"],
+    products: [first, "beta"],
     goBack: () => window.history.back(),
   });
   const container = document.createElement("div");
@@ -298,5 +302,29 @@ it("remembers presentation even if a product has temporarily removed its scroll 
     expect(fixture.preparing()).toBe(false);
   } finally {
     await fixture.dispose();
+  }
+});
+
+it("unmounts Game during owner changes and never mounts it over failed revocation", async () => {
+  const service = stubService();
+  const { session } = accountSetup();
+  const account = await session.getAccount();
+  const gate = createGameSession(session, vi.fn<() => void>());
+  let logout = 503;
+  service.request.mockImplementation(async (input) =>
+    Response.json({}, { status: input === "/auth/game/logout" ? logout : 200 }),
+  );
+  const view = await setup(gate);
+  try {
+    expect(view.mount).toHaveBeenCalledOnce();
+    await act(async () => gate.changed({ ...account, user: { id: "next" } }));
+    expect(view.unmount).toHaveBeenCalledOnce();
+    expect(gate.snapshot()).toBe("unavailable");
+    expect(view.mount).toHaveBeenCalledOnce();
+    logout = 200;
+    await act(async () => gate.refresh());
+    expect(view.mount).toHaveBeenCalledTimes(2);
+  } finally {
+    await view.dispose();
   }
 });

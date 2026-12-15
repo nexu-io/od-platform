@@ -21,9 +21,9 @@ const publicReads = new Set([
 ]);
 
 function identity(value: unknown) {
+  if (!isRecord(value) || typeof value.authenticated !== "boolean") return failure(503);
+  if (!value.authenticated) return failure(401);
   if (
-    !isRecord(value) ||
-    value.authenticated !== true ||
     value.authMode !== "oidc" ||
     value.authMethod !== "session_cookie" ||
     !isRecord(value.user) ||
@@ -103,12 +103,15 @@ async function verifyOwner(
   return game.value;
 }
 
-function anonymousRead(method: string, target: string, cookies: { game: string; motion: string }) {
+function anonymousRead(
+  method: string,
+  target: string,
+  cookies: { hasGame: boolean; hasMotion: boolean },
+) {
   return (
     method === "GET" &&
     (target === "/api/health/ready" ||
-      (publicReads.has(target) &&
-        !/(?:^|; )om_(?:session|sso_session)/u.test(cookies.game + "; " + cookies.motion)))
+      (publicReads.has(target) && !cookies.hasGame && !cookies.hasMotion))
   );
 }
 
@@ -118,24 +121,30 @@ async function relay(request: Request, upstream: string, send: Send, timeout: nu
   const target = gameTarget(url, method);
   if (!target || !isDesignTestHost(request)) return failure(404);
   if (headers.has("x-od-game-assertion") || headers.has("content-encoding")) return failure(400);
-  if (
-    method !== "GET" &&
-    (headers.get("origin") !== gameOrigin || headers.get("sec-fetch-site") === "cross-site")
-  )
-    return failure(403);
   const auth = target.startsWith("/auth/");
-  const cookies = browserSessions(headers, auth);
+  const needsOwner = !auth || target === "/auth/me" || target === "/auth/session";
+  if (needsOwner || method !== "GET") {
+    const origin = headers.get("origin");
+    const site = headers.get("sec-fetch-site");
+    if ((method !== "GET" || origin !== null) && origin !== gameOrigin) return failure(403);
+    if (site !== null && site !== "same-origin") return failure(403);
+  }
+  const cookies = browserSessions(headers, auth, needsOwner);
   if (!cookies) return failure(400);
   const anonymous = anonymousRead(method, target, cookies);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), timeout);
   const signal = AbortSignal.any([request.signal, deadline.signal]);
   try {
-    if (target === "/auth/me" || (!auth && !anonymous)) {
-      if (!cookies.motion || !cookies.game) return failure(401);
-      const owner = await verifyOwner(send, upstream, cookies, signal);
+    if (needsOwner && !anonymous) {
+      if (!cookies.hasMotion || !cookies.hasGame) return failure(401);
+      const owner = await verifyOwner(send, upstream, cookies, signal).catch(() => {
+        deadline.abort();
+        return failure(503);
+      });
       if (owner instanceof Response) return owner;
-      if (auth) return Response.json(owner, { headers: { "cache-control": "private, no-store" } });
+      if (target === "/auth/me")
+        return Response.json(owner, { headers: { "cache-control": "private, no-store" } });
     }
     const result = await send(
       new Request(upstream + target + url.search, {
@@ -175,7 +184,7 @@ export function gameOidc(options: GatewayOptions, timeout: number) {
       incoming &&
       (!trustedTransport(incoming, c.req.raw) ||
         incoming.headersDistinct.host?.[0] !== testHost ||
-        ["host", "cookie", "origin", "x-forwarded-proto"].some(
+        ["host", "cookie", "origin", "sec-fetch-site", "x-forwarded-proto"].some(
           (key) => (incoming.headersDistinct[key]?.length ?? 0) > 1,
         ))
     )

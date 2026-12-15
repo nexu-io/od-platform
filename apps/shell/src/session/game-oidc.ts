@@ -19,6 +19,7 @@ export function createGameSession(session: Session, clearProjects: () => void) {
   let attempted = false;
   let controller: AbortController | undefined;
   let pendingLogout = Promise.resolve(true);
+  let retryLogout = false;
 
   function publish(next: State) {
     state = next;
@@ -34,19 +35,23 @@ export function createGameSession(session: Session, clearProjects: () => void) {
     } catch {
       cleared = false;
     }
-    pendingLogout = pendingLogout.then(async () => {
+    retryLogout = false;
+    const logout: Promise<boolean> = pendingLogout.then(async () => {
       const result = await requestService(GAME_AUTH_PREFIX + "/logout", {
         method: "POST",
         keepalive: true,
       });
-      return cleared && Boolean(result?.ok || result?.status === 401);
+      const revoked = cleared && Boolean(result?.ok || result?.status === 401);
+      if (pendingLogout === logout) retryLogout = !revoked;
+      return revoked;
     });
-    return pendingLogout;
+    pendingLogout = logout;
+    return logout;
   }
 
   async function check(signal: AbortSignal) {
     const probe = () => requestService(GAME_AUTH_PREFIX + "/me", { signal });
-    const revoked = await pendingLogout;
+    const revoked = await (retryLogout ? revoke() : pendingLogout);
     if (signal.aborted) return;
     if (!revoked) return publish("unavailable");
     if (!owner) return publish("ready");
@@ -70,6 +75,7 @@ export function createGameSession(session: Session, clearProjects: () => void) {
 
   function refresh() {
     controller?.abort();
+    if (session.snapshot().account.state === "unavailable") return publish("unavailable");
     publish("checking");
     if (!listeners.size || owner === undefined) return;
     controller = new AbortController();

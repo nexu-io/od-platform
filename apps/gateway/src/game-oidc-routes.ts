@@ -4,7 +4,7 @@ import { GAME_AUTH_PREFIX, GAME_PRODUCT, gamePageTarget } from "../../../registr
 import { gameOrigin } from "./game-session-request.ts";
 import { scopeGameCookies } from "./game-oidc-cookies.ts";
 import { isRecord } from "../../../registry/motion-delivery.ts";
-import { boundedJson, failure } from "./game-session-response.ts";
+import { boundedJson, failure, jsonMedia } from "./game-session-response.ts";
 
 const base = productBasePath(GAME_PRODUCT);
 const silent = GAME_AUTH_PREFIX + "/silent-complete";
@@ -62,6 +62,8 @@ function redirect(raw: string, login: boolean) {
 export async function gameResponse(response: Response, target: string) {
   const headers = new Headers(response.headers);
   const auth = target.startsWith("/auth/");
+  const cors = [...headers.keys()].filter((key) => key.startsWith("access-control-"));
+  for (const key of cors) headers.delete(key);
   if (auth) scopeGameCookies(headers);
   else headers.delete("set-cookie");
   headers.set("cache-control", "private, no-store");
@@ -97,11 +99,15 @@ export async function gameResponse(response: Response, target: string) {
       { headers: { "cache-control": "private, no-store" } },
     );
   }
-  if (/^text\/html\b/iu.test(headers.get("content-type") ?? "")) {
-    if (!auth) {
-      await response.body?.cancel();
-      return failure(502);
-    }
+  const media = headers.get("content-type") ?? "";
+  const stream =
+    /^\/cloud-api\/super-agent\/chats\/[\w~-]+\/events$/u.test(target) &&
+    /^text\/event-stream(?:\s*;|$)/iu.test(media);
+  if (!auth && response.body && !jsonMedia.test(media) && !stream) {
+    await response.body.cancel();
+    return failure(502);
+  }
+  if (auth && /^text\/html\b/iu.test(media)) {
     const html = await response.text();
     for (const name of ["content-length", "content-encoding", "etag"]) headers.delete(name);
     return new Response(html.replaceAll('href="/auth/login?', 'href="/auth/game/login?'), {

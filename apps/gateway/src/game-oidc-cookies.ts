@@ -8,7 +8,14 @@ function allowed(name: string, auth: boolean) {
   return persistent.test(name) || (auth && transaction.test(name));
 }
 
-export function browserSessions(headers: Headers, auth: boolean) {
+function hasSession(jar: Map<string, string>) {
+  for (const [key, pair] of jar) {
+    if (key !== "om_oidc_intent" && persistent.test(key) && pair !== key + "=") return true;
+  }
+  return false;
+}
+
+export function browserSessions(headers: Headers, auth: boolean, includeMotion: boolean) {
   const motion = new Map<string, string>();
   const game = new Map<string, string>();
   for (const field of headers.get("cookie")?.split(";") ?? []) {
@@ -17,6 +24,7 @@ export function browserSessions(headers: Headers, auth: boolean) {
     if (equals < 1) continue;
     const key = pair.slice(0, equals);
     const own = key.startsWith(gameCookiePrefix);
+    if (!own && !includeMotion) continue;
     const name = own ? "om_" + key.slice(gameCookiePrefix.length) : key;
     if (!allowed(name, own && auth)) continue;
     const jar = own ? game : motion;
@@ -24,7 +32,12 @@ export function browserSessions(headers: Headers, auth: boolean) {
     if (jar.has(name) || /[\s,]/u.test(value)) return;
     jar.set(name, name + "=" + value);
   }
-  return { game: [...game.values()].join("; "), motion: [...motion.values()].join("; ") };
+  return {
+    game: [...game.values()].join("; "),
+    motion: [...motion.values()].join("; "),
+    hasGame: hasSession(game),
+    hasMotion: hasSession(motion),
+  };
 }
 
 export function scopeGameCookies(headers: Headers) {
