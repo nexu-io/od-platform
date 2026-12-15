@@ -102,9 +102,11 @@ export function checkoutReturn(options: {
     start(watchVisibility: boolean) {
       void refresh();
       if (!watchVisibility) return;
-      document.addEventListener("visibilitychange", () => {
+      const onReturn = () => {
         if (document.visibilityState === "visible") void refresh();
-      });
+      };
+      document.addEventListener("visibilitychange", onReturn);
+      window.addEventListener("focus", onReturn);
     },
   };
 }

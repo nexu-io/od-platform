@@ -42,10 +42,10 @@ function fixture({
     document: { createElement: () => link, body: { append() {} } },
   };
   const open = vi.fn<(href: string, target: string) => typeof popup | null>(() => popup);
-  const browser = {
+  const browser = Object.assign(new EventTarget(), {
     open,
     parent: {} as object,
-  };
+  });
   if (!frame) browser.parent = browser;
   vi.stubGlobal("window", browser);
   vi.stubGlobal("location", { origin: shellOrigin, pathname: "/sample/start", assign });
@@ -107,6 +107,7 @@ function fixture({
   };
   return {
     billing: createBilling(options),
+    browser,
     options,
     assign,
     open,
@@ -766,4 +767,49 @@ it("preserves an internal Pricing callback on a native host and remembers only a
   expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
   callback.mock.calls[0]![1]();
   expect(options.storage.get("billing.pending-checkout", "session")).not.toBeNull();
+});
+
+const game = { name: "game", trackingProduct: "opengame" };
+
+it.each([
+  { scenario: "purchase", plan: "max", reload: false },
+  { scenario: "cancel", plan: "plus", reload: false },
+  { scenario: "reload", plan: "max", reload: true },
+])(
+  "keeps the Game chat deep link through checkout and refreshes on $scenario",
+  async ({ plan, reload }) => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+    const { billing, browser, view, options, link, popup, assign } = fixture();
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+    billing.start();
+    const path = "/studios/game/editor/g1?chat=thread#message";
+    Object.assign(location, { href: shellOrigin + path, pathname: "/studios/game/editor/g1" });
+    expect(await billing.openCheckout({ entryId }, game)).toEqual({
+      ok: true,
+      data: { opened: true },
+    });
+    expect(popup.opener).toBeNull();
+    expect(link.click).toHaveBeenCalledOnce();
+    expect(new URL(link.href).searchParams.get("expectedAppUserId")).toBe("fixture-user");
+    expect(link.href).not.toContain("thread");
+    expect(assign).not.toHaveBeenCalled();
+    expect(location.href).toBe(shellOrigin + path);
+    view.billing.plan = plan;
+    if (reload) {
+      createBilling(options).start();
+    } else {
+      browser.dispatchEvent(new Event("focus"));
+    }
+    await vi.waitFor(() => expect(options.catalogChanged).toHaveBeenCalledOnce());
+    expect(options.session.getAccount).toHaveBeenCalledWith(true);
+    expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+  },
+);
+
+it("leaves Game in place without recording a checkout when the browser blocks the tab", async () => {
+  const { billing, options, open, assign } = fixture();
+  open.mockReturnValue(null);
+  expect(await billing.openCheckout({}, game)).toEqual({ ok: true, data: { opened: false } });
+  expect(assign).not.toHaveBeenCalled();
+  expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
 });
