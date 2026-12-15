@@ -14,17 +14,33 @@ function decodedPath(raw: string) {
     const decoded = path.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
       String.fromCharCode(Number.parseInt(hex, 16)),
     );
-    if (decoded === path) return path.replaceAll("\\", "/").toLowerCase();
+    if (decoded === path) {
+      const cleaned = path.replace(/[\t\n\r]/gu, "");
+      let end = cleaned.length;
+      while (end > 0 && cleaned.charCodeAt(end - 1) <= 0x20) end--;
+      return cleaned
+        .slice(0, end)
+        .replace(/[\\?#]/gu, "/")
+        .toLowerCase();
+    }
     path = decoded;
   }
 }
 
+function asciiControl(code: number) {
+  return code < 0x20 || code === 0x7f;
+}
+
 function canonicalPath(raw: string) {
+  if (raw.endsWith(" ") || raw.endsWith("%20") || /%25[\da-f]{2}/iu.test(raw)) return false;
+  for (let i = 0; i < raw.length; i++) {
+    if (asciiControl(raw.charCodeAt(i))) return false;
+  }
   if (raw.includes("//") || raw.includes("\\") || /\/\.{1,2}(?:\/|$)/u.test(raw)) return false;
   for (const match of raw.matchAll(/%([\da-f]{2})?/giu)) {
     if (!match[1]) return false;
-    const byte = String.fromCharCode(Number.parseInt(match[1], 16));
-    if (/[A-Za-z0-9._~/%\\-]/u.test(byte)) return false;
+    const byte = Number.parseInt(match[1], 16);
+    if (asciiControl(byte) || /[A-Za-z0-9._~/#?\\-]/u.test(String.fromCharCode(byte))) return false;
   }
   return true;
 }
@@ -35,7 +51,7 @@ export function gameFullSiteRoute(target: string, mount: MotionMount) {
   if (!target.startsWith("/") || target.includes("#")) return "invalid";
   const decoded = decodedPath(raw);
   if (decoded === undefined) return "invalid";
-  // Every reserved path contains the mount. Decoding can add separators and dot removal can drop segments, but neither joins segments.
+  // After WHATWG whitespace and delimiter handling, decoding only adds separators and dot removal cannot join segments.
   if (!(decoded + "/").includes(mount.mountBase.toLowerCase() + "/")) return "upstream";
   if (!canonicalPath(raw)) return "invalid";
   const original = owner(raw, mount);

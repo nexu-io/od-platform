@@ -156,6 +156,9 @@ it("preserves the mounted listener output and forwards only the complementary ro
     "/motion/",
     "/motion/project.name",
     "/motion/%E6%96%87%E4%BB%B6%20v2.txt",
+    "/motion/_svc/api/projects/abc/files/100%25.png",
+    "/motion/_svc/api/projects/abc/files/%E6%96%87%E4%BB%B6%20v2.txt",
+    "/motion/_svc/api/projects/abc/file-source?path=file%23name%3F.txt",
     "/motion/_shell/healthz",
     "/motion/_shell/readyz",
     "/motion/_shell/session",
@@ -222,6 +225,7 @@ it("preserves the mounted listener output and forwards only the complementary ro
   }
 });
 
+const controlsAndSpace = Array.from({ length: 33 }, (_, byte) => byte);
 const ambiguousPaths = [
   "/Motion",
   "/%6dotion",
@@ -285,6 +289,40 @@ const ambiguousPaths = [
   "/motion-api/x/motion%2Fy",
   "/a/%6dotion/..",
   "/a/MOTION%2f_svc",
+
+  "/m%09otion",
+  "/m%0aotion/_svc/api/projects",
+  "/%09motion",
+  "/motion%0d/_svc/auth/login",
+  "/m%2509otion/_svc/api/projects",
+  "/a/../m%09otion/_svc/api/projects",
+  "/.well-known/oauth-protected-resource/m%09otion/_svc/mcp",
+
+  "/motion%3f",
+  "/motion%3fa",
+  "/motion%23/foo",
+  "/%6dotion%3fx",
+  "/a/../motion%3fx",
+  "/motion%253fx",
+  "/motion%2523x",
+  "/a/b%2f../../motion%3fa",
+
+  ...controlsAndSpace.map((byte) => "/motion%" + byte.toString(16).padStart(2, "0")),
+  "/motion%2520",
+  "/%6dotion%20",
+
+  "/a/.%09./motion/_svc/api/projects",
+  "/a/%09../motion/_svc/api/projects",
+  "/%09/x/motion/_svc/api/projects",
+  "/.well-known/oauth-authorization-server/motion/_svc%3fx",
+  "/.well-known/oauth-authorization-server/motion/_svc%20",
+  "/.well-known/oauth-authorization-server/motion/_s%09vc",
+  "/.well-known/oauth-protected-resource/motion/_svc/mcp%23x",
+
+  "/motion/_svc/api/projects/abc/files/a%23b.txt",
+  "/motion/_svc/api/projects/abc/files/a%3Fb.txt",
+  "/motion/_svc/api/projects/abc/files/100%25ab.png",
+  "/motion/_svc/api/projects/abc/files/end%20",
 ];
 
 it("rejects ambiguous ownership before forwarding and retains mounted service checks", async () => {
@@ -296,6 +334,25 @@ it("rejects ambiguous ownership before forwarding and retains mounted service ch
   expect(game).not.toHaveBeenCalled();
 });
 
+it("rejects raw controls and terminal spaces in the route decision", () => {
+  for (const byte of controlsAndSpace) {
+    expect(gameFullSiteRoute("/motion" + String.fromCharCode(byte), mount)).toBe("invalid");
+  }
+  for (const target of ["/m\totion", "/m\notion", "/m\rotion", "/motion/\u007f"]) {
+    expect(gameFullSiteRoute(target, mount)).toBe("invalid");
+  }
+});
+
+it("allows a literal percent in Motion filenames unless it starts another escape", () => {
+  const files = "/motion/_svc/api/projects/abc/files/";
+  for (const name of ["100%25.png", "100%25", "100%25A", "100%25G2", "a%20b.txt"]) {
+    expect(gameFullSiteRoute(files + name, mount)).toBe("service");
+  }
+  for (const name of ["100%2500", "100%25fe.png", "100%25AF", "a%7fb", "a%00b", "end%20"]) {
+    expect(gameFullSiteRoute(files + name, mount)).toBe("invalid");
+  }
+});
+
 it("keeps every reserved route under a complete mount segment", () => {
   for (const path of [mount.servicePrefix, mount.shellAssetPrefix, ...discovery]) {
     expect(path + "/").toContain(mount.mountBase + "/");
@@ -303,10 +360,10 @@ it("keeps every reserved route under a complete mount segment", () => {
 });
 
 it("requires canonical segments when the decoded path contains the complete mount", () => {
-  for (const segment of [".", "..", "a//b", "a\\b", "%", "%xx", "%25", "%2525"]) {
+  for (const segment of [".", "..", "a//b", "a\\b", "%", "%xx", "%2525"]) {
     expect(gameFullSiteRoute("/api/" + segment + "/Motion", mount)).toBe("invalid");
   }
-  for (const char of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_~/\\%") {
+  for (const char of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_~/\\#?") {
     const escape = "%" + char.charCodeAt(0).toString(16);
     expect(gameFullSiteRoute("/api/motion/file" + escape, mount)).toBe("invalid");
   }
@@ -389,6 +446,16 @@ it("preserves prior routing exclusions and checks URL parsing before and after d
   let checked = 0;
   let previous = 0;
   let decodedFirst = 0;
+  function check(target: string) {
+    const priorExclusion = routeAt287ef810(target) !== "upstream";
+    const parsed = motionAfterNormalization(target);
+    const decoded = motionAfterNormalization(decodeURIComponent(target));
+    if (priorExclusion) previous++;
+    if (parsed) checked++;
+    if (decoded && !parsed) decodedFirst++;
+    if (!priorExclusion && !parsed && !decoded) return;
+    if (gameFullSiteRoute(target, mount) === "upstream") forwarded.push(target);
+  }
   for (const a of parts) {
     for (const b of parts) {
       for (const c of parts) {
@@ -404,17 +471,29 @@ it("preserves prior routing exclusions and checks URL parsing before and after d
           "/./" + middle + "/motion/_shell",
           ...discovery.map((path) => "/./" + middle + path),
         ]) {
-          const priorExclusion = routeAt287ef810(target) !== "upstream";
-          const parsed = motionAfterNormalization(target);
-          const decoded = motionAfterNormalization(decodeURIComponent(target));
-          if (priorExclusion) previous++;
-          if (parsed) checked++;
-          if (decoded && !parsed) decodedFirst++;
-          if (!priorExclusion && !parsed && !decoded) continue;
-          if (gameFullSiteRoute(target, mount) === "upstream") forwarded.push(target);
+          check(target);
         }
       }
     }
+  }
+  for (const byte of [...controlsAndSpace, 0x23, 0x3f, 0x7f]) {
+    const escape = "%" + byte.toString(16).padStart(2, "0");
+    for (const target of [
+      "/m" + escape + "otion",
+      "/" + escape + "motion",
+      "/motion" + escape,
+      "/motion" + escape + "x",
+      "/motion" + escape + "/_svc",
+      "/a/../motion" + escape + "x",
+      "/a/." + escape + "./motion/_svc",
+      "/a/" + escape + "../motion/_svc",
+      "/" + escape + "/x/motion/_svc",
+      discovery[0] + escape,
+      discovery[0] + escape + "x",
+      discovery[0].replace("_svc", "_s" + escape + "vc"),
+      discovery[1] + escape + "x",
+    ])
+      check(target);
   }
   expect(forwarded).toEqual([]);
   expect(checked).toBeGreaterThan(2000);
