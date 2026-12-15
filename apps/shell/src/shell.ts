@@ -78,7 +78,11 @@ export interface Shell {
     entryId: string,
     badge?: CampaignView,
   ):
-    | { href: string; open(method: "keyboard" | "pointer", sameTab: boolean): Promise<void> }
+    | {
+        href: string;
+        detached: boolean;
+        open(method: "keyboard" | "pointer", sameTab: boolean): Promise<void>;
+      }
     | undefined;
   campaignPricingLink(pricing: string, badge: CampaignView): string;
   openCampaignCheckout(
@@ -348,6 +352,7 @@ export function createShell(options: ShellOptions): Shell {
       if (!link) return;
       return {
         href: link.href,
+        detached: link.detached,
         async open(method, sameTab) {
           const explore = product && `${product.basePath}/explore`;
           const { href, pathname } = location;

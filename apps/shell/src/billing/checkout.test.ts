@@ -103,7 +103,7 @@ function fixture({
     homeProduct: () => ({ name: "sample", trackingProduct: "home-name" }),
     track,
     catalogChanged: vi.fn<() => void>(),
-    summaryChanged() {},
+    summaryChanged: vi.fn<Parameters<typeof createBilling>[0]["summaryChanged"]>(),
   };
   return {
     billing: createBilling(options),
@@ -771,38 +771,137 @@ it("preserves an internal Pricing callback on a native host and remembers only a
 
 const game = { name: "game", trackingProduct: "opengame" };
 
+function gameFixture() {
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
+  const fixtureState = fixture();
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  vi.stubGlobal("document", doc);
+  fixtureState.billing.start();
+  Object.assign(location, {
+    href: shellOrigin + "/studios/game/editor/g1?chat=thread#message",
+    pathname: "/studios/game/editor/g1",
+  });
+  const focus = () => fixtureState.browser.dispatchEvent(new Event("focus"));
+  const results = () =>
+    fixtureState.track.mock.calls.filter(
+      ([, event]) => event.event === "entitlement_refresh_result",
+    );
+  return { ...fixtureState, doc, focus, results };
+}
+
 it.each([
   { scenario: "purchase", plan: "max", reload: false },
   { scenario: "cancel", plan: "plus", reload: false },
   { scenario: "reload", plan: "max", reload: true },
-])(
-  "keeps the Game chat deep link through checkout and refreshes on $scenario",
-  async ({ plan, reload }) => {
-    vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
-    const { billing, browser, view, options, link, popup, assign } = fixture();
-    vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
-    billing.start();
-    const path = "/studios/game/editor/g1?chat=thread#message";
-    Object.assign(location, { href: shellOrigin + path, pathname: "/studios/game/editor/g1" });
-    expect(await billing.openCheckout({ entryId }, game)).toEqual({
-      ok: true,
-      data: { opened: true },
-    });
-    expect(popup.opener).toBeNull();
-    expect(link.click).toHaveBeenCalledOnce();
-    expect(new URL(link.href).searchParams.get("expectedAppUserId")).toBe("fixture-user");
-    expect(link.href).not.toContain("thread");
-    expect(assign).not.toHaveBeenCalled();
-    expect(location.href).toBe(shellOrigin + path);
-    view.billing.plan = plan;
-    if (reload) {
-      createBilling(options).start();
-    } else {
-      browser.dispatchEvent(new Event("focus"));
-    }
-    await vi.waitFor(() => expect(options.catalogChanged).toHaveBeenCalledOnce());
-    expect(options.session.getAccount).toHaveBeenCalledWith(true);
+])("keeps Game mounted and refreshes the plan on $scenario", async ({ plan, reload }) => {
+  const { billing, view, options, link, popup, assign, focus, results } = gameFixture();
+  expect(await billing.openCheckout({ entryId }, game)).toEqual({
+    ok: true,
+    data: { opened: true },
+  });
+  expect(popup.opener).toBeNull();
+  expect(link.click).toHaveBeenCalledOnce();
+  expect(new URL(link.href).searchParams.get("expectedAppUserId")).toBe("fixture-user");
+  expect(link.href).not.toContain("thread");
+  expect(assign).not.toHaveBeenCalled();
+  vi.mocked(options.session.getAccount).mockImplementationOnce(async () => {
+    view.billing = { available: true, plan };
+    return view.account;
+  });
+  if (reload) createBilling(options).start();
+  else focus();
+  await vi.waitFor(() =>
+    expect(results()).toEqual([
+      [
+        "opengame",
+        {
+          event: "entitlement_refresh_result",
+          properties: expect.objectContaining({
+            outcome: "success",
+            entry_id: entryId,
+            plan_before: "plus",
+            plan_after: plan,
+          }),
+        },
+      ],
+    ]),
+  );
+  expect(options.catalogChanged).toHaveBeenCalledOnce();
+  expect(options.session.getAccount).toHaveBeenCalledWith(true);
+  expect(vi.mocked(options.summaryChanged).mock.calls).toEqual(
+    plan === "plus" ? [[{ available: true, plan }]] : [],
+  );
+  expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+});
+
+it("reserves the Game upgrade tab only when the dialog is accepted", async () => {
+  const { billing, open, link, popup, assign, focus, results } = gameFixture();
+  expect(
+    billing.openUpgrade({ mode: "upgrade", hookId: "studio_free_gate", entryId }, game),
+  ).toEqual({ ok: true, data: { opened: true } });
+  expect(open).not.toHaveBeenCalled();
+  billing.accept();
+  expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+  expect(popup.opener).toBeNull();
+  expect(billing.snapshot()).toBeNull();
+  await vi.waitFor(() => expect(link.click).toHaveBeenCalledOnce());
+  expect(new URL(link.href).searchParams.get("expectedAppUserId")).toBe("fixture-user");
+  expect(assign).not.toHaveBeenCalled();
+  focus();
+  await vi.waitFor(() =>
+    expect(results()[0]?.[1].properties).toMatchObject({
+      entry_id: entryId,
+      hook_id: "studio_free_gate",
+    }),
+  );
+});
+
+it.each(["signed-out", "reauth-required", "account", "workspace"] as const)(
+  "discards the Game checkout on focus after a change to %s",
+  async (change) => {
+    const { billing, options, view, focus, results } = gameFixture();
+    await billing.openCheckout({ entryId }, game);
+    if (change === "workspace") view.account.workspace.id = "B";
+    else if (change === "account") view.account.user.id = "two";
+    else view.account.state = change;
+    focus();
     expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+    expect(options.session.getAccount).not.toHaveBeenCalled();
+    expect(options.summaryChanged).not.toHaveBeenCalled();
+    expect(results()).toEqual([]);
+  },
+);
+
+it("ignores hidden focus and consumes a visible Game return once across overlapping events", async () => {
+  const { billing, options, doc, focus, results } = gameFixture();
+  await billing.openCheckout({ entryId }, game);
+  doc.visibilityState = "hidden";
+  focus();
+  expect(options.session.getAccount).not.toHaveBeenCalled();
+  expect(options.storage.get("billing.pending-checkout", "session")).not.toBeNull();
+  doc.visibilityState = "visible";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  focus();
+  await vi.waitFor(() => expect(results()).toHaveLength(1));
+  focus();
+  expect(options.session.getAccount).toHaveBeenCalledTimes(1);
+  expect(options.summaryChanged).toHaveBeenCalledOnce();
+  expect(options.catalogChanged).toHaveBeenCalledOnce();
+});
+
+it.each(["logout", "workspace"] as const)(
+  "does not report the old plan after %s during refresh",
+  async (change) => {
+    const { billing, options, focus, view, results } = gameFixture();
+    await billing.openCheckout({ entryId }, game);
+    const aborted = vi.spyOn(options.session, "abortedReads");
+    focus();
+    expect(options.session.getAccount).toHaveBeenCalledWith(true);
+    if (change === "logout") aborted.mockReturnValue(1);
+    else view.account.workspace.id = "B";
+    await vi.waitFor(() => expect(aborted).toHaveBeenCalledTimes(2));
+    expect(options.summaryChanged).not.toHaveBeenCalled();
+    expect(results()).toEqual([]);
   },
 );
 

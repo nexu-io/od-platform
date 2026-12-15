@@ -114,6 +114,7 @@ export function createSession(options: SessionOptions) {
   let suppressOneTap = false;
   let hadSession = false;
   let optedOutInPage = false;
+  let abortedReads = 0;
   let read:
     | {
         controller: AbortController;
@@ -243,7 +244,10 @@ export function createSession(options: SessionOptions) {
     preview?.clear();
     const previous = read;
     read = undefined;
-    previous?.controller.abort();
+    if (previous) {
+      abortedReads++;
+      previous.controller.abort();
+    }
   }
 
   function trySilent(signal: AbortSignal) {
@@ -724,6 +728,7 @@ export function createSession(options: SessionOptions) {
       return () => listeners.delete(listener);
     },
     snapshot: () => view,
+    abortedReads: () => abortedReads,
     getAccount: (refresh?: boolean) => load(refresh),
     revalidate,
     reportAuthFailure,

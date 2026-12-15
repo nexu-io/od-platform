@@ -10,7 +10,7 @@ import {
 import type { CampaignCta } from "../../../../registry/campaign-types.ts";
 import { campaignCountdownCopy, type CampaignView } from "../campaigns/runtime.ts";
 import { markStartup } from "../startup-timing.ts";
-import { billingUrl, isPublicPricingPath, pricingMode } from "../session/pricing.ts";
+import { billingUrl, isPublicPricingPath } from "../session/pricing.ts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
 
@@ -296,7 +296,7 @@ export function PricingEntry({
   );
   const headerLink = (!activeBadge || motion) && headerPricingLink(entryId, activeBadge);
   if (headerLink) {
-    const detached = pricingMode(Boolean(desktop)) !== "web";
+    const { detached } = headerLink;
     const open = (event: MouseEvent<HTMLAnchorElement>) => {
       const { button, altKey, ctrlKey, metaKey, shiftKey } = event;
       if (button !== 0 && button !== 1) return;

@@ -1,4 +1,7 @@
 {
   "products": [{ "name": "motion", "serviceUrl": "http://127.0.0.1:18793" }],
-  "links": { "gameTestFixture": "/studios/game" }
+  "links": {
+    "pricing": "https://pricing.example.test/pricing/",
+    "gameTestFixture": "/studios/game"
+  }
 }
