@@ -14,13 +14,21 @@ import type { createPersistence } from "../storage/persistence.ts";
 import type { createTracking } from "../tracking/tracking.ts";
 import { accountState, sessionApi, type AccountSummary } from "./api.ts";
 import type { MotionMount } from "../../../../registry/shell-mount.ts";
-import { createMountedSession, motionReturn, type PairState } from "./mounted-session.ts";
+import {
+  createMountedSession,
+  motionReturn,
+  type PairState,
+  type ProjectAccess,
+} from "./mounted-session.ts";
 import { oneTapAttribution } from "./attribution.ts";
 import { disableGoogleAutoSelect } from "./google.ts";
 import { hadSessionKey, pendingIntents } from "./intents.ts";
 import { oneTap } from "./one-tap.ts";
 import { campaignPricingHref, openPricing, type PricingAttribution } from "./pricing.ts";
 import { silentSignIn } from "./silent.ts";
+import { sessionStamp } from "./startup-session.ts";
+import { createPreviewHandoff } from "./verified-preview.ts";
+import type { HistoryCoordinator } from "../routing/history.ts";
 import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
 
 const optOutKey = "auth.silent-opt-out";
@@ -41,6 +49,7 @@ type SessionOptions = {
   trackingProduct(): string;
   pricingAttribution?(at: Date): PricingAttribution | undefined;
   track(event: TrackEvent, signal?: AbortSignal): Promise<unknown>;
+  history?: HistoryCoordinator;
   href(): string;
   accountChanged(account: SessionAccount): void;
   billingChanged?(billing: BillingSummary): void;
@@ -88,6 +97,18 @@ export function createSession(options: SessionOptions) {
     message: "",
     hasDraft: false,
   };
+  const preview =
+    mounted &&
+    options.history &&
+    createPreviewHandoff(
+      options.history,
+      () => mounted.project(options.href()),
+      () => sessionStamp(storage),
+      () =>
+        view.pair === "matched" && !view.busy && !view.loading && !mounted.needsInvalidation()
+          ? view.account
+          : undefined,
+    );
   let attemptedInitial = false;
   let suppressOneTap = false;
   let hadSession = false;
@@ -131,6 +152,8 @@ export function createSession(options: SessionOptions) {
     const unavailable = { ...accountState("unavailable"), pair: "unavailable" as const };
     if (stale()) return unavailable;
     const project = mounted.project(options.href());
+    const offer =
+      project && (view.loading || view.pair !== "matched") ? preview?.begin() : undefined;
     const [summary, initialAccess] = await Promise.all([
       api.summary(force, signal),
       mounted.verifyProject(project, signal),
@@ -141,13 +164,17 @@ export function createSession(options: SessionOptions) {
     if (summary.account.state !== "signed-in")
       return { ...summary, generation, pair: "unavailable" };
     const current = mounted.project(options.href());
-    let access: PairState = initialAccess;
+    let access: ProjectAccess = initialAccess;
     if (project !== current) {
       if (view.loading || view.pair !== "matched" || initialAccess === "unavailable")
         return unavailable;
       access = await mounted.verifyProject(current, signal);
       if (signal.aborted || stale() || current !== mounted.project(options.href()))
         return unavailable;
+    }
+    if (typeof access !== "string") {
+      offer?.(access, summary.account);
+      access = "matched";
     }
     if (access !== "matched" && access !== "project_unavailable")
       return { ...unavailable, pair: access };
@@ -209,6 +236,7 @@ export function createSession(options: SessionOptions) {
   }
 
   function cancelRead() {
+    preview?.clear();
     const previous = read;
     read = undefined;
     previous?.controller.abort();
@@ -668,6 +696,7 @@ export function createSession(options: SessionOptions) {
   }
 
   return {
+    bindPreview: preview?.bind,
     configured: api.configured,
     canSignIn: api.canSignIn,
     billingHandoff: () => billingHandoff,
@@ -675,6 +704,7 @@ export function createSession(options: SessionOptions) {
     start,
     dispose() {
       stopMounted?.();
+      preview?.dispose();
       if (mounted) {
         cancelRead();
         alignment?.abort();

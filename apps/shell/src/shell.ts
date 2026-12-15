@@ -217,6 +217,7 @@ export function createShell(options: ShellOptions): Shell {
     },
     storage: persistence.shell,
     tracking,
+    history: options.history,
     href: () => options.history.href(),
     trackingProduct: () => {
       const product = currentProduct();
