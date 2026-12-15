@@ -43,3 +43,21 @@ export function motionExit(mount: MotionMount, to: string, current: string) {
   );
   return target.href;
 }
+
+export function editorProject(mount: MotionMount, href: string) {
+  const url = new URL(href, mount.exitOrigin);
+  if (!motionPath(url.pathname)) return;
+  const path = url.pathname.slice(mount.mountBase.length).replace(/\/$/u, "");
+  if (path && path !== "/editor" && !/^\/editor\/[^/]+$/u.test(path)) return;
+  if (!path && ![null, "editor", "api"].includes(url.searchParams.get("page"))) return;
+  const segment = path.startsWith("/editor/") ? path.slice("/editor/".length) : undefined;
+  const query = url.searchParams.get("project");
+  if (!segment && query !== null) return query;
+  const raw = segment ?? /^#project\/([^?]+)/u.exec(url.hash)?.[1];
+  if (!raw) return;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}

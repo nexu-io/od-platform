@@ -114,22 +114,25 @@ if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
 }
 const release = watchReleaseMismatch(shell, telemetry.releaseMismatch);
 currentMessages = () => shell.i18n.getSnapshot().messages;
-if (!shell.mount) preloadStartupProduct(shell, window.location);
-markStartup("locale-start");
-const stopLocale = desktop && (await syncDesktopLocale(desktop, shell.i18n));
-await shell.i18n.loadMessages();
-markStartup("locale-end");
-const initialHref = history.href();
-if (shell.session.configured && !(shell.mount && motionExit(shell.mount, initialHref, initialHref)))
-  shell.session.start();
 if (shell.mount) {
+  const initialHref = history.href();
   const stop = shell.session.subscribe(() => {
     if (shell.session.snapshot().pair !== "matched") return;
     stop();
     shell.startBilling();
     shell.campaigns.start();
   });
-} else shell.startBilling();
+  if (shell.session.configured && !motionExit(shell.mount, initialHref, initialHref))
+    shell.session.start();
+} else preloadStartupProduct(shell, window.location);
+markStartup("locale-start");
+const stopLocale = desktop && (await syncDesktopLocale(desktop, shell.i18n));
+await shell.i18n.loadMessages();
+markStartup("locale-end");
+if (!shell.mount) {
+  if (shell.session.configured) shell.session.start();
+  shell.startBilling();
+}
 const router = createShellRouter(shell, registry !== undefined);
 shell.navigation = createNavigation({
   router,

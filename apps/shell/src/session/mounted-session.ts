@@ -1,15 +1,13 @@
 import { isInAppPath, isPlainObject } from "@opendesignai/contracts";
 import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import type { MotionMount } from "../../../../registry/shell-mount.ts";
-import { motionPath } from "../routing/motion.ts";
+import { editorProject, motionPath } from "../routing/motion.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { silentSignIn } from "./silent.ts";
+import { changeKey, optOut, pending, takeSessionRequest } from "./startup-session.ts";
 
-const changeKey = "om:account-change";
-const optOut = "om_od_silent_signin_opt_out";
-const pending = "ogsd.logoutPending.v1";
 const attempted = "auth.motion-attempt";
 const explicit = "auth.motion-login";
 const shellOptOut = "auth.silent-opt-out";
@@ -74,8 +72,12 @@ export function createMountedSession(
   product: string | undefined,
 ) {
   const auth = mount.servicePrefix + "/auth";
-  const check = async (signal: AbortSignal): Promise<PairState> => {
-    const response = await requestService(mount.shellAssetPrefix + "/session", { signal });
+  const check = async (
+    signal: AbortSignal,
+    startup?: Promise<Response | null>,
+  ): Promise<PairState> => {
+    const response = await (startup ??
+      requestService(mount.shellAssetPrefix + "/session", { signal }));
     if (response?.status !== 200) return "unavailable";
     const body = await readResponse(response);
     return states.find((state) => isPlainObject(body) && body.state === state) ?? "unavailable";
@@ -170,8 +172,9 @@ export function createMountedSession(
     last = generation;
     const blocked = pendingLogout(generation);
     observed = readTicket();
+    const startup = takeSessionRequest(document, blocked ? undefined : signal);
     if (blocked) return blocked;
-    let state = await check(signal);
+    let state = await check(signal, startup);
     if (signal.aborted || state === "unavailable") return state;
     if (state === "game_signed_out") {
       shared(() => storage.remove(attempted, "session"));
@@ -258,6 +261,23 @@ export function createMountedSession(
     return true;
   }
 
+  function project(href: string) {
+    if (authorizationReturn(mount, new URL(href, mount.exitOrigin).search)) return;
+    return editorProject(mount, href);
+  }
+
+  async function verifyProject(id: string, signal: AbortSignal) {
+    const endpoint = serviceEndpoint(product, "preview/open");
+    if (!endpoint || !id) return false;
+    const response = await requestService(endpoint + "?" + new URLSearchParams({ projectId: id }), {
+      method: "POST",
+      signal,
+    });
+    if (response?.status !== 200) return false;
+    const body = await readResponse(response);
+    return isPlainObject(body) && body.ok === true && body.projectId === id;
+  }
+
   function listen(invalidate: () => void, refresh: () => void) {
     const changed = (event: StorageEvent) => {
       if (event.key === changeKey) {
@@ -267,7 +287,7 @@ export function createMountedSession(
     };
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) invalidate();
-      else refresh();
+      else if (needsInvalidation()) refresh();
     };
     window.addEventListener("storage", changed);
     window.addEventListener("online", refresh);
@@ -280,6 +300,8 @@ export function createMountedSession(
   }
   return {
     verify,
+    project,
+    verifyProject,
     login,
     markLogin,
     cancelLogin: () => storage.remove(explicit, "session"),

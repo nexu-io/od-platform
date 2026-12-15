@@ -126,11 +126,21 @@ export function createSession(options: SessionOptions) {
       return { ...accountState(state), generation, pair };
     }
     if (signal.aborted) return accountState("unavailable");
-    const summary = await api.summary(force, signal);
+    if (!mounted) return { ...(await api.summary(force, signal)), generation };
+    const stale = () => mounted.needsInvalidation() || generation !== intentGeneration(storage)?.id;
+    const unavailable = { ...accountState("unavailable"), pair: "unavailable" as const };
+    if (stale()) return unavailable;
+    const project = mounted.project(options.href());
+    const [summary, verified] = await Promise.all([
+      api.summary(force, signal),
+      project === undefined || mounted.verifyProject(project, signal),
+    ]);
+    if (signal.aborted || stale() || !verified || project !== mounted.project(options.href()))
+      return unavailable;
     return {
       ...summary,
       generation,
-      pair: pair && summary.account.state !== "signed-in" ? "unavailable" : pair,
+      pair: summary.account.state === "signed-in" ? pair : "unavailable",
     };
   }
 

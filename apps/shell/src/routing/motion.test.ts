@@ -17,13 +17,17 @@ import { browserStorage } from "../storage/persistence.ts";
 import { authorizationReturn, motionReturn } from "../session/mounted-session.ts";
 import {
   autoLoadIframes,
+  setupBroadcastBus,
   stubLocation,
   signedInPayload,
 } from "../session/session-browser.fixture.ts";
 import { installHistoryCoordinator } from "./history.ts";
-import { motionExit } from "./motion.ts";
+import { startSessionRequest } from "../session/startup-session.ts";
+import { editorProject, motionExit } from "./motion.ts";
 
 beforeEach(() => {
+  setupBroadcastBus();
+  window.history.replaceState(null, "", "/motion");
   browserStorage("local").clear();
   browserStorage("session").clear();
 });
@@ -216,11 +220,15 @@ it("tries silent login before interactive login and uses the mounted logout endp
   }
 });
 
+const openProject = "/motion/_svc/motion-api/preview/open?projectId=42";
+const opened = () => Response.json({ ok: true, projectId: "42" });
+
 function gateway(initial: string) {
   let state = initial;
   const send = vi.fn<typeof fetch>(async (input) => {
     if (input === "/motion/_shell/session")
       return Response.json({ state }, { status: state === "unavailable" ? 503 : 200 });
+    if (input === openProject) return opened();
     if (String(input).includes("account/summary")) return Response.json(signedInPayload());
     return Response.json({ ok: true });
   });
@@ -497,24 +505,14 @@ it.each(["pageshow", "focus", "visibilitychange", "online", "pending"])(
     stubLocation(editor);
     const { send } = gateway("matched");
     const { shell, close } = boot();
-    const host = document.createElement("div");
-    const root = createRoot(host);
+    const { host, root } = renderFrame(shell);
     const check = Promise.withResolvers<Response>();
     try {
       const listened = vi.spyOn(window, "addEventListener");
       const visible = vi.spyOn(document, "addEventListener");
       shell.session.start();
       await shell.session.getAccount();
-      flushSync(() =>
-        root.render(
-          createElement(
-            ShellContext.Provider,
-            { value: shell },
-            createElement(MemoryRouter, { initialEntries: [editor] }, createElement(MountedFrame)),
-          ),
-        ),
-      );
-      expect(host.querySelector("#od-main-content")).not.toBeNull();
+      await vi.waitFor(() => expect(host.querySelector("#od-main-content")).not.toBeNull());
       send.mockClear();
       let oldFrameAtRequest = false;
       send.mockImplementationOnce(() => {
@@ -618,6 +616,190 @@ it("clears a failed workspace repair message when account repair begins", async 
     expect(shell.session.snapshot().pair).toBe("game_signed_out");
     expect(shell.session.snapshot().message).toBe("");
   } finally {
+    close();
+  }
+});
+
+function renderFrame(shell: ReturnType<typeof createShell>) {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  flushSync(() =>
+    root.render(
+      createElement(
+        ShellContext.Provider,
+        { value: shell },
+        createElement(MemoryRouter, { initialEntries: [editor] }, createElement(MountedFrame)),
+      ),
+    ),
+  );
+
+  return { host, root };
+}
+
+it.each([
+  [editor, "42"],
+  ["/motion/editor/p%2B1/?project=other", "p+1"],
+  ["/motion/editor?project=p#project/other", "p"],
+  ["/motion/#project/p?t=3", "p"],
+  ["/motion", undefined],
+  ["/motion/?page=game&project=p", undefined],
+  ["/motion/community?project=p", undefined],
+])("resolves the mounted editor target for %s", (href, id) => {
+  expect(editorProject(mount, href)).toBe(id);
+});
+
+function beginStartup(
+  shell: ReturnType<typeof createShell>,
+  prefix: string = mount.shellAssetPrefix,
+) {
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = `<script type="module" src="${prefix}/assets/index.js"></script>`;
+  document.head.append(wrapper);
+  try {
+    startSessionRequest(document, shell.storage);
+  } finally {
+    wrapper.remove();
+  }
+}
+
+it("skips the early check for unmounted assets, host aliases and pending logout", () => {
+  const { send } = gateway("matched");
+  const { shell, close } = boot();
+  try {
+    beginStartup(shell, "");
+    stubLocation("/motion/settings");
+    beginStartup(shell);
+    stubLocation(editor);
+    browserStorage("local").setItem(pendingKey, "pending");
+    beginStartup(shell);
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    close();
+  }
+});
+
+function holdChecks() {
+  const { send, change } = gateway("matched");
+  const session = Promise.withResolvers<Response>();
+  const summary = Promise.withResolvers<Response>();
+  const project = Promise.withResolvers<Response>();
+  send
+    .mockImplementationOnce(() => session.promise)
+    .mockImplementationOnce(() => summary.promise)
+    .mockImplementationOnce(() => project.promise);
+  return { send, change, session, summary, project };
+}
+
+it.each(["summary", "project", "both", "wrong project", "failed project"])(
+  "shares one startup request and gates the frame on both parallel results (%s)",
+  async (outcome) => {
+    stubLocation(editor);
+    const { send, session, summary, project } = holdChecks();
+    const { shell, close } = boot();
+    const { host, root } = renderFrame(shell);
+    try {
+      beginStartup(shell);
+      expect(send).toHaveBeenCalledOnce();
+      shell.session.start();
+      const result = shell.session.getAccount();
+      expect(send).toHaveBeenCalledOnce();
+      session.resolve(Response.json({ state: "matched" }));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+      expect(send.mock.calls.map(([url]) => url)).toEqual([
+        "/motion/_shell/session",
+        "/motion/_svc/motion-api/account/summary",
+        openProject,
+      ]);
+      expect(send.mock.calls[2]?.[1]).toMatchObject({ method: "POST", cache: "no-store" });
+      if (outcome === "summary") project.resolve(opened());
+      else summary.resolve(Response.json(signedInPayload()));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(host.querySelector("#od-main-content")).toBeNull();
+      expect(shell.session.snapshot().pair).toBeUndefined();
+      if (outcome === "summary") summary.resolve(new Response(null, { status: 503 }));
+      else if (outcome === "failed project")
+        project.resolve(Response.json({ ok: false, projectId: "42" }));
+      else if (outcome === "wrong project")
+        project.resolve(Response.json({ ok: true, projectId: "other" }));
+      else if (outcome === "project") project.resolve(new Response(null, { status: 403 }));
+      else project.resolve(opened());
+      await result;
+      expect(shell.session.snapshot().pair).toBe(outcome === "both" ? "matched" : "unavailable");
+      await vi.waitFor(() =>
+        expect(Boolean(host.querySelector("#od-main-content"))).toBe(outcome === "both"),
+      );
+      await shell.session.getAccount(true);
+      expect(send.mock.calls.filter(([url]) => url === openProject)).toHaveLength(2);
+      expect(send.mock.calls.filter(([url]) => url === "/motion/_shell/session")).toHaveLength(2);
+    } finally {
+      root.unmount();
+      close();
+    }
+  },
+);
+
+it("discards a completed early check when the account changed before startup", async () => {
+  stubLocation(editor);
+  const { send, change } = gateway("matched");
+  const { shell, close } = boot();
+  try {
+    beginStartup(shell);
+    changeAccount();
+    change("workspace_mismatch");
+    shell.session.start();
+    await shell.session.getAccount();
+    expect(shell.session.snapshot().pair).toBe("workspace_mismatch");
+    expect(send.mock.calls.map(([url]) => url)).toEqual(Array(2).fill("/motion/_shell/session"));
+  } finally {
+    close();
+  }
+});
+
+it.each([
+  "account_mismatch",
+  "workspace_mismatch",
+  "unavailable",
+  "game_signed_out",
+  "logout",
+  "revision",
+  "generation",
+  "route",
+])("drops late parallel results after %s", async (state) => {
+  stubLocation(editor);
+  const { send, session, summary, project, change } = holdChecks();
+  const { shell, close } = boot();
+  const { host, root } = renderFrame(shell);
+  try {
+    const listen = vi.spyOn(window, "addEventListener");
+    shell.session.start();
+    const result = shell.session.getAccount();
+    session.resolve(Response.json({ state: "matched" }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    if (state === "logout") await shell.session.signOut();
+    else if (state === "generation") shell.storage.set("auth.logout-sync", "1");
+    else if (state === "route") window.history.replaceState(null, "", "/motion/editor/another");
+    else {
+      changeAccount();
+      if (state !== "revision") {
+        change(state);
+        const handler = listen.mock.calls.find(([type]) => type === "storage")?.[1];
+        if (typeof handler !== "function") throw new Error("Missing storage listener");
+        handler(new StorageEvent("storage", { key: revisionKey }));
+        await shell.session.getAccount();
+      }
+    }
+    const invalidated = !["revision", "generation", "route"].includes(state);
+    expect(send.mock.calls[1]?.[1]?.signal?.aborted).toBe(invalidated);
+    expect(send.mock.calls[2]?.[1]?.signal?.aborted).toBe(invalidated);
+    summary.resolve(Response.json(signedInPayload()));
+    project.resolve(opened());
+    await result;
+    expect(shell.session.snapshot().pair).toBe(
+      state === "logout" ? "game_signed_out" : invalidated ? state : "unavailable",
+    );
+    expect(host.querySelector("#od-main-content")).toBeNull();
+  } finally {
+    root.unmount();
     close();
   }
 });
