@@ -135,3 +135,28 @@ test("opens cached five-minute redirect targets without a reverse redirect or ex
   await expect(tab.getByTestId("game-test-fixture")).toBeVisible();
   await expect(tab).toHaveURL(new URL("/studios/game/play/saved" + query, baseURL).href);
 });
+
+test("header Pricing keeps the mounted Game editor and chat deep link in the original tab", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.route("https://pricing.example.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Pricing</title>" }),
+  );
+  const path = "/studios/game/editor/fixture-id?chat=thread#message";
+  await page.goto(path);
+  const fixture = page.getByTestId("game-test-fixture");
+  await expect(fixture).toBeVisible();
+  await fixture.evaluate((element) => element.setAttribute("data-mount", "original"));
+  const link = page.getByRole("link", { name: "Pricing", exact: true });
+  await expect(link).toHaveAttribute("target", "_blank");
+  const [tab] = await Promise.all([context.waitForEvent("page"), link.click()]);
+  await expect(tab).toHaveTitle("Pricing");
+  const url = new URL(tab.url());
+  expect(url.searchParams.get("od_origin")).toBe("opengame");
+  expect(url.searchParams.has("chat")).toBe(false);
+  await tab.close();
+  await expect(page).toHaveURL(new URL(path, baseURL).href);
+  await expect(fixture).toHaveAttribute("data-mount", "original");
+});

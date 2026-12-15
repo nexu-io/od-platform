@@ -76,6 +76,10 @@ function checkoutScope(account: SessionAccount) {
   return { accountId: account.user.id, workspaceId: account.workspace.id };
 }
 
+function detachedPricing(product: Product, mode: ReturnType<typeof pricingMode>) {
+  return mode !== "web" || product.name === GAME_PRODUCT;
+}
+
 function selection(request: CheckoutRequest, product: Product) {
   const placementByHook =
     request.hookId === "bf_hero"
@@ -115,13 +119,16 @@ export function createBilling(options: Options) {
 
   const checkout = checkoutReturn({
     storage: options.storage,
+    currentScope: () => checkoutScope(session.snapshot().account),
     async summary() {
       const before = session.snapshot().billing;
+      const aborted = session.abortedReads();
       await session.getAccount(true);
-      const { account, billing } = session.snapshot();
-      if (JSON.stringify(before) === JSON.stringify(billing)) options.summaryChanged(billing);
-      return { billing, scope: checkoutScope(account) };
+      const { billing, busy } = session.snapshot();
+      if (busy || session.abortedReads() !== aborted) return;
+      return { billing, unchanged: JSON.stringify(before) === JSON.stringify(billing) };
     },
+    summaryChanged: options.summaryChanged,
     catalogChanged: options.catalogChanged,
     track: options.track,
   });
@@ -182,6 +189,7 @@ export function createBilling(options: Options) {
     if (!href) return;
     return {
       href,
+      detached: detachedPricing(product, pricingMode(Boolean(desktop))),
       click(page: "explore" | "studio", method: "keyboard" | "pointer") {
         const { billing } = account;
         const hookId = "header_pricing";
@@ -262,9 +270,7 @@ export function createBilling(options: Options) {
     const detached =
       !native &&
       !openLink &&
-      (mode !== "web" ||
-        product.name === GAME_PRODUCT ||
-        campaignSelection.placement === "shell.accountOffer");
+      (detachedPricing(product, mode) || campaignSelection.placement === "shell.accountOffer");
     const popup = detached ? reservePricingWindow() : undefined;
     if (detached && !popup) return hostOk({ opened: false });
 

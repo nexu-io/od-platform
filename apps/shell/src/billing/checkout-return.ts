@@ -26,7 +26,9 @@ function readScope(value: unknown): Scope | undefined {
 
 export function checkoutReturn(options: {
   storage: ReturnType<typeof createPersistence>["shell"];
-  summary(): Promise<{ billing: BillingSummary; scope: Scope | undefined }>;
+  currentScope(): Scope | undefined;
+  summary(): Promise<{ billing: BillingSummary; unchanged: boolean } | undefined>;
+  summaryChanged(billing: BillingSummary): void;
   catalogChanged(): void;
   track(product: string, event: TrackEvent): void;
 }) {
@@ -60,18 +62,23 @@ export function checkoutReturn(options: {
     }
   }
 
-  async function refresh() {
+  function sameOwner(expected: Scope) {
+    const current = options.currentScope();
+    return (
+      current?.accountId === expected.accountId && current.workspaceId === expected.workspaceId
+    );
+  }
+
+  async function refresh(onReturn = false) {
     const checkout = take();
     if (!checkout || Date.now() - checkout.at >= lifetime) return false;
-    const { billing, scope } = await options.summary();
+    if (onReturn && checkout.scope && !sameOwner(checkout.scope)) return true;
+    const result = await options.summary();
+    if (!result) return true;
     options.catalogChanged();
-    if (
-      !scope ||
-      !checkout.scope ||
-      scope.accountId !== checkout.scope.accountId ||
-      scope.workspaceId !== checkout.scope.workspaceId
-    )
-      return true;
+    if (!checkout.scope || !sameOwner(checkout.scope)) return true;
+    const { billing, unchanged } = result;
+    if (unchanged) options.summaryChanged(billing);
     const plan = billing.plan;
     const success = billing.available && plan && plan !== "cloud" && plan !== "unknown";
     options.track(
@@ -103,7 +110,7 @@ export function checkoutReturn(options: {
       void refresh();
       if (!watchVisibility) return;
       const onReturn = () => {
-        if (document.visibilityState === "visible") void refresh();
+        if (document.visibilityState === "visible") void refresh(true);
       };
       document.addEventListener("visibilitychange", onReturn);
       window.addEventListener("focus", onReturn);
