@@ -1,3 +1,4 @@
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
@@ -111,6 +112,18 @@ export function noteGatewayDrillFault(c: Context, documentRouteEnabled: boolean)
 export function noteProxyTarget(c: Context, product: string) {
   const facts = pending.get(c.env?.outgoing);
   if (facts) facts.backend = proxyBackend(product);
+}
+
+export function noteGameForward(response: ServerResponse, upstream: IncomingMessage | null) {
+  const facts = pending.get(response);
+  if (!facts) return false;
+  facts.backend = proxyBackend(GAME_PRODUCT);
+  facts.surface = GAME_PRODUCT;
+  facts.intent.product = GAME_PRODUCT;
+  facts.stream = upstream?.headers["content-type"]?.startsWith("text/event-stream") ?? false;
+  facts.upstreamStatus = upstream?.statusCode ?? null;
+  facts.upstreamFailed = !upstream;
+  return true;
 }
 
 export function noteUpstreamResponse(c: Context, upstream: Response | null) {
