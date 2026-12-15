@@ -380,14 +380,19 @@ it("does not automatically log in without shared storage", async () => {
   }
 });
 
-it("checks the session again after the exact silent landing and attempts only once", async () => {
-  const { send } = gateway("motion_signed_out");
-  const { shell, close } = boot();
+function captureFrames() {
   const frames: HTMLIFrameElement[] = [];
   vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
     if (node instanceof HTMLIFrameElement) frames.push(node);
     return node;
   }) as typeof document.body.appendChild);
+  return frames;
+}
+
+it("checks the session again after the exact silent landing and attempts only once", async () => {
+  const { send } = gateway("motion_signed_out");
+  const { shell, close } = boot();
+  const frames = captureFrames();
   try {
     const checking = shell.session.getAccount();
     await vi.waitFor(() => expect(frames).toHaveLength(1));
@@ -547,6 +552,67 @@ it.each(["pageshow", "focus", "visibilitychange", "online", "pending"])(
   },
 );
 
+it.each(["matched", "game_signed_out", "account_mismatch"])(
+  "starts silent repair on confirmed logout and waits for the final %s probe",
+  async (state) => {
+    const { send, change } = gateway("account_mismatch");
+    const { shell, close } = boot();
+    try {
+      await shell.session.getAccount();
+      send.mockImplementationOnce(async () =>
+        Response.json({ ok: true, state: "motion_signed_out" }),
+      );
+      change(state);
+      const frames = captureFrames();
+      vi.useFakeTimers();
+      const repair = shell.session.align(false);
+      await vi.advanceTimersByTimeAsync(6100);
+      expect(frames).toHaveLength(1);
+      expect(send.mock.calls.map(([url]) => url)).toEqual([
+        "/motion/_shell/session",
+        "/motion/_svc/auth/logout",
+      ]);
+      expect(shell.session.snapshot().account.state).toBe("unavailable");
+      const frame = frames[0]!;
+      Object.defineProperty(frame, "contentWindow", {
+        value: { location: new URL("/motion/_svc/auth/silent-complete", location.origin) },
+      });
+      frame.dispatchEvent(new Event("load"));
+      await repair;
+      expect(send.mock.calls[2]?.[0]).toBe("/motion/_shell/session");
+      expect(shell.session.snapshot().pair).toBe(
+        state === "account_mismatch" ? "choose_account" : state,
+      );
+      expect(
+        send.mock.calls.filter(([url]) => String(url).includes("account/summary")),
+      ).toHaveLength(state === "matched" ? 1 : 0);
+      await shell.session.getAccount(true);
+      expect(send.mock.calls.filter(([url]) => url === "/motion/_shell/session")).toHaveLength(3);
+    } finally {
+      close();
+    }
+  },
+);
+
+it("discards a confirmed logout hint on a new host revision", async () => {
+  const { send, change } = gateway("account_mismatch");
+  const { shell, close } = boot();
+  try {
+    await shell.session.getAccount();
+    send.mockImplementationOnce(async () => {
+      changeAccount();
+      change("game_signed_out");
+      return Response.json({ ok: true, state: "motion_signed_out" });
+    });
+    await shell.session.align(false);
+    expect(send.mock.calls[2]?.[0]).toBe("/motion/_shell/session");
+    expect(shell.session.snapshot().pair).toBe("game_signed_out");
+    expect(document.querySelector("iframe")).toBeNull();
+  } finally {
+    close();
+  }
+});
+
 it("permits one requested account repair despite opt-out and one new silent attempt per revision", async () => {
   const store = browserStorage("local");
   store.setItem(optOutKey, "1");
@@ -558,8 +624,11 @@ it("permits one requested account repair despite opt-out and one new silent atte
     await shell.session.getAccount();
     change("motion_signed_out");
     const repair = shell.session.align(false);
-    await vi.advanceTimersByTimeAsync(5100);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(shell.session.snapshot().loading).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
     await repair;
+    expect(shell.session.snapshot().pair).toBe("retry");
     expect(frames).toHaveLength(1);
     expect(store.getItem(optOutKey)).toBe("1");
     await shell.session.getAccount(true);

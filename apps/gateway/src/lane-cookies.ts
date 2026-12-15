@@ -57,6 +57,12 @@ export function scopedCookie(cookie: string, path: string) {
   return [pair, ...lifetime, " Secure", " HttpOnly", " SameSite=Lax", " Path=" + path].join(";");
 }
 
+export function clearsMotionSession(headers: Headers, names: string[]) {
+  const removed = new Set(headers.getSetCookie().map(cookieName));
+  const sessions = names.filter((name) => motionSession.test(name));
+  return sessions.length > 0 && sessions.every((name) => removed.has(name));
+}
+
 export function copyLaneCookies(source: Headers, dest: Headers, base: string, logout: boolean) {
   const motion = base !== "/";
   for (const raw of source.getSetCookie()) {
