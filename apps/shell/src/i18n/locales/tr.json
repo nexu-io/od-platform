@@ -320,6 +320,7 @@
     "This page could not be opened": "Bu sayfa açılamadı",
     "This product cannot be opened here.": "Bu ürün burada açılamaz.",
     "This product failed to start.": "Bu ürün başlatılamadı.",
+    "This project is not in your current account.": "Bu proje mevcut hesabınızda değil.",
     "This setting applies to MCP and Studio on this installation and is kept after restart.": "Bu ayar, bu kurulumdaki MCP ve Studio için geçerlidir ve yeniden başlatıldıktan sonra korunur.",
     "This version ({current}) is no longer supported. Update to {required} or later to keep using OpenDesign.": "Bu sürüm ({current}) artık desteklenmiyor. OpenDesign kullanmaya devam etmek için {required} veya daha yeni bir sürüme güncelleyin.",
     "Timed segments and words": "Zaman damgalı bölümler ve sözcükler",

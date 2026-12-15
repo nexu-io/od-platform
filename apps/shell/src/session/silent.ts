@@ -2,6 +2,7 @@ export function silentSignIn(
   url: string,
   signal: AbortSignal,
   complete?: string,
+  timeoutMs = 5000,
 ): Promise<string | undefined> {
   if (signal.aborted) return Promise.resolve(undefined);
   return new Promise((resolve) => {
@@ -17,7 +18,7 @@ export function silentSignIn(
       resolve(result);
     };
     const cancel = () => finish();
-    const timer = setTimeout(cancel, 5000);
+    const timer = setTimeout(cancel, timeoutMs);
     signal.addEventListener("abort", cancel, { once: true });
     frame.addEventListener("load", () => {
       if (!complete) return finish();

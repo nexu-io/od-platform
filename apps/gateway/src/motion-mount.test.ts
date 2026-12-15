@@ -562,6 +562,35 @@ it("requires same-origin writes and permits only the repair logout on a mismatch
   ]);
 });
 
+it.each([
+  ["omm_session=; Max-Age=0; Path=/", "", true],
+  ["omm_session=; Max-Age=0; Path=/", "; omm_sso_session_0123456789abcdef=other", false],
+  ["omm_session=; Max-Age=600; Path=/", "", false],
+  ["omm_session=replaced; Max-Age=0", "", false],
+  ["omm_oidc_intent=choice", "", false],
+] as const)(
+  "only reports confirmed Motion session clearing on repair (%s, %s)",
+  async (cookie, extra, cleared) => {
+    const app = createGateway({
+      ...options,
+      fetch: async (req) =>
+        req.url.endsWith("/auth/logout")
+          ? Response.json({ ok: true }, { headers: { "set-cookie": cookie } })
+          : Response.json(identity(req.url.startsWith(motion) ? "other" : "owner")),
+    });
+    const response = await app.request(svc + "/auth/logout", {
+      method: "POST",
+      headers: { origin, cookie: cookies + extra },
+    });
+    expect(await response.json()).toEqual(
+      cleared ? { ok: true, state: "motion_signed_out" } : { ok: true },
+    );
+    expect(response.headers.getSetCookie().every((item) => item.endsWith("Path=/motion"))).toBe(
+      true,
+    );
+  },
+);
+
 it("retains Game clear headers and clears local credentials if Motion cannot confirm logout", async () => {
   let attempts = 0;
   const app = createGateway({

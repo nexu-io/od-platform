@@ -320,6 +320,7 @@
     "This page could not be opened": "Impossible d’ouvrir cette page",
     "This product cannot be opened here.": "Ce produit ne peut pas être ouvert ici.",
     "This product failed to start.": "Ce produit n’a pas pu démarrer.",
+    "This project is not in your current account.": "Ce projet ne figure pas dans votre compte actuel.",
     "This setting applies to MCP and Studio on this installation and is kept after restart.": "Ce réglage s’applique à MCP et Studio pour cette installation et reste enregistré après un redémarrage.",
     "This version ({current}) is no longer supported. Update to {required} or later to keep using OpenDesign.": "Cette version ({current}) n’est plus prise en charge. Mettez à jour vers {required} ou une version ultérieure pour continuer à utiliser OpenDesign.",
     "Timed segments and words": "Segments et mots horodatés",

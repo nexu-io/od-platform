@@ -320,6 +320,7 @@
     "This page could not be opened": "このページを開けませんでした",
     "This product cannot be opened here.": "ここではこの製品を開けません。",
     "This product failed to start.": "この製品を起動できませんでした。",
+    "This project is not in your current account.": "このプロジェクトは現在のアカウントにありません。",
     "This setting applies to MCP and Studio on this installation and is kept after restart.": "この設定は同じインストールの MCP と Studio に適用され、再起動後も保持されます。",
     "This version ({current}) is no longer supported. Update to {required} or later to keep using OpenDesign.": "現在のバージョン（{current}）はサポート終了しました。OpenDesign を引き続き利用するには {required} 以降へアップデートしてください。",
     "Timed segments and words": "タイムスタンプ付きの区間と単語",

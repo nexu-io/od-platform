@@ -84,6 +84,7 @@ export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const mounted = options.mount && createMountedSession(options.mount, storage, options.product);
   let stopMounted: (() => void) | undefined;
+  let previousProject: string | undefined;
   let alignment: AbortController | undefined;
   const api = sessionApi(options.product, options.auth, undefined, options.mount?.shellAssetPrefix);
   let billingHandoff = api.upgrade;
@@ -178,10 +179,13 @@ export function createSession(options: SessionOptions) {
     }
     if (access !== "matched" && access !== "project_unavailable")
       return { ...unavailable, pair: access };
+    if (access === "project_unavailable" && current && current === previousProject)
+      return { ...summary, generation, pair: "previous_account_project" };
     return { ...summary, generation, pair: access };
   }
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
+    if (summary.pair !== "previous_account_project") previousProject = undefined;
     const previous = view.account;
     const previousBilling = view.billing;
     const { account, billing, workspaces, appUserId, upgradeHandoff, dev } = summary;
@@ -415,11 +419,13 @@ export function createSession(options: SessionOptions) {
   async function align(workspace: boolean) {
     if (!mounted || view.busy) return;
     cancelRead();
+    const project = mounted.project(options.href());
     alignment = new AbortController();
     const { signal } = alignment;
     update({ busy: true, loading: true, message: "" });
     try {
       const ok = await mounted.align(workspace, signal);
+      if (ok && !workspace && !signal.aborted) previousProject = project;
       if (!signal.aborted && !ok)
         update({
           message: workspace
@@ -567,6 +573,7 @@ export function createSession(options: SessionOptions) {
         [
           "unavailable",
           "project_unavailable",
+          "previous_account_project",
           "logout_pending",
           "game_logout_pending",
           "workspace_mismatch",
