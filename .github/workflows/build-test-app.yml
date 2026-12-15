@@ -34,10 +34,16 @@ jobs:
         run: |
           [[ "$APP" =~ ^[a-z][a-z0-9-]{0,63}$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
           repo=$(jq -er --arg app "$APP" '.[$app].repository' registry/test-app-builds.json)
-          branch=$(jq -er --arg app "$APP" '.[$app].branch' registry/test-app-builds.json)
-          tip=$(git ls-remote --exit-code "https://github.com/$repo.git" "refs/heads/$branch" | cut -f1)
-          [[ "$SOURCE" == "$tip" ]]
-          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          refs=$(jq -er --arg app "$APP" '.[$app].branches[] | "refs/heads/\(.)"' registry/test-app-builds.json)
+          tips=$(git ls-remote --exit-code --heads "https://github.com/$repo.git")
+          while IFS=$'\t' read -r tip ref; do
+            if [[ "$SOURCE" == "$tip" ]] && grep -Fxq -- "$ref" <<< "$refs"; then
+              echo "repo=$repo" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <<< "$tips"
+          echo "Source must match a registered integration branch tip" >&2
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.product.outputs.repo }}

@@ -2,9 +2,12 @@
 // queue runs CI, only a pull request's own runs cancel each other, every action is pinned to a
 // commit, and Dependabot keeps those pins current. Read as text: the files are small and the
 // rules are about single lines.
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { tempDirectory } from "./temp-directory.ts";
 
 const WORKFLOWS = ".github/workflows";
 const workflows = readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name));
@@ -364,4 +367,37 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(attest).toMatch(
     /actions\/download-artifact@[^]*motion-release\.ts pack --app "\$APP" --source "\$SOURCE"[^]*actions\/attest-build-provenance@[^]*app-release\/release\.json[^]*verify_attestation[^]*build-test-app "\$GITHUB_SHA"/,
   );
+});
+
+it("accepts only the current tips of the two registered Game branches", () => {
+  const workflow = parse(readFileSync(join(WORKFLOWS, "build-test-app.yml"), "utf8"));
+  const { run } = workflow.jobs.build.steps.find((step: { id?: string }) => step.id === "product");
+  const pilot = "a".repeat(40);
+  const candidate = "b".repeat(40);
+  const other = "c".repeat(40);
+  const tips = [
+    pilot + "\trefs/heads/pilot/mfe",
+    candidate + "\trefs/heads/feat/og-main-integration",
+    other + "\trefs/heads/feat/og-main-integration-old",
+  ].join("\n");
+  function check(source: string, input = tips, app = "game") {
+    using dir = tempDirectory("test-app-tip-");
+    const output = join(dir.path, "output");
+    const result = spawnSync("bash", ["-e", "-c", "git() { cat; }\n" + run], {
+      input,
+      env: { APP: app, SOURCE: source, GITHUB_OUTPUT: output },
+    });
+    const repo = existsSync(output) ? readFileSync(output, "utf8") : null;
+    expect(repo).toBe(result.status === 0 ? "repo=nexu-io/opengame\n" : null);
+    return result.status;
+  }
+  for (const source of [pilot, candidate]) {
+    expect(check(source)).toBe(0);
+  }
+  expect(check(pilot, pilot + "\trefs/heads/pilot/mfe")).toBe(0);
+  expect(check(other)).toBe(1);
+  expect(check(candidate.slice(0, 12))).toBe(1);
+  expect(check(candidate, tips.replace(candidate, other))).toBe(1);
+  expect(check(pilot, "")).toBe(1);
+  expect(check(pilot, tips, "unknown")).not.toBe(0);
 });
