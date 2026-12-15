@@ -7,51 +7,13 @@ import {
 } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
-import { posix } from "node:path";
 import type { Duplex } from "node:stream";
 import type { readGameFullSite } from "./env.ts";
-import { motionServicePath, type MotionMount } from "./motion-mount.ts";
+import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import { noteGameForward } from "./request-observation.ts";
 
 type Site = NonNullable<ReturnType<typeof readGameFullSite>>;
 const idleMs = 3_600_000;
-
-function owner(path: string, mount: MotionMount) {
-  if (motionServicePath(path, mount)) return "service";
-  if (path === mount.shellAssetPrefix || path.startsWith(mount.shellAssetPrefix + "/"))
-    return "shell";
-  if (path === mount.mountBase || path.startsWith(mount.mountBase + "/")) return "mount";
-  return "upstream";
-}
-
-function route(target: string, mount: MotionMount) {
-  if (!target.startsWith("/") || target.includes("#")) return "invalid";
-  const raw = target.split("?", 1)[0] ?? "";
-  const original = owner(raw, mount);
-  let candidates = new Set([raw]);
-  for (let depth = 0; depth < 5; depth++) {
-    const next = new Set<string>();
-    for (const path of candidates) {
-      const slashes = path.replaceAll("\\", "/");
-      const normalized = posix.normalize(slashes);
-      if (original !== "upstream" && normalized !== path) return "invalid";
-      const variants = new Set([path, normalized]);
-      // URL parsers can remove encoded dot segments while separators are still encoded.
-      const dots = slashes.replace(/%2e/giu, ".");
-      if (dots !== slashes) variants.add(posix.normalize(dots));
-      for (const variant of variants) {
-        if (owner(variant.toLowerCase(), mount) !== original) return "invalid";
-        const decoded = variant.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
-          String.fromCharCode(Number.parseInt(hex, 16)),
-        );
-        if (decoded !== variant) next.add(decoded);
-      }
-    }
-    if (!next.size) return original;
-    candidates = next;
-  }
-  return "invalid";
-}
 
 function endToEnd(message: IncomingMessage) {
   const skip = new Set([
@@ -267,8 +229,9 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
   return {
     idleMs,
     handle(request: IncomingMessage, response: ServerResponse) {
-      const destination = route(request.url ?? "", mount);
-      if (destination === "invalid") response.writeHead(400).end();
+      const destination = gameFullSiteRoute(request.url ?? "", mount);
+      if (destination === "too-long") response.writeHead(414).end();
+      else if (destination === "invalid") response.writeHead(400).end();
       else if (destination !== "upstream") return false;
       else if (draining()) response.writeHead(503, { Connection: "close" }).end();
       else forward(request, response);
@@ -277,6 +240,11 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
     upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
       const client = request.socket;
       client.on("error", () => client.destroy());
+      const destination = gameFullSiteRoute(request.url ?? "", mount);
+      if (destination === "too-long") {
+        socket.end("HTTP/1.1 414 URI Too Long\r\nConnection: close\r\n\r\n");
+        return;
+      }
       if (draining()) {
         socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
         return;
@@ -285,7 +253,7 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
         request.method !== "GET" ||
         request.headers["content-length"] !== undefined ||
         request.headers["transfer-encoding"] !== undefined ||
-        route(request.url ?? "", mount) !== "upstream" ||
+        destination !== "upstream" ||
         request.headers.upgrade?.toLowerCase() !== "websocket"
       ) {
         socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");

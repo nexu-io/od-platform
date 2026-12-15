@@ -18,6 +18,7 @@ import migration from "../../../registry/migration.json" with { type: "json" };
 import { createGateway } from "./app.ts";
 import { readGameFullSite } from "./env.ts";
 import { gameFullSite } from "./game-full-site.ts";
+import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import { observeRequest } from "./request-observation.ts";
 
 const mount = {
@@ -151,6 +152,7 @@ it("preserves the mounted listener output and forwards only the complementary ro
   for (const path of [
     "/motion",
     "/motion/project%2Ename",
+    "/motion/%E6%96%87%E4%BB%B6%20v2%2Etxt",
     "/motion/_shell/healthz",
     "/motion/_shell/readyz",
     "/motion/_shell/session",
@@ -166,6 +168,11 @@ it("preserves the mounted listener output and forwards only the complementary ro
   for (const path of [
     "/",
     "/motionary",
+    "/motion;v=1",
+    "/a/..;/motion",
+    "/assets/%E6%96%87%E4%BB%B6%20v2%2Etxt",
+    "/files/.config/100%25.json",
+    "/game//assets/%2Ehidden?path=//motion",
     "/foo/a%2fb/%2e%2e/%2e%2e/motionary",
     "/foo/a%5cb/%2E./../game?file=release%2Enotes",
     "/assets/bundle%2Ejs?next=/motion",
@@ -205,9 +212,18 @@ it("rejects ambiguous ownership before forwarding and retains mounted service ch
     "/Motion",
     "/%6dotion",
     "//motion",
+    "//example.test/motion/_shell/session",
+    "//[invalid/path",
     "/motion%2F_svc",
     "/motion%255c_svc",
     "/a/../motion",
+    "/./motion//../_svc/api/projects",
+    "/a/../motion//../_shell/session",
+    "/a/../motion//../foo",
+    "/./motion//..",
+    "/a/../.well-known/oauth-authorization-server/motion//../_svc",
+    "/foo/a%2fb/%2e%2e/%2e%2e/motion//%2e%2e/_svc/api/projects",
+    "/./motion/\\../_svc/api/projects",
     "/foo/a%2fb/%2e%2e/%2e%2e/motion",
     "/foo/a%2fb/%2e%2e/%2e%2e/motion/_svc/api/projects",
     "/foo/a%2fb/%2e%2e/%2e%2e/.well-known/oauth-authorization-server/motion/_svc",
@@ -236,6 +252,73 @@ it("rejects ambiguous ownership before forwarding and retains mounted service ch
     expect((await read(path)).status).toBe(400);
   }
   expect(game).not.toHaveBeenCalled();
+});
+
+it("never forwards generated paths owned by Motion after URL parsing", () => {
+  const parts = [
+    "/",
+    "//",
+    ".",
+    "..",
+    "%2e",
+    "%2E",
+    "%252e",
+    "%2f",
+    "%5c",
+    "\\",
+    "motion",
+    "_svc",
+    "_shell",
+    ".well-known",
+  ];
+  let checked = 0;
+  for (const a of parts) {
+    for (const b of parts) {
+      for (const c of parts) {
+        const middle = [a, b, c].join("/");
+        for (const target of [
+          "/./motion/" + middle,
+          "/./" + middle + "/motion/_svc",
+          "/./" + middle + "/motion/_shell",
+          ...discovery.map((path) => "/./" + middle + path),
+        ]) {
+          const path = new URL(target, mount.exitOrigin).pathname;
+          if (
+            path !== "/motion" &&
+            !path.startsWith("/motion/") &&
+            !discovery.some((value) => value === path)
+          )
+            continue;
+          checked++;
+          expect(gameFullSiteRoute(target, mount)).not.toBe("upstream");
+        }
+      }
+    }
+  }
+  expect(checked).toBeGreaterThan(2000);
+});
+
+it("limits the raw path to 8 KiB for both HTTP and upgrades without counting the query", async () => {
+  const { read } = await fixture(handler);
+  const path = "/".padEnd(8192, "a");
+  const target = path + "?next=/motion";
+  expect((await read(target)).data.toString()).toBe(target);
+  for (const headers of [undefined, upgradeHeaders]) {
+    expect((await read(path + "a", "GET", headers)).status).toBe(414);
+    expect((await read("/motion/" + path, "GET", headers)).status).toBe(414);
+  }
+});
+
+it("bounds routing time for an 8 KiB path with nested escapes", () => {
+  const target = ("/game" + "/file%2525252Ejs//a%2525252Fb".repeat(300)).slice(0, 8192);
+  expect(Buffer.byteLength(target)).toBe(8192);
+  expect(gameFullSiteRoute(target, mount)).toBe("upstream");
+  const times = Array.from({ length: 31 }, () => {
+    const start = performance.now();
+    gameFullSiteRoute(target, mount);
+    return performance.now() - start;
+  });
+  expect(times.toSorted((a, b) => a - b)[15]).toBeLessThan(5);
 });
 
 it("preserves the raw target and public origin, isolating Motion cookies", async () => {
