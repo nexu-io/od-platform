@@ -92,6 +92,10 @@ The additional diagnostics are in `report.runtimeChecks`. Errors there also fail
 
 The TCK is a diagnostic tool. Running a product through it provides no security isolation.
 
+- During `od-app check`, the route worker answers `fetch` and `XMLHttpRequest` locally
+  with HTTP 503 and `X-OD-App-Check: offline`. No network request is sent. Each attempt
+  appears in the route's `diagnostics` at `info` severity with its method and URL, omitting
+  credentials, query and fragment. Requests alone do not fail the check.
 - Lightning CSS traverses selectors, nesting, `@scope` and document-wide at-rules. The
   heuristic treats a class, id or attribute as an anchor. An unprefixed `.button` can
   therefore pass and still match the shell. Scope rules to `[data-od-product]` or use

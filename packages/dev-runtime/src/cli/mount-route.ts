@@ -6,9 +6,40 @@ import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 
 async function mountRoute(manifest: ProductManifest, entry: string, route: string) {
+  const diagnostics: { severity: "info"; method: string; url: string }[] = [];
+  function offlineResponse({ method, url }: { method: string; url: string }) {
+    const target = new URL(url);
+    diagnostics.push({
+      severity: "info",
+      method,
+      url: target.origin === "null" ? target.protocol : target.origin + target.pathname,
+    });
+    return {
+      status: 503,
+      statusText: "Service Unavailable",
+      headers: { "X-OD-App-Check": "offline" },
+    };
+  }
   const window = new Window({
     url: "http://localhost" + route,
     settings: {
+      fetch: {
+        interceptor: {
+          beforeAsyncRequest: async ({ request, window: view }) =>
+            new view.Response(null, offlineResponse(request)),
+          beforeSyncRequest({ request, window: view }) {
+            const response = offlineResponse(request);
+            return {
+              ...response,
+              headers: new view.Headers(response.headers),
+              ok: false,
+              redirected: false,
+              url: request.url,
+              body: Buffer.alloc(0),
+            };
+          },
+        },
+      },
       disableJavaScriptEvaluation: true,
       disableJavaScriptFileLoading: true,
       disableCSSFileLoading: true,
@@ -18,6 +49,11 @@ async function mountRoute(manifest: ProductManifest, entry: string, route: strin
   const globals = Object.getOwnPropertyDescriptors(globalThis);
   const properties = [
     "window",
+    "fetch",
+    "Request",
+    "Response",
+    "Headers",
+    "XMLHttpRequest",
     "document",
     "navigator",
     "location",
@@ -65,6 +101,7 @@ async function mountRoute(manifest: ProductManifest, entry: string, route: strin
     const checks = [...report.checks, ...(report.runtimeChecks ?? [])];
     return {
       route,
+      diagnostics,
       ok:
         report.ok && !checks.some(({ id, status }) => id === "globals.styles" && status !== "pass"),
       checks: checks.map(({ id, status, severity }) => ({ id, status, severity })),

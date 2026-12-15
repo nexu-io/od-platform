@@ -100,6 +100,7 @@ export async function checkApp(manifestPath: string, tier: Tier, budget?: number
 interface RouteReport {
   route: string;
   ok: boolean;
+  diagnostics: { severity: "info"; method: string; url: string }[];
   checks: { id: string; status: string; severity: string }[];
 }
 
