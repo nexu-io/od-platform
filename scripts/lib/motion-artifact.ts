@@ -137,7 +137,8 @@ async function lazyStyles(
   initial: string[],
 ) {
   const generated = new Map<string, string>();
-  const checked = new Set(initial);
+  // Motion already checks and preloads CSS in its Vite build, and its symbol receipts pin the JS bytes.
+  if (app === MOTION_PRODUCT) return generated;
   const reachable = new Set([entry]);
   for (const chunk of reachable) {
     for (const key of [...(chunk.imports ?? []), ...(chunk.dynamicImports ?? [])]) {
@@ -150,14 +151,9 @@ async function lazyStyles(
       if (!Object.hasOwn(files, style) || !style.endsWith(".css"))
         throw new Error(`Missing lazy stylesheet: ${style}`);
       const helper = style + ".js";
-      if (!checked.has(style)) {
+      if (!generated.has(helper)) {
         const { assertProductCss } = await import("../../apps/shell/vite/product-css.ts");
         assertProductCss(style, await readFile(join(build, style)), app);
-        checked.add(style);
-      }
-      // Motion's Vite preload helper already loads CSS and its symbol receipts pin the JS bytes.
-      if (app === MOTION_PRODUCT) continue;
-      if (!generated.has(helper)) {
         if (Object.hasOwn(files, helper)) throw new Error(`Duplicate release file: ${helper}`);
         generated.set(helper, stylesheetModule(posix.basename(style)));
       }

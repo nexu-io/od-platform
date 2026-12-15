@@ -110,10 +110,7 @@ function fixtureTarball(dir: string, withStartup = false, withRoute = false) {
       'import "./Explore.css"; import { viewName } from "./route-shared.js"; export const view = viewName;',
     );
     writeFileSync(join(dist, "route-shared.js"), 'export const viewName = "Explore fixture";');
-    writeFileSync(
-      join(dist, "Explore.css"),
-      '[data-od-product="motion"] .explore { color: green; }',
-    );
+    writeFileSync(join(dist, "Explore.css"), ".explore { color: green; }");
     writeFileSync(
       join(dist, "explore-startup.json"),
       JSON.stringify({
