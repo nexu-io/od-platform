@@ -3,7 +3,7 @@ import { isRecord } from "../../../registry/motion-delivery.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import { oidcIdentity } from "./game-oidc.ts";
 import { boundedJson, failure } from "./game-session-response.ts";
-import { copyLaneCookies, laneCookies, scopedCookie } from "./lane-cookies.ts";
+import { clearsMotionSession, copyLaneCookies, laneCookies, scopedCookie } from "./lane-cookies.ts";
 import type { MotionMount } from "./motion-mount.ts";
 
 const privateHeaders = { "Cache-Control": "private, no-store", Vary: "Cookie" };
@@ -133,7 +133,13 @@ async function logout(
   base: string,
 ) {
   const headers = new Headers(privateHeaders);
-  const result = (ok: boolean) => Response.json({ ok }, { headers, status: ok ? 200 : 503 });
+  const result = (ok: boolean) => {
+    const resume = ok && !game && clearsMotionSession(headers, jar.names);
+    return Response.json(resume ? { ok, state: "motion_signed_out" } : { ok }, {
+      headers,
+      status: ok ? 200 : 503,
+    });
+  };
   if (game && !(await signOut(send, game, headers, "/"))) return result(false);
   if (await signOut(send, motion(), headers, base)) return result(true);
   console.warn("od-platform gateway: retrying Motion logout");

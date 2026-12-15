@@ -90,6 +90,7 @@ export function createMountedSession(
   let observed: string | null = null;
   let volatile: string | null = null;
   let switching = false;
+  let clearedRevision: string | undefined;
   let last = revision();
   let aligned = false;
 
@@ -177,8 +178,15 @@ export function createMountedSession(
     const blocked = pendingLogout(generation);
     observed = readTicket();
     const startup = takeSessionRequest(document, blocked ? undefined : signal);
+    const resume =
+      switching &&
+      clearedRevision !== undefined &&
+      clearedRevision === generation &&
+      !startup &&
+      window.parent === window;
+    clearedRevision = undefined;
     if (blocked) return blocked;
-    let state = await check(signal, startup);
+    let state: PairState = resume ? "motion_signed_out" : await check(signal, startup);
     if (signal.aborted || state === "unavailable") return state;
     if (state === "game_signed_out") {
       shared(() => storage.remove(attempted, "session"));
@@ -206,6 +214,10 @@ export function createMountedSession(
       storage.set(attempted, generation, "session");
       return true;
     });
+    if (resume && !permitted) {
+      state = await check(signal);
+      if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
+    }
     if (state === "motion_signed_out" && permitted && window.parent === window) {
       const complete = auth + "/silent-complete";
       const params = new URLSearchParams({
@@ -260,6 +272,7 @@ export function createMountedSession(
     aligned = true;
     if (!workspace) {
       switching = true;
+      clearedRevision = body.state === "motion_signed_out" ? (last ?? undefined) : undefined;
       shared(() => storage.remove(attempted, "session"));
     }
     return true;
