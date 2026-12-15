@@ -220,6 +220,11 @@ export async function renderDocument(
     html = html.replace(ROOT, () => `<div id="root">${shell}</div>`);
   }
   const prefix = registry.shellAssetPrefix;
+  if (prefix) {
+    html = html.replace(/<script id="od-initial-theme"[^>]*\sdata-od-locales="[^"]*"/u, (tag) =>
+      tag.replaceAll("&quot;/assets/", `&quot;${prefix}/assets/`),
+    );
+  }
   const assets = (markup: string) =>
     prefix ? markup.replace(/(\b(?:src|href)=["'])\/assets\//gu, `$1${prefix}/assets/`) : markup;
   const hints = assets(links.join(""));

@@ -156,6 +156,42 @@ it("scopes shell scripts, styles, preloads, release URLs and import maps", async
   expect(await (await remote.request(base + "App.js")).text()).toBe(payload);
 });
 
+it("scopes encoded initial locale preloads only when the shell is mounted", async () => {
+  using temp = tempDirectory("od-lane-locales-");
+  const locales = {
+    en: "/assets/en-Bg_klXJ_.js",
+    ja: "/assets/ja-abcd1234.js",
+    fr: "/motion/_shell/assets/fr-1234abcd.js",
+  };
+  const encoded = JSON.stringify(locales).replaceAll('"', "&quot;");
+  const theme = `<script id="od-initial-theme" data-od-locales="${encoded}"></script>`;
+  const head = `<head>${theme}<script src="/assets/app-12345678.js"></script></head>`;
+  const template = `${head}<div id="root"></div>`;
+  const shellDir = temp.path;
+  await writeFile(join(shellDir, "index.html"), template);
+  const plain = createGateway({ registry: { products: registry.products }, shellDir });
+  const settings =
+    '<script type="application/json" id="od-public-registry">{"products":[{"name":"motion"}]}</script>';
+  expect(await (await plain.request("/motion")).text()).toBe(
+    template.replace("</head>", settings + "</head>"),
+  );
+  const mounted = createGateway({
+    ...options,
+    shellDir,
+    shellHeaders: { preconnectOrigins: [], originAgentCluster: false, reportShellCsp: true },
+  });
+  for (const path of ["/motion", "/motion/editor/project"]) {
+    const html = await (await mounted.request(path)).text();
+    const attribute = /data-od-locales="([^"]+)"/u.exec(html)?.[1];
+    expect(JSON.parse(attribute!.replaceAll("&quot;", '"'))).toEqual({
+      en: mount.shellAssetPrefix + locales.en,
+      ja: mount.shellAssetPrefix + locales.ja,
+      fr: locales.fr,
+    });
+    expect(html).not.toMatch(/(?<!\/motion\/_shell)\/assets\//u);
+  }
+});
+
 it("routes consent, evaluations and feature events under the shell prefix", async () => {
   const gate = randomBytes(32).toString("hex");
   const fixed = "https://apps-test.powerformer.net";
