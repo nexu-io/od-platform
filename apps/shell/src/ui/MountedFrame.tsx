@@ -30,6 +30,15 @@ export function MountedFrame() {
       </div>
     );
   if (ready) return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
+  if (pair === "previous_account_project" && mount)
+    return (
+      <main className="od-frame od-route-notice od:content-center">
+        <p role="status">{t("This project is not in your current account.")}</p>
+        <a className="od:underline" href={mount.mountBase}>
+          {t("Project list")}
+        </a>
+      </main>
+    );
   const workspace = pair === "workspace_mismatch";
   const mismatch = workspace || pair === "account_mismatch" || pair === "choose_account";
   const pending = pair === "logout_pending" || pair === "game_logout_pending";

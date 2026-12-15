@@ -320,6 +320,7 @@
     "This page could not be opened": "无法打开此页面",
     "This product cannot be opened here.": "无法在此处打开此产品。",
     "This product failed to start.": "此产品启动失败。",
+    "This project is not in your current account.": "这个项目不在当前账号下。",
     "This setting applies to MCP and Studio on this installation and is kept after restart.": "此设置同时适用于本次安装的 MCP 和 Studio，重启后仍然保留。",
     "This version ({current}) is no longer supported. Update to {required} or later to keep using OpenDesign.": "当前版本（{current}）已不再受支持，请更新至 {required} 或更高版本以继续使用 OpenDesign。",
     "Timed segments and words": "带时间戳的段落和词",

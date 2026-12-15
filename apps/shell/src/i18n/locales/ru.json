@@ -320,6 +320,7 @@
     "This page could not be opened": "Не удалось открыть эту страницу",
     "This product cannot be opened here.": "Этот продукт нельзя открыть здесь.",
     "This product failed to start.": "Не удалось запустить этот продукт.",
+    "This project is not in your current account.": "В текущем аккаунте нет этого проекта.",
     "This setting applies to MCP and Studio on this installation and is kept after restart.": "Настройка действует для MCP и Studio этой установки и сохраняется после перезапуска.",
     "This version ({current}) is no longer supported. Update to {required} or later to keep using OpenDesign.": "Версия {current} больше не поддерживается. Обновитесь до {required} или новее, чтобы продолжить работу в OpenDesign.",
     "Timed segments and words": "Сегменты и слова с временными метками",
