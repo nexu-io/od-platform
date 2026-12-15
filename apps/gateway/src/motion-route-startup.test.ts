@@ -9,6 +9,7 @@ import {
 } from "../../../registry/motion-route-startup.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
+import { readMotionEditorPreload } from "./env.ts";
 
 const registry = {
   home: "/motion/explore",
@@ -225,6 +226,12 @@ it("adds low-priority hints for mounted editor documents with a Motion session c
     "/motion/explore",
     "/motion/editor",
     project + "/extra",
+    "/motion/%65ditor/project-1",
+    "/motion/editor/project%2D1",
+    "/motion/editor/project%2F1",
+    "/motion//editor/project-1",
+    "/motion/editor//project-1",
+    "/motion/Editor/project-1",
     "/motion?project=abc",
   ]) {
     const page = await (await gateway.request(path, session)).text();
@@ -238,16 +245,24 @@ it("adds low-priority hints for mounted editor documents with a Motion session c
   }
 });
 
-it("can limit editor hints to mount assets and skips stale files", async ({ onTestFinished }) => {
+it("defaults an empty editor budget to core and rejects unknown values", ({ onTestFinished }) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv("OD_MOTION_EDITOR_PRELOAD", "");
+  expect(readMotionEditorPreload()).toBe("core");
+  vi.stubEnv("OD_MOTION_EDITOR_PRELOAD", "mount");
+  expect(readMotionEditorPreload()).toBe("mount");
+  vi.stubEnv("OD_MOTION_EDITOR_PRELOAD", "unknown");
+  expect(readMotionEditorPreload).toThrow("OD_MOTION_EDITOR_PRELOAD must be mount or core");
+});
+
+it("can limit editor hints to mount assets and skips stale files", async () => {
   using dir = tempDirectory("motion-budget-");
   const { editor, startup, graph } = editorFixture(dir.path);
   const options = { registry, shellDir: dir.path, mount };
   const full = createGateway(options);
-  vi.stubEnv("OD_MOTION_EDITOR_PRELOAD", "mount");
-  onTestFinished(() => {
-    vi.unstubAllEnvs();
-  });
-  const limited = createGateway(options);
+  const limited = createGateway({ ...options, motionEditorPreload: "mount" });
   rmSync(join(dir.path, editor.core.path));
   const html = await (await limited.request(project, session)).text();
   expect(html).toContain(editor.mount);

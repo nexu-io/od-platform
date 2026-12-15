@@ -188,7 +188,8 @@ keeps the artifact itself outside the public static route.
 For composed Motion under the same-origin mount, the gateway can add low-priority HTML
 hints on `/motion/editor/:project` when a Motion session cookie is present. The string setting
 `OD_MOTION_EDITOR_PRELOAD` defaults to `core` (mount JS and CSS plus editor core JS).
-Set it to `mount` and restart the gateway to hint only the mount JS and CSS. The shell build
+An unset or empty value uses the default. Set it to `mount` and restart the gateway to hint
+only the mount JS and CSS. Other values stop the gateway before it listens. The shell build
 records the emitted files in the startup graph. A missing graph or stale file skips the hints.
 Cookie presence does not authorize any request or change when the editor runs.
 
