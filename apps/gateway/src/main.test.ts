@@ -55,6 +55,13 @@ async function freePort(): Promise<number> {
   return address.port;
 }
 
+it("rejects an invalid Motion editor preload budget with one line before listening", async () => {
+  const run = await startGateway({ OD_MOTION_EDITOR_PRELOAD: "invalid" });
+  expect(run.code).toBe(1);
+  expect(run.stdout).toBe("");
+  expect(run.stderr).toBe("od-platform gateway: OD_MOTION_EDITOR_PRELOAD must be mount or core\n");
+});
+
 describe("gateway startup: PORT", () => {
   it.each(["", "abc", "0", "65536", "80.5", "8080 ", "0x50", "-1", "08080"])(
     "refuses PORT=%j with one line and exit code 1, without listening",

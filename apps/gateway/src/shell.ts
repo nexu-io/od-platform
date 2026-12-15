@@ -24,7 +24,7 @@ import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { assetMimeType, setAssetHeaders } from "./asset-headers.ts";
 import type { campaignSource } from "./campaigns.ts";
-import { readMotionEditorPreload } from "./env.ts";
+import type { readMotionEditorPreload } from "./env.ts";
 import { laneCookies } from "./lane-cookies.ts";
 import { renderDocument } from "./document-startup.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
@@ -45,6 +45,7 @@ export interface ShellHeaders {
 }
 
 interface ShellOptions extends Partial<ShellHeaders> {
+  motionEditorPreload?: ReturnType<typeof readMotionEditorPreload> | undefined;
   testGamePreview?: boolean;
   assetArchive?: AssetArchive | undefined;
   releaseId?: string | undefined;
@@ -116,7 +117,7 @@ export function serveShell<E extends Env>(
   headers?: ShellOptions,
   readers?: ReadonlyMap<string, MotionStartupReader>,
 ): MiddlewareHandler<E> {
-  const editorBudget = registry.mountBase ? readMotionEditorPreload() : undefined;
+  const editorBudget = registry.mountBase ? (headers?.motionEditorPreload ?? "core") : undefined;
   const products = new Set(registry.products.map(({ name }) => name));
   const redirects = compileRedirects(
     redirectTable as RedirectTable,

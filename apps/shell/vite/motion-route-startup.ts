@@ -149,7 +149,9 @@ function editorChunks(chunks: Rolldown.OutputChunk[], directory: string, mountFi
   const packageDir = normalizePath(directory);
   const fromPackage = (pattern: RegExp) => {
     const matches = chunks.filter((chunk) =>
-      chunk.moduleIds.some((id) => dirname(id) === packageDir && pattern.test(basename(id))),
+      chunk.moduleIds.some(
+        (id) => normalizePath(dirname(id)) === packageDir && pattern.test(basename(id)),
+      ),
     );
     return matches.length === 1 ? matches[0] : undefined;
   };

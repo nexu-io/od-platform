@@ -10,7 +10,7 @@ import {
 import { gameOidc } from "./game-oidc.ts";
 import { gameCookiePrefix } from "./game-oidc-cookies.ts";
 import { mountedGame, gamePath } from "./game-session.ts";
-import type { readGameSigning } from "./env.ts";
+import type { readGameSigning, readMotionEditorPreload } from "./env.ts";
 import { serveGameRequest } from "./game-document.ts";
 import { join } from "node:path";
 import type { HttpBindings } from "@hono/node-server";
@@ -98,6 +98,7 @@ import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./s
 export interface GatewayOptions {
   registry: GatewayRegistry;
   mount?: MotionMount;
+  motionEditorPreload?: ReturnType<typeof readMotionEditorPreload>;
   deployment?: string;
   gameSigning?: ReturnType<typeof readGameSigning>;
   designTest?: DesignTestAccess;
@@ -705,6 +706,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (options.shellDir) {
     const headers = {
       ...options.shellHeaders,
+      motionEditorPreload: options.motionEditorPreload,
       testGamePreview: Boolean(registry.gameTestPartition && !options.gameSigning),
       assetArchive: options.assetArchive,
       releaseId: options.releaseId,
