@@ -3,11 +3,40 @@ import { expect, it, vi } from "vitest";
 import { watchLazyStyles } from "./lazy-styles.ts";
 import type { ShellProduct } from "./catalog.ts";
 
+vi.mock("../registry.ts", () => ({ shellAssetBase: "/motion/_shell" }));
+
+const { settings } = (
+  window as unknown as { happyDOM: { settings: { handleDisabledFileLoadingAsSuccess: boolean } } }
+).happyDOM;
+settings.handleDisabledFileLoadingAsSuccess = true;
+
+it("matches packaged stylesheet paths under the mounted shell prefix", () => {
+  const meta = document.createElement("meta");
+  meta.name = "od-lazy-style";
+  meta.dataset.product = "motion";
+  meta.content = "assets/view.css";
+  document.head.append(meta);
+  const stop = watchLazyStyles(
+    {
+      name: "motion",
+      basePath: "/motion",
+      manifest: undefined,
+      negotiation: undefined,
+      features: {},
+      source: { kind: "package", manifest: null, load: async () => null },
+    },
+    vi.fn<() => void>(),
+  );
+  const unrelated = add("/assets/view.css");
+  const owned = add("/motion/_shell/assets/view.css");
+  stop();
+  expect(owned.isConnected).toBe(false);
+  expect(unrelated.isConnected).toBe(true);
+  unrelated.remove();
+  meta.remove();
+});
+
 it("tracks remote CSS across cached mounts and ignores other releases and late insertions", async () => {
-  const { settings } = (
-    window as unknown as { happyDOM: { settings: { handleDisabledFileLoadingAsSuccess: boolean } } }
-  ).happyDOM;
-  settings.handleDisabledFileLoadingAsSuccess = true;
   const product: ShellProduct = {
     name: "game",
     basePath: "/studios/game",

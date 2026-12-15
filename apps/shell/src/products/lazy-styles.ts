@@ -1,3 +1,4 @@
+import { shellAssetBase } from "../registry.ts";
 import type { ShellProduct } from "./catalog.ts";
 
 const scopes = new WeakMap<ShellProduct, ReturnType<typeof styleScope>>();
@@ -15,11 +16,11 @@ function styleScope(product: ShellProduct) {
   const files = new Set(
     [...document.querySelectorAll<HTMLMetaElement>('meta[name="od-lazy-style"]')]
       .filter((meta) => meta.dataset.product === product.name)
-      .map((meta) => meta.content),
+      .map((meta) => shellAssetBase + "/" + meta.content),
   );
   const owns =
     product.source?.ownsLazyStyle ??
-    ((url: URL) => url.origin === location.origin && files.has(url.pathname.slice(1)));
+    ((url: URL) => url.origin === location.origin && files.has(url.pathname));
   if (!files.size && !product.source?.ownsLazyStyle) return () => () => {};
   const links = new Map<string, HTMLLinkElement>();
   let failure: (() => void) | undefined;
