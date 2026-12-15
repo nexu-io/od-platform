@@ -96,6 +96,7 @@ export async function renderDocument(
   campaigns?: Awaited<ReturnType<ReturnType<typeof campaignSource>>>,
   readers?: ReadonlyMap<string, MotionStartupReader>,
   audience?: () => Promise<ReleaseAudience | undefined>,
+  editorBudget?: "mount" | "core",
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;
   if (nonceAttribute) {
@@ -174,6 +175,7 @@ export async function renderDocument(
         location,
         registry,
         redirect,
+        editorBudget,
       )),
     );
   }

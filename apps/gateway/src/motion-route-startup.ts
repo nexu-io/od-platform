@@ -70,6 +70,27 @@ function validGraph(graph: MotionRouteStartup, html: string, preload: string[]) 
   );
 }
 
+function editorHints(graph: MotionRouteStartup, budget: "mount" | "core") {
+  const editor = graph.editor;
+  if (!editor) return [];
+  const mount = graph.assets.find(({ path, routeOnly }) => !routeOnly && path === editor.mount);
+  const style = graph.assets.find(({ path, routeOnly }) => !routeOnly && path === editor.style);
+  if (!mount?.path.endsWith(".js") || !style?.path.endsWith(".css")) return [];
+  const { core } = editor;
+  if (
+    budget === "core" &&
+    core &&
+    typeof core.path === "string" &&
+    assetPath.test(core.path) &&
+    core.path.endsWith(".js") &&
+    !graph.assets.some(({ path }) => path === core.path) &&
+    Number.isSafeInteger(core.bytes) &&
+    core.bytes > 0
+  )
+    return [mount, style, core];
+  return [mount, style];
+}
+
 export async function motionRouteLinks(
   graph: MotionRouteStartup | undefined,
   html: string,
@@ -78,18 +99,25 @@ export async function motionRouteLinks(
   location: URL,
   registry: PublishedRegistry,
   redirect: Redirect | null,
+  editorBudget?: "mount" | "core",
 ) {
+  const editor =
+    registry.mountBase && /^\/motion\/editor\/[\w-]+\/?$/u.test(location.pathname)
+      ? editorBudget
+      : undefined;
   if (
     !graph ||
     !startupPath ||
-    !matchesExplore(location, registry, redirect) ||
+    (!editor && !matchesExplore(location, registry, redirect)) ||
     !validGraph(graph, html, preload)
   )
     return [];
+  const hints = editor ? editorHints(graph, editor) : motionRouteHints(graph);
+  const filesToCheck = editor ? hints : graph.assets;
   const root = dirname(startupPath);
   try {
     const files = await Promise.all(
-      graph.assets.map(async ({ path, bytes }) => {
+      filesToCheck.map(async ({ path, bytes }) => {
         const file = await lstat(join(root, path));
         return file.isFile() && file.size === bytes;
       }),
@@ -99,7 +127,7 @@ export async function motionRouteLinks(
     // fail-open: do not issue hints for assets missing from this gateway release.
     return [];
   }
-  return motionRouteHints(graph)
+  return hints
     .filter(({ path }) => !preload.includes(path) && !html.includes(`href="${path}"`))
     .map(({ path }) =>
       path.endsWith(".css")

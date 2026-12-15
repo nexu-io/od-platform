@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { motionMount } from "../../../registry/shell-mount.ts";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import {
   MOTION_ROUTE_BUDGET,
@@ -185,4 +186,95 @@ it("uses the current route graph on reload, upgrade and rollback while serving o
     expect(retained.status).toBe(200);
     expect(await retained.text()).toBe("BBBBBBB");
   }
+});
+
+const mount = {
+  ...motionMount,
+  exitOrigin: "https://lane.example",
+  gameService: "http://game.internal",
+};
+const project = "/motion/editor/project-1";
+const session = { headers: { cookie: "omm_session=fixture" } };
+
+function editorFixture(root: string) {
+  const { startup, graph, mountShared, mountCss } = fixture(root, "AAAAAAAA");
+  const core = { path: "/assets/core-AAAAAAAA.js", bytes: 7 };
+  writeFileSync(join(root, core.path), "AAAAAAA");
+  const editor = { mount: mountShared, style: mountCss, core };
+  startup({ ...graph, editor });
+  return { startup, graph, editor };
+}
+
+it("adds low-priority hints for mounted editor documents with a Motion session cookie", async () => {
+  using dir = tempDirectory("motion-editor-");
+  const { editor, graph } = editorFixture(dir.path);
+  const gateway = createGateway({ registry, shellDir: dir.path, mount });
+  const response = await gateway.request(project + "/?session=abc", session);
+  const html = await response.text();
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(html).not.toContain(graph.explore);
+  for (const path of [editor.mount, editor.style, editor.core.path]) {
+    const href = mount.shellAssetPrefix + path;
+    const rel = path === editor.style ? 'rel="preload" as="style"' : 'rel="modulepreload"';
+    expect(html).toContain(`<link ${rel} href="${href}" crossorigin fetchpriority="low">`);
+    expect((await gateway.request(href)).status).toBe(200);
+    expect(response.headers.get("link")).not.toContain(path);
+  }
+  for (const path of [
+    "/motion",
+    "/motion/explore",
+    "/motion/editor",
+    project + "/extra",
+    "/motion?project=abc",
+  ]) {
+    const page = await (await gateway.request(path, session)).text();
+    expect(page).not.toContain(editor.mount);
+    expect(page).not.toContain(editor.style);
+    expect(page).not.toContain(editor.core.path);
+  }
+  for (const cookie of ["", "unrelated=1", "omm_oidc_intent=1", "omm_session="]) {
+    const page = await (await gateway.request(project, { headers: { cookie } })).text();
+    expect(page).not.toContain("fetchpriority");
+  }
+});
+
+it("can limit editor hints to mount assets and skips stale files", async ({ onTestFinished }) => {
+  using dir = tempDirectory("motion-budget-");
+  const { editor, startup, graph } = editorFixture(dir.path);
+  const options = { registry, shellDir: dir.path, mount };
+  const full = createGateway(options);
+  vi.stubEnv("OD_MOTION_EDITOR_PRELOAD", "mount");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const limited = createGateway(options);
+  rmSync(join(dir.path, editor.core.path));
+  const html = await (await limited.request(project, session)).text();
+  expect(html).toContain(editor.mount);
+  expect(html).toContain(editor.style);
+  expect(html).not.toContain(editor.core.path);
+  expect(await (await full.request(project, session)).text()).not.toContain("fetchpriority");
+  startup({
+    ...graph,
+    editor: { ...editor, core: { path: "/assets/../bad-AAAAAAAA.js", bytes: 7 } },
+  });
+  expect(await (await full.request(project, session)).text()).not.toContain("bad-AAAAAAAA");
+  writeFileSync(join(dir.path, editor.style), "stale");
+  expect(await (await limited.request(project, session)).text()).not.toContain("fetchpriority");
+});
+
+it("preserves unmounted document and header bytes with and without editor metadata", async () => {
+  using dir = tempDirectory("motion-unmounted-");
+  const { startup, graph } = editorFixture(dir.path);
+  const gateway = createGateway({ registry, shellDir: dir.path });
+  async function capture(path: string) {
+    const response = await gateway.request(path, session);
+    return { headers: [...response.headers], body: await response.bytes() };
+  }
+  using clock = vi.spyOn(performance, "now");
+  clock.mockReturnValue(123);
+  const paths = [project, "/", "/motion", "/motion/explore"];
+  const current = await Promise.all(paths.map(capture));
+  startup(graph);
+  expect(current).toEqual(await Promise.all(paths.map(capture)));
 });

@@ -467,3 +467,9 @@ export function readMotionMount() {
     throw new Error("OD_GAME_SERVICE_URL must be an internal HTTP(S) origin");
   return { mountBase, servicePrefix, shellAssetPrefix, exitOrigin, gameService };
 }
+
+export function readMotionEditorPreload() {
+  const budget = process.env.OD_MOTION_EDITOR_PRELOAD ?? "core";
+  if (budget === "mount" || budget === "core") return budget;
+  throw new Error("OD_MOTION_EDITOR_PRELOAD must be mount or core");
+}

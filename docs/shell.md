@@ -185,6 +185,13 @@ redirect. It inserts the loading markup into `#root` and publishes module preloa
 and in its `Link` header. The registry and the build artifact contain public data. The gateway
 keeps the artifact itself outside the public static route.
 
+For composed Motion under the same-origin mount, the gateway can add low-priority HTML
+hints on `/motion/editor/:project` when a Motion session cookie is present. The string setting
+`OD_MOTION_EDITOR_PRELOAD` defaults to `core` (mount JS and CSS plus editor core JS).
+Set it to `mount` and restart the gateway to hint only the mount JS and CSS. The shell build
+records the emitted files in the startup graph. A missing graph or stale file skips the hints.
+Cookie presence does not authorize any request or change when the editor runs.
+
 The shell keeps the injected surface visible until the product and its header slots are ready. It
 switches to the mounted product with a view transition when supported and follows the user's
 reduced-motion preference. The shell serves Albert Sans, used for shared header text and responsive
