@@ -789,6 +789,14 @@ it.each([
   ["POST", "games/g1/mechanic-verify"],
   ["GET", "games/g1/compliance-audit"],
   ["GET", "publish/wechat/state/g1"],
+  ["POST", "publish/wechat/state/g1/appid"],
+  ["POST", "publish/wechat/state/g1/confirm"],
+  ["POST", "publish/wechat/state/g1/confirm-upload"],
+  ["POST", "publish/wechat/state/g1/ip-check"],
+  ["POST", "publish/wechat/state/g1/preview"],
+  ["POST", "publish/wechat/state/g1/upload"],
+  ["GET", "publish/wechat/credentials"],
+  ["PUT", "publish/wechat/credentials"],
   ["PUT", "games/community-feed/p1/like"],
   ["PUT", "games/community-feed/p1/reactions"],
   ["PUT", "games/community-follows"],
@@ -891,6 +899,12 @@ it.each([
   ["PATCH", "super-agent/chats/a%2Fb"],
   ["POST", "super-agent/chats/c1/events"],
   ["POST", "models/generate"],
+  ["DELETE", "publish/wechat/credentials"],
+  ["POST", "publish/wechat/credentials"],
+  ["GET", "publish/wechat/credentials/app1"],
+  ["POST", "publish/wechat/state/g1/release"],
+  ["POST", "super-agent/external-tasks/motion/p1/dismiss"],
+  ["PUT", "web-publish/game/g1"],
   ["DELETE", "games/community-feed/p1/like"],
 ] as const)("declines raw and unknown operations %s %s", async (method, path) => {
   const { request, send } = fixture();
@@ -898,17 +912,47 @@ it.each([
   expect(send).not.toHaveBeenCalled();
 });
 
-it.each(["GET", "POST", "DELETE"])("scopes web publishing to Game for %s", async (method) => {
-  const { request, send } = fixture();
-  const path = "/api/game/web-publish/game/g1";
-  expect((await request(path, method, { origin: gameOrigin })).status).toBe(401);
-  expect((await request("/api/game/web-publish/design/g1", method)).status).toBe(404);
-  const body = method === "GET" ? undefined : '{"revision":"r1"}';
-  expect((await request(path, method, jsonHeaders, body)).status).toBe(200);
-  const upstream = send.mock.calls[2]![0];
-  expect(upstream.url).toBe(fixedGame + "/motion-api/web-publish/game/g1");
-  expect(upstream.method).toBe(method);
-  expect(await upstream.text()).toBe(body ?? "");
+it.each(["GET", "POST", "DELETE"])(
+  "keeps %s sharing on the Game service for historical chat artifacts",
+  async (method) => {
+    const { request, send } = fixture();
+    expect((await request("/api/game/web-publish/other/g1", method)).status).toBe(404);
+    for (const [kind, prefix] of [
+      ["game", "/motion-api"],
+      ["motion", "/cloud-api"],
+      ["design", "/cloud-api"],
+    ] as const) {
+      const path = "/web-publish/" + kind + "/g1";
+      expect((await request("/api/game" + path, method, { origin: gameOrigin })).status).toBe(401);
+      const body = method === "GET" ? undefined : '{"revision":"r1"}';
+      expect((await request("/api/game" + path, method, jsonHeaders, body)).status).toBe(200);
+      const upstream = send.mock.calls.at(-1)![0];
+      expect(upstream.url).toBe(fixedGame + prefix + path);
+      expect(upstream.headers.get("cookie")).toBe("om_session=game-fixture");
+      expect(upstream.method).toBe(method);
+      expect(await upstream.text()).toBe(body ?? "");
+    }
+  },
+);
+
+it("rejects foreign and mismatched WeChat writes before dispatch", async () => {
+  const { request, send } = fixture(undefined, {
+    ...identity("game"),
+    user: { appUserId: "other" },
+  });
+  for (const [method, path] of [
+    ["PUT", "credentials"],
+    ["POST", "state/g1/upload"],
+  ] as const) {
+    const target = "/api/game/publish/wechat/" + path;
+    expect(
+      (await request(target, method, { ...jsonHeaders, origin: mount.fixedPreviewOrigin }, "{}"))
+        .status,
+    ).toBe(403);
+    expect((await request(target, method, jsonHeaders, "{}")).status).toBe(403);
+  }
+  expect(send).toHaveBeenCalledTimes(4);
+  expect(send.mock.calls.every(([input]) => input.url.endsWith("/auth/me"))).toBe(true);
 });
 
 it("counts guest plays without granting reaction or favorite writes", async () => {

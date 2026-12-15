@@ -99,23 +99,40 @@ Game sends a ping comment every 15 seconds. The gateway deadline ends at respons
 
 ## Media and publishing
 
-| Prefix      | Method | Path                        | Caller and purpose                                                                                              |
-| ----------- | ------ | --------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| /motion-api | GET    | /models/status              | Media picker checks provider availability                                                                       |
-| /motion-api | GET    | /models/catalog             | Media picker reads the model directory                                                                          |
-| /motion-api | GET    | /models                     | Media picker pages through fallback results                                                                     |
-| /motion-api | GET    | /template-catalog           | Composer searches templates                                                                                     |
-| /motion-api | GET    | /brand-kits/catalog         | Resource picker lists brand kits                                                                                |
-| /motion-api | GET    | /brand-kits/:id             | Artifact browser reads a saved kit or the deferred response                                                     |
-| /motion-api | POST   | /phase1/call                | Asset picker and generation panel call the GUI asset tool for list, get, generate, status, retry_save or cancel |
-| /cloud-api  | GET    | /games/:id/compliance-audit | Publish panel checks the selected revision                                                                      |
-| /cloud-api  | GET    | /games/:id/export?report=1  | Package panel gets the JSON report and download reference                                                       |
-| /motion-api | GET    | /web-publish/game/:id       | Share panel reads publication status                                                                            |
-| /motion-api | POST   | /web-publish/game/:id       | Share panel publishes the selected revision                                                                     |
-| /motion-api | DELETE | /web-publish/game/:id       | Share panel withdraws the publication                                                                           |
-| /cloud-api  | GET    | /publish/wechat/state/:id   | WeChat panel reads setup status                                                                                 |
+| Prefix      | Method | Path                                     | Caller and purpose                                                                                              |
+| ----------- | ------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| /motion-api | GET    | /models/status                           | Media picker checks provider availability                                                                       |
+| /motion-api | GET    | /models/catalog                          | Media picker reads the model directory                                                                          |
+| /motion-api | GET    | /models                                  | Media picker pages through fallback results                                                                     |
+| /motion-api | GET    | /template-catalog                        | Composer searches templates                                                                                     |
+| /motion-api | GET    | /brand-kits/catalog                      | Resource picker lists brand kits                                                                                |
+| /motion-api | GET    | /brand-kits/:id                          | Artifact browser reads a saved kit or the deferred response                                                     |
+| /motion-api | POST   | /phase1/call                             | Asset picker and generation panel call the GUI asset tool for list, get, generate, status, retry_save or cancel |
+| /cloud-api  | GET    | /games/:id/compliance-audit              | Publish panel checks the selected revision                                                                      |
+| /cloud-api  | GET    | /games/:id/export?report=1               | Package panel gets the JSON report and download reference                                                       |
+| /motion-api | GET    | /web-publish/game/:id                    | Share panel reads publication status                                                                            |
+| /motion-api | POST   | /web-publish/game/:id                    | Share panel publishes the selected revision                                                                     |
+| /motion-api | DELETE | /web-publish/game/:id                    | Share panel withdraws the publication                                                                           |
+| /cloud-api  | GET    | /publish/wechat/state/:id                | WeChat panel reads setup status                                                                                 |
+| /cloud-api  | GET    | /web-publish/motion/:id                  | Historical chat share panel reads a Motion artifact's publication                                               |
+| /cloud-api  | POST   | /web-publish/motion/:id                  | Historical chat share panel publishes a Motion revision                                                         |
+| /cloud-api  | DELETE | /web-publish/motion/:id                  | Historical chat share panel withdraws a Motion link                                                             |
+| /cloud-api  | GET    | /web-publish/design/:id                  | Historical chat share panel reads a Design artifact's publication                                               |
+| /cloud-api  | POST   | /web-publish/design/:id                  | Historical chat share panel publishes a Design revision                                                         |
+| /cloud-api  | DELETE | /web-publish/design/:id                  | Historical chat share panel withdraws a Design link                                                             |
+| /cloud-api  | GET    | /publish/wechat/credentials              | WeChat setup lists saved application IDs                                                                        |
+| /cloud-api  | PUT    | /publish/wechat/credentials              | WeChat setup saves the user's application key                                                                   |
+| /cloud-api  | POST   | /publish/wechat/state/:id/appid          | WeChat setup selects an application                                                                             |
+| /cloud-api  | POST   | /publish/wechat/state/:id/confirm        | Setup checklist records completion of a step                                                                    |
+| /cloud-api  | POST   | /publish/wechat/state/:id/confirm-upload | Setup checklist records upload readiness                                                                        |
+| /cloud-api  | POST   | /publish/wechat/state/:id/ip-check       | WeChat setup checks network access                                                                              |
+| /cloud-api  | POST   | /publish/wechat/state/:id/preview        | WeChat panel requests a preview build                                                                           |
+| /cloud-api  | POST   | /publish/wechat/state/:id/upload         | WeChat panel submits the selected build                                                                         |
+
+These operations use the same owner and workspace checks as the editor. Only the
+fixed Game service receives requests, including for historical chat artifacts.
+Game applies its publication and credential checks. Keep request bodies out of logs.
 
 The gateway does not serve raw files, ZIPs, model binaries, asset versions or export
-streams. Game must issue scoped download URLs. Desktop launch, local file roots,
-cross-product publishing and WeChat credential or publication writes stay outside
-this contract.
+streams. Game must issue scoped download URLs. Desktop launch and local file roots
+stay outside this contract.

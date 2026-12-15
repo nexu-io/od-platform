@@ -41,7 +41,10 @@ const apiRoutes = [
   /^POST \/games\/(?:random-trial|model-preview-ticket)$/u,
   /^POST \/games\/[\w~-]+\/(?:mechanic-verify|trailer)$/u,
   /^GET \/games\/[\w~-]+\/compliance-audit$/u,
+  /^(?:GET|POST|DELETE) \/web-publish\/(?:motion|design)\/[\w~-]+$/u,
   /^GET \/publish\/wechat\/state\/[\w~-]+$/u,
+  /^POST \/publish\/wechat\/state\/[\w~-]+\/(?:appid|confirm|confirm-upload|ip-check|preview|upload)$/u,
+  /^(?:GET|PUT) \/publish\/wechat\/credentials$/u,
   /^GET \/model-catalog\/search$/u,
   /^POST \/model-catalog\/(?:open|acquire|import)$/u,
 ];

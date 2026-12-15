@@ -130,7 +130,7 @@
         "apps/gateway/src/game-mount.ts": "f7347edd45ad63b5467a89ebc01e5fd362ccbf57b21d078db1323b59e7fb1d81",
         "apps/gateway/src/game-oidc-cookies.ts": "f5f8da4f25b5e5fc8a04ffc47aa96673a2b07ee5f87b57faf3278f7384d81124",
         "apps/gateway/src/game-oidc-input.ts": "f2e865109f55bae2e2fccaf2a94b272d9a5ef78e67f2f4aeb98305b41cd9a775",
-        "apps/gateway/src/game-oidc-routes.ts": "24a08956f8b6b5e8697056e0cc380d55e4ff93011932c726481b740f2a21f03d",
+        "apps/gateway/src/game-oidc-routes.ts": "3039af6bbb2f5067b666a37f6cd2c5aee65eb510b41c4894a7c5d300bd7e5947",
         "apps/gateway/src/game-oidc.ts": "503091e9ab260ebb0ca2d629421e480a43e65925c5f4783e659cf306b723ad41",
         "apps/gateway/src/game-session-motion.ts": "f8776dd165aa8b42a4926522f2ccb139b3a6c1165e9e74e3f26d6eb36700e9be",
         "apps/gateway/src/game-session-request.ts": "ec0a37bc88a7902c42e769c3d8f3488dd76f35a998131fa4d3a6f5fd274e2378",
