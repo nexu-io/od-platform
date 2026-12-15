@@ -1,3 +1,4 @@
+import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import {
   hostErr,
   hostOk,
@@ -261,7 +262,9 @@ export function createBilling(options: Options) {
     const detached =
       !native &&
       !openLink &&
-      (mode !== "web" || campaignSelection.placement === "shell.accountOffer");
+      (mode !== "web" ||
+        product.name === GAME_PRODUCT ||
+        campaignSelection.placement === "shell.accountOffer");
     const popup = detached ? reservePricingWindow() : undefined;
     if (detached && !popup) return hostOk({ opened: false });
 
