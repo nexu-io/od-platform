@@ -109,7 +109,7 @@ it("reports only the mounted Game media and preview sources on fixed Test", asyn
   expect(game.headers.get(enforce)).toBe("frame-ancestors 'none'");
   const directives = game.headers.get(report)?.split("; ");
   expect(directives?.filter((value) => value.includes("https:"))).toEqual([
-    "img-src 'self' https://releases.open-design.ai",
+    "img-src 'self' data: https://releases.open-design.ai",
     "media-src 'self' https://releases.open-design.ai",
     "font-src 'self' https://releases.open-design.ai",
     "frame-src " + mount.fixedPreviewOrigin,

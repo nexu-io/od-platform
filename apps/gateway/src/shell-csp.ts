@@ -3,7 +3,7 @@ import mount from "../../../registry/game-mount.json" with { type: "json" };
 
 const releases = "https://releases.open-design.ai";
 const gameSources = [
-  "img-src 'self' " + releases,
+  "img-src 'self' data: " + releases,
   "media-src 'self' " + releases,
   "font-src 'self' " + releases,
   "frame-src " + mount.fixedPreviewOrigin,
