@@ -23,12 +23,57 @@ function validLogin(params: URLSearchParams) {
 const apiRoutes = [
   /^GET \/(?:games|agent-runtimes|settings\/agents|super-agent\/chats)$/u,
   /^GET \/games\/[\w~-]+(?:\/(?:card|preview-url|tuning|remix-state|files|handoff|trailer|load-status|mechanic))?$/u,
-  /^POST \/games(?:\/[\w~-]+\/(?:update-meta|remix|remix-state|tuning\/(?:draft|commit|presets|reset)|load-reset|play|reaction|favorite))?$/u,
+  /^POST \/games(?:\/[\w~-]+\/(?:remix|remix-state|tuning\/(?:commit|reset)|load-reset|play|reaction|favorite))?$/u,
   /^PUT \/games\/[\w~-]+\/tuning\/draft$/u,
   /^DELETE \/games\/[\w~-]+$/u,
   /^GET \/super-agent\/chats\/[\w~-]+(?:\/events)?$/u,
   /^POST \/super-agent\/chats(?:\/[\w~-]+\/(?:turn|stop))?$/u,
+  /^(?:PATCH|DELETE) \/super-agent\/chats\/[\w~-]+$/u,
+  /^GET \/super-agent\/(?:resources|preferences|files)$/u,
+  /^PATCH \/super-agent\/preferences$/u,
+  /^POST \/super-agent\/chats\/[\w~-]+\/(?:approve|compact|model|queue|annotations|preview-snapshot)$/u,
+  /^(?:PATCH|DELETE) \/super-agent\/chats\/[\w~-]+\/queue\/[\w~-]+$/u,
+  /^POST \/super-agent\/chats\/[\w~-]+\/queue\/[\w~-]+\/send$/u,
+  /^POST \/super-agent\/(?:feedback|preview-annotations\/[\w~-]+|external-tasks\/game\/[\w~-]+\/dismiss)$/u,
+  /^POST \/agent-runtimes\/bridge\/[\w~-]+\/inspect\/[\w~-]+$/u,
+  /^PUT \/games\/community-feed\/[\w~-]+\/(?:like|reactions)$/u,
+  /^PUT \/games\/community-follows$/u,
+  /^POST \/games\/(?:random-trial|model-preview-ticket)$/u,
+  /^POST \/games\/[\w~-]+\/(?:mechanic-verify|trailer)$/u,
+  /^GET \/games\/[\w~-]+\/compliance-audit$/u,
+  /^(?:GET|POST|DELETE) \/web-publish\/(?:motion|design)\/[\w~-]+$/u,
+  /^GET \/publish\/wechat\/state\/[\w~-]+$/u,
+  /^POST \/publish\/wechat\/state\/[\w~-]+\/(?:appid|confirm|confirm-upload|ip-check|preview|upload)$/u,
+  /^(?:GET|PUT) \/publish\/wechat\/credentials$/u,
+  /^GET \/model-catalog\/search$/u,
+  /^POST \/model-catalog\/(?:open|acquire|import)$/u,
 ];
+
+const gameMediaRoutes = [
+  /^(?:GET|POST|DELETE) \/web-publish\/game\/[\w~-]+$/u,
+  /^GET \/models(?:\/(?:status|catalog))?$/u,
+  /^GET \/(?:template-catalog|brand-kits\/[\w~-]+)$/u,
+  /^POST \/phase1\/call$/u,
+];
+
+function jsonRead(relative: string, query: URLSearchParams) {
+  if (relative === "/super-agent/file-content") return !query.has("raw");
+  if (/^\/super-agent\/uploads\/[\w~-]+$/u.test(relative))
+    return query.get("format") === "json" && query.size === 1;
+  return (
+    /^\/games\/[\w~-]+\/export$/u.test(relative) &&
+    query.get("report") === "1" &&
+    query.getAll("report").length === 1
+  );
+}
+
+export function isGameLocale(url: URL, method: string) {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    !url.search &&
+    /^\/api\/game\/games\/locales\/[a-f0-9]{64}\.json$/u.test(url.pathname)
+  );
+}
 
 export function gameTarget(url: URL, method: string) {
   const path = url.pathname;
@@ -43,7 +88,16 @@ export function gameTarget(url: URL, method: string) {
   if (path === "/api/game/healthz" && method === "GET") return "/api/health/ready";
   if (!path.startsWith("/api/game/")) return;
   const relative = path.slice("/api/game".length);
-  if (apiRoutes.some((pattern) => pattern.test(method + " " + relative)))
+  if (relative === "/games/locales" || relative.startsWith("/games/locales/")) {
+    if (isGameLocale(url, method)) return "/cloud-api" + relative;
+    return;
+  }
+  const key = method + " " + relative;
+  if (gameMediaRoutes.some((pattern) => pattern.test(key))) return "/motion-api" + relative;
+  if (
+    (method === "GET" && jsonRead(relative, url.searchParams)) ||
+    apiRoutes.some((pattern) => pattern.test(key))
+  )
     return "/cloud-api" + relative;
 }
 
@@ -59,14 +113,19 @@ function redirect(raw: string, login: boolean) {
   if (safeReturn(destination)) return destination;
 }
 
-export async function gameResponse(response: Response, target: string) {
+export async function gameResponse(response: Response, target: string, guest?: URLSearchParams) {
   const headers = new Headers(response.headers);
   const auth = target.startsWith("/auth/");
   const cors = [...headers.keys()].filter((key) => key.startsWith("access-control-"));
   for (const key of cors) headers.delete(key);
   if (auth) scopeGameCookies(headers);
   else headers.delete("set-cookie");
-  headers.set("cache-control", "private, no-store");
+  if (
+    response.status !== 200 ||
+    !target.startsWith("/cloud-api/games/locales/") ||
+    !headers.has("cache-control")
+  )
+    headers.set("cache-control", "private, no-store");
   headers.set("x-content-type-options", "nosniff");
   for (const name of ["connection", "transfer-encoding", "keep-alive", "refresh"])
     headers.delete(name);
@@ -87,6 +146,16 @@ export async function gameResponse(response: Response, target: string) {
     const rawPath = value.url.split(/[?#]/u, 1)[0] ?? "";
     if (/%(?:2e|2f|5c)/iu.test(rawPath)) return failure(502);
     const url = new URL(value.url);
+    if (guest) {
+      const pin = guest.get("templatePublicationId");
+      if (
+        value.kind !== "template" ||
+        value.isolated !== true ||
+        (pin !== null &&
+          (value.revision !== pin || url.searchParams.get("templatePublicationId") !== pin))
+      )
+        return failure(502);
+    }
     const prefix = target.slice(0, -"/preview-url".length) + "/play/";
     url.pathname = url.pathname.replace(/^\/motion-api\//u, "/cloud-api/");
     if (

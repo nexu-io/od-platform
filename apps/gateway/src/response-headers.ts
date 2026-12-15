@@ -10,6 +10,7 @@ import {
 } from "../../../registry/design-test-machine.ts";
 import { serviceEndpoint } from "../../../registry/service-endpoint.ts";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
+import { isGameLocale } from "./game-oidc-routes.ts";
 import { isGameCatalogueRead } from "./game-catalogue.ts";
 import { isDesignTestHost } from "./design-test.ts";
 
@@ -86,6 +87,7 @@ function responsePolicy(
   { status, headers }: Response,
   request: Request,
   silent: string | undefined,
+  gameOidc = false,
 ) {
   const { method } = request;
   const preview = isPrPreviewHost(url) || isPrPreviewPath(path);
@@ -100,6 +102,12 @@ function responsePolicy(
     mime === "text/event-stream";
   const sensitive = preview || identity || headers.has("Set-Cookie") || Boolean(url.search);
   const error = status >= 400;
+  const dictionary =
+    gameOidc &&
+    status === 200 &&
+    mime === "application/json" &&
+    isGameLocale(url, method) &&
+    headers.get("Cache-Control") === IMMUTABLE_ASSET_CACHE;
 
   headers.set("X-Content-Type-Options", "nosniff");
   if (sensitive) headers.set("Referrer-Policy", "no-referrer");
@@ -109,7 +117,7 @@ function responsePolicy(
     )
   )
     headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  if (sensitive || document || (api && path !== CAMPAIGNS_PATH) || error)
+  if (sensitive || document || (api && path !== CAMPAIGNS_PATH && !dictionary) || error)
     headers.set("Cache-Control", "private, no-store");
   if (document || identity || api || error || preview || method === "OPTIONS") {
     const embedded =
@@ -146,6 +154,6 @@ export function responseHeaders(
       return;
     }
     const gameSilent = gameOidc && url.pathname === "/auth/game/silent-complete";
-    responsePolicy(url, c.req.path, c.res, c.req.raw, gameSilent ? url.pathname : silent);
+    responsePolicy(url, c.req.path, c.res, c.req.raw, gameSilent ? url.pathname : silent, gameOidc);
   };
 }
