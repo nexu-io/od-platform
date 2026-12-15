@@ -46,6 +46,12 @@ async function mountRoute(manifest: ProductManifest, entry: string, route: strin
       disableIframePageLoading: true,
     },
   });
+  // happy-dom ignores init overrides when fetch receives a Request.
+  const fetch = window.fetch.bind(window);
+  window.fetch = (input, init) =>
+    input instanceof window.Request && init
+      ? fetch(new window.Request(input, init))
+      : fetch(input, init);
   const globals = Object.getOwnPropertyDescriptors(globalThis);
   const properties = [
     "window",
@@ -104,7 +110,12 @@ async function mountRoute(manifest: ProductManifest, entry: string, route: strin
       diagnostics,
       ok:
         report.ok && !checks.some(({ id, status }) => id === "globals.styles" && status !== "pass"),
-      checks: checks.map(({ id, status, severity }) => ({ id, status, severity })),
+      checks: checks.map(({ id, status, severity, message }) => ({
+        id,
+        status,
+        severity,
+        ...(severity === "warning" && { message }),
+      })),
     };
   } finally {
     hooks.deregister();

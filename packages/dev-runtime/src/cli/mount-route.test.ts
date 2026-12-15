@@ -40,6 +40,7 @@ async function checkMount(body: string) {
 it("answers fetch and async and sync XHR offline in both cycles without leaking timers", async () => {
   const report = await checkMount(`
     const response = await fetch(new Request("https://example.invalid/items?secret=1", { method: "POST" }));
+    await fetch(new Request("/override?secret"), { method: "PATCH" });
     const local = await window.fetch("local#fragment");
     if (response.status !== 503 || local.headers.get("X-OD-App-Check") !== "offline") throw Error();
     const xhr = new XMLHttpRequest();
@@ -52,6 +53,7 @@ it("answers fetch and async and sync XHR offline in both cycles without leaking 
   `);
   const cycle = [
     { severity: "info", method: "POST", url: "https://example.invalid/items" },
+    { severity: "info", method: "PATCH", url: "http://localhost/override" },
     { severity: "info", method: "GET", url: "http://localhost/demo/local" },
     { severity: "info", method: "PUT", url: "http://localhost/async" },
     { severity: "info", method: "GET", url: "http://localhost/sync" },

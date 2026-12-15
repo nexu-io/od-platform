@@ -101,7 +101,7 @@ interface RouteReport {
   route: string;
   ok: boolean;
   diagnostics: { severity: "info"; method: string; url: string }[];
-  checks: { id: string; status: string; severity: string }[];
+  checks: { id: string; status: string; severity: string; message?: string }[];
 }
 
 async function mountRoute(
