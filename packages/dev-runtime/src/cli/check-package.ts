@@ -2,7 +2,13 @@ import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { satisfies } from "semver";
 import type { ProductManifest } from "@opendesignai/contracts";
-import { checkArtifact, type Findings, inside, publicPlatform } from "./artifact.ts";
+import {
+  checkArtifact,
+  checkedDirectory,
+  type Findings,
+  inside,
+  publicPlatform,
+} from "./artifact.ts";
 import { readJson, type Registration } from "./product.ts";
 
 export function platformVersions(root: string) {
@@ -66,11 +72,12 @@ function checkExports(
     findings.errors.add("package must export the checked ./open-design.json");
   const app = manifest.od.app;
   if (!app) throw new Error("manifest has no mount entry");
-  const dist = realpathSync(resolve(root, "dist"));
+  const dist = checkedDirectory(realpathSync(root), "dist", findings);
   const resolveExpose = (expose: string) => {
     const target = pkg.exports?.[expose];
     if (typeof target !== "string" || !target.startsWith("./dist/"))
       throw new Error(`package must export ${expose} within dist`);
+    if (!dist) return undefined;
     const file = findings.collect(() => realpathSync(resolve(root, target)));
     if (!file || !inside(dist, file) || !statSync(file).isFile())
       throw new Error(`package export ${expose} must resolve within dist`);

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -174,6 +175,56 @@ it("refuses external src and dist directories before reading files", async () =>
   ]);
 });
 
+it("skips nested links to external directories in both checked trees", async () => {
+  const pkg = join(root, "pkg");
+  const outside = join(root, "outside");
+  mkdirSync(outside);
+  writeFileSync(join(outside, "external.js"), "export const broken =");
+  for (const tree of ["src", "dist"]) {
+    const dir = join(pkg, tree, "nested");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "local.js"), "export {};");
+    symlinkSync(outside, join(dir, "alias"), "dir");
+  }
+  const findings = new Findings();
+  checkSource(pkg, findings);
+  const report = await checkArtifact(pkg, [], 102_400, "opentv", findings);
+  expect(Object.keys(report.files)).toEqual(["nested/local.js"]);
+  expect([...findings.errors]).toEqual(
+    ["src", "dist"].map(
+      (tree) => `symlinks are not allowed in checked trees: ${join(tree, "nested", "alias")}`,
+    ),
+  );
+});
+
+it("reports both directory cycles without following either one", () => {
+  const dist = join(root, "dist");
+  symlinkSync(root, join(dist, "a"), "dir");
+  symlinkSync(dist, join(dist, "b"), "dir");
+  const output = execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+      const { checkArtifact, Findings } = await import(process.argv[1]);
+      const findings = new Findings();
+      const report = await checkArtifact(process.argv[2], [], 102400, "opentv", findings);
+      console.log(JSON.stringify({ errors: [...findings.errors].sort(), files: report.files }));
+    `,
+      new URL("./artifact.ts", import.meta.url).href,
+      root,
+    ],
+    { encoding: "utf8", timeout: 4000, killSignal: "SIGKILL" },
+  );
+  expect(JSON.parse(output)).toEqual({
+    errors: ["a", "b"].map(
+      (name) => `symlinks are not allowed in checked trees: ${join("dist", name)}`,
+    ),
+    files: {},
+  });
+});
+
 it("collects symlinks and raw size violations alongside CSS errors", async () => {
   const dist = join(root, "dist");
   symlinkSync(root, join(dist, "cycle"), "dir");
@@ -209,7 +260,18 @@ it("keeps independent package, missing export and tree diagnostics", async () =>
   );
   writeFileSync(join(root, "dist/bad.CSS"), property("other-a"));
   await expect(check()).rejects.toThrow(/gone.json[\s\S]*gone.js[\s\S]*@property --other-a/);
-  rmSync(join(root, "package.json"));
   rmSync(join(root, "dist"), { recursive: true });
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({
+      name: manifest.name,
+      version: manifest.version,
+      exports: { "./open-design.json": "./open-design.json", "./App": "./src/app.js" },
+    }),
+  );
+  await expect(check()).rejects.toThrow(
+    /ENOENT.*dist[\s\S]*package must export \.\/App within dist/,
+  );
+  rmSync(join(root, "package.json"));
   await expect(check()).rejects.toThrow(/package.json[\s\S]*dist/);
 });

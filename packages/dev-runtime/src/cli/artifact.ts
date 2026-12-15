@@ -40,7 +40,7 @@ export function inside(root: string, file: string) {
   return !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep);
 }
 
-function checkedDirectory(root: string, name: "dist" | "src", findings: Findings) {
+export function checkedDirectory(root: string, name: "dist" | "src", findings: Findings) {
   return findings.collect(() => {
     const dir = realpathSync(resolve(root, name));
     if (dir === root || !inside(root, dir) || !statSync(dir).isDirectory())
@@ -50,17 +50,21 @@ function checkedDirectory(root: string, name: "dist" | "src", findings: Findings
 }
 
 function files(root: string, findings: Findings) {
-  const entries = findings.collect(() =>
-    readdirSync(root, { withFileTypes: true, recursive: true }),
-  );
-  return (entries ?? [])
-    .flatMap((entry) => {
-      const file = resolve(entry.parentPath, entry.name);
-      if (entry.isSymbolicLink())
-        findings.errors.add(`symlinks are not allowed in checked trees: ${relative(root, file)}`);
-      return entry.isFile() ? [file] : [];
-    })
-    .toSorted();
+  const pending = [root];
+  const result: string[] = [];
+  for (const dir of pending) {
+    const entries = findings.collect(() => readdirSync(dir, { withFileTypes: true }));
+    for (const entry of entries ?? []) {
+      const file = resolve(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        findings.errors.add(
+          `symlinks are not allowed in checked trees: ${relative(dirname(root), file)}`,
+        );
+      } else if (entry.isDirectory()) pending.push(file);
+      else if (entry.isFile()) result.push(file);
+    }
+  }
+  return result.toSorted();
 }
 
 const fileLimit = 16 * 1024 * 1024;
