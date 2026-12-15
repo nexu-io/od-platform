@@ -33,7 +33,8 @@ export function MountedFrame() {
   const workspace = pair === "workspace_mismatch";
   const mismatch = workspace || pair === "account_mismatch" || pair === "choose_account";
   const pending = pair === "logout_pending" || pair === "game_logout_pending";
-  const unavailable = !pair || pair === "unavailable";
+  const projectError = pair === "project_unavailable";
+  const unavailable = !pair || pair === "unavailable" || projectError;
   return (
     <main className="od-frame od-route-notice od:content-center">
       <p role="status">
@@ -41,7 +42,9 @@ export function MountedFrame() {
           pending
             ? "Sign-out is not confirmed. Retry signing out."
             : unavailable
-              ? sessionUnavailableMessage
+              ? projectError
+                ? "Could not open project"
+                : sessionUnavailableMessage
               : mismatch
                 ? "Your account or workspace differs from the host account."
                 : "Sign in to continue",
@@ -74,7 +77,9 @@ export function MountedFrame() {
             {t("Switch accounts on the host")}
           </button>
         )}
-        {(mismatch || pending) && <ShellLink to="/">{t("Return to the host")}</ShellLink>}
+        {(mismatch || pending || projectError) && (
+          <ShellLink to="/">{t("Return to the host")}</ShellLink>
+        )}
         {(mismatch || pair === "logout_pending") && (
           <button disabled={busy} onClick={() => void session.signOut()}>
             {t("Sign out")}

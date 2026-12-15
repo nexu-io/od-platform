@@ -1,7 +1,12 @@
 import { RELEASE_DIGEST, RELEASE_HEADER, RELEASE_META } from "../../../registry/release.ts";
 
-const listeners = new Set<() => void>();
-let mismatch = false;
+const releaseKey = Symbol.for("od.shell.release.v1");
+type ReleaseState = { listeners: Set<() => void>; mismatch: boolean };
+
+function releaseState() {
+  const scope = globalThis as typeof globalThis & { [releaseKey]?: ReleaseState };
+  return (scope[releaseKey] ??= { listeners: new Set<() => void>(), mismatch: false });
+}
 
 function notify(listener: () => void) {
   try {
@@ -13,6 +18,7 @@ function notify(listener: () => void) {
 
 /** Observes release mismatches seen by this SDK instance, including during shell startup. */
 export function subscribeReleaseMismatch(listener: () => void): () => void {
+  const { listeners, mismatch } = releaseState();
   listeners.add(listener);
   if (mismatch) notify(listener);
   return () => listeners.delete(listener);
@@ -51,8 +57,9 @@ async function fetchWithRelease(
   const response = await send(input, { ...init, headers, mode: "same-origin" });
   const release = response.headers.get(RELEASE_HEADER);
   if (release && release !== digest && RELEASE_DIGEST.test(release)) {
-    mismatch = true;
-    for (const listener of listeners) notify(listener);
+    const state = releaseState();
+    state.mismatch = true;
+    for (const listener of state.listeners) notify(listener);
   }
   return response;
 }

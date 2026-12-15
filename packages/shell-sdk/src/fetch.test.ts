@@ -25,6 +25,7 @@ function stubResponse(release?: string) {
 }
 
 beforeEach(async () => {
+  vi.stubGlobal(Symbol.for("od.shell.release.v1"), undefined);
   vi.resetModules();
   sdk = await import("./fetch.ts");
   stubDocument(before);
@@ -37,6 +38,24 @@ afterEach(() => {
 });
 
 describe("release mismatch lifecycle", () => {
+  it("shares a mismatch with independent bundles in the same document", async () => {
+    vi.resetModules();
+    const main = await import("./fetch.ts");
+    expect(main.shellFetch).not.toBe(sdk.shellFetch);
+    const active = vi.fn<() => void>();
+    const stop = main.subscribeReleaseMismatch(active);
+    stubResponse(after);
+    await sdk.shellFetch("/startup");
+    expect(active).toHaveBeenCalledOnce();
+    stop();
+    const late = vi.fn<() => void>();
+    main.subscribeReleaseMismatch(late)();
+    expect(late).toHaveBeenCalledOnce();
+    await sdk.shellFetch("/next");
+    expect(active).toHaveBeenCalledOnce();
+    expect(late).toHaveBeenCalledOnce();
+  });
+
   it("keeps the document release on requests after the active release changes", async () => {
     const { response, send } = stubResponse(after);
     const listener = vi.fn<() => void>();

@@ -260,7 +260,7 @@
         "packages/shell-sdk/src/feature-prefix.ts": "20dc4952e7f1671f271ae77b247af8d306bc9c2f9cb084bfdd79cfc0e1d0f2a0",
         "packages/shell-sdk/src/feature-transport.ts": "d926c9c6eb6c6af74f52f7241172f0cfa272ffea8886f4010528731da64a3911",
         "packages/shell-sdk/src/features.ts": "09712b042379de4bf7d9d1879058f4e8edaf41c23674954e504ffc5586c4c321",
-        "packages/shell-sdk/src/fetch.ts": "11c654b0ebf03e0b2239e77b93cff8f40d41a7bf1b8f7bcb990af3702942dee5",
+        "packages/shell-sdk/src/fetch.ts": "30a462f29fb3af2fe23506aa4657cb0eed36ea99eb540da7d027cc5499513a25",
         "packages/shell-sdk/src/index.ts": "496cde0a17375bd784b9f8dc14f1d658a7629d974d821e007e6183065b58c159",
         "packages/shell-sdk/src/invoke.ts": "2f9cc2f5b4eaf08263039e5194d32ed89ade0acecfebd6c28b2c6e1995094fda",
         "packages/shell-sdk/src/openfeature.ts": "fd0e114ed7709da84833a0de3f8cbe6d36cbe0efa140ea66229be607182fcc84",

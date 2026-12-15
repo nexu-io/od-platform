@@ -1,9 +1,14 @@
 import { isShellLocale } from "../../../../registry/shell-locales.ts";
 import { resolveShellLocale } from "../i18n/locale.ts";
+import { startSessionRequest } from "../session/startup-session.ts";
 import { createPersistence } from "../storage/persistence.ts";
 import { applyInitialTheme } from "./theme.ts";
 
 const { shell } = createPersistence();
+if (!Reflect.has(window, "__OPENMOTION_HOST__"))
+  document.addEventListener("readystatechange", () => startSessionRequest(document, shell), {
+    once: true,
+  });
 const preferences: Pick<typeof shell, "get"> = { get: (key) => shell.get(key, "local", false) };
 applyInitialTheme(document, preferences, matchMedia("(prefers-color-scheme: dark)"));
 const fallback = document.documentElement.dataset.odDefaultLocale;
