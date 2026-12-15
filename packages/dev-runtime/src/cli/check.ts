@@ -4,13 +4,8 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { existsSync, readFileSync } from "node:fs";
-import {
-  checkArtifact,
-  checkExports,
-  checkPackageDependencies,
-  checkSharedRanges,
-  checkSource,
-} from "./artifact.ts";
+import { checkPackage, platformVersions } from "./check-package.ts";
+import { checkSource, Findings } from "./artifact.ts";
 import {
   readJson,
   readManifest,
@@ -23,43 +18,50 @@ import {
 import { checkDevNegotiation } from "../negotiation.ts";
 import { readShellMeta } from "../shell-meta.ts";
 
-export async function checkApp(manifestPath: string, tier: Tier, budget: number) {
+export async function inspectApp(
+  manifestPath: string,
+  tier?: Tier,
+  budget?: number,
+  findings = new Findings(),
+  platform?: string,
+) {
   const manifest = readManifest(manifestPath);
-  checkTier(manifest, tier);
+  if (tier) findings.collect(() => checkTier(manifest, tier));
   const root = dirname(manifestPath);
-  const pkg = readJson(resolve(root, "package.json")) as {
-    name?: string;
-    version?: string;
-    exports?: Record<string, string>;
-    dependencies?: Record<string, string>;
-    peerDependencies?: Record<string, string>;
-    optionalDependencies?: Record<string, string>;
-  };
-  const entry = checkExports(root, manifestPath, manifest, pkg);
-  checkPackageDependencies(pkg);
-  checkSource(root);
+  if (tier) findings.collect(() => checkSource(root, findings));
   const binding = productBinding(manifest);
   let routes = [...new Set([binding.basePath, ...binding.nav.map(({ href }) => href)])];
   const config = resolve(root, "product.json");
-  if (existsSync(config)) {
-    const product = readRegistration(config);
-    matchRegistration(manifest, product);
-    if (product.pin.package !== pkg.name)
-      throw new Error("pin.package must match package.json name");
+  const product = existsSync(config) ? findings.collect(() => readRegistration(config)) : undefined;
+  if (product) {
+    findings.collect(() => matchRegistration(manifest, product));
     routes = product.smoke.routes;
-    budget = Math.min(budget, product.smoke.firstLoadBudget.gzip);
   }
-  validateRoutes(manifest.name, routes);
-  const artifact = await checkArtifact(root, entry, budget, manifest.name);
+  findings.collect(() => validateRoutes(manifest.name, routes));
+  const shell = readShellMeta();
+  const { entry, artifact } = await checkPackage(
+    root,
+    manifestPath,
+    manifest,
+    product,
+    platform
+      ? (findings.collect(() => platformVersions(platform)) ?? {})
+      : {
+          "@opendesignai/contracts": shell.contractsVersion,
+          ...(shell.sdkVersion && { "@opendesignai/shell-sdk": shell.sdkVersion }),
+        },
+    findings,
+    budget,
+  );
+  return { manifest, routes, shell, entry, artifact };
+}
+
+export async function checkApp(manifestPath: string, tier: Tier, budget?: number) {
+  const { manifest, routes, shell, entry, artifact } = await inspectApp(manifestPath, tier, budget);
   const require = createRequire(manifestPath);
   const installed = readJson(require.resolve("@opendesignai/contracts/package.json")) as {
     version: string;
   };
-  const shell = readShellMeta();
-  checkSharedRanges(pkg, {
-    "@opendesignai/contracts": shell.contractsVersion,
-    ...(shell.sdkVersion && { "@opendesignai/shell-sdk": shell.sdkVersion }),
-  });
   const negotiation = checkDevNegotiation(manifest, shell, {
     manifestPath,
     productContractsVersion: installed.version,
@@ -81,11 +83,18 @@ export async function checkApp(manifestPath: string, tier: Tier, budget: number)
     return { ok: false, ...base, tck: [] };
   const tck = [];
   for (const route of routes) {
-    const report = await mountRoute(manifest, entry, route);
-    tck.push(report);
-    if (!report.ok) return { ok: false, ...base, tck };
+    try {
+      tck.push(await mountRoute(manifest, entry, route));
+    } catch (error) {
+      tck.push({
+        route,
+        ok: false,
+        checks: [],
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
-  return { ok: true, ...base, tck };
+  return { ok: tck.every((report) => report.ok), ...base, tck };
 }
 
 interface RouteReport {

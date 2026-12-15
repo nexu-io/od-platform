@@ -35,11 +35,24 @@ or overwrite an existing directory.
   degraded capabilities; a degraded offer is reported, not a production pass.
 - Source and emitted-code import boundaries (emitted imports must be bundled or
   on the host shared-specifier list), strict parsing and root-scoping of
-  all emitted CSS, and a conservative gzip budget over **all** non-map files
-  in dist (default 102,400 bytes, lowered by a reviewed registration budget
-  or `--budget <bytes>`). For this first profile, CSS selectors must explicitly
-  start in the product root and may not escape it through a sibling combinator;
-  flatten nested selectors before emitting. Document-wide at-rules are refused.
+  all emitted CSS. Anchor each selector to the product root directly or through
+  `:where()` with every branch anchored. Sibling escapes are rejected. Flatten
+  nested selectors before emitting. Follow [contract §4](contract.md) for scoped
+  keyframes and non-inheriting custom properties.
+- First load counts the mount entry, declared preloads, static imports and
+  re-exports, and their CSS once per file at gzip level 9. Standalone stylesheets
+  with no import from a reachable module also count. Top-level `import()`
+  and `await import()` count toward first load. The checker treats imports
+  inside functions as deferred, even when `mount()` calls them immediately.
+  Review those calls during registration. The distribution limit still applies.
+  The default is 102,400 bytes. Request a higher or lower limit in
+  `smoke.firstLoadBudget.gzip` during registration. Local checks preview that
+  request and composition reads the reviewed platform copy of `product.json`.
+  `--budget <bytes>` can tighten the limit. The separate whole-dist figure uses
+  the same gzip sizes, excludes maps and blocks above 2,000,000 bytes.
+  Before reading files, the checker limits raw input to 16 MiB per file and
+  64 MiB per checked tree. Both `src` and `dist` must resolve inside the package.
+  Emitted modules can import local JS, MJS, CJS and CSS files.
 - Manifest and **source** contract-index SHA-256, packaged runtime/contract
   versions, per-route TCK checks, artifact byte counts and content hashes. Nonpassing checks exit
   nonzero. This is a local check of trusted product code, not a sandbox for
@@ -110,7 +123,11 @@ od-app register --manifest ./open-design.json --platform /path/to/od-platform --
 
 The command validates both schemas, name/appId/path/package and alias
 conflicts, manifest tier and navigation coverage, and checks the existing
-generated file for drift. Its JSON output contains the before/after registry
+generated file for drift. It runs the same package and artifact checks as
+local composition on the built directory without mounting the product.
+Shared dependency checks use the contracts and SDK versions from the
+`--platform` checkout.
+Its JSON output contains the before/after registry
 fragments, apps dictionary and local composition inputs. It writes nothing
 and does not submit a PR or contact a runtime. Missing pin integrity fails
 even for a disabled product. A registration is a request, not a verified
@@ -189,8 +206,7 @@ Keep the standalone entry and the product's service/data ownership.
 
 Scope emitted CSS to `[data-od-product="game"]` and mount portals in a
 container inside `el`. Do not emit document-wide at-rules (including
-`@font-face`); the TCK requires `game-` keyframe names, and the stricter
-current `od-app check` rejects emitted keyframes. Use shell-approved fonts,
+`@font-face`). Prefix keyframe names with `game-`. Use shell-approved fonts,
 distinct resource names, versioned immutable assets and module-relative
 URLs (not paths relative to the editor URL). Do not register a global
 service worker, share raw web storage or install global DOM effects.

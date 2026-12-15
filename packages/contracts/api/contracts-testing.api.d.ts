@@ -187,6 +187,12 @@ export declare function formatReport(report: ContractReport): string;
 export declare function assertContract(report: ContractReport): void;
 export declare function findGlobalSelectors(css: string): string[];
 export declare function isGlobalSelector(selector: string): boolean;
+interface CssScan {
+  findings: string[];
+  warnings: string[];
+  allowedProperties: string[];
+}
+export declare function scanCss(css: string, product?: string): CssScan;
 /** Stylesheets with this attribute belong to the host and are not inspected. */
 export declare const HOST_OWNED_ATTRIBUTE = "data-od-host";
 interface GlobalEffects {

@@ -17,7 +17,7 @@ async function run() {
       platform: { type: "string", default: "." },
       check: { type: "boolean" },
       tier: { type: "string", default: "L2" },
-      budget: { type: "string", default: "102400" },
+      budget: { type: "string" },
     },
     args,
   });
@@ -31,13 +31,19 @@ async function run() {
   } else {
     if (!values.manifest) throw new Error("--manifest is required");
     const manifest = resolve(values.manifest);
+    const budget = values.budget === undefined ? undefined : Number(values.budget);
+    if (budget !== undefined && (!Number.isSafeInteger(budget) || budget <= 0))
+      throw new Error("invalid budget");
     if (command === "register" && values.check) {
-      console.log(JSON.stringify(registrationDraft(root, manifest), null, 2));
+      const { Findings } = await import("./artifact.ts");
+      const findings = new Findings();
+      const draft = findings.collect(() => registrationDraft(root, manifest));
+      const { inspectApp } = await import("./check.ts");
+      const { artifact } = await inspectApp(manifest, undefined, budget, findings, root);
+      console.log(JSON.stringify({ ...draft, artifact }, null, 2));
     } else if (command === "check") {
       const tier = values.tier;
       if (tier !== "L0" && tier !== "L1" && tier !== "L2") throw new Error("invalid tier");
-      const budget = Number(values.budget);
-      if (!Number.isSafeInteger(budget) || budget <= 0) throw new Error("invalid budget");
       const { checkApp } = await import("./check.ts");
       const result = await checkApp(manifest, tier, budget);
       console.log(JSON.stringify(result, null, 2));

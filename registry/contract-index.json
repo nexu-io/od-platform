@@ -55,7 +55,7 @@
         "packages/contracts/src/testing/fake-leave.ts": "acd0ee15333beea94208881fb1e6b2a9999fa739c0d0d3e7d251d455cf9440ab",
         "packages/contracts/src/testing/fake-locales.ts": "c5d4f4500d4c948c51178b90fc98d84b2e367b503c2eee9b02d544af79aa1f14",
         "packages/contracts/src/testing/global-effects.ts": "e84d99db02a5c333d6cb15bcfd317539c78279a8aeddf4554b0dd042f4a2745f",
-        "packages/contracts/src/testing/index.ts": "1b76925bdd3736cfbbdbe5a3391047ac24a03d4f01aaafbda5f221d081051985",
+        "packages/contracts/src/testing/index.ts": "368d9e328f8c9b740f1f1a414571b9a2183c835346694929b751fcabbe0ef8f9",
         "packages/contracts/src/testing/runtime-effects.ts": "296e2f05d9f4a9fbba4c56cdcc02237695b89ea3c3a423f6af7ce6eec3821a26",
         "packages/contracts/tsconfig.json": "f8e33b00f728ca64f4190347a5ee489acf5ec5c5a9fea187c5aa9abcc8298dfe",
         "packages/contracts/tsdown.config.ts": "b9275cda40d947ac5a3eb6d744aee3c43f7fccbea0e16105047744c2198673e4",
@@ -63,7 +63,7 @@
       },
       "apiSnapshots": {
         "packages/contracts/api/contracts-capabilities.api.d.ts": "dbb614bb492c7896029e6f86128bf7d3e47ded64d97a008db7dde3f3b28ec9ac",
-        "packages/contracts/api/contracts-testing.api.d.ts": "b22da0fd8a874723824058d076dc509eaa1e7f04c135b5293e578f98ac2ae269",
+        "packages/contracts/api/contracts-testing.api.d.ts": "25a45b6d9d34de55e0f197d61aad0591db1c18c39d9f9b991111b6a5d7b75d41",
         "packages/contracts/api/contracts.api.d.ts": "ede9e4013118a8c5488f35773c92d3f5704833cfae3f7be8b524305d03d9f0ac"
       },
       "schemas": {
@@ -184,9 +184,10 @@
         "packages/contracts/src/startup-markup.ts": "e83b1b9c2f95813c12dc0687d6636e3e49b65329930640c4e3934f269ab22c46",
         "packages/dev-runtime/package.json": "247ecc76dd8a4d83c29b6f1ded2668b64f5525c76452d838a9054630ce6d85fb",
         "packages/dev-runtime/scripts/build.ts": "f0b4a3d92d80a33b1ebad0e9d117d2f56e0465af05cc111a725920b61b6c20cd",
-        "packages/dev-runtime/src/cli/artifact.ts": "431c976e3d7b469a6ac6a238483e4afccf21672f2e3e6817155524d51d4bc14c",
-        "packages/dev-runtime/src/cli/check.ts": "25c35825ed3b3f11c5cf28feb96ab2314bd166c8871859dac0c191b6e37febba",
-        "packages/dev-runtime/src/cli/main.ts": "4db7f7788a8d849725297ffbb0b71548d697740197e833bdd12006f5a575b0ea",
+        "packages/dev-runtime/src/cli/artifact.ts": "8867c2759083d617ed5742360d9c101520109b1ccce6c912a7b56867d203d8c8",
+        "packages/dev-runtime/src/cli/check-package.ts": "629b0287775a5d6f1ce56570c14c70a11d988e48200d4691dc50cd81168f5276",
+        "packages/dev-runtime/src/cli/check.ts": "16ed5bb14eaedfb135747ba3c05f42bf62cc14f90833848c2fa438df6f13d47e",
+        "packages/dev-runtime/src/cli/main.ts": "b4f79d72cbf35023f469f265196510892acbf813f8be6c75a37bfb515f694518",
         "packages/dev-runtime/src/cli/mount-route.ts": "6342e0332befd29de54a2d474bccdf63fc6ddaea3cbb9e3bd5100184c882e6a9",
         "packages/dev-runtime/src/cli/preview.ts": "423d7f1befd09558d5966cb2725157cfbacbea2721e200031c72559b7d37b5c6",
         "packages/dev-runtime/src/cli/product.ts": "1550e769bf6dc42b9af7d6b610121d321f615a352e3d58349b11a3df9c364efd",
