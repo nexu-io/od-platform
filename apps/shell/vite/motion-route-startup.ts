@@ -127,7 +127,9 @@ export function composeMotionRoute(
       routeOnly: !mountFiles.has(file) && !mountStyles.has(file),
     };
   });
+  const editor = editorChunks(chunks, directory, mountFiles);
   const startup: MotionRouteStartup = {
+    ...(editor && { editor }),
     schema: 1,
     shellEntry: `/${shell.fileName}`,
     mount: `/${mount.fileName}`,
@@ -141,4 +143,28 @@ export function composeMotionRoute(
       `Motion Explore static closure exceeds startup budget (${assets.length} assets, ${assets.reduce((total, asset) => total + asset.gzipBytes, 0)} gzip bytes)`,
     );
   return startup;
+}
+
+function editorChunks(chunks: Rolldown.OutputChunk[], directory: string, mountFiles: Set<string>) {
+  const packageDir = normalizePath(directory);
+  const fromPackage = (pattern: RegExp) => {
+    const matches = chunks.filter((chunk) =>
+      chunk.moduleIds.some((id) => dirname(id) === packageDir && pattern.test(basename(id))),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const mount = fromPackage(/^motionMount-[\w-]+\.js$/u);
+  if (!mount || !mountFiles.has(mount.fileName)) return;
+  const styles = [...(mount.viteMetadata?.importedCss ?? [])];
+  const [style] = styles;
+  if (!style || styles.length !== 1) return;
+  const core = fromPackage(/^studioEditorCore-[\w-]+\.js$/u);
+  return {
+    mount: `/${mount.fileName}`,
+    style: `/${style}`,
+    ...(core &&
+      !mountFiles.has(core.fileName) && {
+        core: { path: `/${core.fileName}`, bytes: Buffer.byteLength(core.code) },
+      }),
+  };
 }

@@ -24,6 +24,8 @@ import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { assetMimeType, setAssetHeaders } from "./asset-headers.ts";
 import type { campaignSource } from "./campaigns.ts";
+import { readMotionEditorPreload } from "./env.ts";
+import { laneCookies } from "./lane-cookies.ts";
 import { renderDocument } from "./document-startup.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { withImportMapHash, type MotionStartupReader } from "./motion-document.ts";
@@ -114,6 +116,7 @@ export function serveShell<E extends Env>(
   headers?: ShellOptions,
   readers?: ReadonlyMap<string, MotionStartupReader>,
 ): MiddlewareHandler<E> {
+  const editorBudget = registry.mountBase ? readMotionEditorPreload() : undefined;
   const products = new Set(registry.products.map(({ name }) => name));
   const redirects = compileRedirects(
     redirectTable as RedirectTable,
@@ -206,6 +209,7 @@ export function serveShell<E extends Env>(
         headers?.releaseAudience && c.req.method === "GET" && !notFound
           ? () => (audience ??= headers.releaseAudience!(c.req.raw))
           : undefined,
+        editorBudget && laneCookies(c.req.raw.headers, true)?.present ? editorBudget : undefined,
       );
       if (!rendered && (headers?.requirePointer || headers?.releaseId))
         rendered = {

@@ -14,6 +14,11 @@ export interface MotionRouteStartup {
   explore: string;
   explorePreload: string;
   assets: MotionRouteAsset[];
+  editor?: {
+    mount: string;
+    style: string;
+    core?: { path: string; bytes: number };
+  };
 }
 
 export const MOTION_ROUTE_BUDGET = {

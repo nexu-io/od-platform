@@ -219,7 +219,16 @@ it("selects the emitted Explore implementation as well as a zero-module facade",
   writeFileSync(join(packageDir, "open-design.json"), JSON.stringify(manifest));
   writeFileSync(
     join(packageDir, "App.js"),
-    'export function mount() { return import("./Explore.js"); }',
+    'import "./motionMount-abcdefgh.js"; export function mount() { return import("./Explore.js"); }',
+  );
+  writeFileSync(
+    join(packageDir, "motionMount-abcdefgh.js"),
+    'import "./motionMount.css"; globalThis.editor = () => import("./studioEditorCore-abcdefgh.js");',
+  );
+  writeFileSync(join(packageDir, "motionMount.css"), ".mount { color: blue; }");
+  writeFileSync(
+    join(packageDir, "studioEditorCore-abcdefgh.js"),
+    'export const editor = "fixture";',
   );
   writeFileSync(
     join(packageDir, "Explore.js"),
@@ -234,7 +243,8 @@ it("selects the emitted Explore implementation as well as a zero-module facade",
         entry: "App.js",
         explore: "Explore.js",
         modules: [
-          { file: "App.js", imports: [], css: [] },
+          { file: "App.js", imports: ["motionMount-abcdefgh.js"], css: [] },
+          { file: "motionMount-abcdefgh.js", imports: [], css: ["motionMount.css"] },
           { file: "Explore.js", imports: [], css: ["Explore.css"] },
         ],
       },
@@ -255,7 +265,12 @@ it("selects the emitted Explore implementation as well as a zero-module facade",
         preserveEntrySignatures: "strict",
         experimental: { chunkOptimization: false },
         output: {
-          codeSplitting: { groups: [{ name: "exploreImplementation", test: /Explore\.js$/ }] },
+          codeSplitting: {
+            groups: [
+              { name: "mountImplementation", test: /motionMount-abcdefgh\.js$/ },
+              { name: "exploreImplementation", test: /Explore\.js$/ },
+            ],
+          },
         },
       },
     },
@@ -265,6 +280,13 @@ it("selects the emitted Explore implementation as well as a zero-module facade",
   ) as DocumentStartup;
   const graph = startup.motion?.explore;
   assert(graph);
+  assert(graph.editor?.core);
+  expect(graph.editor.mount).toContain("mountImplementation");
+  expect(graph.editor.style).toMatch(/\.css$/u);
+  const { path: corePath, bytes } = graph.editor.core;
+  expect(corePath).toContain("studioEditorCore");
+  expect(readFileSync(join(root, "dist", corePath)).length).toBe(bytes);
+  expect(graph.assets.map((asset) => asset.path)).not.toContain(corePath);
   expect(graph.explore).not.toBe(graph.explorePreload);
   expect(graph.explorePreload).toContain("exploreImplementation");
   expect(graph.assets.map(({ path }) => path)).toEqual(
