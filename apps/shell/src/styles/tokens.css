@@ -175,7 +175,7 @@
   color-scheme: light;
   --od-dialog-backdrop: none;
   --od-dialog-scrim: var(--od-overlay);
-  --od-editor-divider: light-dark(var(--od-editor-divider-light), var(--od-editor-divider-dark));
+  --od-editor-divider: var(--od-editor-divider-light);
   --od-editor-surface: var(--od-neutral-n0);
   --od-floating-backdrop: none;
   --od-floating-surface: var(--od-raised);
@@ -339,6 +339,7 @@
 }
 :where([data-od-ui][data-theme="dark"]) {
   color-scheme: dark;
+  --od-editor-divider: var(--od-editor-divider-dark);
   --od-editor-surface: var(--od-panel);
   --od-brand: #00ff08;
   --od-bg: #191a1b;

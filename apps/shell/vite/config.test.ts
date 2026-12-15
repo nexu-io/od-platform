@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,23 +9,52 @@ import shellPackage from "../package.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-it("keeps native light-dark() in production CSS", async ({ onTestFinished }) => {
-  const dir = mkdtempSync(join(tmpdir(), "od-shell-css-"));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const input = join(dir, "swatch.css");
-  writeFileSync(input, ".swatch { color: light-dark(white, black); }");
-
+async function buildCss(input: string) {
   const result = await build({
     root,
     logLevel: "silent",
     build: { write: false, rolldownOptions: { input } },
   });
   if (Array.isArray(result) || !("output" in result)) throw new Error("Expected one bundle");
-  const css = result.output
+  return result.output
     .flatMap((item) =>
       item.type === "asset" && item.fileName.endsWith(".css") ? [String(item.source)] : [],
     )
     .join("\n");
+}
+
+it("keeps shell and gateway styles compatible with browsers without light-dark()", () => {
+  const cwd = join(root, "..");
+  const files = globSync("{shell,gateway}/**/*.{css,html,ts,tsx,js,jsx}", {
+    cwd,
+    exclude: ["**/node_modules/**", "**/dist/**", "**/*.test.*"],
+  });
+  expect(files).toContain(join("shell", "src", "styles", "tokens.css"));
+  expect(
+    files.filter((file) => /light-dark\s*\(/i.test(readFileSync(join(cwd, file), "utf8"))),
+  ).toEqual([]);
+});
+
+it("emits the editor divider for both shell themes", async () => {
+  const css = await buildCss(join(root, "src/styles/shell.css"));
+  expect(css).not.toMatch(/light-dark\(/i);
+  expect(css).toContain("--od-editor-divider-light:#00000014");
+  expect(css).toContain("--od-editor-divider-dark:#ffffff1f");
+  expect(css).toMatch(
+    /:where\(\[data-od-ui\]\)\{[^}]*--od-editor-divider:var\(--od-editor-divider-light\)/,
+  );
+  expect(css).toMatch(
+    /:where\(\[data-od-ui\]\[data-theme=dark\]\)\{[^}]*--od-editor-divider:var\(--od-editor-divider-dark\)/,
+  );
+});
+
+it("preserves native light-dark() in composed product CSS", async ({ onTestFinished }) => {
+  const dir = mkdtempSync(join(tmpdir(), "od-shell-css-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const input = join(dir, "swatch.css");
+  writeFileSync(input, ".swatch { color: light-dark(white, black); }");
+
+  const css = await buildCss(input);
   expect(css).toContain("light-dark(");
   expect(css).not.toContain("--lightningcss-");
 });

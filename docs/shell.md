@@ -695,6 +695,12 @@ platform would spare each product its copy (open).
 
 ### Theme and token aliases
 
+The shell targets Vite 8.4.1’s `baseline-widely-available` default for JS and CSS
+(Chrome and Edge 111, Firefox 114, Safari and iOS Safari 16.4). For shell styles and
+gateway HTML, define theme colors in the base and `[data-theme="dark"]` token rules.
+These browsers can accept a custom property containing `light-dark()` and then discard
+the color where the property is used, so an earlier declaration alone is insufficient.
+
 The shell applies `data-od-ui` and the computed `data-theme` to `<html>`, then keeps
 `color-scheme` and `theme-color` in sync. The web shell defaults to dark. The embedded
 theme uses its own saved preference and defaults to the system color scheme. A saved
