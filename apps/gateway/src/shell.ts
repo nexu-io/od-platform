@@ -33,7 +33,7 @@ import type { ReleaseAudience } from "./pointers/model.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
-import { shellCsp } from "./shell-csp.ts";
+import { shellCsp, withGameOrigins } from "./shell-csp.ts";
 import { isVersionedModelBookmark } from "./request-routes.ts";
 import { noteGatewayRoute } from "./request-observation.ts";
 
@@ -41,6 +41,8 @@ export interface ShellHeaders {
   preconnectOrigins: readonly string[];
   originAgentCluster: boolean;
   reportShellCsp?: boolean;
+  gameModelOrigin?: string;
+  gameStorageOrigin?: string;
   documentHeaders?: Readonly<Record<string, string>>;
 }
 
@@ -185,7 +187,9 @@ export function serveShell<E extends Env>(
     const isIndex = file.filename === indexPath;
     if (!notFound) noteGatewayRoute(c, isIndex ? "shell.document" : "shell.asset");
     const startup = isIndex && !notFound ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
-    const csp = isIndex && headers?.reportShellCsp ? shellCsp() : undefined;
+    const gameDocument =
+      !notFound && registry.gameTestOidc && (redirect?.product ?? direct) === GAME_PRODUCT;
+    const csp = isIndex && headers?.reportShellCsp ? shellCsp(gameDocument) : undefined;
     let rendered;
     if (isIndex && location) {
       const [html, snapshot] = await Promise.all([
@@ -265,8 +269,17 @@ export function serveShell<E extends Env>(
           for (const [name, value] of Object.entries(headers.documentHeaders ?? {})) {
             response.headers.set(name, withImportMapHash(name, value, rendered?.importMapHash));
           }
+          const report = "Content-Security-Policy-Report-Only";
+          const policy = csp?.policy ?? response.headers.get(report);
+          if (gameDocument && policy) {
+            response.headers.set(
+              report,
+              withGameOrigins(policy, headers.gameModelOrigin, headers.gameStorageOrigin),
+            );
+          } else if (csp) {
+            response.headers.set(report, csp.policy);
+          }
           if (csp) {
-            response.headers.set("Content-Security-Policy-Report-Only", csp.policy);
             response.headers.set("Cache-Control", "private, no-store");
           }
         }

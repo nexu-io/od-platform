@@ -77,9 +77,36 @@ existing import map hashes in enforced policies intact.
 Each shell document receives a fresh nonce on the before-paint theme script, critical
 host style, generated import map and validated startup stylesheet when present.
 The trial rejects inline style attributes in reports, allows same-origin connections
-and workers, and reports all frames. Use browser violation events to check integrations
+and workers, and reports frames by default. On fixed Test, the OIDC Game document allows
+images, media and fonts from `https://releases.open-design.ai`, inline data images and
+the fixed gameplay frame. Use browser violation events to check integrations
 such as One Tap, playback and isolated previews before approving any additional sources.
 The policy has no reporting endpoint and sends no violation data off the page.
+
+### Optional Game model viewer and signed storage
+
+Leave `OD_GAME_MODEL_PREVIEW_ORIGIN` unset until the isolated 3D viewer is available.
+It accepts one canonical HTTPS DNS origin without a path or wildcard. On the fixed Test
+OIDC Game document only, this adds the origin to explicit `frame-src` and `connect-src`
+directives in either report-only mode. Custom reports should include both directives.
+It leaves enforced policies, other products and the gameplay frame configuration intact.
+The gateway does not deploy a viewer or grant access to private objects.
+
+Use `OD_GAME_STORAGE_ORIGIN` for the exact public HTTPS origin used by Game
+to sign uploads and downloads. The gateway adds it only to Game's report-only
+`connect-src`. Leaving it unset adds no source. The legacy policy already
+allows HTTPS connections generally. Storage CORS belongs to Game, including
+PUT for chat and GET with `X-Game-Export-Proof` for the 60-second export ticket.
+
+| Game environment | Gateway setting                                                                                                                                                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fixed Test       | Set `OD_GAME_STORAGE_ORIGIN=https://<S3_BUCKET>.s3.us-east-1.amazonaws.com` for the Test Game instance with regional virtual-hosted S3. Substitute its actual bucket and verify the origin against the signer's public endpoint. |
+| OIDC lane        | Set `OD_GAME_STORAGE_ORIGIN=https://s3-<orbit.hostname>` using the Game lane's public S3 endpoint. Substitute the full lane hostname.                                                                                            |
+
+Use the origin alone. Do not include a path, signed query or proof. When an instance
+overrides `S3_PUBLIC_ENDPOINT`, use its public origin. Keep the setting absent
+until the environment supplies a confirmed endpoint. Neither setting changes
+the separate full-site proxy.
 
 ## Registry
 

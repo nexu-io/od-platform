@@ -1,3 +1,8 @@
+import mount from "../../../registry/game-mount.json" with { type: "json" };
+import { Hono } from "hono";
+import { gameOrigin } from "./game-session-request.ts";
+import { serveShell } from "./shell.ts";
+import { campaignSource } from "./campaigns.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,5 +87,104 @@ it("uses a fresh nonce only at trusted insertion sites and keeps the enforced po
   for (const path of ["/other.html", "/__od/registry", "/assets/missing.js", "/__od/preview"]) {
     const response = await app.request(path);
     expect(response.headers.has(report)).toBe(false);
+  }
+});
+
+it("reports only the mounted Game media and preview sources on fixed Test", async () => {
+  vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", "1");
+  vi.stubEnv("OD_CSP", "frame-ancestors 'none'");
+  const read = gameReader();
+  const game = await read("/studios/game");
+  expect(game.status).toBe(200);
+  expect(game.headers.get(enforce)).toBe("frame-ancestors 'none'");
+  const directives = game.headers.get(report)?.split("; ");
+  expect(directives?.filter((value) => value.includes("https:"))).toEqual([
+    "img-src 'self' data: https://releases.open-design.ai",
+    "media-src 'self' https://releases.open-design.ai",
+    "font-src 'self' https://releases.open-design.ai",
+    "frame-src " + mount.fixedPreviewOrigin,
+  ]);
+  expect(directives).toContain("connect-src 'self'");
+  const home = await read("/");
+  expect(home.headers.get(report)).toContain("frame-src 'none'");
+  expect(home.headers.get(report)).not.toContain("https:");
+});
+
+function gameReader() {
+  const app = new Hono();
+  app.use(
+    serveShell(
+      shellDir,
+      { products: [{ name: "game" }], gameTestOidc: true },
+      campaignSource(),
+      readShellHeaders(),
+    ),
+  );
+  return (path: string) => app.request(gameOrigin + path, { headers: { accept: "text/html" } });
+}
+
+it.each(["0", "1"])(
+  "limits the configured model origin to Game frame and connect reports (trial %s)",
+  async (trial) => {
+    const origin = "https://models.example.com:8443";
+    vi.stubEnv("OD_GAME_MODEL_PREVIEW_ORIGIN", origin);
+    vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", trial);
+    vi.stubEnv("OD_CSP_REPORT_ONLY", "frame-src 'none'; connect-src 'self'; script-src 'self'");
+    vi.stubEnv("OD_CSP", "frame-src 'none'");
+    const read = gameReader();
+    const game = await read("/studios/game");
+    expect(game.headers.get(enforce)).toBe("frame-src 'none'");
+    const sources = game.headers
+      .get(report)
+      ?.split("; ")
+      .filter((value) => value.includes(origin));
+    expect(sources?.toSorted()).toEqual([
+      "connect-src 'self' " + origin,
+      trial === "1"
+        ? "frame-src " + mount.fixedPreviewOrigin + " " + origin
+        : "frame-src " + origin,
+    ]);
+    for (const path of ["/", "/studios/motion", "/unknown"])
+      expect((await read(path)).headers.get(report)).not.toContain(origin);
+  },
+);
+
+it("refuses invalid model origins and leaves the model viewer disabled by default", () => {
+  vi.stubEnv("OD_GAME_MODEL_PREVIEW_ORIGIN", undefined);
+  vi.stubEnv("OD_GAME_STORAGE_ORIGIN", undefined);
+  expect(readShellHeaders()).not.toHaveProperty("gameModelOrigin");
+  expect(readShellHeaders()).not.toHaveProperty("gameStorageOrigin");
+  for (const value of [
+    "http://models.example",
+    "https://*.example",
+    "https://a.example/path",
+    "https://user@models.example",
+    "https://models.example;script-src https:",
+  ]) {
+    vi.stubEnv("OD_GAME_MODEL_PREVIEW_ORIGIN", value);
+    expect(readShellHeaders).toThrow(/OD_GAME_MODEL_PREVIEW_ORIGIN/u);
+    vi.stubEnv("OD_GAME_MODEL_PREVIEW_ORIGIN", undefined);
+    vi.stubEnv("OD_GAME_STORAGE_ORIGIN", value);
+    expect(readShellHeaders).toThrow(/OD_GAME_STORAGE_ORIGIN/u);
+    vi.stubEnv("OD_GAME_STORAGE_ORIGIN", undefined);
+  }
+});
+
+it.each(["0", "1"])("adds signed storage only to Game connections (trial %s)", async (trial) => {
+  const storage = "https://objects.example.com";
+  vi.stubEnv("OD_GAME_STORAGE_ORIGIN", storage);
+  vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", trial);
+  vi.stubEnv("OD_CSP_REPORT_ONLY", "frame-src 'none'; connect-src 'self'; img-src 'self'");
+  vi.stubEnv("OD_CSP", "connect-src 'self'");
+  for (const model of [undefined, "https://models.example.com"]) {
+    vi.stubEnv("OD_GAME_MODEL_PREVIEW_ORIGIN", model);
+    const read = gameReader();
+    const game = await read("/studios/game");
+    const directives = game.headers.get(report)?.split("; ");
+    expect(directives?.filter((value) => value.includes(storage))).toEqual([
+      ["connect-src 'self'", model, storage].filter(Boolean).join(" "),
+    ]);
+    expect(game.headers.get(enforce)).toBe("connect-src 'self'");
+    expect((await read("/")).headers.get(report)).not.toContain(storage);
   }
 });

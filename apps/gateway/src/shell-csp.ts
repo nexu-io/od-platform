@@ -1,6 +1,31 @@
 import { randomBytes } from "node:crypto";
+import mount from "../../../registry/game-mount.json" with { type: "json" };
 
-export function shellCsp() {
+const releases = "https://releases.open-design.ai";
+const gameSources = [
+  "img-src 'self' data: " + releases,
+  "media-src 'self' " + releases,
+  "font-src 'self' " + releases,
+  "frame-src " + mount.fixedPreviewOrigin,
+];
+
+export function withGameOrigins(policy: string, model?: string, storage?: string) {
+  if (!model && !storage) return policy;
+  return policy
+    .split(";")
+    .map((directive) => {
+      const sources = directive.trim().split(/\s+/u);
+      const name = sources[0]?.toLowerCase();
+      if (name !== "connect-src" && name !== "frame-src") return directive;
+      const origins = name === "connect-src" ? [model, storage] : [model];
+      const extra = [...new Set(origins)].filter((origin) => origin && !sources.includes(origin));
+      if (!extra.length) return directive;
+      return directive.replace(/\s+'none'/giu, "").trimEnd() + " " + extra.join(" ");
+    })
+    .join(";");
+}
+
+export function shellCsp(game = false) {
   const nonce = randomBytes(16).toString("base64");
   const source = `'self' 'nonce-${nonce}'`;
   return {
@@ -16,7 +41,7 @@ export function shellCsp() {
       `style-src-elem ${source}`,
       "style-src-attr 'none'",
       "connect-src 'self'",
-      "frame-src 'none'",
+      ...(game ? gameSources : ["frame-src 'none'"]),
       "worker-src 'self'",
     ].join("; "),
   };
