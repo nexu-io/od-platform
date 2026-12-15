@@ -1,3 +1,4 @@
+import { BlockList, isIP } from "node:net";
 import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-machine.ts";
 import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import {
@@ -472,4 +473,53 @@ export function readMotionEditorPreload(): "mount" | "core" {
   const budget = process.env.OD_MOTION_EDITOR_PRELOAD || "core";
   if (budget === "mount" || budget === "core") return budget;
   throw new Error("OD_MOTION_EDITOR_PRELOAD must be mount or core");
+}
+
+export function readGameFullSite(mount: ReturnType<typeof readMotionMount>) {
+  const origin = process.env.OD_GAME_FULL_SITE_URL;
+  if (!origin) return;
+  const upstream = URL.parse(origin);
+  if (
+    !mount ||
+    !upstream ||
+    !["http:", "https:"].includes(upstream.protocol) ||
+    upstream.origin !== origin ||
+    upstream.hostname.replace(/\.+$/u, "") ===
+      new URL(mount.exitOrigin).hostname.replace(/\.+$/u, "")
+  )
+    throw new Error("OD_GAME_FULL_SITE_URL requires a Motion mount and an internal HTTP(S) origin");
+  return {
+    upstream,
+    mount,
+    trusted: {
+      ingress: proxyRanges(
+        "OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS",
+        process.env.OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS,
+      ),
+      alb: proxyRanges("OD_GAME_FULL_SITE_ALB_CIDRS", process.env.OD_GAME_FULL_SITE_ALB_CIDRS),
+      cloudflare: proxyRanges(
+        "OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS",
+        process.env.OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS,
+      ),
+    },
+  };
+}
+
+function proxyRanges(name: string, value: string | undefined) {
+  const trusted = new BlockList();
+  for (const entry of (value ?? "").split(",")) {
+    const [network = "", bits = "", extra] = entry.trim().split("/");
+    const family = isIP(network);
+    const prefix = Number(bits);
+    if (
+      !family ||
+      network.includes("%") ||
+      extra !== undefined ||
+      !/^[1-9]\d{0,2}$/u.test(bits) ||
+      prefix > (family === 4 ? 32 : 128)
+    )
+      throw new Error(name + " requires comma-separated IPv4 or IPv6 CIDRs with nonzero prefixes");
+    trusted.addSubnet(network, prefix, family === 4 ? "ipv4" : "ipv6");
+  }
+  return trusted;
 }

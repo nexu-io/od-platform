@@ -9,6 +9,7 @@ import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { gamePointerApp, mountedReader } from "./game-mount.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
+import { gameFullSite } from "./game-full-site.ts";
 import { createGateway } from "./app.ts";
 import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
 import { featureSnapshotReader, motionFeatureIdentity } from "./feature-runtime.ts";
@@ -18,6 +19,7 @@ import {
   deployment,
   motionStore,
   readGameSigning,
+  readGameFullSite,
   readMotionMount,
   readMotionEditorPreload,
   readPort,
@@ -53,6 +55,7 @@ import { loadStatisticsConsent } from "./statistics-consent-runtime.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let mount: ReturnType<typeof readMotionMount>;
+let fullSite: ReturnType<typeof readGameFullSite>;
 let motionEditorPreload: ReturnType<typeof readMotionEditorPreload>;
 let port: number;
 let shutdownTimeout: number;
@@ -67,6 +70,7 @@ let designSettings: ReturnType<typeof readDesignTestSettings>;
 let designMachinePath: ReturnType<typeof readDesignMachineSetting>;
 try {
   mount = readMotionMount();
+  fullSite = readGameFullSite(mount);
   motionEditorPreload = readMotionEditorPreload();
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
@@ -239,6 +243,7 @@ const metricsServer =
     : undefined;
 const handleRequest = getRequestListener(app.fetch);
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
+const site = fullSite && gameFullSite(fullSite, () => draining);
 const server = createServer((request, response) => {
   if (observationEnv)
     observeRequest(
@@ -259,8 +264,14 @@ const server = createServer((request, response) => {
     requests.pending -= 1;
     if (draining && requests.pending === 0) socket.destroySoon();
   });
+  if (site?.handle(request, response)) return;
   return handleRequest(request, response);
 });
+
+if (site) {
+  server.requestTimeout = site.idleMs;
+  server.on("upgrade", site.upgrade);
+}
 
 process.on("SIGTERM", () => {
   if (draining) return;
@@ -269,6 +280,7 @@ process.on("SIGTERM", () => {
     finishPendingRequests();
     drill?.controller.close();
     void drill?.store.close();
+    site?.close();
     server.closeAllConnections();
   }, shutdownTimeout);
   server.close((error) => {
