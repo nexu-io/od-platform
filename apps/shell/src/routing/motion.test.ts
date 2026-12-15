@@ -1,0 +1,623 @@
+// @vitest-environment happy-dom
+import migration from "../../../../registry/migration.json" with { type: "json" };
+import { createShellFeatures } from "@opendesignai/shell-sdk";
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { matchRoutes, MemoryRouter } from "react-router";
+import { MountedFrame } from "../ui/MountedFrame.tsx";
+import { ShellContext } from "../ui/context.ts";
+import { beforeEach, expect, it, vi } from "vitest";
+import { motionMount } from "../../../../registry/shell-mount.ts";
+import { loadRegistry, parsePublicRegistry, readInlineRegistry } from "../registry.ts";
+import { remoteLoader } from "../products/remote-loader.ts";
+import { createShell } from "../shell.ts";
+import { shellRoutes } from "../ui/routes.tsx";
+import { browserStorage } from "../storage/persistence.ts";
+import { authorizationReturn, motionReturn } from "../session/mounted-session.ts";
+import {
+  autoLoadIframes,
+  stubLocation,
+  signedInPayload,
+} from "../session/session-browser.fixture.ts";
+import { installHistoryCoordinator } from "./history.ts";
+import { motionExit } from "./motion.ts";
+
+beforeEach(() => {
+  browserStorage("local").clear();
+  browserStorage("session").clear();
+});
+
+const mount = {
+  ...motionMount,
+  serviceBase: motionMount.servicePrefix,
+  exitOrigin: location.origin,
+};
+const products = [{ name: "game" }, { name: "motion" }];
+const data = { products, home: "/motion/explore", ...mount };
+const editor = "/motion/editor/42?clip=1#scene";
+
+it("keeps the default registry and rejects partial or foreign mount configuration", () => {
+  expect(parsePublicRegistry({ products, home: data.home })).toEqual({ products, home: data.home });
+  expect(parsePublicRegistry({ ...data, exitOrigin: "https://other.test" })).toBeUndefined();
+  expect(parsePublicRegistry({ ...data, servicePrefix: "/auth" })).toBeUndefined();
+});
+
+it.each(["missing", "malformed"])(
+  "restores SDK routing after a %s inline registry",
+  async (input) => {
+    if (input === "malformed") {
+      const broken = document.createElement("script");
+      broken.id = "od-public-registry";
+      broken.type = "application/json";
+      broken.textContent = "{";
+      document.head.append(broken);
+    }
+    const send = vi.fn<typeof fetch>(async () => Response.json({ flags: [] }));
+    vi.stubGlobal("fetch", send);
+    vi.stubGlobal("EventSource", undefined);
+    try {
+      expect(readInlineRegistry(document)).toBeUndefined();
+      const registry = await loadRegistry(async () => Response.json(data));
+      expect(registry?.mount).toEqual(mount);
+      expect(readInlineRegistry(document)).toEqual(registry);
+      const features = await createShellFeatures();
+      try {
+        await vi.waitFor(() =>
+          expect(send.mock.calls[0]?.[0]).toBe("/motion/_shell/ofrep/v1/evaluate/flags"),
+        );
+      } finally {
+        await features.dispose();
+      }
+    } finally {
+      document.getElementById("od-public-registry")?.remove();
+    }
+  },
+);
+
+it("leaves an unmounted registry fetch out of the document", async () => {
+  await loadRegistry(async () => Response.json({ products }));
+  expect(document.getElementById("od-public-registry")).toBeNull();
+});
+
+function boot() {
+  const node = document.createElement("script");
+  node.id = "od-public-registry";
+  node.type = "application/json";
+  node.textContent = JSON.stringify(data);
+  document.head.append(node);
+  const registry = readInlineRegistry(document);
+  node.remove();
+  if (!registry) throw new Error("missing registry");
+  const history = installHistoryCoordinator();
+  const shell = createShell({
+    registry,
+    loaders: [],
+    history,
+    languages: ["en"],
+    ask: () => true,
+    setDocumentTitle() {},
+    defaultTitle: "Test",
+  });
+  return {
+    shell,
+    close() {
+      shell.session.dispose();
+      history.dispose();
+    },
+  };
+}
+
+it("registers only the Motion basename on startup and refresh", () => {
+  stubLocation(editor);
+  for (let i = 0; i < 2; i++) {
+    const { shell, close } = boot();
+    try {
+      expect(shell.home).toBe("/motion");
+      expect(shell.products.map((product) => product.name)).toEqual(["motion"]);
+      expect(shell.mount?.serviceBase).toBe("/motion/_svc");
+      expect(shell.links.pricing).toBe("/settings/subscription");
+      const routes = shellRoutes(shell, true);
+      for (const path of ["/", "/settings", "/game", ...migration.prefixes, "/Motion"]) {
+        expect(matchRoutes(routes, path)).toBeNull();
+        expect(shell.redirect(new URL(path, location.origin))).toBeNull();
+      }
+      for (const path of ["/motion", editor]) {
+        expect(matchRoutes(routes, path)?.at(-1)?.route.path).toBe("/motion/*");
+        expect(motionExit(mount, path, editor)).toBeUndefined();
+      }
+    } finally {
+      close();
+    }
+  }
+});
+
+it.each([
+  ["/motion/explore/community", "/explore/community"],
+  ["/motion/studios/game/play/43", "/studios/game/play/43"],
+  ["/motion/settings/account", "/settings/account"],
+  ["/motion/community", "/explore/community"],
+])("replaces the old alias %s once and gives it a non-redirecting return path", (from, to) => {
+  const here = from + "?tab=new#top";
+  const url = new URL(motionExit(mount, here, here)!);
+  expect(url.pathname).toBe(to);
+  expect(url.searchParams.get("tab")).toBe("new");
+  expect(url.hash).toBe("#top");
+  expect(url.searchParams.get("returnTo")).toBe("/motion");
+  expect(motionExit(mount, "/motion/explorer", editor)).toBeUndefined();
+});
+
+it("returns to the original page without nesting return addresses or following foreign hosts", () => {
+  const back = (path: string) =>
+    new URL(motionExit(mount, "/", "/motion?returnTo=" + encodeURIComponent(path))!);
+  expect(back("/explore?q=1#tab").href).toBe(
+    location.origin + "/explore?q=1&returnTo=%2Fmotion#tab",
+  );
+  for (const path of ["//other.test", "https://other.test", "/\\other.test", "/motion/explore"]) {
+    expect(back(path).href).toBe(location.origin + "/?returnTo=%2Fmotion");
+  }
+  expect(new URL(motionExit(mount, "/settings", editor)!).searchParams.get("returnTo")).toBe(
+    editor,
+  );
+});
+
+it("loads only styles from the mounted release directory", () => {
+  const version = "a".repeat(64);
+  const source = (prefix: string) => {
+    const doc = {
+      getElementById: () => ({
+        textContent: JSON.stringify({
+          version,
+          styles: [prefix + "/__od/motion/" + version + "/main.css"],
+        }),
+      }),
+      defaultView: { HTMLScriptElement: { supports: () => true } },
+    } as unknown as Document;
+    return remoteLoader(doc, mount.shellAssetPrefix).sourceFor({ name: "motion" });
+  };
+  expect(source(mount.shellAssetPrefix)?.version).toBe(version);
+  expect(source("")).toBeUndefined();
+});
+
+it("tries silent login before interactive login and uses the mounted logout endpoint", async () => {
+  const { assigned } = stubLocation(editor);
+  const frames = autoLoadIframes();
+  vi.useFakeTimers();
+  const send = vi.fn<typeof fetch>(async () => Response.json({ state: "motion_signed_out" }));
+  vi.stubGlobal("fetch", send);
+  const { shell, close } = boot();
+  try {
+    const checking = shell.session.getAccount();
+    await vi.advanceTimersByTimeAsync(5100);
+    const account = await checking;
+    expect(shell.session.snapshot().pair).toBe("retry");
+    expect(account.state).not.toBe("signed-in");
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      "/motion/_shell/session",
+      "/motion/_shell/session",
+    ]);
+    expect(frames).toHaveLength(1);
+    const silent = new URL(frames[0]!);
+    expect(silent.pathname).toBe("/motion/_svc/auth/login");
+    expect(silent.searchParams.get("prompt")).toBe("none");
+    expect(silent.searchParams.get("returnTo")).toBe("/motion/_svc/auth/silent-complete");
+    expect(assigned).toEqual([]);
+    shell.session.requestSignIn();
+    const login = new URL(assigned[0]!, location.origin);
+    expect(login.pathname).toBe(silent.pathname);
+    expect(login.searchParams.get("returnTo")).toBe(editor);
+    await shell.session.signOut();
+    expect(send).toHaveBeenCalledWith(
+      "/motion/_shell/logout",
+      expect.objectContaining({ method: "POST" }),
+    );
+  } finally {
+    close();
+  }
+});
+
+function gateway(initial: string) {
+  let state = initial;
+  const send = vi.fn<typeof fetch>(async (input) => {
+    if (input === "/motion/_shell/session")
+      return Response.json({ state }, { status: state === "unavailable" ? 503 : 200 });
+    if (String(input).includes("account/summary")) return Response.json(signedInPayload());
+    return Response.json({ ok: true });
+  });
+  vi.stubGlobal("fetch", send);
+  return {
+    send,
+    change(next: string) {
+      state = next;
+    },
+  };
+}
+
+it.each(["account_mismatch", "workspace_mismatch", "game_signed_out", "unavailable", "invalid"])(
+  "keeps private data locked for %s",
+  async (state) => {
+    const { assigned } = stubLocation(editor);
+    const { send } = gateway(state);
+    const { shell, close } = boot();
+    try {
+      await shell.session.getAccount();
+      expect(shell.session.snapshot().pair).toBe(state === "invalid" ? "unavailable" : state);
+      expect(send.mock.calls.map(([url]) => url)).toEqual(["/motion/_shell/session"]);
+      if (state === "game_signed_out") shell.session.requestSignIn();
+      const gameLogin =
+        location.origin +
+        "/auth/login?" +
+        new URLSearchParams({ returnTo: editor, prompt: "login" });
+      expect(assigned).toEqual(state === "game_signed_out" ? [gameLogin] : []);
+    } finally {
+      close();
+    }
+  },
+);
+
+it.each([true, false])(
+  "rechecks the gateway after aligning the workspace or account (%s)",
+  async (workspace) => {
+    const { send, change } = gateway(workspace ? "workspace_mismatch" : "account_mismatch");
+    const { shell, close } = boot();
+    try {
+      await shell.session.getAccount();
+      change("matched");
+      await shell.session.align(workspace);
+      expect(send.mock.calls[1]?.[0]).toBe(
+        workspace
+          ? "/motion/_svc/motion-api/account/workspaces/switch"
+          : "/motion/_svc/auth/logout",
+      );
+      expect(send.mock.calls[1]?.[1]?.body).toBe(workspace ? '{"target":"game"}' : undefined);
+      expect(send.mock.calls[2]?.[0]).toBe("/motion/_shell/session");
+      expect(send.mock.calls[3]?.[0]).toBe("/motion/_svc/motion-api/account/summary?refresh=true");
+      expect(shell.session.snapshot().account.state).toBe("signed-in");
+      expect(browserStorage("local").getItem("om_od_silent_signin_opt_out")).toBeNull();
+    } finally {
+      close();
+    }
+  },
+);
+
+it("keeps partial logout locked, broadcasts only after confirmation and suppresses silent re-entry", async () => {
+  const store = browserStorage("local");
+  const { send, change } = gateway("matched");
+  const { shell, close } = boot();
+  try {
+    await shell.session.getAccount();
+    send.mockImplementationOnce(async () => Response.json({ ok: false }, { status: 503 }));
+    await shell.session.signOut();
+    expect(shell.session.snapshot().pair).toBe("logout_pending");
+    expect(store.getItem("ogsd.logoutPending.v1")).toBeTruthy();
+    expect(store.getItem("om:account-change")).toBeNull();
+    expect(store.getItem("om_od_silent_signin_opt_out")).toBe("1");
+    await shell.session.signOut();
+    expect(store.getItem("ogsd.logoutPending.v1")).toBeNull();
+    expect(JSON.parse(store.getItem("om:account-change")!)).toMatchObject({ signedOut: true });
+    change("motion_signed_out");
+    const frames = autoLoadIframes();
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(0);
+  } finally {
+    close();
+  }
+});
+
+it("rechecks on peer changes and ignores a late response from the previous account", async () => {
+  const { send, change } = gateway("matched");
+  const { shell, close } = boot();
+  const old = Promise.withResolvers<Response>();
+  send.mockImplementationOnce(() => old.promise);
+  try {
+    const listen = vi.spyOn(window, "addEventListener");
+    shell.session.start();
+    change("account_mismatch");
+    const key = "om:account-change";
+    browserStorage("local").setItem(
+      key,
+      JSON.stringify({ revision: crypto.randomUUID(), signedOut: false }),
+    );
+    const changeListener = listen.mock.calls.find(([type]) => type === "storage")?.[1];
+    if (typeof changeListener !== "function") throw new Error("Missing storage listener");
+    changeListener(new StorageEvent("storage", { key }));
+    await vi.waitFor(() => expect(shell.session.snapshot().pair).toBe("account_mismatch"));
+    old.resolve(Response.json({ state: "matched" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(shell.session.snapshot().pair).toBe("account_mismatch");
+    expect(send.mock.calls.some(([url]) => String(url).includes("account/summary"))).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+it("resumes only an exact, single authorization path and rejects unsafe login returns", () => {
+  const target = "/motion/_svc/oauth/authorize?client_id=demo&state=test";
+  const param = "?authorizeReturnTo=" + encodeURIComponent(target);
+  expect(authorizationReturn(mount, param)).toBe(target);
+  for (const input of [
+    param + "&" + param.slice(1),
+    param.replace("authorize", "authorizeX"),
+    "?authorizeReturnTo=//example.org/x",
+    "?authorizeReturnTo=/motion/_svc/oauth/authorize/other",
+  ]) {
+    expect(authorizationReturn(mount, input)).toBeUndefined();
+  }
+  for (const path of [
+    "//evil.test",
+    "/motion/_svc/auth/login",
+    "/motion/%2e%2e/settings",
+    "/motion?returnTo=//host",
+    "/motion/_shell/session",
+  ])
+    expect(motionReturn(path, mount)).toBe("/motion");
+});
+
+it("does not automatically log in without shared storage", async () => {
+  const frames = autoLoadIframes();
+  gateway("motion_signed_out");
+  const { shell, close } = boot();
+  const getter = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Storage disabled", "SecurityError");
+  });
+  try {
+    await shell.session.getAccount();
+    expect(shell.session.snapshot().pair).toBe("motion_signed_out");
+    expect(frames).toHaveLength(0);
+  } finally {
+    getter.mockRestore();
+    close();
+  }
+});
+
+it("checks the session again after the exact silent landing and attempts only once", async () => {
+  const { send } = gateway("motion_signed_out");
+  const { shell, close } = boot();
+  const frames: HTMLIFrameElement[] = [];
+  vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
+    if (node instanceof HTMLIFrameElement) frames.push(node);
+    return node;
+  }) as typeof document.body.appendChild);
+  try {
+    const checking = shell.session.getAccount();
+    await vi.waitFor(() => expect(frames).toHaveLength(1));
+    const frame = frames[0]!;
+    const landing = new URL("/auth/silent-complete", location.origin);
+    Object.defineProperty(frame, "contentWindow", { value: { location: landing } });
+    frame.dispatchEvent(new Event("load"));
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledOnce();
+    landing.pathname = "/motion/_svc/auth/silent-complete";
+    landing.search = "?od_sso=miss";
+    frame.dispatchEvent(new Event("load"));
+    await checking;
+    expect(shell.session.snapshot().pair).toBe("continue");
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(1);
+    expect(send).toHaveBeenCalledTimes(3);
+  } finally {
+    close();
+  }
+});
+
+const pendingKey = "ogsd.logoutPending.v1";
+const revisionKey = "om:account-change";
+const optOutKey = "om_od_silent_signin_opt_out";
+function changeAccount() {
+  const next = JSON.stringify({ revision: crypto.randomUUID(), signedOut: false });
+  browserStorage("local").setItem(revisionKey, next);
+  return next;
+}
+
+it.each(["reload", "retry", "storage"])(
+  "drops a previous account's failed logout on %s",
+  async (action) => {
+    const store = browserStorage("local");
+    const first = changeAccount();
+    const { send } = gateway("matched");
+    let page = boot();
+    try {
+      const listen = vi.spyOn(window, "addEventListener");
+      page.shell.session.start();
+      await page.shell.session.getAccount();
+      send.mockImplementationOnce(async () => Response.json({ ok: false }, { status: 503 }));
+      await page.shell.session.signOut();
+      expect(page.shell.session.snapshot().pair).toBe("logout_pending");
+      expect(JSON.parse(store.getItem(pendingKey)!)).toMatchObject({
+        generation: first,
+        from: "motion",
+      });
+      const second = changeAccount();
+      send.mockClear();
+      if (action === "reload") {
+        page.close();
+        page = boot();
+        await page.shell.session.getAccount();
+      } else if (action === "retry") {
+        await page.shell.session.signOut();
+      } else {
+        const listener = listen.mock.calls.find(([type]) => type === "storage")?.[1];
+        if (typeof listener !== "function") throw new Error("Missing storage listener");
+        listener(new StorageEvent("storage", { key: revisionKey }));
+      }
+      await vi.waitFor(() => expect(page.shell.session.snapshot().pair).toBe("matched"));
+      expect(store.getItem(pendingKey)).toBeNull();
+      expect(store.getItem(revisionKey)).toBe(second);
+      expect(send.mock.calls.map(([url]) => url)).toEqual([
+        "/motion/_shell/session",
+        expect.stringContaining("/motion/_svc/motion-api/account/summary"),
+      ]);
+    } finally {
+      page.close();
+    }
+  },
+);
+
+it.each([false, true])(
+  "rechecks after a confirmed logout races a revision change (replacement %s)",
+  async (replacement) => {
+    const store = browserStorage("local");
+    const { send, change } = gateway("matched");
+    const { shell, close } = boot();
+    try {
+      await shell.session.getAccount();
+      const response = Promise.withResolvers<Response>();
+      send.mockImplementationOnce(() => response.promise);
+      const signOut = shell.session.signOut();
+      await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toBe("/motion/_shell/logout"));
+      const next = changeAccount();
+      const ticket = JSON.stringify({
+        from: "game",
+        revision: crypto.randomUUID(),
+        startedAt: Date.now(),
+      });
+      if (replacement) store.setItem(pendingKey, ticket);
+      change("game_signed_out");
+      response.resolve(Response.json({ ok: true }));
+      await signOut;
+      await vi.waitFor(() =>
+        expect(shell.session.snapshot().pair).toBe(
+          replacement ? "game_logout_pending" : "game_signed_out",
+        ),
+      );
+      expect(store.getItem(pendingKey)).toBe(replacement ? ticket : null);
+      expect(store.getItem(revisionKey)).toBe(next);
+      expect(shell.session.snapshot().message).toBe("");
+      if (replacement) await shell.session.signOut();
+      expect(send.mock.calls.filter(([url]) => String(url).endsWith("/logout"))).toHaveLength(1);
+    } finally {
+      close();
+    }
+  },
+);
+
+it.each(["pageshow", "focus", "visibilitychange", "online", "pending"])(
+  "unmounts the old Motion frame immediately on %s before a delayed session response",
+  async (trigger) => {
+    stubLocation(editor);
+    const { send } = gateway("matched");
+    const { shell, close } = boot();
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const check = Promise.withResolvers<Response>();
+    try {
+      const listened = vi.spyOn(window, "addEventListener");
+      const visible = vi.spyOn(document, "addEventListener");
+      shell.session.start();
+      await shell.session.getAccount();
+      flushSync(() =>
+        root.render(
+          createElement(
+            ShellContext.Provider,
+            { value: shell },
+            createElement(MemoryRouter, { initialEntries: [editor] }, createElement(MountedFrame)),
+          ),
+        ),
+      );
+      expect(host.querySelector("#od-main-content")).not.toBeNull();
+      send.mockClear();
+      let oldFrameAtRequest = false;
+      send.mockImplementationOnce(() => {
+        oldFrameAtRequest = Boolean(host.querySelector("#od-main-content"));
+        return check.promise;
+      });
+      if (trigger === "pending") {
+        browserStorage("local").setItem(
+          pendingKey,
+          JSON.stringify({ from: "motion", generation: "initial" }),
+        );
+      } else if (trigger !== "pageshow") changeAccount();
+      const event = trigger === "pending" ? "focus" : trigger;
+      const calls = event === "visibilitychange" ? visible.mock.calls : listened.mock.calls;
+      const listener = calls.find(([type]) => type === event)?.[1];
+      if (typeof listener !== "function") throw new Error("Missing " + event + " listener");
+      listener(Object.assign(new Event(event), { persisted: event === "pageshow" }));
+      expect(oldFrameAtRequest).toBe(false);
+      expect(host.querySelector("#od-main-content")).toBeNull();
+      expect(shell.session.snapshot().loading).toBe(true);
+      expect(shell.session.snapshot().pair).toBeUndefined();
+      expect(send.mock.calls.map(([url]) => url)).toEqual(
+        trigger === "pending" ? [] : ["/motion/_shell/session"],
+      );
+    } finally {
+      root.unmount();
+      close();
+      check.resolve(Response.json({ state: "game_signed_out" }));
+    }
+  },
+);
+
+it("permits one requested account repair despite opt-out and one new silent attempt per revision", async () => {
+  const store = browserStorage("local");
+  store.setItem(optOutKey, "1");
+  const { change } = gateway("account_mismatch");
+  const { shell, close } = boot();
+  const frames = autoLoadIframes();
+  vi.useFakeTimers();
+  try {
+    await shell.session.getAccount();
+    change("motion_signed_out");
+    const repair = shell.session.align(false);
+    await vi.advanceTimersByTimeAsync(5100);
+    await repair;
+    expect(frames).toHaveLength(1);
+    expect(store.getItem(optOutKey)).toBe("1");
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(1);
+    changeAccount();
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(1);
+    store.removeItem(optOutKey);
+    const login = shell.session.getAccount(true);
+    await vi.advanceTimersByTimeAsync(5100);
+    await login;
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(2);
+  } finally {
+    close();
+  }
+});
+
+it("drops browser diagnostics before a match and across a session lock", async () => {
+  const { send, change } = gateway("matched");
+  const { shell, close } = boot();
+  const diagnostics = shell.tracking.diagnostics;
+  try {
+    diagnostics.record("unhandled_error", "before");
+    await diagnostics.flush();
+    expect(send).not.toHaveBeenCalled();
+    await shell.session.getAccount();
+    diagnostics.record("unhandled_error", "discard");
+    change("account_mismatch");
+    await shell.session.getAccount(true);
+    diagnostics.record("unhandled_error", "locked");
+    change("matched");
+    await shell.session.getAccount(true);
+    diagnostics.record("unhandled_error", "after");
+    await diagnostics.flush();
+    const posts = send.mock.calls.filter(([url]) => String(url).endsWith("/diagnostics/events"));
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0]?.[1]?.body)).errors).toEqual([
+      expect.objectContaining({ message: "after" }),
+    ]);
+  } finally {
+    close();
+  }
+});
+
+it("clears a failed workspace repair message when account repair begins", async () => {
+  const { send, change } = gateway("workspace_mismatch");
+  const { shell, close } = boot();
+  try {
+    await shell.session.getAccount();
+    send.mockImplementationOnce(async () => Response.json({ ok: false }, { status: 403 }));
+    await shell.session.align(true);
+    expect(shell.session.snapshot().message).toContain("Could not switch workspaces");
+    change("game_signed_out");
+    await shell.session.align(false);
+    expect(shell.session.snapshot().pair).toBe("game_signed_out");
+    expect(shell.session.snapshot().message).toBe("");
+  } finally {
+    close();
+  }
+});

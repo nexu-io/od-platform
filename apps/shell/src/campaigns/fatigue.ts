@@ -15,7 +15,9 @@ function cookieDomain(domain: string | undefined) {
   return scope && (host === scope || host.endsWith(`.${scope}`)) ? `; Domain=${scope}` : "";
 }
 
-export function createCampaignFatigue(storage: ShellStorage) {
+export function createCampaignFatigue(storage: ShellStorage, mountBase?: string) {
+  const cookieName = (id: string, config?: CampaignSeen) =>
+    (mountBase ? "omm_" : "") + seenCookieName(id, config);
   const dismissed = new Map<string, string>();
   const seen = new Set<string>();
 
@@ -23,7 +25,7 @@ export function createCampaignFatigue(storage: ShellStorage) {
     seen.add(id);
     try {
       const secure = location.protocol === "https:" ? "; Secure" : "";
-      document.cookie = `${seenCookieName(id, config)}=1; Path=/; SameSite=Lax${cookieDomain(config?.domain)}${secure}`;
+      document.cookie = `${cookieName(id, config)}=1; Path=${mountBase ?? "/"}; SameSite=Lax${mountBase ? "" : cookieDomain(config?.domain)}${secure}`;
     } catch {
       // fail-open: Fall back to shell session storage when cookies are restricted.
     }
@@ -63,7 +65,7 @@ export function createCampaignFatigue(storage: ShellStorage) {
         // fail-open: The session cookie still applies.
       }
       try {
-        const cookie = `${seenCookieName(id, config)}=1`;
+        const cookie = `${cookieName(id, config)}=1`;
         return document.cookie.split(";").some((pair) => pair.trim() === cookie);
       } catch {
         // fail-open: The in-memory and session storage records were already checked.

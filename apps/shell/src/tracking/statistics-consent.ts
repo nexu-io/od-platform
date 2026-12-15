@@ -5,9 +5,9 @@ import {
   type StatisticsConsentStatus,
 } from "../../../../registry/statistics-consent.ts";
 
-export function statisticsConsentApi(request = shellFetch) {
+export function statisticsConsentApi(request = shellFetch, prefix = "") {
   async function read(signal: AbortSignal): Promise<StatisticsConsentStatus | null> {
-    const response = await request(STATISTICS_CONSENT_PATH, {
+    const response = await request(prefix + STATISTICS_CONSENT_PATH, {
       credentials: "same-origin",
       cache: "no-store",
       redirect: "error",
@@ -28,7 +28,7 @@ export function statisticsConsentApi(request = shellFetch) {
   }
 
   async function write(granted: boolean, revision: string, signal: AbortSignal) {
-    const response = await request(STATISTICS_CONSENT_PATH, {
+    const response = await request(prefix + STATISTICS_CONSENT_PATH, {
       method: "POST",
       headers: {
         "x-od-statistics-choice": granted ? "grant" : "revoke",

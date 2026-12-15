@@ -4,6 +4,9 @@ import {
   RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
 } from "@opendesignai/contracts";
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import migration from "../../../registry/migration.json" with { type: "json" };
+import { motionMount, type MotionMount } from "../../../registry/shell-mount.ts";
 import { shellFetch } from "@opendesignai/shell-sdk";
 import {
   readShellRuntimeSettings,
@@ -17,8 +20,9 @@ import {
  * fields (`apps/gateway/src/registry.ts`, docs/shell.md, registry).
  */
 export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
-  /** Where `/` leads: an in-app path. */
+  mount?: MotionMount;
   gameTestOidc?: true;
+  /** Where `/` leads: an in-app path. */
   home?: string;
   /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
   links?: Record<string, string>;
@@ -34,8 +38,16 @@ const REGISTRY_RETRY_DELAY_MS = 500;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+export const shellAssetBase = new URL(import.meta.url).pathname.startsWith(
+  motionMount.shellAssetPrefix + "/",
+)
+  ? motionMount.shellAssetPrefix
+  : "";
+
+const registrySelector = 'script#od-public-registry[type="application/json"]';
+
 export function readInlineRegistry(doc: Document): ShellRegistry | undefined {
-  const node = doc.querySelector('script#od-public-registry[type="application/json"]');
+  const node = doc.querySelector(registrySelector);
   if (!node?.textContent) return;
   try {
     return parsePublicRegistry(JSON.parse(node.textContent));
@@ -49,12 +61,24 @@ export async function loadRegistry(
   fetchImpl: Fetch = shellFetch,
   timeoutMs: number = REGISTRY_TIMEOUT_MS,
 ): Promise<ShellRegistry | undefined> {
-  const registry = await readWithDeadline(fetchImpl, timeoutMs);
-  if (registry) return registry;
-  await new Promise((resolve) => setTimeout(resolve, REGISTRY_RETRY_DELAY_MS));
-  const retried = await readWithDeadline(fetchImpl, timeoutMs);
-  if (!retried) console.warn("[od-shell] /__od/registry unavailable after retry");
-  return retried;
+  let registry = await readWithDeadline(fetchImpl, timeoutMs);
+  if (!registry) {
+    await new Promise((resolve) => setTimeout(resolve, REGISTRY_RETRY_DELAY_MS));
+    registry = await readWithDeadline(fetchImpl, timeoutMs);
+    if (!registry) console.warn("[od-shell] /__od/registry unavailable after retry");
+  }
+  if (registry?.mount && typeof document !== "undefined") {
+    // Independently bundled SDK instances read the gateway settings from the document.
+    const { mount, ...settings } = registry;
+    const node = document.createElement("script");
+    node.type = "application/json";
+    node.id = "od-public-registry";
+    node.textContent = JSON.stringify({ ...settings, ...mount });
+    const previous = document.querySelector(registrySelector);
+    if (previous) previous.replaceWith(node);
+    else document.head.append(node);
+  }
+  return registry;
 }
 
 async function readWithDeadline(fetchImpl: Fetch, timeoutMs: number) {
@@ -76,7 +100,7 @@ async function readWithDeadline(fetchImpl: Fetch, timeoutMs: number) {
 
 async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistry | undefined> {
   try {
-    const res = await fetchImpl("/__od/registry", { signal, cache: "no-store" });
+    const res = await fetchImpl(shellAssetBase + "/__od/registry", { signal, cache: "no-store" });
     if (!res.ok) return;
     return parsePublicRegistry(await res.json());
   } catch {
@@ -113,7 +137,37 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   if (isInAppPath(value.home)) registry.home = value.home;
   const links = pick(value.links, isRegistryLink);
   if (links) registry.links = links;
-  return { ...registry, ...readShellRuntimeSettings(value, isInAppPath).settings };
+  Object.assign(registry, readShellRuntimeSettings(value, isInAppPath).settings);
+  if (value.mountBase === undefined) return registry;
+  const { mountBase, servicePrefix, shellAssetPrefix } = motionMount;
+  const { exitOrigin, serviceBase } = value;
+  const productApi = migration.prefixes.find((path) => path === mountBase + "-api");
+  if (
+    !productApi ||
+    value.mountBase !== mountBase ||
+    value.servicePrefix !== servicePrefix ||
+    value.shellAssetPrefix !== shellAssetPrefix ||
+    serviceBase !== servicePrefix ||
+    typeof exitOrigin !== "string" ||
+    exitOrigin !== globalThis.location?.origin ||
+    !/^https?:\/\//u.test(exitOrigin)
+  )
+    return;
+  registry.mount = { ...motionMount, exitOrigin, serviceBase };
+  registry.products = registry.products.filter(({ name }) => name === MOTION_PRODUCT);
+  delete registry.gameTestOidc;
+  registry.home = mountBase;
+  registry.services = {
+    ...registry.services,
+    product: servicePrefix + productApi,
+    auth: servicePrefix + "/auth",
+  };
+  registry.links = {
+    ...registry.links,
+    pricing: "/settings/subscription",
+    billingConsole: "/settings/subscription",
+  };
+  return registry;
 }
 
 /** The gateway's rule for a value `links` may hold: an in-app path or an `https:` URL. */

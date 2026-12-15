@@ -7,7 +7,7 @@ import type { Shell } from "../shell.ts";
 import { shellRoutes } from "./routes.tsx";
 import { legacySettingsLocation, resolveSettingsSection } from "../../../../registry/sections.ts";
 
-type StartupShell = Pick<Shell, "home" | "products" | "redirect">;
+type StartupShell = Pick<Shell, "home" | "products" | "redirect" | "mount">;
 type StartupLocation = Pick<Location, "pathname" | "search" | "hash">;
 
 export function preloadStartupProduct(shell: StartupShell, location: StartupLocation) {

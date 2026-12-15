@@ -14,7 +14,7 @@ export interface InlineCampaigns {
   receivedAt: number;
 }
 
-export function createCampaignSource(initial?: InlineCampaigns) {
+export function createCampaignSource(initial?: InlineCampaigns, prefix = "") {
   let campaigns: Campaign[] = [];
   let skew = 0;
   let checkedAt = -Infinity;
@@ -54,7 +54,7 @@ export function createCampaignSource(initial?: InlineCampaigns) {
   const refreshDelay = () => checkedAt + CAMPAIGNS_TTL_MS - performance.now();
 
   async function load() {
-    const response = await requestService(CAMPAIGNS_PATH);
+    const response = await requestService(prefix + CAMPAIGNS_PATH);
     if (!response?.ok || !apply(await readResponse(response), response.headers)) return;
     for (const listener of listeners) listener();
   }

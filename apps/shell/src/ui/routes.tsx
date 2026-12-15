@@ -1,4 +1,5 @@
 import { isProductRoute } from "@opendesignai/contracts";
+import { MountedFrame } from "./MountedFrame.tsx";
 import { lazy, Suspense } from "react";
 import {
   createBrowserRouter,
@@ -28,10 +29,33 @@ export function createShellRouter(shell: Shell, registryAvailable = true) {
 }
 
 export function shellRoutes(
-  shell: Pick<Shell, "products">,
+  shell: Pick<Shell, "products" | "mount">,
   registryAvailable: boolean,
 ): RouteObject[] {
   const errorElement = <RouteError />;
+  if (shell.mount) {
+    const product = shell.products.find(({ basePath }) => basePath === shell.mount?.mountBase);
+    return [
+      {
+        element: <MountedFrame />,
+        errorElement,
+        children: [
+          {
+            path: shell.mount.mountBase + "/*",
+            caseSensitive: true,
+            element: product ? (
+              <ExactProductRoute product={product} />
+            ) : registryAvailable ? (
+              <NotFound />
+            ) : (
+              <RegistryUnavailable />
+            ),
+            errorElement,
+          },
+        ],
+      },
+    ];
+  }
   return [
     {
       element: <Frame />,

@@ -21,6 +21,7 @@ export function createTracking(
   prefix: string | undefined,
   storage: ReturnType<typeof createPersistence>["shell"],
   posthogProduct?: string,
+  diagnosticsAllowed: () => boolean = () => true,
 ) {
   const api = trackingApi(prefix);
   let config: TrackingConfig | null = null;
@@ -63,7 +64,7 @@ export function createTracking(
   }
 
   const queue = posthogQueue(api.sendEvents, () => allowed() && config?.posthogEnabled === true);
-  const diagnostics = browserDiagnostics(api, allowed);
+  const diagnostics = browserDiagnostics(api, () => diagnosticsAllowed() && allowed());
 
   function discard() {
     generation += 1;

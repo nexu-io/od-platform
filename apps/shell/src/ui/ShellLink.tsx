@@ -1,4 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
+import { motionExit } from "../routing/motion.ts";
 import { useShell } from "./context.ts";
 
 /** A link the shell's navigation follows (leave guards, product sync); a plain link otherwise. */
@@ -10,7 +11,8 @@ export function ShellLink(props: {
   "data-menu-row"?: boolean;
   children: ReactNode;
 }) {
-  const { navigation } = useShell();
+  const { navigation, mount, history } = useShell();
+  const exit = mount && motionExit(mount, props.to, history.href());
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
@@ -21,7 +23,7 @@ export function ShellLink(props: {
   };
   return (
     <a
-      href={props.to}
+      href={exit ?? props.to}
       className={props.className}
       aria-current={props.current ? "page" : undefined}
       data-menu-row={props["data-menu-row"]}

@@ -1,5 +1,6 @@
 import type { CapabilityId, FeatureDecision, FeatureObservation } from "@opendesignai/contracts";
 import type { ShellSdk } from "./index.ts";
+import { shellAssetPrefix } from "./feature-prefix.ts";
 import { shellFetch } from "./fetch.ts";
 
 const off: FeatureDecision = { value: false, reason: "DISABLED" };
@@ -83,7 +84,7 @@ export function subscribeFeatureDecision(
       }
     }
     timer = setTimeout(() => finish(error), interval);
-    void shellFetch(`/__od/features/v1/${nodeId}`, {
+    void shellFetch(`${shellAssetPrefix()}/__od/features/v1/${nodeId}`, {
       method: "GET",
       credentials: "same-origin",
       mode: "same-origin",

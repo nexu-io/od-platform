@@ -15,6 +15,8 @@ import { isProductRoute } from "@opendesignai/contracts";
  *    `history.go(0)`, a reload.
  * 3. Before a product is left the shell emits `leaveRequested`, then honours its leave guard.
  */
+import type { MotionMount } from "../../../../registry/shell-mount.ts";
+import { motionExit } from "./motion.ts";
 import type { LeaveGuards } from "./leave.ts";
 import type { HistoryCoordinator } from "./history.ts";
 import type { Sessions } from "../products/sessions.ts";
@@ -34,6 +36,7 @@ export interface ShellNavigation {
 }
 
 export interface NavigationOptions {
+  mount?: MotionMount | undefined;
   router: { navigate(to: string, options?: { replace?: boolean }): Promise<void> };
   history: HistoryCoordinator;
   sessions: Sessions;
@@ -108,13 +111,22 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
     const before = history.href();
     const from =
       mounted && owner(new URL(before, "https://shell.invalid")) === mounted ? mounted : null;
-    const target = productOf(to);
+    const exit = options.mount && motionExit(options.mount, to, before);
+    const target = exit ? null : productOf(to);
     busy = true;
     void (async () => {
       let sync = false;
       try {
         if (from && target !== from && !(await confirmLeave(from))) return;
         if (!(await history.whenRestored())) return;
+        if (exit) {
+          if (history.href() !== before) return;
+          if (from) sessions.captureScroll(from);
+          if (replace) location.replace(exit);
+          else location.assign(exit);
+          onNavigated?.();
+          return;
+        }
         if (from && target === from) {
           await router.navigate(to);
           sync = await history.whenRestored();

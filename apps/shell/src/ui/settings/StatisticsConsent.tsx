@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { StatisticsConsentStatus } from "../../../../../registry/statistics-consent.ts";
 import { statisticsConsentApi } from "../../tracking/statistics-consent.ts";
-import { useShellLanguage } from "../context.ts";
-
-const api = statisticsConsentApi();
+import { useShell, useShellLanguage } from "../context.ts";
 
 export function StatisticsConsent({ localTracking }: { localTracking: ReactNode }) {
   const { t } = useShellLanguage();
+  const { mount } = useShell();
+  const [api] = useState(() => statisticsConsentApi(undefined, mount?.shellAssetPrefix));
   const [status, setStatus] = useState<StatisticsConsentStatus | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -28,7 +28,7 @@ export function StatisticsConsent({ localTracking }: { localTracking: ReactNode 
       },
     );
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, api]);
 
   async function change(granted: boolean) {
     if (!status || pending.current) return;

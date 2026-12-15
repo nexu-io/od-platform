@@ -1,0 +1,292 @@
+import { isInAppPath, isPlainObject } from "@opendesignai/contracts";
+import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
+import type { MotionMount } from "../../../../registry/shell-mount.ts";
+import { motionPath } from "../routing/motion.ts";
+import { readResponse, requestService, serviceEndpoint } from "../service.ts";
+import { browserStorage } from "../storage/persistence.ts";
+import type { ShellStorage } from "../storage/preference.ts";
+import { silentSignIn } from "./silent.ts";
+
+const changeKey = "om:account-change";
+const optOut = "om_od_silent_signin_opt_out";
+const pending = "ogsd.logoutPending.v1";
+const attempted = "auth.motion-attempt";
+const explicit = "auth.motion-login";
+const shellOptOut = "auth.silent-opt-out";
+const states = [
+  "matched",
+  "game_signed_out",
+  "motion_signed_out",
+  "account_mismatch",
+  "workspace_mismatch",
+] as const;
+export type PairState =
+  | (typeof states)[number]
+  | "unavailable"
+  | "logout_pending"
+  | "game_logout_pending"
+  | "continue"
+  | "retry"
+  | "choose_account";
+
+export function motionReturn(path: string, mount: MotionMount) {
+  if (!isInAppPath(path)) return mount.mountBase;
+  const url = new URL(path, mount.exitOrigin);
+  if (
+    !motionPath(url.pathname) ||
+    /%(?:2e|2f|5c|25|0[ad]|00)/iu.test(url.pathname) ||
+    /^\/motion\/_(?:svc|shell)(?:\/|$)/u.test(url.pathname) ||
+    url.searchParams.getAll("returnTo").length > 1
+  )
+    return mount.mountBase;
+  const back = url.searchParams.get("returnTo");
+  return back === null || isInAppPath(back) ? path : mount.mountBase;
+}
+
+export function authorizationReturn(mount: MotionMount, search: string) {
+  const values = new URLSearchParams(search).getAll("authorizeReturnTo");
+  const [value] = values;
+  const path = mount.servicePrefix + "/oauth/authorize";
+  if (
+    values.length !== 1 ||
+    !isInAppPath(value) ||
+    value.includes("#") ||
+    value.split("?")[0] !== path
+  )
+    return;
+  return value;
+}
+
+function shared<T>(fn: (store: Storage) => T) {
+  try {
+    return fn(browserStorage("local"));
+  } catch {
+    // fail-open: Explicit sign-in is still available when automatic sign-in cannot use storage.
+    return undefined;
+  }
+}
+
+const revision = () => shared((store) => store.getItem(changeKey) ?? "initial");
+
+export function createMountedSession(
+  mount: MotionMount,
+  storage: ShellStorage,
+  product: string | undefined,
+) {
+  const auth = mount.servicePrefix + "/auth";
+  const check = async (signal: AbortSignal): Promise<PairState> => {
+    const response = await requestService(mount.shellAssetPrefix + "/session", { signal });
+    if (response?.status !== 200) return "unavailable";
+    const body = await readResponse(response);
+    return states.find((state) => isPlainObject(body) && body.state === state) ?? "unavailable";
+  };
+
+  let observed: string | null = null;
+  let volatile: string | null = null;
+  let switching = false;
+  let last = revision();
+  let aligned = false;
+
+  function notify(signedOut: boolean) {
+    shared((store) => {
+      if (signedOut) store.removeItem("om:swr:v1:private-scope");
+      last = JSON.stringify({ revision: crypto.randomUUID(), signedOut });
+      store.setItem(changeKey, last);
+    });
+  }
+
+  function readTicket() {
+    return shared((store) => store.getItem(pending)) ?? volatile;
+  }
+
+  function clearTicket(raw: string) {
+    if (volatile === raw) volatile = null;
+    shared((store) => {
+      if (store.getItem(pending) === raw) store.removeItem(pending);
+    });
+  }
+
+  function pendingLogout(generation: string | undefined) {
+    const raw = readTicket();
+    if (!raw) return null;
+    const ticket: unknown = shared(() => JSON.parse(raw));
+    if (!isPlainObject(ticket) || ticket.from !== MOTION_PRODUCT) return "game_logout_pending";
+    if (ticket.generation === generation && generation !== undefined) return "logout_pending";
+    clearTicket(raw);
+    return null;
+  }
+
+  function beginLogout(retry: boolean) {
+    const generation = revision();
+    const state = pendingLogout(generation);
+    if (generation !== last || (retry ? state !== "logout_pending" : state !== null)) return;
+    if (retry && observed !== readTicket()) return;
+    const raw = JSON.stringify({
+      revision: crypto.randomUUID(),
+      startedAt: Date.now(),
+      from: MOTION_PRODUCT,
+      generation,
+    });
+    const saved = shared((store) => {
+      store.setItem(optOut, "1");
+      store.setItem(pending, raw);
+      return true;
+    });
+    volatile = saved ? null : raw;
+    observed = raw;
+    shared(() => {
+      storage.set(shellOptOut, "1");
+      storage.remove(explicit, "session");
+    });
+    return { raw, generation };
+  }
+
+  async function finishLogout(
+    ticket: { raw: string; generation: string | undefined },
+    response: Response | null,
+  ) {
+    const body = await readResponse(response);
+    if (readTicket() !== ticket.raw) return "recheck";
+    const confirmed = response?.status === 200 && isPlainObject(body) && body.ok === true;
+    const changed = ticket.generation !== revision();
+    if (!confirmed && !changed) return "failed";
+    clearTicket(ticket.raw);
+    observed = null;
+    if (changed) return "recheck";
+    notify(true);
+    return "confirmed";
+  }
+
+  function needsInvalidation() {
+    return revision() !== last || readTicket() !== null || observed !== null;
+  }
+
+  async function verify(signal: AbortSignal): Promise<PairState> {
+    let generation = revision();
+    if (last !== generation) {
+      switching = false;
+      aligned = false;
+    }
+    last = generation;
+    const blocked = pendingLogout(generation);
+    observed = readTicket();
+    if (blocked) return blocked;
+    let state = await check(signal);
+    if (signal.aborted || state === "unavailable") return state;
+    if (state === "game_signed_out") {
+      shared(() => storage.remove(attempted, "session"));
+      return state;
+    }
+    if (generation !== revision() || readTicket()) return "unavailable";
+    const permitted = shared((store) => {
+      const intent = storage.get(explicit, "session");
+      if (intent === "host" || (intent === "product" && state === "matched")) {
+        notify(false);
+        generation = revision();
+        storage.remove(explicit, "session");
+        storage.remove(shellOptOut);
+        store.removeItem(optOut);
+        storage.remove(attempted, "session");
+      } else if (store.getItem(optOut) === "1") {
+        if (!switching) return false;
+      } else if (storage.get(shellOptOut) === "1") storage.remove(shellOptOut);
+      if (
+        state !== "motion_signed_out" ||
+        !generation ||
+        storage.get(attempted, "session") === generation
+      )
+        return false;
+      storage.set(attempted, generation, "session");
+      return true;
+    });
+    if (state === "motion_signed_out" && permitted && window.parent === window) {
+      const complete = auth + "/silent-complete";
+      const params = new URLSearchParams({
+        prompt: "none",
+        hook_id: "silent_sync",
+        returnTo: complete,
+      });
+      const result = await silentSignIn(auth + "/login?" + params, signal, complete);
+      if (signal.aborted || revision() !== generation) return "unavailable";
+      state = await check(signal);
+      if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
+      if (state === "motion_signed_out") {
+        if (result === "miss") return "continue";
+        if (result !== "login_required") return "retry";
+      }
+    }
+    if (state === "matched") {
+      switching = false;
+      if (aligned) notify(false);
+      aligned = false;
+    }
+    return switching && state === "account_mismatch" ? "choose_account" : state;
+  }
+
+  function markLogin(game: boolean) {
+    shared(() => storage.set(explicit, game ? "host" : "product", "session"));
+  }
+
+  function login(game: boolean, returnTo: string, choose = false) {
+    markLogin(game);
+    const params = new URLSearchParams({ returnTo: motionReturn(returnTo, mount) });
+    if (game || choose) params.set("prompt", "login");
+    if (game && choose) params.set("switch", "1");
+    location.assign((game ? mount.exitOrigin + "/auth" : auth) + "/login?" + params);
+  }
+
+  async function align(workspace: boolean, signal: AbortSignal) {
+    const url = workspace
+      ? serviceEndpoint(product, "account/workspaces/switch")
+      : auth + "/logout";
+    const response = await requestService(url, {
+      signal,
+      method: "POST",
+      ...(workspace && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "game" }),
+      }),
+    });
+    const body = await readResponse(response);
+    if (response?.status !== 200 || !isPlainObject(body) || body.ok !== true || signal.aborted)
+      return false;
+    aligned = true;
+    if (!workspace) {
+      switching = true;
+      shared(() => storage.remove(attempted, "session"));
+    }
+    return true;
+  }
+
+  function listen(invalidate: () => void, refresh: () => void) {
+    const changed = (event: StorageEvent) => {
+      if (event.key === changeKey) {
+        if (last === revision()) return;
+      } else if (event.key !== optOut && event.key !== pending && event.key !== null) return;
+      invalidate();
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) invalidate();
+      else refresh();
+    };
+    window.addEventListener("storage", changed);
+    window.addEventListener("online", refresh);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("storage", changed);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("pageshow", restore);
+    };
+  }
+  return {
+    verify,
+    login,
+    markLogin,
+    cancelLogin: () => storage.remove(explicit, "session"),
+    align,
+    beginLogout,
+    finishLogout,
+    needsInvalidation,
+    listen,
+  };
+}

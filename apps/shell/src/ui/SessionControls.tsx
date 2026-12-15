@@ -4,7 +4,7 @@ import { useShell, useShellLanguage } from "./context.ts";
 import { MotionHeaderIcon } from "./motion-header-icons.tsx";
 
 export function SessionControls({ motion = false }: { motion?: boolean }) {
-  const { session } = useShell();
+  const { session, mount } = useShell();
   const { t } = useShellLanguage();
   const { account, workspaces, loading, busy, message, hasDraft } = useSyncExternalStore(
     session.subscribe,
@@ -32,7 +32,7 @@ export function SessionControls({ motion = false }: { motion?: boolean }) {
     <div className="od-session-controls">
       {account.state === "signed-in" && (
         <>
-          {account.workspace && workspaces.length > 1 && (
+          {!mount && account.workspace && workspaces.length > 1 && (
             <select
               aria-label={t("Workspace")}
               value={account.workspace.id}

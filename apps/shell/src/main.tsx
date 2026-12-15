@@ -13,8 +13,9 @@ import { formatShellMessage, type ShellMessages } from "./i18n/messages.ts";
 import { gameFixtureLoader } from "./products/game-fixture-loader.ts";
 import { remoteLoader } from "./products/remote-loader.ts";
 import { packageLoader } from "./products/sources.ts";
-import { loadRegistry, readInlineRegistry } from "./registry.ts";
+import { loadRegistry, readInlineRegistry, shellAssetBase } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
+import { motionExit } from "./routing/motion.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { watchReleaseMismatch } from "./routing/release.ts";
 import { createShell } from "./shell.ts";
@@ -80,7 +81,11 @@ const shell = createShell({
           await (await import("./products/dev-loader.ts")).loadDevProducts(),
           packageLoader(packageProducts),
         ]
-      : [remoteLoader(document), packageLoader(packageProducts), gameFixtureLoader],
+      : [
+          remoteLoader(document, registry?.mount?.shellAssetPrefix),
+          packageLoader(packageProducts),
+          gameFixtureLoader,
+        ],
   productLoadFailed: () => telemetry?.preloadError("abandoned", "motion-release"),
   retryProductLoad: () => {
     telemetry?.preloadError("reload", "motion-release");
@@ -109,16 +114,26 @@ if (document.querySelector('meta[name="od-motion-release-mismatch"]')) {
 }
 const release = watchReleaseMismatch(shell, telemetry.releaseMismatch);
 currentMessages = () => shell.i18n.getSnapshot().messages;
-preloadStartupProduct(shell, window.location);
+if (!shell.mount) preloadStartupProduct(shell, window.location);
 markStartup("locale-start");
 const stopLocale = desktop && (await syncDesktopLocale(desktop, shell.i18n));
 await shell.i18n.loadMessages();
 markStartup("locale-end");
-if (shell.session.configured) shell.session.start();
-shell.startBilling();
+const initialHref = history.href();
+if (shell.session.configured && !(shell.mount && motionExit(shell.mount, initialHref, initialHref)))
+  shell.session.start();
+if (shell.mount) {
+  const stop = shell.session.subscribe(() => {
+    if (shell.session.snapshot().pair !== "matched") return;
+    stop();
+    shell.startBilling();
+    shell.campaigns.start();
+  });
+} else shell.startBilling();
 const router = createShellRouter(shell, registry !== undefined);
 shell.navigation = createNavigation({
   router,
+  mount: shell.mount,
   history,
   sessions: shell.sessions,
   guards: shell.guards,
@@ -164,6 +179,6 @@ root.render(
     </ShellContext>
   </StrictMode>,
 );
-shell.campaigns.start();
+if (!shell.mount && !shellAssetBase) shell.campaigns.start();
 
 void desktop?.invoke("window", "rendererReady");
