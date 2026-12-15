@@ -1,23 +1,27 @@
 import { checkProduct } from "@opendesignai/contracts/testing";
 import type { ProductModule, ProductManifest } from "@opendesignai/contracts";
-import { Window } from "happy-dom";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
+import { createOfflineWindow } from "./offline-window.ts";
+import type { RouteReport } from "./route-worker.ts";
 
-async function mountRoute(manifest: ProductManifest, entry: string, route: string) {
-  const window = new Window({
-    url: "http://localhost" + route,
-    settings: {
-      disableJavaScriptEvaluation: true,
-      disableJavaScriptFileLoading: true,
-      disableCSSFileLoading: true,
-      disableIframePageLoading: true,
-    },
-  });
+async function mountRoute(
+  manifest: ProductManifest,
+  entry: string,
+  route: string,
+): Promise<RouteReport> {
+  const { window, diagnostics } = createOfflineWindow(route);
   const globals = Object.getOwnPropertyDescriptors(globalThis);
   const properties = [
     "window",
+    "fetch",
+    "Request",
+    "Response",
+    "Headers",
+    "XMLHttpRequest",
+    "WebSocket",
+    "EventSource",
     "document",
     "navigator",
     "location",
@@ -65,9 +69,15 @@ async function mountRoute(manifest: ProductManifest, entry: string, route: strin
     const checks = [...report.checks, ...(report.runtimeChecks ?? [])];
     return {
       route,
+      diagnostics,
       ok:
         report.ok && !checks.some(({ id, status }) => id === "globals.styles" && status !== "pass"),
-      checks: checks.map(({ id, status, severity }) => ({ id, status, severity })),
+      checks: checks.map(({ id, status, severity, message }) => ({
+        id,
+        status,
+        severity,
+        ...(severity === "warning" && { message }),
+      })),
     };
   } finally {
     hooks.deregister();
