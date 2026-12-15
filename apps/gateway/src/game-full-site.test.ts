@@ -175,6 +175,7 @@ it("preserves the mounted listener output and forwards only the complementary ro
     "/",
     "/motionary",
     "/motionx",
+    "/motion%20/foo",
     "/foo/a%2fb/%2e%2e/%2e%2e/motionary",
     "/motion-api/publish/wechat/state/a%2Fb/confirm-upload",
     "/motion-api/games/abc/play/100%25.txt",
@@ -323,6 +324,44 @@ const ambiguousPaths = [
   "/motion/_svc/api/projects/abc/files/a%3Fb.txt",
   "/motion/_svc/api/projects/abc/files/100%25ab.png",
   "/motion/_svc/api/projects/abc/files/end%20",
+  "/motion/_svc/api/projects/abc/files/50%2520off.png",
+
+  "/%6%09dotion",
+  "/%%096dotion",
+  "/%6%0adotion",
+  "/%6%0ddotion",
+  "/m%6%09ftion/_svc/api/projects",
+  "/%6%09dotion/_shell/session",
+  "/motion%2%09f_svc/api/projects",
+  "/motion%5%09c_svc/api/projects",
+  "/motion%3%09fx",
+  "/motion%2%093x",
+  "/motion%2%090",
+  "/%6%2509dotion",
+  "/%25%096dotion",
+  "/%256%09dotion",
+  "/%2%0956dotion",
+  "/motion%25%092f_svc/api/projects",
+  "/motion%252%09f_svc/api/projects",
+  "/motion%253%09fx",
+  "/.well-known/oauth-authorization-server/%6%09dotion/_svc",
+  "/.well-known/oauth-protected-resource/%6%09dotion/_svc/mcp",
+  "/a/../%6%09dotion/_svc/api/projects",
+
+  "/motion%20%3f",
+  "/motion%20%3fa",
+  "/motion%20%23a",
+  "/motion%00%3fa",
+  "/motion%1f%23a",
+  "/motion%20%253fa",
+  "/motion%2520%3fa",
+  "/motion%2520%253fa",
+  "/%6dotion%20%3fa",
+  "/a/../motion%20%3fa",
+
+  "/motion%20/.",
+  "/motion%20/a/..",
+  "/motion%00/.",
 ];
 
 it("rejects ambiguous ownership before forwarding and retains mounted service checks", async () => {
@@ -338,7 +377,20 @@ it("rejects raw controls and terminal spaces in the route decision", () => {
   for (const byte of controlsAndSpace) {
     expect(gameFullSiteRoute("/motion" + String.fromCharCode(byte), mount)).toBe("invalid");
   }
-  for (const target of ["/m\totion", "/m\notion", "/m\rotion", "/motion/\u007f"]) {
+  for (const target of [
+    "/m\totion",
+    "/m\notion",
+    "/m\rotion",
+    "/motion/\u007f",
+    "/%6\tdotion",
+    "/%\t6dotion",
+    "/%6\ndotion",
+    "/%6\rdotion",
+    "/motion%2\tf_svc/api/projects",
+    "/motion %3fa",
+    "/motion\u0000%3fa",
+    "/MOTION //%252e",
+  ]) {
     expect(gameFullSiteRoute(target, mount)).toBe("invalid");
   }
 });
@@ -381,6 +433,12 @@ function previousOwner(path: string) {
   return "upstream";
 }
 
+function decodeTestLayer(path: string) {
+  return path.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+}
+
 function routeAt287ef810(target: string) {
   if (!target.startsWith("/") || target.includes("#")) return "invalid";
   const raw = target.split("?", 1)[0] ?? "";
@@ -397,9 +455,7 @@ function routeAt287ef810(target: string) {
       if (dots !== slashes) variants.add(posix.normalize(dots));
       for (const variant of variants) {
         if (previousOwner(variant.toLowerCase()) !== original) return "invalid";
-        const decoded = variant.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
-          String.fromCharCode(Number.parseInt(hex, 16)),
-        );
+        const decoded = decodeTestLayer(variant);
         if (decoded !== variant) next.add(decoded);
       }
     }
@@ -443,18 +499,21 @@ it("preserves prior routing exclusions and checks URL parsing before and after d
     ".well-known",
   ];
   const forwarded: string[] = [];
+  const notRejected: string[] = [];
   let checked = 0;
   let previous = 0;
   let decodedFirst = 0;
-  function check(target: string) {
+  function check(target: string, requireInvalid = false) {
     const priorExclusion = routeAt287ef810(target) !== "upstream";
     const parsed = motionAfterNormalization(target);
-    const decoded = motionAfterNormalization(decodeURIComponent(target));
+    const decoded = motionAfterNormalization(decodeTestLayer(target));
     if (priorExclusion) previous++;
     if (parsed) checked++;
     if (decoded && !parsed) decodedFirst++;
-    if (!priorExclusion && !parsed && !decoded) return;
-    if (gameFullSiteRoute(target, mount) === "upstream") forwarded.push(target);
+    if (!priorExclusion && !parsed && !decoded && !requireInvalid) return;
+    const route = gameFullSiteRoute(target, mount);
+    if (requireInvalid && route !== "invalid") notRejected.push(target);
+    if (route === "upstream") forwarded.push(target);
   }
   for (const a of parts) {
     for (const b of parts) {
@@ -495,7 +554,20 @@ it("preserves prior routing exclusions and checks URL parsing before and after d
     ])
       check(target);
   }
+  for (const gap of ["\t", "\n", "\r", "%09", "%0a", "%0d"]) {
+    for (const at of [1, 2]) {
+      const split = "%6d".slice(0, at) + gap + "%6d".slice(at);
+      check("/" + split + "otion", true);
+    }
+  }
+  for (const byte of controlsAndSpace) {
+    const escape = "%" + byte.toString(16).padStart(2, "0");
+    for (const delimiter of ["%3f", "%23"]) {
+      check("/motion" + escape + delimiter + "a", true);
+    }
+  }
   expect(forwarded).toEqual([]);
+  expect(notRejected).toEqual([]);
   expect(checked).toBeGreaterThan(2000);
   expect(previous).toBeGreaterThan(2000);
   expect(decodedFirst).toBeGreaterThan(0);
@@ -512,8 +584,10 @@ it("limits the raw path to 8 KiB for both HTTP and upgrades without counting the
   }
 });
 
-it("bounds routing time for an 8 KiB path with nested escapes", () => {
-  const target = ("/game" + "/file%2525252Ejs//a%2525252Fb".repeat(300)).slice(0, 8192);
+it.each([
+  ["nested escapes", ("/game" + "/file%2525252Ejs//a%2525252Fb".repeat(300)).slice(0, 8192)],
+  ["interior spaces", "/" + " ".repeat(8190) + "x"],
+])("bounds routing time for an 8 KiB path with %s", (_, target) => {
   expect(Buffer.byteLength(target)).toBe(8192);
   expect(gameFullSiteRoute(target, mount)).toBe("upstream");
   const times = Array.from({ length: 31 }, () => {

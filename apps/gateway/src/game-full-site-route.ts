@@ -11,16 +11,19 @@ function owner(path: string, mount: MotionMount) {
 function decodedPath(raw: string) {
   let path = raw;
   for (let depth = 0; depth < 5; depth++) {
+    path = path.replace(/[\t\n\r]/gu, "");
     const decoded = path.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
       String.fromCharCode(Number.parseInt(hex, 16)),
     );
     if (decoded === path) {
-      const cleaned = path.replace(/[\t\n\r]/gu, "");
-      let end = cleaned.length;
-      while (end > 0 && cleaned.charCodeAt(end - 1) <= 0x20) end--;
-      return cleaned
-        .slice(0, end)
-        .replace(/[\\?#]/gu, "/")
+      return path
+        .split(/[\\/?#]/u)
+        .map((part) => {
+          let end = part.length;
+          while (end > 0 && part.charCodeAt(end - 1) <= 0x20) end--;
+          return part.slice(0, end);
+        })
+        .join("/")
         .toLowerCase();
     }
     path = decoded;
@@ -51,7 +54,7 @@ export function gameFullSiteRoute(target: string, mount: MotionMount) {
   if (!target.startsWith("/") || target.includes("#")) return "invalid";
   const decoded = decodedPath(raw);
   if (decoded === undefined) return "invalid";
-  // After WHATWG whitespace and delimiter handling, decoding only adds separators and dot removal cannot join segments.
+  // URL parsing can rejoin split escapes at each pass and trim any segment exposed at the end by dot removal or delimiters.
   if (!(decoded + "/").includes(mount.mountBase.toLowerCase() + "/")) return "upstream";
   if (!canonicalPath(raw)) return "invalid";
   const original = owner(raw, mount);
