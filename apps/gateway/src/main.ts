@@ -21,6 +21,7 @@ import {
   readGameSigning,
   readGameFullSite,
   readMotionMount,
+  readMotionEditorPreload,
   readPort,
   readMetricsPort,
   observationEnv,
@@ -55,6 +56,7 @@ import { loadStatisticsConsent } from "./statistics-consent-runtime.ts";
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let mount: ReturnType<typeof readMotionMount>;
 let fullSite: ReturnType<typeof readGameFullSite>;
+let motionEditorPreload: ReturnType<typeof readMotionEditorPreload>;
 let port: number;
 let shutdownTimeout: number;
 let assetArchive: ReturnType<typeof readAssetArchive>;
@@ -69,6 +71,7 @@ let designMachinePath: ReturnType<typeof readDesignMachineSetting>;
 try {
   mount = readMotionMount();
   fullSite = readGameFullSite(mount);
+  motionEditorPreload = readMotionEditorPreload();
   port = readPort();
   shutdownTimeout = readShutdownTimeout();
   responseHeaderHosts = readResponseHeaderHosts();
@@ -198,7 +201,7 @@ try {
 }
 let draining = false;
 const app = createGateway({
-  ...(mount && { mount }),
+  ...(mount && { mount, motionEditorPreload }),
   gameSigning: readGameSigning(),
   registry,
   deployment,

@@ -126,12 +126,32 @@ export function createSession(options: SessionOptions) {
       return { ...accountState(state), generation, pair };
     }
     if (signal.aborted) return accountState("unavailable");
-    const summary = await api.summary(force, signal);
-    return {
-      ...summary,
-      generation,
-      pair: pair && summary.account.state !== "signed-in" ? "unavailable" : pair,
-    };
+    if (!mounted) return { ...(await api.summary(force, signal)), generation };
+    const stale = () => mounted.needsInvalidation() || generation !== intentGeneration(storage)?.id;
+    const unavailable = { ...accountState("unavailable"), pair: "unavailable" as const };
+    if (stale()) return unavailable;
+    const project = mounted.project(options.href());
+    const [summary, initialAccess] = await Promise.all([
+      api.summary(force, signal),
+      mounted.verifyProject(project, signal),
+    ]);
+    if (signal.aborted || stale()) return unavailable;
+    if (initialAccess === "account_mismatch" || initialAccess === "workspace_mismatch")
+      return { ...unavailable, pair: initialAccess };
+    if (summary.account.state !== "signed-in")
+      return { ...summary, generation, pair: "unavailable" };
+    const current = mounted.project(options.href());
+    let access: PairState = initialAccess;
+    if (project !== current) {
+      if (view.loading || view.pair !== "matched" || initialAccess === "unavailable")
+        return unavailable;
+      access = await mounted.verifyProject(current, signal);
+      if (signal.aborted || stale() || current !== mounted.project(options.href()))
+        return unavailable;
+    }
+    if (access !== "matched" && access !== "project_unavailable")
+      return { ...unavailable, pair: access };
+    return { ...summary, generation, pair: access };
   }
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
@@ -518,6 +538,7 @@ export function createSession(options: SessionOptions) {
       (!view.pair ||
         [
           "unavailable",
+          "project_unavailable",
           "logout_pending",
           "game_logout_pending",
           "workspace_mismatch",
