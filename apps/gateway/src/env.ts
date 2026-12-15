@@ -125,9 +125,17 @@ const DOCUMENT_HEADERS = [
 ] as const;
 
 export function readShellHeaders() {
+  const gameModelOrigin = process.env.OD_GAME_MODEL_PREVIEW_ORIGIN?.trim();
+  if (
+    gameModelOrigin &&
+    (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(gameModelOrigin) ||
+      URL.parse(gameModelOrigin)?.origin !== gameModelOrigin)
+  )
+    throw new Error("OD_GAME_MODEL_PREVIEW_ORIGIN requires one canonical HTTPS DNS origin");
   const report = process.env.OD_SHELL_CSP_REPORT_ONLY ?? "0";
   if (report !== "0" && report !== "1") throw new Error("OD_SHELL_CSP_REPORT_ONLY must be 0 or 1");
   return {
+    ...(gameModelOrigin && { gameModelOrigin }),
     reportShellCsp: report === "1",
     preconnectOrigins: readPreconnectOrigins(),
     originAgentCluster: process.env.OD_ORIGIN_AGENT_CLUSTER === "1",

@@ -9,6 +9,18 @@ const gameSources = [
   "frame-src " + mount.fixedPreviewOrigin,
 ];
 
+export function withModelPreview(policy: string, origin: string) {
+  return policy
+    .split(";")
+    .map((directive) => {
+      if (!/^\s*(?:connect|frame)-src(?:\s|$)/iu.test(directive)) return directive;
+      const sources = directive.trim().split(/\s+/u);
+      if (sources.includes(origin)) return directive;
+      return directive.replace(/\s+'none'/giu, "").trimEnd() + " " + origin;
+    })
+    .join(";");
+}
+
 export function shellCsp(game = false) {
   const nonce = randomBytes(16).toString("base64");
   const source = `'self' 'nonce-${nonce}'`;

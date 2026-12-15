@@ -77,9 +77,20 @@ existing import map hashes in enforced policies intact.
 Each shell document receives a fresh nonce on the before-paint theme script, critical
 host style, generated import map and validated startup stylesheet when present.
 The trial rejects inline style attributes in reports, allows same-origin connections
-and workers, and reports all frames. Use browser violation events to check integrations
+and workers, and reports frames by default. On fixed Test, the OIDC Game document allows
+images, media and fonts from `https://releases.open-design.ai`, inline data images and
+the fixed gameplay frame. Use browser violation events to check integrations
 such as One Tap, playback and isolated previews before approving any additional sources.
 The policy has no reporting endpoint and sends no violation data off the page.
+
+### Optional Game model viewer
+
+Leave `OD_GAME_MODEL_PREVIEW_ORIGIN` unset until the isolated 3D viewer is available.
+It accepts one canonical HTTPS DNS origin without a path or wildcard. On the fixed Test
+OIDC Game document only, this adds the origin to explicit `frame-src` and `connect-src`
+directives in either report-only mode. Custom reports should include both directives.
+It leaves enforced policies, other products and the gameplay frame configuration intact.
+The gateway does not deploy a viewer or grant access to private objects.
 
 ## Registry
 
