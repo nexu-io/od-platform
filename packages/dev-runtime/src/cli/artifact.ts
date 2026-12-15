@@ -2,15 +2,30 @@ import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { satisfies } from "semver";
 import { parseSync, Visitor } from "oxc-parser";
 import init, { transform, type Selector } from "lightningcss-wasm";
-import type { ProductManifest } from "@opendesignai/contracts";
 import { sharedSpecifiers } from "../../../../registry/motion-delivery.ts";
-import { findGlobalSelectors } from "@opendesignai/contracts/testing";
+import { scanCss } from "@opendesignai/contracts/testing";
+
+export class Findings {
+  readonly errors = new Set<string>();
+
+  collect<T>(check: () => T) {
+    try {
+      return check();
+    } catch (error) {
+      this.errors.add(error instanceof Error ? error.message : String(error));
+      return undefined;
+    }
+  }
+
+  assertValid() {
+    if (this.errors.size) throw new Error([...this.errors].join("\n"));
+  }
+}
 
 const code = /\.[cm]?[jt]sx?$/;
-const publicPlatform = new Set([
+export const publicPlatform = new Set([
   "@opendesignai/contracts",
   "@opendesignai/contracts/package.json",
   "@opendesignai/contracts/schema/product-manifest.v1.json",
@@ -18,7 +33,7 @@ const publicPlatform = new Set([
   "@opendesignai/shell-sdk/react",
 ]);
 
-function inside(root: string, file: string) {
+export function inside(root: string, file: string) {
   const path = relative(root, file);
   return !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep);
 }
@@ -36,6 +51,7 @@ function boundary(
   root: string,
   file: string,
   source: string,
+  findings: Findings,
   mode: "source" | "test" | "artifact",
 ) {
   const { program, module, errors } = parseSync(file, source);
@@ -46,15 +62,16 @@ function boundary(
       item.entries.flatMap((entry) => (entry.moduleRequest ? [entry.moduleRequest.value] : [])),
     ),
   ];
+  const eager = imports.length;
   new Visitor({
     ImportExpression(node) {
       if (node.source.type !== "Literal" || typeof node.source.value !== "string")
-        throw new Error("computed imports cannot be checked");
-      imports.push(node.source.value);
+        findings.errors.add("computed imports cannot be checked");
+      else imports.push(node.source.value);
     },
     CallExpression(node) {
       if (node.callee.type === "Identifier" && node.callee.name === "require")
-        throw new Error("use ESM imports in product modules");
+        findings.errors.add("use ESM imports in product modules");
     },
   }).visit(program);
   for (const specifier of imports) {
@@ -64,7 +81,7 @@ function boundary(
       !specifier.startsWith(".") &&
       !(sharedSpecifiers as readonly string[]).includes(specifier)
     )
-      throw new Error(
+      findings.errors.add(
         `artifact imports must be bundled or shared host packages in ${relative(root, file)}`,
       );
     if (
@@ -72,7 +89,7 @@ function boundary(
       specifier.startsWith(".") &&
       (!inside(root, target) || !statSync(target, { throwIfNoEntry: false })?.isFile())
     )
-      throw new Error(
+      findings.errors.add(
         `artifact import must resolve to a file inside dist in ${relative(root, file)}`,
       );
     if (mode === "test" && specifier === "@opendesignai/contracts/testing") continue;
@@ -83,81 +100,26 @@ function boundary(
           specifier.startsWith("file:") ||
           (specifier.startsWith("@opendesignai/") && !publicPlatform.has(specifier))
     )
-      throw new Error(`layer boundary violation in ${relative(root, file)}`);
+      findings.errors.add(`layer boundary violation in ${relative(root, file)}`);
   }
+  const local = (names: string[]) =>
+    names.filter((name) => name.startsWith(".")).map((name) => resolve(dirname(file), name));
+  return { eager: local(imports.slice(0, eager)), all: local(imports) };
 }
 
-interface Dependencies {
-  dependencies?: Record<string, string>;
-  peerDependencies?: Record<string, string>;
-  optionalDependencies?: Record<string, string>;
-}
-
-function dependencyEntries(pkg: Dependencies) {
-  return [pkg.dependencies, pkg.peerDependencies, pkg.optionalDependencies].flatMap((entry) =>
-    Object.entries(entry ?? {}),
-  );
-}
-
-export function checkSharedRanges(pkg: Dependencies, shared: Record<string, string>) {
-  for (const [name, range] of dependencyEntries(pkg)) {
-    const version = shared[name];
-    if (version && !satisfies(version, range))
-      throw new Error(`shared package range mismatch: ${name}`);
-  }
-}
-
-export function checkPackageDependencies(pkg: Dependencies) {
-  for (const [name, version] of dependencyEntries(pkg)) {
-    if (
-      (name.startsWith("@opendesignai/") && !publicPlatform.has(name)) ||
-      /^(?:file:|link:|workspace:|npm:)/.test(version)
-    )
-      throw new Error("layer boundary: non-public or local runtime dependency");
-  }
-}
-
-export function checkSource(root: string) {
+export function checkSource(root: string, findings: Findings) {
   for (const file of files(resolve(root, "src"))) {
     if (code.test(file))
-      boundary(
-        root,
-        file,
-        readFileSync(file, "utf8"),
-        /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) ? "test" : "source",
+      findings.collect(() =>
+        boundary(
+          root,
+          file,
+          readFileSync(file, "utf8"),
+          findings,
+          /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) ? "test" : "source",
+        ),
       );
   }
-}
-
-export function checkExports(
-  root: string,
-  manifestPath: string,
-  manifest: ProductManifest,
-  pkg: { name?: string; version?: string; exports?: Record<string, string> },
-) {
-  if (!pkg.name || pkg.version !== manifest.version)
-    throw new Error("package name and version must match the registration and manifest");
-  const exportedManifest = pkg.exports?.["./open-design.json"];
-  if (
-    typeof exportedManifest !== "string" ||
-    !exportedManifest.startsWith("./") ||
-    realpathSync(resolve(root, exportedManifest)) !== realpathSync(manifestPath)
-  )
-    throw new Error("package must export the checked ./open-design.json");
-  const app = manifest.od.app;
-  if (!app) throw new Error("manifest has no mount entry");
-  const dist = realpathSync(resolve(root, "dist"));
-  const resolveExpose = (expose: string) => {
-    const target = pkg.exports?.[expose];
-    if (typeof target !== "string" || !target.startsWith("./dist/"))
-      throw new Error(`package must export ${expose} within dist`);
-    const file = realpathSync(resolve(root, target));
-    if (!inside(dist, file) || !statSync(file).isFile())
-      throw new Error(`package export ${expose} must resolve within dist`);
-    return file;
-  };
-  for (const preload of app.preload ?? []) resolveExpose(preload);
-  return resolveExpose(app.mount.expose);
 }
 
 function anchored(selector: Selector, product: string): boolean {
@@ -169,57 +131,101 @@ function anchored(selector: Selector, product: string): boolean {
     !["child", "descendant", "pseudo-element"].includes(relation.value)
   )
     return false;
-  return first.some(
-    (part) =>
-      part.type === "attribute" &&
-      part.name === "data-od-product" &&
-      !part.namespace &&
-      part.operation?.operator === "equal" &&
-      part.operation.value === product &&
-      part.operation.caseSensitivity !== "ascii-case-insensitive",
+  return first.some((part) =>
+    part.type === "pseudo-class" && part.kind === "where"
+      ? part.selectors.length > 0 && part.selectors.every((branch) => anchored(branch, product))
+      : part.type === "attribute" &&
+        part.name === "data-od-product" &&
+        !part.namespace &&
+        part.operation?.operator === "equal" &&
+        part.operation.value === product &&
+        part.operation.caseSensitivity !== "ascii-case-insensitive",
   );
 }
 
-export async function checkArtifact(root: string, entry: string, budget: number, product: string) {
+function checkCss(file: string, bytes: Buffer, product: string, findings: Findings) {
+  const result = transform({
+    filename: file,
+    code: bytes,
+    errorRecovery: false,
+    visitor: {
+      Rule: {
+        style({ value }) {
+          if (!value.selectors.every((selector) => anchored(selector, product)))
+            findings.errors.add(`CSS must be anchored to its own product root in ${file}`);
+        },
+      },
+    },
+  });
+  const scan = scanCss(bytes.toString(), product);
+  for (const reason of [
+    ...result.warnings.map(({ message }) => message),
+    ...scan.warnings,
+    ...scan.findings,
+  ])
+    findings.errors.add(`unscoped or invalid artifact CSS in ${file}: ${reason}`);
+}
+
+const totalBudget = 2_000_000;
+
+export async function checkArtifact(
+  root: string,
+  entries: string[],
+  budget: number,
+  product: string,
+  findings: Findings,
+) {
   const dist = realpathSync(resolve(root, "dist"));
-  if (!inside(dist, realpathSync(entry))) throw new Error("mount export must resolve within dist");
   await init();
-  let gzipBytes = 0;
+  const graph = new Map<string, string[]>();
+  const assets = new Set<string>();
+  const firstLoad = new Set(entries);
+  const styles = new Set<string>();
+  const referenced = new Set<string>();
+  let totalGzipBytes = 0;
   const hashes: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const file of files(dist)) {
+    if (extname(file) === ".map") continue;
     const bytes = readFileSync(file);
-    if (code.test(file)) boundary(dist, file, bytes.toString(), "artifact");
+    const name = relative(dist, file).split(sep).join("/");
+    if (code.test(file)) {
+      const imports = findings.collect(() =>
+        boundary(dist, file, bytes.toString(), findings, "artifact"),
+      );
+      if (imports) {
+        graph.set(file, imports.eager);
+        for (const dependency of imports.all) referenced.add(dependency);
+      }
+    }
     if (extname(file) === ".css") {
-      const result = transform({
-        filename: file,
-        code: bytes,
-        errorRecovery: false,
-        visitor: {
-          Rule: {
-            style({ value }) {
-              if (!value.selectors.every((selector) => anchored(selector, product)))
-                throw new Error("CSS must be anchored to its own product root");
-            },
-          },
-        },
-      });
-      const selectors = findGlobalSelectors(bytes.toString());
-      if (result.warnings.length || selectors.length)
-        throw new Error(`unscoped or invalid artifact CSS in ${relative(dist, file)}`);
+      findings.collect(() => checkCss(name, bytes, product, findings));
+      styles.add(file);
     }
-    if (extname(file) !== ".map") {
-      gzipBytes += gzipSync(bytes).length;
-      hashes[relative(dist, file).split(sep).join("/")] = createHash("sha256")
-        .update(bytes)
-        .digest("hex");
+    totalGzipBytes += gzipSync(bytes).length;
+    hashes[name] = createHash("sha256").update(bytes).digest("hex");
+    assets.add(file);
+  }
+  // Vite library mode can emit a standalone stylesheet without an import edge.
+  for (const file of styles) if (!referenced.has(file)) firstLoad.add(file);
+  let gzipBytes = 0;
+  for (const file of firstLoad) {
+    if (!assets.has(file)) {
+      findings.errors.add(`missing first-load asset in dist: ${relative(dist, file)}`);
+      continue;
     }
+    gzipBytes += gzipSync(readFileSync(file), { level: 9 }).length;
+    for (const dependency of graph.get(file) ?? []) firstLoad.add(dependency);
   }
   if (gzipBytes > budget)
-    throw new Error(`artifact budget: ${gzipBytes} gzip bytes exceeds ${budget}`);
+    findings.errors.add(`artifact budget: ${gzipBytes} gzip bytes exceeds ${budget}`);
+  if (totalGzipBytes > totalBudget)
+    findings.errors.add(`dist budget: ${totalGzipBytes} gzip bytes exceeds ${totalBudget}`);
   return {
     gzipBytes,
     budget,
+    totalGzipBytes,
+    totalBudget,
     files: hashes,
-    scope: "all emitted non-map files (conservative first-load upper bound)",
+    scope: "entry, preloads, static imports and CSS",
   };
 }

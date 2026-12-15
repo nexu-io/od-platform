@@ -256,7 +256,19 @@ for (const suffix of ["?", "#"]) {
 writeJson(product, { ...registration, legacyRoutes: ["/settings/account"] });
 fails(/path conflict/, ...register);
 writeJson(product, registration);
+writeFileSync(css, '@property --other-progress{syntax:"*";inherits:false}');
+fails(/@property --other-progress/, ...register);
+writeFileSync(css, ':where([data-od-product="alpha"]) h1{color:red}');
+writeJson(product, {
+  ...registration,
+  smoke: { ...registration.smoke, firstLoadBudget: { gzip: 150000 } },
+});
+assert.equal(run(...check).artifact.budget, 150000);
+assert.equal(run(...register).artifact.budget, 150000);
+fails(/budget/, ...register, "--budget", "1");
+writeJson(product, registration);
 const draft = run(...register);
+assert.deepEqual(draft.artifact, run(...check).artifact);
 assert.equal(draft.schema, "pass");
 assert.equal(draft.conflicts, "pass");
 assert.equal(draft.after.registries.local.products[0].name, "alpha");

@@ -18,7 +18,7 @@ export {
   type RuntimeCheckId,
   type RuntimeCheckResult,
 } from "./check-product.ts";
-export { findGlobalSelectors, isGlobalSelector } from "./css-scan.ts";
+export { findGlobalSelectors, isGlobalSelector, scanCss } from "./css-scan.ts";
 export { defaultFakeHostState, type FakeHostState } from "./fake-capabilities.ts";
 export {
   createFakeHost,

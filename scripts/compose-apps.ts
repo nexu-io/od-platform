@@ -3,12 +3,8 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  checkArtifact,
-  checkExports,
-  checkPackageDependencies,
-  checkSharedRanges,
-} from "../packages/dev-runtime/src/cli/artifact.ts";
+import { checkPackage } from "../packages/dev-runtime/src/cli/check-package.ts";
+import { Findings } from "../packages/dev-runtime/src/cli/artifact.ts";
 import { registrationDraft } from "../packages/dev-runtime/src/cli/register.ts";
 import {
   readJson,
@@ -86,27 +82,31 @@ writeFileSync(
 pnpm(["install", "--ignore-scripts", "--prefer-offline", "--no-frozen-lockfile"], staging.path);
 writeFileSync(composition, JSON.stringify({ products: Object.keys(dependencies) }));
 const require = createRequire(composition);
+const failures: string[] = [];
 for (const { name, pin } of products) {
-  const manifestPath = require.resolve(pin.package + "/open-design.json");
-  const manifest = readManifest(manifestPath);
-  const product = readRegistration(join(appRoot, "products", name, "product.json"));
-  matchRegistration(manifest, product);
-  const packageDir = join(staging.path, "node_modules", pin.package);
-  const pkg = readJson(join(packageDir, "package.json")) as {
-    name: string;
-    version: string;
-    exports?: Record<string, string>;
-    dependencies?: Record<string, string>;
-    peerDependencies?: Record<string, string>;
-    optionalDependencies?: Record<string, string>;
-  };
-  if (pkg.name !== pin.package || pkg.version !== pin.version)
-    throw new Error(`package pin mismatch for ${name}`);
-  checkPackageDependencies(pkg);
-  checkSharedRanges(pkg, shared);
-  const entry = checkExports(packageDir, manifestPath, manifest, pkg);
-  await checkArtifact(packageDir, entry, product.smoke.firstLoadBudget.gzip, product.name);
+  try {
+    const manifestPath = require.resolve(pin.package + "/open-design.json");
+    const manifest = readManifest(manifestPath);
+    const product = readRegistration(join(appRoot, "products", name, "product.json"));
+    const findings = new Findings();
+    findings.collect(() => matchRegistration(manifest, product));
+    const packageDir = join(staging.path, "node_modules", pin.package);
+    const { artifact } = await checkPackage(
+      packageDir,
+      manifestPath,
+      manifest,
+      product,
+      shared,
+      findings,
+    );
+    console.log(
+      `${name}: first load ${artifact.gzipBytes} / ${artifact.budget}, dist ${artifact.totalGzipBytes} / ${artifact.totalBudget} gzip bytes`,
+    );
+  } catch (error) {
+    failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
+if (failures.length) throw new Error(failures.join("\n"));
 pnpm(
   ["--filter", "@opendesignai/shell", "build", "--outDir", out, "--emptyOutDir"],
   root,
