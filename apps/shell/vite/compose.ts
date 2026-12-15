@@ -90,7 +90,7 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
     async buildStart() {
       if (!building || !file) return;
       entryIds.clear();
-      for (const { manifest, specifier } of startupCandidates) {
+      for (const { manifest, specifier } of products) {
         const path = await this.resolve(specifier, file);
         if (path) entryIds.set(manifest.name, path.id);
       }

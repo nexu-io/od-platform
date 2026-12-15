@@ -5,7 +5,7 @@ import { body, writeJson } from "./motion-release-fixture.ts";
 import { artifactFiles, buildMotionArtifact } from "./motion-artifact.ts";
 import { tempDirectory } from "./temp-directory.ts";
 
-async function pack(root: string, css?: string) {
+async function pack(root: string, css?: string, extra?: string) {
   const build = join(root, "build");
   const release = join(root, "release");
   await mkdir(join(build, ".vite"), { recursive: true });
@@ -23,6 +23,7 @@ async function pack(root: string, css?: string) {
   for (const file of ["App.js", "entry.css", "shared.js", "assets/chat.js", "assets/panel.js"])
     await writeFile(join(build, file), "");
   if (css) await writeFile(join(build, "lazy.css"), css);
+  if (extra) await writeFile(join(build, extra), ".global{color:red}");
   await buildMotionArtifact(build, release, body.source, "game");
   return release;
 }
@@ -34,7 +35,9 @@ it("keeps deferred dependencies out of the entry graph and hashes the final modu
     ':where([data-od-product="game"]) .panel {color:red} @keyframes game-bounce {to{opacity:1}}',
   );
   const files = join(root, "files");
-  expect(JSON.parse(await readFile(join(root, "release.json"), "utf8"))).toMatchObject({
+  const release = JSON.parse(await readFile(join(root, "release.json"), "utf8"));
+  expect(Object.keys(release.files)).toEqual(Object.keys(await artifactFiles(files)));
+  expect(release).toMatchObject({
     entryStyles: ["entry.css"],
     routes: { default: { styles: ["entry.css"], modules: ["App.js", "shared.js"] } },
     files: await artifactFiles(files),
@@ -57,4 +60,11 @@ it.each([
 ] as const)("rejects invalid lazy CSS %s", async (css, reason) => {
   using temp = tempDirectory("lazy-css-");
   await expect(pack(temp.path, css)).rejects.toThrow(reason);
+});
+
+it.each(["entry.css", "orphan.css"])("validates non-lazy styles in %s", async (file) => {
+  using temp = tempDirectory("all-css-");
+  await expect(pack(temp.path, "[data-od-product=game] .valid {color:red}", file)).rejects.toThrow(
+    "anchored to game in " + file,
+  );
 });

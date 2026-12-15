@@ -13,6 +13,7 @@ import {
   APP_RELEASE_METADATA_LIMIT,
   motionReleaseBase,
 } from "../../registry/motion-delivery.ts";
+import { stylesheetModule } from "./stylesheet-module.ts";
 import { assertPublicTree } from "./public-tree.ts";
 
 interface Chunk {
@@ -38,6 +39,10 @@ export async function artifactFiles(root: string): Promise<Record<string, string
     }
   };
   await walk("");
+  return sortedFiles(files);
+}
+
+function sortedFiles(files: Record<string, string>) {
   return Object.fromEntries(
     Object.entries(files).toSorted(([a], [b]) => (a < b ? -1 : Number(a > b))),
   );
@@ -103,7 +108,7 @@ export async function buildMotionArtifact(
     entryStyles: base.styles,
     shared,
     routes: { default: base, explore: makeRoute(explore), editor: makeRoute(editor) },
-    files: hashes,
+    files: generated.size ? sortedFiles(hashes) : hashes,
   };
   const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) }, app);
   const metadata = JSON.stringify(release, null, 2) + "\n";
@@ -139,6 +144,10 @@ async function lazyStyles(
   const generated = new Map<string, string>();
   // Motion already checks and preloads CSS in its Vite build, and its symbol receipts pin the JS bytes.
   if (app === MOTION_PRODUCT) return generated;
+  const { assertProductCss } = await import("../../apps/shell/vite/product-css.ts");
+  for (const file of Object.keys(files)) {
+    if (/\.css$/i.test(file)) assertProductCss(file, await readFile(join(build, file)), app);
+  }
   const reachable = new Set([entry]);
   for (const chunk of reachable) {
     for (const key of [...(chunk.imports ?? []), ...(chunk.dynamicImports ?? [])]) {
@@ -152,8 +161,6 @@ async function lazyStyles(
         throw new Error(`Missing lazy stylesheet: ${style}`);
       const helper = style + ".js";
       if (!generated.has(helper)) {
-        const { assertProductCss } = await import("../../apps/shell/vite/product-css.ts");
-        assertProductCss(style, await readFile(join(build, style)), app);
         if (Object.hasOwn(files, helper)) throw new Error(`Duplicate release file: ${helper}`);
         generated.set(helper, stylesheetModule(posix.basename(style)));
       }
@@ -172,19 +179,4 @@ async function lazyStyles(
     generated.set(chunk.file, code + "\n" + [...imports].join("\n") + "\n");
   }
   return generated;
-}
-
-function stylesheetModule(file: string) {
-  return `const href = new URL(${JSON.stringify(file)}, import.meta.url).href;
-if (![...document.querySelectorAll('link[rel="stylesheet"]')].some(link => link.href === href)) {
-  await new Promise((resolve, reject) => {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = href;
-    link.onload = resolve;
-    link.onerror = () => reject(new Error("Could not load stylesheet"));
-    document.head.append(link);
-  });
-}
-`;
 }

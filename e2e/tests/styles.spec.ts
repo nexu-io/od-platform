@@ -1,4 +1,5 @@
 import { findGlobalSelectors } from "@opendesignai/contracts/testing";
+import { stylesheetModule } from "../../scripts/lib/stylesheet-module.ts";
 import { expect, test, type Page } from "@playwright/test";
 
 /** Top-level cascade layer names, in the order the document establishes them. */
@@ -204,6 +205,11 @@ test.describe("built product lazy styles", () => {
     await page.goto("/alpha?lazyStyle");
     const button = page.getByTestId("alpha-lazy");
     const css = page.locator('link[rel=stylesheet][href*="lazy-style"]');
+    const host = page.locator("link[rel=stylesheet][data-od-host]");
+    const shellStyles = () =>
+      host.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")));
+    const before = await shellStyles();
+    expect(before.length).toBeGreaterThan(0);
     await expect(button).toBeVisible();
     await expect(css).toHaveCount(0);
     await button.click();
@@ -211,12 +217,15 @@ test.describe("built product lazy styles", () => {
     await expect(button).toHaveCSS("color", "rgb(12, 34, 56)");
     await expect(css).toHaveCount(1);
     await page.getByRole("link", { name: "Beta home" }).click();
-    await expect(page.getByTestId("beta-title")).toBeVisible();
+    await expect(page.getByTestId("beta-title")).toHaveCSS("font-size", "22px");
+    expect(await shellStyles()).toEqual(before);
     await expect(css).toHaveCount(0);
     await page.goBack();
+    await expect(css).toHaveCount(1);
     await expect(button).toHaveCSS("color", "rgb(12, 34, 56)");
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await expect(css).toHaveCount(0);
+    expect(await shellStyles()).toEqual(before);
   });
 
   test("offers a working reload when lazy CSS fails", async ({ page }) => {
@@ -225,8 +234,40 @@ test.describe("built product lazy styles", () => {
     const button = page.getByTestId("alpha-lazy");
     await Promise.all([page.waitForEvent("load"), button.click()]);
     await button.click();
-    await page.getByRole("alert").getByRole("button", { name: "Refresh" }).click();
+    const notice = page.getByRole("status").filter({ hasText: "This product failed to start." });
+    await expect(notice).toHaveAttribute("data-od-notice", "mount");
+    await notice.getByRole("button", { name: "Reload this page" }).click();
     await button.click();
     await expect(button).toHaveCSS("color", "rgb(12, 34, 56)");
   });
+});
+
+test("the hosted stylesheet module waits for CSS, deduplicates links and rejects errors", async ({
+  page,
+}) => {
+  await page.route("**/hosted/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith(".js"))
+      return route.fulfill({
+        contentType: "text/javascript",
+        body: stylesheetModule(path.endsWith("bad.js") ? "missing.css" : "view.css"),
+      });
+    if (path.endsWith("missing.css")) return route.abort();
+    if (path.endsWith("view.css"))
+      return route.fulfill({ contentType: "text/css", body: "p {color:rgb(4, 5, 6)}" });
+    return route.fulfill({ contentType: "text/html", body: "<p>Game</p>" });
+  });
+  await page.goto("/hosted/index.html");
+  const color = await page.evaluate(async () => {
+    const path = "/hosted/assets/style.js";
+    await import(path);
+    await import(path + "?second");
+    return getComputedStyle(document.querySelector("p")!).color;
+  });
+  expect(color).toBe("rgb(4, 5, 6)");
+  await expect(page.locator('link[href$="/hosted/assets/view.css"]')).toHaveCount(1);
+  const failed = page.evaluate(async (path) => {
+    await import(path);
+  }, "/hosted/assets/bad.js");
+  await expect(failed).rejects.toThrow("Could not load stylesheet");
 });

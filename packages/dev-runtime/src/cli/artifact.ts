@@ -3,7 +3,8 @@ import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path"
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { parseSync, Visitor } from "oxc-parser";
-import init, { transform, type Selector } from "lightningcss-wasm";
+import { anchored } from "./product-root.ts";
+import init, { transform } from "lightningcss-wasm";
 import { sharedSpecifiers } from "../../../../registry/motion-delivery.ts";
 import { scanCss } from "@opendesignai/contracts/testing";
 
@@ -184,27 +185,6 @@ export function checkSource(root: string, findings: Findings) {
         ),
       );
   }
-}
-
-function anchored(selector: Selector, product: string): boolean {
-  const firstCombinator = selector.findIndex((part) => part.type === "combinator");
-  const first = firstCombinator === -1 ? selector : selector.slice(0, firstCombinator);
-  const relation = selector[firstCombinator];
-  if (
-    relation?.type === "combinator" &&
-    !["child", "descendant", "pseudo-element"].includes(relation.value)
-  )
-    return false;
-  return first.some((part) =>
-    part.type === "pseudo-class" && part.kind === "where"
-      ? part.selectors.length > 0 && part.selectors.every((branch) => anchored(branch, product))
-      : part.type === "attribute" &&
-        part.name === "data-od-product" &&
-        !part.namespace &&
-        part.operation?.operator === "equal" &&
-        part.operation.value === product &&
-        part.operation.caseSensitivity !== "ascii-case-insensitive",
-  );
 }
 
 function checkCss(file: string, bytes: Buffer, product: string, findings: Findings) {
