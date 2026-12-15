@@ -36,11 +36,11 @@ export function mountObservation(headers: Headers, requestId: string) {
   const started = performance.now();
   let gate: number | null = null;
 
-  function correlate(target: Headers, auth: boolean) {
+  function correlate(target: Headers) {
     target.set("x-od-request-id", requestId);
     if (cfRay) target.set("cf-ray", cfRay);
     else target.delete("cf-ray");
-    if (auth) target.set("x-request-id", ingress ?? requestId);
+    target.set("x-request-id", requestId);
   }
 
   async function measure(stage: Stage, execute: () => Promise<Response>) {
@@ -60,7 +60,7 @@ export function mountObservation(headers: Headers, requestId: string) {
     gameService: string,
     send: (request: Request) => Promise<Response>,
   ) {
-    correlate(request.headers, true);
+    correlate(request.headers);
     const game = new URL(request.url).origin === gameService;
     const stage =
       request.method === "GET"
@@ -79,13 +79,13 @@ export function mountObservation(headers: Headers, requestId: string) {
     finishGate() {
       gate = performance.now() - started;
     },
-    forward(request: Request, auth: boolean, execute: () => Promise<Response>) {
-      correlate(request.headers, auth);
+    forward(request: Request, execute: () => Promise<Response>) {
+      correlate(request.headers);
       return measure("motion_forward", execute);
     },
     fields: () => ({
       cf_ray: cfRay,
-      ingress_request_id: ingress,
+      ingress_request_id_hint: ingress,
       mount_gate_ms: gate,
       mount_stages: stages.slice(),
     }),

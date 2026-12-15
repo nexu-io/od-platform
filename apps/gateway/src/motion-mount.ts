@@ -126,18 +126,19 @@ export function mountedService(
   forward: (c: Context<GatewayEnv>) => Promise<Response>,
 ): MiddlewareHandler<GatewayEnv> {
   const upstream = send ?? fetchWithHost;
+  const session = laneSession(mount, motionService);
   return async (c, next) => {
     const path = new URL(c.req.url).pathname;
     const service = motionServicePath(path, mount);
     const local = sessionRoute(path, mount);
     if (!service && !local) return next();
     const trace = observeMount(c, service, local);
-    const session = laneSession(
-      mount,
-      motionService,
+    const result = await session(
+      c.req.raw,
+      service,
+      local ?? "",
       trace ? (request) => trace.probe(request, mount.gameService, upstream) : upstream,
     );
-    const result = await session(c.req.raw, service, local ?? "");
     trace?.finishGate();
     if (result) {
       result.headers.set("X-Content-Type-Options", "nosniff");
@@ -145,9 +146,7 @@ export function mountedService(
       result.headers.set("Referrer-Policy", "no-referrer");
       return result;
     }
-    const response = await (trace
-      ? trace.forward(c.req.raw, service?.startsWith("/auth/") ?? false, () => forward(c))
-      : forward(c));
+    const response = await (trace ? trace.forward(c.req.raw, () => forward(c)) : forward(c));
     mountResponseCookies(response.headers, mount.mountBase, service, c.req.method);
     return response;
   };

@@ -895,13 +895,13 @@ it("correlates a mounted repair through both checks and a retried logout", async
       expect(calls).toHaveLength(4);
       for (const h of calls) {
         expect(h.get("x-od-request-id")).toBe(id);
-        expect(h.get("x-request-id")).toBe(ingress);
+        expect(h.get("x-request-id")).toBe(id);
         expect(h.get("cf-ray")).toBe(ray);
       }
       expect(events()[0]).toMatchObject({
         request_id: id,
         cf_ray: ray,
-        ingress_request_id: ingress,
+        ingress_request_id_hint: ingress,
         route_id: "mount.repair",
         route_template: "/motion/_svc/auth/logout",
         route_group: "auth",
@@ -940,7 +940,7 @@ it("rejects malformed correlation values and logs only the fixed mounted callbac
       expect(events()[0]).toMatchObject({
         request_id: id,
         cf_ray: null,
-        ingress_request_id: null,
+        ingress_request_id_hint: null,
         route_id: "mount.callback",
         route_template: "/motion/_svc/auth/callback",
         route_matched: true,
@@ -973,3 +973,54 @@ it("records failed probes without logging upstream errors or losing the response
     },
   );
 });
+
+it.each([
+  ["account/summary", "mount.summary", "GET", "FAKE_CLIENT_ID"],
+  ["preview/open", "mount.open", "POST", "12345678-1234-1234-1234-123456789abc"],
+])(
+  "uses gateway IDs for mounted %s probes and forwarding",
+  async (path, route, method, incoming) => {
+    const metrics = new GatewayMetrics();
+    const calls: Headers[] = [];
+    await observed(
+      {
+        mount: lane,
+        deployment: "test",
+        fetch: async (req) => {
+          calls.push(req.headers);
+          return req.url.endsWith("/auth/me") ? laneIdentity("owner") : Response.json({});
+        },
+      },
+      async (base, events) => {
+        const result = await request(
+          base + "/motion/_svc/motion-api/" + path,
+          { ...laneHeaders, "x-request-id": incoming },
+          method,
+        );
+        await vi.waitFor(() => expect(events()).toHaveLength(1));
+        const id = result["x-od-request-id"];
+        expect(id).toMatch(/^[a-f0-9-]{36}$/u);
+        expect(id).not.toBe(incoming);
+        expect(calls).toHaveLength(3);
+        for (const h of calls) {
+          expect(h.get("x-request-id")).toBe(id);
+          expect(h.get("x-od-request-id")).toBe(id);
+        }
+        expect(events()[0]).toMatchObject({
+          request_id: id,
+          route_id: route,
+          product: "motion",
+          route_group: "api",
+          mount_stages: ["game_me", "motion_me", "motion_forward"].map((stage) => ({
+            stage,
+            status: 200,
+          })),
+        });
+        expect(JSON.stringify(events())).not.toContain("FAKE_");
+        expect(metrics.render()).toContain(`product="motion",route_id="${route}"`);
+      },
+      undefined,
+      metrics,
+    );
+  },
+);

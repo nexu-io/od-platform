@@ -53,7 +53,7 @@ const gameProductRoutes = new Set([
 function routeProduct(route: string, product: string) {
   if (gameProductRoutes.has(route)) return product === GAME_PRODUCT ? product : "other";
   if (multiProductRoutes.has(route)) return product;
-  if (route.startsWith("proxy.") || route === "motion.release_asset")
+  if (route.startsWith("proxy.") || route.startsWith("mount.") || route === "motion.release_asset")
     return product === MOTION_PRODUCT ? product : "other";
   return product === "none" ? product : "other";
 }
