@@ -7,21 +7,17 @@ import { isRecord } from "../../../registry/motion-delivery.ts";
 import { boundedJson, failure } from "./game-session-response.ts";
 
 const base = productBasePath(GAME_PRODUCT);
+const silent = GAME_AUTH_PREFIX + "/silent-complete";
 
 function safeReturn(value: string) {
   if (!isInAppPath(value)) return false;
   const path = value.split(/[?#]/u, 1)[0] ?? "";
-  return path === "/" || Boolean(gamePageTarget(path, base));
+  return path === "/" || path === silent || Boolean(gamePageTarget(path, base));
 }
 
 function validLogin(params: URLSearchParams) {
   const returns = params.getAll("returnTo");
-  return (
-    returns.length <= 1 &&
-    safeReturn(returns[0] ?? base) &&
-    !params.has("popup") &&
-    !params.getAll("prompt").includes("none")
-  );
+  return returns.length <= 1 && safeReturn(returns[0] ?? base) && !params.has("popup");
 }
 
 const apiRoutes = [
@@ -39,7 +35,8 @@ export function gameTarget(url: URL, method: string) {
   if (path.startsWith(GAME_AUTH_PREFIX + "/")) {
     const name = path.slice(GAME_AUTH_PREFIX.length + 1);
     if (name === "login" && !validLogin(url.searchParams)) return;
-    if (method === "GET" && /^(?:login|callback|me|session)$/u.test(name)) return "/auth/" + name;
+    if (method === "GET" && /^(?:login|callback|silent-complete|me|session)$/u.test(name))
+      return "/auth/" + name;
     if (method === "POST" && name === "logout") return "/auth/logout";
     return;
   }
@@ -56,7 +53,7 @@ function redirect(raw: string, login: boolean) {
   if (url.username || url.password) return;
   if (url.origin !== gameOrigin)
     return login && url.origin === "https://vela-api.powerformer.net" ? url.href : undefined;
-  const path = url.pathname.replace(/^\/auth\/(login)$/u, GAME_AUTH_PREFIX + "/$1");
+  const path = url.pathname.replace(/^\/auth\/(login|silent-complete)$/u, GAME_AUTH_PREFIX + "/$1");
   const destination = path + url.search + url.hash;
   if (path === GAME_AUTH_PREFIX + "/login" && validLogin(url.searchParams)) return destination;
   if (safeReturn(destination)) return destination;

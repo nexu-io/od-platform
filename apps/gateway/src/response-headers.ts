@@ -127,6 +127,7 @@ function responsePolicy(
 export function responseHeaders(
   hosts: ReadonlySet<string>,
   auth = "/auth",
+  gameOidc = false,
 ): MiddlewareHandler<{ Bindings: HttpBindings }> {
   const silent = serviceEndpoint(auth, "silent-complete", isInAppPath);
   return async (c, next) => {
@@ -138,6 +139,7 @@ export function responseHeaders(
       url.protocol === "https:" &&
       (!socket || ("encrypted" in socket && socket.encrypted === true));
     transportPolicy(c.res.headers, secure);
-    responsePolicy(url, c.req.path, c.res, c.req.raw, silent);
+    const gameSilent = gameOidc && url.pathname === "/auth/game/silent-complete";
+    responsePolicy(url, c.req.path, c.res, c.req.raw, gameSilent ? url.pathname : silent);
   };
 }

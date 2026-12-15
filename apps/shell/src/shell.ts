@@ -1,4 +1,5 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
   isProductRoute,
   hostOk,
@@ -37,6 +38,7 @@ import type { ShellNavigation } from "./routing/navigation.ts";
 import { createPersistence, type PersistenceOptions } from "./storage/persistence.ts";
 import type { ShellRegistry } from "./registry.ts";
 import { sessionProvider } from "./session/provider.ts";
+import { createGameSession } from "./session/game-oidc.ts";
 import { createSession } from "./session/session.ts";
 import { campaignPricingHref, pricingMode } from "./session/pricing.ts";
 import { shellOffer } from "./shell-offer.ts";
@@ -65,6 +67,7 @@ export interface Shell {
   events: ReturnType<typeof createEvents>;
   storage: ReturnType<typeof createPersistence>["shell"];
   tracking: ReturnType<typeof createTracking>;
+  gameSession?: ReturnType<typeof createGameSession>;
   session: ReturnType<typeof createSession>;
   billing: ReturnType<typeof createBilling>;
   models: ReturnType<typeof createModels>;
@@ -224,6 +227,11 @@ export function createShell(options: ShellOptions): Shell {
     },
     billingChanged: summaryChanged,
   });
+  const projects = createProjects();
+  const gameSession =
+    registry.gameTestOidc && location.origin === "https://apps-test.powerformer.net"
+      ? createGameSession(session, () => projects.clear(GAME_PRODUCT))
+      : undefined;
   const billingProduct = (product: ShellProduct | undefined) =>
     product
       ? { name: product.name, trackingProduct: trackingProduct(product.name) }
@@ -265,7 +273,8 @@ export function createShell(options: ShellOptions): Shell {
     ...(viewProbe && { viewProbe }),
     sessions,
     guards,
-    projects: createProjects(),
+    projects,
+    ...(gameSession && { gameSession }),
     events: createEvents(sessions),
     storage: persistence.shell,
     tracking,
@@ -423,7 +432,11 @@ export function createShell(options: ShellOptions): Shell {
         confirmLeave: (requestId) => guardActive() && guards.confirm(product, requestId),
       };
       return [
-        sessionProvider(session),
+        sessionProvider(
+          session,
+          undefined,
+          product === GAME_PRODUCT ? gameSession?.refresh : undefined,
+        ),
         billing.provider({ name: product, trackingProduct: trackingProduct(product) }, guardActive),
         ...(models.configured ? [models.provider] : []),
         shell.campaigns.provider(product, shell.links, (params) =>

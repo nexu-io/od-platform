@@ -3,14 +3,14 @@ import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
 import session from "../../../registry/game-session.json" with { type: "json" };
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
-import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { isRecord, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import type { GatewayOptions } from "./app.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import { browserSessions } from "./game-oidc-cookies.ts";
 import { gameResponse, gameTarget } from "./game-oidc-routes.ts";
 import { sessionName, testHost } from "./game-session-motion.ts";
 import { gameOrigin, trustedTransport } from "./game-session-request.ts";
-import { failure } from "./game-session-response.ts";
+import { boundedJson, failure } from "./game-session-response.ts";
 import { noteProxyTarget, noteUpstreamResponse } from "./request-observation.ts";
 import { isDesignTestHost } from "./design-test.ts";
 
@@ -19,6 +19,35 @@ const publicReads = new Set([
   "/cloud-api/games/external-feed",
   "/cloud-api/agent-runtimes",
 ]);
+
+function identity(value: unknown) {
+  if (
+    !isRecord(value) ||
+    value.authenticated !== true ||
+    value.authMode !== "oidc" ||
+    value.authMethod !== "session_cookie" ||
+    !isRecord(value.user) ||
+    !Array.isArray(value.workspaces) ||
+    typeof value.activeWorkspaceId !== "string" ||
+    !value.activeWorkspaceId.trim()
+  )
+    return;
+  const matches = value.workspaces.filter(
+    (item: unknown) => isRecord(item) && item.id === value.activeWorkspaceId,
+  );
+  const account = value.user.appUserId;
+  const active: unknown = matches[0];
+  if (matches.length !== 1 || !isRecord(active)) return;
+  const workspace = active.externalWorkspaceId;
+  if (
+    typeof account !== "string" ||
+    !account.trim() ||
+    typeof workspace !== "string" ||
+    !workspace.trim()
+  )
+    return;
+  return { account, workspace, value };
+}
 
 function upstreamHeaders(cookie: string, input?: Headers) {
   const headers = new Headers({
@@ -43,6 +72,37 @@ function upstreamHeaders(cookie: string, input?: Headers) {
 }
 
 type Send = typeof fetchWithHost;
+async function readIdentity(send: Send, service: string, cookie: string, signal: AbortSignal) {
+  const response = await send(
+    new Request(service + "/auth/me", {
+      headers: upstreamHeaders(cookie),
+      signal,
+      redirect: "manual",
+    }),
+  );
+  if (response.status !== 200) {
+    await response.body?.cancel();
+    return failure([401, 403].includes(response.status) ? response.status : 503);
+  }
+  return identity(await boundedJson(response, 65536)) ?? failure(403);
+}
+
+async function verifyOwner(
+  send: Send,
+  upstream: string,
+  cookies: { game: string; motion: string },
+  signal: AbortSignal,
+) {
+  const [game, motion] = await Promise.all([
+    readIdentity(send, upstream, cookies.game, signal),
+    readIdentity(send, session.motionService, cookies.motion, signal),
+  ]);
+  if (motion instanceof Response) return motion;
+  if (game instanceof Response) return game;
+  if (game.account !== motion.account || game.workspace !== motion.workspace) return failure(403);
+  return game.value;
+}
+
 function anonymousRead(method: string, target: string, cookies: { game: string; motion: string }) {
   return (
     method === "GET" &&
@@ -67,11 +127,16 @@ async function relay(request: Request, upstream: string, send: Send, timeout: nu
   const cookies = browserSessions(headers, auth);
   if (!cookies) return failure(400);
   const anonymous = anonymousRead(method, target, cookies);
-  if (!auth && !anonymous && !cookies.game) return failure(401);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), timeout);
   const signal = AbortSignal.any([request.signal, deadline.signal]);
   try {
+    if (target === "/auth/me" || (!auth && !anonymous)) {
+      if (!cookies.motion || !cookies.game) return failure(401);
+      const owner = await verifyOwner(send, upstream, cookies, signal);
+      if (owner instanceof Response) return owner;
+      if (auth) return Response.json(owner, { headers: { "cache-control": "private, no-store" } });
+    }
     const result = await send(
       new Request(upstream + target + url.search, {
         method,

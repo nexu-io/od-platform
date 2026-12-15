@@ -1,4 +1,6 @@
+import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { gameLoginUrl, type createGameSession } from "../session/game-oidc.ts";
 import { Navigate, useOutletContext } from "react-router";
 import { createPortal } from "react-dom";
 import { createProductBridge } from "../bridge/product-bridge.ts";
@@ -17,7 +19,7 @@ const PRODUCT_IMPORT_TIMEOUT_MS = 30_000;
 
 /** The route of one product, `/<name>/*`: loads its module and mounts it, or shows why not. */
 export function ProductRoute({ product }: { product: ShellProduct }) {
-  const { navigation, history, productLoadFailed, retryProductLoad } = useShell();
+  const { navigation, history, productLoadFailed, retryProductLoad, gameSession } = useShell();
   const frame = useOutletContext<ProductHeaderContext | null>();
   const warmRestore = Boolean(frame?.presentedEntries.has(`${product.name}:${history.entryId()}`));
   const leaving = useSyncExternalStore(navigation.subscribe, navigation.leaving);
@@ -55,13 +57,45 @@ export function ProductRoute({ product }: { product: ShellProduct }) {
     }
     return notice;
   }
-  return (
+  const host = (
     <ProductHost
       key={product.name}
       product={product}
       module={load.module}
       warmRestore={warmRestore}
     />
+  );
+  return gameSession && product.name === GAME_PRODUCT ? (
+    <GameSessionGate session={gameSession}>{host}</GameSessionGate>
+  ) : (
+    host
+  );
+}
+
+function GameSessionGate({
+  session,
+  children,
+}: {
+  session: ReturnType<typeof createGameSession>;
+  children: React.ReactNode;
+}) {
+  const state = useSyncExternalStore(session.subscribe, session.snapshot);
+  const { t } = useShellLanguage();
+  if (state === "ready") return children;
+  if (state === "checking") return <ProductStartup product={GAME_PRODUCT} />;
+  const returnTo = location.pathname + location.search + location.hash;
+  return (
+    <section className="od-notice od:mx-auto od:max-w-xl od:py-16 od:text-center">
+      {state === "login" ? (
+        <a className="od:underline" href={gameLoginUrl(returnTo)}>
+          {t("Sign in with OpenDesign")}
+        </a>
+      ) : (
+        <button type="button" onClick={() => location.reload()}>
+          {t("Reload this page")}
+        </button>
+      )}
+    </section>
   );
 }
 

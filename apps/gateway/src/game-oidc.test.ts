@@ -36,8 +36,25 @@ const access = {
   authorization: "irrelevant",
   "x-forwarded-host": "ignored.invalid",
 };
-function fixture(reply: (request: Request) => Response = () => Response.json({ ok: true })) {
+function identity(local: string) {
+  return {
+    authenticated: true,
+    authMode: "oidc",
+    authMethod: "session_cookie",
+    user: { id: local, appUserId: "common", email: local + "@invalid.example" },
+    activeWorkspaceId: local,
+    workspaces: [{ id: local, externalWorkspaceId: "shared" }],
+  };
+}
+
+function fixture(
+  reply: (request: Request) => Response = () => Response.json({ ok: true }),
+  owner: unknown = identity("game"),
+) {
   const send = vi.fn<(request: Request) => Promise<Response>>(async (request: Request) => {
+    if (request.url === session.motionService + "/auth/me")
+      return Response.json(identity("motion"));
+    if (request.url === fixedGame + "/auth/me") return Response.json(owner);
     return reply(request);
   });
   const app = createGateway({ ...options, fetch: send });
@@ -69,7 +86,7 @@ it("enables OIDC only for the unsigned fixed Test pair and hides the internal se
   });
 });
 
-it.each(["login", "callback", "me", "session", "logout"])(
+it.each(["login", "callback", "silent-complete", "me", "session", "logout"])(
   "maps Game auth %s without Motion credentials",
   async (name) => {
     const { request, send } = fixture();
@@ -83,7 +100,9 @@ it.each(["login", "callback", "me", "session", "logout"])(
     expect(game.url).toBe(fixedGame + "/auth/" + name + query);
     expect(game.headers.get("cookie")).toBe("om_session=game-fixture");
     expect(game.headers.has("authorization")).toBe(false);
-    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(response.headers.get("x-frame-options")).toBe(
+      name === "silent-complete" ? "SAMEORIGIN" : "DENY",
+    );
   },
 );
 
@@ -133,14 +152,14 @@ it("preserves the AMR redirect, scopes callback state and rewrites local recover
     return new Response(null, {
       status: 302,
       headers: {
-        location: url.pathname === "/auth/login" ? idp : "/auth/login?prompt=login",
+        location: url.pathname === "/auth/login" ? idp : "/auth/silent-complete?od_sso=miss",
         "set-cookie": "om_oidc_tx=synthetic; Path=/auth; Secure",
       },
     });
   });
   expect((await request("/auth/game/login")).headers.get("location")).toBe(idp);
   const response = await request("/auth/game/callback");
-  expect(response.headers.get("location")).toBe("/auth/game/login?prompt=login");
+  expect(response.headers.get("location")).toBe("/auth/game/silent-complete?od_sso=miss");
   expect(response.headers.getSetCookie()).toEqual([
     "og_oidc_tx=synthetic; Secure; HttpOnly; Path=/auth/game",
   ]);
@@ -185,34 +204,53 @@ it.each([
   ["GET", "super-agent/chats"],
   ["POST", "super-agent/chats/c1/turn"],
   ["POST", "super-agent/chats/c1/stop"],
-] as const)(
-  "forwards %s %s with Game credentials and preserves the request",
-  async (method, path) => {
-    const { request, send } = fixture();
-    const data = method === "GET" ? undefined : '{"expectedRevision":"r1"}';
-    const suffix = path + "?q=x%2By&key=1&key=2";
-    const response = await request(
-      "/api/game/" + suffix,
-      method,
-      { ...access, "content-type": "application/json" },
-      data,
-    );
-    expect(response.status).toBe(200);
-    expect(send.mock.calls.map(([input]) => input.url)).toEqual([
-      fixedGame + "/cloud-api/" + suffix,
-    ]);
-    const game = send.mock.calls[0]![0];
-    expect(game.headers.get("cookie")).toBe("om_session=game-fixture");
-    expect(game.method).toBe(method);
-    expect(Object.fromEntries(game.headers)).toMatchObject({
-      origin: gameOrigin,
-      host: testHost,
-      "x-forwarded-host": testHost,
-      "x-forwarded-proto": "https",
-    });
-    expect(await game.text()).toBe(data ?? "");
-  },
-);
+] as const)("checks both owners before %s %s and preserves the request", async (method, path) => {
+  const { request, send } = fixture();
+  const data = method === "GET" ? undefined : '{"expectedRevision":"r1"}';
+  const suffix = path + "?q=x%2By&key=1&key=2";
+  const response = await request(
+    "/api/game/" + suffix,
+    method,
+    { ...access, "content-type": "application/json" },
+    data,
+  );
+  expect(response.status).toBe(200);
+  expect(send.mock.calls.map(([input]) => input.url)).toEqual([
+    fixedGame + "/auth/me",
+    session.motionService + "/auth/me",
+    fixedGame + "/cloud-api/" + suffix,
+  ]);
+  const motion = send.mock.calls[1]![0];
+  const game = send.mock.calls[2]![0];
+  expect(motion.headers.get("cookie")).toBe("om_session=motion-fixture");
+  expect(game.headers.get("cookie")).toBe("om_session=game-fixture");
+  expect(game.method).toBe(method);
+  expect(Object.fromEntries(game.headers)).toMatchObject({
+    origin: gameOrigin,
+    host: testHost,
+    "x-forwarded-host": testHost,
+    "x-forwarded-proto": "https",
+  });
+  expect(await game.text()).toBe(data ?? "");
+});
+
+it("refuses mismatched and incomplete identities before project or stream access", async () => {
+  const normal = identity("motion");
+  for (const owner of [
+    { ...normal, user: { ...normal.user, appUserId: "different" } },
+    { ...normal, user: { id: "motion" } },
+    { ...normal, workspaces: [{ id: "motion", externalWorkspaceId: "other" }] },
+    { ...normal, workspaces: [{ id: "motion" }] },
+    { ...normal, workspaces: [...normal.workspaces, ...normal.workspaces] },
+    { ...normal, activeWorkspaceId: "missing" },
+  ]) {
+    const { request, send } = fixture(undefined, owner);
+    for (const path of ["games/g1", "super-agent/chats/c1/events"]) {
+      expect((await request("/api/game/" + path)).status).toBe(403);
+    }
+    expect(send).toHaveBeenCalledTimes(4);
+  }
+});
 
 it("rejects foreign writes, duplicate credentials, task endpoints and unknown methods", async () => {
   const { request, send } = fixture();
@@ -232,7 +270,7 @@ it("rejects foreign writes, duplicate credentials, task endpoints and unknown me
   expect(send).not.toHaveBeenCalled();
 });
 
-it("forwards the first event before EOF and preserves the event cursor on reconnect", async () => {
+it("forwards the first event before EOF and rechecks both owners on reconnect", async () => {
   const cancel = vi.fn<() => void>();
   const { request, send } = fixture(
     () =>
@@ -257,7 +295,7 @@ it("forwards the first event before EOF and preserves the event cursor on reconn
     await reader.cancel();
   }
   expect(cancel).toHaveBeenCalledTimes(2);
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(6);
 });
 
 it("routes project preview URLs to Game on the isolated fixed preview host", async () => {
@@ -281,8 +319,10 @@ it("opens, saves and reopens a project through the cookies issued by the callbac
       headers.append("set-cookie", "om_oidc_tx=; Max-Age=0; Path=/auth");
       return new Response(null, { status: 302, headers });
     }
+    if (input.url === session.motionService + "/auth/me") return Response.json(identity("m"));
     if (input.headers.get("cookie") !== "om_session=game-fixture")
       return new Response(null, { status: 401 });
+    if (input.url === fixedGame + "/auth/me") return Response.json(identity("g"));
     if (input.url !== fixedGame + "/cloud-api/games/g1/remix-state")
       return new Response(null, { status: 404 });
     if (

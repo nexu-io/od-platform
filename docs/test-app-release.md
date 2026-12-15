@@ -127,6 +127,11 @@ Keep Motion's existing play paths. The gateway translates the isolated
 preview URL returned by Game main, preserving the revision and relative
 asset base. Do not serve executable preview content on the shell host.
 
+Check the two clients with the same QA identity in one browser. Open a Game
+project, save, reload, check the revision and play the preview. Repeat after
+switching accounts and workspaces. A different active external workspace
+requires a matching Game membership and selection before reads can resume.
+Check that sign-out invalidates Game and closes the old stream in every tab.
 Pilot tool callbacks and task execution require separate work.
 
 ### Feature intake

@@ -184,7 +184,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (oidc) isolatedPrefixes.push(gameCookiePrefix);
   const app = new Hono<GatewayEnv>(options.gameSigning ? { getPath: gamePath } : {});
   if (options.responseHeaderHosts?.size)
-    app.use(responseHeaders(options.responseHeaderHosts, registry.services?.auth));
+    app.use(responseHeaders(options.responseHeaderHosts, registry.services?.auth, !!oidc));
   const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);
   const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
   const controller =
