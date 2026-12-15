@@ -690,7 +690,7 @@ function holdChecks() {
   return { send, change, session, summary, project };
 }
 
-it.each(["summary", "project", "both", "wrong project", "failed project"])(
+it.each(["summary", "offline", "both", "wrong project", "failed project"])(
   "shares one startup request and gates the frame on both parallel results (%s)",
   async (outcome) => {
     stubLocation(editor);
@@ -721,7 +721,7 @@ it.each(["summary", "project", "both", "wrong project", "failed project"])(
         project.resolve(Response.json({ ok: false, projectId: "42" }));
       else if (outcome === "wrong project")
         project.resolve(Response.json({ ok: true, projectId: "other" }));
-      else if (outcome === "project") project.resolve(new Response(null, { status: 403 }));
+      else if (outcome === "offline") project.resolve(new Response(null, { status: 503 }));
       else project.resolve(opened());
       await result;
       expect(shell.session.snapshot().pair).toBe(outcome === "both" ? "matched" : "unavailable");
@@ -803,3 +803,52 @@ it.each([
     close();
   }
 });
+
+it.each([403, 404, 410])(
+  "offers recovery without mounting a denied project (%s)",
+  async (status) => {
+    stubLocation(editor);
+    const { send } = gateway("matched");
+    const { shell, close } = boot();
+    const { host, root } = renderFrame(shell);
+    try {
+      send
+        .mockImplementationOnce(async () => Response.json({ state: "matched" }))
+        .mockImplementationOnce(async () => Response.json(signedInPayload()))
+        .mockImplementationOnce(async () => Response.json({ ok: false }, { status }));
+      await shell.session.getAccount();
+      await vi.waitFor(() => expect(host.textContent).toContain("Could not open project"));
+      expect(host.querySelector("#od-main-content")).toBeNull();
+      expect(shell.session.snapshot().account.state).toBe("signed-in");
+      expect(host.querySelector("a")?.href).toBe(motionExit(mount, "/", editor));
+      const retry = host.querySelector("button");
+      expect(retry?.textContent).toBe("Retry");
+      retry?.click();
+      await vi.waitFor(() => expect(host.querySelector("#od-main-content")).not.toBeNull());
+      expect(send.mock.calls.filter(([url]) => url === openProject)).toHaveLength(2);
+    } finally {
+      root.unmount();
+      close();
+    }
+  },
+);
+
+it.each(["account_mismatch", "workspace_mismatch"])(
+  "honors a gateway %s on the project read",
+  async (state) => {
+    stubLocation(editor);
+    const { send } = gateway("matched");
+    const { shell, close } = boot();
+    try {
+      send
+        .mockImplementationOnce(async () => Response.json({ state: "matched" }))
+        .mockImplementationOnce(async () => Response.json(signedInPayload()))
+        .mockImplementationOnce(async () => Response.json({ state }, { status: 403 }));
+      await shell.session.getAccount();
+      expect(shell.session.snapshot().pair).toBe(state);
+      expect(shell.session.snapshot().account.state).toBe("unavailable");
+    } finally {
+      close();
+    }
+  },
+);

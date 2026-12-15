@@ -131,17 +131,17 @@ export function createSession(options: SessionOptions) {
     const unavailable = { ...accountState("unavailable"), pair: "unavailable" as const };
     if (stale()) return unavailable;
     const project = mounted.project(options.href());
-    const [summary, verified] = await Promise.all([
+    const [summary, access] = await Promise.all([
       api.summary(force, signal),
-      project === undefined || mounted.verifyProject(project, signal),
+      mounted.verifyProject(project, signal),
     ]);
-    if (signal.aborted || stale() || !verified || project !== mounted.project(options.href()))
+    if (signal.aborted || stale() || project !== mounted.project(options.href()))
       return unavailable;
-    return {
-      ...summary,
-      generation,
-      pair: summary.account.state === "signed-in" ? pair : "unavailable",
-    };
+    if (summary.account.state !== "signed-in")
+      return { ...summary, generation, pair: "unavailable" };
+    if (access !== "matched" && access !== "project_unavailable")
+      return { ...unavailable, pair: access };
+    return { ...summary, generation, pair: access };
   }
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
@@ -528,6 +528,7 @@ export function createSession(options: SessionOptions) {
       (!view.pair ||
         [
           "unavailable",
+          "project_unavailable",
           "logout_pending",
           "game_logout_pending",
           "workspace_mismatch",

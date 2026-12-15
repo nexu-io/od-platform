@@ -21,6 +21,7 @@ const states = [
 export type PairState =
   | (typeof states)[number]
   | "unavailable"
+  | "project_unavailable"
   | "logout_pending"
   | "game_logout_pending"
   | "continue"
@@ -266,16 +267,29 @@ export function createMountedSession(
     return editorProject(mount, href);
   }
 
-  async function verifyProject(id: string, signal: AbortSignal) {
+  async function verifyProject(id: string | undefined, signal: AbortSignal): Promise<PairState> {
+    if (id === undefined) return "matched";
     const endpoint = serviceEndpoint(product, "preview/open");
-    if (!endpoint || !id) return false;
+    if (!endpoint || !id) return "unavailable";
     const response = await requestService(endpoint + "?" + new URLSearchParams({ projectId: id }), {
       method: "POST",
       signal,
     });
-    if (response?.status !== 200) return false;
+    if (!response) return "unavailable";
     const body = await readResponse(response);
-    return isPlainObject(body) && body.ok === true && body.projectId === id;
+    if (
+      response.status === 403 &&
+      isPlainObject(body) &&
+      (body.state === "account_mismatch" || body.state === "workspace_mismatch")
+    )
+      return body.state;
+    if ([403, 404, 410].includes(response.status)) return "project_unavailable";
+    return response.status === 200 &&
+      isPlainObject(body) &&
+      body.ok === true &&
+      body.projectId === id
+      ? "matched"
+      : "unavailable";
   }
 
   function listen(invalidate: () => void, refresh: () => void) {
