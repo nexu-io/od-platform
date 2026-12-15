@@ -1,3 +1,5 @@
+import { observeMount } from "./request-observation.ts";
+import { fetchWithHost } from "./fetch-with-host.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
 import { invalidServicePath, laneSession, publicService } from "./lane-session.ts";
@@ -123,20 +125,29 @@ export function mountedService(
   send: ((request: Request) => Promise<Response>) | undefined,
   forward: (c: Context<GatewayEnv>) => Promise<Response>,
 ): MiddlewareHandler<GatewayEnv> {
-  const session = laneSession(mount, motionService, send);
+  const upstream = send ?? fetchWithHost;
   return async (c, next) => {
     const path = new URL(c.req.url).pathname;
     const service = motionServicePath(path, mount);
     const local = sessionRoute(path, mount);
     if (!service && !local) return next();
+    const trace = observeMount(c, service, local);
+    const session = laneSession(
+      mount,
+      motionService,
+      trace ? (request) => trace.probe(request, mount.gameService, upstream) : upstream,
+    );
     const result = await session(c.req.raw, service, local ?? "");
+    trace?.finishGate();
     if (result) {
       result.headers.set("X-Content-Type-Options", "nosniff");
       result.headers.set("X-Frame-Options", "DENY");
       result.headers.set("Referrer-Policy", "no-referrer");
       return result;
     }
-    const response = await forward(c);
+    const response = await (trace
+      ? trace.forward(c.req.raw, service?.startsWith("/auth/") ?? false, () => forward(c))
+      : forward(c));
     mountResponseCookies(response.headers, mount.mountBase, service, c.req.method);
     return response;
   };
