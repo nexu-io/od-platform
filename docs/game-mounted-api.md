@@ -28,47 +28,45 @@ country alternatives never select the market.
 
 These use `/cloud-api` except for readiness.
 
-| Method    | Path                                | Caller and purpose                                                                |
-| --------- | ----------------------------------- | --------------------------------------------------------------------------------- |
-| GET       | /healthz                            | Shell readiness check against /api/health/ready                                   |
-| GET       | /games                              | Gallery loads the guest or owner catalog                                          |
-| GET       | /games/external-feed                | Gallery loads external playable titles for guests and owners                      |
-| GET       | /games/runtime-config               | Publish picker reads the market and isolated preview origin, including for guests |
-| GET       | /games/market-trends                | Guest and owner discovery shows market data                                       |
-| GET       | /games/trend-board                  | Guest and owner discovery ranks titles                                            |
-| GET       | /games/community-feed               | Community page loads posts for guests and owners                                  |
-| GET       | /games/search                       | Gallery searches public games or the owner's catalog                              |
-| GET       | /games/interactions                 | Guest and owner cards load interaction totals                                     |
-| PUT       | /games/community-feed/:id/like      | Community page updates a like                                                     |
-| PUT       | /games/community-feed/:id/reactions | Community page toggles a reaction                                                 |
-| PUT       | /games/community-follows            | Community page saves followed topics                                              |
-| POST      | /games/random-trial                 | Trial picker selects public games for guests or owners from bounded JSON          |
-| POST      | /games                              | Composer starts a project                                                         |
-| GET       | /games/:id                          | Editor loads project metadata                                                     |
-| DELETE    | /games/:id                          | Project menu removes a project                                                    |
-| GET       | /games/:id/card                     | Gallery opens a public card or owner project                                      |
-| GET       | /games/:id/preview-url              | Player requests an isolated preview, restricted to templates for guests           |
-| GET       | /games/:id/load-status              | Player polls readiness                                                            |
-| POST      | /games/:id/load-reset               | Player retries loading                                                            |
-| POST      | /games/:id/update-meta              | Editor updates metadata                                                           |
-| POST      | /games/:id/remix                    | Remix dialog creates a copy                                                       |
-| GET       | /games/:id/remix-state              | Remix editor loads saved state                                                    |
-| POST      | /games/:id/remix-state              | Remix editor saves a revision                                                     |
-| POST      | /games/:id/play                     | Player records guest or owner play counts                                         |
-| POST      | /games/:id/reaction                 | Player records an owner reaction                                                  |
-| POST      | /games/:id/favorite                 | Player updates favorites                                                          |
-| GET       | /games/:id/tuning                   | Tuning panel loads settings                                                       |
-| PUT, POST | /games/:id/tuning/draft             | Tuning panel saves a draft                                                        |
-| POST      | /games/:id/tuning/commit            | Tuning panel applies the draft                                                    |
-| POST      | /games/:id/tuning/presets           | Tuning panel saves presets                                                        |
-| POST      | /games/:id/tuning/reset             | Tuning panel resets settings                                                      |
-| GET       | /games/:id/mechanic                 | Editor checks available mechanics                                                 |
-| POST      | /games/:id/mechanic-verify          | Editor runs a mechanics check                                                     |
-| GET       | /games/:id/handoff                  | Editor reads handoff state                                                        |
-| GET       | /games/:id/trailer                  | Trailer panel loads generation state                                              |
-| POST      | /games/:id/trailer                  | Trailer panel requests generation                                                 |
-| GET       | /games/:id/files                    | Artifact browser lists files for a revision                                       |
-| POST      | /games/model-preview-ticket         | Model viewer requests the separate frame and signed download                      |
+| Method | Path                                | Caller and purpose                                                                |
+| ------ | ----------------------------------- | --------------------------------------------------------------------------------- |
+| GET    | /healthz                            | Shell readiness check against /api/health/ready                                   |
+| GET    | /games                              | Gallery loads the guest or owner catalog                                          |
+| GET    | /games/external-feed                | Gallery loads external playable titles for guests and owners                      |
+| GET    | /games/runtime-config               | Publish picker reads the market and isolated preview origin, including for guests |
+| GET    | /games/market-trends                | Guest and owner discovery shows market data                                       |
+| GET    | /games/trend-board                  | Guest and owner discovery ranks titles                                            |
+| GET    | /games/community-feed               | Community page loads posts for guests and owners                                  |
+| GET    | /games/search                       | Gallery searches public games or the owner's catalog                              |
+| GET    | /games/interactions                 | Guest and owner cards load interaction totals                                     |
+| PUT    | /games/community-feed/:id/like      | Community page updates a like                                                     |
+| PUT    | /games/community-feed/:id/reactions | Community page toggles a reaction                                                 |
+| PUT    | /games/community-follows            | Community page saves followed topics                                              |
+| POST   | /games/random-trial                 | Trial picker selects public games for guests or owners from bounded JSON          |
+| POST   | /games                              | Composer starts a project                                                         |
+| GET    | /games/:id                          | Editor loads project metadata                                                     |
+| DELETE | /games/:id                          | Project menu removes a project                                                    |
+| GET    | /games/:id/card                     | Gallery opens a public card or owner project                                      |
+| GET    | /games/:id/preview-url              | Player requests an isolated preview, restricted to templates for guests           |
+| GET    | /games/:id/load-status              | Player polls readiness                                                            |
+| POST   | /games/:id/load-reset               | Player retries loading                                                            |
+| POST   | /games/:id/remix                    | Remix dialog creates a copy                                                       |
+| GET    | /games/:id/remix-state              | Remix editor loads saved state                                                    |
+| POST   | /games/:id/remix-state              | Remix editor saves a revision                                                     |
+| POST   | /games/:id/play                     | Player records guest or owner play counts                                         |
+| POST   | /games/:id/reaction                 | Player records an owner reaction                                                  |
+| POST   | /games/:id/favorite                 | Player updates favorites                                                          |
+| GET    | /games/:id/tuning                   | Tuning panel loads settings                                                       |
+| PUT    | /games/:id/tuning/draft             | Tuning panel saves a draft                                                        |
+| POST   | /games/:id/tuning/commit            | Tuning panel applies the draft                                                    |
+| POST   | /games/:id/tuning/reset             | Tuning panel resets settings                                                      |
+| GET    | /games/:id/mechanic                 | Editor checks available mechanics                                                 |
+| POST   | /games/:id/mechanic-verify          | Editor runs a mechanics check                                                     |
+| GET    | /games/:id/handoff                  | Editor reads handoff state                                                        |
+| GET    | /games/:id/trailer                  | Trailer panel loads generation state                                              |
+| POST   | /games/:id/trailer                  | Trailer panel requests generation                                                 |
+| GET    | /games/:id/files                    | Artifact browser lists files for a revision                                       |
+| POST   | /games/model-preview-ticket         | Model viewer requests the separate frame and signed download                      |
 
 ## Chat and generation
 
@@ -149,5 +147,8 @@ fixed Game service receives requests, including for historical chat artifacts.
 Game applies its publication and credential checks. Keep request bodies out of logs.
 
 The gateway does not serve raw files, ZIPs, model binaries, asset versions or export
-streams. Game must issue scoped download URLs. Desktop launch and local file roots
+streams. Game issues a single-object export URL and a separate proof valid for
+60 seconds in the owner-only JSON report. The browser sends the proof in
+`X-Game-Export-Proof` directly to storage. Keep both fields out of logs.
+The report always has `Cache-Control: private, no-store`. Desktop launch and local file roots
 stay outside this contract.

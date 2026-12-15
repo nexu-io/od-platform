@@ -910,6 +910,12 @@ it.each([
   ["GET", "super-agent/file-content?raw=0&raw=1"],
   ["GET", "games/g1/export?report=1&report=0"],
   ["GET", "games/g1/export"],
+  ["GET", "games/g1/export?format=zip&revision=r1"],
+  ["GET", "games/g1/export?report=0"],
+  ["POST", "games/g1/export?report=1"],
+  ["POST", "games/g1/update-meta"],
+  ["POST", "games/g1/tuning/draft"],
+  ["POST", "games/g1/tuning/presets"],
   ["GET", "assets/a/versions/v/file"],
   ["GET", "exports/e/download"],
   ["GET", "model-catalog/kit-preview/a/b.png"],
@@ -1083,13 +1089,20 @@ it("passes model details and scoped download references as private JSON only", a
   for (const [path, method, payload] of [
     ["models/catalog?refresh=1", "GET", { models }],
     ["games/model-preview-ticket", "POST", { frameUrl, downloadUrl }],
-    ["games/g1/export?report=1", "GET", { downloadUrl }],
+    [
+      "games/g1/export?report=1&revision=r1&format=zip&bundle=es2017&ctaText=Play%20now",
+      "GET",
+      { downloadUrl, downloadProof: "fixture" },
+    ],
   ] as const) {
     const route = "/api/game/" + path;
-    const { request, send } = fixture(() => Response.json(payload));
+    const { request, send } = fixture(() =>
+      Response.json(payload, { headers: { "cache-control": "public" } }),
+    );
     expect((await request(route, method, { origin: gameOrigin })).status).toBe(401);
     const result = await request(route, method, jsonHeaders);
     expect(await result.json()).toEqual(payload);
+    expect(send.mock.calls.at(-1)![0].url.endsWith("/" + path)).toBe(true);
     expect(result.headers.get("cache-control")).toBe("private, no-store");
     expect(send).toHaveBeenCalledTimes(3);
     const binary = fixture(

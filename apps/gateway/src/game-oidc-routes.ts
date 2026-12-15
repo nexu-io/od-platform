@@ -23,7 +23,7 @@ function validLogin(params: URLSearchParams) {
 const apiRoutes = [
   /^GET \/(?:games|agent-runtimes|settings\/agents|super-agent\/chats)$/u,
   /^GET \/games\/[\w~-]+(?:\/(?:card|preview-url|tuning|remix-state|files|handoff|trailer|load-status|mechanic))?$/u,
-  /^POST \/games(?:\/[\w~-]+\/(?:update-meta|remix|remix-state|tuning\/(?:draft|commit|presets|reset)|load-reset|play|reaction|favorite))?$/u,
+  /^POST \/games(?:\/[\w~-]+\/(?:remix|remix-state|tuning\/(?:commit|reset)|load-reset|play|reaction|favorite))?$/u,
   /^PUT \/games\/[\w~-]+\/tuning\/draft$/u,
   /^DELETE \/games\/[\w~-]+$/u,
   /^GET \/super-agent\/chats\/[\w~-]+(?:\/events)?$/u,
