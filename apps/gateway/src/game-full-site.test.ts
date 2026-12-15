@@ -108,6 +108,9 @@ it("defaults off and requires a mounted, distinct, bare HTTP(S) origin", () => {
     "bad",
     "ftp://game",
     mount.exitOrigin,
+    "http://opengame-ogsd.powerformer.net",
+    "https://opengame-ogsd.powerformer.net.",
+    "http://opengame-ogsd.powerformer.net.:4173",
     "https://user@game",
     "http://game/",
     "http://game?q",
@@ -184,7 +187,11 @@ it("preserves the mounted listener output and forwards only the complementary ro
     expect((await on.read(path)).data.toString()).toBe(path);
   }
   on.drain();
-  expect((await on.read("/")).status).toBe(503);
+  for (const headers of [undefined, upgradeHeaders]) {
+    const result = await on.read("/", "GET", headers);
+    expect(result.status).toBe(503);
+    expect(result.headers.connection).toBe("close");
+  }
 });
 
 it("rejects ambiguous ownership before forwarding and retains mounted service checks", async () => {
@@ -197,6 +204,11 @@ it("rejects ambiguous ownership before forwarding and retains mounted service ch
     "/motion%2F_svc",
     "/motion%255c_svc",
     "/a/../motion",
+    "/foo/a%2fb/../../%6dotion",
+    "/foo/a%2fb/../../%6dotion/_svc/api/projects",
+    "/foo/a%5cb/../../%6dotion/_svc/mcp",
+    "/foo/a%2fb/../../.well-known/oauth-authorization-server/%6dotion/_svc",
+    "/foo/a%252fb/../../%256dotion/_shell/session",
     "/a/%2e%2e/MOTION",
     "/motion/../auth",
     "/motion//_svc",
@@ -225,8 +237,14 @@ it("preserves the raw target and public origin, isolating Motion cookies", async
     "x-forwarded-host": "untrusted",
     "x-forwarded-proto": "http",
     forwarded: "host=untrusted",
+    "cf-connecting-ipv6": "untrusted",
+    "x-original-host": "untrusted",
+    "x-host": "untrusted",
+    "x-client-ip": "untrusted",
+    "true-client-ip": "untrusted",
     range: "bytes=2-4",
   });
+  expect(response.data.toString()).not.toContain("untrusted");
   expect(JSON.parse(response.data.toString())).toEqual([
     "PATCH",
     path,
@@ -244,12 +262,15 @@ const reflectIp: RequestListener = (req, res) =>
   res.end(JSON.stringify([req.headers["x-forwarded-for"], req.headers["x-real-ip"]]));
 
 it("pins ingress, ALB and Cloudflare positions before replacing both client IP headers", async () => {
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
   const { read } = await fixture(reflectIp);
   const valid = "192.0.2.10, 203.0.113.7, 10.0.0.2";
   for (const [chain, reported, expected] of [
     ["198.51.100.8, " + valid, "192.0.2.10", "192.0.2.10"],
     ["198.51.100.9, 192.0.2.10, 2001:db8:1::2, ::ffff:10.0.1.2", undefined, "192.0.2.10"],
     ["2001:db8::5, 203.0.113.2, 10.0.1.1", "2001:0db8::5", "2001:db8::5"],
+    ["::ffff:c000:20a, 203.0.113.7, 10.0.0.2", "192.0.2.10", "192.0.2.10"],
+    [valid, "::ffff:192.0.2.10", "192.0.2.10"],
     [valid, "192.0.2.11", "0.0.0.0"],
     ["192.0.2.10, 10.0.0.1, 203.0.113.2", undefined, "0.0.0.0"],
     ["192.0.2.10, 203.0.113.2, 10.0.2.2", undefined, "0.0.0.0"],
@@ -266,6 +287,12 @@ it("pins ingress, ALB and Cloudflare positions before replacing both client IP h
     });
     expect(JSON.parse(result.data.toString())).toEqual([expected, expected]);
   }
+  expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
+    Array.from({ length: 8 }, (_, index) => ({
+      event: "game_unknown_client_ip",
+      total: index + 1,
+    })),
+  );
   const direct = await fixture(reflectIp, true, false, "10.0.0.0/8");
   const result = await direct.read("/", "GET", { "x-forwarded-for": valid });
   expect(JSON.parse(result.data.toString())).toEqual(["0.0.0.0", "0.0.0.0"]);
@@ -352,6 +379,84 @@ it("delivers SSE events independently and cancels upstream on disconnect", async
   response.destroy();
   await closed.promise;
   expect(timeout).toHaveBeenCalledWith(3_600_000, expect.any(Function));
+});
+
+const upgradeHeaders = { connection: "Upgrade", upgrade: "websocket" };
+
+it("closes the pending upstream when the client leaves before the handshake", async () => {
+  const received = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<ServerResponse>();
+  const { start } = await fixture((_req, res) => {
+    res.once("close", () => closed.resolve(res));
+    received.resolve();
+  });
+  const req = start("/room", "GET", upgradeHeaders);
+  const disconnected = once(req, "error");
+  req.end();
+  await received.promise;
+  req.destroy();
+  const [upstream] = await Promise.all([closed.promise, disconnected]);
+  expect(upstream.destroyed).toBe(true);
+});
+
+it("cancels a streaming handshake rejection when the client leaves", async () => {
+  const closed = Promise.withResolvers<ServerResponse>();
+  const { start } = await fixture((_req, res) => {
+    res.once("close", () => closed.resolve(res));
+    res.writeHead(403).write("denied");
+  });
+  const req = start("/room", "GET", upgradeHeaders);
+  const received = once(req, "response");
+  req.end();
+  const [response] = (await received) as [IncomingMessage];
+  response.destroy();
+  expect((await closed.promise).destroyed).toBe(true);
+});
+
+it("rejects framed and non-GET upgrades locally and keeps subsequent HTTP requests independent", async () => {
+  const seen: string[] = [];
+  const { read } = await fixture((req, res) => {
+    seen.push(req.url ?? "");
+    res.end("ok");
+  });
+  for (const [method, extra] of [
+    ["GET", { "content-length": "0" }],
+    ["GET", { "content-length": "50" }],
+    ["GET", { "transfer-encoding": "chunked" }],
+    ["POST", {}],
+  ] as const) {
+    const rejected = await read("/room", method, { ...upgradeHeaders, ...extra });
+    expect(rejected.status).toBe(400);
+    expect(rejected.headers.connection).toBe("close");
+  }
+  const ordinary = await read("/ordinary");
+  expect(ordinary.data.toString()).toBe("ok");
+  expect(seen).toEqual(["/ordinary"]);
+});
+
+it("keeps refused upgrades out of the ordinary HTTP socket pool", async () => {
+  const ports: number[] = [];
+  const { read } = await fixture((req, res) => {
+    ports.push(req.socket.remotePort ?? 0);
+    res.writeHead(req.headers.upgrade ? 403 : 200).end();
+  });
+  await read("/ordinary");
+  expect((await read("/room", "GET", upgradeHeaders)).status).toBe(403);
+  expect((await read("/ordinary")).status).toBe(200);
+  expect(ports[1]).not.toBe(ports[0]);
+  expect(ports[1]).not.toBe(ports[2]);
+});
+
+it("classifies mixed-case SSE media types consistently", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const { read } = await fixture(
+    (_req, res) =>
+      res.writeHead(200, { "Content-Type": "Text/Event-Stream ; charset=utf-8" }).end(),
+    true,
+    true,
+  );
+  await read("/events");
+  expect(log.mock.calls.flat().map(String).join(" ")).toContain('"route_group":"stream"');
 });
 
 it("upgrades Game sockets, preserves early frames, passes traffic both ways and closes on shutdown", async () => {

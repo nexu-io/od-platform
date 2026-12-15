@@ -114,13 +114,15 @@ export function noteProxyTarget(c: Context, product: string) {
   if (facts) facts.backend = proxyBackend(product);
 }
 
+const eventStream = /^text\/event-stream(?:\s*;|$)/iu;
+
 export function noteGameForward(response: ServerResponse, upstream: IncomingMessage | null) {
   const facts = pending.get(response);
   if (!facts) return false;
   facts.backend = proxyBackend(GAME_PRODUCT);
   facts.surface = GAME_PRODUCT;
   facts.intent.product = GAME_PRODUCT;
-  facts.stream = upstream?.headers["content-type"]?.startsWith("text/event-stream") ?? false;
+  facts.stream = eventStream.test(upstream?.headers["content-type"] ?? "");
   facts.upstreamStatus = upstream?.statusCode ?? null;
   facts.upstreamFailed = !upstream;
   return true;
@@ -129,9 +131,7 @@ export function noteGameForward(response: ServerResponse, upstream: IncomingMess
 export function noteUpstreamResponse(c: Context, upstream: Response | null) {
   const facts = pending.get(c.env?.outgoing);
   if (facts) {
-    facts.stream = /^text\/event-stream(?:\s*;|$)/iu.test(
-      upstream?.headers.get("content-type") ?? "",
-    );
+    facts.stream = eventStream.test(upstream?.headers.get("content-type") ?? "");
     facts.upstreamStatus = upstream?.status ?? null;
     facts.upstreamFailed = upstream === null;
   }

@@ -484,7 +484,8 @@ export function readGameFullSite(mount: ReturnType<typeof readMotionMount>) {
     !upstream ||
     !["http:", "https:"].includes(upstream.protocol) ||
     upstream.origin !== origin ||
-    origin === mount.exitOrigin
+    upstream.hostname.replace(/\.+$/u, "") ===
+      new URL(mount.exitOrigin).hostname.replace(/\.+$/u, "")
   )
     throw new Error("OD_GAME_FULL_SITE_URL requires a Motion mount and an internal HTTP(S) origin");
   return {

@@ -28,17 +28,23 @@ function route(target: string, mount: MotionMount) {
   if (!target.startsWith("/") || target.includes("#")) return "invalid";
   const raw = target.split("?", 1)[0] ?? "";
   const original = owner(raw, mount);
-  let path = raw;
+  let candidates = new Set([raw]);
   for (let depth = 0; depth < 5; depth++) {
-    const normalized = posix.normalize(path.replaceAll("\\", "/"));
-    const canonical = owner(normalized.toLowerCase(), mount);
-    if (canonical !== original || (original !== "upstream" && normalized !== path))
-      return "invalid";
-    const decoded = path.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16)),
-    );
-    if (decoded === path) return original;
-    path = decoded;
+    const next = new Set<string>();
+    for (const path of candidates) {
+      const normalized = posix.normalize(path.replaceAll("\\", "/"));
+      if (original !== "upstream" && normalized !== path) return "invalid";
+      // Removing dot segments before decoding can discard an encoded separator.
+      for (const variant of path === normalized ? [path] : [path, normalized]) {
+        if (owner(variant.toLowerCase(), mount) !== original) return "invalid";
+        const decoded = variant.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
+          String.fromCharCode(Number.parseInt(hex, 16)),
+        );
+        if (decoded !== variant) next.add(decoded);
+      }
+    }
+    if (!next.size) return original;
+    candidates = next;
   }
   return "invalid";
 }
@@ -70,7 +76,10 @@ function inRange(ip: string | undefined, ranges: BlockList) {
 function canonicalIp(ip: string | undefined) {
   if (!ip || ip.includes("%")) return;
   if (isIP(ip) === 4) return ip;
-  if (isIP(ip) === 6) return new SocketAddress({ address: ip, family: "ipv6" }).address;
+  if (isIP(ip) === 6) {
+    const address = new SocketAddress({ address: ip, family: "ipv6" }).address;
+    return address.replace(/^::ffff:(?=\d+\.)/u, "");
+  }
 }
 
 function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
@@ -93,23 +102,31 @@ function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
   return client;
 }
 
-function gameHeaders(
-  request: IncomingMessage,
-  origin: URL,
-  upgrade: boolean,
-  trusted: Site["trusted"],
-) {
+const proxyHeaders = new Set([
+  "forwarded",
+  "expect",
+  "cf-connecting-ip",
+  "cf-connecting-ipv6",
+  "cf-pseudo-ipv4",
+  "true-client-ip",
+  "x-original-host",
+  "x-host",
+  "x-client-ip",
+  "x-original-forwarded-for",
+  "x-cluster-client-ip",
+  "x-proxyuser-ip",
+  "x-original-url",
+  "x-rewrite-url",
+]);
+
+function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip: string) {
   const headers = endToEnd(request);
   for (const key of Object.keys(headers))
-    if (key.startsWith("x-forwarded-") || key === "forwarded" || key === "expect")
-      delete headers[key];
+    if (key.startsWith("x-forwarded-") || proxyHeaders.has(key)) delete headers[key];
   headers.host = origin.host;
   headers["x-forwarded-host"] = origin.host;
   headers["x-forwarded-proto"] = "https";
   headers["x-forwarded-port"] = origin.port || "443";
-  const ip = clientIp(request, trusted) ?? "0.0.0.0";
-  delete headers["cf-connecting-ip"];
-  delete headers["true-client-ip"];
   headers["x-forwarded-for"] = ip;
   headers["x-real-ip"] = ip;
   const cookies = request.headers.cookie
@@ -118,6 +135,7 @@ function gameHeaders(
   if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
   else delete headers.cookie;
   if (upgrade) {
+    delete headers["content-length"];
     headers.connection = "Upgrade";
     headers.upgrade = "websocket";
   } else if (request.headers["transfer-encoding"]) headers["transfer-encoding"] = "chunked";
@@ -125,6 +143,13 @@ function gameHeaders(
 }
 
 function tunnel(client: Socket, head: Buffer, peer: Duplex, reply: IncomingMessage, data: Buffer) {
+  peer.on("error", () => client.destroy());
+  if (client.destroyed || !client.writable) {
+    peer.destroy();
+    return;
+  }
+  client.once("close", () => peer.destroy());
+  peer.once("close", () => client.destroy());
   const headers = endToEnd(reply);
   const lines = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const [key, values] of Object.entries(headers))
@@ -132,9 +157,6 @@ function tunnel(client: Socket, head: Buffer, peer: Duplex, reply: IncomingMessa
   client.write(lines.join("\r\n") + "\r\n\r\n", "latin1");
   client.write(data);
   peer.write(head);
-  client.once("close", () => peer.destroy());
-  peer.once("error", () => client.destroy());
-  peer.once("close", () => client.destroy());
   client.pipe(peer).pipe(client);
 }
 
@@ -144,14 +166,21 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
   const send = secure ? httpsRequest : httpRequest;
   const hostname = upstream.hostname.replace(/^\[|\]$/gu, "");
   const sockets = new Set<Socket>();
+  let unknownIpTotal = 0;
 
   function forward(request: IncomingMessage, response: ServerResponse, head?: Buffer) {
     const started = performance.now();
     const client = request.socket;
+    const ip = clientIp(request, trusted) ?? "0.0.0.0";
+    if (ip === "0.0.0.0") {
+      unknownIpTotal++;
+      console.warn(JSON.stringify({ event: "game_unknown_client_ip", total: unknownIpTotal }));
+    }
     const outbound = send(upstream, {
       path: request.url,
       method: request.method,
-      headers: gameHeaders(request, origin, !!head, trusted),
+      headers: gameHeaders(request, origin, !!head, ip),
+      ...(head && { agent: false }),
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     });
     let reply: IncomingMessage | null = null;
@@ -167,7 +196,18 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
         }),
       );
     }
+    let closed = false;
+    let failed = false;
+    function cleanup() {
+      if (closed) return;
+      closed = true;
+      if (!reply?.complete || !outbound.writableFinished) outbound.destroy();
+      if (!reply?.complete) reply?.destroy();
+      record();
+    }
     function fail() {
+      if (closed || failed || response.destroyed || response.writableEnded) return;
+      failed = true;
       if (response.headersSent) response.destroy();
       else response.writeHead(502).end("Bad Gateway");
     }
@@ -182,24 +222,35 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
     });
     outbound.once("close", () => clearTimeout(connectTimer));
     outbound.setTimeout(idleMs, () => outbound.destroy(new Error("Game idle timeout")));
-    outbound.once("error", fail);
-    request.once("error", () => outbound.destroy());
-    response.once("close", () => {
-      if (!reply?.complete || !outbound.writableFinished) outbound.destroy();
-      if (!reply?.complete) reply?.destroy();
-      record();
-    });
+    outbound.on("error", fail);
+    request.on("error", () => outbound.destroy());
+    response.on("error", () => response.destroy());
+    response.once("close", cleanup);
     outbound.once("response", (incoming) => {
+      incoming.on("error", () => response.destroy());
+      if (closed || failed || client.destroyed || !client.writable) {
+        incoming.destroy();
+        return;
+      }
       reply = incoming;
       noteGameForward(response, reply);
       response.sendDate = false;
       response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming));
       response.flushHeaders();
-      incoming.once("error", () => response.destroy());
       incoming.pipe(response);
     });
     if (head) {
+      const disconnect = () => client.destroy();
+      client.once("end", disconnect);
+      client.once("close", cleanup);
       outbound.once("upgrade", (incoming, peer, data) => {
+        if (closed || failed || client.destroyed || !client.writable) {
+          peer.destroy();
+          return;
+        }
+        client.off("end", disconnect);
+        client.off("close", cleanup);
+        response.off("close", cleanup);
         reply = incoming;
         response.detachSocket(client);
         record();
@@ -215,15 +266,21 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
       const destination = route(request.url ?? "", mount);
       if (destination === "invalid") response.writeHead(400).end();
       else if (destination !== "upstream") return false;
-      else if (draining()) response.writeHead(503).end();
+      else if (draining()) response.writeHead(503, { Connection: "close" }).end();
       else forward(request, response);
       return true;
     },
     upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
       const client = request.socket;
       client.on("error", () => client.destroy());
+      if (draining()) {
+        socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+        return;
+      }
       if (
-        draining() ||
+        request.method !== "GET" ||
+        request.headers["content-length"] !== undefined ||
+        request.headers["transfer-encoding"] !== undefined ||
         route(request.url ?? "", mount) !== "upstream" ||
         request.headers.upgrade?.toLowerCase() !== "websocket"
       ) {
