@@ -242,19 +242,47 @@ it.each([
   expect(await game.text()).toBe(data ?? "");
 });
 
-it("refuses mismatched and incomplete identities before project or stream access", async () => {
+it.each([
+  ["different", "shared", "account_mismatch"],
+  ["different", "other", "account_mismatch"],
+  ["common", "other", "workspace_mismatch"],
+])(
+  "classifies owner %s and workspace %s before dispatch",
+  async (appUserId, externalWorkspaceId, code) => {
+    const game = identity("game");
+    const { request, send } = fixture(undefined, {
+      ...game,
+      user: { ...game.user, appUserId },
+      workspaces: [{ id: "game", externalWorkspaceId }],
+    });
+    for (const path of [
+      "/auth/game/me",
+      "/api/game/games/g1",
+      "/api/game/super-agent/chats/c1/events",
+    ]) {
+      const result = await request(path);
+      expect(result.status).toBe(403);
+      expect(await result.json()).toEqual({ code, error: code });
+      expect(result.headers.get("cache-control")).toBe("private, no-store");
+      expect(result.headers.getSetCookie()).toEqual([]);
+    }
+    expect(send).toHaveBeenCalledTimes(6);
+  },
+);
+
+it("refuses incomplete identities before project or stream access", async () => {
   const normal = identity("motion");
   for (const owner of [
-    { ...normal, user: { ...normal.user, appUserId: "different" } },
     { ...normal, user: { id: "motion" } },
-    { ...normal, workspaces: [{ id: "motion", externalWorkspaceId: "other" }] },
     { ...normal, workspaces: [{ id: "motion" }] },
     { ...normal, workspaces: [...normal.workspaces, ...normal.workspaces] },
     { ...normal, activeWorkspaceId: "missing" },
   ]) {
     const { request, send } = fixture(undefined, owner);
     for (const path of ["games/g1", "super-agent/chats/c1/events"]) {
-      expect((await request("/api/game/" + path)).status).toBe(403);
+      const result = await request("/api/game/" + path);
+      expect(result.status).toBe(403);
+      expect(await result.json()).toEqual({ code: "FORBIDDEN", error: "FORBIDDEN" });
     }
     expect(send).toHaveBeenCalledTimes(4);
   }
