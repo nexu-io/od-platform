@@ -442,3 +442,28 @@ export function readGameSigning() {
     end: process.env.OD_GAME_SIGNING_END,
   };
 }
+
+export function readMotionMount() {
+  const mountBase = process.env.OD_MOUNT_BASE;
+  const servicePrefix = process.env.OD_SERVICE_PREFIX;
+  const shellAssetPrefix = process.env.OD_SHELL_ASSET_PREFIX;
+  const exitOrigin = process.env.OD_EXIT_ORIGIN;
+  const gameService = process.env.OD_GAME_SERVICE_URL;
+  if (![mountBase, servicePrefix, shellAssetPrefix, exitOrigin, gameService].some(Boolean)) return;
+  if (
+    mountBase !== "/motion" ||
+    servicePrefix !== "/motion/_svc" ||
+    shellAssetPrefix !== "/motion/_shell" ||
+    !exitOrigin ||
+    !exitOrigin.startsWith("https://") ||
+    URL.parse(exitOrigin)?.origin !== exitOrigin
+  )
+    throw new Error("Motion mount requires all three Motion paths and an HTTPS exit origin");
+  if (
+    !gameService ||
+    !/^https?:\/\//u.test(gameService) ||
+    URL.parse(gameService)?.origin !== gameService
+  )
+    throw new Error("OD_GAME_SERVICE_URL must be an internal HTTP(S) origin");
+  return { mountBase, servicePrefix, shellAssetPrefix, exitOrigin, gameService };
+}

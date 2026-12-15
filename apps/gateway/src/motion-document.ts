@@ -120,13 +120,14 @@ export function motionDocumentHead(
     return "mismatch" as const;
   }
   const { release, host } = snapshot;
-  const base = motionReleaseBase(release.version, app);
+  const prefix = registry.shellAssetPrefix ?? "";
+  const base = prefix + motionReleaseBase(release.version, app);
   const url = (file: string) => base + file;
   const map = {
     imports: { [releaseEntry(app)]: url(release.entry) },
     scopes: {
       [base]: Object.fromEntries(
-        Object.entries(host.imports).map(([name, asset]) => [name, asset.url]),
+        Object.entries(host.imports).map(([name, asset]) => [name, prefix + asset.url]),
       ),
     },
   };
@@ -159,7 +160,7 @@ export function motionDocumentHead(
     (route === "explore" || route === "editor")
   ) {
     for (const { names, url: href } of host.startup) {
-      if (names.some((name) => Object.hasOwn(release.shared, name))) preload.add(href);
+      if (names.some((name) => Object.hasOwn(release.shared, name))) preload.add(prefix + href);
     }
     if (route === "explore" && graph.modules.length <= graph.preload.length + 2) {
       for (const file of graph.modules) preload.add(url(file));
@@ -167,7 +168,7 @@ export function motionDocumentHead(
   } else if (app === MOTION_PRODUCT && inApp && route === "explore") {
     for (const name of EXPLORE_SHARED_HINTS) {
       const { url: href } = host.imports[name];
-      if (Object.hasOwn(release.shared, name)) preload.add(href);
+      if (Object.hasOwn(release.shared, name)) preload.add(prefix + href);
     }
   }
 

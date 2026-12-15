@@ -219,9 +219,13 @@ export async function renderDocument(
     const shell = `<div data-od-startup="${product}"${route}>${loading.html}</div>`;
     html = html.replace(ROOT, () => `<div id="root">${shell}</div>`);
   }
+  const prefix = registry.shellAssetPrefix;
+  const assets = (markup: string) =>
+    prefix ? markup.replace(/(\b(?:src|href)=["'])\/assets\//gu, `$1${prefix}/assets/`) : markup;
+  const hints = assets(links.join(""));
   return {
-    html: html.replace("</head>", () => `${settings}${offers}${links.join("")}${css}</head>`),
-    preload,
+    html: assets(html).replace("</head>", () => `${settings}${offers}${hints}${css}</head>`),
+    preload: prefix ? preload.map((path) => prefix + path) : preload,
     unavailable: false,
     importMapHash: map && createHash("sha256").update(map).digest("base64"),
   };

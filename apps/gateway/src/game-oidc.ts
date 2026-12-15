@@ -20,7 +20,7 @@ const publicReads = new Set([
   "/cloud-api/agent-runtimes",
 ]);
 
-function identity(value: unknown) {
+export function oidcIdentity(value: unknown) {
   if (!isRecord(value) || typeof value.authenticated !== "boolean") return failure(503);
   if (!value.authenticated) return failure(401);
   if (
@@ -84,7 +84,7 @@ async function readIdentity(send: Send, service: string, cookie: string, signal:
     await response.body?.cancel();
     return failure([401, 403].includes(response.status) ? response.status : 503);
   }
-  return identity(await boundedJson(response, 65536)) ?? failure(403);
+  return oidcIdentity(await boundedJson(response, 65536)) ?? failure(403);
 }
 
 async function verifyOwner(
