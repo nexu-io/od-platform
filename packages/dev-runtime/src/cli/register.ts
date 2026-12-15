@@ -26,6 +26,11 @@ const trackingOwners = new Map([
 ]);
 type Claims = { owner: string | null; path: string }[];
 
+function foreignTrackingId(id: string, product: string) {
+  const owner = trackingOwners.get(id);
+  return owner !== undefined && owner !== product;
+}
+
 function normalized(path: string) {
   return path.toLowerCase().replace(/\/+$/, "") || "/";
 }
@@ -171,18 +176,12 @@ function generate(root: string, products: Registration[]) {
   }
   for (const product of products) {
     if (names.has(product.name)) throw new Error(`name conflict: ${product.name}`);
-    if (ids.has(product.appId) || trackingOwners.has(product.appId))
+    if (ids.has(product.appId) || foreignTrackingId(product.appId, product.name))
       throw new Error(`appId conflict: ${product.appId}`);
     if (packages.has(product.pin.package))
       throw new Error(`package conflict: ${product.pin.package}`);
-    const { sourceProduct, ...aliases } = product.aliases;
-    const identities = [product.name, product.appId, ...Object.values(aliases)];
-    const reservedAlias = identities.find((id) => trackingOwners.has(id));
-    if (reservedAlias) throw new Error(`identity conflict: ${reservedAlias}`);
-    const sourceOwner = trackingOwners.get(sourceProduct);
-    if (sourceOwner && sourceOwner !== product.name)
-      throw new Error(`identity conflict: ${sourceProduct}`);
-    for (const value of [...identities, sourceProduct]) {
+    for (const value of [product.name, product.appId, ...Object.values(product.aliases)]) {
+      if (foreignTrackingId(value, product.name)) throw new Error(`identity conflict: ${value}`);
       if (owners.has(value) && owners.get(value) !== product.name)
         throw new Error(`identity conflict: ${value}`);
       owners.set(value, product.name);

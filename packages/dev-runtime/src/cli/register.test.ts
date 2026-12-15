@@ -117,7 +117,10 @@ it("rejects duplicate App IDs, alias collisions and unrelated products claiming 
   write("products/alpha/product.json", alpha);
   write("compose/apps.generated.json", generateRegistration(root));
   expect(() => draft({ ...game, appId: alpha.appId })).toThrow("appId conflict");
-  for (const od_origin of ["alpha", "motion", "opengame", "api"])
+  expect(draft({ ...game, aliases: { ...game.aliases, od_origin: "opengame" } })).toMatchObject({
+    after: { apps: { game: { od_origin: "opengame" } } },
+  });
+  for (const od_origin of ["alpha", "motion", "openmotion", "api"])
     expect(() => draft({ ...game, aliases: { ...game.aliases, od_origin } })).toThrow(
       "identity conflict",
     );
@@ -128,7 +131,27 @@ it("rejects duplicate App IDs, alias collisions and unrelated products claiming 
   expect(() => generateRegistration(root)).toThrow("identity conflict");
 });
 
-it("keeps historical tracking IDs exclusive to their source product and out of App IDs", () => {
+it.each([
+  ["game", "opengame"],
+  ["motion", "openmotion"],
+])("allows %s to reuse %s only for its own registration", (name, id) => {
+  const owner = product(name);
+  const alpha = product("alpha");
+  write(`products/${name}/product.json`, {
+    ...owner,
+    appId: id,
+    aliases: { ...owner.aliases, sourceProduct: id, od_origin: id },
+  });
+  expect(generateRegistration(root).apps[name]).toMatchObject({
+    appId: id,
+    sourceProduct: id,
+    od_origin: id,
+  });
+  write("products/alpha/product.json", { ...alpha, aliases: { ...alpha.aliases, od_origin: id } });
+  expect(() => generateRegistration(root)).toThrow(`identity conflict: ${id}`);
+});
+
+it("keeps historical tracking IDs exclusive to their source product", () => {
   const alpha = product("alpha");
   const aliases = { ...game.aliases, sourceProduct: "opengame" };
   write("products/game/product.json", { ...game, aliases });
