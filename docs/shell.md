@@ -333,8 +333,8 @@ scoped by the document's origin, and its Electron partition. The desktop OD prot
 uses a distinct per-origin persistent partition, including for a standalone Studio at the
 same origin. Neither old storage keys nor cookies are copied across origins or partitions.
 The locale preference is synchronized via the native bridge, not via a storage migration.
-Native Settings, Help, About and MCP menu actions route to their existing shell pages
-through the standard leave-guarded router.
+Native menu actions use the standard leave-guarded router. Settings opens `/settings`,
+Help opens `/settings/help`, About opens `/settings/about`, and MCP opens `/settings/mcp`.
 
 ### Settings
 

@@ -1,0 +1,892 @@
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import {
+  ClientRequest,
+  createServer,
+  request,
+  type IncomingMessage,
+  type RequestListener,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import type { AddressInfo } from "node:net";
+import { posix } from "node:path";
+import { buffer, text } from "node:stream/consumers";
+import { gzipSync } from "node:zlib";
+import { getRequestListener } from "@hono/node-server";
+import { afterEach, expect, it, vi } from "vitest";
+import migration from "../../../registry/migration.json" with { type: "json" };
+import { createGateway } from "./app.ts";
+import { readGameFullSite } from "./env.ts";
+import { gameFullSite } from "./game-full-site.ts";
+import { gameFullSiteRoute } from "./game-full-site-route.ts";
+import { motionServicePath } from "./motion-mount.ts";
+import { observeRequest } from "./request-observation.ts";
+
+const mount = {
+  exitOrigin: "https://opengame-ogsd.powerformer.net",
+  mountBase: "/motion",
+  servicePrefix: "/motion/_svc",
+  shellAssetPrefix: "/motion/_shell",
+  gameService: "http://game.internal",
+};
+const discovery = [
+  "/.well-known/oauth-authorization-server/motion/_svc",
+  "/.well-known/oauth-protected-resource/motion/_svc/mcp",
+] as const;
+const cidrs = "127.0.0.1/32";
+const alb = "10.0.0.0/24, 10.0.1.0/24";
+const cloudflare = "203.0.113.0/24, 2001:db8:1::/48";
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const close of cleanup.splice(0)) close();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+async function listen(server: Server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  cleanup.push(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return new URL("http://127.0.0.1:" + (server.address() as AddressInfo).port);
+}
+
+async function fixture(handler: RequestListener, enabled = true, observe = false, proxies = cidrs) {
+  const game = createServer(handler);
+  const upstream = await listen(game);
+  vi.stubEnv("OD_GAME_FULL_SITE_URL", enabled ? upstream.origin : undefined);
+  vi.stubEnv("OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", proxies);
+  vi.stubEnv("OD_GAME_FULL_SITE_ALB_CIDRS", alb);
+  vi.stubEnv("OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS", cloudflare);
+  const config = readGameFullSite(mount);
+  let draining = false;
+  const site = config && gameFullSite(config, () => draining);
+  const app = createGateway({
+    registry: { products: [{ name: "motion", serviceUrl: "http://motion.internal" }] },
+    mount,
+    fetch: async (req) => new Response(req.url),
+  });
+  const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
+  const gateway = createServer((req, res) => {
+    if (observe) observeRequest(req, res, { env: "test" }, undefined);
+    if (!site?.handle(req, res)) return handle(req, res);
+  });
+  if (site) {
+    cleanup.push(site.close);
+    gateway.on("upgrade", site.upgrade);
+  }
+  const address = await listen(gateway);
+  function start(path: string, method = "GET", headers: Record<string, string> = {}) {
+    return request(address, {
+      method,
+      path,
+      headers: { host: new URL(mount.exitOrigin).host, ...headers },
+    });
+  }
+  async function read(path: string, method = "GET", headers: Record<string, string> = {}) {
+    const req = start(path, method, headers);
+    const result = once(req, "response");
+    req.end();
+    const [response] = (await result) as [IncomingMessage];
+    return { status: response.statusCode, headers: response.headers, data: await buffer(response) };
+  }
+  return {
+    read,
+    start,
+    game,
+    address,
+    drain: () => {
+      draining = true;
+    },
+    close: site?.close,
+  };
+}
+
+it("defaults off and requires a mounted, distinct, bare HTTP(S) origin", () => {
+  expect(readGameFullSite(mount)).toBeUndefined();
+  for (const value of [
+    "bad",
+    "ftp://game",
+    mount.exitOrigin,
+    "http://opengame-ogsd.powerformer.net",
+    "https://opengame-ogsd.powerformer.net.",
+    "http://opengame-ogsd.powerformer.net.:4173",
+    "https://user@game",
+    "http://game/",
+    "http://game?q",
+  ]) {
+    vi.stubEnv("OD_GAME_FULL_SITE_URL", value);
+    expect(() => readGameFullSite(mount)).toThrow("OD_GAME_FULL_SITE_URL");
+  }
+  vi.stubEnv("OD_GAME_FULL_SITE_URL", "https://game.internal");
+  expect(() => readGameFullSite(undefined)).toThrow("Motion mount");
+  for (const invalid of [
+    undefined,
+    "",
+    "1.2.3.4",
+    "0.0.0.0/0",
+    "::/0",
+    "::/129",
+    "10.0.0.0/33",
+    "10.0.0.0/8/1",
+    "::1/128,",
+    "fe80::1%eth0/64",
+  ]) {
+    vi.stubEnv("OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", invalid);
+    expect(() => readGameFullSite(mount)).toThrow("OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS");
+  }
+  vi.stubEnv("OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", cidrs);
+  expect(() => readGameFullSite(mount)).toThrow("OD_GAME_FULL_SITE_ALB_CIDRS");
+  vi.stubEnv("OD_GAME_FULL_SITE_ALB_CIDRS", alb);
+  expect(() => readGameFullSite(mount)).toThrow("OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS");
+  vi.stubEnv("OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS", cloudflare);
+  expect(readGameFullSite(mount)?.upstream.origin).toBe("https://game.internal");
+});
+
+const handler: RequestListener = (req, res) => res.end(req.url);
+
+it("preserves the mounted listener output and forwards only the complementary routes when enabled", async () => {
+  const off = await fixture(handler, false);
+  const on = await fixture(handler);
+  for (const path of [
+    "/motion",
+    "/motion/",
+    "/motion/project.name",
+    "/motion/%E6%96%87%E4%BB%B6%20v2.txt",
+    "/motion/_svc/api/projects/abc/files/100%25.png",
+    "/motion/_svc/api/projects/abc/files/%E6%96%87%E4%BB%B6%20v2.txt",
+    "/motion/_svc/api/projects/abc/file-source?path=file%23name%3F.txt",
+    "/motion/_shell/healthz",
+    "/motion/_shell/readyz",
+    "/motion/_shell/session",
+    "/motion/_svc/install.md?x=1",
+    ...discovery,
+  ]) {
+    const before = await off.read(path);
+    const after = await on.read(path);
+    expect(after.status).toBe(before.status);
+    expect(after.data).toEqual(before.data);
+    expect(after.headers["content-type"]).toEqual(before.headers["content-type"]);
+  }
+  for (const path of [
+    "/",
+    "/motionary",
+    "/motionx",
+    "/motion%20/foo",
+    "/foo/a%2fb/%2e%2e/%2e%2e/motionary",
+    "/motion-api/publish/wechat/state/a%2Fb/confirm-upload",
+    "/motion-api/games/abc/play/100%25.txt",
+    "/motion-api/games/abc/play/a%5Cb.js",
+    "/motion-api/games/abc/play/file%2Etxt",
+    "/motionx/a%2Fb",
+    "/xmotion/a%25b",
+    "/a/motion-b/file%2Etxt",
+    "/api/motion",
+    "/motion-api/games/abc/play/%E6%96%87%E4%BB%B6%20v2.txt?name=a%2Fb&next=%252E",
+    "/motion-api/.config/.hidden",
+    "/motion-api/games/a%20b/%23%40%26.txt",
+    "/motion-api/games/abc/play/index.html?name=%2f%25%6dotion",
+    "/motion;v=1",
+    "/a/..;/motion",
+    "/assets/%E6%96%87%E4%BB%B6%20v2%2Etxt",
+    "/files/.config/100%25.json",
+    "/game//assets/%2Ehidden?path=//motion",
+    "/foo/a%2fb/%2e%2e/%2e%2e/game",
+    "/foo/a%5cb/%2E./../game?file=release%2Enotes",
+    "/assets/bundle%2Ejs?next=/motion",
+    ...migration.paths,
+    ...migration.prefixes,
+    ...migration.legacyApiSegments.map((segment) => "/api/" + segment),
+    "/auth",
+    "/oauth",
+    "/connect",
+    "/mcp",
+    "/mcp-ui",
+    "/.well-known",
+    ...discovery.map((x) => x + "/"),
+    "/studios/game/play",
+    "/healthz",
+    "/readyz",
+    "/__od/registry",
+    "/assets/app.js",
+    "/install.md",
+    "/game/play",
+  ]) {
+    expect((await off.read(path)).status).toBe(404);
+    expect((await on.read(path)).data.toString()).toBe(path);
+  }
+  on.drain();
+  for (const headers of [undefined, upgradeHeaders]) {
+    const result = await on.read("/", "GET", headers);
+    expect(result.status).toBe(503);
+    expect(result.headers.connection).toBe("close");
+  }
+});
+
+const controlsAndSpace = Array.from({ length: 33 }, (_, byte) => byte);
+const ambiguousPaths = [
+  "/Motion",
+  "/%6dotion",
+  "//motion",
+  "//example.test/motion/_shell/session",
+  "/motion%2F_svc",
+  "/motion%255c_svc",
+  "/a/../motion",
+  "/./motion//../_svc/api/projects",
+  "/a/../motion//../_shell/session",
+  "/a/../motion//../foo",
+  "/./motion//..",
+  "/a/../.well-known/oauth-authorization-server/motion//../_svc",
+  "/foo/a%2fb/%2e%2e/%2e%2e/motion//%2e%2e/_svc/api/projects",
+  "/./motion/\\../_svc/api/projects",
+  "/foo/a%2fb/%2e%2e/%2e%2e/motion",
+  "/foo/a%2fb/%2e%2e/%2e%2e/motion/_svc/api/projects",
+  "/foo/a%2fb/%2e%2e/%2e%2e/.well-known/oauth-authorization-server/motion/_svc",
+  "/foo/a%2fb/%2e./../motion",
+  "/foo/a%5cb/%2e%2e/%2e%2e/motion",
+  "/foo/a%2Fb/.%2E/%2E%2e/motion/_shell/session",
+  "/foo/a%252fb/%252E%252e/%252e%252E/%256dotion",
+  "/foo/a%2fb/../../%6dotion",
+  "/foo/a%2fb/../../%6dotion/_svc/api/projects",
+  "/foo/a%5cb/../../%6dotion/_svc/mcp",
+  "/foo/a%2fb/../../.well-known/oauth-authorization-server/%6dotion/_svc",
+  "/foo/a%252fb/../../%256dotion/_shell/session",
+  "/a/%2e%2e/MOTION",
+  "/motion/../auth",
+  "/motion//_svc",
+  "/motion/%5fsvc/auth",
+  "/motion/_SVC/auth",
+  "/motion/_svc/auth/%6cogout",
+  "/motion/_svc/auTH/Login",
+  "/motion/_svc/a/../auth/logout",
+  "/motion/_svc/a%2Fb",
+  "/motion/_svc/%252e",
+  "/.well-known/oauth-authorization-server/%6dotion/_svc",
+  discovery[1].toUpperCase(),
+
+  "/a/b%2f../../motion",
+  "/a/b%2f../../motion/_svc/api/projects",
+  "/a/b%2f../../motion/_shell/session",
+  "/a/b%2f../../.well-known/oauth-authorization-server/motion/_svc",
+  "/a/b%5c../../motion",
+  "/a/%2f../../motion",
+  "/a/%252e%252e/../motion",
+  "/a/%252e%252e/../motion/_svc/api/projects",
+  "/a/%252e%252e/%2e%2e/motion",
+  "//%6dotion/%2f../_svc",
+
+  "/a/../%6dotion/%2e/../_svc/api/projects",
+  "/./%6dotion/%2e/..",
+  "//%6dotion/%2e%2e/_svc",
+  "/a/y%252fz/%252e%252e/../%256dotion",
+  "/a/b%2f../../y%252fz/../c%252f../motion",
+  "/y%2fz/../a/b%252f../%252e%252e/motion",
+
+  "/motion/project%2Ename",
+  "/motion/%E6%96%87%E4%BB%B6%20v2%2Etxt",
+  "/motion-api/x/motion%2Fy",
+  "/a/%6dotion/..",
+  "/a/MOTION%2f_svc",
+
+  "/m%09otion",
+  "/m%0aotion/_svc/api/projects",
+  "/%09motion",
+  "/motion%0d/_svc/auth/login",
+  "/m%2509otion/_svc/api/projects",
+  "/a/../m%09otion/_svc/api/projects",
+  "/.well-known/oauth-protected-resource/m%09otion/_svc/mcp",
+
+  "/motion%3f",
+  "/motion%3fa",
+  "/motion%23/foo",
+  "/%6dotion%3fx",
+  "/a/../motion%3fx",
+  "/motion%253fx",
+  "/motion%2523x",
+  "/a/b%2f../../motion%3fa",
+
+  ...controlsAndSpace.map((byte) => "/motion%" + byte.toString(16).padStart(2, "0")),
+  "/motion%2520",
+  "/%6dotion%20",
+
+  "/a/.%09./motion/_svc/api/projects",
+  "/a/%09../motion/_svc/api/projects",
+  "/%09/x/motion/_svc/api/projects",
+  "/.well-known/oauth-authorization-server/motion/_svc%3fx",
+  "/.well-known/oauth-authorization-server/motion/_svc%20",
+  "/.well-known/oauth-authorization-server/motion/_s%09vc",
+  "/.well-known/oauth-protected-resource/motion/_svc/mcp%23x",
+
+  "/motion/_svc/api/projects/abc/files/a%23b.txt",
+  "/motion/_svc/api/projects/abc/files/a%3Fb.txt",
+  "/motion/_svc/api/projects/abc/files/100%25ab.png",
+  "/motion/_svc/api/projects/abc/files/end%20",
+  "/motion/_svc/api/projects/abc/files/50%2520off.png",
+
+  "/%6%09dotion",
+  "/%%096dotion",
+  "/%6%0adotion",
+  "/%6%0ddotion",
+  "/m%6%09ftion/_svc/api/projects",
+  "/%6%09dotion/_shell/session",
+  "/motion%2%09f_svc/api/projects",
+  "/motion%5%09c_svc/api/projects",
+  "/motion%3%09fx",
+  "/motion%2%093x",
+  "/motion%2%090",
+  "/%6%2509dotion",
+  "/%25%096dotion",
+  "/%256%09dotion",
+  "/%2%0956dotion",
+  "/motion%25%092f_svc/api/projects",
+  "/motion%252%09f_svc/api/projects",
+  "/motion%253%09fx",
+  "/.well-known/oauth-authorization-server/%6%09dotion/_svc",
+  "/.well-known/oauth-protected-resource/%6%09dotion/_svc/mcp",
+  "/a/../%6%09dotion/_svc/api/projects",
+
+  "/motion%20%3f",
+  "/motion%20%3fa",
+  "/motion%20%23a",
+  "/motion%00%3fa",
+  "/motion%1f%23a",
+  "/motion%20%253fa",
+  "/motion%2520%3fa",
+  "/motion%2520%253fa",
+  "/%6dotion%20%3fa",
+  "/a/../motion%20%3fa",
+
+  "/motion%20/.",
+  "/motion%20/a/..",
+  "/motion%00/.",
+];
+
+it("rejects ambiguous ownership before forwarding and retains mounted service checks", async () => {
+  const game = vi.fn<RequestListener>((_req, res) => res.end());
+  const { read } = await fixture(game);
+  for (const path of ambiguousPaths) {
+    expect((await read(path)).status).toBe(400);
+  }
+  expect(game).not.toHaveBeenCalled();
+});
+
+it("rejects raw controls and terminal spaces in the route decision", () => {
+  for (const byte of controlsAndSpace) {
+    expect(gameFullSiteRoute("/motion" + String.fromCharCode(byte), mount)).toBe("invalid");
+  }
+  for (const target of [
+    "/m\totion",
+    "/m\notion",
+    "/m\rotion",
+    "/motion/\u007f",
+    "/%6\tdotion",
+    "/%\t6dotion",
+    "/%6\ndotion",
+    "/%6\rdotion",
+    "/motion%2\tf_svc/api/projects",
+    "/motion %3fa",
+    "/motion\u0000%3fa",
+    "/MOTION //%252e",
+  ]) {
+    expect(gameFullSiteRoute(target, mount)).toBe("invalid");
+  }
+});
+
+it("allows a literal percent in Motion filenames unless it starts another escape", () => {
+  const files = "/motion/_svc/api/projects/abc/files/";
+  for (const name of ["100%25.png", "100%25", "100%25A", "100%25G2", "a%20b.txt"]) {
+    expect(gameFullSiteRoute(files + name, mount)).toBe("service");
+  }
+  for (const name of ["100%2500", "100%25fe.png", "100%25AF", "a%7fb", "a%00b", "end%20"]) {
+    expect(gameFullSiteRoute(files + name, mount)).toBe("invalid");
+  }
+});
+
+it("keeps every reserved route under a complete mount segment", () => {
+  for (const path of [mount.servicePrefix, mount.shellAssetPrefix, ...discovery]) {
+    expect(path + "/").toContain(mount.mountBase + "/");
+  }
+});
+
+it("requires canonical segments when the decoded path contains the complete mount", () => {
+  for (const segment of [".", "..", "a//b", "a\\b", "%", "%xx", "%2525"]) {
+    expect(gameFullSiteRoute("/api/" + segment + "/Motion", mount)).toBe("invalid");
+  }
+  for (const char of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_~/\\#?") {
+    const escape = "%" + char.charCodeAt(0).toString(16);
+    expect(gameFullSiteRoute("/api/motion/file" + escape, mount)).toBe("invalid");
+  }
+  expect(gameFullSiteRoute("/api/%256dotion", mount)).toBe("invalid");
+  expect(gameFullSiteRoute("/api/%252525256dotion", mount)).toBe("invalid");
+  expect(gameFullSiteRoute("//[invalid/path", mount)).toBe("upstream");
+  expect(gameFullSiteRoute("/game//a/../file%25?name=motion", mount)).toBe("upstream");
+});
+
+function previousOwner(path: string) {
+  if (motionServicePath(path, mount)) return "service";
+  if (path === mount.shellAssetPrefix || path.startsWith(mount.shellAssetPrefix + "/"))
+    return "shell";
+  if (path === mount.mountBase || path.startsWith(mount.mountBase + "/")) return "mount";
+  return "upstream";
+}
+
+function decodeTestLayer(path: string) {
+  return path.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+}
+
+function routeAt287ef810(target: string) {
+  if (!target.startsWith("/") || target.includes("#")) return "invalid";
+  const raw = target.split("?", 1)[0] ?? "";
+  const original = previousOwner(raw);
+  let candidates = new Set([raw]);
+  for (let depth = 0; depth < 5; depth++) {
+    const next = new Set<string>();
+    for (const path of candidates) {
+      const slashes = path.replaceAll("\\", "/");
+      const normalized = posix.normalize(slashes);
+      if (original !== "upstream" && normalized !== path) return "invalid";
+      const variants = new Set([path, normalized]);
+      const dots = slashes.replace(/%2e/giu, ".");
+      if (dots !== slashes) variants.add(posix.normalize(dots));
+      for (const variant of variants) {
+        if (previousOwner(variant.toLowerCase()) !== original) return "invalid";
+        const decoded = decodeTestLayer(variant);
+        if (decoded !== variant) next.add(decoded);
+      }
+    }
+    if (!next.size) return original;
+    candidates = next;
+  }
+  return "invalid";
+}
+
+function motionAfterNormalization(target: string) {
+  const path = new URL(target, mount.exitOrigin).pathname;
+  return (
+    path === "/motion" || path.startsWith("/motion/") || discovery.some((value) => value === path)
+  );
+}
+
+it("preserves prior routing exclusions and checks URL parsing before and after decoding", () => {
+  const parts = [
+    "/",
+    "//",
+    ".",
+    "..",
+    "%2e",
+    "%2E",
+    "%252e",
+    "%252e%252e",
+    "b%2f..",
+    "b%5c..",
+    "y%252fz",
+    "b%252f..",
+    "c%252f..",
+    "y%2fz",
+    "%6dotion",
+    "%256dotion",
+    "%2f",
+    "%5c",
+    "\\",
+    "motion",
+    "_svc",
+    "_shell",
+    ".well-known",
+  ];
+  const forwarded: string[] = [];
+  const notRejected: string[] = [];
+  let checked = 0;
+  let previous = 0;
+  let decodedFirst = 0;
+  function check(target: string, requireInvalid = false) {
+    const priorExclusion = routeAt287ef810(target) !== "upstream";
+    const parsed = motionAfterNormalization(target);
+    const decoded = motionAfterNormalization(decodeTestLayer(target));
+    if (priorExclusion) previous++;
+    if (parsed) checked++;
+    if (decoded && !parsed) decodedFirst++;
+    if (!priorExclusion && !parsed && !decoded && !requireInvalid) return;
+    const route = gameFullSiteRoute(target, mount);
+    if (requireInvalid && route !== "invalid") notRejected.push(target);
+    if (route === "upstream") forwarded.push(target);
+  }
+  for (const a of parts) {
+    for (const b of parts) {
+      for (const c of parts) {
+        const middle = [a, b, c].join("/");
+        for (const target of [
+          "/./motion/" + middle,
+          "/a/" + middle + "/motion",
+          "/a/" + middle + "/%256dotion",
+          "/a/b%2f../../" + middle + "/motion",
+          "/y%2fz/../" + middle + "/motion",
+          "/a/../%6dotion/" + middle + "/_svc/api/projects",
+          "/./" + middle + "/motion/_svc",
+          "/./" + middle + "/motion/_shell",
+          ...discovery.map((path) => "/./" + middle + path),
+        ]) {
+          check(target);
+        }
+      }
+    }
+  }
+  for (const byte of [...controlsAndSpace, 0x23, 0x3f, 0x7f]) {
+    const escape = "%" + byte.toString(16).padStart(2, "0");
+    for (const target of [
+      "/m" + escape + "otion",
+      "/" + escape + "motion",
+      "/motion" + escape,
+      "/motion" + escape + "x",
+      "/motion" + escape + "/_svc",
+      "/a/../motion" + escape + "x",
+      "/a/." + escape + "./motion/_svc",
+      "/a/" + escape + "../motion/_svc",
+      "/" + escape + "/x/motion/_svc",
+      discovery[0] + escape,
+      discovery[0] + escape + "x",
+      discovery[0].replace("_svc", "_s" + escape + "vc"),
+      discovery[1] + escape + "x",
+    ])
+      check(target);
+  }
+  for (const gap of ["\t", "\n", "\r", "%09", "%0a", "%0d"]) {
+    for (const at of [1, 2]) {
+      const split = "%6d".slice(0, at) + gap + "%6d".slice(at);
+      check("/" + split + "otion", true);
+    }
+  }
+  for (const byte of controlsAndSpace) {
+    const escape = "%" + byte.toString(16).padStart(2, "0");
+    for (const delimiter of ["%3f", "%23"]) {
+      check("/motion" + escape + delimiter + "a", true);
+    }
+  }
+  expect(forwarded).toEqual([]);
+  expect(notRejected).toEqual([]);
+  expect(checked).toBeGreaterThan(2000);
+  expect(previous).toBeGreaterThan(2000);
+  expect(decodedFirst).toBeGreaterThan(0);
+});
+
+it("limits the raw path to 8 KiB for both HTTP and upgrades without counting the query", async () => {
+  const { read } = await fixture(handler);
+  const path = "/".padEnd(8192, "a");
+  const target = path + "?next=/motion";
+  expect((await read(target)).data.toString()).toBe(target);
+  for (const headers of [undefined, upgradeHeaders]) {
+    expect((await read(path + "a", "GET", headers)).status).toBe(414);
+    expect((await read("/motion/" + path, "GET", headers)).status).toBe(414);
+  }
+});
+
+it.each([
+  ["nested escapes", ("/game" + "/file%2525252Ejs//a%2525252Fb".repeat(300)).slice(0, 8192)],
+  ["interior spaces", "/" + " ".repeat(8190) + "x"],
+])("bounds routing time for an 8 KiB path with %s", (_, target) => {
+  expect(Buffer.byteLength(target)).toBe(8192);
+  expect(gameFullSiteRoute(target, mount)).toBe("upstream");
+  const times = Array.from({ length: 31 }, () => {
+    const start = performance.now();
+    gameFullSiteRoute(target, mount);
+    return performance.now() - start;
+  });
+  expect(times.toSorted((a, b) => a - b)[15]).toBeLessThan(5);
+});
+
+it("preserves the raw target and public origin, isolating Motion cookies", async () => {
+  const { read } = await fixture((req, res) =>
+    res.end(JSON.stringify([req.method, req.url, req.headers])),
+  );
+  const path = "/auth//a/../%2fb%20c?x=a+b&x=%2F&&empty=";
+  const response = await read(path, "PATCH", {
+    cookie: "om_session=a; omm_session=b; omm_other=c; __Secure-od-motion-id=x; preference=y",
+    "x-forwarded-host": "untrusted",
+    "x-forwarded-proto": "http",
+    forwarded: "host=untrusted",
+    "cf-connecting-ipv6": "untrusted",
+    "x-original-host": "untrusted",
+    "x-host": "untrusted",
+    "x-client-ip": "untrusted",
+    "true-client-ip": "untrusted",
+    range: "bytes=2-4",
+  });
+  expect(response.data.toString()).not.toContain("untrusted");
+  expect(JSON.parse(response.data.toString())).toEqual([
+    "PATCH",
+    path,
+    expect.objectContaining({
+      host: "opengame-ogsd.powerformer.net",
+      "x-forwarded-host": "opengame-ogsd.powerformer.net",
+      "x-forwarded-proto": "https",
+      cookie: "om_session=a; preference=y",
+      range: "bytes=2-4",
+    }),
+  ]);
+});
+
+const reflectIp: RequestListener = (req, res) =>
+  res.end(JSON.stringify([req.headers["x-forwarded-for"], req.headers["x-real-ip"]]));
+
+it("pins ingress, ALB and Cloudflare positions before replacing both client IP headers", async () => {
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { read } = await fixture(reflectIp);
+  const valid = "192.0.2.10, 203.0.113.7, 10.0.0.2";
+  for (const [chain, reported, expected] of [
+    ["198.51.100.8, " + valid, "192.0.2.10", "192.0.2.10"],
+    ["198.51.100.9, 192.0.2.10, 2001:db8:1::2, ::ffff:10.0.1.2", undefined, "192.0.2.10"],
+    ["2001:db8::5, 203.0.113.2, 10.0.1.1", "2001:0db8::5", "2001:db8::5"],
+    ["::ffff:c000:20a, 203.0.113.7, 10.0.0.2", "192.0.2.10", "192.0.2.10"],
+    [valid, "::ffff:192.0.2.10", "192.0.2.10"],
+    [valid, "192.0.2.11", "0.0.0.0"],
+    ["192.0.2.10, 10.0.0.1, 203.0.113.2", undefined, "0.0.0.0"],
+    ["192.0.2.10, 203.0.113.2, 10.0.2.2", undefined, "0.0.0.0"],
+    ["192.0.2.10, 2001:db8:2::1, 10.0.0.1", undefined, "0.0.0.0"],
+    ["unknown, 203.0.113.2, 10.0.0.1", undefined, "0.0.0.0"],
+    ["198.51.100.9, , 203.0.113.2, 10.0.0.1", undefined, "0.0.0.0"],
+    ["203.0.113.2, 10.0.0.1", undefined, "0.0.0.0"],
+    ["", undefined, "0.0.0.0"],
+  ] as const) {
+    const result = await read("/oauth/register", "POST", {
+      "x-forwarded-for": chain,
+      "x-real-ip": "198.51.100.7",
+      ...(reported && { "cf-connecting-ip": reported }),
+    });
+    expect(JSON.parse(result.data.toString())).toEqual([expected, expected]);
+  }
+  expect(warnings.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
+    Array.from({ length: 8 }, (_, index) => ({
+      event: "game_unknown_client_ip",
+      total: index + 1,
+    })),
+  );
+  const direct = await fixture(reflectIp, true, false, "10.0.0.0/8");
+  const result = await direct.read("/", "GET", { "x-forwarded-for": valid });
+  expect(JSON.parse(result.data.toString())).toEqual(["0.0.0.0", "0.0.0.0"]);
+});
+
+it("retains status, redirects, cookie lines, cache validators and wire compression without shell headers", async () => {
+  const bytes = gzipSync("Game");
+  const cookies = ["om_session=a; Path=/; Secure", "other=b; HttpOnly"];
+  const { read } = await fixture((req, res) => {
+    res.sendDate = false;
+    res.writeHead(Number(req.url?.slice(1)), {
+      "Set-Cookie": cookies,
+      Location: "/next?token=%2F",
+      ETag: '"abc"',
+      "Cache-Control": "private, max-age=42",
+      "Content-Encoding": req.headers["accept-encoding"] ?? "identity",
+      "Content-Length": bytes.length,
+    });
+    res.end(bytes);
+  });
+  for (const [status, method] of [
+    [302, "GET"],
+    [404, "GET"],
+    [206, "GET"],
+    [200, "HEAD"],
+    [304, "GET"],
+  ] as const) {
+    const response = await read("/" + status, method, { "accept-encoding": "gzip" });
+    expect(response.status).toBe(status);
+    expect(response.headers).toMatchObject({
+      "set-cookie": cookies,
+      location: "/next?token=%2F",
+      etag: '"abc"',
+      "cache-control": "private, max-age=42",
+      "content-encoding": "gzip",
+      "content-length": String(bytes.length),
+    });
+    for (const name of ["content-security-policy", "date", "x-od-request-id", "x-frame-options"])
+      expect(response.headers[name]).toBeUndefined();
+    expect(response.data).toEqual(method === "HEAD" || status === 304 ? Buffer.alloc(0) : bytes);
+  }
+});
+
+it("streams over 100 MiB with backpressure before upload completion", async () => {
+  const first = Promise.withResolvers<void>();
+  const { start } = await fixture((req, res) => {
+    let count = 0;
+    req.on("data", (chunk: Buffer) => {
+      count += chunk.length;
+      first.resolve();
+    });
+    req.on("end", () => res.end(String(count)));
+  });
+  const upload = start("/upload", "PUT");
+  const result = once(upload, "response");
+  const chunk = Buffer.alloc(1024 * 1024);
+  for (let i = 0; i < 101; i++) {
+    if (!upload.write(chunk)) await once(upload, "drain");
+    if (i === 0) await first.promise;
+  }
+  upload.end();
+  const [response] = (await result) as [IncomingMessage];
+  expect(await text(response)).toBe(String(chunk.length * 101));
+}, 15000);
+
+it("delivers SSE events independently and cancels upstream on disconnect", async () => {
+  const timeout = vi.spyOn(ClientRequest.prototype, "setTimeout");
+  const closed = Promise.withResolvers<void>();
+  const next = Promise.withResolvers<ServerResponse>();
+  const { start } = await fixture((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write("data: first\n\n");
+    next.resolve(res);
+    res.once("close", () => closed.resolve());
+  });
+  const req = start("/events");
+  const result = once(req, "response");
+  req.end();
+  const [response] = (await result) as [IncomingMessage];
+  response.setEncoding("utf8");
+  expect(await once(response, "data")).toEqual(["data: first\n\n"]);
+  (await next.promise).write("data: second\n\n");
+  expect(await once(response, "data")).toEqual(["data: second\n\n"]);
+  response.destroy();
+  await closed.promise;
+  expect(timeout).toHaveBeenCalledWith(3_600_000, expect.any(Function));
+});
+
+const upgradeHeaders = { connection: "Upgrade", upgrade: "websocket" };
+
+it("closes the pending upstream when the client leaves before the handshake", async () => {
+  const received = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<ServerResponse>();
+  const { start } = await fixture((_req, res) => {
+    res.once("close", () => closed.resolve(res));
+    received.resolve();
+  });
+  const req = start("/room", "GET", upgradeHeaders);
+  const disconnected = once(req, "error");
+  req.end();
+  await received.promise;
+  req.destroy();
+  const [upstream] = await Promise.all([closed.promise, disconnected]);
+  expect(upstream.destroyed).toBe(true);
+});
+
+it("cancels a streaming handshake rejection when the client leaves", async () => {
+  const closed = Promise.withResolvers<ServerResponse>();
+  const { start } = await fixture((_req, res) => {
+    res.once("close", () => closed.resolve(res));
+    res.writeHead(403).write("denied");
+  });
+  const req = start("/room", "GET", upgradeHeaders);
+  const received = once(req, "response");
+  req.end();
+  const [response] = (await received) as [IncomingMessage];
+  response.destroy();
+  expect((await closed.promise).destroyed).toBe(true);
+});
+
+it("rejects framed and non-GET upgrades locally and keeps subsequent HTTP requests independent", async () => {
+  const seen: string[] = [];
+  const { read } = await fixture((req, res) => {
+    seen.push(req.url ?? "");
+    res.end("ok");
+  });
+  for (const [method, extra] of [
+    ["GET", { "content-length": "0" }],
+    ["GET", { "content-length": "50" }],
+    ["GET", { "transfer-encoding": "chunked" }],
+    ["POST", {}],
+  ] as const) {
+    const rejected = await read("/room", method, { ...upgradeHeaders, ...extra });
+    expect(rejected.status).toBe(400);
+    expect(rejected.headers.connection).toBe("close");
+  }
+  const ordinary = await read("/ordinary");
+  expect(ordinary.data.toString()).toBe("ok");
+  expect(seen).toEqual(["/ordinary"]);
+});
+
+it("keeps refused upgrades out of the ordinary HTTP socket pool", async () => {
+  const ports: number[] = [];
+  const { read } = await fixture((req, res) => {
+    ports.push(req.socket.remotePort ?? 0);
+    res.writeHead(req.headers.upgrade ? 403 : 200).end();
+  });
+  await read("/ordinary");
+  expect((await read("/room", "GET", upgradeHeaders)).status).toBe(403);
+  expect((await read("/ordinary")).status).toBe(200);
+  expect(ports[1]).not.toBe(ports[0]);
+  expect(ports[1]).not.toBe(ports[2]);
+});
+
+it("classifies mixed-case SSE media types consistently", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const { read } = await fixture(
+    (_req, res) =>
+      res.writeHead(200, { "Content-Type": "Text/Event-Stream ; charset=utf-8" }).end(),
+    true,
+    true,
+  );
+  await read("/events");
+  expect(log.mock.calls.flat().map(String).join(" ")).toContain('"route_group":"stream"');
+});
+
+it("upgrades Game sockets, preserves early frames, passes traffic both ways and closes on shutdown", async () => {
+  const { game, address, close, read } = await fixture((_req, res) => res.end());
+  const seen: string[] = [];
+  game.on("upgrade", (req, socket) => {
+    seen.push(req.url ?? "");
+    const accept = createHash("sha1")
+      .update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64");
+    socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: " +
+        accept +
+        "\r\n\r\n\x81\x02hi",
+      "latin1",
+    );
+    socket.once("data", () => socket.write("\x81\x02ok", "latin1"));
+    socket.on("end", () => socket.end());
+  });
+  expect(
+    (await read("/motion/_svc/mcp", "GET", { upgrade: "websocket", connection: "Upgrade" })).status,
+  ).toBe(400);
+  const ws = new WebSocket("ws://" + address.host + "/room?x=a+b");
+  const messages: string[] = [];
+  ws.addEventListener("message", ({ data }) => {
+    messages.push(data);
+    if (data === "hi") ws.send("go");
+    else close?.();
+  });
+  await once(ws, "close");
+  expect(seen).toEqual(["/room?x=a+b"]);
+  expect(messages).toEqual(["hi", "ok"]);
+});
+
+it("streams a refused WebSocket handshake as an HTTP response", async () => {
+  const { read } = await fixture((_req, res) =>
+    res.writeHead(403, { "X-Reason": "denied" }).end("forbidden"),
+  );
+  const result = await read("/room", "GET", { connection: "Upgrade", upgrade: "websocket" });
+  expect(result.status).toBe(403);
+  expect(result.data.toString()).toBe("forbidden");
+  expect(result.headers["x-reason"]).toBe("denied");
+});
+
+it("observes upstream status and duration and returns a short 502 on connection failure", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const { read } = await fixture(
+    (req, res) => {
+      if (req.url === "/fail") req.socket.destroy();
+      else res.writeHead(418).end();
+    },
+    true,
+    true,
+  );
+  expect((await read("/")).status).toBe(418);
+  expect(log.mock.calls.flat().map(String).join(" ")).toContain('"upstream_status":418');
+  expect(log.mock.calls.flat().map(String).join(" ")).toContain('"duration_ms":');
+  expect(log.mock.calls.flat().map(String).join(" ")).toContain('"backend":"game"');
+  const failed = await read("/fail");
+  expect(failed.status).toBe(502);
+  expect(failed.data.toString()).toBe("Bad Gateway");
+});
