@@ -1,6 +1,6 @@
 {
   "name": "@opendesignai/dev-runtime",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "private": false,
   "description": "Run a product inside the OpenDesign shell with a single Vite development server.",
   "license": "Apache-2.0",
@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@hono/node-server": "catalog:",
-    "@opendesignai/contracts": "workspace:*",
+    "@opendesignai/contracts": "0.1.0-alpha.4",
     "ajv": "catalog:",
     "happy-dom": "catalog:",
     "hono": "catalog:",
