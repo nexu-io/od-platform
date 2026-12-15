@@ -12,7 +12,7 @@ import { browserSessions } from "./game-oidc-cookies.ts";
 import { gameResponse, gameTarget } from "./game-oidc-routes.ts";
 import { sessionName, testHost } from "./game-session-motion.ts";
 import { gameOrigin, trustedTransport } from "./game-session-request.ts";
-import { boundedJson, failure } from "./game-session-response.ts";
+import { boundedJson, failure, ownerMismatch } from "./game-session-response.ts";
 import { noteProxyTarget, noteUpstreamResponse } from "./request-observation.ts";
 import { isDesignTestHost } from "./design-test.ts";
 
@@ -107,7 +107,8 @@ async function verifyOwner(
   ]);
   if (motion instanceof Response) return motion;
   if (game instanceof Response) return game;
-  if (game.account !== motion.account || game.workspace !== motion.workspace) return failure(403);
+  if (game.account !== motion.account) return ownerMismatch("account_mismatch");
+  if (game.workspace !== motion.workspace) return ownerMismatch("workspace_mismatch");
   return game.value;
 }
 

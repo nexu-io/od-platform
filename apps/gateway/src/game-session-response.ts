@@ -38,6 +38,10 @@ export function failure(status: number) {
   return Response.json({ code, error: code }, { status, headers });
 }
 
+export function ownerMismatch(code: "account_mismatch" | "workspace_mismatch") {
+  return Response.json({ code, error: code }, { status: 403, headers });
+}
+
 export const jsonMedia = /^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/iu;
 
 export async function boundedJson(response: Response, limit: number): Promise<unknown> {
