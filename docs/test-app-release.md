@@ -109,3 +109,32 @@ authentication and redirects are unavailable. Keep the Motion callback and
 session unchanged. Restore the prior signed version with a new generation
 before disabling delivery, restoring the fixture and removing the two Test
 network rules. Keep the audit rows and both signed graphs for existing pages.
+
+## Game OIDC on fixed Test
+
+The private registry opts in by selecting the exact `fixedServiceUrl` in
+[game-mount.json](../registry/game-mount.json) for Game. Keep the isolated
+`gameTestPartition`, Game app delivery, the fixed Test Motion service and its
+shared session setting. The gateway refuses this target outside Test or with
+assertion signing enabled. Only the derived `gameTestOidc: true` reaches the
+shell. Switching the service back to `serviceUrl` restores anonymous rehearsal.
+
+AMR Test must register the Game client with the callback
+`https://apps-test.powerformer.net/auth/game/callback`. Route the Game auth
+and API prefixes to the gateway ahead of Motion. On the fixed preview host,
+send `/cloud-api/games/*/play` and its children directly to the Game API.
+Keep Motion's existing play paths. The gateway translates the isolated
+preview URL returned by Game main, preserving the revision and relative
+asset base. Do not serve executable preview content on the shell host.
+
+Pilot tool callbacks and task execution require separate work.
+
+### Feature intake
+
+- Design and scope follow the owner's fixed Test Game OIDC dispatch
+  `task_0cd3fd696d00` and the [isolated Game rehearsal](#isolated-game-rehearsal).
+  The platform owns gateway and shell changes. Game owns the hosted app.
+- Test only, off by default. The platform team should review removal of the
+  dedicated service selection by 2027-01-31. No new environment variable.
+- Reuse the existing Game mount, API prefix and auth namespace. The sign-in
+  and reload actions reuse translated shell labels. No new tracking events.

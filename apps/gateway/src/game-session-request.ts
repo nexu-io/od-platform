@@ -87,7 +87,7 @@ function canonicalSearch(raw: string | undefined, names: string[]) {
 const ingress = new BlockList();
 for (const { network, prefix } of session.ingressSubnets) ingress.addSubnet(network, prefix);
 
-function trustedTransport(incoming: IncomingMessage, request: Request) {
+export function trustedTransport(incoming: IncomingMessage, request: Request) {
   const peer = incoming.socket.remoteAddress;
   if (new URL(request.url).protocol === "https:")
     return "encrypted" in incoming.socket && incoming.socket.encrypted === true;
