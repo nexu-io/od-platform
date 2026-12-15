@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import migration from "../../../../registry/migration.json" with { type: "json" };
+import { createShellFeatures } from "@opendesignai/shell-sdk";
 import { matchRoutes } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { motionMount } from "../../../../registry/shell-mount.ts";
-import { parsePublicRegistry, readInlineRegistry } from "../registry.ts";
+import { loadRegistry, parsePublicRegistry, readInlineRegistry } from "../registry.ts";
 import { remoteLoader } from "../products/remote-loader.ts";
 import { createShell } from "../shell.ts";
 import { shellRoutes } from "../ui/routes.tsx";
@@ -35,6 +36,43 @@ it("keeps the default registry and rejects partial or foreign mount configuratio
   expect(parsePublicRegistry({ products, home: data.home })).toEqual({ products, home: data.home });
   expect(parsePublicRegistry({ ...data, exitOrigin: "https://other.test" })).toBeUndefined();
   expect(parsePublicRegistry({ ...data, servicePrefix: "/auth" })).toBeUndefined();
+});
+
+it.each(["missing", "malformed"])(
+  "restores SDK routing after a %s inline registry",
+  async (input) => {
+    if (input === "malformed") {
+      const broken = document.createElement("script");
+      broken.id = "od-public-registry";
+      broken.type = "application/json";
+      broken.textContent = "{";
+      document.head.append(broken);
+    }
+    const send = vi.fn<typeof fetch>(async () => Response.json({ flags: [] }));
+    vi.stubGlobal("fetch", send);
+    vi.stubGlobal("EventSource", undefined);
+    try {
+      expect(readInlineRegistry(document)).toBeUndefined();
+      const registry = await loadRegistry(async () => Response.json(data));
+      expect(registry?.mount).toEqual(mount);
+      expect(readInlineRegistry(document)).toEqual(registry);
+      const features = await createShellFeatures();
+      try {
+        await vi.waitFor(() =>
+          expect(send.mock.calls[0]?.[0]).toBe("/motion/_shell/ofrep/v1/evaluate/flags"),
+        );
+      } finally {
+        await features.dispose();
+      }
+    } finally {
+      document.getElementById("od-public-registry")?.remove();
+    }
+  },
+);
+
+it("leaves an unmounted registry fetch out of the document", async () => {
+  await loadRegistry(async () => Response.json({ products }));
+  expect(document.getElementById("od-public-registry")).toBeNull();
 });
 
 function boot() {

@@ -20,9 +20,9 @@ import {
  * fields (`apps/gateway/src/registry.ts`, docs/shell.md, registry).
  */
 export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
-  /** Where `/` leads: an in-app path. */
   mount?: MotionMount;
   gameTestOidc?: true;
+  /** Where `/` leads: an in-app path. */
   home?: string;
   /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
   links?: Record<string, string>;
@@ -38,8 +38,10 @@ const REGISTRY_RETRY_DELAY_MS = 500;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+const registrySelector = 'script#od-public-registry[type="application/json"]';
+
 export function readInlineRegistry(doc: Document): ShellRegistry | undefined {
-  const node = doc.querySelector('script#od-public-registry[type="application/json"]');
+  const node = doc.querySelector(registrySelector);
   if (!node?.textContent) return;
   try {
     return parsePublicRegistry(JSON.parse(node.textContent));
@@ -53,12 +55,24 @@ export async function loadRegistry(
   fetchImpl: Fetch = shellFetch,
   timeoutMs: number = REGISTRY_TIMEOUT_MS,
 ): Promise<ShellRegistry | undefined> {
-  const registry = await readWithDeadline(fetchImpl, timeoutMs);
-  if (registry) return registry;
-  await new Promise((resolve) => setTimeout(resolve, REGISTRY_RETRY_DELAY_MS));
-  const retried = await readWithDeadline(fetchImpl, timeoutMs);
-  if (!retried) console.warn("[od-shell] /__od/registry unavailable after retry");
-  return retried;
+  let registry = await readWithDeadline(fetchImpl, timeoutMs);
+  if (!registry) {
+    await new Promise((resolve) => setTimeout(resolve, REGISTRY_RETRY_DELAY_MS));
+    registry = await readWithDeadline(fetchImpl, timeoutMs);
+    if (!registry) console.warn("[od-shell] /__od/registry unavailable after retry");
+  }
+  if (registry?.mount && typeof document !== "undefined") {
+    // Independently bundled SDK instances read the gateway settings from the document.
+    const { mount, ...settings } = registry;
+    const node = document.createElement("script");
+    node.type = "application/json";
+    node.id = "od-public-registry";
+    node.textContent = JSON.stringify({ ...settings, ...mount });
+    const previous = document.querySelector(registrySelector);
+    if (previous) previous.replaceWith(node);
+    else document.head.append(node);
+  }
+  return registry;
 }
 
 async function readWithDeadline(fetchImpl: Fetch, timeoutMs: number) {
