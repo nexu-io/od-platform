@@ -211,3 +211,28 @@ it.each([true, false])("rechecks the shell session on a Game 401 (expired %s)", 
   expect(session.snapshot().account.state).toBe(expired ? "reauth-required" : "signed-in");
   expect(recheck).toHaveBeenCalledTimes(expired ? 0 : 1);
 });
+
+it("keeps Game checking when it subscribes before the first shell account resolves", async () => {
+  const { request } = stubService();
+  const { session } = setup();
+  const gate = createGameSession(session, vi.fn<() => void>());
+  const pending = session.getAccount();
+  const probe = vi.fn<() => void>();
+  const original = request.getMockImplementation()!;
+  request.mockImplementation(async (input, init) => {
+    if (input !== "/auth/game/me") return original(input, init);
+    probe();
+    return Response.json({ authenticated: true });
+  });
+  const stop = gate.subscribe(vi.fn<() => void>());
+  try {
+    expect(session.snapshot().loading).toBe(true);
+    expect(gate.snapshot()).toBe("checking");
+    expect(probe).not.toHaveBeenCalled();
+    await pending;
+    await vi.waitFor(() => expect(gate.snapshot()).toBe("ready"));
+    expect(probe).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+  }
+});

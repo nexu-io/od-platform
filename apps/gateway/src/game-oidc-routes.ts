@@ -84,6 +84,8 @@ export async function gameResponse(response: Response, target: string) {
     const value = await boundedJson(response, 65536);
     if (!isRecord(value) || typeof value.url !== "string" || !URL.canParse(value.url))
       return failure(502);
+    const rawPath = value.url.split(/[?#]/u, 1)[0] ?? "";
+    if (/%(?:2e|2f|5c)/iu.test(rawPath)) return failure(502);
     const url = new URL(value.url);
     const prefix = target.slice(0, -"/preview-url".length) + "/play/";
     url.pathname = url.pathname.replace(/^\/motion-api\//u, "/cloud-api/");
@@ -100,6 +102,20 @@ export async function gameResponse(response: Response, target: string) {
     );
   }
   const media = headers.get("content-type") ?? "";
+  if (!auth && status >= 400 && status < 500) {
+    if (/^text\/plain(?:\s*;|$)/iu.test(media)) {
+      await response.body?.cancel();
+      return failure(status);
+    }
+    if (!media) {
+      if (response.body) {
+        for await (const chunk of response.body) {
+          if (chunk.byteLength) return failure(502);
+        }
+      }
+      return failure(status);
+    }
+  }
   const stream =
     /^\/cloud-api\/super-agent\/chats\/[\w~-]+\/events$/u.test(target) &&
     /^text\/event-stream(?:\s*;|$)/iu.test(media);

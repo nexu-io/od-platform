@@ -75,7 +75,8 @@ export function createGameSession(session: Session, clearProjects: () => void) {
 
   function refresh() {
     controller?.abort();
-    if (session.snapshot().account.state === "unavailable") return publish("unavailable");
+    const view = session.snapshot();
+    if (!view.loading && view.account.state === "unavailable") return publish("unavailable");
     publish("checking");
     if (!listeners.size || owner === undefined) return;
     controller = new AbortController();

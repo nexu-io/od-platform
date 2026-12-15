@@ -642,3 +642,52 @@ it("validates ingress and distinct header fields on a Node IncomingMessage", asy
     server.close();
   }
 });
+
+it.each([
+  [401, "UNAUTHORIZED"],
+  [403, "FORBIDDEN"],
+  [404, "NOT_FOUND"],
+  [429, "RATE_LIMITED"],
+] as const)(
+  "normalizes plain and empty upstream %i errors without exposing the original text",
+  async (status, code) => {
+    for (const body of ["upstream details", null, new Uint8Array()]) {
+      const { request } = fixture(() => new Response(body, { status }));
+      const response = await request(privatePath);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(await response.json()).toEqual({ code, error: code });
+    }
+  },
+);
+
+it("preserves JSON application errors and rejects untyped data and active documents", async () => {
+  const detail = { code: "CUSTOM", error: "missing file" };
+  const json = fixture(() => Response.json(detail, { status: 404 }));
+  expect(await (await json.request(privatePath)).json()).toEqual(detail);
+  for (const type of ["", "application/javascript", "text/html", "image/svg+xml", "text/xml"]) {
+    const { request } = fixture(
+      () =>
+        new Response(new Uint8Array([1]), {
+          status: 404,
+          headers: type ? { "content-type": type } : {},
+        }),
+    );
+    expect((await request(privatePath)).status).toBe(502);
+  }
+});
+
+it.each(["%2F", "%5c", "%2E", "sub/%2e%2e"])(
+  "rejects encoded preview path components (%s) before normalization",
+  async (segment) => {
+    const url = mount.fixedPreviewOrigin + "/motion-api/games/g1/play/" + segment + "/index.html";
+    const { request } = fixture(() => Response.json({ url }));
+    expect((await request("/api/game/games/g1/preview-url")).status).toBe(502);
+  },
+);
+
+it("preserves encoded data in the preview query", async () => {
+  const url = mount.fixedPreviewOrigin + "/cloud-api/games/g1/play/index.html?file=a%2Fb%2Ejs";
+  const { request } = fixture(() => Response.json({ url }));
+  expect(await (await request("/api/game/games/g1/preview-url")).json()).toEqual({ url });
+});
