@@ -35,8 +35,8 @@ export function gameFullSiteRoute(target: string, mount: MotionMount) {
   if (!target.startsWith("/") || target.includes("#")) return "invalid";
   const decoded = decodedPath(raw);
   if (decoded === undefined) return "invalid";
-  // Every mounted route, including both discovery paths, contains the mount name.
-  if (!decoded.includes(mount.mountBase.slice(1))) return "upstream";
+  // Every reserved path contains the mount. Decoding can add separators and dot removal can drop segments, but neither joins segments.
+  if (!(decoded + "/").includes(mount.mountBase.toLowerCase() + "/")) return "upstream";
   if (!canonicalPath(raw)) return "invalid";
   const original = owner(raw, mount);
   return owner(raw.toLowerCase(), mount) === original ? original : "invalid";

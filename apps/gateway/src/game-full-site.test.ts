@@ -172,6 +172,14 @@ it("preserves the mounted listener output and forwards only the complementary ro
     "/",
     "/motionary",
     "/motionx",
+    "/foo/a%2fb/%2e%2e/%2e%2e/motionary",
+    "/motion-api/publish/wechat/state/a%2Fb/confirm-upload",
+    "/motion-api/games/abc/play/100%25.txt",
+    "/motion-api/games/abc/play/a%5Cb.js",
+    "/motion-api/games/abc/play/file%2Etxt",
+    "/motionx/a%2Fb",
+    "/xmotion/a%25b",
+    "/a/motion-b/file%2Etxt",
     "/api/motion",
     "/motion-api/games/abc/play/%E6%96%87%E4%BB%B6%20v2.txt?name=a%2Fb&next=%252E",
     "/motion-api/.config/.hidden",
@@ -274,8 +282,9 @@ const ambiguousPaths = [
 
   "/motion/project%2Ename",
   "/motion/%E6%96%87%E4%BB%B6%20v2%2Etxt",
-  "/foo/a%2fb/%2e%2e/%2e%2e/motionary",
-  "/motion-api/publish/wechat/state/a%2Fb/confirm-upload",
+  "/motion-api/x/motion%2Fy",
+  "/a/%6dotion/..",
+  "/a/MOTION%2f_svc",
 ];
 
 it("rejects ambiguous ownership before forwarding and retains mounted service checks", async () => {
@@ -287,13 +296,19 @@ it("rejects ambiguous ownership before forwarding and retains mounted service ch
   expect(game).not.toHaveBeenCalled();
 });
 
-it("requires canonical segments whenever the decoded path contains motion", () => {
+it("keeps every reserved route under a complete mount segment", () => {
+  for (const path of [mount.servicePrefix, mount.shellAssetPrefix, ...discovery]) {
+    expect(path + "/").toContain(mount.mountBase + "/");
+  }
+});
+
+it("requires canonical segments when the decoded path contains the complete mount", () => {
   for (const segment of [".", "..", "a//b", "a\\b", "%", "%xx", "%25", "%2525"]) {
-    expect(gameFullSiteRoute("/api/" + segment + "/MotionData", mount)).toBe("invalid");
+    expect(gameFullSiteRoute("/api/" + segment + "/Motion", mount)).toBe("invalid");
   }
   for (const char of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_~/\\%") {
     const escape = "%" + char.charCodeAt(0).toString(16);
-    expect(gameFullSiteRoute("/motion-api/file" + escape, mount)).toBe("invalid");
+    expect(gameFullSiteRoute("/api/motion/file" + escape, mount)).toBe("invalid");
   }
   expect(gameFullSiteRoute("/api/%256dotion", mount)).toBe("invalid");
   expect(gameFullSiteRoute("/api/%252525256dotion", mount)).toBe("invalid");
