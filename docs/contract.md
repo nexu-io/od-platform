@@ -216,7 +216,9 @@ forms agreed in the platform meeting, and in all three the backend is the cloud:
 - The product's own router handles every path below it, with `ctx.basePath` as its basename:
   `/motion/editor/p_1` reaches Motion's router as `/editor/p_1`.
 - Navigation to another product or to a shell page goes through `chrome@1` `navigate`, with an
-  absolute in-app path (`/studios/game`, `/settings/models`).
+  absolute in-app path (`/studios/game`, `/settings/models`). Use `/settings/help` for Help,
+  `/settings/about` for About and `/settings/mcp` for the MCP settings page. The gateway
+  reserves `/mcp` for the MCP service.
 - `od.app.nav` lets the shell build its navigation without loading the product. Each `path` is
   resolved against the base path (`/skills` → `/motion/skills`, `resolveProductPath()`); the
   shell shows `label_i18n` for its locale (the exact locale, then the same language), else
