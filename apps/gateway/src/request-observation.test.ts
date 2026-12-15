@@ -842,3 +842,185 @@ it("wires A and B into restricted completions without leaking synthetic credenti
     },
   );
 });
+
+const lane = {
+  mountBase: "/motion",
+  servicePrefix: "/motion/_svc",
+  shellAssetPrefix: "/motion/_shell",
+  exitOrigin: "https://lane.example",
+  gameService: "http://game.internal",
+};
+const laneHeaders = {
+  host: "lane.example",
+  origin: lane.exitOrigin,
+  cookie: "om_session=FAKE_FIRST; omm_session=FAKE_SECOND",
+  "x-od-request-id": "FAKE_UNTRUSTED",
+};
+const laneIdentity = (account: string) =>
+  Response.json({
+    authenticated: true,
+    authMode: "oidc",
+    authMethod: "session_cookie",
+    user: { appUserId: account },
+    activeWorkspaceId: "local",
+    workspaces: [{ id: "local", externalWorkspaceId: "team" }],
+  });
+
+it("correlates a mounted repair through both checks and a retried logout", async () => {
+  const calls: Headers[] = [];
+  const ray = "0123456789abcdef-LAX";
+  const ingress = "0123456789abcdef".repeat(2);
+  await observed(
+    {
+      mount: lane,
+      deployment: "test",
+      fetch: async (req) => {
+        calls.push(req.headers);
+        if (req.url.endsWith("/auth/logout"))
+          return calls.length === 3
+            ? new Response(null, { status: 503 })
+            : Response.json({ ok: true });
+        return laneIdentity(new URL(req.url).hostname);
+      },
+    },
+    async (base, events) => {
+      const result = await request(
+        base + "/motion/_svc/auth/logout",
+        { ...laneHeaders, "cf-ray": ray, "x-request-id": ingress },
+        "POST",
+      );
+      await vi.waitFor(() => expect(events()).toHaveLength(1));
+      const id = result["x-od-request-id"];
+      expect(id).toMatch(/^[a-f0-9-]{36}$/u);
+      expect(calls).toHaveLength(4);
+      for (const h of calls) {
+        expect(h.get("x-od-request-id")).toBe(id);
+        expect(h.get("x-request-id")).toBe(id);
+        expect(h.get("cf-ray")).toBe(ray);
+      }
+      expect(events()[0]).toMatchObject({
+        request_id: id,
+        cf_ray: ray,
+        ingress_request_id_hint: ingress,
+        route_id: "mount.repair",
+        route_template: "/motion/_svc/auth/logout",
+        route_group: "auth",
+        mount_gate_ms: expect.any(Number),
+        mount_stages: ["game_me", "motion_me", "motion_logout", "motion_logout"].map(
+          (stage, i) => ({ stage, status: i === 2 ? 503 : 200, duration_ms: expect.any(Number) }),
+        ),
+      });
+      expect(JSON.stringify(events())).not.toContain("FAKE_");
+    },
+  );
+});
+
+it("rejects malformed correlation values and logs only the fixed mounted callback template", async () => {
+  const calls: Headers[] = [];
+  await observed(
+    {
+      mount: lane,
+      deployment: "test",
+      fetch: async (req) => {
+        calls.push(req.headers);
+        return new Response(null, { status: 302 });
+      },
+    },
+    async (base, events) => {
+      const result = await request(base + "/motion/_svc/auth/callback?code=FAKE_PRIVATE", {
+        ...laneHeaders,
+        "cf-ray": "0123456789abcdef-LAX, FAKE_VALUE",
+        "x-request-id": "FAKE_VALUE",
+      });
+      await vi.waitFor(() => expect(events()).toHaveLength(1));
+      const id = result["x-od-request-id"];
+      expect(calls[0]?.get("x-od-request-id")).toBe(id);
+      expect(calls[0]?.get("x-request-id")).toBe(id);
+      expect(calls[0]?.has("cf-ray")).toBe(false);
+      expect(events()[0]).toMatchObject({
+        request_id: id,
+        cf_ray: null,
+        ingress_request_id_hint: null,
+        route_id: "mount.callback",
+        route_template: "/motion/_svc/auth/callback",
+        route_matched: true,
+        route_group: "auth",
+        mount_stages: [{ stage: "motion_forward", status: 302, duration_ms: expect.any(Number) }],
+      });
+      expect(JSON.stringify(events())).not.toContain("FAKE_");
+    },
+  );
+});
+
+it("records failed probes without logging upstream errors or losing the response classification", async () => {
+  await observed(
+    {
+      mount: lane,
+      deployment: "test",
+      fetch: async () => {
+        throw new Error("FAKE_DOWNSTREAM");
+      },
+    },
+    async (base, events) => {
+      await request(base + "/motion/_shell/session", laneHeaders);
+      await vi.waitFor(() => expect(events()).toHaveLength(1));
+      expect(events()[0]).toMatchObject({
+        route_id: "mount.session",
+        status: 503,
+        mount_stages: [{ stage: "game_me", duration_ms: expect.any(Number), status: null }],
+      });
+      expect(JSON.stringify(events())).not.toContain("FAKE_");
+    },
+  );
+});
+
+it.each([
+  ["account/summary", "mount.summary", "GET", "FAKE_CLIENT_ID"],
+  ["preview/open", "mount.open", "POST", "12345678-1234-1234-1234-123456789abc"],
+])(
+  "uses gateway IDs for mounted %s probes and forwarding",
+  async (path, route, method, incoming) => {
+    const metrics = new GatewayMetrics();
+    const calls: Headers[] = [];
+    await observed(
+      {
+        mount: lane,
+        deployment: "test",
+        fetch: async (req) => {
+          calls.push(req.headers);
+          return req.url.endsWith("/auth/me") ? laneIdentity("owner") : Response.json({});
+        },
+      },
+      async (base, events) => {
+        const result = await request(
+          base + "/motion/_svc/motion-api/" + path,
+          { ...laneHeaders, "x-request-id": incoming },
+          method,
+        );
+        await vi.waitFor(() => expect(events()).toHaveLength(1));
+        const id = result["x-od-request-id"];
+        expect(id).toMatch(/^[a-f0-9-]{36}$/u);
+        expect(id).not.toBe(incoming);
+        expect(calls).toHaveLength(3);
+        for (const h of calls) {
+          expect(h.get("x-request-id")).toBe(id);
+          expect(h.get("x-od-request-id")).toBe(id);
+        }
+        expect(events()[0]).toMatchObject({
+          request_id: id,
+          route_id: route,
+          product: "motion",
+          route_group: "api",
+          mount_stages: ["game_me", "motion_me", "motion_forward"].map((stage) => ({
+            stage,
+            status: 200,
+          })),
+        });
+        expect(JSON.stringify(events())).not.toContain("FAKE_");
+        expect(metrics.render()).toContain(`product="motion",route_id="${route}"`);
+      },
+      undefined,
+      metrics,
+    );
+  },
+);

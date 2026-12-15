@@ -1,6 +1,5 @@
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { isRecord } from "../../../registry/motion-delivery.ts";
-import { fetchWithHost } from "./fetch-with-host.ts";
 import { oidcIdentity } from "./game-oidc.ts";
 import { boundedJson, failure } from "./game-session-response.ts";
 import { clearsMotionSession, copyLaneCookies, laneCookies, scopedCookie } from "./lane-cookies.ts";
@@ -185,9 +184,9 @@ async function align(
     : rejected(state);
 }
 
-export function laneSession(mount: MotionMount, motionService: string, send: Send = fetchWithHost) {
+export function laneSession(mount: MotionMount, motionService: string) {
   const host = new URL(mount.exitOrigin).host;
-  return async (request: Request, service: string | undefined, local: string) => {
+  return async (request: Request, service: string | undefined, local: string, send: Send) => {
     const url = new URL(request.url);
     const method = request.method;
     const fullLogout = !service && local === "/logout";

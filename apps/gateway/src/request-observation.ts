@@ -1,3 +1,4 @@
+import { mountObservation, mountRoute } from "./mount-observation.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -23,6 +24,8 @@ import { isPrPreviewHost } from "../../../registry/pr-preview.ts";
 type Outcome = "completed" | "aborted" | "stream_error";
 interface RequestFacts {
   requestId: string;
+  test: boolean;
+  mount?: ReturnType<typeof mountObservation>;
   surface: string;
   backend: string;
   stream: boolean;
@@ -91,10 +94,23 @@ export function gatewayRequestId(c: Context) {
   return pending.get(c.env?.outgoing)?.requestId;
 }
 
+export function observeMount(c: Context, service: string | undefined, local: string | undefined) {
+  const facts = pending.get(c.env?.outgoing);
+  if (!facts?.test) return;
+  const route = mountRoute(service, local);
+  if (!route) return;
+  facts.route = matchedRoute("", route);
+  facts.intent.expected_route_id = route;
+  if (local || service?.startsWith("/auth/")) facts.intent.route_namespace = "auth";
+  else if (service?.startsWith("/motion-api/")) facts.intent.route_namespace = "motion_api";
+  facts.mount = mountObservation(c.req.raw.headers, facts.requestId);
+  return facts.mount;
+}
+
 export function noteGatewayRoute(c: Context, override?: SpecialRoute, product?: string) {
   const facts = pending.get(c.env?.outgoing);
   if (!facts) return;
-  facts.route = matchedRoute(routePath(c), override);
+  if (!facts.mount || override) facts.route = matchedRoute(routePath(c), override);
   if (product) facts.intent.product = boundedProduct(product);
 }
 
@@ -213,6 +229,7 @@ export function observeRequest(
   const intent = routeIntent(path, request.method);
   const facts: RequestFacts = {
     requestId,
+    test: mode.env === "test",
     surface: requestSurface(path, intent.route_namespace, intent.product),
     backend: "gateway",
     stream: false,
@@ -272,6 +289,7 @@ export function observeRequest(
       ...facts.client,
       bot_signal: "unavailable",
       cf_ray: null,
+      ...facts.mount?.fields(),
       alb_trace: null,
       trace_id: null,
     };

@@ -230,6 +230,16 @@ const proxyRoutes = new Map([
 ]);
 
 const specialTemplates = {
+  "mount.session": "/motion/_shell/session",
+  "mount.logout": "/motion/_shell/logout",
+  "mount.me": "/motion/_svc/auth/me",
+  "mount.repair": "/motion/_svc/auth/logout",
+  "mount.login": "/motion/_svc/auth/login",
+  "mount.callback": "/motion/_svc/auth/callback",
+  "mount.complete": "/motion/_svc/auth/silent-complete",
+  "mount.summary": "/motion/_svc/motion-api/account/summary",
+  "mount.open": "/motion/_svc/motion-api/preview/open",
+  "mount.workspace": "/motion/_svc/motion-api/account/workspaces/switch",
   "shell.document": "/*",
   "shell.asset": "/*",
   "gateway.draining": "/*",
