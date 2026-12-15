@@ -1,8 +1,9 @@
 import { once } from "node:events";
+import { createServer } from "node:net";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Worker } from "node:worker_threads";
+import { runRouteWorker } from "./route-worker.ts";
 import { expect, it } from "vitest";
 
 async function checkMount(body: string) {
@@ -21,17 +22,14 @@ async function checkMount(body: string) {
       specVersion: "1",
       name: "demo",
       version: "1.0.0",
-      od: { kind: "product", capabilities: [] },
+      od: { kind: "product" as const, capabilities: [] },
     };
-    const worker = new Worker(new URL("./mount-route.ts", import.meta.url), {
-      workerData: { manifest, entry, route: "/demo/" },
-    });
-    try {
-      const [report] = await once(worker, "message");
-      return report;
-    } finally {
-      await worker.terminate();
-    }
+    return await runRouteWorker(
+      new URL("./mount-route.ts", import.meta.url),
+      manifest,
+      entry,
+      "/demo/",
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -74,4 +72,101 @@ it("still fails a product that leaves its own timeout running after fetch", asyn
   expect(report.checks).toContainEqual(
     expect.objectContaining({ id: "unmount.releases-timers", status: "fail" }),
   );
+});
+
+it("blocks browser connections on both the worker global and its window", async () => {
+  let connections = 0;
+  const server = createServer((socket) => {
+    connections += 1;
+    socket.destroy();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("Missing TCP port");
+    const host = `127.0.0.1:${address.port}`;
+    const report = await checkMount(`
+      for (const view of [globalThis, window]) {
+        const socket = new view.WebSocket("ws://${host}/socket?secret");
+        const stream = new view.EventSource("http://${host}/events?secret");
+        const closed = new Promise(resolve => { socket.onclose = resolve; });
+        const failed = new Promise(resolve => stream.addEventListener("error", resolve));
+        if (view.navigator.sendBeacon("http://${host}/beacon?secret", "body")) throw Error();
+        const [event] = await Promise.all([closed, failed]);
+        if (event.code !== 1006 || socket.readyState !== view.WebSocket.CLOSED ||
+            stream.readyState !== view.EventSource.CLOSED) throw Error();
+      }
+    `);
+    expect(connections).toBe(0);
+    expect(report.ok).toBe(true);
+    const attempts = [
+      { severity: "info", method: "WebSocket", url: `ws://${host}/socket` },
+      { severity: "info", method: "EventSource", url: `http://${host}/events` },
+      { severity: "info", method: "POST", url: `http://${host}/beacon` },
+    ];
+    expect(report.diagnostics).toEqual([...attempts, ...attempts, ...attempts, ...attempts]);
+  } finally {
+    server.close();
+  }
+});
+
+it("omits URL credentials, opaque paths, query strings and fragments", async () => {
+  const report = await checkMount(`
+    navigator.sendBeacon("https://user:pass@example.com/path?secret#private");
+    await fetch("blob:https://user:pass@example.com/uuid?secret=1");
+    await fetch("data:text/plain,private");
+  `);
+  expect(report.ok).toBe(true);
+  const urls = ["https://example.com/path", "blob:", "data:"];
+  expect(report.diagnostics.map(({ url }) => url)).toEqual([...urls, ...urls]);
+});
+
+it("bounds diagnostics during a burst of offline retries", async () => {
+  const report = await checkMount(`
+    for (let i = 0; i < 150; i++) await fetch("/" + "a".repeat(3000) + i);
+  `);
+  expect(report.ok).toBe(true);
+  expect(report.diagnostics).toHaveLength(100);
+  expect(report.diagnostics[0]?.url).toHaveLength(2048);
+});
+
+it("rejects invalid fetch overrides asynchronously", async () => {
+  const report = await checkMount(`
+    const request = new Request("/items", { method: "POST", body: "data" });
+    const rejected = await fetch(request, { method: "GET" }).then(() => false, () => true);
+    if (!rejected) throw Error();
+  `);
+  expect(report.ok).toBe(true);
+});
+
+it("retains the explanation of a shared editor listener warning", async () => {
+  const report = await checkMount(`
+    window.shared ??= () => {};
+    window.addEventListener("textInput", window.shared, true);
+  `);
+  expect(report.ok).toBe(true);
+  expect(report.checks).toContainEqual(
+    expect.objectContaining({
+      id: "unmount.releases-listeners",
+      severity: "warning",
+      message: expect.stringContaining("textInput"),
+    }),
+  );
+});
+
+it("reports early worker exits with empty diagnostics", async () => {
+  const report = await checkMount("process.exit(3);");
+  expect(report).toEqual({
+    route: "/demo/",
+    ok: false,
+    checks: [],
+    diagnostics: [],
+    error: "route TCK exited before reporting: 3",
+  });
+});
+
+it("reports uncaught worker errors with empty diagnostics", async () => {
+  const report = await checkMount('queueMicrotask(() => { throw Error("worker failed"); });');
+  expect(report).toMatchObject({ ok: false, checks: [], diagnostics: [], error: "worker failed" });
 });

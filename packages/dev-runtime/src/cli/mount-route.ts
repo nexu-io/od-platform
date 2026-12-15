@@ -1,57 +1,17 @@
 import { checkProduct } from "@opendesignai/contracts/testing";
 import type { ProductModule, ProductManifest } from "@opendesignai/contracts";
-import { Window } from "happy-dom";
 import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
+import { createOfflineWindow } from "./offline-window.ts";
+import type { RouteReport } from "./route-worker.ts";
 
-async function mountRoute(manifest: ProductManifest, entry: string, route: string) {
-  const diagnostics: { severity: "info"; method: string; url: string }[] = [];
-  function offlineResponse({ method, url }: { method: string; url: string }) {
-    const target = new URL(url);
-    diagnostics.push({
-      severity: "info",
-      method,
-      url: target.origin === "null" ? target.protocol : target.origin + target.pathname,
-    });
-    return {
-      status: 503,
-      statusText: "Service Unavailable",
-      headers: { "X-OD-App-Check": "offline" },
-    };
-  }
-  const window = new Window({
-    url: "http://localhost" + route,
-    settings: {
-      fetch: {
-        interceptor: {
-          beforeAsyncRequest: async ({ request, window: view }) =>
-            new view.Response(null, offlineResponse(request)),
-          beforeSyncRequest({ request, window: view }) {
-            const response = offlineResponse(request);
-            return {
-              ...response,
-              headers: new view.Headers(response.headers),
-              ok: false,
-              redirected: false,
-              url: request.url,
-              body: Buffer.alloc(0),
-            };
-          },
-        },
-      },
-      disableJavaScriptEvaluation: true,
-      disableJavaScriptFileLoading: true,
-      disableCSSFileLoading: true,
-      disableIframePageLoading: true,
-    },
-  });
-  // happy-dom ignores init overrides when fetch receives a Request.
-  const fetch = window.fetch.bind(window);
-  window.fetch = (input, init) =>
-    input instanceof window.Request && init
-      ? fetch(new window.Request(input, init))
-      : fetch(input, init);
+async function mountRoute(
+  manifest: ProductManifest,
+  entry: string,
+  route: string,
+): Promise<RouteReport> {
+  const { window, diagnostics } = createOfflineWindow(route);
   const globals = Object.getOwnPropertyDescriptors(globalThis);
   const properties = [
     "window",
@@ -60,6 +20,8 @@ async function mountRoute(manifest: ProductManifest, entry: string, route: strin
     "Response",
     "Headers",
     "XMLHttpRequest",
+    "WebSocket",
+    "EventSource",
     "document",
     "navigator",
     "location",

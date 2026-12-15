@@ -1,8 +1,7 @@
-import { productBinding, type ProductManifest } from "@opendesignai/contracts";
+import { productBinding } from "@opendesignai/contracts";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { Worker } from "node:worker_threads";
 import { existsSync, readFileSync } from "node:fs";
 import { checkPackage, platformVersions } from "./check-package.ts";
 import { checkSource, Findings } from "./artifact.ts";
@@ -17,6 +16,7 @@ import {
 } from "./product.ts";
 import { checkDevNegotiation } from "../negotiation.ts";
 import { readShellMeta } from "../shell-meta.ts";
+import { runRouteWorker } from "./route-worker.ts";
 
 export async function inspectApp(
   manifestPath: string,
@@ -83,47 +83,9 @@ export async function checkApp(manifestPath: string, tier: Tier, budget?: number
     return { ok: false, ...base, tck: [] };
   const tck = [];
   for (const route of routes) {
-    try {
-      tck.push(await mountRoute(manifest, entry, route));
-    } catch (error) {
-      tck.push({
-        route,
-        ok: false,
-        checks: [],
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    tck.push(
+      await runRouteWorker(new URL("./mount-route.js", import.meta.url), manifest, entry, route),
+    );
   }
   return { ok: tck.every((report) => report.ok), ...base, tck };
-}
-
-interface RouteReport {
-  route: string;
-  ok: boolean;
-  diagnostics: { severity: "info"; method: string; url: string }[];
-  checks: { id: string; status: string; severity: string; message?: string }[];
-}
-
-async function mountRoute(
-  manifest: ProductManifest,
-  entry: string,
-  route: string,
-): Promise<RouteReport> {
-  const worker = new Worker(new URL("./mount-route.js", import.meta.url), {
-    workerData: { manifest, entry, route },
-  });
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await new Promise<RouteReport>((complete, reject) => {
-      deadline = setTimeout(() => reject(new Error("route TCK timed out")), 30_000);
-      worker.once("message", (report: RouteReport) => complete(report));
-      worker.once("error", reject);
-      worker.once("exit", (code) =>
-        reject(new Error(`route TCK exited before reporting: ${code}`)),
-      );
-    });
-  } finally {
-    clearTimeout(deadline);
-    await worker.terminate();
-  }
 }
