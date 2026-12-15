@@ -288,9 +288,12 @@ function watchListeners(
     restore.push(replaceValue(globals, "removeEventListener", removeListener));
   }
   findLeftovers.push(() => {
+    const activeTextInputs = textInputs.filter(
+      (entry) => registrations.has(entry) && !entry.signal?.aborted,
+    );
     for (const registration of registrations) {
       const { type, capture, signal, dispatch } = registration;
-      if (!signal?.aborted && textInputs.length === 1 && textInputs[0] === registration) {
+      if (activeTextInputs.length === 1 && activeTextInputs[0] === registration) {
         editorListeners.set(target, registration);
         effects.sharedTextInput = true;
         continue;

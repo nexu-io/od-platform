@@ -56,7 +56,7 @@
         "packages/contracts/src/testing/fake-locales.ts": "c5d4f4500d4c948c51178b90fc98d84b2e367b503c2eee9b02d544af79aa1f14",
         "packages/contracts/src/testing/global-effects.ts": "e84d99db02a5c333d6cb15bcfd317539c78279a8aeddf4554b0dd042f4a2745f",
         "packages/contracts/src/testing/index.ts": "368d9e328f8c9b740f1f1a414571b9a2183c835346694929b751fcabbe0ef8f9",
-        "packages/contracts/src/testing/runtime-effects.ts": "f9ba18e402b38c0aac8cf2f519b889a6700c8720222a7b13fad73e6d7c65bea7",
+        "packages/contracts/src/testing/runtime-effects.ts": "bbf6a0a3153b4f78057c909e49c3a842dc4ef61fa44ec2964e8dcb29560258d6",
         "packages/contracts/tsconfig.json": "f8e33b00f728ca64f4190347a5ee489acf5ec5c5a9fea187c5aa9abcc8298dfe",
         "packages/contracts/tsdown.config.ts": "b9275cda40d947ac5a3eb6d744aee3c43f7fccbea0e16105047744c2198673e4",
         "tsconfig.base.json": "2b8e3dcb8915ef378ef2c82a73453dee15a329c55d3450289b88386601e2615c"

@@ -68,6 +68,34 @@ it("deduplicates the same editor callback when each mount registers it again", a
   });
 });
 
+it("counts only active captures after removal, re-registration and abort", async () => {
+  await inRealm(async (view) => {
+    const target = view as unknown as EventTarget;
+    const listener = vi.fn<() => void>();
+    let installed = false;
+    const report = await check(view, () => {
+      if (!installed) {
+        const controller = new AbortController();
+        target.addEventListener("textInput", () => {}, {
+          capture: true,
+          signal: controller.signal,
+        });
+        controller.abort();
+        target.addEventListener("textInput", listener, true);
+        target.removeEventListener("textInput", listener, true);
+        target.addEventListener("textInput", listener, true);
+        installed = true;
+      }
+      view.dispatchEvent(new view.Event("textInput"));
+    });
+    expect(report.ok).toBe(true);
+    expect(report.runtimeChecks).toContainEqual(
+      expect.objectContaining({ id: "unmount.releases-listeners", severity: "warning" }),
+    );
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
 it("fails a new capture listener on remount", async () => {
   await inRealm(async (view) => {
     const report = await check(view, () =>
