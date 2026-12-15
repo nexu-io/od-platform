@@ -10,6 +10,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
+import { posix } from "node:path";
 import { buffer, text } from "node:stream/consumers";
 import { gzipSync } from "node:zlib";
 import { getRequestListener } from "@hono/node-server";
@@ -19,6 +20,7 @@ import { createGateway } from "./app.ts";
 import { readGameFullSite } from "./env.ts";
 import { gameFullSite } from "./game-full-site.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
+import { motionServicePath } from "./motion-mount.ts";
 import { observeRequest } from "./request-observation.ts";
 
 const mount = {
@@ -205,56 +207,112 @@ it("preserves the mounted listener output and forwards only the complementary ro
   }
 });
 
+const ambiguousPaths = [
+  "/Motion",
+  "/%6dotion",
+  "//motion",
+  "//example.test/motion/_shell/session",
+  "//[invalid/path",
+  "/motion%2F_svc",
+  "/motion%255c_svc",
+  "/a/../motion",
+  "/./motion//../_svc/api/projects",
+  "/a/../motion//../_shell/session",
+  "/a/../motion//../foo",
+  "/./motion//..",
+  "/a/../.well-known/oauth-authorization-server/motion//../_svc",
+  "/foo/a%2fb/%2e%2e/%2e%2e/motion//%2e%2e/_svc/api/projects",
+  "/./motion/\\../_svc/api/projects",
+  "/foo/a%2fb/%2e%2e/%2e%2e/motion",
+  "/foo/a%2fb/%2e%2e/%2e%2e/motion/_svc/api/projects",
+  "/foo/a%2fb/%2e%2e/%2e%2e/.well-known/oauth-authorization-server/motion/_svc",
+  "/foo/a%2fb/%2e./../motion",
+  "/foo/a%5cb/%2e%2e/%2e%2e/motion",
+  "/foo/a%2Fb/.%2E/%2E%2e/motion/_shell/session",
+  "/foo/a%252fb/%252E%252e/%252e%252E/%256dotion",
+  "/foo/a%2fb/../../%6dotion",
+  "/foo/a%2fb/../../%6dotion/_svc/api/projects",
+  "/foo/a%5cb/../../%6dotion/_svc/mcp",
+  "/foo/a%2fb/../../.well-known/oauth-authorization-server/%6dotion/_svc",
+  "/foo/a%252fb/../../%256dotion/_shell/session",
+  "/a/%2e%2e/MOTION",
+  "/motion/../auth",
+  "/motion//_svc",
+  "/motion/%5fsvc/auth",
+  "/motion/_SVC/auth",
+  "/motion/_svc/auth/%6cogout",
+  "/motion/_svc/auTH/Login",
+  "/motion/_svc/a/../auth/logout",
+  "/motion/_svc/a%2Fb",
+  "/motion/_svc/%252e",
+  "/.well-known/oauth-authorization-server/%6dotion/_svc",
+  discovery[1].toUpperCase(),
+
+  "/a/b%2f../../motion",
+  "/a/b%2f../../motion/_svc/api/projects",
+  "/a/b%2f../../motion/_shell/session",
+  "/a/b%2f../../.well-known/oauth-authorization-server/motion/_svc",
+  "/a/b%5c../../motion",
+  "/a/%2f../../motion",
+  "/a/%252e%252e/../motion",
+  "/a/%252e%252e/../motion/_svc/api/projects",
+  "/a/%252e%252e/%2e%2e/motion",
+  "//%6dotion/%2f../_svc",
+];
+
 it("rejects ambiguous ownership before forwarding and retains mounted service checks", async () => {
   const game = vi.fn<RequestListener>((_req, res) => res.end());
   const { read } = await fixture(game);
-  for (const path of [
-    "/Motion",
-    "/%6dotion",
-    "//motion",
-    "//example.test/motion/_shell/session",
-    "//[invalid/path",
-    "/motion%2F_svc",
-    "/motion%255c_svc",
-    "/a/../motion",
-    "/./motion//../_svc/api/projects",
-    "/a/../motion//../_shell/session",
-    "/a/../motion//../foo",
-    "/./motion//..",
-    "/a/../.well-known/oauth-authorization-server/motion//../_svc",
-    "/foo/a%2fb/%2e%2e/%2e%2e/motion//%2e%2e/_svc/api/projects",
-    "/./motion/\\../_svc/api/projects",
-    "/foo/a%2fb/%2e%2e/%2e%2e/motion",
-    "/foo/a%2fb/%2e%2e/%2e%2e/motion/_svc/api/projects",
-    "/foo/a%2fb/%2e%2e/%2e%2e/.well-known/oauth-authorization-server/motion/_svc",
-    "/foo/a%2fb/%2e./../motion",
-    "/foo/a%5cb/%2e%2e/%2e%2e/motion",
-    "/foo/a%2Fb/.%2E/%2E%2e/motion/_shell/session",
-    "/foo/a%252fb/%252E%252e/%252e%252E/%256dotion",
-    "/foo/a%2fb/../../%6dotion",
-    "/foo/a%2fb/../../%6dotion/_svc/api/projects",
-    "/foo/a%5cb/../../%6dotion/_svc/mcp",
-    "/foo/a%2fb/../../.well-known/oauth-authorization-server/%6dotion/_svc",
-    "/foo/a%252fb/../../%256dotion/_shell/session",
-    "/a/%2e%2e/MOTION",
-    "/motion/../auth",
-    "/motion//_svc",
-    "/motion/%5fsvc/auth",
-    "/motion/_SVC/auth",
-    "/motion/_svc/auth/%6cogout",
-    "/motion/_svc/auTH/Login",
-    "/motion/_svc/a/../auth/logout",
-    "/motion/_svc/a%2Fb",
-    "/motion/_svc/%252e",
-    "/.well-known/oauth-authorization-server/%6dotion/_svc",
-    discovery[1].toUpperCase(),
-  ]) {
+  for (const path of ambiguousPaths) {
     expect((await read(path)).status).toBe(400);
   }
   expect(game).not.toHaveBeenCalled();
 });
 
-it("never forwards generated paths owned by Motion after URL parsing", () => {
+function previousOwner(path: string) {
+  if (motionServicePath(path, mount)) return "service";
+  if (path === mount.shellAssetPrefix || path.startsWith(mount.shellAssetPrefix + "/"))
+    return "shell";
+  if (path === mount.mountBase || path.startsWith(mount.mountBase + "/")) return "mount";
+  return "upstream";
+}
+
+function routeAt287ef810(target: string) {
+  if (!target.startsWith("/") || target.includes("#")) return "invalid";
+  const raw = target.split("?", 1)[0] ?? "";
+  const original = previousOwner(raw);
+  let candidates = new Set([raw]);
+  for (let depth = 0; depth < 5; depth++) {
+    const next = new Set<string>();
+    for (const path of candidates) {
+      const slashes = path.replaceAll("\\", "/");
+      const normalized = posix.normalize(slashes);
+      if (original !== "upstream" && normalized !== path) return "invalid";
+      const variants = new Set([path, normalized]);
+      const dots = slashes.replace(/%2e/giu, ".");
+      if (dots !== slashes) variants.add(posix.normalize(dots));
+      for (const variant of variants) {
+        if (previousOwner(variant.toLowerCase()) !== original) return "invalid";
+        const decoded = variant.replace(/%([\da-f]{2})/giu, (_, hex: string) =>
+          String.fromCharCode(Number.parseInt(hex, 16)),
+        );
+        if (decoded !== variant) next.add(decoded);
+      }
+    }
+    if (!next.size) return original;
+    candidates = next;
+  }
+  return "invalid";
+}
+
+function motionAfterNormalization(target: string) {
+  const path = new URL(target, mount.exitOrigin).pathname;
+  return (
+    path === "/motion" || path.startsWith("/motion/") || discovery.some((value) => value === path)
+  );
+}
+
+it("preserves prior routing exclusions and checks URL parsing before and after decoding", () => {
   const parts = [
     "/",
     "//",
@@ -263,6 +321,9 @@ it("never forwards generated paths owned by Motion after URL parsing", () => {
     "%2e",
     "%2E",
     "%252e",
+    "%252e%252e",
+    "b%2f..",
+    "b%5c..",
     "%2f",
     "%5c",
     "\\",
@@ -271,31 +332,37 @@ it("never forwards generated paths owned by Motion after URL parsing", () => {
     "_shell",
     ".well-known",
   ];
+  const forwarded: string[] = [];
   let checked = 0;
+  let previous = 0;
+  let decodedFirst = 0;
   for (const a of parts) {
     for (const b of parts) {
       for (const c of parts) {
         const middle = [a, b, c].join("/");
         for (const target of [
           "/./motion/" + middle,
+          "/a/" + middle + "/motion",
           "/./" + middle + "/motion/_svc",
           "/./" + middle + "/motion/_shell",
           ...discovery.map((path) => "/./" + middle + path),
         ]) {
-          const path = new URL(target, mount.exitOrigin).pathname;
-          if (
-            path !== "/motion" &&
-            !path.startsWith("/motion/") &&
-            !discovery.some((value) => value === path)
-          )
-            continue;
-          checked++;
-          expect(gameFullSiteRoute(target, mount)).not.toBe("upstream");
+          const priorExclusion = routeAt287ef810(target) !== "upstream";
+          const parsed = motionAfterNormalization(target);
+          const decoded = motionAfterNormalization(decodeURIComponent(target));
+          if (priorExclusion) previous++;
+          if (parsed) checked++;
+          if (decoded && !parsed) decodedFirst++;
+          if (!priorExclusion && !parsed && !decoded) continue;
+          if (gameFullSiteRoute(target, mount) === "upstream") forwarded.push(target);
         }
       }
     }
   }
+  expect(forwarded).toEqual([]);
   expect(checked).toBeGreaterThan(2000);
+  expect(previous).toBeGreaterThan(2000);
+  expect(decodedFirst).toBeGreaterThan(0);
 });
 
 it("limits the raw path to 8 KiB for both HTTP and upgrades without counting the query", async () => {

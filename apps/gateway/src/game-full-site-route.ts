@@ -9,27 +9,47 @@ function owner(path: string, mount: MotionMount) {
   return "upstream";
 }
 
+function decodeLayer(path: string) {
+  // URL parsing re-escapes non-ASCII bytes, which cannot introduce route delimiters or names.
+  return path.replace(/%([0-7][\da-f])/giu, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+}
+
 function consistentOwner(
   raw: string,
   mount: MotionMount,
   original: ReturnType<typeof owner>,
-  mode: "url" | "collapsed",
+  mode: "url" | "collapsed" | "decode-first",
 ) {
   let path = raw;
   for (let depth = 0; depth < 5; depth++) {
-    const input = mode === "url" ? path : path.replace(/%2e/giu, ".");
-    const normalized =
-      mode === "url"
-        ? URL.parse(input, mount.exitOrigin)?.pathname
-        : posix.normalize(input.replaceAll("\\", "/"));
-    if (!normalized || owner(normalized.toLowerCase(), mount) !== original) return false;
-    if (mode === "collapsed" && original !== "upstream" && normalized !== input) return false;
-    // Only ASCII escapes can introduce route delimiters or names. URL parsing re-escapes non-ASCII bytes.
-    const decoded = normalized.replace(/%([0-7][\da-f])/giu, (_, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16)),
-    );
-    if (decoded === normalized || decoded === path) return true;
-    path = decoded;
+    const input = mode === "decode-first" ? decodeLayer(path) : path;
+    if (mode === "decode-first" && input === path) return true;
+    if (owner(input.toLowerCase(), mount) !== original) return false;
+    let normalized = input;
+    if (mode !== "collapsed") {
+      const url = URL.parse(input, mount.exitOrigin);
+      if (!url || owner(url.pathname.toLowerCase(), mount) !== original) return false;
+      if (mode === "url") normalized = url.pathname;
+    }
+    if (mode !== "url") {
+      const slashes = input.replaceAll("\\", "/");
+      const dots = slashes.replace(/%2e/giu, ".");
+      if (dots !== slashes && owner(posix.normalize(slashes).toLowerCase(), mount) !== original)
+        return false;
+      const collapsed = posix.normalize(dots);
+      if (owner(collapsed.toLowerCase(), mount) !== original) return false;
+      if (original !== "upstream" && (collapsed !== dots || slashes !== input)) return false;
+      if (mode === "collapsed") normalized = collapsed;
+    }
+    if (mode === "decode-first") {
+      path = input;
+    } else {
+      const decoded = decodeLayer(normalized);
+      if (decoded === normalized || decoded === path) return true;
+      path = decoded;
+    }
   }
   return false;
 }
@@ -41,7 +61,8 @@ export function gameFullSiteRoute(target: string, mount: MotionMount) {
   const original = owner(raw, mount);
   if (
     !consistentOwner(raw, mount, original, "url") ||
-    !consistentOwner(raw, mount, original, "collapsed")
+    !consistentOwner(raw, mount, original, "collapsed") ||
+    !consistentOwner(raw, mount, original, "decode-first")
   )
     return "invalid";
   return original;
