@@ -1,6 +1,7 @@
 interface RuntimeEffects {
   storage: string[];
   listeners: string[];
+  sharedTextInput: boolean;
   timers: string[];
   history: string[];
   customElements: string[];
@@ -20,6 +21,7 @@ export function watchRuntimeEffects(doc: Document, basePath: string): RuntimeWat
   const effects: RuntimeEffects = {
     storage: [],
     listeners: [],
+    sharedTextInput: false,
     timers: [],
     history: [],
     customElements: [],
@@ -31,8 +33,8 @@ export function watchRuntimeEffects(doc: Document, basePath: string): RuntimeWat
 
   try {
     storages = watchStorage(view, effects.storage, restore, findLeftovers);
-    watchListeners(view, "window", globals, effects.listeners, restore, findLeftovers);
-    watchListeners(doc, "document", undefined, effects.listeners, restore, findLeftovers);
+    watchListeners(view, "window", globals, effects, restore, findLeftovers);
+    watchListeners(doc, "document", undefined, effects, restore, findLeftovers);
     watchTimers(view, globals, effects.timers, restore, findLeftovers);
     watchHistory(view, basePath, effects.history, restore);
     if (view.customElements) {
@@ -173,21 +175,32 @@ interface Registration {
   listener: Listener;
   capture: boolean;
   signal: AbortSignal | undefined;
-  dispatch: EventListener;
+  dispatch: Listener;
 }
 
 function captureFlag(options: ListenerOptions): boolean {
   return typeof options === "boolean" ? options : (options?.capture ?? false);
 }
 
+const editorListeners = new WeakMap<EventTarget, Registration | null>();
+
 function watchListeners(
   target: EventTarget,
   label: "window" | "document",
   globals: typeof globalThis | undefined,
-  details: string[],
+  effects: RuntimeEffects,
   restore: Restore[],
   findLeftovers: Restore[],
 ): void {
+  const firstMount = label === "window" && !editorListeners.has(target);
+  if (firstMount) editorListeners.set(target, null);
+  const textInputs: Registration[] = [];
+  const sharedEditorListener = (type: string, listener: Listener, capture: boolean) => {
+    const shared = editorListeners.get(target);
+    return (
+      type === "textInput" && capture && shared?.listener === listener && !shared.signal?.aborted
+    );
+  };
   const registrations = new Set<Registration>();
   const add = target.addEventListener;
   const remove = target.removeEventListener;
@@ -227,6 +240,11 @@ function watchListeners(
         return;
       }
     }
+    if (sharedEditorListener(type, listener, capture)) {
+      // Preserve native deduplication when an editor registers the same callback on each mount.
+      add.call(target, type, listener, options);
+      return;
+    }
     const previous = find(type, listener, capture);
     if (previous && !previous.signal?.aborted) return;
     if (previous) registrations.delete(previous);
@@ -237,12 +255,16 @@ function watchListeners(
       listener,
       capture,
       signal: flags?.signal,
-      dispatch(event) {
+      dispatch(event: Event) {
         if (flags?.once) registrations.delete(registration);
         if (typeof listener === "function") listener.call(target, event);
         else listener.handleEvent(event);
       },
     };
+    if (firstMount && type === "textInput" && capture && !flags?.once) {
+      registration.dispatch = listener;
+      textInputs.push(registration);
+    }
     add.call(target, type, registration.dispatch, options);
     registrations.add(registration);
   };
@@ -254,6 +276,7 @@ function watchListeners(
   ): void => {
     if (!listener) return;
     const capture = captureFlag(options);
+    if (sharedEditorListener(type, listener, capture)) editorListeners.set(target, null);
     const registration = find(type, listener, capture);
     remove.call(target, type, registration?.dispatch ?? listener, capture);
     if (registration) registrations.delete(registration);
@@ -267,7 +290,13 @@ function watchListeners(
   findLeftovers.push(() => {
     for (const registration of registrations) {
       const { type, capture, signal, dispatch } = registration;
-      if (!signal?.aborted) details.push(`${label}: ${type}${capture ? " (capture)" : ""}`);
+      if (!signal?.aborted && textInputs.length === 1 && textInputs[0] === registration) {
+        editorListeners.set(target, registration);
+        effects.sharedTextInput = true;
+        continue;
+      }
+      if (!signal?.aborted)
+        effects.listeners.push(`${label}: ${type}${capture ? " (capture)" : ""}`);
       remove.call(target, type, dispatch, capture);
     }
   });
