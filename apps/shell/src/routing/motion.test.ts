@@ -564,8 +564,10 @@ it.each(["matched", "game_signed_out", "account_mismatch"])(
       );
       change(state);
       const frames = captureFrames();
+      vi.useFakeTimers();
       const repair = shell.session.align(false);
-      await vi.waitFor(() => expect(frames).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(6100);
+      expect(frames).toHaveLength(1);
       expect(send.mock.calls.map(([url]) => url)).toEqual([
         "/motion/_shell/session",
         "/motion/_svc/auth/logout",
@@ -622,8 +624,11 @@ it("permits one requested account repair despite opt-out and one new silent atte
     await shell.session.getAccount();
     change("motion_signed_out");
     const repair = shell.session.align(false);
-    await vi.advanceTimersByTimeAsync(5100);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(shell.session.snapshot().loading).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
     await repair;
+    expect(shell.session.snapshot().pair).toBe("retry");
     expect(frames).toHaveLength(1);
     expect(store.getItem(optOutKey)).toBe("1");
     await shell.session.getAccount(true);

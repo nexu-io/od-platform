@@ -225,7 +225,12 @@ export function createMountedSession(
         hook_id: "silent_sync",
         returnTo: complete,
       });
-      const result = await silentSignIn(auth + "/login?" + params, signal, complete);
+      const result = await silentSignIn(
+        auth + "/login?" + params,
+        signal,
+        complete,
+        switching ? 10_000 : undefined,
+      );
       if (signal.aborted || revision() !== generation) return "unavailable";
       state = await check(signal);
       if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
