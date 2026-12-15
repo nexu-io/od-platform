@@ -5,9 +5,11 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { matchRoutes, MemoryRouter } from "react-router";
+import * as productLoader from "../products/load.ts";
+import { ProductRoute } from "../ui/ProductRoute.tsx";
 import { MountedFrame } from "../ui/MountedFrame.tsx";
 import { ShellContext } from "../ui/context.ts";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { motionMount } from "../../../../registry/shell-mount.ts";
 import { loadRegistry, parsePublicRegistry, readInlineRegistry } from "../registry.ts";
 import { remoteLoader } from "../products/remote-loader.ts";
@@ -694,6 +696,149 @@ function holdChecks() {
   return { send, change, session, summary, project };
 }
 
+const previewBody = {
+  ok: true,
+  projectId: "42",
+  sessionId: "session-42",
+  artifact: { url: "/example" },
+  revision: 7,
+};
+
+async function mountPreview() {
+  stubLocation(editor);
+  const { send } = gateway("matched");
+  send
+    .mockImplementationOnce(async () => Response.json({ state: "matched" }))
+    .mockImplementationOnce(async () => Response.json(signedInPayload()))
+    .mockImplementationOnce(async () => Response.json(previewBody));
+  const { shell, close } = boot();
+  const root = createRoot(document.createElement("div"));
+  type Binding = NonNullable<ReturnType<NonNullable<typeof shell.session.bindPreview>>>;
+  type MotionPreviewContext = Binding["context"];
+  const mounted = Promise.withResolvers<MotionPreviewContext>();
+  const load = vi.spyOn(productLoader, "loadProductModule").mockResolvedValue({
+    status: "ready",
+    module: {
+      mount(_element, context) {
+        mounted.resolve(context as typeof context & MotionPreviewContext);
+        return { unmount() {} };
+      },
+    },
+  });
+  onTestFinished(() => {
+    root.unmount();
+    load.mockRestore();
+    close();
+  });
+  const start = Date.now();
+  await shell.session.getAccount();
+  root.render(
+    createElement(
+      ShellContext.Provider,
+      { value: shell },
+      createElement(ProductRoute, { product: shell.products[0]! }),
+    ),
+  );
+  const { takeVerifiedPreview, getPreviewScope } = await mounted.promise;
+  const scope = getPreviewScope();
+  expect(scope).toEqual({
+    generation: expect.any(String),
+    accountId: "user-1",
+    workspaceId: "personal",
+  });
+  expect(shell.session.bindPreview?.()).toBeUndefined();
+  return { takeVerifiedPreview, getPreviewScope, start, scope, root, send };
+}
+
+it("hands the full response to exactly one concurrent caller", async () => {
+  const { takeVerifiedPreview, getPreviewScope, start, scope, send } = await mountPreview();
+  const take = () => takeVerifiedPreview("42");
+  const [first, second] = await Promise.all([
+    Promise.resolve().then(take),
+    Promise.resolve().then(take),
+  ]);
+  expect(first).toEqual({
+    ...scope,
+    projectId: "42",
+    verifiedAt: expect.any(Number),
+    body: previewBody,
+  });
+  expect(first?.verifiedAt).toBeGreaterThanOrEqual(start);
+  expect(first?.verifiedAt).toBeLessThanOrEqual(Date.now());
+  expect(second).toBeUndefined();
+  expect(take()).toBeUndefined();
+  expect(getPreviewScope()).toEqual(scope);
+  expect(send.mock.calls.filter(([url]) => url === openProject)).toHaveLength(1);
+});
+
+it("revokes the unclaimed response on Motion unmount", async () => {
+  const { root, getPreviewScope, takeVerifiedPreview } = await mountPreview();
+  root.unmount();
+  expect(getPreviewScope()).toBeUndefined();
+  expect(takeVerifiedPreview("42")).toBeUndefined();
+});
+
+it.each([
+  "project",
+  "away and back",
+  "account",
+  "workspace",
+  "generation",
+  "revision",
+  "logout",
+  "pending",
+  "expired",
+  "dispose",
+])("rejects a preview after a change to %s", async (change) => {
+  stubLocation(editor);
+  gateway("matched");
+  const { shell, close } = boot();
+  try {
+    const account = await shell.session.getAccount();
+    const binding = shell.session.bindPreview?.();
+    if (!binding) throw new Error("missing preview binding");
+    const { takeVerifiedPreview } = binding.context;
+    if (change === "away and back") {
+      window.history.pushState(null, "", "/motion/editor/43");
+      window.history.pushState(null, "", editor);
+    }
+    if (change === "account") account.user!.id = "other";
+    if (change === "workspace") account.workspace!.id = "other";
+    if (change === "generation") shell.storage.set("auth.logout-sync", "1");
+    if (change === "revision") changeAccount();
+    if (change === "logout") await shell.session.signOut();
+    if (change === "pending") browserStorage("local").setItem(pendingKey, "pending");
+    if (change === "expired") vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5001);
+    if (change === "dispose") shell.session.dispose();
+    expect(takeVerifiedPreview(change === "project" ? "43" : "42")).toBeUndefined();
+  } finally {
+    vi.restoreAllMocks();
+    close();
+  }
+});
+
+it("counts time waiting for the account summary against preview freshness", async () => {
+  stubLocation(editor);
+  const { session, summary, project, send } = holdChecks();
+  const { shell, close } = boot();
+  const clock = vi.spyOn(Date, "now");
+  try {
+    const result = shell.session.getAccount();
+    session.resolve(Response.json({ state: "matched" }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    project.resolve(opened());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    clock.mockReturnValue(Date.now() + 5_001);
+    summary.resolve(Response.json(signedInPayload()));
+    await result;
+    expect(shell.session.snapshot().pair).toBe("matched");
+    expect(shell.session.bindPreview?.()).toBeUndefined();
+  } finally {
+    clock.mockRestore();
+    close();
+  }
+});
+
 it.each(["summary", "offline", "both", "wrong project", "failed project"])(
   "shares one startup request and gates the frame on both parallel results (%s)",
   async (outcome) => {
@@ -732,6 +877,7 @@ it.each(["summary", "offline", "both", "wrong project", "failed project"])(
       await vi.waitFor(() =>
         expect(Boolean(host.querySelector("#od-main-content"))).toBe(outcome === "both"),
       );
+      expect(Boolean(shell.session.bindPreview?.())).toBe(outcome === "both");
       await shell.session.getAccount(true);
       expect(send.mock.calls.filter(([url]) => url === openProject)).toHaveLength(2);
       expect(send.mock.calls.filter(([url]) => url === "/motion/_shell/session")).toHaveLength(2);

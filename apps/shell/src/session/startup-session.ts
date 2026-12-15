@@ -16,7 +16,7 @@ type StartupDocument = Document & {
   [startup]?: (signal?: AbortSignal) => Promise<Response | null> | undefined;
 };
 
-function stamp(storage: ShellStorage) {
+export function sessionStamp(storage: ShellStorage) {
   try {
     const local = browserStorage("local");
     const generation = intentGeneration(storage);
@@ -43,7 +43,7 @@ export function startSessionRequest(doc: StartupDocument, storage: ShellStorage)
   };
   const href = location.pathname + location.search + location.hash;
   if (motionExit(mount, href, href) || doc[startup]) return;
-  const generation = stamp(storage);
+  const generation = sessionStamp(storage);
   if (!generation) return;
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -53,7 +53,7 @@ export function startSessionRequest(doc: StartupDocument, storage: ShellStorage)
     return;
   }
   const changed = () => {
-    if (stamp(storage) !== generation) cancel();
+    if (sessionStamp(storage) !== generation) cancel();
   };
   const detach = () => {
     delete doc[startup];
@@ -72,7 +72,7 @@ export function startSessionRequest(doc: StartupDocument, storage: ShellStorage)
       signal.aborted ||
       motionExit(mount, current, current) ||
       editorProject(mount, current) !== editorProject(mount, href) ||
-      stamp(storage) !== generation
+      sessionStamp(storage) !== generation
     ) {
       cancel();
       return;

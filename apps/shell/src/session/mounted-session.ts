@@ -5,6 +5,7 @@ import { editorProject, motionPath } from "../routing/motion.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { ShellStorage } from "../storage/preference.ts";
+import type { ProjectPreview } from "./verified-preview.ts";
 import { silentSignIn } from "./silent.ts";
 import { changeKey, optOut, pending, takeSessionRequest } from "./startup-session.ts";
 
@@ -27,6 +28,8 @@ export type PairState =
   | "continue"
   | "retry"
   | "choose_account";
+
+export type ProjectAccess = PairState | ProjectPreview;
 
 export function motionReturn(path: string, mount: MotionMount) {
   if (!isInAppPath(path)) return mount.mountBase;
@@ -267,7 +270,10 @@ export function createMountedSession(
     return editorProject(mount, href);
   }
 
-  async function verifyProject(id: string | undefined, signal: AbortSignal): Promise<PairState> {
+  async function verifyProject(
+    id: string | undefined,
+    signal: AbortSignal,
+  ): Promise<ProjectAccess> {
     if (id === undefined) return "matched";
     const endpoint = serviceEndpoint(product, "preview/open");
     if (!endpoint || !id) return "unavailable";
@@ -276,6 +282,7 @@ export function createMountedSession(
       signal,
     });
     if (!response) return "unavailable";
+    const verifiedAt = Date.now();
     const body = await readResponse(response);
     if (
       response.status === 403 &&
@@ -288,7 +295,7 @@ export function createMountedSession(
       isPlainObject(body) &&
       body.ok === true &&
       body.projectId === id
-      ? "matched"
+      ? { projectId: id, body, verifiedAt }
       : "unavailable";
   }
 

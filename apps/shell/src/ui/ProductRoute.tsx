@@ -245,12 +245,15 @@ function ProductHost({
     });
     let disconnectHeader: (() => void) | undefined;
     markStartup("mount-start");
+    const preview =
+      name === MOTION_PRODUCT && shell.mount ? shell.session.bindPreview?.() : undefined;
     const session = startMount(element, {
       product: name,
       module,
       bridge,
       boundMount: startup,
       context: {
+        ...preview?.context,
         bridge: bridge.bridge,
         basePath: product.basePath,
         locale: shell.locale,
@@ -300,13 +303,17 @@ function ProductHost({
           },
         });
       },
-      onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
+      onError(error) {
+        preview?.dispose();
+        setFailure(error instanceof Error ? error.message : String(error));
+      },
     });
     return () => {
       clearTimeout(headerTimeout);
       disconnectHeader?.();
       disconnectScroll?.();
       stopRestoring?.();
+      preview?.dispose();
       guardActive = false;
       probeObserver?.disconnect();
       productProbe?.dispose();

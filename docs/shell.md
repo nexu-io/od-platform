@@ -185,6 +185,19 @@ redirect. It inserts the loading markup into `#root` and publishes module preloa
 and in its `Link` header. The registry and the build artifact contain public data. The gateway
 keeps the artifact itself outside the public static route.
 
+The composed Motion editor can reuse the shell’s successful `preview/open` check at startup.
+Like the Motion service base, this extension is local to the Motion mount. The shell can supply
+two optional synchronous functions on the context passed to `mount`:
+
+- `getPreviewScope()` returns `{ generation, accountId, workspaceId }` while the verified login
+  remains current. The generation is opaque. The IDs match the user and workspace in `session@1`.
+- `takeVerifiedPreview(projectId)` returns those fields plus `projectId`, `verifiedAt` (Unix
+  milliseconds) and `body` (the full parsed response). Only one caller can claim it within five
+  seconds of verification in the same tab, mount and project.
+
+Either function can return `undefined`. Motion falls back to its usual request on a miss or
+a scope mismatch. The result grants no authority for later requests.
+
 For composed Motion under the same-origin mount, the gateway can add low-priority HTML
 hints on `/motion/editor/:project` when a Motion session cookie is present. The string setting
 `OD_MOTION_EDITOR_PRELOAD` defaults to `core` (mount JS and CSS plus editor core JS).
