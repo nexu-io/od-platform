@@ -13,7 +13,7 @@ import type { createPersistence } from "../storage/persistence.ts";
 import type { createTracking } from "../tracking/tracking.ts";
 import { accountState, sessionApi, type AccountSummary } from "./api.ts";
 import type { MotionMount } from "../../../../registry/shell-mount.ts";
-import { motionPath } from "../routing/motion.ts";
+import { createMountedSession, motionReturn, type PairState } from "./mounted-session.ts";
 import { oneTapAttribution } from "./attribution.ts";
 import { disableGoogleAutoSelect } from "./google.ts";
 import { hadSessionKey, pendingIntents } from "./intents.ts";
@@ -45,9 +45,13 @@ type SessionOptions = {
   billingChanged?(billing: BillingSummary): void;
 };
 
-type SessionSummary = AccountSummary & { generation?: string | undefined };
+type SessionSummary = AccountSummary & {
+  pair?: PairState | undefined;
+  generation?: string | undefined;
+};
 
 type SessionView = AccountSummary & {
+  pair?: PairState | undefined;
   loading: boolean;
   busy: boolean;
   message: string;
@@ -68,6 +72,9 @@ export const sessionUnavailableMessage =
 
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
+  const mounted = options.mount && createMountedSession(options.mount, storage, options.product);
+  let stopMounted: (() => void) | undefined;
+  let alignment: AbortController | undefined;
   const api = sessionApi(options.product, options.auth, undefined, options.mount?.shellAssetPrefix);
   let billingHandoff = api.upgrade;
   const intents = pendingIntents(storage);
@@ -110,7 +117,20 @@ export function createSession(options: SessionOptions) {
 
   async function readSummary(force: boolean, signal: AbortSignal): Promise<SessionSummary> {
     const generation = intentGeneration(storage)?.id;
-    return { ...(await api.summary(force, signal)), generation };
+    const pair = mounted ? await mounted.verify(signal) : undefined;
+    if (pair && pair !== "matched") {
+      const state = ["game_signed_out", "motion_signed_out", "continue", "retry"].includes(pair)
+        ? "signed-out"
+        : "unavailable";
+      return { ...accountState(state), generation, pair };
+    }
+    if (signal.aborted) return accountState("unavailable");
+    const summary = await api.summary(force, signal);
+    return {
+      ...summary,
+      generation,
+      pair: pair && summary.account.state !== "signed-in" ? "unavailable" : pair,
+    };
   }
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
@@ -119,12 +139,20 @@ export function createSession(options: SessionOptions) {
     const { account, billing, workspaces, appUserId, upgradeHandoff, dev } = summary;
     if (dev !== undefined || upgradeHandoff !== undefined)
       billingHandoff = dev || upgradeHandoff === false ? undefined : api.upgrade;
+    if (
+      mounted &&
+      (summary.pair === "game_signed_out" ||
+        summary.pair === "account_mismatch" ||
+        summary.pair === "workspace_mismatch")
+    ) {
+      optional(intents.clear);
+    }
     optional(() => intents.setAccount(account, summary.generation));
     if (account.state === "signed-in") {
       hadSession = true;
       optedOutInPage = false;
       optional(() => storage.set(hadSessionKey, "1", "session"));
-      if (storageFlag(optOutKey)) optional(() => storage.remove(optOutKey));
+      if (!mounted && storageFlag(optOutKey)) optional(() => storage.remove(optOutKey));
       recoveryReturnTo = undefined;
       tracking.setIdentity(appUserId ?? account.user?.id ?? null, fromPeer ? "peer" : "local");
     } else if (account.state === "signed-out" || account.state === "reauth-required") {
@@ -134,6 +162,7 @@ export function createSession(options: SessionOptions) {
       else tracking.setIdentity(null, fromPeer ? "peer" : change === "logout" ? "reset" : "local");
     }
     update({
+      pair: summary.pair,
       account,
       billing,
       workspaces,
@@ -236,9 +265,15 @@ export function createSession(options: SessionOptions) {
     const promise = (async () => {
       let next = await readSummary(force, signal);
       if (signal.aborted) return view.account;
-      if (refresh === "revalidate" && next.account.state === "unavailable") return view.account;
+      if (!mounted && refresh === "revalidate" && next.account.state === "unavailable")
+        return view.account;
       let localChange = change;
-      if (initial && next.account.state === "signed-out" && read?.controller === controller) {
+      if (
+        !mounted &&
+        initial &&
+        next.account.state === "signed-out" &&
+        read?.controller === controller
+      ) {
         const generation = intentGeneration(storage)?.id;
         const silent = trySilent(signal);
         if (silent) {
@@ -265,6 +300,7 @@ export function createSession(options: SessionOptions) {
         if (initial && storageFlag(loginPendingKey, "session")) localChange = "login";
         optional(() => storage.remove(loginPendingKey, "session"));
       } else if (
+        !mounted &&
         next.account.state === "signed-out" &&
         !localChange &&
         (view.account.state === "reauth-required" ||
@@ -305,6 +341,7 @@ export function createSession(options: SessionOptions) {
         optedOutInPage = true;
         tracking.setIdentity(null, "peer");
       }
+      if (mounted) return invalidate();
       void load(true, type, true);
     },
     () => optional(intents.reconcile),
@@ -313,6 +350,36 @@ export function createSession(options: SessionOptions) {
       else revalidate();
     },
   );
+
+  function invalidate() {
+    cancelRead();
+    if (view.busy && !alignment) return;
+    alignment?.abort();
+    update({ loading: true, pair: undefined });
+    if (view.busy) return;
+    void load(true, undefined, true);
+  }
+
+  async function align(workspace: boolean) {
+    if (!mounted || view.busy) return;
+    cancelRead();
+    alignment = new AbortController();
+    const { signal } = alignment;
+    update({ busy: true, loading: true });
+    try {
+      const ok = await mounted.align(workspace, signal);
+      if (!signal.aborted && !ok)
+        update({
+          message: workspace
+            ? "Could not switch workspaces. Please try again."
+            : "Could not sign out. Please try again.",
+        });
+    } finally {
+      alignment = undefined;
+      update({ busy: false });
+      await load(true);
+    }
+  }
 
   function revalidate() {
     if (!read && !view.busy) void load("revalidate");
@@ -329,6 +396,22 @@ export function createSession(options: SessionOptions) {
   }
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
+    if (mounted && [401, 403, 503].includes(failure.status)) {
+      const expired = view.account.state === "signed-in";
+      if (
+        failure.status === 403 &&
+        !["account_mismatch", "workspace_mismatch"].includes(failure.code ?? "")
+      ) {
+        revalidate();
+        return Promise.resolve({ handled: false });
+      }
+      invalidate();
+      return Promise.resolve(
+        failure.status === 503
+          ? { handled: true, kind: "auth_unavailable" }
+          : { handled: true, kind: "auth_required", sessionExpired: expired },
+      );
+    }
     if (failure.status === 503 && failure.code?.toLowerCase() === "auth_unavailable") {
       update({ message: "Sign-in is temporarily unavailable." });
       return Promise.resolve({ handled: true, kind: "auth_unavailable" });
@@ -403,6 +486,7 @@ export function createSession(options: SessionOptions) {
     if (suppressOneTap) optional(() => storage.remove(suppressOnceKey, "session"));
     if (cancelled) {
       optional(() => storage.remove(loginPendingKey, "session"));
+      if (mounted) optional(mounted.cancelLogin);
       optional(intents.cancel);
       suppressOneTap = true;
     }
@@ -412,6 +496,7 @@ export function createSession(options: SessionOptions) {
       window.history.replaceState(window.history.state, "", url);
     }
     attribution.capture();
+    stopMounted = mounted?.listen(invalidate, revalidate);
     sync.start();
     void nativeLogin?.start();
     void load();
@@ -419,16 +504,28 @@ export function createSession(options: SessionOptions) {
 
   function requestSignIn(request: SignInRequest = {}) {
     if (!api.canSignIn || view.busy) return false;
+    if (
+      mounted &&
+      (!view.pair ||
+        ["unavailable", "logout_pending", "workspace_mismatch", "account_mismatch"].includes(
+          view.pair,
+        ))
+    )
+      return false;
     const destination =
       request.returnTo ?? request.intent?.returnTo ?? recoveryReturnTo ?? options.href();
     const params = new URLSearchParams({
-      returnTo:
-        isInAppPath(destination) &&
-        (!options.mount || motionPath(new URL(destination, options.mount.exitOrigin).pathname))
+      returnTo: options.mount
+        ? motionReturn(destination, options.mount)
+        : isInAppPath(destination)
           ? destination
-          : (options.mount?.mountBase ?? "/"),
+          : "/",
       hook_id: request.hookId || "header_signin",
     });
+    if (mounted && (view.pair === "game_signed_out" || view.pair === "choose_account")) {
+      mounted.login(view.pair === "game_signed_out", destination, view.pair === "choose_account");
+      return true;
+    }
     if (request.entryId) params.set("entry_id", request.entryId);
     if (tracking.allowed()) params.set("device_id", tracking.getDeviceId());
     const url = api.loginUrl(params);
@@ -448,13 +545,17 @@ export function createSession(options: SessionOptions) {
       },
     });
     if (nativeLogin) void nativeLogin.signIn(params.get("returnTo") ?? "/");
-    else location.assign(url);
+    else {
+      mounted?.markLogin(false);
+      location.assign(url);
+    }
     return true;
   }
 
   async function signOut() {
     if (!api.canSignIn || view.busy) return;
-    update({ busy: true, message: "" });
+    if (mounted && !mounted.beginLogout()) return invalidate();
+    update({ busy: true, message: "", ...(mounted && { pair: "logout_pending" as const }) });
     cancelRead();
     google.cancel();
     try {
@@ -468,7 +569,7 @@ export function createSession(options: SessionOptions) {
         ),
       );
       const response = await api.logout();
-      if (!response?.ok) {
+      if (mounted ? !(await mounted.finishLogout(response)) : !response?.ok) {
         update({ message: "Could not sign out. Please try again." });
         return;
       }
@@ -478,7 +579,13 @@ export function createSession(options: SessionOptions) {
       optional(() => storage.set(optOutKey, "1"));
       optional(() => storage.set(suppressOnceKey, "1", "session"));
       disableGoogleAutoSelect();
-      publish(accountState("signed-out", view.account.guestMode), "logout");
+      publish(
+        {
+          ...accountState("signed-out", view.account.guestMode),
+          ...(mounted && { pair: "game_signed_out" as const }),
+        },
+        "logout",
+      );
       sync.publish("logout");
     } finally {
       update({ busy: false });
@@ -486,6 +593,7 @@ export function createSession(options: SessionOptions) {
   }
 
   async function switchWorkspace(id: string) {
+    if (mounted) return;
     if (
       view.busy ||
       view.account.state !== "signed-in" ||
@@ -520,6 +628,11 @@ export function createSession(options: SessionOptions) {
     intents,
     start,
     dispose() {
+      stopMounted?.();
+      if (mounted) {
+        cancelRead();
+        alignment?.abort();
+      }
       nativeLoginGeneration++;
       nativeLogin?.dispose();
     },
@@ -532,6 +645,12 @@ export function createSession(options: SessionOptions) {
     revalidate,
     reportAuthFailure,
     requestSignIn,
+    align,
+    async switchHost() {
+      if (!mounted || view.busy) return;
+      await signOut();
+      if (view.pair === "game_signed_out") mounted.login(true, options.href(), true);
+    },
     signOut,
     switchWorkspace,
   };

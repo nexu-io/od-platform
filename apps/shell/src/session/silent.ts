@@ -1,20 +1,34 @@
-export function silentSignIn(url: string, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
+export function silentSignIn(
+  url: string,
+  signal: AbortSignal,
+  complete?: string,
+): Promise<string | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     const frame = document.createElement("iframe");
     frame.hidden = true;
     frame.tabIndex = -1;
     frame.title = "OpenDesign session sync";
     frame.setAttribute("aria-hidden", "true");
-    const finish = () => {
+    const finish = (result?: string) => {
       clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
+      signal.removeEventListener("abort", cancel);
       frame.remove();
-      resolve();
+      resolve(result);
     };
-    const timer = setTimeout(finish, 5000);
-    signal.addEventListener("abort", finish, { once: true });
-    frame.addEventListener("load", finish, { once: true });
+    const cancel = () => finish();
+    const timer = setTimeout(cancel, 5000);
+    signal.addEventListener("abort", cancel, { once: true });
+    frame.addEventListener("load", () => {
+      if (!complete) return finish();
+      try {
+        const landing = frame.contentWindow?.location;
+        if (landing?.origin === location.origin && landing.pathname === complete)
+          finish(new URLSearchParams(landing.search).get("od_sso") ?? undefined);
+      } catch {
+        // fail-open: A cross-origin redirect is not completion. The deadline triggers a fresh probe.
+      }
+    });
     frame.src = url;
     document.body.appendChild(frame);
   });

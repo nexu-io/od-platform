@@ -1,6 +1,6 @@
 import { isProductRoute } from "@opendesignai/contracts";
-import { motionExit } from "../routing/motion.ts";
-import { lazy, Suspense, useEffect } from "react";
+import { MountedFrame } from "./MountedFrame.tsx";
+import { lazy, Suspense } from "react";
 import {
   createBrowserRouter,
   Navigate,
@@ -37,7 +37,7 @@ export function shellRoutes(
     const product = shell.products.find(({ basePath }) => basePath === shell.mount?.mountBase);
     return [
       {
-        element: <Frame />,
+        element: <MountedFrame />,
         errorElement,
         children: [
           {
@@ -124,17 +124,9 @@ function ExactProductRoute({ product }: { product: ShellProduct }) {
   const shell = useShell();
   const location = useLocation();
   if (!isProductRoute(product.name, location.pathname)) return <NotFound />;
-  const href = location.pathname + location.search + location.hash;
-  if (shell.mount && motionExit(shell.mount, href, href)) return <ExitAlias href={href} />;
   const target = shell.redirect(location, { productRoute: true });
   if (target) return <ProductRedirect to={target} />;
   return <ProductRoute product={product} />;
-}
-
-function ExitAlias({ href }: { href: string }) {
-  const { navigation } = useShell();
-  useEffect(() => navigation.navigate(href, { replace: true }), [navigation, href]);
-  return null;
 }
 
 function FallbackRoute() {

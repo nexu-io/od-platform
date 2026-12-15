@@ -1,15 +1,26 @@
 // @vitest-environment happy-dom
 import migration from "../../../../registry/migration.json" with { type: "json" };
 import { matchRoutes } from "react-router";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { motionMount } from "../../../../registry/shell-mount.ts";
 import { parsePublicRegistry, readInlineRegistry } from "../registry.ts";
 import { remoteLoader } from "../products/remote-loader.ts";
 import { createShell } from "../shell.ts";
 import { shellRoutes } from "../ui/routes.tsx";
-import { autoLoadIframes, stubLocation } from "../session/session-browser.fixture.ts";
+import { browserStorage } from "../storage/persistence.ts";
+import { authorizationReturn, motionReturn } from "../session/mounted-session.ts";
+import {
+  autoLoadIframes,
+  stubLocation,
+  signedInPayload,
+} from "../session/session-browser.fixture.ts";
 import { installHistoryCoordinator } from "./history.ts";
 import { motionExit } from "./motion.ts";
+
+beforeEach(() => {
+  browserStorage("local").clear();
+  browserStorage("session").clear();
+});
 
 const mount = {
   ...motionMount,
@@ -128,15 +139,19 @@ it("loads only styles from the mounted release directory", () => {
 it("tries silent login before interactive login and uses the mounted logout endpoint", async () => {
   const { assigned } = stubLocation(editor);
   const frames = autoLoadIframes();
-  const send = vi.fn<typeof fetch>(async () => Response.json({}, { status: 401 }));
+  vi.useFakeTimers();
+  const send = vi.fn<typeof fetch>(async () => Response.json({ state: "motion_signed_out" }));
   vi.stubGlobal("fetch", send);
   const { shell, close } = boot();
   try {
-    const account = await shell.session.getAccount();
-    expect(account.state).toBe("signed-out");
+    const checking = shell.session.getAccount();
+    await vi.advanceTimersByTimeAsync(5100);
+    const account = await checking;
+    expect(shell.session.snapshot().pair).toBe("retry");
+    expect(account.state).not.toBe("signed-in");
     expect(send.mock.calls.map(([url]) => url)).toEqual([
-      "/motion/_svc/motion-api/account/summary",
-      "/motion/_svc/motion-api/account/summary?refresh=true",
+      "/motion/_shell/session",
+      "/motion/_shell/session",
     ]);
     expect(frames).toHaveLength(1);
     const silent = new URL(frames[0]!);
@@ -153,6 +168,190 @@ it("tries silent login before interactive login and uses the mounted logout endp
       "/motion/_shell/logout",
       expect.objectContaining({ method: "POST" }),
     );
+  } finally {
+    close();
+  }
+});
+
+function gateway(initial: string) {
+  let state = initial;
+  const send = vi.fn<typeof fetch>(async (input) => {
+    if (input === "/motion/_shell/session")
+      return Response.json({ state }, { status: state === "unavailable" ? 503 : 200 });
+    if (String(input).includes("account/summary")) return Response.json(signedInPayload());
+    return Response.json({ ok: true });
+  });
+  vi.stubGlobal("fetch", send);
+  return {
+    send,
+    change(next: string) {
+      state = next;
+    },
+  };
+}
+
+it.each(["account_mismatch", "workspace_mismatch", "game_signed_out", "unavailable", "invalid"])(
+  "keeps private data locked for %s",
+  async (state) => {
+    const { assigned } = stubLocation(editor);
+    const { send } = gateway(state);
+    const { shell, close } = boot();
+    try {
+      await shell.session.getAccount();
+      expect(shell.session.snapshot().pair).toBe(state === "invalid" ? "unavailable" : state);
+      expect(send.mock.calls.map(([url]) => url)).toEqual(["/motion/_shell/session"]);
+      if (state === "game_signed_out") shell.session.requestSignIn();
+      const gameLogin =
+        location.origin +
+        "/auth/login?" +
+        new URLSearchParams({ returnTo: editor, prompt: "login" });
+      expect(assigned).toEqual(state === "game_signed_out" ? [gameLogin] : []);
+    } finally {
+      close();
+    }
+  },
+);
+
+it.each([true, false])(
+  "rechecks the gateway after aligning the workspace or account (%s)",
+  async (workspace) => {
+    const { send, change } = gateway(workspace ? "workspace_mismatch" : "account_mismatch");
+    const { shell, close } = boot();
+    try {
+      await shell.session.getAccount();
+      change("matched");
+      await shell.session.align(workspace);
+      expect(send.mock.calls[1]?.[0]).toBe(
+        workspace
+          ? "/motion/_svc/motion-api/account/workspaces/switch"
+          : "/motion/_svc/auth/logout",
+      );
+      expect(send.mock.calls[1]?.[1]?.body).toBe(workspace ? '{"target":"game"}' : undefined);
+      expect(send.mock.calls[2]?.[0]).toBe("/motion/_shell/session");
+      expect(send.mock.calls[3]?.[0]).toBe("/motion/_svc/motion-api/account/summary?refresh=true");
+      expect(shell.session.snapshot().account.state).toBe("signed-in");
+      expect(browserStorage("local").getItem("om_od_silent_signin_opt_out")).toBeNull();
+    } finally {
+      close();
+    }
+  },
+);
+
+it("keeps partial logout locked, broadcasts only after confirmation and suppresses silent re-entry", async () => {
+  const store = browserStorage("local");
+  const { send, change } = gateway("matched");
+  const { shell, close } = boot();
+  try {
+    await shell.session.getAccount();
+    send.mockImplementationOnce(async () => Response.json({ ok: false }, { status: 503 }));
+    await shell.session.signOut();
+    expect(shell.session.snapshot().pair).toBe("logout_pending");
+    expect(store.getItem("ogsd.logoutPending.v1")).toBeTruthy();
+    expect(store.getItem("om:account-change")).toBeNull();
+    expect(store.getItem("om_od_silent_signin_opt_out")).toBe("1");
+    await shell.session.signOut();
+    expect(store.getItem("ogsd.logoutPending.v1")).toBeNull();
+    expect(JSON.parse(store.getItem("om:account-change")!)).toMatchObject({ signedOut: true });
+    change("motion_signed_out");
+    const frames = autoLoadIframes();
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(0);
+  } finally {
+    close();
+  }
+});
+
+it("rechecks on peer changes and ignores a late response from the previous account", async () => {
+  const { send, change } = gateway("matched");
+  const { shell, close } = boot();
+  const old = Promise.withResolvers<Response>();
+  send.mockImplementationOnce(() => old.promise);
+  try {
+    const listen = vi.spyOn(window, "addEventListener");
+    shell.session.start();
+    change("account_mismatch");
+    const key = "om:account-change";
+    browserStorage("local").setItem(
+      key,
+      JSON.stringify({ revision: crypto.randomUUID(), signedOut: false }),
+    );
+    const changeListener = listen.mock.calls.find(([type]) => type === "storage")?.[1];
+    if (typeof changeListener !== "function") throw new Error("Missing storage listener");
+    changeListener(new StorageEvent("storage", { key }));
+    await vi.waitFor(() => expect(shell.session.snapshot().pair).toBe("account_mismatch"));
+    old.resolve(Response.json({ state: "matched" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(shell.session.snapshot().pair).toBe("account_mismatch");
+    expect(send.mock.calls.some(([url]) => String(url).includes("account/summary"))).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+it("resumes only an exact, single authorization path and rejects unsafe login returns", () => {
+  const target = "/motion/_svc/oauth/authorize?client_id=demo&state=test";
+  const param = "?authorizeReturnTo=" + encodeURIComponent(target);
+  expect(authorizationReturn(mount, param)).toBe(target);
+  for (const input of [
+    param + "&" + param.slice(1),
+    param.replace("authorize", "authorizeX"),
+    "?authorizeReturnTo=//example.org/x",
+    "?authorizeReturnTo=/motion/_svc/oauth/authorize/other",
+  ]) {
+    expect(authorizationReturn(mount, input)).toBeUndefined();
+  }
+  for (const path of [
+    "//evil.test",
+    "/motion/_svc/auth/login",
+    "/motion/%2e%2e/settings",
+    "/motion?returnTo=//host",
+    "/motion/_shell/session",
+  ])
+    expect(motionReturn(path, mount)).toBe("/motion");
+});
+
+it("does not automatically log in without shared storage", async () => {
+  const frames = autoLoadIframes();
+  gateway("motion_signed_out");
+  const { shell, close } = boot();
+  const getter = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Storage disabled", "SecurityError");
+  });
+  try {
+    await shell.session.getAccount();
+    expect(shell.session.snapshot().pair).toBe("motion_signed_out");
+    expect(frames).toHaveLength(0);
+  } finally {
+    getter.mockRestore();
+    close();
+  }
+});
+
+it("checks the session again after the exact silent landing and attempts only once", async () => {
+  const { send } = gateway("motion_signed_out");
+  const { shell, close } = boot();
+  const frames: HTMLIFrameElement[] = [];
+  vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
+    if (node instanceof HTMLIFrameElement) frames.push(node);
+    return node;
+  }) as typeof document.body.appendChild);
+  try {
+    const checking = shell.session.getAccount();
+    await vi.waitFor(() => expect(frames).toHaveLength(1));
+    const frame = frames[0]!;
+    const landing = new URL("/auth/silent-complete", location.origin);
+    Object.defineProperty(frame, "contentWindow", { value: { location: landing } });
+    frame.dispatchEvent(new Event("load"));
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledOnce();
+    landing.pathname = "/motion/_svc/auth/silent-complete";
+    landing.search = "?od_sso=miss";
+    frame.dispatchEvent(new Event("load"));
+    await checking;
+    expect(shell.session.snapshot().pair).toBe("continue");
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(1);
+    expect(send).toHaveBeenCalledTimes(3);
   } finally {
     close();
   }

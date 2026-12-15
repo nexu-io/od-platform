@@ -225,6 +225,7 @@ export function createShell(options: ShellOptions): Shell {
     accountChanged(account) {
       const scope = JSON.stringify([account.state, account.user?.id, account.workspace?.id]);
       if (scope !== catalogScope) {
+        if (registry.mount && catalogScope) projects.clear(migration.product);
         catalogScope = scope;
         if (models.configured) models.invalidate();
       }
@@ -389,6 +390,8 @@ export function createShell(options: ShellOptions): Shell {
       );
     },
     trackShell(event, href = options.history.href(), signal) {
+      if (registry.mount && session.snapshot().pair !== "matched")
+        return Promise.resolve(hostOk({ accepted: false }));
       const product = routeProduct(href) ?? routeProduct(home);
       return product
         ? tracking.track(trackingProduct(product.name), event, signal)
