@@ -1,3 +1,11 @@
+import { cookieName, scopeCookies, rewriteLocation } from "./proxy-response.ts";
+import {
+  mountLocation,
+  mountedGateway,
+  mountRegistry,
+  motionServicePath,
+  type MotionMount,
+} from "./motion-mount.ts";
 import { gameOidc } from "./game-oidc.ts";
 import { gameCookiePrefix } from "./game-oidc-cookies.ts";
 import { mountedGame, gamePath } from "./game-session.ts";
@@ -88,6 +96,7 @@ import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./s
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
+  mount?: MotionMount;
   deployment?: string;
   gameSigning?: ReturnType<typeof readGameSigning>;
   designTest?: DesignTestAccess;
@@ -154,6 +163,7 @@ type GatewayEnv = { Bindings: HttpBindings };
 export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (options.registry.gameTestPartition && options.deployment !== "test")
     throw new Error("Game mount requires fixed Test");
+  const { mount } = options;
   const staging = options.deployment === STAGING_ENV;
   if (staging && !stagingServicesAreIsolated(options.registry))
     throw new Error("Staging requires isolated synthetic services");
@@ -162,6 +172,12 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     throw new Error("The staging Game fixture cannot coexist with app delivery");
   const registry = fixtureEnabled ? gameFixtureRegistry(options.registry) : options.registry;
   const services = new Map(registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]));
+  const motionService = services.get(MOTION_PRODUCT);
+  if (
+    mount &&
+    (!motionService || registry.products.some((p) => p.serviceUrl && p.name !== MOTION_PRODUCT))
+  )
+    throw new Error("Motion mount requires Motion as the only enabled service");
   const designEnabled = Boolean(services.get(DESIGN_PRODUCT));
   if (
     designEnabled &&
@@ -184,7 +200,14 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   if (oidc) isolatedPrefixes.push(gameCookiePrefix);
   const app = new Hono<GatewayEnv>(options.gameSigning ? { getPath: gamePath } : {});
   if (options.responseHeaderHosts?.size)
-    app.use(responseHeaders(options.responseHeaderHosts, registry.services?.auth, !!oidc));
+    app.use(
+      responseHeaders(
+        options.responseHeaderHosts,
+        registry.services?.auth,
+        !!oidc,
+        mount?.servicePrefix,
+      ),
+    );
   const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);
   const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
   const controller =
@@ -330,6 +353,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   const publicRegistry = publishRegistry(registry, options.localRouting?.product);
+  if (mount) mountRegistry(publicRegistry, mount);
   if (oidc) publicRegistry.gameTestOidc = true;
   const registryWithoutDesign = designEnabled
     ? {
@@ -398,6 +422,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return c.json({ error: "gateway_draining" }, 503, NO_STORE);
   });
 
+  if (mount)
+    app.use((c, next) =>
+      motionServicePath(new URL(c.req.url).pathname, mount) ? forward(c, MOTION_PRODUCT) : next(),
+    );
   app.all(STATISTICS_CONSENT_PATH, async (c) => {
     noteGatewayRoute(c);
     const original = audienceRequests.get(c.req.raw);
@@ -555,12 +583,19 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
 
     const target = new URL(serviceUrl);
     const prefix = target.pathname.replace(/\/+$/, "");
-    target.pathname = `${prefix}${incoming.pathname}`;
+    const path = mount ? motionServicePath(incoming.pathname, mount) : incoming.pathname;
+    if (!path) return c.notFound();
+    target.pathname = prefix + path;
     target.search = incoming.search;
 
     const deadline = new AbortController();
     const signal = AbortSignal.any([c.req.raw.signal, deadline.signal]);
-    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const startTimeout = () => {
+      timer = setTimeout(() => deadline.abort(), timeoutMs);
+    };
+    const uploading = mount && c.req.raw.body && !options.fetch;
+    if (!uploading) startTimeout();
     let response: Response;
     try {
       signal.throwIfAborted();
@@ -569,7 +604,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         redirect: "manual",
         signal,
         customFetch(request) {
-          setForwardedHeaders(request.headers, incoming, c.env?.incoming?.socket.remoteAddress);
+          const external = mount ? new URL(mount.exitOrigin) : incoming;
+          if (mount) external.pathname = path;
+          setForwardedHeaders(request.headers, external, c.env?.incoming?.socket.remoteAddress);
           stripPrPreviewRequest(request.headers);
           if (statisticsConsent) {
             request.headers.delete("cf-access-jwt-assertion");
@@ -596,6 +633,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
               );
             });
           }
+          if (mount && !options.fetch)
+            return fetchWithHost(request, uploading ? { sent: startTimeout } : {});
           return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },
       });
@@ -613,15 +652,23 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     noteUpstreamResponse(c, response);
     stripPrPreviewResponse(response.headers);
     if (catalogue || product === DESIGN_PRODUCT) response.headers.delete("set-cookie");
-    scopeCookies(
-      response.headers,
-      incoming.pathname,
-      prefix,
-      allowedSharedCookie,
-      permitsIsolatedCookie,
-      product === GAME_PRODUCT && isGameAuthPath(incoming.pathname) ? GAME_AUTH_PREFIX : undefined,
-    );
-    rewriteLocation(response.headers, target, prefix, incoming);
+    if (mount) {
+      if (response.headers.get("content-type")?.startsWith("text/event-stream"))
+        response.headers.set("X-Accel-Buffering", "no");
+      mountLocation(response.headers, target, mount);
+    } else {
+      scopeCookies(
+        response.headers,
+        incoming.pathname,
+        prefix,
+        allowedSharedCookie,
+        permitsIsolatedCookie,
+        product === GAME_PRODUCT && isGameAuthPath(incoming.pathname)
+          ? GAME_AUTH_PREFIX
+          : undefined,
+      );
+      rewriteLocation(response.headers, target, prefix, incoming);
+    }
     if (catalogue || isolatedPrefix) response.headers.set("Cache-Control", "private, no-store");
     response.headers.delete(RELEASE_HEADER);
     return response;
@@ -715,13 +762,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     );
   }
 
-  return app;
-}
-
-function stripServicePath(path: string, prefix: string): string | undefined {
-  if (!prefix) return undefined;
-  if (path === prefix) return "/";
-  if (path.startsWith(`${prefix}/`)) return path.slice(prefix.length);
+  return mount && motionService ? mountedGateway(app, mount, motionService, options.fetch) : app;
 }
 
 function filterCookies(headers: Headers, permitsCookie: (pair: string) => boolean): void {
@@ -736,63 +777,4 @@ function filterCookies(headers: Headers, permitsCookie: (pair: string) => boolea
 
 function statisticsCookie(pair: string) {
   return cookieName(pair).toLowerCase() === STATISTICS_CONSENT_COOKIE.toLowerCase();
-}
-
-function cookieName(pair: string): string {
-  return pair.split("=", 1)[0]?.trim() ?? "";
-}
-
-function scopeCookies(
-  headers: Headers,
-  requestPath: string,
-  prefix: string,
-  allowedSharedCookie: string | undefined,
-  permitsCookie: (pair: string) => boolean,
-  scopeOverride?: string,
-): void {
-  const cookies = headers.getSetCookie();
-  if (cookies.length === 0) return;
-  const [, route, apiName] = requestPath.split("/");
-  const scope = (
-    scopeOverride ?? (route === "api" && apiName ? `/api/${apiName}` : `/${route}`)
-  ).replaceAll(";", "%3B");
-  const defaultPath = requestPath.slice(0, requestPath.lastIndexOf("/")) || "/";
-  headers.delete("set-cookie");
-  for (const cookie of cookies) {
-    const [pair = "", ...attributes] = cookie.split(";");
-    if (!permitsCookie(pair)) continue;
-    const sharedSession = pair.includes("=") && cookieName(pair) === allowedSharedCookie;
-    const scoped = [pair];
-    let hasPath = false;
-    for (const attribute of attributes) {
-      const equals = attribute.indexOf("=");
-      const name = (equals === -1 ? attribute : attribute.slice(0, equals)).trim().toLowerCase();
-      if (name === "domain") continue;
-      if (name !== "path") {
-        scoped.push(attribute);
-        continue;
-      }
-      hasPath = true;
-      const value = attribute.slice(equals + 1).trim();
-      const path = stripServicePath(value, prefix) ?? value;
-      const inScope =
-        (sharedSession && path === "/") || stripServicePath(path, scope) !== undefined;
-      scoped.push(` Path=${inScope ? path : scope}`);
-    }
-    if (!hasPath && stripServicePath(defaultPath, scope) === undefined)
-      scoped.push(` Path=${scope}`);
-    headers.append("set-cookie", scoped.join(";"));
-  }
-}
-
-function rewriteLocation(headers: Headers, target: URL, prefix: string, incoming: URL): void {
-  const location = headers.get("location");
-  if (!prefix || !location) return;
-  const redirect = URL.parse(location, target);
-  if (!redirect || redirect.origin !== target.origin) return;
-  const path = stripServicePath(redirect.pathname, prefix);
-  if (!path) return;
-  const origin = path.startsWith("//") ? incoming.origin : "";
-  const suffix = /[?#].*$/.exec(redirect.href)?.[0] ?? "";
-  headers.set("location", `${origin}${path}${suffix}`);
 }

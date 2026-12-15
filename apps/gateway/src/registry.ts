@@ -3,6 +3,7 @@ import {
   GAME_FIXTURE_FEATURE,
   GAME_FIXTURE_ORIGIN,
 } from "../../../registry/game-fixture.ts";
+import type { MotionMount } from "./motion-mount.ts";
 import { fixedGame, GAME_PARTITION, GAME_TEST_SERVICE } from "./game-mount.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
@@ -46,7 +47,9 @@ export type GatewayRegistry = ProductRegistry &
   };
 
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
-export type PublishedRegistry = PublicRegistry & ShellSettings & { gameTestOidc?: true };
+export type PublishedRegistry = PublicRegistry &
+  ShellSettings &
+  Partial<Omit<MotionMount, "gameService">> & { serviceBase?: string; gameTestOidc?: true };
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;

@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 
 // Node's fetch replaces Host with the upstream URL's authority.
-export function fetchWithHost(request: Request): Promise<Response> {
+export function fetchWithHost(request: Request, stream?: { sent?: () => void }): Promise<Response> {
   const url = new URL(request.url);
   const secure = url.protocol === "https:";
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
@@ -28,7 +28,10 @@ export function fetchWithHost(request: Request): Promise<Response> {
             for (const value of values ?? []) headers.append(name, value);
           }
           const empty = request.method === "HEAD" || [204, 205, 304].includes(status);
-          const body = empty ? null : (Readable.toWeb(response) as ReadableStream<Uint8Array>);
+          const options = stream ? { strategy: { highWaterMark: 1 } } : undefined;
+          const body = empty
+            ? null
+            : (Readable.toWeb(response, options) as ReadableStream<Uint8Array>);
           if (empty) response.resume();
           resolve(
             new Response(body, { status, headers, statusText: response.statusMessage ?? "" }),
@@ -40,6 +43,11 @@ export function fetchWithHost(request: Request): Promise<Response> {
       },
     );
     upstream.once("error", reject);
+    const sent = stream?.sent;
+    if (sent) {
+      upstream.once("finish", sent);
+      upstream.once("response", () => upstream.off("finish", sent));
+    }
     if (request.body) {
       const body = Readable.fromWeb(request.body as NodeReadableStream<Uint8Array>);
       body.once("error", (error) => upstream.destroy(error));

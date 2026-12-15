@@ -1,0 +1,248 @@
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
+import { isRecord } from "../../../registry/motion-delivery.ts";
+import { fetchWithHost } from "./fetch-with-host.ts";
+import { oidcIdentity } from "./game-oidc.ts";
+import { boundedJson, failure } from "./game-session-response.ts";
+import { copyLaneCookies, laneCookies, scopedCookie } from "./lane-cookies.ts";
+import type { MotionMount } from "./motion-mount.ts";
+
+const privateHeaders = { "Cache-Control": "private, no-store", Vary: "Cookie" };
+const switchPath = "/motion-api/account/workspaces/switch";
+type Send = (request: Request) => Promise<Response>;
+type Jar = NonNullable<ReturnType<typeof laneCookies>>;
+
+export function publicService(path: string, method: string) {
+  if (path === "/mcp" && ["GET", "POST", "DELETE", "OPTIONS"].includes(method)) return true;
+  if (method === "POST" && ["/oauth/register", "/oauth/token", "/oauth/revoke"].includes(path))
+    return true;
+  return (
+    (method === "GET" || method === "HEAD") &&
+    ([
+      "/install.md",
+      "/connect/integration",
+      "/connect/config",
+      "/connect/guide",
+      "/__hyperframes_config",
+      "/preview-browser-export.js",
+      "/favicon.svg",
+      "/favicon.ico",
+      "/.well-known/oauth-authorization-server/motion/_svc",
+      "/.well-known/oauth-protected-resource/motion/_svc/mcp",
+    ].includes(path) ||
+      /^\/(?:mcp-ui|design-system|web|editor-assets|guide-assets|icons\/timeline)(?:\/|$)/u.test(
+        path,
+      ))
+  );
+}
+
+async function readSession(send: Send, request: Request) {
+  const result = await send(request);
+  if (result.status !== 200) {
+    await result.body?.cancel();
+    if (result.status === 401) return null;
+    throw new Error("Session lookup unavailable");
+  }
+  const identity = oidcIdentity(await boundedJson(result, 65_536));
+  if (identity instanceof Response && identity.status === 401) return null;
+  if (!identity || identity instanceof Response) throw new Error("Invalid session identity");
+  return identity;
+}
+
+async function compare(send: Send, game: Request | undefined, motion: Request | undefined) {
+  if (!game) return { state: "game_signed_out" };
+  try {
+    const owner = await readSession(send, game);
+    if (!owner) return { state: "game_signed_out" };
+    const current = motion && (await readSession(send, motion));
+    if (!current) return { state: "motion_signed_out" };
+    if (owner.account !== current.account) return { state: "account_mismatch" };
+    if (owner.workspace === current.workspace) return { state: "matched" };
+    const list = current.value.workspaces;
+    const matches: unknown[] = Array.isArray(list)
+      ? list.filter(
+          (item: unknown) => isRecord(item) && item.externalWorkspaceId === owner.workspace,
+        )
+      : [];
+    const id = matches.length === 1 && isRecord(matches[0]) ? matches[0].id : undefined;
+    return {
+      state: "workspace_mismatch",
+      target: typeof id === "string" && id.trim() ? id : undefined,
+    };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
+async function confirmed(response: Response) {
+  const data = await boundedJson(response, 4096);
+  return response.status === 200 && isRecord(data) && data.ok === true;
+}
+
+async function signOut(send: Send, request: Request, headers: Headers, base: string) {
+  try {
+    const response = await send(request);
+    if (!(await confirmed(response))) return false;
+    copyLaneCookies(response.headers, headers, base, true);
+    return true;
+  } catch {
+    console.warn("od-platform gateway: lane logout unavailable");
+    return false;
+  }
+}
+
+async function logout(
+  send: Send,
+  game: Request | undefined,
+  motion: () => Request,
+  jar: Jar,
+  base: string,
+) {
+  const headers = new Headers(privateHeaders);
+  const result = (ok: boolean) => Response.json({ ok }, { headers, status: ok ? 200 : 503 });
+  if (game && !(await signOut(send, game, headers, "/"))) return result(false);
+  if (await signOut(send, motion(), headers, base)) return result(true);
+  console.warn("od-platform gateway: retrying Motion logout");
+  if (await signOut(send, motion(), headers, base)) return result(true);
+  if (game)
+    for (const name of jar.names)
+      headers.append("Set-Cookie", scopedCookie(name + "=; Max-Age=0", base));
+  return result(false);
+}
+
+function rejected(state: string, probe = false) {
+  const status =
+    state === "unavailable" ? 503 : probe ? 200 : state.endsWith("_signed_out") ? 401 : 403;
+  return Response.json({ state }, { status, headers: privateHeaders });
+}
+
+async function align(
+  request: Request,
+  check: () => ReturnType<typeof compare>,
+  switchTo: (id: string) => Promise<Response>,
+) {
+  const body = await boundedJson(new Response(request.body, { headers: request.headers }), 4096);
+  if (!isRecord(body) || body.target !== GAME_PRODUCT || Object.keys(body).length !== 1)
+    return failure(400);
+  let { state, target } = await check();
+  if (state === "workspace_mismatch" && target) {
+    try {
+      const response = await switchTo(target);
+      if (response.status === 403 || response.status === 404) {
+        await response.body?.cancel();
+        return rejected(state);
+      }
+      if (!(await confirmed(response))) return rejected("unavailable");
+      state = (await check()).state;
+      if (state !== "matched" && state !== "unavailable")
+        return Response.json({ state }, { status: 403, headers: privateHeaders });
+    } catch {
+      return rejected("unavailable");
+    }
+  }
+  return state === "matched"
+    ? Response.json({ ok: true }, { headers: privateHeaders })
+    : rejected(state);
+}
+
+export function laneSession(mount: MotionMount, motionService: string, send: Send = fetchWithHost) {
+  const host = new URL(mount.exitOrigin).host;
+  return async (request: Request, service: string | undefined, local: string) => {
+    const url = new URL(request.url);
+    const method = request.method;
+    const fullLogout = !service && local === "/logout";
+    if (!service && (url.search || method !== (fullLogout ? "POST" : "GET"))) return failure(404);
+    if (url.host !== host) return failure(403);
+    const overrides = [...request.headers.keys()].filter((name) => name.endsWith("-workspace-id"));
+    for (const name of overrides) request.headers.delete(name);
+    if (service && publicService(service, method)) {
+      request.headers.delete("cookie");
+      return;
+    }
+    const login =
+      method === "GET" &&
+      (service === "/auth/login" ||
+        service === "/auth/callback" ||
+        service === "/auth/silent-complete");
+    const authorize = service === "/oauth/authorize" && method === "GET";
+    const origin = request.headers.get("origin");
+    const site = request.headers.get("sec-fetch-site");
+    const write = !["GET", "HEAD", "OPTIONS"].includes(method);
+    if (
+      !login &&
+      !authorize &&
+      (((write || origin !== null) && origin !== mount.exitOrigin) ||
+        (site !== null && site !== "same-origin" && (write || site !== "none")))
+    )
+      return failure(403);
+    const game = laneCookies(request.headers, false);
+    const motion = laneCookies(request.headers, true);
+    if (!game || !motion) return failure(400);
+    request.headers.delete("authorization");
+
+    if (login) return;
+    function endpoint(base: string, path: string, cookie: string, body?: string) {
+      const post = path !== "/auth/me";
+      return new Request(base.replace(/\/+$/u, "") + path, {
+        method: post ? "POST" : "GET",
+        redirect: "manual",
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
+        headers: {
+          host,
+          "x-forwarded-host": host,
+          "x-forwarded-proto": "https",
+          accept: "application/json",
+          ...(cookie && { cookie }),
+          ...(post && { origin: mount.exitOrigin, "sec-fetch-site": "same-origin" }),
+          ...(body && { "content-type": "application/json" }),
+        },
+        ...(body && { body }),
+      });
+    }
+    const motionLogout = () => endpoint(motionService, "/auth/logout", motion.all);
+    if (fullLogout)
+      return logout(
+        send,
+        endpoint(mount.gameService, "/auth/logout", game.all),
+        motionLogout,
+        motion,
+        mount.mountBase,
+      );
+    const check = () =>
+      compare(
+        send,
+        game.present ? endpoint(mount.gameService, "/auth/me", game.session) : undefined,
+        motion.present ? endpoint(motionService, "/auth/me", motion.session) : undefined,
+      );
+    if (service === switchPath) {
+      if (method !== "POST" || url.search) return failure(400);
+      return align(request, check, (id) =>
+        send(
+          endpoint(motionService, switchPath, motion.session, JSON.stringify({ workspaceId: id })),
+        ),
+      );
+    }
+    const { state } = await check();
+    if (!service) return rejected(state, true);
+    if (service === "/auth/logout") {
+      if (
+        method !== "POST" ||
+        url.search ||
+        request.headers.has("transfer-encoding") ||
+        ![null, "0"].includes(request.headers.get("content-length"))
+      )
+        return failure(400);
+      if (state !== "account_mismatch" && state !== "workspace_mismatch")
+        return state === "matched" ? failure(403) : rejected(state);
+      return logout(send, undefined, motionLogout, motion, mount.mountBase);
+    }
+    if (state === "matched") return;
+    if (authorize && state !== "unavailable") {
+      const query = new URLSearchParams({ authorizeReturnTo: url.pathname + url.search });
+      return new Response(null, {
+        status: 302,
+        headers: { ...privateHeaders, Location: mount.mountBase + "?" + query },
+      });
+    }
+    return rejected(state);
+  };
+}
