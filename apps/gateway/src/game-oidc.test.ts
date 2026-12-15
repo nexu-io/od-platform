@@ -1114,3 +1114,95 @@ it("passes model details and scoped download references as private JSON only", a
     expect((await binary.request(route, method, jsonHeaders)).status).toBe(502);
   }
 });
+
+const uploads = "/api/game/super-agent/uploads";
+const uploadId = "12345678-1234-4321-a123-123456789abc";
+const ticketPath = uploads + "/tickets";
+const confirmPath = uploads + "/" + uploadId + "/confirm";
+
+it("checks both owners at signing and confirmation without relaying the file", async () => {
+  const ticket = { uploadId, uploadUrl: "https://storage.invalid/staged" };
+  const metadata = {
+    name: "雪.png",
+    relativePath: "images/雪.png",
+    chatId: uploadId,
+    mimeType: "image/png",
+    sizeBytes: 52428800,
+  };
+  const { request, send } = fixture(async (input) => {
+    expect(input.method).toBe("POST");
+    expect(input.headers.get("cookie")).toBe("om_session=game-fixture");
+    for (const name of ["x-file-name", "x-file-path", "x-super-agent-chat-id"])
+      expect(input.headers.has(name)).toBe(false);
+    if (input.url === fixedGame + "/cloud-api/super-agent/uploads/tickets") {
+      return Response.json(ticket, { status: 201 });
+    }
+    expect(input.url).toBe(fixedGame + "/cloud-api/super-agent/uploads/" + uploadId + "/confirm");
+    expect(input.body).toBeNull();
+    return Response.json({ attachment: { id: "saved" } });
+  });
+  const headers = {
+    ...access,
+    "content-type": "application/json",
+    "x-file-name": "ignored",
+    "x-file-path": "ignored",
+    "x-super-agent-chat-id": "ignored",
+  };
+  const signed = await request(ticketPath, "POST", headers, JSON.stringify(metadata));
+  expect(await send.mock.calls[2]![0].json()).toEqual(metadata);
+  expect(signed.status).toBe(201);
+  expect(signed.headers.get("cache-control")).toBe("private, no-store");
+  expect(await signed.json()).toEqual(ticket);
+  expect(await (await request(confirmPath, "POST")).json()).toEqual({
+    attachment: { id: "saved" },
+  });
+  expect(send).toHaveBeenCalledTimes(6);
+});
+
+it.each([
+  [ticketPath, 413],
+  [confirmPath, 404],
+  [ticketPath, 429],
+] as const)("preserves %s errors (%i) and stops on account changes", async (path, status) => {
+  const rejected = fixture(() => Response.json({ error: "rejected" }, { status }));
+  const result = await rejected.request(path, "POST");
+  expect(result.status).toBe(status);
+  expect(await result.json()).toEqual({ error: "rejected" });
+  const changed = fixture(undefined, { ...identity("game"), user: { appUserId: "other" } });
+  expect((await changed.request(path, "POST")).status).toBe(403);
+  expect(changed.send).toHaveBeenCalledTimes(2);
+});
+
+it("rejects raw uploads, downloads, malformed tickets and foreign confirmations", async () => {
+  const { request, send } = fixture();
+  for (const path of [
+    uploads,
+    uploads + "/bad/confirm",
+    uploads + "/" + uploadId + "/parts",
+    uploads + "/" + uploadId,
+  ]) {
+    expect((await request(path, "POST")).status).toBe(404);
+  }
+  for (const path of [ticketPath, confirmPath]) {
+    for (const method of ["GET", "PUT", "DELETE"])
+      expect((await request(path, method)).status).toBe(404);
+    expect(
+      (await request(path, "POST", { ...access, origin: mount.fixedPreviewOrigin })).status,
+    ).toBe(403);
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("cancels the ticket request when the client disconnects", async () => {
+  const { app, send } = fixture(stalled);
+  const client = new AbortController();
+  const pending = app.request(gameOrigin + ticketPath, {
+    method: "POST",
+    headers: access,
+    signal: client.signal,
+  });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+  client.abort();
+  expect((await pending).status).toBe(502);
+  expect(send.mock.calls[2]![0].signal.aborted).toBe(true);
+});

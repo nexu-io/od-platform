@@ -21,6 +21,8 @@ function validLogin(params: URLSearchParams) {
 }
 
 const apiRoutes = [
+  /^POST \/super-agent\/uploads\/tickets$/u,
+  /^POST \/super-agent\/uploads\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/confirm$/u,
   /^GET \/(?:games|agent-runtimes|settings\/agents|super-agent\/chats)$/u,
   /^GET \/games\/[\w~-]+(?:\/(?:card|preview-url|tuning|remix-state|files|handoff|trailer|load-status|mechanic))?$/u,
   /^POST \/games(?:\/[\w~-]+\/(?:remix|remix-state|tuning\/(?:commit|reset)|load-reset|play|reaction|favorite))?$/u,
