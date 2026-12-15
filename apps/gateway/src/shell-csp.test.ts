@@ -1,3 +1,8 @@
+import mount from "../../../registry/game-mount.json" with { type: "json" };
+import { Hono } from "hono";
+import { gameOrigin } from "./game-session-request.ts";
+import { serveShell } from "./shell.ts";
+import { campaignSource } from "./campaigns.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,4 +88,34 @@ it("uses a fresh nonce only at trusted insertion sites and keeps the enforced po
     const response = await app.request(path);
     expect(response.headers.has(report)).toBe(false);
   }
+});
+
+it("reports only the mounted Game media and preview sources on fixed Test", async () => {
+  vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", "1");
+  vi.stubEnv("OD_CSP", "frame-ancestors 'none'");
+  const app = new Hono();
+  app.use(
+    serveShell(
+      shellDir,
+      { products: [{ name: "game" }], gameTestOidc: true },
+      campaignSource(),
+      readShellHeaders(),
+    ),
+  );
+  const read = (path: string) =>
+    app.request(gameOrigin + path, { headers: { accept: "text/html" } });
+  const game = await read("/studios/game");
+  expect(game.status).toBe(200);
+  expect(game.headers.get(enforce)).toBe("frame-ancestors 'none'");
+  const directives = game.headers.get(report)?.split("; ");
+  expect(directives?.filter((value) => value.includes("https:"))).toEqual([
+    "img-src 'self' https://releases.open-design.ai",
+    "media-src 'self' https://releases.open-design.ai",
+    "font-src 'self' https://releases.open-design.ai",
+    "frame-src " + mount.fixedPreviewOrigin,
+  ]);
+  expect(directives).toContain("connect-src 'self'");
+  const home = await read("/");
+  expect(home.headers.get(report)).toContain("frame-src 'none'");
+  expect(home.headers.get(report)).not.toContain("https:");
 });

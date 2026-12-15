@@ -185,7 +185,12 @@ export function serveShell<E extends Env>(
     const isIndex = file.filename === indexPath;
     if (!notFound) noteGatewayRoute(c, isIndex ? "shell.document" : "shell.asset");
     const startup = isIndex && !notFound ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
-    const csp = isIndex && headers?.reportShellCsp ? shellCsp() : undefined;
+    const csp =
+      isIndex && headers?.reportShellCsp
+        ? shellCsp(
+            !notFound && registry.gameTestOidc && (redirect?.product ?? direct) === GAME_PRODUCT,
+          )
+        : undefined;
     let rendered;
     if (isIndex && location) {
       const [html, snapshot] = await Promise.all([
