@@ -1,5 +1,5 @@
-import { transform, type Selector } from "lightningcss-wasm";
-import { scanCss } from "./css-scan.ts";
+import { transform, type Selector } from "lightningcss";
+import { scanCss } from "../../../packages/contracts/src/testing/css-scan.ts";
 
 function rooted(selector: Selector, product: string): boolean {
   let found = false;
