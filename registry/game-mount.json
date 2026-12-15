@@ -1,4 +1,5 @@
 {
+  "assetTool": "openmotion_assets_use",
   "serviceUrl": "http://opengame-api.opengame.svc.cluster.local",
   "previewMeta": "openmotion-preview-origin",
   "fixedServiceUrl": "http://opengame-fixed-test-api.opengame.svc.cluster.local",

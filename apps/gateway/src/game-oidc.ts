@@ -6,6 +6,7 @@ import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { isRecord, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import type { GatewayOptions } from "./app.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
+import { gameInput } from "./game-oidc-input.ts";
 import { browserSessions } from "./game-oidc-cookies.ts";
 import { gameResponse, gameTarget } from "./game-oidc-routes.ts";
 import { sessionName, testHost } from "./game-session-motion.ts";
@@ -17,6 +18,12 @@ import { isDesignTestHost } from "./design-test.ts";
 const publicReads = new Set([
   "/cloud-api/games",
   "/cloud-api/games/external-feed",
+  "/cloud-api/games/runtime-config",
+  "/cloud-api/games/market-trends",
+  "/cloud-api/games/trend-board",
+  "/cloud-api/games/community-feed",
+  "/cloud-api/games/search",
+  "/cloud-api/games/interactions",
   "/cloud-api/agent-runtimes",
 ]);
 
@@ -103,19 +110,43 @@ async function verifyOwner(
   return game.value;
 }
 
-function anonymousRead(
+function publicTemplate(target: string, query: URLSearchParams) {
+  if (!/^\/cloud-api\/games\/[\w~-]+\/(?:card|preview-url)$/u.test(target)) return false;
+  const pin = query.get("templatePublicationId");
+  if (pin !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(pin)) return false;
+  const card = target.endsWith("/card");
+  const allowed = card
+    ? ["templatePublicationId", "details"]
+    : ["templatePublicationId", "kind", "warm", "rev", "revision"];
+  for (const key of query.keys()) {
+    if (!allowed.includes(key) || query.getAll(key).length !== 1) return false;
+  }
+  if (card) return !query.has("details") || query.get("details") === "play";
+  return query.get("kind") === "template" || (pin !== null && !query.has("kind"));
+}
+
+function allowsGuest(
   method: string,
   target: string,
   cookies: { hasGame: boolean; hasMotion: boolean },
+  query: URLSearchParams,
 ) {
-  return (
-    method === "GET" &&
-    (target === "/api/health/ready" ||
-      (publicReads.has(target) && !cookies.hasGame && !cookies.hasMotion))
-  );
+  if (method === "GET" && target === "/api/health/ready") return true;
+  if (cookies.hasGame || cookies.hasMotion) return false;
+  return method === "GET"
+    ? publicReads.has(target) || publicTemplate(target, query)
+    : method === "POST" &&
+        (target === "/cloud-api/games/random-trial" ||
+          /^\/cloud-api\/games\/[\w~-]+\/play$/u.test(target));
 }
 
-async function relay(request: Request, upstream: string, send: Send, timeout: number) {
+async function relay(
+  request: Request,
+  upstream: string,
+  send: Send,
+  timeout: number,
+  country: string | undefined,
+) {
   const { method, headers } = request;
   const url = new URL(request.url);
   const target = gameTarget(url, method);
@@ -131,7 +162,7 @@ async function relay(request: Request, upstream: string, send: Send, timeout: nu
   }
   const cookies = browserSessions(headers, auth, needsOwner);
   if (!cookies) return failure(400);
-  const anonymous = anonymousRead(method, target, cookies);
+  const anonymous = allowsGuest(method, target, cookies, url.searchParams);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), timeout);
   const signal = AbortSignal.any([request.signal, deadline.signal]);
@@ -146,16 +177,21 @@ async function relay(request: Request, upstream: string, send: Send, timeout: nu
       if (target === "/auth/me")
         return Response.json(owner, { headers: { "cache-control": "private, no-store" } });
     }
+    const body = await gameInput(target, request, signal);
+    if (body instanceof Response) return body;
+    const forwarded = upstreamHeaders(anonymous ? "" : cookies.game, headers);
+    if (target === "/cloud-api/games/runtime-config" && country && /^[A-Z]{2}$/u.test(country))
+      forwarded.set("cf-ipcountry", country);
     const result = await send(
       new Request(upstream + target + url.search, {
         method,
         signal,
         redirect: "manual",
-        headers: upstreamHeaders(anonymous ? "" : cookies.game, headers),
-        ...(request.body && { body: request.body, duplex: "half" }),
+        headers: forwarded,
+        ...(body && { body, duplex: "half" }),
       }),
     );
-    return await gameResponse(result, target);
+    return await gameResponse(result, target, anonymous ? url.searchParams : undefined);
   } catch {
     return failure(deadline.signal.aborted ? 504 : 502);
   } finally {
@@ -190,7 +226,14 @@ export function gameOidc(options: GatewayOptions, timeout: number) {
     )
       return failure(403);
     noteProxyTarget(c, GAME_PRODUCT);
-    const result = await relay(c.req.raw, upstream, options.fetch ?? fetchWithHost, timeout);
+    const countries = incoming?.headersDistinct["cf-ipcountry"];
+    const result = await relay(
+      c.req.raw,
+      upstream,
+      options.fetch ?? fetchWithHost,
+      timeout,
+      countries?.length === 1 ? countries[0] : undefined,
+    );
     noteUpstreamResponse(c, result);
     return result;
   };
