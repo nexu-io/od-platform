@@ -275,6 +275,15 @@ async function runMount(
       addGlobalChecks(add, watcher.finish());
     } finally {
       const effects = runtime?.finish();
+      if (effects?.sharedTextInput) {
+        addRuntime(
+          "unmount.releases-listeners",
+          "fail",
+          "kept a shared editor textInput capture listener installed on the first window mount",
+          ["window: textInput (capture)"],
+          "warning",
+        );
+      }
       for (const [key, id, message] of runtimeRules) {
         if (!effects) addRuntime(id, "skip", "no window available for this check");
         else if (effects[key].length) addRuntime(id, "fail", message, effects[key]);

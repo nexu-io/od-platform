@@ -108,6 +108,9 @@ The TCK is a diagnostic tool. Running a product through it provides no security 
   snapshots can escape detection. Leaving a timeout or interval active fails the check.
   Listener tracking accounts for removal, `once` and aborted signals. It recognizes React
   DOM's one shared `selectionchange` delegate when a renderer first mounts in the document.
+  A single persistent `window` capture listener for `textInput` installed during the first
+  mount in a realm is kept as a shared editor listener with a warning. Additional listeners
+  left on remount still fail the check.
 - Storage method calls are observed on the test window's storage objects. Named property
   assignments and deletions are detected when they change the mounted or unmounted snapshot.
 - The TCK restores watched DOM attributes, title, storage contents and the current history
