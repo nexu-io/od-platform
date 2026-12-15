@@ -1,3 +1,4 @@
+import { shellAssetPrefix } from "./feature-prefix.ts";
 import { shellFetch } from "./fetch.ts";
 
 const bulkPath = "/ofrep/v1/evaluate/flags";
@@ -37,6 +38,7 @@ export function featureTransport(
   stop(): void;
   read(key: string): Flag | undefined;
 } {
+  const prefix = shellAssetPrefix();
   let flags = new Map<string, Flag>();
   let etag: string | undefined;
   let expiresAt = 0;
@@ -101,7 +103,7 @@ export function featureTransport(
   function connect() {
     if (typeof EventSource === "undefined" || source || performance.now() < reconnectAt) return;
     try {
-      source = new EventSource(eventsPath);
+      source = new EventSource(prefix + eventsPath);
       lastEvent = performance.now();
       source.addEventListener("connected", connected);
       source.addEventListener("refresh", event);
@@ -144,7 +146,7 @@ export function featureTransport(
       }
     }
     deadline = setTimeout(() => finish(), pollMs);
-    void shellFetch(bulkPath, {
+    void shellFetch(prefix + bulkPath, {
       method: "POST",
       mode: "same-origin",
       credentials: "same-origin",

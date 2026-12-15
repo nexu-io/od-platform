@@ -236,3 +236,25 @@ it("times out a silent SSE, expires the local lease and reuses a cleaned domain 
   expect(second.getBoolean("probe")).toBe(false);
   await second.dispose();
 });
+
+it("keeps flag polling and the event stream under the configured shell prefix", async () => {
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), {
+      visibilityState: "visible",
+      querySelector: (selector: string) =>
+        selector.includes("od-public-registry")
+          ? { textContent: JSON.stringify({ shellAssetPrefix: "/motion/_shell" }) }
+          : null,
+    }),
+  );
+  send.mockResolvedValueOnce(bulk(true));
+  const shell = await createShellFeatures();
+  try {
+    await tick();
+    expect(send.mock.calls[0]?.[0]).toBe("/motion/_shell/ofrep/v1/evaluate/flags");
+    expect(instances[0]?.path).toBe("/motion/_shell/__od/features/v1/events");
+  } finally {
+    await shell.dispose();
+  }
+});

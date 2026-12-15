@@ -35,6 +35,7 @@ export type CampaignView = CampaignPlacement & {
 type Views = Partial<Record<ShellSlot, CampaignView>>;
 
 type Options = {
+  mountBase?: string | undefined;
   source: ReturnType<typeof createCampaignSource>;
   storage: ShellStorage;
   previewEnabled: boolean;
@@ -98,7 +99,7 @@ function productPlacements(
 
 export function createCampaignRuntime(options: Options) {
   const { source } = options;
-  const fatigue = createCampaignFatigue(options.storage);
+  const fatigue = createCampaignFatigue(options.storage, options.mountBase);
   const listeners = new Set<() => void>();
   const impressions = new Set<string>();
   const previewDismissed = new Set<string>();

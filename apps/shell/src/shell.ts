@@ -49,6 +49,7 @@ import redirectTable from "../../../registry/redirects.json" with { type: "json"
 import migration from "../../../registry/migration.json" with { type: "json" };
 
 export interface Shell {
+  readonly mount?: ShellRegistry["mount"];
   readonly desktop?: DesktopHost | undefined;
   readonly locale: string;
   i18n: ReturnType<typeof createI18n>;
@@ -185,7 +186,10 @@ export function createShell(options: ShellOptions): Shell {
     },
   });
   options.setDocumentLocale?.(i18n.getSnapshot().locale);
-  const campaignSource = createCampaignSource(options.initialCampaigns);
+  const campaignSource = createCampaignSource(
+    options.initialCampaigns,
+    registry.mount?.shellAssetPrefix,
+  );
   const campaigns = createCampaignAttribution(campaignSource);
   const models = createModels(registry.services?.product, () =>
     sessions.broadcast("models@1", "catalogChanged", null),
@@ -197,6 +201,7 @@ export function createShell(options: ShellOptions): Shell {
   const session: ReturnType<typeof createSession> = createSession({
     desktop,
     ...(desktop && { onVisible: () => billing.focus() }),
+    mount: registry.mount,
     product: registry.services?.product,
     auth: registry.services?.auth,
     pricing: registry.links?.pricing,
@@ -240,6 +245,9 @@ export function createShell(options: ShellOptions): Shell {
     desktop,
     service: registry.services?.product,
     links: { ...registry.links },
+    ...(registry.mount && {
+      exitToBilling: () => shell.navigation.navigate("/settings/subscription"),
+    }),
     get locale() {
       return i18n.getSnapshot().locale;
     },
@@ -257,6 +265,7 @@ export function createShell(options: ShellOptions): Shell {
   });
   let titleOwner: string | null = null;
   const shell: Shell = {
+    mount: registry.mount,
     desktop,
     get locale() {
       return i18n.getSnapshot().locale;
@@ -282,6 +291,7 @@ export function createShell(options: ShellOptions): Shell {
     billing,
     models,
     campaigns: createCampaignRuntime({
+      mountBase: registry.mount?.mountBase,
       source: campaignSource,
       storage: persistence.shell,
       previewEnabled: import.meta.env.DEV,
@@ -386,6 +396,7 @@ export function createShell(options: ShellOptions): Shell {
     },
     navigation: unconnected,
     redirect(location, { productRoute } = { productRoute: false }) {
+      if (registry.mount) return null;
       const target = matchShellRedirect(
         redirects,
         location,

@@ -26,6 +26,15 @@ const proxy = {
 };
 
 export default defineConfig({
+  experimental: {
+    renderBuiltUrl(filename, { hostType, hostId }) {
+      if (hostType === "js" && hostId.startsWith("assets/")) {
+        const relative = "../".repeat(hostId.split("/").length - 1) + filename;
+        return { runtime: `new URL(${JSON.stringify(relative)}, import.meta.url).href` };
+      }
+      return { relative: hostType !== "html" };
+    },
+  },
   plugins: [
     ...finalSymbols(),
     react(),

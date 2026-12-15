@@ -9,7 +9,7 @@ import {
 } from "../../../../registry/motion-delivery.ts";
 import type { ProductLoader } from "./sources.ts";
 
-export function remoteLoader(doc: Document): ProductLoader {
+export function remoteLoader(doc: Document, prefix = ""): ProductLoader {
   const styles = new Map<string, Promise<void>>();
   function stylesheet(href: string) {
     const pending = styles.get(href);
@@ -37,7 +37,7 @@ export function remoteLoader(doc: Document): ProductLoader {
     sourceFor: ({ name }) => {
       const node = doc.getElementById(releaseScriptId(name));
       if (!node) return;
-      const release = readRelease(doc, node, name);
+      const release = readRelease(doc, node, name, prefix);
       if (!release) {
         if (name === MOTION_PRODUCT && node.textContent?.trim() !== "null") return;
         return {
@@ -64,14 +64,14 @@ export function remoteLoader(doc: Document): ProductLoader {
   };
 }
 
-function readRelease(doc: Document, node: HTMLElement, name: string) {
+function readRelease(doc: Document, node: HTMLElement, name: string, prefix: string) {
   if (!doc.defaultView?.HTMLScriptElement.supports?.("importmap")) return;
   if (!node.textContent) return;
   try {
     const value: unknown = JSON.parse(node.textContent);
     if (!isRecord(value) || !isReleaseVersion(value.version) || !Array.isArray(value.styles))
       return;
-    const base = motionReleaseBase(value.version, name);
+    const base = prefix + motionReleaseBase(value.version, name);
     const styles = value.styles as unknown[];
     if (
       !styles.every(

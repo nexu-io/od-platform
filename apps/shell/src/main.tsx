@@ -80,7 +80,11 @@ const shell = createShell({
           await (await import("./products/dev-loader.ts")).loadDevProducts(),
           packageLoader(packageProducts),
         ]
-      : [remoteLoader(document), packageLoader(packageProducts), gameFixtureLoader],
+      : [
+          remoteLoader(document, registry?.mount?.shellAssetPrefix),
+          packageLoader(packageProducts),
+          gameFixtureLoader,
+        ],
   productLoadFailed: () => telemetry?.preloadError("abandoned", "motion-release"),
   retryProductLoad: () => {
     telemetry?.preloadError("reload", "motion-release");
@@ -119,6 +123,7 @@ shell.startBilling();
 const router = createShellRouter(shell, registry !== undefined);
 shell.navigation = createNavigation({
   router,
+  mount: shell.mount,
   history,
   sessions: shell.sessions,
   guards: shell.guards,

@@ -1,3 +1,4 @@
+import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { gameLoginUrl, type createGameSession } from "../session/game-oidc.ts";
@@ -253,7 +254,11 @@ function ProductHost({
         bridge: bridge.bridge,
         basePath: product.basePath,
         locale: shell.locale,
-        env: { mode: shell.desktop ? "desktop" : "web", features: { ...product.features } },
+        env: {
+          mode: shell.desktop ? "desktop" : "web",
+          features: { ...product.features },
+          ...(name === MOTION_PRODUCT && { serviceBase: shell.mount?.serviceBase ?? "" }),
+        },
       },
       onMounted() {
         markStartup("mount-end");

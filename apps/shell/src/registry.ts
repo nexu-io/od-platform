@@ -4,6 +4,9 @@ import {
   RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
 } from "@opendesignai/contracts";
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import migration from "../../../registry/migration.json" with { type: "json" };
+import { motionMount, type MotionMount } from "../../../registry/shell-mount.ts";
 import { shellFetch } from "@opendesignai/shell-sdk";
 import {
   readShellRuntimeSettings,
@@ -18,6 +21,7 @@ import {
  */
 export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   /** Where `/` leads: an in-app path. */
+  mount?: MotionMount;
   gameTestOidc?: true;
   home?: string;
   /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
@@ -76,7 +80,10 @@ async function readWithDeadline(fetchImpl: Fetch, timeoutMs: number) {
 
 async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistry | undefined> {
   try {
-    const res = await fetchImpl("/__od/registry", { signal, cache: "no-store" });
+    const prefix = new URL(import.meta.url).pathname.startsWith(motionMount.shellAssetPrefix + "/")
+      ? motionMount.shellAssetPrefix
+      : "";
+    const res = await fetchImpl(prefix + "/__od/registry", { signal, cache: "no-store" });
     if (!res.ok) return;
     return parsePublicRegistry(await res.json());
   } catch {
@@ -113,7 +120,37 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   if (isInAppPath(value.home)) registry.home = value.home;
   const links = pick(value.links, isRegistryLink);
   if (links) registry.links = links;
-  return { ...registry, ...readShellRuntimeSettings(value, isInAppPath).settings };
+  Object.assign(registry, readShellRuntimeSettings(value, isInAppPath).settings);
+  if (value.mountBase === undefined) return registry;
+  const { mountBase, servicePrefix, shellAssetPrefix } = motionMount;
+  const { exitOrigin, serviceBase } = value;
+  const productApi = migration.prefixes.find((path) => path === mountBase + "-api");
+  if (
+    !productApi ||
+    value.mountBase !== mountBase ||
+    value.servicePrefix !== servicePrefix ||
+    value.shellAssetPrefix !== shellAssetPrefix ||
+    serviceBase !== servicePrefix ||
+    typeof exitOrigin !== "string" ||
+    exitOrigin !== globalThis.location?.origin ||
+    !/^https?:\/\//u.test(exitOrigin)
+  )
+    return;
+  registry.mount = { ...motionMount, exitOrigin, serviceBase };
+  registry.products = registry.products.filter(({ name }) => name === MOTION_PRODUCT);
+  delete registry.gameTestOidc;
+  registry.home = mountBase;
+  registry.services = {
+    ...registry.services,
+    product: servicePrefix + productApi,
+    auth: servicePrefix + "/auth",
+  };
+  registry.links = {
+    ...registry.links,
+    pricing: "/settings/subscription",
+    billingConsole: "/settings/subscription",
+  };
+  return registry;
 }
 
 /** The gateway's rule for a value `links` may hold: an in-app path or an `https:` URL. */

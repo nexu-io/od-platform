@@ -31,6 +31,7 @@ import { billingEvent, entitlementFields } from "./telemetry.ts";
 type Product = { name?: string; trackingProduct: string };
 type Upgrade = { request: UpgradeRequest; product: Product; entryId: string };
 type Options = {
+  exitToBilling?(): void;
   desktop?: DesktopHost | undefined;
   service: string | undefined;
   links: Readonly<Record<string, string>>;
@@ -235,6 +236,10 @@ export function createBilling(options: Options) {
         "POLICY_DENIED",
         "The checkout URL does not belong to a configured billing origin",
       );
+    }
+    if (options.exitToBilling) {
+      options.exitToBilling();
+      return hostOk({ opened: true });
     }
     if (!pricing && !consoleUrl) return hostOk({ opened: false });
     const at = new Date();

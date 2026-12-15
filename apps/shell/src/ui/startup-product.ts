@@ -1,4 +1,5 @@
 import { isProductRoute } from "@opendesignai/contracts";
+import { motionExit } from "../routing/motion.ts";
 import { matchRoutes } from "react-router";
 import { SETTINGS_PATH } from "../../../../registry/shell-routes.ts";
 import { isLoadable } from "../products/catalog.ts";
@@ -7,10 +8,11 @@ import type { Shell } from "../shell.ts";
 import { shellRoutes } from "./routes.tsx";
 import { legacySettingsLocation, resolveSettingsSection } from "../../../../registry/sections.ts";
 
-type StartupShell = Pick<Shell, "home" | "products" | "redirect">;
+type StartupShell = Pick<Shell, "home" | "products" | "redirect" | "mount">;
 type StartupLocation = Pick<Location, "pathname" | "search" | "hash">;
 
 export function preloadStartupProduct(shell: StartupShell, location: StartupLocation) {
+  if (shell.mount && motionExit(shell.mount, location.pathname, location.pathname)) return;
   const routes = shellRoutes(shell, true);
   let current = location;
   const visited = new Set<string>();

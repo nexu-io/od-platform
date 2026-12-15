@@ -1,3 +1,4 @@
+import { motionMount, type MotionMount } from "../../../../registry/shell-mount.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { HistoryCoordinator, PopAttempt, PopHandler } from "./history.ts";
 import { createLeaveGuards } from "./leave.ts";
@@ -11,6 +12,7 @@ function setup(
   mounted: string | null,
   index: number | null = 1,
   redirect?: (location: URL) => string | null,
+  mount?: MotionMount,
 ) {
   let current = href;
   let popHandler: PopHandler | null = null;
@@ -62,7 +64,8 @@ function setup(
     history,
     sessions,
     guards,
-    products: ["alpha", "beta", "game", "motion"],
+    mount,
+    products: mount ? ["motion"] : ["alpha", "beta", "game", "motion"],
     ...(redirect && { redirect }),
     goBack,
     afterProductLeave,
@@ -257,4 +260,39 @@ describe("createNavigation", () => {
     expect(first.goBack).not.toHaveBeenCalled();
     expect(first.router.navigate).toHaveBeenCalledWith("/beta", { replace: false });
   });
+});
+
+it("honors a veto before leaving Motion and replaces a legacy alias without pushing shell history", async () => {
+  const assign = vi.fn<Location["assign"]>();
+  const replace = vi.fn<Location["replace"]>();
+  vi.stubGlobal("location", { assign, replace });
+  try {
+    const mount = { ...motionMount, serviceBase: motionMount.servicePrefix, exitOrigin: ORIGIN };
+    const { navigation, guards, ask, router } = setup(
+      "/motion/editor/12",
+      "motion",
+      1,
+      undefined,
+      mount,
+    );
+    guards.set("motion", { message: "Unsaved" });
+    ask.mockReturnValue(false);
+    navigation.navigate("/settings");
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce());
+    expect(assign).not.toHaveBeenCalled();
+    ask.mockReturnValue(true);
+    navigation.navigate("/settings/subscription");
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        ORIGIN + "/settings/subscription?returnTo=%2Fmotion%2Feditor%2F12",
+      ),
+    );
+    guards.clear("motion");
+    navigation.navigate("/motion/explore", { replace: true });
+    await settled();
+    expect(replace).toHaveBeenCalledWith(ORIGIN + "/explore?returnTo=%2Fmotion%2Feditor%2F12");
+    expect(router.navigate).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

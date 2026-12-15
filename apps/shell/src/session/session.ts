@@ -12,6 +12,8 @@ import { desktopLogin } from "../desktop/login.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createTracking } from "../tracking/tracking.ts";
 import { accountState, sessionApi, type AccountSummary } from "./api.ts";
+import type { MotionMount } from "../../../../registry/shell-mount.ts";
+import { motionPath } from "../routing/motion.ts";
 import { oneTapAttribution } from "./attribution.ts";
 import { disableGoogleAutoSelect } from "./google.ts";
 import { hadSessionKey, pendingIntents } from "./intents.ts";
@@ -26,6 +28,7 @@ const loginPendingKey = "auth.login-pending";
 type Storage = ReturnType<typeof createPersistence>["shell"];
 
 type SessionOptions = {
+  mount?: MotionMount | undefined;
   desktop?: DesktopHost | undefined;
   onVisible?(): void;
   product: string | undefined;
@@ -65,7 +68,7 @@ export const sessionUnavailableMessage =
 
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
-  const api = sessionApi(options.product, options.auth);
+  const api = sessionApi(options.product, options.auth, undefined, options.mount?.shellAssetPrefix);
   let billingHandoff = api.upgrade;
   const intents = pendingIntents(storage);
   const attribution = oneTapAttribution(storage);
@@ -276,7 +279,13 @@ export function createSession(options: SessionOptions) {
       publish(next, confirmedChange, fromPeer);
       if (!fromPeer && confirmedChange === "login" && next.account.state === "signed-in")
         sync.publish(confirmedChange);
-      if (initial && !nativeLogin && next.account.state === "signed-out" && !view.busy)
+      if (
+        initial &&
+        !options.mount &&
+        !nativeLogin &&
+        next.account.state === "signed-out" &&
+        !view.busy
+      )
         google.start(suppressOneTap || optedOut());
       return view.account;
     })().finally(() => {
@@ -413,7 +422,11 @@ export function createSession(options: SessionOptions) {
     const destination =
       request.returnTo ?? request.intent?.returnTo ?? recoveryReturnTo ?? options.href();
     const params = new URLSearchParams({
-      returnTo: isInAppPath(destination) ? destination : "/",
+      returnTo:
+        isInAppPath(destination) &&
+        (!options.mount || motionPath(new URL(destination, options.mount.exitOrigin).pathname))
+          ? destination
+          : (options.mount?.mountBase ?? "/"),
       hook_id: request.hookId || "header_signin",
     });
     if (request.entryId) params.set("entry_id", request.entryId);

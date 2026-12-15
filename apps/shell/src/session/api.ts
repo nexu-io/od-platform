@@ -96,12 +96,13 @@ export function sessionApi(
   product: string | undefined,
   auth: string | undefined,
   send: typeof fetch = shellFetch,
+  logoutPrefix = auth,
 ) {
   const summary = serviceEndpoint(product, "account/summary");
   const workspace = serviceEndpoint(product, "account/workspaces/switch");
   const login = serviceEndpoint(auth, "login");
   const silentComplete = serviceEndpoint(auth, "silent-complete");
-  const logout = serviceEndpoint(auth, "logout");
+  const logout = serviceEndpoint(logoutPrefix, "logout");
   const challenge = serviceEndpoint(auth, "one-tap/challenge");
   const exchange = serviceEndpoint(auth, "one-tap");
   const upgrade = serviceEndpoint(auth, "upgrade-handoff");
