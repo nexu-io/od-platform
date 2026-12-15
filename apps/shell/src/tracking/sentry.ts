@@ -1,4 +1,5 @@
 import type { ErrorEvent, StackFrame, init } from "@sentry/browser";
+import { shellAssetBase } from "../registry.ts";
 import type { Shell } from "../shell.ts";
 import { metricsRegistry } from "./metrics-registry.ts";
 
@@ -151,7 +152,11 @@ function sanitizeTransaction(event: TransactionEvent): TransactionEvent {
 function assetPath(filename: string | undefined): string | undefined {
   if (!filename || !URL.canParse(filename, location.origin)) return;
   const url = new URL(filename, location.origin);
-  if (url.origin === location.origin && /^\/assets\/[A-Za-z0-9._-]+\.[cm]?js$/.test(url.pathname)) {
+  const path =
+    shellAssetBase && url.pathname.startsWith(shellAssetBase + "/")
+      ? url.pathname.slice(shellAssetBase.length)
+      : url.pathname;
+  if (url.origin === location.origin && /^\/assets\/[A-Za-z0-9._-]+\.[cm]?js$/.test(path)) {
     return `${url.origin}${url.pathname}`;
   }
 }

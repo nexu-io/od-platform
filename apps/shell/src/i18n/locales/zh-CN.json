@@ -273,7 +273,7 @@
     "Share usage data": "分享使用数据",
     "Retry": "重试",
     "Allow usage statistics for Test release selection. Changes apply on the next full navigation.": "允许将使用统计用于测试环境的版本选择。更改将在下一次完整页面导航时生效。",
-    "Sign-out is not confirmed. Retry signing out.": "尚未确认退出，请重试。",
+    "Sign-out is not confirmed. Retry signing out.": "opengame 尚未确认退出，请重试。",
     "Switch accounts on the host": "在 opengame 换号",
     "Switch to the host account": "切换到 opengame 当前账号",
     "Switch to the host workspace": "切换到 opengame 当前工作区",

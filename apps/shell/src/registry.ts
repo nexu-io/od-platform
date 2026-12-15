@@ -38,6 +38,12 @@ const REGISTRY_RETRY_DELAY_MS = 500;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+export const shellAssetBase = new URL(import.meta.url).pathname.startsWith(
+  motionMount.shellAssetPrefix + "/",
+)
+  ? motionMount.shellAssetPrefix
+  : "";
+
 const registrySelector = 'script#od-public-registry[type="application/json"]';
 
 export function readInlineRegistry(doc: Document): ShellRegistry | undefined {
@@ -94,10 +100,7 @@ async function readWithDeadline(fetchImpl: Fetch, timeoutMs: number) {
 
 async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistry | undefined> {
   try {
-    const prefix = new URL(import.meta.url).pathname.startsWith(motionMount.shellAssetPrefix + "/")
-      ? motionMount.shellAssetPrefix
-      : "";
-    const res = await fetchImpl(prefix + "/__od/registry", { signal, cache: "no-store" });
+    const res = await fetchImpl(shellAssetBase + "/__od/registry", { signal, cache: "no-store" });
     if (!res.ok) return;
     return parsePublicRegistry(await res.json());
   } catch {

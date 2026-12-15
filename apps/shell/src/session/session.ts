@@ -7,6 +7,7 @@ import {
   type SignInRequest,
   type TrackEvent,
 } from "@opendesignai/contracts";
+import { flushSync } from "react-dom";
 import { openDesktopPricing, type DesktopHost } from "../desktop/host.ts";
 import { desktopLogin } from "../desktop/login.ts";
 import type { createPersistence } from "../storage/persistence.ts";
@@ -346,16 +347,19 @@ export function createSession(options: SessionOptions) {
     },
     () => optional(intents.reconcile),
     () => {
-      if (options.onVisible) options.onVisible();
+      if (!mounted && options.onVisible) options.onVisible();
       else revalidate();
     },
   );
 
-  function invalidate() {
+  const lock = () => update({ loading: true, pair: undefined, message: "" });
+
+  function invalidate(immediate = false) {
     cancelRead();
     if (view.busy && !alignment) return;
     alignment?.abort();
-    update({ loading: true, pair: undefined });
+    if (immediate) flushSync(lock);
+    else lock();
     if (view.busy) return;
     void load(true, undefined, true);
   }
@@ -365,7 +369,7 @@ export function createSession(options: SessionOptions) {
     cancelRead();
     alignment = new AbortController();
     const { signal } = alignment;
-    update({ busy: true, loading: true });
+    update({ busy: true, loading: true, message: "" });
     try {
       const ok = await mounted.align(workspace, signal);
       if (!signal.aborted && !ok)
@@ -381,7 +385,12 @@ export function createSession(options: SessionOptions) {
     }
   }
 
+  function invalidateOnResume() {
+    invalidate(true);
+  }
+
   function revalidate() {
+    if (mounted?.needsInvalidation()) return invalidateOnResume();
     if (!read && !view.busy) void load("revalidate");
   }
 
@@ -496,7 +505,7 @@ export function createSession(options: SessionOptions) {
       window.history.replaceState(window.history.state, "", url);
     }
     attribution.capture();
-    stopMounted = mounted?.listen(invalidate, revalidate);
+    stopMounted = mounted?.listen(invalidateOnResume, revalidate);
     sync.start();
     void nativeLogin?.start();
     void load();
@@ -507,9 +516,13 @@ export function createSession(options: SessionOptions) {
     if (
       mounted &&
       (!view.pair ||
-        ["unavailable", "logout_pending", "workspace_mismatch", "account_mismatch"].includes(
-          view.pair,
-        ))
+        [
+          "unavailable",
+          "logout_pending",
+          "game_logout_pending",
+          "workspace_mismatch",
+          "account_mismatch",
+        ].includes(view.pair))
     )
       return false;
     const destination =
@@ -554,22 +567,34 @@ export function createSession(options: SessionOptions) {
 
   async function signOut() {
     if (!api.canSignIn || view.busy) return;
-    if (mounted && !mounted.beginLogout()) return invalidate();
+    const ticket = mounted?.beginLogout(view.pair === "logout_pending");
+    if (mounted && !ticket) return invalidate();
     update({ busy: true, message: "", ...(mounted && { pair: "logout_pending" as const }) });
     cancelRead();
     google.cancel();
     try {
-      await tracking.flushBeforeLeaving((signal) =>
-        options.track(
-          {
-            event: "ui_click",
-            properties: { page_name: "settings", area: "account", element: "sign_out" },
-          },
-          signal,
-        ),
-      );
+      if (!mounted)
+        await tracking.flushBeforeLeaving((signal) =>
+          options.track(
+            {
+              event: "ui_click",
+              properties: { page_name: "settings", area: "account", element: "sign_out" },
+            },
+            signal,
+          ),
+        );
       const response = await api.logout();
-      if (mounted ? !(await mounted.finishLogout(response)) : !response?.ok) {
+      const outcome =
+        mounted && ticket
+          ? await mounted.finishLogout(ticket, response)
+          : response?.ok
+            ? "confirmed"
+            : "failed";
+      if (outcome === "recheck") {
+        update({ busy: false });
+        return invalidate();
+      }
+      if (outcome === "failed") {
         update({ message: "Could not sign out. Please try again." });
         return;
       }

@@ -32,7 +32,7 @@ export function MountedFrame() {
   if (ready) return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
   const workspace = pair === "workspace_mismatch";
   const mismatch = workspace || pair === "account_mismatch" || pair === "choose_account";
-  const pending = pair === "logout_pending";
+  const pending = pair === "logout_pending" || pair === "game_logout_pending";
   const unavailable = !pair || pair === "unavailable";
   return (
     <main className="od-frame od-route-notice od:content-center">
@@ -74,8 +74,8 @@ export function MountedFrame() {
             {t("Switch accounts on the host")}
           </button>
         )}
-        {mismatch && <ShellLink to="/">{t("Return to the host")}</ShellLink>}
-        {(mismatch || pending) && (
+        {(mismatch || pending) && <ShellLink to="/">{t("Return to the host")}</ShellLink>}
+        {(mismatch || pair === "logout_pending") && (
           <button disabled={busy} onClick={() => void session.signOut()}>
             {t("Sign out")}
           </button>

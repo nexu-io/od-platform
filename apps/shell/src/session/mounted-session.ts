@@ -1,4 +1,5 @@
 import { isInAppPath, isPlainObject } from "@opendesignai/contracts";
+import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import type { MotionMount } from "../../../../registry/shell-mount.ts";
 import { motionPath } from "../routing/motion.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
@@ -23,6 +24,7 @@ export type PairState =
   | (typeof states)[number]
   | "unavailable"
   | "logout_pending"
+  | "game_logout_pending"
   | "continue"
   | "retry"
   | "choose_account";
@@ -79,10 +81,10 @@ export function createMountedSession(
     return states.find((state) => isPlainObject(body) && body.state === state) ?? "unavailable";
   };
 
-  let logout: string | null = null;
+  let observed: string | null = null;
+  let volatile: string | null = null;
   let switching = false;
   let last = revision();
-  let logoutGeneration: string | undefined;
   let aligned = false;
 
   function notify(signedOut: boolean) {
@@ -93,47 +95,89 @@ export function createMountedSession(
     });
   }
 
-  function beginLogout() {
-    const current = revision();
-    if (logout && logoutGeneration !== current) return false;
-    logoutGeneration = current;
-    logout = JSON.stringify({
+  function readTicket() {
+    return shared((store) => store.getItem(pending)) ?? volatile;
+  }
+
+  function clearTicket(raw: string) {
+    if (volatile === raw) volatile = null;
+    shared((store) => {
+      if (store.getItem(pending) === raw) store.removeItem(pending);
+    });
+  }
+
+  function pendingLogout(generation: string | undefined) {
+    const raw = readTicket();
+    if (!raw) return null;
+    const ticket: unknown = shared(() => JSON.parse(raw));
+    if (!isPlainObject(ticket) || ticket.from !== MOTION_PRODUCT) return "game_logout_pending";
+    if (ticket.generation === generation && generation !== undefined) return "logout_pending";
+    clearTicket(raw);
+    return null;
+  }
+
+  function beginLogout(retry: boolean) {
+    const generation = revision();
+    const state = pendingLogout(generation);
+    if (generation !== last || (retry ? state !== "logout_pending" : state !== null)) return;
+    if (retry && observed !== readTicket()) return;
+    const raw = JSON.stringify({
       revision: crypto.randomUUID(),
       startedAt: Date.now(),
-      from: "motion",
+      from: MOTION_PRODUCT,
+      generation,
     });
-    shared((store) => {
+    const saved = shared((store) => {
       store.setItem(optOut, "1");
-      store.setItem(pending, logout!);
+      store.setItem(pending, raw);
+      return true;
+    });
+    volatile = saved ? null : raw;
+    observed = raw;
+    shared(() => {
       storage.set(shellOptOut, "1");
       storage.remove(explicit, "session");
     });
-    return true;
+    return { raw, generation };
   }
 
-  async function finishLogout(response: Response | null) {
+  async function finishLogout(
+    ticket: { raw: string; generation: string | undefined },
+    response: Response | null,
+  ) {
     const body = await readResponse(response);
-    if (response?.status !== 200 || !isPlainObject(body) || body.ok !== true) return false;
-    const ticket = logout;
-    logout = null;
-    const current = shared((store) => store.getItem(pending));
-    if (logoutGeneration !== revision() || (current && current !== ticket)) return false;
-    shared((store) => store.removeItem(pending));
+    if (readTicket() !== ticket.raw) return "recheck";
+    const confirmed = response?.status === 200 && isPlainObject(body) && body.ok === true;
+    const changed = ticket.generation !== revision();
+    if (!confirmed && !changed) return "failed";
+    clearTicket(ticket.raw);
+    observed = null;
+    if (changed) return "recheck";
     notify(true);
-    return true;
+    return "confirmed";
+  }
+
+  function needsInvalidation() {
+    return revision() !== last || readTicket() !== null || observed !== null;
   }
 
   async function verify(signal: AbortSignal): Promise<PairState> {
-    if (logout || shared((store) => store.getItem(pending))) return "logout_pending";
     let generation = revision();
+    if (last !== generation) {
+      switching = false;
+      aligned = false;
+    }
+    last = generation;
+    const blocked = pendingLogout(generation);
+    observed = readTicket();
+    if (blocked) return blocked;
     let state = await check(signal);
     if (signal.aborted || state === "unavailable") return state;
     if (state === "game_signed_out") {
       shared(() => storage.remove(attempted, "session"));
       return state;
     }
-    if (generation !== revision() || shared((store) => store.getItem(pending)))
-      return "unavailable";
+    if (generation !== revision() || readTicket()) return "unavailable";
     const permitted = shared((store) => {
       const intent = storage.get(explicit, "session");
       if (intent === "host" || (intent === "product" && state === "matched")) {
@@ -143,12 +187,16 @@ export function createMountedSession(
         storage.remove(shellOptOut);
         store.removeItem(optOut);
         storage.remove(attempted, "session");
-      } else if (store.getItem(optOut) === "1") return false;
-      if (storage.get(shellOptOut) === "1") storage.remove(shellOptOut);
-      if (state === "matched") storage.remove(attempted, "session");
-      if (state !== "motion_signed_out" || !generation || storage.get(attempted, "session") === "1")
+      } else if (store.getItem(optOut) === "1") {
+        if (!switching) return false;
+      } else if (storage.get(shellOptOut) === "1") storage.remove(shellOptOut);
+      if (
+        state !== "motion_signed_out" ||
+        !generation ||
+        storage.get(attempted, "session") === generation
+      )
         return false;
-      storage.set(attempted, "1", "session");
+      storage.set(attempted, generation, "session");
       return true;
     });
     if (state === "motion_signed_out" && permitted && window.parent === window) {
@@ -161,6 +209,7 @@ export function createMountedSession(
       const result = await silentSignIn(auth + "/login?" + params, signal, complete);
       if (signal.aborted || revision() !== generation) return "unavailable";
       state = await check(signal);
+      if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
       if (state === "motion_signed_out") {
         if (result === "miss") return "continue";
         if (result !== "login_required") return "retry";
@@ -212,20 +261,21 @@ export function createMountedSession(
   function listen(invalidate: () => void, refresh: () => void) {
     const changed = (event: StorageEvent) => {
       if (event.key === changeKey) {
-        const current = revision();
-        if (last === current) return;
-        last = current;
+        if (last === revision()) return;
       } else if (event.key !== optOut && event.key !== pending && event.key !== null) return;
-      if (!shared((store) => store.getItem(pending))) logout = null;
       invalidate();
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) invalidate();
+      else refresh();
     };
     window.addEventListener("storage", changed);
     window.addEventListener("online", refresh);
-    window.addEventListener("pageshow", refresh);
+    window.addEventListener("pageshow", restore);
     return () => {
       window.removeEventListener("storage", changed);
       window.removeEventListener("online", refresh);
-      window.removeEventListener("pageshow", refresh);
+      window.removeEventListener("pageshow", restore);
     };
   }
   return {
@@ -236,6 +286,7 @@ export function createMountedSession(
     align,
     beginLogout,
     finishLogout,
+    needsInvalidation,
     listen,
   };
 }

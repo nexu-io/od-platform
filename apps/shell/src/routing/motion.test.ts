@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
 import migration from "../../../../registry/migration.json" with { type: "json" };
 import { createShellFeatures } from "@opendesignai/shell-sdk";
-import { matchRoutes } from "react-router";
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { matchRoutes, MemoryRouter } from "react-router";
+import { MountedFrame } from "../ui/MountedFrame.tsx";
+import { ShellContext } from "../ui/context.ts";
 import { beforeEach, expect, it, vi } from "vitest";
 import { motionMount } from "../../../../registry/shell-mount.ts";
 import { loadRegistry, parsePublicRegistry, readInlineRegistry } from "../registry.ts";
@@ -390,6 +395,228 @@ it("checks the session again after the exact silent landing and attempts only on
     await shell.session.getAccount(true);
     expect(frames).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(3);
+  } finally {
+    close();
+  }
+});
+
+const pendingKey = "ogsd.logoutPending.v1";
+const revisionKey = "om:account-change";
+const optOutKey = "om_od_silent_signin_opt_out";
+function changeAccount() {
+  const next = JSON.stringify({ revision: crypto.randomUUID(), signedOut: false });
+  browserStorage("local").setItem(revisionKey, next);
+  return next;
+}
+
+it.each(["reload", "retry", "storage"])(
+  "drops a previous account's failed logout on %s",
+  async (action) => {
+    const store = browserStorage("local");
+    const first = changeAccount();
+    const { send } = gateway("matched");
+    let page = boot();
+    try {
+      const listen = vi.spyOn(window, "addEventListener");
+      page.shell.session.start();
+      await page.shell.session.getAccount();
+      send.mockImplementationOnce(async () => Response.json({ ok: false }, { status: 503 }));
+      await page.shell.session.signOut();
+      expect(page.shell.session.snapshot().pair).toBe("logout_pending");
+      expect(JSON.parse(store.getItem(pendingKey)!)).toMatchObject({
+        generation: first,
+        from: "motion",
+      });
+      const second = changeAccount();
+      send.mockClear();
+      if (action === "reload") {
+        page.close();
+        page = boot();
+        await page.shell.session.getAccount();
+      } else if (action === "retry") {
+        await page.shell.session.signOut();
+      } else {
+        const listener = listen.mock.calls.find(([type]) => type === "storage")?.[1];
+        if (typeof listener !== "function") throw new Error("Missing storage listener");
+        listener(new StorageEvent("storage", { key: revisionKey }));
+      }
+      await vi.waitFor(() => expect(page.shell.session.snapshot().pair).toBe("matched"));
+      expect(store.getItem(pendingKey)).toBeNull();
+      expect(store.getItem(revisionKey)).toBe(second);
+      expect(send.mock.calls.map(([url]) => url)).toEqual([
+        "/motion/_shell/session",
+        expect.stringContaining("/motion/_svc/motion-api/account/summary"),
+      ]);
+    } finally {
+      page.close();
+    }
+  },
+);
+
+it.each([false, true])(
+  "rechecks after a confirmed logout races a revision change (replacement %s)",
+  async (replacement) => {
+    const store = browserStorage("local");
+    const { send, change } = gateway("matched");
+    const { shell, close } = boot();
+    try {
+      await shell.session.getAccount();
+      const response = Promise.withResolvers<Response>();
+      send.mockImplementationOnce(() => response.promise);
+      const signOut = shell.session.signOut();
+      await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toBe("/motion/_shell/logout"));
+      const next = changeAccount();
+      const ticket = JSON.stringify({
+        from: "game",
+        revision: crypto.randomUUID(),
+        startedAt: Date.now(),
+      });
+      if (replacement) store.setItem(pendingKey, ticket);
+      change("game_signed_out");
+      response.resolve(Response.json({ ok: true }));
+      await signOut;
+      await vi.waitFor(() =>
+        expect(shell.session.snapshot().pair).toBe(
+          replacement ? "game_logout_pending" : "game_signed_out",
+        ),
+      );
+      expect(store.getItem(pendingKey)).toBe(replacement ? ticket : null);
+      expect(store.getItem(revisionKey)).toBe(next);
+      expect(shell.session.snapshot().message).toBe("");
+      if (replacement) await shell.session.signOut();
+      expect(send.mock.calls.filter(([url]) => String(url).endsWith("/logout"))).toHaveLength(1);
+    } finally {
+      close();
+    }
+  },
+);
+
+it.each(["pageshow", "focus", "visibilitychange", "online", "pending"])(
+  "unmounts the old Motion frame immediately on %s before a delayed session response",
+  async (trigger) => {
+    stubLocation(editor);
+    const { send } = gateway("matched");
+    const { shell, close } = boot();
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const check = Promise.withResolvers<Response>();
+    try {
+      const listened = vi.spyOn(window, "addEventListener");
+      const visible = vi.spyOn(document, "addEventListener");
+      shell.session.start();
+      await shell.session.getAccount();
+      flushSync(() =>
+        root.render(
+          createElement(
+            ShellContext.Provider,
+            { value: shell },
+            createElement(MemoryRouter, { initialEntries: [editor] }, createElement(MountedFrame)),
+          ),
+        ),
+      );
+      expect(host.querySelector("#od-main-content")).not.toBeNull();
+      send.mockClear();
+      let oldFrameAtRequest = false;
+      send.mockImplementationOnce(() => {
+        oldFrameAtRequest = Boolean(host.querySelector("#od-main-content"));
+        return check.promise;
+      });
+      if (trigger === "pending") {
+        browserStorage("local").setItem(
+          pendingKey,
+          JSON.stringify({ from: "motion", generation: "initial" }),
+        );
+      } else if (trigger !== "pageshow") changeAccount();
+      const event = trigger === "pending" ? "focus" : trigger;
+      const calls = event === "visibilitychange" ? visible.mock.calls : listened.mock.calls;
+      const listener = calls.find(([type]) => type === event)?.[1];
+      if (typeof listener !== "function") throw new Error("Missing " + event + " listener");
+      listener(Object.assign(new Event(event), { persisted: event === "pageshow" }));
+      expect(oldFrameAtRequest).toBe(false);
+      expect(host.querySelector("#od-main-content")).toBeNull();
+      expect(shell.session.snapshot().loading).toBe(true);
+      expect(shell.session.snapshot().pair).toBeUndefined();
+      expect(send.mock.calls.map(([url]) => url)).toEqual(
+        trigger === "pending" ? [] : ["/motion/_shell/session"],
+      );
+    } finally {
+      root.unmount();
+      close();
+      check.resolve(Response.json({ state: "game_signed_out" }));
+    }
+  },
+);
+
+it("permits one requested account repair despite opt-out and one new silent attempt per revision", async () => {
+  const store = browserStorage("local");
+  store.setItem(optOutKey, "1");
+  const { change } = gateway("account_mismatch");
+  const { shell, close } = boot();
+  const frames = autoLoadIframes();
+  vi.useFakeTimers();
+  try {
+    await shell.session.getAccount();
+    change("motion_signed_out");
+    const repair = shell.session.align(false);
+    await vi.advanceTimersByTimeAsync(5100);
+    await repair;
+    expect(frames).toHaveLength(1);
+    expect(store.getItem(optOutKey)).toBe("1");
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(1);
+    changeAccount();
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(1);
+    store.removeItem(optOutKey);
+    const login = shell.session.getAccount(true);
+    await vi.advanceTimersByTimeAsync(5100);
+    await login;
+    await shell.session.getAccount(true);
+    expect(frames).toHaveLength(2);
+  } finally {
+    close();
+  }
+});
+
+it("drops browser diagnostics before a match and across a session lock", async () => {
+  const { send, change } = gateway("matched");
+  const { shell, close } = boot();
+  const diagnostics = shell.tracking.diagnostics;
+  try {
+    diagnostics.record("unhandled_error", "before");
+    await diagnostics.flush();
+    expect(send).not.toHaveBeenCalled();
+    await shell.session.getAccount();
+    diagnostics.record("unhandled_error", "discard");
+    change("account_mismatch");
+    await shell.session.getAccount(true);
+    diagnostics.record("unhandled_error", "locked");
+    change("matched");
+    await shell.session.getAccount(true);
+    diagnostics.record("unhandled_error", "after");
+    await diagnostics.flush();
+    const posts = send.mock.calls.filter(([url]) => String(url).endsWith("/diagnostics/events"));
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0]?.[1]?.body)).errors).toEqual([
+      expect.objectContaining({ message: "after" }),
+    ]);
+  } finally {
+    close();
+  }
+});
+
+it("clears a failed workspace repair message when account repair begins", async () => {
+  const { send, change } = gateway("workspace_mismatch");
+  const { shell, close } = boot();
+  try {
+    await shell.session.getAccount();
+    send.mockImplementationOnce(async () => Response.json({ ok: false }, { status: 403 }));
+    await shell.session.align(true);
+    expect(shell.session.snapshot().message).toContain("Could not switch workspaces");
+    change("game_signed_out");
+    await shell.session.align(false);
+    expect(shell.session.snapshot().pair).toBe("game_signed_out");
+    expect(shell.session.snapshot().message).toBe("");
   } finally {
     close();
   }

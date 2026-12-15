@@ -163,7 +163,14 @@ export function createShell(options: ShellOptions): Shell {
       trackingPrefix === productApiPrefix(migration.product))
       ? trackingProduct(migration.product)
       : undefined;
-  const tracking = createTracking(trackingService, persistence.shell, legacyTrackingOwner);
+  const diagnosticsAllowed = (): boolean =>
+    !registry.mount || session.snapshot().pair === "matched";
+  const tracking = createTracking(
+    trackingService,
+    persistence.shell,
+    legacyTrackingOwner,
+    diagnosticsAllowed,
+  );
   const routeProduct = (href: string | null) => {
     const pathname = href?.split(/[?#]/, 1)[0] ?? "";
     const direct = products.find(({ name }) => isProductRoute(name, pathname));
@@ -233,6 +240,10 @@ export function createShell(options: ShellOptions): Shell {
     },
     billingChanged: summaryChanged,
   });
+  if (registry.mount)
+    session.subscribe(() => {
+      if (!diagnosticsAllowed()) tracking.diagnostics.discard();
+    });
   const projects = createProjects();
   const gameSession =
     registry.gameTestOidc && location.origin === "https://apps-test.powerformer.net"

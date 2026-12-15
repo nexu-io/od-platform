@@ -13,7 +13,7 @@ import { formatShellMessage, type ShellMessages } from "./i18n/messages.ts";
 import { gameFixtureLoader } from "./products/game-fixture-loader.ts";
 import { remoteLoader } from "./products/remote-loader.ts";
 import { packageLoader } from "./products/sources.ts";
-import { loadRegistry, readInlineRegistry } from "./registry.ts";
+import { loadRegistry, readInlineRegistry, shellAssetBase } from "./registry.ts";
 import { installHistoryCoordinator } from "./routing/history.ts";
 import { motionExit } from "./routing/motion.ts";
 import { createNavigation } from "./routing/navigation.ts";
@@ -179,6 +179,6 @@ root.render(
     </ShellContext>
   </StrictMode>,
 );
-if (!shell.mount) shell.campaigns.start();
+if (!shell.mount && !shellAssetBase) shell.campaigns.start();
 
 void desktop?.invoke("window", "rendererReady");
