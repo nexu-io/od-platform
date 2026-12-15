@@ -1,5 +1,5 @@
 import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import {
   digest,
   readMotionRelease,
@@ -19,6 +19,7 @@ interface Chunk {
   file: string;
   isEntry?: boolean;
   imports?: string[];
+  dynamicImports?: string[];
   css?: string[];
 }
 
@@ -91,6 +92,9 @@ export async function buildMotionArtifact(
     };
   };
   const base = makeRoute();
+  const hashes = await artifactFiles(build);
+  const generated = await lazyStyles(build, app, hashes, chunks, entry, base.styles);
+  for (const [file, code] of generated) hashes[file] = digest(code);
   const body = {
     schema: 1,
     source,
@@ -99,7 +103,7 @@ export async function buildMotionArtifact(
     entryStyles: base.styles,
     shared,
     routes: { default: base, explore: makeRoute(explore), editor: makeRoute(editor) },
-    files: await artifactFiles(build),
+    files: hashes,
   };
   const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) }, app);
   const metadata = JSON.stringify(release, null, 2) + "\n";
@@ -110,7 +114,9 @@ export async function buildMotionArtifact(
   for (const file of Object.keys(release.files)) {
     const path = join(files, file);
     await mkdir(join(path, ".."), { recursive: true });
-    await cp(join(build, file), path, { errorOnExist: true, force: false });
+    const code = generated.get(file);
+    if (code !== undefined) await writeFile(path, code, { flag: "wx" });
+    else await cp(join(build, file), path, { errorOnExist: true, force: false });
   }
   await writeFile(join(target, "release.json"), metadata, {
     flag: "wx",
@@ -120,4 +126,65 @@ export async function buildMotionArtifact(
 
 function findChunk(chunks: Record<string, Chunk>, name: string): Chunk | undefined {
   return Object.values(chunks).find(({ file }) => file.split("/").at(-1)?.startsWith(`${name}-`));
+}
+
+async function lazyStyles(
+  build: string,
+  app: string,
+  files: Record<string, string>,
+  chunks: Record<string, Chunk>,
+  entry: Chunk,
+  initial: string[],
+) {
+  const generated = new Map<string, string>();
+  // Motion already checks and preloads CSS in its Vite build, and its symbol receipts pin the JS bytes.
+  if (app === MOTION_PRODUCT) return generated;
+  const reachable = new Set([entry]);
+  for (const chunk of reachable) {
+    for (const key of [...(chunk.imports ?? []), ...(chunk.dynamicImports ?? [])]) {
+      if (!Object.hasOwn(chunks, key)) throw new Error(`Missing product chunk: ${key}`);
+      reachable.add(chunks[key]!);
+    }
+    const imports = new Set<string>();
+    for (const style of chunk.css ?? []) {
+      if (initial.includes(style)) continue;
+      if (!Object.hasOwn(files, style) || !style.endsWith(".css"))
+        throw new Error(`Missing lazy stylesheet: ${style}`);
+      const helper = style + ".js";
+      if (!generated.has(helper)) {
+        const { assertProductCss } = await import("../../apps/shell/vite/product-css.ts");
+        assertProductCss(style, await readFile(join(build, style)), app);
+        if (Object.hasOwn(files, helper)) throw new Error(`Duplicate release file: ${helper}`);
+        generated.set(helper, stylesheetModule(posix.basename(style)));
+      }
+      imports.add(
+        `import ${JSON.stringify("./" + posix.relative(posix.dirname(chunk.file), helper))};`,
+      );
+    }
+    if (!imports.size) continue;
+    if (
+      !Object.hasOwn(files, chunk.file) ||
+      !chunk.file.endsWith(".js") ||
+      generated.has(chunk.file)
+    )
+      throw new Error(`Invalid lazy module: ${chunk.file}`);
+    const code = await readFile(join(build, chunk.file), "utf8");
+    generated.set(chunk.file, code + "\n" + [...imports].join("\n") + "\n");
+  }
+  return generated;
+}
+
+function stylesheetModule(file: string) {
+  return `const href = new URL(${JSON.stringify(file)}, import.meta.url).href;
+if (![...document.querySelectorAll('link[rel="stylesheet"]')].some(link => link.href === href)) {
+  await new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.onload = resolve;
+    link.onerror = () => reject(new Error("Could not load stylesheet"));
+    document.head.append(link);
+  });
+}
+`;
 }

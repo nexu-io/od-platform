@@ -11,6 +11,7 @@ export default defineConfig({
   plugins: [react(), tailwind(), stripPropertiesFallback(), importOwnCss()],
   build: {
     target: "es2024",
+    cssCodeSplit: true,
     lib: { entry: { app: "src/app.tsx" }, formats: ["es"], cssFileName: "app" },
     rolldownOptions: {
       external: [
@@ -29,9 +30,9 @@ function importOwnCss(): Plugin {
     name: "alpha:import-own-css",
     enforce: "post",
     generateBundle(_options, bundle) {
-      const css = Object.keys(bundle).filter((file) => file.endsWith(".css"));
       for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== "chunk" || !chunk.isEntry) continue;
+        if (chunk.type !== "chunk") continue;
+        const css = [...(chunk.viteMetadata?.importedCss ?? [])];
         chunk.code = `${css.map((file) => `import "./${file}";`).join("\n")}\n${chunk.code}`;
       }
     },

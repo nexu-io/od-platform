@@ -22,6 +22,7 @@ import {
 import { searchForWorkspaceRoot, type Plugin } from "vite";
 import { STARTUP_ASSET, type DocumentStartup } from "../../../registry/document-startup.ts";
 import { shellOffer } from "../src/shell-offer.ts";
+import { lazyStyleTags } from "./lazy-styles.ts";
 import { startupImportFiles } from "./startup-preload.ts";
 import { composeMotionRoute } from "./motion-route-startup.ts";
 
@@ -40,6 +41,7 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
   const file = compositionFile ? resolve(compositionFile) : undefined;
   const products = file ? readComposition(file) : [];
   const specifiers = new Set(products.map((product) => product.specifier));
+  const entryIds = new Map<string, string>();
   const extraPreloads = new Map<string, string>();
   const standalone = shellOffer();
   const connected = shellOffer("/product-service");
@@ -87,6 +89,11 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
     },
     async buildStart() {
       if (!building || !file) return;
+      entryIds.clear();
+      for (const { manifest, specifier } of startupCandidates) {
+        const path = await this.resolve(specifier, file);
+        if (path) entryIds.set(manifest.name, path.id);
+      }
       extraPreloads.clear();
       for (const { manifest, packageName } of startupCandidates) {
         const app = manifest.od.app;
@@ -101,6 +108,9 @@ export function composeProducts(compositionFile: string | undefined): Plugin {
           );
         }
       }
+    },
+    transformIndexHtml(_html, { bundle }) {
+      if (bundle) return lazyStyleTags(bundle, entryIds);
     },
     generateBundle: {
       order: "post",

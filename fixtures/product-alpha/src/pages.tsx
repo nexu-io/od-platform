@@ -55,6 +55,23 @@ function Layout() {
           Editor
         </NavLink>
       </nav>
+      {new URLSearchParams(search).has("lazyStyle") && (
+        <button
+          type="button"
+          data-testid="alpha-lazy"
+          onClick={async (event) => {
+            const button = event.currentTarget;
+            try {
+              const { label } = await import("./lazy-style.ts");
+              button.textContent = label;
+            } catch {
+              button.textContent = "Unavailable";
+            }
+          }}
+        >
+          Load style
+        </button>
+      )}
       {new URLSearchParams(search).has("eventPeer") && (
         <button
           type="button"

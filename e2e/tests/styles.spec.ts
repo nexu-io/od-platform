@@ -189,3 +189,44 @@ test("computed styles: the shell's base reaches products, product styles win, th
     await page.getByTestId("alpha-title").evaluate((h1) => getComputedStyle(h1).fontSize),
   ).toBe("24px");
 });
+
+test.describe("built product lazy styles", () => {
+  test.beforeEach(() => {
+    test.skip(
+      test.info().project.name !== "preview",
+      "Vite emits stylesheet links in production builds",
+    );
+  });
+
+  test("loads on demand, releases on switch and unmount, and restores cached chunks", async ({
+    page,
+  }) => {
+    await page.goto("/alpha?lazyStyle");
+    const button = page.getByTestId("alpha-lazy");
+    const css = page.locator('link[rel=stylesheet][href*="lazy-style"]');
+    await expect(button).toBeVisible();
+    await expect(css).toHaveCount(0);
+    await button.click();
+    await expect(button).toHaveText("Loaded");
+    await expect(button).toHaveCSS("color", "rgb(12, 34, 56)");
+    await expect(css).toHaveCount(1);
+    await page.getByRole("link", { name: "Beta home" }).click();
+    await expect(page.getByTestId("beta-title")).toBeVisible();
+    await expect(css).toHaveCount(0);
+    await page.goBack();
+    await expect(button).toHaveCSS("color", "rgb(12, 34, 56)");
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await expect(css).toHaveCount(0);
+  });
+
+  test("offers a working reload when lazy CSS fails", async ({ page }) => {
+    await page.route("**/*lazy-style*.css", (route) => route.abort(), { times: 2 });
+    await page.goto("/alpha?lazyStyle");
+    const button = page.getByTestId("alpha-lazy");
+    await Promise.all([page.waitForEvent("load"), button.click()]);
+    await button.click();
+    await page.getByRole("alert").getByRole("button", { name: "Refresh" }).click();
+    await button.click();
+    await expect(button).toHaveCSS("color", "rgb(12, 34, 56)");
+  });
+});
