@@ -3,6 +3,7 @@ import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 
 import mount from "../../../registry/game-mount.json" with { type: "json" };
 
+export const fixedGame = mount.fixedServiceUrl;
 export const GAME_TEST_SERVICE = mount.serviceUrl;
 export const GAME_PARTITION = /^game-mount-[a-z0-9-]{1,48}$/u;
 

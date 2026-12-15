@@ -18,6 +18,7 @@ import {
  */
 export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   /** Where `/` leads: an in-app path. */
+  gameTestOidc?: true;
   home?: string;
   /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
   links?: Record<string, string>;
@@ -108,6 +109,7 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
     const switches = pick(features, (v): v is boolean => typeof v === "boolean");
     registry.products.push(switches ? { name, features: switches } : { name });
   }
+  if (value.gameTestOidc === true) registry.gameTestOidc = true;
   if (isInAppPath(value.home)) registry.home = value.home;
   const links = pick(value.links, isRegistryLink);
   if (links) registry.links = links;

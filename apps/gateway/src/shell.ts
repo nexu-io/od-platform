@@ -222,11 +222,13 @@ export function serveShell<E extends Env>(
           "Cache-Control": "no-store",
         });
       const showPreview =
-        headers?.testGamePreview && !notFound && (redirect?.product ?? direct) === GAME_PRODUCT;
+        headers?.testGamePreview &&
+        !notFound &&
+        (registry.gameTestOidc || (redirect?.product ?? direct) === GAME_PRODUCT);
       const document = showPreview
         ? rendered.html.replace(
             "</head>",
-            `<meta name="${mount.previewMeta}" content="${mount.previewOrigin}"></head>`,
+            `<meta name="${mount.previewMeta}" content="${registry.gameTestOidc ? mount.fixedPreviewOrigin : mount.previewOrigin}"></head>`,
           )
         : rendered.html;
       const html = withReleaseMeta(document, headers?.releaseId);

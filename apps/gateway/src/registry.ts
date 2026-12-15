@@ -3,7 +3,7 @@ import {
   GAME_FIXTURE_FEATURE,
   GAME_FIXTURE_ORIGIN,
 } from "../../../registry/game-fixture.ts";
-import { GAME_PARTITION, GAME_TEST_SERVICE } from "./game-mount.ts";
+import { fixedGame, GAME_PARTITION, GAME_TEST_SERVICE } from "./game-mount.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import {
@@ -46,7 +46,7 @@ export type GatewayRegistry = ProductRegistry &
   };
 
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
-export type PublishedRegistry = PublicRegistry & ShellSettings;
+export type PublishedRegistry = PublicRegistry & ShellSettings & { gameTestOidc?: true };
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
@@ -197,7 +197,9 @@ export function validateRegistry(value: unknown): string[] {
       !value.appDelivery.includes(GAME_PRODUCT) ||
       !value.products.some(
         (entry: unknown) =>
-          isObject(entry) && entry.name === GAME_PRODUCT && entry.serviceUrl === GAME_TEST_SERVICE,
+          isObject(entry) &&
+          entry.name === GAME_PRODUCT &&
+          (entry.serviceUrl === GAME_TEST_SERVICE || entry.serviceUrl === fixedGame),
       ))
   )
     problems.push("gameTestPartition requires isolated fixed Test Game delivery");

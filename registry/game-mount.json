@@ -1,6 +1,8 @@
 {
   "serviceUrl": "http://opengame-api.opengame.svc.cluster.local",
   "previewMeta": "openmotion-preview-origin",
+  "fixedServiceUrl": "http://opengame-fixed-test-api.opengame.svc.cluster.local",
+  "fixedPreviewOrigin": "https://apps-test-preview.powerformer.net",
   "previewOrigin": "https://preview.open-design.unsafe.powerformer.net",
   "template": "catch-goose-3d",
   "publication": "ebefbc63-f55e-4d9f-95b7-202570c11aef"

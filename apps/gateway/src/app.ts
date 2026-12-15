@@ -1,3 +1,5 @@
+import { gameOidc } from "./game-oidc.ts";
+import { gameCookiePrefix } from "./game-oidc-cookies.ts";
 import { mountedGame, gamePath } from "./game-session.ts";
 import type { readGameSigning } from "./env.ts";
 import { serveGameRequest } from "./game-document.ts";
@@ -178,9 +180,11 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fetchUpstream = options.fetch ?? fetch;
   const fetchMcp = options.fetch ?? fetchWithHost;
   const timeoutMs = options.upstreamTimeoutMs ?? UPSTREAM_HEADER_TIMEOUT_MS;
+  const oidc = gameOidc(options, timeoutMs);
+  if (oidc) isolatedPrefixes.push(gameCookiePrefix);
   const app = new Hono<GatewayEnv>(options.gameSigning ? { getPath: gamePath } : {});
   if (options.responseHeaderHosts?.size)
-    app.use(responseHeaders(options.responseHeaderHosts, registry.services?.auth));
+    app.use(responseHeaders(options.responseHeaderHosts, registry.services?.auth, !!oidc));
   const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);
   const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
   const controller =
@@ -313,7 +317,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
-  const game = mountedGame(options, timeoutMs);
+  const game = oidc ?? mountedGame(options, timeoutMs);
   app.notFound((c) => {
     noteGatewayRoute(c, "unmatched");
     return c.text("404 Not Found", 404, NO_STORE);
@@ -326,6 +330,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   const publicRegistry = publishRegistry(registry, options.localRouting?.product);
+  if (oidc) publicRegistry.gameTestOidc = true;
   const registryWithoutDesign = designEnabled
     ? {
         ...publicRegistry,

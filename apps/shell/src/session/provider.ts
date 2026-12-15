@@ -4,7 +4,11 @@ import { sessionApi } from "./api.ts";
 import { isPendingIntent } from "./intents.ts";
 import type { createSession } from "./session.ts";
 
-export function sessionProvider(session?: ReturnType<typeof createSession>, product?: string) {
+export function sessionProvider(
+  session?: ReturnType<typeof createSession>,
+  product?: string,
+  recheck?: () => void,
+) {
   const configured = session?.configured ?? sessionApi(product, undefined).configured;
   return provideCapability(
     "session@1",
@@ -28,6 +32,15 @@ export function sessionProvider(session?: ReturnType<typeof createSession>, prod
             "INVALID_PARAMS",
             "Expected an HTTP status and an optional in-app return path",
           );
+        }
+        if (recheck && status === 401 && session?.snapshot().account.state === "signed-in") {
+          const account = await session.getAccount(true);
+          if (account.state === "signed-in") {
+            recheck();
+            return hostOk({ handled: true, kind: "auth_required", sessionExpired: true });
+          }
+          if (account.state === "unavailable")
+            return hostOk({ handled: true, kind: "auth_unavailable" });
         }
         return hostOk(session ? await session.reportAuthFailure(failure) : { handled: false });
       },
