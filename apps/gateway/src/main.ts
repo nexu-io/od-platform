@@ -18,6 +18,7 @@ import {
   campaignsPath,
   deployment,
   motionStore,
+  readGameCloudflare,
   readGameSigning,
   readGameFullSite,
   readMotionMount,
@@ -202,6 +203,7 @@ try {
 let draining = false;
 const app = createGateway({
   ...(mount && { mount, motionEditorPreload }),
+  gameCloudflare: readGameCloudflare(),
   gameSigning: readGameSigning(),
   registry,
   deployment,

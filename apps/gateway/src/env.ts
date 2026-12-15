@@ -432,6 +432,11 @@ export function readStatisticsConsentSettings() {
   return { roleArn, webIdentityTokenFile, configFile, issuer, audience };
 }
 
+export function readGameCloudflare() {
+  const ranges = process.env.OD_GAME_MOUNT_CLOUDFLARE_CIDRS?.trim();
+  return ranges ? proxyRanges("OD_GAME_MOUNT_CLOUDFLARE_CIDRS", ranges) : undefined;
+}
+
 export function readGameSigning() {
   const settings = Object.keys(process.env).filter((name) => name.startsWith("OD_GAME_SIGNING_"));
   if (!settings.length) return;

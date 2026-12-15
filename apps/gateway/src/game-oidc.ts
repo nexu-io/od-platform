@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { fixedGame } from "./game-mount.ts";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
@@ -140,6 +141,22 @@ function allowsGuest(
           /^\/cloud-api\/games\/[\w~-]+\/play$/u.test(target));
 }
 
+function gameCountry(
+  incoming: HttpBindings["incoming"] | undefined,
+  trusted: GatewayOptions["gameCloudflare"],
+) {
+  if (!incoming || !trusted || ("encrypted" in incoming.socket && incoming.socket.encrypted))
+    return;
+  const fields = incoming.headersDistinct;
+  const chain = fields["x-forwarded-for"];
+  const countries = fields["cf-ipcountry"];
+  if (chain?.length !== 1 || countries?.length !== 1) return;
+  // The fixed Test ALB appends its direct peer after any caller-supplied entries.
+  const edge = chain[0]?.split(",").at(-1)?.trim();
+  if (!edge || !isIP(edge) || !trusted.check(edge, isIP(edge) === 6 ? "ipv6" : "ipv4")) return;
+  return countries[0]?.toUpperCase();
+}
+
 async function relay(
   request: Request,
   upstream: string,
@@ -154,15 +171,16 @@ async function relay(
   if (headers.has("x-od-game-assertion") || headers.has("content-encoding")) return failure(400);
   const auth = target.startsWith("/auth/");
   const needsOwner = !auth || target === "/auth/me" || target === "/auth/session";
-  if (needsOwner || method !== "GET") {
+  const locale = target.startsWith("/cloud-api/games/locales/");
+  if (!locale && (needsOwner || method !== "GET")) {
     const origin = headers.get("origin");
     const site = headers.get("sec-fetch-site");
     if ((method !== "GET" || origin !== null) && origin !== gameOrigin) return failure(403);
     if (site !== null && site !== "same-origin") return failure(403);
   }
-  const cookies = browserSessions(headers, auth, needsOwner);
+  const cookies = browserSessions(locale ? new Headers() : headers, auth, needsOwner);
   if (!cookies) return failure(400);
-  const anonymous = allowsGuest(method, target, cookies, url.searchParams);
+  const anonymous = locale || allowsGuest(method, target, cookies, url.searchParams);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), timeout);
   const signal = AbortSignal.any([request.signal, deadline.signal]);
@@ -179,7 +197,7 @@ async function relay(
     }
     const body = await gameInput(target, request, signal);
     if (body instanceof Response) return body;
-    const forwarded = upstreamHeaders(anonymous ? "" : cookies.game, headers);
+    const forwarded = upstreamHeaders(anonymous ? "" : cookies.game, locale ? undefined : headers);
     if (target === "/cloud-api/games/runtime-config" && country && /^[A-Z]{2}$/u.test(country))
       forwarded.set("cf-ipcountry", country);
     const result = await send(
@@ -225,14 +243,16 @@ export function gameOidc(options: GatewayOptions, timeout: number) {
         ))
     )
       return failure(403);
+    const rawPath = incoming?.url?.split("?", 1)[0];
+    if (rawPath && rawPath !== new URL(c.req.url).pathname) return failure(404);
     noteProxyTarget(c, GAME_PRODUCT);
-    const countries = incoming?.headersDistinct["cf-ipcountry"];
+
     const result = await relay(
       c.req.raw,
       upstream,
       options.fetch ?? fetchWithHost,
       timeout,
-      countries?.length === 1 ? countries[0] : undefined,
+      gameCountry(incoming, options.gameCloudflare),
     );
     noteUpstreamResponse(c, result);
     return result;

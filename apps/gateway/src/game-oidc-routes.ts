@@ -67,6 +67,14 @@ function jsonRead(relative: string, query: URLSearchParams) {
   );
 }
 
+export function isGameLocale(url: URL, method: string) {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    !url.search &&
+    /^\/api\/game\/games\/locales\/[a-f0-9]{64}\.json$/u.test(url.pathname)
+  );
+}
+
 export function gameTarget(url: URL, method: string) {
   const path = url.pathname;
   if (path.startsWith(GAME_AUTH_PREFIX + "/")) {
@@ -80,6 +88,10 @@ export function gameTarget(url: URL, method: string) {
   if (path === "/api/game/healthz" && method === "GET") return "/api/health/ready";
   if (!path.startsWith("/api/game/")) return;
   const relative = path.slice("/api/game".length);
+  if (relative === "/games/locales" || relative.startsWith("/games/locales/")) {
+    if (isGameLocale(url, method)) return "/cloud-api" + relative;
+    return;
+  }
   const key = method + " " + relative;
   if (gameMediaRoutes.some((pattern) => pattern.test(key))) return "/motion-api" + relative;
   if (
@@ -108,7 +120,12 @@ export async function gameResponse(response: Response, target: string, guest?: U
   for (const key of cors) headers.delete(key);
   if (auth) scopeGameCookies(headers);
   else headers.delete("set-cookie");
-  headers.set("cache-control", "private, no-store");
+  if (
+    response.status !== 200 ||
+    !target.startsWith("/cloud-api/games/locales/") ||
+    !headers.has("cache-control")
+  )
+    headers.set("cache-control", "private, no-store");
   headers.set("x-content-type-options", "nosniff");
   for (const name of ["connection", "transfer-encoding", "keep-alive", "refresh"])
     headers.delete(name);

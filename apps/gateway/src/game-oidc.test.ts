@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import session from "../../../registry/game-session.json" with { type: "json" };
 import mount from "../../../registry/game-mount.json" with { type: "json" };
 import { createGateway, type GatewayOptions } from "./app.ts";
+import { readGameCloudflare } from "./env.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import { fixedGame } from "./game-mount.ts";
 import { gameOrigin } from "./game-session-request.ts";
@@ -658,7 +659,10 @@ it("ends the header deadline before streaming but times out stalled headers", as
 });
 
 it("validates ingress and distinct header fields on a Node IncomingMessage", async () => {
-  const { app, send } = fixture();
+  vi.stubEnv("OD_GAME_MOUNT_CLOUDFLARE_CIDRS", "192.0.2.0/24");
+  const { send } = fixture();
+  const app = createGateway({ ...options, fetch: send, gameCloudflare: readGameCloudflare() });
+  vi.unstubAllEnvs();
   let peer = "192.0.2.1";
   const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
   const server = createServer((req, res) => {
@@ -702,11 +706,25 @@ it("validates ingress and distinct header fields on a Node IncomingMessage", asy
     const country = ["CF-IPCountry", "CN", "X-Vercel-IP-Country", "US"];
     const config = "/api/game/games/runtime-config";
     expect(await read(country, config)).toBe(200);
+    expect(send.mock.calls.at(-1)![0].headers.has("cf-ipcountry")).toBe(false);
+    const edge = ["X-Forwarded-For", "198.51.100.2, 192.0.2.2"];
+    expect(await read([...country, ...edge], config)).toBe(200);
     const forwarded = send.mock.calls.at(-1)![0].headers;
     expect(forwarded.get("cf-ipcountry")).toBe("CN");
     expect(forwarded.has("x-vercel-ip-country")).toBe(false);
-    expect(await read([...country, ...country], config)).toBe(200);
+    for (const extra of [
+      [...country, ...country, ...edge],
+      [...country, "X-Forwarded-For", "192.0.2.2, 198.51.100.2"],
+      ["CF-IPCountry", "INVALID", ...edge],
+    ]) {
+      expect(await read(extra, config)).toBe(200);
+      expect(send.mock.calls.at(-1)![0].headers.has("cf-ipcountry")).toBe(false);
+    }
+    expect(await read([...country, ...edge])).toBe(200);
     expect(send.mock.calls.at(-1)![0].headers.has("cf-ipcountry")).toBe(false);
+    for (const prefix of ["../", "%2e%2e/", "other/../locales/"]) {
+      expect(await read([], localeRoot + prefix + digest + ".json")).toBe(404);
+    }
   } finally {
     server.closeAllConnections();
     server.close();
@@ -993,5 +1011,93 @@ it("limits guest previews to isolated public templates and checks publication pi
   ]) {
     const invalid = fixture(() => Response.json({ ...preview, ...change }));
     expect((await invalid.request(path + query, "GET", {})).status).toBe(502);
+  }
+});
+
+const localeRoot = "/api/game/games/locales/";
+const digest = "ab12".repeat(16);
+const dictionary = localeRoot + digest + ".json";
+
+it.each(["GET", "HEAD"])(
+  "serves immutable Game dictionaries anonymously with %s",
+  async (method) => {
+    const policy = "public, max-age=31536000, immutable";
+    const text = '{ "hello": "你好" }';
+    const { request, send } = fixture(
+      () =>
+        new Response(method === "GET" ? text : null, {
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": policy,
+            "set-cookie": "om_session=unused",
+          },
+        }),
+    );
+    for (const headers of [{}, access, { cookie: "og_session=alone" }]) {
+      const response = await request(dictionary, method, headers);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe(policy);
+      expect(response.headers.has("set-cookie")).toBe(false);
+      expect(await response.text()).toBe(method === "GET" ? text : "");
+      const upstream = send.mock.calls.at(-1)![0];
+      expect(upstream.method).toBe(method);
+      expect(upstream.url).toBe(fixedGame + "/cloud-api/games/locales/" + digest + ".json");
+      for (const key of ["cookie", "authorization", "x-od-game-assertion"])
+        expect(upstream.headers.has(key)).toBe(false);
+    }
+    expect(send).toHaveBeenCalledTimes(3);
+  },
+);
+
+it("keeps invalid dictionary paths, missing hashes and writes out of shared caches", async () => {
+  const { request, send } = fixture(() => new Response(null, { status: 404 }));
+  for (const name of [
+    digest.toUpperCase(),
+    digest.slice(1),
+    digest + "0",
+    "g" + digest.slice(1),
+    "%2e%2e%2f" + digest,
+    "other/" + digest,
+  ]) {
+    expect((await request(localeRoot + name + ".json")).status).toBe(404);
+  }
+  for (const path of [
+    dictionary + "?raw=1",
+    dictionary + ".gz",
+    localeRoot + "manifest.json",
+    localeRoot + "card",
+  ])
+    expect((await request(path)).status).toBe(404);
+  for (const method of ["POST", "PATCH", "DELETE", "PUT"])
+    expect((await request(dictionary, method)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  const missing = await request(dictionary);
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get("cache-control")).toContain("no-store");
+});
+
+it("passes model details and scoped download references as private JSON only", async () => {
+  const downloadUrl = "https://object.invalid/model?signature=fixture";
+  const frameUrl = "https://models.invalid/model-preview/v1/index.html";
+  const models = [{ modelId: "example", modality: "image", dimensions: [1024] }];
+  for (const [path, method, payload] of [
+    ["models/catalog?refresh=1", "GET", { models }],
+    ["games/model-preview-ticket", "POST", { frameUrl, downloadUrl }],
+    ["games/g1/export?report=1", "GET", { downloadUrl }],
+  ] as const) {
+    const route = "/api/game/" + path;
+    const { request, send } = fixture(() => Response.json(payload));
+    expect((await request(route, method, { origin: gameOrigin })).status).toBe(401);
+    const result = await request(route, method, jsonHeaders);
+    expect(await result.json()).toEqual(payload);
+    expect(result.headers.get("cache-control")).toBe("private, no-store");
+    expect(send).toHaveBeenCalledTimes(3);
+    const binary = fixture(
+      () =>
+        new Response(new Uint8Array([1]), {
+          headers: { "content-type": "application/octet-stream" },
+        }),
+    );
+    expect((await binary.request(route, method, jsonHeaders)).status).toBe(502);
   }
 });

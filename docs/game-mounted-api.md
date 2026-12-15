@@ -6,8 +6,23 @@ compatibility path on that instance. It never selects the Motion service.
 
 Except for guest calls, the gateway checks the two session owners and active
 workspaces before forwarding. Guest calls require both sessions to be absent.
-Readiness ignores cookies. Writes require the shell origin. The upstream decides
+Readiness and public dictionaries ignore cookies. Writes require the shell origin. The upstream decides
 whether the caller can operate on the specific project, chat or publication.
+
+## Public dictionaries and region
+
+GET and HEAD on `/games/locales/<sha256>.json` fetch a translation pack or check its
+headers under `/cloud-api`. The filename requires 64 lowercase hexadecimal digits.
+Do not attach sessions, assertions or query parameters. Keep the upstream
+`public, max-age=31536000, immutable` policy on successful JSON files only.
+
+The guest publish picker defaults to the global market. Set
+`OD_GAME_MOUNT_CLOUDFLARE_CIDRS` only for a fixed Test ALB that appends its
+direct peer to X-Forwarded-For and an edge that overwrites CF-IPCountry.
+Supply the edge networks as comma-separated CIDRs. Only runtime-config receives
+the two-letter code, after the gateway verifies both the ALB and the last hop.
+Without that configuration the gateway omits the header. Client-supplied
+country alternatives never select the market.
 
 ## Discovery and editing
 
