@@ -39,7 +39,7 @@ async function run() {
       const findings = new Findings();
       const draft = findings.collect(() => registrationDraft(root, manifest));
       const { inspectApp } = await import("./check.ts");
-      const { artifact } = await inspectApp(manifest, undefined, budget, findings);
+      const { artifact } = await inspectApp(manifest, undefined, budget, findings, root);
       console.log(JSON.stringify({ ...draft, artifact }, null, 2));
     } else if (command === "check") {
       const tier = values.tier;

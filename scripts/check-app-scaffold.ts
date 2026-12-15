@@ -192,6 +192,8 @@ const platform = join(work.path, "platform");
 for (const dir of ["registry", "compose", "deploy"])
   mkdirSync(join(platform, dir), { recursive: true });
 for (const file of [
+  "packages/contracts/package.json",
+  "packages/shell-sdk/package.json",
   "registry/products.json",
   "registry/contract-index.json",
   "registry/redirects.json",
@@ -267,6 +269,10 @@ assert.equal(run(...check).artifact.budget, 150000);
 assert.equal(run(...register).artifact.budget, 150000);
 fails(/budget/, ...register, "--budget", "1");
 writeJson(product, registration);
+const platformContracts = join(platform, "packages/contracts/package.json");
+writeJson(platformContracts, { version: "999.0.0" });
+fails(/shared package range mismatch/, ...register);
+cpSync(join(root, "packages/contracts/package.json"), platformContracts);
 const draft = run(...register);
 assert.deepEqual(draft.artifact, run(...check).artifact);
 assert.equal(draft.schema, "pass");

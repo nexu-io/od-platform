@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { existsSync, readFileSync } from "node:fs";
-import { checkPackage } from "./check-package.ts";
+import { checkPackage, platformVersions } from "./check-package.ts";
 import { checkSource, Findings } from "./artifact.ts";
 import {
   readJson,
@@ -23,6 +23,7 @@ export async function inspectApp(
   tier?: Tier,
   budget?: number,
   findings = new Findings(),
+  platform?: string,
 ) {
   const manifest = readManifest(manifestPath);
   if (tier) findings.collect(() => checkTier(manifest, tier));
@@ -43,10 +44,12 @@ export async function inspectApp(
     manifestPath,
     manifest,
     product,
-    {
-      "@opendesignai/contracts": shell.contractsVersion,
-      ...(shell.sdkVersion && { "@opendesignai/shell-sdk": shell.sdkVersion }),
-    },
+    platform
+      ? (findings.collect(() => platformVersions(platform)) ?? {})
+      : {
+          "@opendesignai/contracts": shell.contractsVersion,
+          ...(shell.sdkVersion && { "@opendesignai/shell-sdk": shell.sdkVersion }),
+        },
     findings,
     budget,
   );

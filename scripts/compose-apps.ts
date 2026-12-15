@@ -3,11 +3,10 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { checkPackage } from "../packages/dev-runtime/src/cli/check-package.ts";
+import { checkPackage, platformVersions } from "../packages/dev-runtime/src/cli/check-package.ts";
 import { Findings } from "../packages/dev-runtime/src/cli/artifact.ts";
 import { registrationDraft } from "../packages/dev-runtime/src/cli/register.ts";
 import {
-  readJson,
   readManifest,
   readRegistration,
   matchRegistration,
@@ -43,12 +42,7 @@ const registry = parseRegistry(
 using staging = tempDirectory("od-local-apps-");
 const composition = join(staging.path, "composition.json");
 const dependencies: Record<string, string> = {};
-const shared = Object.fromEntries(
-  ["contracts", "shell-sdk"].map((name) => [
-    `@opendesignai/${name}`,
-    (readJson(join(root, "packages", name, "package.json")) as { version: string }).version,
-  ]),
-);
+const shared = platformVersions(root);
 for (const { name, pin, delivery } of products) {
   if (delivery !== "bundled") throw new Error("local composition only supports bundled delivery");
   const path = resolve(values.tarballs, name + ".tgz");

@@ -5,6 +5,18 @@ import type { ProductManifest } from "@opendesignai/contracts";
 import { checkArtifact, type Findings, inside, publicPlatform } from "./artifact.ts";
 import { readJson, type Registration } from "./product.ts";
 
+export function platformVersions(root: string) {
+  return Object.fromEntries(
+    ["contracts", "shell-sdk"].map((name) => {
+      const { version } = readJson(resolve(root, "packages", name, "package.json")) as {
+        version?: string;
+      };
+      if (!version) throw new Error(`missing platform version for ${name}`);
+      return [`@opendesignai/${name}`, version];
+    }),
+  );
+}
+
 interface Dependencies {
   dependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
@@ -48,7 +60,8 @@ function checkExports(
   if (
     typeof exportedManifest !== "string" ||
     !exportedManifest.startsWith("./") ||
-    realpathSync(resolve(root, exportedManifest)) !== realpathSync(manifestPath)
+    findings.collect(() => realpathSync(resolve(root, exportedManifest))) !==
+      realpathSync(manifestPath)
   )
     findings.errors.add("package must export the checked ./open-design.json");
   const app = manifest.od.app;
@@ -58,8 +71,8 @@ function checkExports(
     const target = pkg.exports?.[expose];
     if (typeof target !== "string" || !target.startsWith("./dist/"))
       throw new Error(`package must export ${expose} within dist`);
-    const file = realpathSync(resolve(root, target));
-    if (!inside(dist, file) || !statSync(file).isFile())
+    const file = findings.collect(() => realpathSync(resolve(root, target)));
+    if (!file || !inside(dist, file) || !statSync(file).isFile())
       throw new Error(`package export ${expose} must resolve within dist`);
     return file;
   };
@@ -80,22 +93,28 @@ export async function checkPackage(
   findings: Findings,
   limit?: number,
 ) {
-  const pkg = readJson(resolve(root, "package.json")) as Dependencies & {
-    name?: string;
-    version?: string;
-    exports?: Record<string, string>;
-  };
-  if (product && product.pin.package !== pkg.name)
-    findings.errors.add("pin.package must match package.json name");
-  if (product && product.pin.version !== pkg.version)
-    findings.errors.add("package pin mismatch for " + product.name);
-  checkPackageDependencies(pkg, findings);
-  checkSharedRanges(pkg, shared, findings);
-  const exports = findings.collect(() => checkExports(root, manifestPath, manifest, findings, pkg));
+  const pkg = findings.collect(() => readJson(resolve(root, "package.json"))) as
+    | undefined
+    | (Dependencies & {
+        name?: string;
+        version?: string;
+        exports?: Record<string, string>;
+      });
+  if (pkg) {
+    if (product && product.pin.package !== pkg.name)
+      findings.errors.add("pin.package must match package.json name");
+    if (product && product.pin.version !== pkg.version)
+      findings.errors.add("package pin mismatch for " + product.name);
+    checkPackageDependencies(pkg, findings);
+    checkSharedRanges(pkg, shared, findings);
+  }
+  const exports = pkg
+    ? findings.collect(() => checkExports(root, manifestPath, manifest, findings, pkg))
+    : undefined;
   const budget = Math.min(limit ?? Infinity, product?.smoke.firstLoadBudget.gzip ?? 102_400);
   const artifact = await checkArtifact(
     root,
-    exports?.entry ? [exports.entry, ...exports.preload] : [],
+    exports ? [...(exports.entry ? [exports.entry] : []), ...exports.preload] : [],
     budget,
     manifest.name,
     findings,
