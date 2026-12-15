@@ -51,6 +51,10 @@ export function remoteLoader(doc: Document, prefix = ""): ProductLoader {
         kind: "remote",
         manifest: release.manifest,
         version: release.version,
+        ownsLazyStyle: (url) =>
+          url.origin === doc.location.origin &&
+          url.pathname.startsWith(release.base) &&
+          !release.styles.includes(url.pathname),
         async load(expose) {
           if (expose !== "./App") throw new Error("Unsupported product mount entry.");
           const [module] = await Promise.all([
@@ -83,7 +87,7 @@ function readRelease(doc: Document, node: HTMLElement, name: string, prefix: str
       )
     )
       return;
-    return { version: value.version, manifest: value.manifest, styles };
+    return { base, version: value.version, manifest: value.manifest, styles };
   } catch {
     // fail-open: A bad document binding leaves the packaged product available.
     return undefined;

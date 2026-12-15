@@ -8,6 +8,7 @@ import { createProductBridge } from "../bridge/product-bridge.ts";
 import { displayName, type ShellProduct } from "../products/catalog.ts";
 import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { markStartup } from "../startup-timing.ts";
+import { watchLazyStyles } from "../products/lazy-styles.ts";
 import { startMount } from "../products/mount-session.ts";
 import { isProductRoute, type ProductModule } from "@opendesignai/contracts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
@@ -150,6 +151,7 @@ function ProductHost({
   const header = frame?.header?.owner === owner ? frame.header : null;
   const mountedMain = frame?.main?.owner === owner ? frame.main.element : undefined;
   const container = useRef<HTMLDivElement>(null);
+  const [styleFailed, setStyleFailed] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [presented, setPresented] = useState(false);
@@ -247,6 +249,10 @@ function ProductHost({
     markStartup("mount-start");
     const preview =
       name === MOTION_PRODUCT && shell.mount ? shell.session.bindPreview?.() : undefined;
+    const releaseStyles = watchLazyStyles(product, () => {
+      setStyleFailed(true);
+      setFailure("");
+    });
     const session = startMount(element, {
       product: name,
       module,
@@ -310,6 +316,7 @@ function ProductHost({
     });
     return () => {
       clearTimeout(headerTimeout);
+      releaseStyles();
       disconnectHeader?.();
       disconnectScroll?.();
       stopRestoring?.();
@@ -356,6 +363,7 @@ function ProductHost({
         <ProductNotice
           product={product}
           title="This product failed to start."
+          retry={styleFailed ? () => location.reload() : undefined}
           detail={failure}
           reason="mount"
         />

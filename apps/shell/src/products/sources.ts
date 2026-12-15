@@ -19,6 +19,7 @@ export interface RegistryProduct {
 export interface ProductSource {
   kind: "package" | "remote" | "dev" | "fixture";
   version?: string;
+  ownsLazyStyle?(url: URL): boolean;
   providesHeader?: boolean;
   dev?: {
     devRuntimeVersion: string | undefined;

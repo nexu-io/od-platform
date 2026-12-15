@@ -14,13 +14,7 @@ import {
   motionReleaseBase,
 } from "../../registry/motion-delivery.ts";
 import { assertPublicTree } from "./public-tree.ts";
-
-interface Chunk {
-  file: string;
-  isEntry?: boolean;
-  imports?: string[];
-  css?: string[];
-}
+import { lazyStyles, type Chunk } from "./lazy-styles.ts";
 
 export async function artifactFiles(root: string): Promise<Record<string, string>> {
   assertPublicTree(root);
@@ -91,6 +85,9 @@ export async function buildMotionArtifact(
     };
   };
   const base = makeRoute();
+  const hashes = await artifactFiles(build);
+  const generated = await lazyStyles(build, app, hashes, chunks, entry, base.styles);
+  for (const [file, code] of generated) hashes[file] = digest(code);
   const body = {
     schema: 1,
     source,
@@ -99,7 +96,7 @@ export async function buildMotionArtifact(
     entryStyles: base.styles,
     shared,
     routes: { default: base, explore: makeRoute(explore), editor: makeRoute(editor) },
-    files: await artifactFiles(build),
+    files: hashes,
   };
   const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) }, app);
   const metadata = JSON.stringify(release, null, 2) + "\n";
@@ -110,7 +107,9 @@ export async function buildMotionArtifact(
   for (const file of Object.keys(release.files)) {
     const path = join(files, file);
     await mkdir(join(path, ".."), { recursive: true });
-    await cp(join(build, file), path, { errorOnExist: true, force: false });
+    const code = generated.get(file);
+    if (code !== undefined) await writeFile(path, code, { flag: "wx" });
+    else await cp(join(build, file), path, { errorOnExist: true, force: false });
   }
   await writeFile(join(target, "release.json"), metadata, {
     flag: "wx",
