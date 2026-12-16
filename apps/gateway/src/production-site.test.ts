@@ -77,6 +77,7 @@ it.each(
     "/api/games",
     "/motionx",
     "/studios/games",
+    "/auth/upgrade-handoff?targetPath=/pricing",
     discovery[1] + "/extra",
   ]) {
     const response = await read(path);
@@ -130,6 +131,8 @@ it("applies the same canonical ownership before HTTP and upgrades", async () => 
     "/studios/game/../other",
     "/api/x/../game/games",
     "/api%2fgame",
+    "/api/game/games/g/play/%2e%2e/cover.webp",
+    "/api/game/games/g/play/themes%252foriginal.webp",
     "/ready%7a",
     "/MOTION/_SHELL/a",
   ]) {
