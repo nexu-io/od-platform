@@ -13,6 +13,8 @@ Any other value fails startup. The removal target is 2027-01-20.
   Motion keeps its packaged product, public registry and login. A failed Game pointer read returns a 503 on the Game document.
 - The [API handler](../apps/gateway/src/ogsd-api.ts) restricts `/api/game/*` by resource and method.
   GETs under `games/:id/play/` can read raster images, including nested `~t/:token/` paths.
+  A `.publication/:publicationId/` prefix can follow `play/` or the token. It requires a lowercase
+  hexadecimal UUID and also permits HEAD for the pinned image.
   Game verifies access. The gateway requires a matching image type and keeps executable previews on the isolated origin.
   Game uses the original login, a Game return path, the existing joint logout and only the original Game session upstream.
   The shell pins writes to its current Game user and workspace. The gateway verifies them against a fresh session on each write.

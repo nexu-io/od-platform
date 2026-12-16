@@ -249,6 +249,8 @@ it("pins upload and preview origins and reads immutable dictionaries anonymously
 
 const play = "/api/game/games/lantern-hop/play/";
 const signed = "~t/om_gpt_fixture.signature/";
+const publicationId = "ebefbc63-f55e-4d9f-95b7-202570c11aef";
+const publication = `.publication/${publicationId}/`;
 
 it("streams nested template images without cookies and private covers with only the verified Game session", async () => {
   const bytes = new Uint8Array([0, 128, 255]);
@@ -269,6 +271,7 @@ it("streams nested template images without cookies and private covers with only 
     [signed + "assets/fox.webp", { cookie: "omm_session=peer" }],
     [signed + "heroes/h0.webp", access],
     ["cover.webp", access],
+    [signed + publication + "heroes/h1.webp", access],
   ] as const) {
     send.mockClear();
     const response = await request(play + file, "GET", headers);
@@ -285,6 +288,76 @@ it("streams nested template images without cookies and private covers with only 
     expect(upstream?.headers.get("cookie")).toBe(headers === access ? "om_session=owner" : null);
     expect(send).toHaveBeenCalledTimes(headers === access ? 2 : 1);
   }
+});
+
+it.each(["GET", "HEAD"])("relays pinned gallery images unchanged with %s", async (method) => {
+  const { request, send } = fixture(
+    undefined,
+    () =>
+      new Response(method === "HEAD" ? null : "image", {
+        headers: { "content-type": "image/webp" },
+      }),
+  );
+  for (const name of [
+    "themes/original",
+    "themes/space",
+    "themes/xmas",
+    "themes/sea",
+    "assets/fox",
+    "heroes/h0",
+    "heroes/h1",
+  ]) {
+    const path = play + publication + name + ".webp";
+    expect(gameFullSiteRoute(path, mount)).toBe("studio");
+    const response = await request(path, method, {});
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(method === "HEAD" ? "" : "image");
+    const upstream = send.mock.lastCall?.[0];
+    expect(upstream?.method).toBe(method);
+    expect(upstream?.url).toBe(laneGame.service + path.replace(ogsdApi, "/cloud-api"));
+    expect(upstream?.headers.has("cookie")).toBe(false);
+  }
+});
+
+it("rejects malformed pins, hidden paths and writes before contacting Game", async () => {
+  const { request, send } = fixture();
+  for (const prefix of [
+    ".publication/",
+    ".publication/invalid/",
+    `.publication/${publicationId.toUpperCase()}/`,
+    `.publication/${publicationId.slice(1)}/`,
+    `.publication/g${publicationId.slice(1)}/`,
+    `.revision/${publicationId}/`,
+    "themes/" + publication,
+    publication + publication,
+    publication + ".hidden/",
+    publication + signed,
+  ]) {
+    const response = await request(play + prefix + "original.webp");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  }
+  for (const name of ["index.html", "game.js", "icon.svg"])
+    expect((await request(play + publication + name)).status).toBe(404);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    expect((await request(play + publication + "heroes/h0.webp", method)).status).toBe(404);
+  for (const segment of [".", "..", "%2e", "%2e%2e", "", "a\\b", "a%5cb", "a%2fb"])
+    expect(gameFullSiteRoute(play + publication + segment + "/fox.webp", mount)).toBe("invalid");
+  expect(gameFullSiteRoute(play + "%2epublication/" + publicationId + "/fox.webp", mount)).toBe(
+    "invalid",
+  );
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([404, 503])("discards upstream cache directives on play image error %i", async (status) => {
+  const { request, send } = fixture();
+  send.mockResolvedValueOnce(
+    new Response(null, { status, headers: { "cache-control": "private, max-age=14400" } }),
+  );
+  const response = await request(play + publication + "themes/original.webp", "GET", {});
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(response.status).toBe(status);
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
 });
 
 it("keeps executable previews, noncanonical play paths and non-GET requests out of the image relay", async () => {

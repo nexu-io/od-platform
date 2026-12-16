@@ -331,7 +331,17 @@ it.each([false, true])(
     expect(response.headers["content-type"]).toBe("image/webp");
     expect(send.mock.lastCall?.[0].url).toBe(services.service + "/cloud-api" + path);
     expect((await fixture.read("/api/game" + path, signedIn, "POST")).status).toBe(404);
-    expect(send).toHaveBeenCalledTimes(1);
+    const pinned =
+      "/games/g/play/.publication/ebefbc63-f55e-4d9f-95b7-202570c11aef/assets/fox.webp";
+    for (const method of ["GET", "HEAD"]) {
+      const result = await fixture.read("/api/game" + pinned, {}, method);
+      expect(result.status).toBe(200);
+      expect(result.body).toBe(method === "HEAD" ? "" : "image");
+      expect(send.mock.lastCall?.[0].url).toBe(services.service + "/cloud-api" + pinned);
+      expect(send.mock.lastCall?.[0].method).toBe(method);
+    }
+    expect((await fixture.read("/api/game" + pinned, signedIn, "POST")).status).toBe(404);
+    expect(send).toHaveBeenCalledTimes(3);
   },
 );
 
