@@ -15,6 +15,7 @@ import { laneGame } from "./ogsd.ts";
 import { productionOrigin, productionPreview } from "../../../registry/production-site.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 const summary = "/auth/me";
+const billing = "/motion-api/account/summary";
 const runtime = "/cloud-api/games/runtime-config";
 const tickets = "/cloud-api/super-agent/uploads/tickets";
 
@@ -24,7 +25,7 @@ function route(url: URL, method: string) {
   if (!url.pathname.startsWith(ogsdApi + "/") || dual !== dualGamePath(url.pathname)) return;
   const path = url.pathname.slice(ogsdApi.length);
   if (method === "GET" && path === "/account/summary") return summary;
-  if (method === "GET" && path === "/account/billing") return "/motion-api/account/summary";
+  if (method === "GET" && path === "/account/billing") return billing;
   if (method === "POST" && path === "/account/workspaces/switch") return "/motion-api" + path;
   if (/^\/(?:model-catalog|games\/model-preview-ticket)(?:\/|$)/u.test(path)) return;
   return gameTarget(url, method);
@@ -109,7 +110,9 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     const signal = AbortSignal.any([deadline.signal, request.signal]);
     try {
       if (!anonymous) {
-        if (!game.present || (dual && !motion?.present)) return failure(401);
+        if (!game.present) return failure(401);
+        if (motion && !motion.present && (target !== billing || motion.hasSessionCookie))
+          return failure(401);
         const owner = await readIdentity(send, settings.service, game.session, signal, host);
         if (owner instanceof Response) return owner;
         const { user, activeWorkspaceId, workspaces, role } = owner.value;
@@ -130,7 +133,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
             { headers: { "cache-control": "private, no-store" } },
           );
         }
-        if (motion) {
+        if (motion?.present) {
           const peer = await readIdentity(send, settings.motion, motion.session, signal, host);
           if (peer instanceof Response) return peer;
           if (peer.account !== owner.account) return ownerMismatch("account_mismatch");

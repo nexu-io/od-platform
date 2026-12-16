@@ -15,7 +15,9 @@ Any other value fails startup. The removal target is 2027-01-20.
   Game uses the original login, a Game return path, the existing joint logout and only the original Game session upstream.
   The shell pins writes to its current Game user and workspace. The gateway verifies them against a fresh session on each write.
 - Billing reads and cross-product web publishing use `/motion/_shell/game/api/game/` so the browser sends both cookie scopes.
-  Each operation compares the external account and active workspace, with 401 for a missing session and 403 for `account_mismatch` or `workspace_mismatch`.
+  Both require a verified Game session matching the shell's user and active workspace.
+  Only `GET account/billing` works before the first Motion login, when no Motion session cookie exists.
+  Publishing always requires Motion. A supplied Motion session must be valid (401 otherwise) and match the external account and active workspace (403 for `account_mismatch` or `workspace_mismatch`).
   The original site owns the checkout page. No new OAuth client, callback, cookie scope, model preview, tracking event or translation is required.
 
 ## Required Test inputs

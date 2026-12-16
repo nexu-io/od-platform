@@ -2,6 +2,7 @@ import { ogsdApi } from "../../../../registry/ogsd-game.ts";
 import campaignFile from "../../../../registry/campaigns.json" with { type: "json" };
 import type { SessionAccount, TrackEvent } from "@opendesignai/contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import { createProductBridge } from "../bridge/product-bridge.ts";
 import { createSession } from "../session/session.ts";
 import { createPersistence } from "../storage/persistence.ts";
 import { createTracking } from "../tracking/tracking.ts";
@@ -937,4 +938,26 @@ it("verifies OGSD billing before leaving the reserved tab and again on return", 
   expect(send.mock.calls.map(([url]) => url)).toEqual(
     Array(3).fill(ogsdApi + "/account/billing?refresh=true"),
   );
+});
+
+it("reads current OGSD billing on the first Game mount and after remounting", async () => {
+  const { options } = fixture();
+  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
+  const send = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", send);
+  for (const balance of ["12", "10"]) {
+    const mounted = createProductBridge(game.name, [billing.provider(game, () => true)]);
+    const quota = { remainingPercent: 50, resetsAt: null };
+    send.mockResolvedValueOnce(
+      Response.json({
+        billing: { plan: "team", balanceUsd: balance, quota: { ...quota, kind: "5h" } },
+      }),
+    );
+    await expect(mounted.bridge.invoke("billing@1", "getSummary", {})).resolves.toEqual({
+      ok: true,
+      data: { available: true, plan: "team", balance, quota: { ...quota, window: "5h" } },
+    });
+    mounted.close();
+  }
+  expect(send.mock.calls.map(([url]) => url)).toEqual(Array(2).fill(ogsdApi + "/account/billing"));
 });

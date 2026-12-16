@@ -38,8 +38,11 @@ Preview stays on its existing origin. The legacy SPA owns its navigation switch.
   and upgrades on studio pages stay there too.
 - Game uses the original `om_*` cookies and `/auth`, including login, callback
   and logout. Motion uses `omm_*` under `/motion`. Billing and cross-product
-  publishing require both mounts and matching sessions on the paired route
-  under `/motion/_shell/game`. Game-only documents disable these paired calls.
+  publishing require both mounts on the paired route under `/motion/_shell/game`.
+  Both verify the Game session against the shell's user and workspace. A billing
+  GET can run without a Motion session cookie. If supplied, the Motion session
+  must be valid and match the external account and active workspace. Publishing
+  always requires matching sessions. Game-only documents disable paired calls.
 - The [internal service pair](../registry/production-services.json) must match
   the enabled entries in the signed delivery registry. Each mount has its own
   registry and release reader. A missing reader, bad service or bad signed

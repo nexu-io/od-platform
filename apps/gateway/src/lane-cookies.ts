@@ -17,6 +17,7 @@ function allowed(name: string, motion: boolean, all: boolean) {
 export function laneCookies(headers: Headers, motion: boolean) {
   const pairs = new Map<string, string>();
   const session: string[] = [];
+  let hasSessionCookie = false;
   let present = false;
   for (const part of headers.get("cookie")?.split(";") ?? []) {
     const pair = part.trim();
@@ -25,10 +26,13 @@ export function laneCookies(headers: Headers, motion: boolean) {
     if (pairs.has(name) || !pair.startsWith(name + "=") || /[\s,]/u.test(pair)) return;
     pairs.set(name, pair);
     if (allowed(name, motion, false)) session.push(pair);
-    if ((motion ? motionSession : gameSession).test(name) && pair.length > name.length + 1)
-      present = true;
+    if ((motion ? motionSession : gameSession).test(name)) {
+      hasSessionCookie = true;
+      if (pair.length > name.length + 1) present = true;
+    }
   }
   return {
+    hasSessionCookie,
     present,
     session: session.join("; "),
     all: [...pairs.values()].join("; "),

@@ -496,16 +496,15 @@ it.each(["motion", "game"])(
     expect((await fixture.read("/api/games")).body).toBe("/api/games");
     const origin = productionOrigin;
     const billing = "/motion/_shell/game/api/game/account/billing";
-    expect(
-      (
-        await fixture.read(billing, {
-          origin,
-          cookie,
-          "x-od-game-user": "owner",
-          "x-od-game-workspace": "local",
-        })
-      ).status,
-    ).toBe(200);
+    send.mockClear();
+    expect((await fixture.read(billing, { ...signedIn, cookie: "om_session=game" })).status).toBe(
+      200,
+    );
+    expect(send.mock.calls.map(([req]) => [req.url, req.headers.get("cookie")])).toEqual([
+      [services.service + "/auth/me", "om_session=game"],
+      [services.service + "/motion-api/account/summary", "om_session=game"],
+    ]);
+    expect((await fixture.read(billing, signedIn)).status).toBe(200);
     expect(send.mock.calls.at(-2)?.[0].headers.get("cookie")).toBe("omm_session=motion");
     expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("om_session=game");
     send.mockClear();
