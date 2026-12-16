@@ -255,7 +255,7 @@
       "id": "ogsd-game-mount",
       "kind": "flag",
       "owner": "platform",
-      "introducedBy": "heggria/beluga",
+      "introducedBy": "https://github.com/nexu-io/od-platform/pull/328",
       "introducedOn": "2026-12-16",
       "files": [
         "apps/gateway/src/app.ts",
@@ -278,6 +278,7 @@
         "apps/shell/src/session/ogsd.ts",
         "apps/shell/src/session/session.ts",
         "apps/shell/src/shell.ts",
+        "apps/shell/src/ui/Campaigns.tsx",
         "packages/shell-sdk/src/fetch.ts",
         "registry/ogsd-game.json",
         "registry/ogsd-game.ts",

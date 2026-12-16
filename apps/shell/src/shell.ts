@@ -344,7 +344,7 @@ export function createShell(options: ShellOptions): Shell {
     }),
     startBilling() {
       if (session.configured || registry.links?.pricing || registry.links?.billingConsole) {
-        void campaigns.refresh();
+        if (!registry.ogsdGame) void campaigns.refresh();
         billing.start();
       }
     },

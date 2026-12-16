@@ -205,6 +205,7 @@ export function PricingEntry({
   const {
     navigation,
     openCampaignCheckout,
+    billing,
     campaignPricingLink,
     headerPricingLink,
     session,
@@ -294,6 +295,16 @@ export function PricingEntry({
       )}
     </>
   );
+  if (billing.verifyCheckout)
+    return (
+      <button
+        type="button"
+        {...styling}
+        onClick={() => void openCampaignCheckout({ hookId: "header_pricing", url: pricing })}
+      >
+        {label}
+      </button>
+    );
   const headerLink = (!activeBadge || motion) && headerPricingLink(entryId, activeBadge);
   if (headerLink) {
     const { detached } = headerLink;

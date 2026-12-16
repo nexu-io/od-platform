@@ -1,3 +1,4 @@
+import { ogsdApi } from "../../../../registry/ogsd-game.ts";
 import campaignFile from "../../../../registry/campaigns.json" with { type: "json" };
 import type { SessionAccount, TrackEvent } from "@opendesignai/contracts";
 import { afterEach, expect, it, vi } from "vitest";
@@ -911,4 +912,29 @@ it("leaves Game in place without recording a checkout when the browser blocks th
   expect(await billing.openCheckout({}, game)).toEqual({ ok: true, data: { opened: false } });
   expect(assign).not.toHaveBeenCalled();
   expect(options.storage.get("billing.pending-checkout", "session")).toBeNull();
+});
+
+it("verifies OGSD billing before leaving the reserved tab and again on return", async () => {
+  const pricing = "/settings/subscription";
+  const { options, link, popup, assign } = fixture({ pricing });
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockImplementation(async () => Response.json({ billing: { plan: "team" } }));
+  vi.stubGlobal("fetch", send);
+  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
+  const checkout = () => billing.openCheckout({ hookId: "header_pricing", url: pricing }, game);
+  expect(await checkout()).toMatchObject({ data: { opened: false } });
+  expect(popup.close).toHaveBeenCalledOnce();
+  expect(link.click).not.toHaveBeenCalled();
+  expect(await checkout()).toMatchObject({ data: { opened: true } });
+  expect(new URL(link.href).pathname).toBe(pricing);
+  expect(assign).not.toHaveBeenCalled();
+  billing.focus();
+  await vi.waitFor(() =>
+    expect(options.summaryChanged).toHaveBeenCalledWith({ available: true, plan: "team" }),
+  );
+  expect(send.mock.calls.map(([url]) => url)).toEqual(
+    Array(3).fill(ogsdApi + "/account/billing?refresh=true"),
+  );
 });

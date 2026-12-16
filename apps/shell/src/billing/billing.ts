@@ -133,10 +133,13 @@ export function createBilling(options: Options) {
     async summary() {
       const before = session.snapshot().billing;
       const aborted = session.abortedReads();
-      await session.getAccount(true);
-      const { billing, busy } = session.snapshot();
+      const billing = await summary(true);
+      const { busy } = session.snapshot();
       if (busy || session.abortedReads() !== aborted) return;
-      return { billing, unchanged: JSON.stringify(before) === JSON.stringify(billing) };
+      return {
+        billing,
+        unchanged: !!options.ogsdGame || JSON.stringify(before) === JSON.stringify(billing),
+      };
     },
     summaryChanged: options.summaryChanged,
     catalogChanged: options.catalogChanged,
@@ -514,6 +517,7 @@ export function createBilling(options: Options) {
   }
 
   return {
+    verifyCheckout: options.ogsdGame,
     start: () => checkout.start(!desktop),
     focus,
     getSummary: summary,

@@ -136,7 +136,7 @@ await shell.i18n.loadMessages();
 markStartup("locale-end");
 if (!shell.mount) {
   if (shell.session.configured) shell.session.start();
-  if (!registry?.ogsdGame) shell.startBilling();
+  shell.startBilling();
 }
 const router = createShellRouter(shell, registry !== undefined);
 shell.navigation = createNavigation({
