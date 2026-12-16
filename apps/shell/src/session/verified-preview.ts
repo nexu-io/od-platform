@@ -109,7 +109,7 @@ export function createPreviewHandoff(
     bind() {
       const claim = binding;
       binding = undefined;
-      return claim;
+      return claim?.context.getPreviewScope() ? claim : undefined;
     },
     dispose() {
       clear();

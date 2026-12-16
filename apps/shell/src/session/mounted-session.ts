@@ -7,7 +7,14 @@ import { browserStorage } from "../storage/persistence.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import type { ProjectPreview } from "./verified-preview.ts";
 import { silentSignIn, silentTimeout } from "./silent.ts";
-import { changeKey, optOut, pending, takeSessionRequest } from "./startup-session.ts";
+import {
+  changeKey,
+  switchRemaining,
+  optOut,
+  pending,
+  switchKey,
+  takeSessionRequest,
+} from "./startup-session.ts";
 
 const attempted = "auth.motion-attempt";
 const explicit = "auth.motion-login";
@@ -165,8 +172,19 @@ export function createMountedSession(
     return "confirmed";
   }
 
+  function hostSwitchDelay() {
+    const delay = shared(switchRemaining) ?? 0;
+    if (!delay) return 0;
+    switching = false;
+    aligned = false;
+    clearedRevision = undefined;
+    return delay;
+  }
+
   function needsInvalidation() {
-    return revision() !== last || readTicket() !== null || observed !== null;
+    return (
+      revision() !== last || readTicket() !== null || observed !== null || hostSwitchDelay() > 0
+    );
   }
 
   async function verify(signal: AbortSignal): Promise<PairState> {
@@ -193,7 +211,9 @@ export function createMountedSession(
       shared(() => storage.remove(attempted, "session"));
       return state;
     }
-    if (generation !== revision() || readTicket()) return "unavailable";
+    const stale = () =>
+      signal.aborted || revision() !== generation || readTicket() || hostSwitchDelay() > 0;
+    if (stale()) return "unavailable";
     const permitted = shared((store) => {
       const intent = storage.get(explicit, "session");
       if (intent === "host" || (intent === "product" && state === "matched")) {
@@ -217,7 +237,7 @@ export function createMountedSession(
     });
     if (resume && !permitted) {
       state = await check(signal);
-      if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
+      if (stale()) return "unavailable";
     }
     if (state === "motion_signed_out" && permitted && window.parent === window) {
       const complete = auth + "/silent-complete";
@@ -230,9 +250,9 @@ export function createMountedSession(
       const budgets = switching ? [10_000] : [15_000, 15_000];
       for (const budget of budgets) {
         const result = await silentSignIn(url, signal, complete, budget);
-        if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
+        if (stale()) return "unavailable";
         state = await check(signal);
-        if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
+        if (stale()) return "unavailable";
         if (state !== "motion_signed_out") break;
         if (result === "miss") return "continue";
         if (result === "login_required") return state;
@@ -268,6 +288,7 @@ export function createMountedSession(
     const response = await requestService(url, {
       signal,
       method: "POST",
+      priority: "high",
       ...(workspace && {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ target: "game" }),
@@ -323,7 +344,13 @@ export function createMountedSession(
     const changed = (event: StorageEvent) => {
       if (event.key === changeKey) {
         if (last === revision()) return;
-      } else if (event.key !== optOut && event.key !== pending && event.key !== null) return;
+      } else if (
+        event.key !== optOut &&
+        event.key !== pending &&
+        event.key !== null &&
+        event.key !== switchKey
+      )
+        return;
       invalidate();
     };
     const restore = (event: PageTransitionEvent) => {
@@ -349,6 +376,7 @@ export function createMountedSession(
     align,
     beginLogout,
     finishLogout,
+    hostSwitchDelay,
     needsInvalidation,
     listen,
   };
