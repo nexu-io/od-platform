@@ -16,7 +16,7 @@ export function withGameOrigins(
   preview?: string,
 ) {
   if (preview) policy = policy.replaceAll(mount.fixedPreviewOrigin, preview);
-  if (!model && !storage) return policy;
+  if (!model && !storage && !preview) return policy;
   return policy
     .split(";")
     .map((directive) => {

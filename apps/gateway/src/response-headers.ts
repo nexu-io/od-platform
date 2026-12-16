@@ -8,6 +8,7 @@ import {
   designMachineApiPath,
   designMachineRoute,
 } from "../../../registry/design-test-machine.ts";
+import { ogsdApi, ogsdDual } from "../../../registry/ogsd-game.ts";
 import { serviceEndpoint } from "../../../registry/service-endpoint.ts";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
 import { isGameLocale } from "./game-oidc-routes.ts";
@@ -137,6 +138,7 @@ export function responseHeaders(
   auth = "/auth",
   gameOidc = false,
   servicePrefix?: string,
+  ogsdGame = false,
 ): MiddlewareHandler<{ Bindings: HttpBindings }> {
   const silent = serviceEndpoint(auth, "silent-complete", isInAppPath);
   return async (c, next) => {
@@ -151,6 +153,10 @@ export function responseHeaders(
     if (servicePrefix && url.pathname.startsWith(servicePrefix + "/")) {
       url.pathname = url.pathname.slice(servicePrefix.length);
       responsePolicy(url, url.pathname, c.res, c.req.raw, "/auth/silent-complete");
+      return;
+    }
+    if (ogsdGame && url.pathname.startsWith(ogsdDual + ogsdApi + "/")) {
+      responsePolicy(url, url.pathname.slice(ogsdDual.length), c.res, c.req.raw, silent);
       return;
     }
     const gameSilent = gameOidc && url.pathname === "/auth/game/silent-complete";

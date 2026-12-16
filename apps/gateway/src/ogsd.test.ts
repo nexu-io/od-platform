@@ -1,55 +1,17 @@
-import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ogsdApi, ogsdBase, ogsdDual, ogsdOrigin } from "../../../registry/ogsd-game.ts";
-import { motionMount } from "../../../registry/shell-mount.ts";
-import {
-  artifact,
-  body,
-  documentHost,
-  payload,
-} from "../../../scripts/lib/motion-release-fixture.ts";
+import { laneOptions as options, initial, laneShell } from "../../../scripts/lib/ogsd-fixture.ts";
+import { payload } from "../../../scripts/lib/motion-release-fixture.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
-import { createGateway, type GatewayOptions } from "./app.ts";
+import { createGateway } from "./app.ts";
 import { readMotionMount } from "./env.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import { gamePointerApp, mountedReader } from "./game-mount.ts";
 import { laneGame } from "./ogsd.ts";
-import { initialPointer } from "./pointers/model.ts";
+import { withGameOrigins } from "./shell-csp.ts";
 import { parseRegistry } from "./registry.ts";
 
-const mount = {
-  ...motionMount,
-  exitOrigin: ogsdOrigin,
-  gameService: laneGame.service,
-  ogsdGame: true,
-};
-const registry = parseRegistry(
-  JSON.stringify({
-    products: [
-      { name: "motion", serviceUrl: laneGame.motion },
-      { name: "game", serviceUrl: laneGame.service },
-    ],
-    sharedSessionCookies: { motion: "omm_session" },
-    appDelivery: ["game"],
-    gameTestPartition: laneGame.partition,
-  }),
-);
-const initial = initialPointer({ app: "game", environment: "test" });
-const options = {
-  deployment: "test",
-  registry,
-  mount,
-  shellDir: "unused",
-  appStore: "unused",
-  shellHeaders: {
-    gameStorageOrigin: laneGame.storage,
-    reportShellCsp: true,
-    preconnectOrigins: [],
-    originAgentCluster: false,
-  },
-  appPointers: new Map([["game", async () => initial]]),
-  responseHeaderHosts: new Set([new URL(ogsdOrigin).host]),
-} satisfies GatewayOptions;
+const { mount, registry } = options;
 const access = {
   origin: ogsdOrigin,
   cookie: "om_session=owner; omm_session=peer; preference=a",
@@ -154,18 +116,24 @@ it("keeps legacy routes, raw static targets and sibling API segments upstream", 
     "/api%2fgame/games",
     "/studios/game/../game",
     "/studios%2Fgame",
+    "/studios//game",
+    "/studios/./game",
+    "/studios/x/../game",
+    "/studios/x/%2e%2e/game/editor/1",
+    "/studios\\\\game",
+    "/studios%2f%2fgame",
+    "/api//game/games",
+    "/api/./game/games",
+    "/api/x/../game/games",
+    "/api\\\\game/games",
+    "/api%2f%2fgame/games",
   ])
     expect(gameFullSiteRoute(path, mount)).toBe("invalid");
 });
 
 it("binds the Game document and its graph alone, leaving Motion up during a pointer outage", async () => {
   using dir = tempDirectory("ogsd-");
-  const shellDir = join(dir.path, "shell");
-  const fingerprint = await documentHost(shellDir);
-  const { version } = await artifact(join(dir.path, "game", "releases"), {
-    ...body,
-    manifest: { ...body.manifest, name: "game" },
-  });
+  const { shellDir, fingerprint, version } = await laneShell(dir.path);
   const key = gamePointerApp(
     "game",
     laneGame.partition,
@@ -232,12 +200,17 @@ it("forwards only allowlisted Game operations using the verified session", async
   const save = ogsdApi + "/games/a/tuning/draft";
   expect((await request(save, "PUT", { ...access, origin: "https://other" })).status).toBe(403);
   expect((await request(save, "PUT", { origin: ogsdOrigin })).status).toBe(401);
-  expect((await request(save, "PUT", { ...access, "x-od-game-user": "previous" })).status).toBe(
-    403,
-  );
-  expect((await request(save, "PUT", { ...access, "x-od-game-workspace": "old" })).status).toBe(
-    403,
-  );
+  const motionOnly = { ...access, cookie: "omm_session=peer" };
+  expect((await request(save, "PUT", motionOnly)).status).toBe(401);
+  expect((await request(ogsdApi + "/account/summary", "GET", motionOnly)).status).toBe(401);
+  for (const [key, code] of [
+    ["x-od-game-user", "account_mismatch"],
+    ["x-od-game-workspace", "workspace_mismatch"],
+  ] as const) {
+    const mismatch = await request(save, "PUT", { ...access, [key]: "old" });
+    expect(mismatch.status).toBe(403);
+    expect(await mismatch.json()).toMatchObject({ code });
+  }
   expect((await request(save, "POST")).status).toBe(404);
   expect((await request(ogsdApi + "/games/model-preview-ticket", "POST")).status).toBe(404);
   expect((await request(ogsdApi + "/web-publish/motion/a", "POST")).status).toBe(404);
@@ -285,6 +258,10 @@ it("requires both sessions on every controlled operation, comparing external ide
       );
       const result = await request(url, method);
       expect(result.status).toBe(code ? 403 : 200);
+      expect(result.headers.get("x-frame-options")).toBe("DENY");
+      expect(result.headers.get("content-security-policy-report-only")).toContain(
+        "default-src 'none'",
+      );
       expect(await result.json()).toMatchObject(
         code
           ? { code }
@@ -299,4 +276,10 @@ it("requires both sessions on every controlled operation, comparing external ide
     }
     expect(send.mock.calls.filter(([r]) => r.url.endsWith("/auth/me"))).toHaveLength(4);
   }
+});
+
+it("adds the lane preview alone to an existing frame directive", () => {
+  expect(withGameOrigins("frame-src 'none'", undefined, undefined, laneGame.preview)).toBe(
+    "frame-src " + laneGame.preview,
+  );
 });

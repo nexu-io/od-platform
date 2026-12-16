@@ -218,6 +218,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
         registry.services?.auth,
         !!oidc || !!lane,
         mount?.servicePrefix,
+        !!lane,
       ),
     );
   const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);

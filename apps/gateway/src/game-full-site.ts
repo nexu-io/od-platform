@@ -263,7 +263,8 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
         request.method !== "GET" ||
         request.headers["content-length"] !== undefined ||
         request.headers["transfer-encoding"] !== undefined ||
-        (destination !== "upstream" && destination !== "studio") ||
+        (destination !== "upstream" &&
+          !(destination === "studio" && gameStudioPath(request.url?.split("?", 1)[0] ?? ""))) ||
         request.headers.upgrade?.toLowerCase() !== "websocket"
       ) {
         socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");

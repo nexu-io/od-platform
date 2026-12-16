@@ -497,12 +497,12 @@ export function createSession(options: SessionOptions) {
   }
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
-    if (mounted && [401, 403, 503].includes(failure.status)) {
+    const mismatch =
+      failure.status === 403 &&
+      (failure.code === "account_mismatch" || failure.code === "workspace_mismatch");
+    if ((mounted && [401, 403, 503].includes(failure.status)) || (options.ogsdGame && mismatch)) {
       const expired = view.account.state === "signed-in";
-      if (
-        failure.status === 403 &&
-        !["account_mismatch", "workspace_mismatch"].includes(failure.code ?? "")
-      ) {
+      if (failure.status === 403 && !mismatch) {
         revalidate();
         return Promise.resolve({ handled: false });
       }

@@ -26,54 +26,63 @@ it("recognizes only an isolated Game document on the lane", () => {
   expect(parsePublicRegistry(settings)).toBeUndefined();
 });
 
-it("uses the original login, pins writes and aborts the old document on a workspace change", async () => {
-  const { assigned } = stubLocation();
-  const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
-  const { storage } = createMemoryStorage();
-  const send = vi.fn<typeof fetch>(async () => Response.json(signedInPayload()));
-  vi.stubGlobal("fetch", send);
-  const session = createSession({
-    ogsdGame: true,
-    product: ogsdApi,
-    auth: "/auth",
-    pricing: undefined,
-    locale: "en",
-    storage,
-    tracking: createTracking(undefined, storage),
-    trackingProduct: () => "fixture",
-    track: async () => undefined,
-    href: () => ogsdBase,
-    accountChanged() {},
-  });
-  bindGameDocument(session, document);
-  await session.getAccount();
-  const url = ogsdOrigin + ogsdApi;
-  await shellFetch(url + "/games/demo/tuning/draft", { method: "PUT", body: "{}" });
-  const init = send.mock.calls.at(-1)?.[1];
-  expect(new Headers(init?.headers).get("x-od-game-user")).toBe("user-1");
-  expect(new Headers(init?.headers).get("x-od-game-workspace")).toBe("personal");
-  expect(init?.body).toBe("{}");
-  await shellFetch(url + "/account/billing");
-  expect(String(send.mock.calls.at(-1)?.[0])).toBe(
-    ogsdOrigin + ogsdDual + ogsdApi + "/account/billing",
-  );
-  const path = "/games/locales/" + "a".repeat(64) + ".json";
-  await shellFetch(ogsdOrigin + "/cloud-api" + path);
-  expect(String(send.mock.calls.at(-1)?.[0])).toBe(url + path);
-  expect(send.mock.calls.at(-1)?.[1]?.credentials).toBe("omit");
-  session.requestSignIn({ returnTo: "/auth/callback" });
-  const login = new URL(assigned[0]!, ogsdOrigin);
-  expect(login.pathname).toBe("/auth/login");
-  expect(login.searchParams.get("returnTo")).toBe(ogsdBase);
-  send.mockResolvedValueOnce(
-    Response.json(
-      signedInPayload({ activeWorkspace: { id: "studio", name: "Studio", role: "editor" } }),
-    ),
-  );
-  await session.getAccount(true);
-  expect(reload).toHaveBeenCalledOnce();
-  expect(init?.signal?.aborted).toBe(true);
-  await expect(
-    shellFetch(url + "/games/demo/tuning/draft", { method: "PUT" }),
-  ).rejects.toMatchObject({ name: "AbortError" });
-});
+it.each(["account_mismatch", "workspace_mismatch"])(
+  "rechecks the original login and aborts stale writes after %s",
+  async (code) => {
+    const { assigned } = stubLocation();
+    const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
+    const { storage } = createMemoryStorage();
+    const send = vi.fn<typeof fetch>(async () => Response.json(signedInPayload()));
+    vi.stubGlobal("fetch", send);
+    const session = createSession({
+      ogsdGame: true,
+      product: ogsdApi,
+      auth: "/auth",
+      pricing: undefined,
+      locale: "en",
+      storage,
+      tracking: createTracking(undefined, storage),
+      trackingProduct: () => "fixture",
+      track: async () => undefined,
+      href: () => ogsdBase,
+      accountChanged() {},
+    });
+    bindGameDocument(session, document);
+    await session.getAccount();
+    const url = ogsdOrigin + ogsdApi;
+    await shellFetch(url + "/games/demo/tuning/draft", { method: "PUT", body: "{}" });
+    const init = send.mock.calls.at(-1)?.[1];
+    expect(new Headers(init?.headers).get("x-od-game-user")).toBe("user-1");
+    expect(new Headers(init?.headers).get("x-od-game-workspace")).toBe("personal");
+    expect(init?.body).toBe("{}");
+    await shellFetch(url + "/account/billing");
+    expect(String(send.mock.calls.at(-1)?.[0])).toBe(
+      ogsdOrigin + ogsdDual + ogsdApi + "/account/billing",
+    );
+    const path = "/games/locales/" + "a".repeat(64) + ".json";
+    await shellFetch(ogsdOrigin + "/cloud-api" + path);
+    expect(String(send.mock.calls.at(-1)?.[0])).toBe(url + path);
+    expect(send.mock.calls.at(-1)?.[1]?.credentials).toBe("omit");
+    session.requestSignIn({ returnTo: "/auth/callback" });
+    const login = new URL(assigned[0]!, ogsdOrigin);
+    expect(login.pathname).toBe("/auth/login");
+    expect(login.searchParams.get("returnTo")).toBe(ogsdBase);
+    const calls = send.mock.calls.length;
+    expect(await session.reportAuthFailure({ status: 403, code: "FORBIDDEN" })).toEqual({
+      handled: false,
+    });
+    expect(send.mock.calls).toHaveLength(calls);
+    const change =
+      code === "account_mismatch"
+        ? { user: { id: "user-2", appUserId: "app-user-2", displayName: "Bob" } }
+        : { activeWorkspace: { id: "studio", name: "Studio", role: "editor" } };
+    send.mockResolvedValueOnce(Response.json(signedInPayload(change)));
+    expect(await session.reportAuthFailure({ status: 403, code })).toMatchObject({ handled: true });
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(send.mock.calls).toHaveLength(calls + 1);
+    expect(init?.signal?.aborted).toBe(true);
+    await expect(
+      shellFetch(url + "/games/demo/tuning/draft", { method: "PUT" }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  },
+);

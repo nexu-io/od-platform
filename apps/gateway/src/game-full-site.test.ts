@@ -16,7 +16,10 @@ import { gzipSync } from "node:zlib";
 import { getRequestListener } from "@hono/node-server";
 import { afterEach, expect, it, vi } from "vitest";
 import migration from "../../../registry/migration.json" with { type: "json" };
-import { createGateway } from "./app.ts";
+import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
+import { laneOptions, initial, laneShell } from "../../../scripts/lib/ogsd-fixture.ts";
+import { laneGame } from "./ogsd.ts";
+import { createGateway, type GatewayOptions } from "./app.ts";
 import { readGameFullSite, readMotionMount } from "./env.ts";
 import { gameFullSite } from "./game-full-site.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
@@ -60,6 +63,7 @@ async function fixture(
   observe = false,
   proxies = cidrs,
   configuration = mount,
+  overrides?: GatewayOptions,
 ) {
   const game = createServer(handler);
   const upstream = await listen(game);
@@ -67,13 +71,15 @@ async function fixture(
   vi.stubEnv("OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", proxies);
   vi.stubEnv("OD_GAME_FULL_SITE_ALB_CIDRS", alb);
   vi.stubEnv("OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS", cloudflare);
-  const config = readGameFullSite(configuration);
+  const config = readGameFullSite(overrides?.mount ?? configuration);
   let draining = false;
   const site = config && gameFullSite(config, () => draining);
   const app = createGateway({
     registry: { products: [{ name: "motion", serviceUrl: "http://motion.internal" }] },
     mount: configuration,
     fetch: async (req) => new Response(req.url),
+    ...overrides,
+    ...(overrides && config && { ogsdTrusted: config.trusted }),
   });
   const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
   const gateway = createServer((req, res) => {
@@ -930,6 +936,8 @@ it("matches the fourth-generation listener with OGSD Game absent or explicitly o
       "/api/games",
       "/studios/game",
       "/studios/game/editor/one",
+      "/studios//game",
+      "/api/x/../game/games",
       "/assets/logo.svg",
     ]) {
       const headers = {
@@ -945,4 +953,47 @@ it("matches the fourth-generation listener with OGSD Game absent or explicitly o
       expect(after.data.toString()).not.toContain("omm_session");
     }
   }
+});
+
+it("keeps the OGSD document boundary at the listener and forwards trusted runtime location", async () => {
+  const forwarded = vi.fn<RequestListener>((req, res) => res.end(req.method + " " + req.url));
+  using dir = tempDirectory("ogsd-listener-");
+  const { shellDir, fingerprint, version } = await laneShell(dir.path);
+  const pointer = { ...initial, generation: 1, stable: version, hostFingerprint: [fingerprint] };
+  const send = vi.fn<(request: Request) => Promise<Response>>(async () =>
+    Response.json({ previewOrigin: laneGame.preview }),
+  );
+  const { read } = await fixture(forwarded, true, false, cidrs, mount, {
+    ...laneOptions,
+    shellDir,
+    appStore: dir.path,
+    appPointers: new Map([["game", async () => pointer]]),
+    fetch: send,
+  });
+  const headers = {
+    "x-forwarded-for": "192.0.2.10, 203.0.113.7, 10.0.0.2",
+    "cf-connecting-ip": "192.0.2.10",
+    "cf-ipcountry": "US",
+  };
+  const path = "/studios/game/editor/one?existing=true";
+  for (const method of ["GET", "POST"]) {
+    const reply = await read(path, method, { ...headers, accept: "application/json" });
+    expect(reply.data.toString()).toBe(method + " " + path);
+  }
+  const html = await read(path, "GET", { accept: "text/html" });
+  expect(html.status).toBe(200);
+  expect(html.data.toString()).toContain(version);
+  for (const target of ["/studios//game", "/api/x/../game/games"]) {
+    expect((await read(target)).status).toBe(400);
+  }
+  expect((await read("/api/game/games", "GET", upgradeHeaders)).status).toBe(400);
+  expect(forwarded).toHaveBeenCalledTimes(2);
+  const runtime = "/api/game/games/runtime-config";
+  expect((await read(runtime, "GET", headers)).status).toBe(200);
+  const outgoing = send.mock.calls[0]?.[0].headers;
+  expect(outgoing?.get("x-real-ip")).toBe("192.0.2.10");
+  expect(outgoing?.get("x-forwarded-for")).toBe("192.0.2.10");
+  expect(outgoing?.get("cf-ipcountry")).toBe("US");
+  expect((await read(runtime, "GET", { "cf-ipcountry": "US" })).status).toBe(200);
+  expect(send.mock.calls[1]?.[0].headers.has("cf-ipcountry")).toBe(false);
 });
