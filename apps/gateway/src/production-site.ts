@@ -7,7 +7,7 @@ import { productionGameShell, productionOrigin } from "../../../registry/product
 import services from "../../../registry/production-services.json" with { type: "json" };
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
-import { productionIp } from "./game-full-site.ts";
+import { productionIp, proxyHeader } from "./game-full-site.ts";
 import { productionMount, productionRoute, type ProductionSite } from "./production-route.ts";
 
 const origin = new URL(productionOrigin);
@@ -59,12 +59,7 @@ export function productionRequestListener(
       if (!ip) throw new Error("Missing production client");
       const headers = request.headers;
       for (const key of Array.from(headers.keys()))
-        if (
-          key.startsWith("x-forwarded-") ||
-          key.startsWith("cf-") ||
-          ["forwarded", "true-client-ip", "x-client-ip"].includes(key)
-        )
-          headers.delete(key);
+        if (proxyHeader(key) || key.startsWith("cf-")) headers.delete(key);
       headers.set("host", origin.host);
       headers.set("x-forwarded-host", origin.host);
       headers.set("x-forwarded-proto", "https");
@@ -91,6 +86,7 @@ export function productionRequestListener(
     const ip = productionIp(incoming, site.trusted);
     if (!ip) return c.body(null, 400);
     if (route === "upstream" || route === "invalid" || route === "too-long") return c.notFound();
+    if (route === "missing" || (route === "game-paired" && (!motion || !game))) return c.notFound();
     const handler = route.startsWith("game-") ? game : motion;
     if (!handler) return c.body(null, 503, { "Cache-Control": "no-store" });
     const url = new URL(c.req.url);

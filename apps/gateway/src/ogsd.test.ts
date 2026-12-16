@@ -283,3 +283,21 @@ it("adds the lane preview alone to an existing frame directive", () => {
     "frame-src " + laneGame.preview,
   );
 });
+
+it.each([false, true])("preserves the lane asset response with Game mount %s", async (ogsdGame) => {
+  const cache = "public, max-age=31536000, immutable";
+  const app = createGateway({
+    ...options,
+    mount: { ...mount, ogsdGame },
+    fetch: async (request) =>
+      new Response(request.headers.get("cookie") ?? "anonymous", {
+        headers: { "cache-control": cache, "content-type": "application/javascript" },
+      }),
+  });
+  const result = await app.request(ogsdOrigin + "/motion/_svc/editor-assets/chunk.js", {
+    headers: access,
+  });
+  expect(result.status).toBe(200);
+  expect(result.headers.get("cache-control")).toBe(cache);
+  expect(await result.text()).toBe("anonymous");
+});

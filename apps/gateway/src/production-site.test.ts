@@ -41,6 +41,15 @@ it.each([
   expect(readProductionSite).toThrow(/prod|proxy|CIDR|Motion/i);
 });
 
+it("requires a proxy chain when forwarding even if the variable is present but empty", () => {
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
+  vi.stubEnv("OD_PROD_FULL_SITE", "1");
+  vi.stubEnv("OD_PROD_PROXY_CHAIN", "");
+  expect(readProductionSite).toThrow(
+    "OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy",
+  );
+});
+
 const flags = [false, true];
 it.each(
   flags.flatMap((forward) =>

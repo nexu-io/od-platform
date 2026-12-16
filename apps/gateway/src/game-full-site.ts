@@ -115,10 +115,13 @@ const proxyHeaders = new Set([
   "x-rewrite-url",
 ]);
 
+export function proxyHeader(key: string) {
+  return key.startsWith("x-forwarded-") || proxyHeaders.has(key);
+}
+
 function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip: string) {
   const headers = endToEnd(request);
-  for (const key of Object.keys(headers))
-    if (key.startsWith("x-forwarded-") || proxyHeaders.has(key)) delete headers[key];
+  for (const key of Object.keys(headers)) if (proxyHeader(key)) delete headers[key];
   headers.host = origin.host;
   headers["x-forwarded-host"] = origin.host;
   headers["x-forwarded-proto"] = "https";

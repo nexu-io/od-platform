@@ -1,11 +1,37 @@
-import { productionOrigin } from "../../../../registry/production-site.ts";
-import type { SessionAccount } from "@opendesignai/contracts";
+import {
+  productionOrigin,
+  productionStudio,
+  productionGameShell,
+} from "../../../../registry/production-site.ts";
+import { isInAppPath, type SessionAccount } from "@opendesignai/contracts";
 import { prepareRequest, type DocumentTransport } from "../../../../registry/release.ts";
-import { dualGamePath, ogsdApi, ogsdDual, ogsdOrigin } from "../../../../registry/ogsd-game.ts";
+import {
+  gameStudioPath,
+  ogsdBase,
+  dualGamePath,
+  ogsdApi,
+  ogsdDual,
+  ogsdOrigin,
+} from "../../../../registry/ogsd-game.ts";
 import { changeKey, pending, optOut } from "./startup-session.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { SessionChange } from "./sync.ts";
 import type { createSession } from "./session.ts";
+
+export function gameReturn(destination: string) {
+  if (!isInAppPath(destination)) return ogsdBase;
+  const path = destination.split(/[?#]/u, 1)[0] ?? "";
+  if (globalThis.location?.origin !== productionOrigin)
+    return gameStudioPath(path) ? destination : ogsdBase;
+  if (
+    !productionStudio(path) ||
+    path === productionGameShell ||
+    path.startsWith(productionGameShell + "/") ||
+    /%(?:2e|2f|5c|25(?=[\da-f]{2})|00|0a|0d)/iu.test(path)
+  )
+    return ogsdBase;
+  return destination;
+}
 
 export function notifyGameChange(change: SessionChange) {
   const store = browserStorage("local");

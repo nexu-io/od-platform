@@ -26,12 +26,9 @@ function owner(path: string, site: ProductionSite) {
     if (path === productionGameShell || path.startsWith(productionGameShell + "/"))
       return "game-shell";
     if (productionStudio(path)) return "game-document";
-    if (
-      path === ogsdApi ||
-      path.startsWith(ogsdApi + "/") ||
-      (site.motion && path.startsWith(ogsdDual + ogsdApi + "/"))
-    )
-      return "game-api";
+    if (path === ogsdApi || path.startsWith(ogsdApi + "/")) return "game-api";
+    if (site.motion && (path === ogsdDual || path.startsWith(ogsdDual + "/")))
+      return path.startsWith(ogsdDual + ogsdApi + "/") ? "game-paired" : "missing";
   }
   if (site.motion) {
     if (motionServicePath(path, productionMount)) return "service";

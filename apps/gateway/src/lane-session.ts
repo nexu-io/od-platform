@@ -51,18 +51,22 @@ export function publicService(path: string, method: string) {
   if (externalProtocol(path, method)) return true;
   if (method === "OPTIONS") return path === "/mcp" || oauth.has(path) || discovery.has(path);
   return (
+    publicAsset(path, method) ||
+    ((method === "GET" || method === "HEAD") &&
+      (discovery.has(path) ||
+        [
+          "/connect/integration",
+          "/connect/config",
+          "/connect/guide",
+          "/__hyperframes_config",
+        ].includes(path)))
+  );
+}
+
+export function publicAsset(path: string, method: string) {
+  return (
     (method === "GET" || method === "HEAD") &&
-    (discovery.has(path) ||
-      [
-        "/install.md",
-        "/connect/integration",
-        "/connect/config",
-        "/connect/guide",
-        "/__hyperframes_config",
-        "/preview-browser-export.js",
-        "/favicon.svg",
-        "/favicon.ico",
-      ].includes(path) ||
+    (["/install.md", "/preview-browser-export.js", "/favicon.svg", "/favicon.ico"].includes(path) ||
       /^\/(?:mcp-ui|design-system|web|editor-assets|guide-assets|icons\/timeline)(?:\/|$)/u.test(
         path,
       ))

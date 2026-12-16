@@ -640,7 +640,7 @@ export function readProductionSite() {
   const motion = OD_PROD_MOTION_MOUNT === "1";
   const game = OD_PROD_GAME_MOUNT === "1";
   const forward = OD_PROD_FULL_SITE === "1";
-  const chain = OD_PROD_PROXY_CHAIN?.split(";") ?? [];
+  const chain = OD_PROD_PROXY_CHAIN ? OD_PROD_PROXY_CHAIN.split(";") : [];
   if ((motion || game || forward) && (!chain.length || chain.length > 8))
     throw new Error("OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy");
   return {

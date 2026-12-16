@@ -681,7 +681,8 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       );
       rewriteLocation(response.headers, target, prefix, incoming);
     }
-    if (catalogue || isolatedPrefix) response.headers.set("Cache-Control", "private, no-store");
+    if (catalogue || (isolatedPrefix && !mount?.production))
+      response.headers.set("Cache-Control", "private, no-store");
     response.headers.delete(RELEASE_HEADER);
     return response;
   }
