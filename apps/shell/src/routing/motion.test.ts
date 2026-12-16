@@ -611,6 +611,10 @@ it.each(["matched", "game_signed_out", "account_mismatch"])(
       const frames = captureFrames();
       vi.useFakeTimers();
       const repair = shell.session.align(false);
+      await shell.session.align(false);
+      await vi.advanceTimersByTimeAsync(0);
+      await shell.session.align(false);
+      expect(frames).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(6100);
       expect(frames).toHaveLength(1);
       expect(send.mock.calls.map(([url]) => url)).toEqual([
@@ -1288,5 +1292,109 @@ it("bounds a live route recheck and discards the response if the target moves ag
     expect(shell.session.snapshot().pair).toBe("unavailable");
   } finally {
     close();
+  }
+});
+
+const switchKey = "om:account-switch-pending";
+
+function beginSwitch(id: string, via = "switch") {
+  browserStorage("local").setItem(switchKey, JSON.stringify({ v: 1, id, via, at: Date.now() }));
+}
+
+it.each([
+  ["cancel", "matched"],
+  ["complete", "account_mismatch"],
+  ["failed check", "unavailable"],
+] as const)(
+  "hides the mounted editor synchronously and rechecks only when the latest host switch ends (%s)",
+  async (end, state) => {
+    stubLocation(editor);
+    const { send, change } = gateway("matched");
+    const { shell, close } = boot();
+    const { host, root } = renderFrame(shell);
+    const store = browserStorage("local");
+    const delayed = Promise.withResolvers<Response>();
+    try {
+      const listen = vi.spyOn(window, "addEventListener");
+      shell.session.start();
+      const onStorage = listen.mock.calls.find(([type]) => type === "storage")?.[1];
+      if (typeof onStorage !== "function") throw new Error("Missing storage listener");
+      await shell.session.getAccount();
+      await vi.waitFor(() => expect(host.querySelector("#od-main-content")).not.toBeNull());
+      send.mockImplementationOnce(() => delayed.promise);
+      const refresh = shell.session.getAccount(true);
+      send.mockClear();
+      beginSwitch("first");
+      onStorage(new StorageEvent("storage", { key: switchKey }));
+      expect(host.querySelector("#od-main-content")).toBeNull();
+      expect(shell.session.snapshot().loading).toBe(true);
+      delayed.resolve(Response.json({ state: "matched" }));
+      await refresh;
+      beginSwitch("second", "login");
+      onStorage(new StorageEvent("storage", { key: switchKey }));
+      if (end !== "cancel") {
+        changeAccount();
+        onStorage(new StorageEvent("storage", { key: revisionKey }));
+      }
+      shell.session.revalidate();
+      await shell.session.align(false);
+      expect((await shell.session.getAccount(true)).state).toBe("unavailable");
+      expect(send).not.toHaveBeenCalled();
+      expect(host.querySelector("#od-main-content")).toBeNull();
+      change(state);
+      store.removeItem(switchKey);
+      onStorage(new StorageEvent("storage", { key: switchKey }));
+      await shell.session.getAccount();
+      expect(shell.session.snapshot().pair).toBe(state);
+      expect(send.mock.calls.filter(([url]) => url === openProject)).toHaveLength(
+        end === "cancel" ? 1 : 0,
+      );
+    } finally {
+      root.unmount();
+      close();
+    }
+  },
+);
+
+it("holds newly opened tabs until the host cancels and the session is checked again", async () => {
+  const store = browserStorage("local");
+  beginSwitch("first");
+  const { send } = gateway("matched");
+  const { shell, close } = boot();
+  try {
+    beginStartup(shell);
+    shell.session.start();
+    await shell.session.getAccount();
+    expect(shell.session.snapshot().loading).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    store.removeItem(switchKey);
+    shell.session.revalidate();
+    await shell.session.getAccount();
+    expect(shell.session.snapshot().pair).toBe("matched");
+  } finally {
+    close();
+  }
+});
+
+it("checks the latest host switch once at its deadline and keeps a failed check locked", async () => {
+  vi.useFakeTimers();
+  const { send } = gateway("unavailable");
+  const { shell, close } = boot();
+  try {
+    beginSwitch("first");
+    await vi.advanceTimersByTimeAsync(10_000);
+    shell.session.start();
+    await vi.advanceTimersByTimeAsync(15_000);
+    beginSwitch("replacement", "login");
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(send).not.toHaveBeenCalled();
+    expect(shell.session.snapshot().loading).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(shell.session.snapshot().pair).toBe("unavailable");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(send.mock.calls.map(([url]) => url)).toEqual(["/motion/_shell/session"]);
+  } finally {
+    close();
+    vi.useRealTimers();
   }
 });

@@ -83,6 +83,7 @@ export const sessionUnavailableMessage =
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const mounted = options.mount && createMountedSession(options.mount, storage, options.product);
+  let switchTimer: ReturnType<typeof setTimeout> | undefined;
   let stopMounted: (() => void) | undefined;
   let previousProject: string | undefined;
   let alignment: AbortController | undefined;
@@ -307,6 +308,8 @@ export function createSession(options: SessionOptions) {
     change?: SessionChange,
     fromPeer = false,
   ): Promise<SessionAccount> {
+    const held = holdSwitch();
+    if (held) return Promise.resolve(held);
     const force = refresh === true;
     if (!change && read) {
       if (!force || read.forced) return read.promise;
@@ -322,6 +325,8 @@ export function createSession(options: SessionOptions) {
     const promise = (async () => {
       let next = await readSummary(force, signal);
       if (signal.aborted) return view.account;
+      const blocked = holdSwitch();
+      if (blocked) return blocked;
       if (!mounted && refresh === "revalidate" && next.account.state === "unavailable")
         return view.account;
       let localChange = change;
@@ -410,6 +415,18 @@ export function createSession(options: SessionOptions) {
 
   const lock = () => update({ loading: true, pair: undefined, message: "" });
 
+  function holdSwitch() {
+    if (!mounted) return;
+    clearTimeout(switchTimer);
+    const delay = mounted.hostSwitchDelay();
+    if (!delay) return;
+    switchTimer = setTimeout(invalidateOnResume, delay);
+    cancelRead();
+    if (!view.loading || view.pair || view.account.state !== "unavailable")
+      update({ ...accountState("unavailable"), loading: true, pair: undefined, message: "" });
+    return view.account;
+  }
+
   function invalidate(immediate = false) {
     cancelRead();
     if (view.busy && !alignment) return;
@@ -421,7 +438,8 @@ export function createSession(options: SessionOptions) {
   }
 
   async function align(workspace: boolean) {
-    if (!mounted || view.busy) return;
+    if (!mounted || view.busy || view.loading) return;
+    if (mounted.needsInvalidation()) return invalidateOnResume();
     cancelRead();
     const project = mounted.project(options.href());
     alignment = new AbortController();
@@ -714,6 +732,7 @@ export function createSession(options: SessionOptions) {
     intents,
     start,
     dispose() {
+      clearTimeout(switchTimer);
       stopMounted?.();
       preview?.dispose();
       if (mounted) {
