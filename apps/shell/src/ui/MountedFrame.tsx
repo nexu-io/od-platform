@@ -78,7 +78,11 @@ export function MountedFrame() {
         )}
         {!pending && !unavailable && (!mismatch || pair === "choose_account") && (
           <button disabled={busy} onClick={() => session.requestSignIn()}>
-            {t(pair === "continue" ? "Continue signing in" : "Sign in")}
+            {t(
+              pair === "continue" || pair === "retry" || pair === "motion_signed_out"
+                ? "Continue signing in to Motion"
+                : "Sign in",
+            )}
           </button>
         )}
         {pair === "choose_account" && (

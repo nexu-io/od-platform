@@ -1,9 +1,11 @@
+export const silentTimeout = Symbol("silentTimeout");
+
 export function silentSignIn(
   url: string,
   signal: AbortSignal,
   complete?: string,
   timeoutMs = 5000,
-): Promise<string | undefined> {
+): Promise<string | undefined | typeof silentTimeout> {
   if (signal.aborted) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     const frame = document.createElement("iframe");
@@ -11,14 +13,14 @@ export function silentSignIn(
     frame.tabIndex = -1;
     frame.title = "OpenDesign session sync";
     frame.setAttribute("aria-hidden", "true");
-    const finish = (result?: string) => {
+    const finish = (result?: string | typeof silentTimeout) => {
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
       frame.remove();
       resolve(result);
     };
     const cancel = () => finish();
-    const timer = setTimeout(cancel, timeoutMs);
+    const timer = setTimeout(() => finish(silentTimeout), timeoutMs);
     signal.addEventListener("abort", cancel, { once: true });
     frame.addEventListener("load", () => {
       if (!complete) return finish();
