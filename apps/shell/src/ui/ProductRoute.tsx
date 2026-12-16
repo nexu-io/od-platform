@@ -202,6 +202,11 @@ function ProductHost({
   useEffect(() => {
     const element = container.current;
     if (!element || !activeRoute || failure !== null) return;
+    const releaseStyles = watchLazyStyles(product, () => {
+      setStyleFailed(true);
+      setFailure("");
+    });
+    if (!releaseStyles) return;
     const name = product.name;
     let headerTimeout: number | undefined;
     const markReady = () => {
@@ -249,10 +254,6 @@ function ProductHost({
     markStartup("mount-start");
     const preview =
       name === MOTION_PRODUCT && shell.mount ? shell.session.bindPreview?.() : undefined;
-    const releaseStyles = watchLazyStyles(product, () => {
-      setStyleFailed(true);
-      setFailure("");
-    });
     const session = startMount(element, {
       product: name,
       module,

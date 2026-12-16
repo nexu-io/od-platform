@@ -217,7 +217,7 @@ async function testApp(root: string) {
     shared: body.shared,
   });
   writeFileSync(join(build, "App.js"), 'export const mount = () => import("./assets/lazy.js");');
-  writeFileSync(join(build, "assets/game.css"), ".game { color: red }");
+  writeFileSync(join(build, "assets/game.css"), "[data-od-product=game] .game { color: red }");
   const exec = fakeArchive(root);
   const cli = (args: string[]) => [
     "scripts/releases/motion-release.ts",

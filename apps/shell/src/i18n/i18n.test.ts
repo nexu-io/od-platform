@@ -67,7 +67,8 @@ describe("shell catalogs", () => {
     async (code: ShellLocale) => {
       const english = Object.keys((await loadShellMessages("en")) ?? {}).toSorted();
       const messages = (await loadShellMessages(code)) ?? {};
-      expect(english).toHaveLength(388);
+      expect(english).toHaveLength(389);
+      expect(messages["Reload this page"]).toBeTruthy();
       expect(Object.keys(messages).toSorted()).toEqual(english);
       expect(Object.values(messages).map(placeholders)).toEqual(
         Object.keys(messages).map(placeholders),

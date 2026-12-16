@@ -171,6 +171,7 @@ it("loads only styles from the mounted release directory", () => {
   const version = "a".repeat(64);
   const source = (prefix: string) => {
     const doc = {
+      location,
       getElementById: () => ({
         textContent: JSON.stringify({
           version,
@@ -181,7 +182,16 @@ it("loads only styles from the mounted release directory", () => {
     } as unknown as Document;
     return remoteLoader(doc, mount.shellAssetPrefix).sourceFor({ name: "motion" });
   };
-  expect(source(mount.shellAssetPrefix)?.version).toBe(version);
+  const release = source(mount.shellAssetPrefix);
+  expect(release?.version).toBe(version);
+  const base = mount.shellAssetPrefix + "/__od/motion/" + version + "/";
+  const owns = (path: string) => release?.ownsLazyStyle?.(new URL(path, location.origin));
+  expect(owns(base + "assets/panel.css?v=1")).toBe(true);
+  expect(owns(base + "main.css?v=1")).toBe(false);
+  expect(owns(base + "panel.js")).toBe(false);
+  expect(owns("https://other.invalid" + base + "panel.css")).toBe(false);
+  expect(owns(base.replace(version, "b".repeat(64)) + "panel.css")).toBe(false);
+  expect(owns("/__od/motion/" + version + "/panel.css")).toBe(false);
   expect(source("")).toBeUndefined();
 });
 

@@ -54,6 +54,8 @@ export function remoteLoader(doc: Document, prefix = ""): ProductLoader {
         ownsLazyStyle: (url) =>
           url.origin === doc.location.origin &&
           url.pathname.startsWith(release.base) &&
+          url.pathname.endsWith(".css") &&
+          isReleaseFile(url.pathname.slice(release.base.length)) &&
           !release.styles.includes(url.pathname),
         async load(expose) {
           if (expose !== "./App") throw new Error("Unsupported product mount entry.");
