@@ -617,3 +617,36 @@ function proxyRanges(name: string, value: string | undefined) {
   }
   return trusted;
 }
+
+export function readProductionSite() {
+  const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } =
+    process.env;
+  const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
+  if (flags.every((value) => value === undefined)) return;
+  if (
+    flags.every((value) => value === undefined || value === "0") &&
+    !OD_PROD_PROXY_CHAIN &&
+    process.env.OD_PROD_APP_DELIVERY !== "1"
+  )
+    return;
+  if (flags.some((value) => value !== undefined && value !== "0" && value !== "1"))
+    throw new Error("Production site switches must be 0 or 1");
+  if (
+    process.env.OD_DEPLOYMENT_ENV !== "prod" ||
+    readMotionMount() ||
+    process.env.OD_GAME_FULL_SITE_URL
+  )
+    throw new Error("Production routing requires prod without lane settings");
+  const motion = OD_PROD_MOTION_MOUNT === "1";
+  const game = OD_PROD_GAME_MOUNT === "1";
+  const forward = OD_PROD_FULL_SITE === "1";
+  const chain = OD_PROD_PROXY_CHAIN?.split(";") ?? [];
+  if ((motion || game || forward) && (!chain.length || chain.length > 8))
+    throw new Error("OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy");
+  return {
+    motion,
+    game,
+    forward,
+    trusted: chain.map((ranges) => proxyRanges("OD_PROD_PROXY_CHAIN", ranges)),
+  };
+}

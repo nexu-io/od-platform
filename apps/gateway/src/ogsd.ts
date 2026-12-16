@@ -1,3 +1,4 @@
+import { productionGameShell } from "../../../registry/production-site.ts";
 import { ogsdOrigin, ogsdBase, ogsdApi } from "../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import type { GatewayOptions } from "./app.ts";
@@ -83,4 +84,12 @@ export function separateGame(
     services: { product: ogsdApi, auth: "/auth" },
     links: { pricing: "/settings/subscription", billingConsole: "/settings/subscription" },
   };
+}
+
+export function productionGameRegistry(
+  registry: PublishedRegistry,
+  mode: GatewayOptions["productionGame"],
+) {
+  if (!mode) return registry;
+  return { ...separateGame(registry, productionGameShell), pairedGame: mode === "paired" };
 }

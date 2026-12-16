@@ -1,0 +1,69 @@
+import services from "../../../registry/production-services.json" with { type: "json" };
+import type { IncomingMessage } from "node:http";
+import { ogsdApi, ogsdBase, ogsdDual } from "../../../registry/ogsd-game.ts";
+import {
+  productionGameShell,
+  productionOrigin,
+  productionStudio,
+} from "../../../registry/production-site.ts";
+import { motionMount } from "../../../registry/shell-mount.ts";
+import type { readProductionSite } from "./env.ts";
+import { checkedRoute } from "./game-full-site-route.ts";
+import { motionServicePath } from "./motion-mount.ts";
+import { acceptsHtml } from "./shell.ts";
+
+export type ProductionSite = NonNullable<ReturnType<typeof readProductionSite>>;
+export const productionMount = {
+  ...motionMount,
+  production: true as const,
+  exitOrigin: productionOrigin,
+  gameService: services.service,
+};
+
+function owner(path: string, site: ProductionSite) {
+  if (path === "/healthz" || path === "/readyz") return "probe";
+  if (site.game) {
+    if (path === productionGameShell || path.startsWith(productionGameShell + "/"))
+      return "game-shell";
+    if (productionStudio(path)) return "game-document";
+    if (
+      path === ogsdApi ||
+      path.startsWith(ogsdApi + "/") ||
+      (site.motion && path.startsWith(ogsdDual + ogsdApi + "/"))
+    )
+      return "game-api";
+  }
+  if (site.motion) {
+    if (motionServicePath(path, productionMount)) return "service";
+    if (
+      path === motionMount.shellAssetPrefix ||
+      path.startsWith(motionMount.shellAssetPrefix + "/")
+    )
+      return "shell";
+    if (path === motionMount.mountBase || path.startsWith(motionMount.mountBase + "/"))
+      return "mount";
+  }
+  return "upstream";
+}
+
+export function productionRoute(request: IncomingMessage, site: ProductionSite, upgrade: boolean) {
+  const bases = [
+    "/healthz",
+    "/readyz",
+    ...(site.motion ? [motionMount.mountBase] : []),
+    ...(site.game ? [ogsdApi, ogsdBase] : []),
+  ];
+  const route = checkedRoute(request.url ?? "", bases, (path) => owner(path, site));
+  if (route === "probe" || route === "invalid" || route === "too-long") return route;
+  if (
+    request.headers.host !== new URL(productionOrigin).host ||
+    request.headersDistinct.host?.length !== 1
+  )
+    return "invalid";
+  if (
+    route === "game-document" &&
+    (upgrade || request.method !== "GET" || !acceptsHtml(request.headers.accept))
+  )
+    return "upstream";
+  return route;
+}

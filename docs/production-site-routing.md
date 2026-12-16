@@ -1,0 +1,77 @@
+# Production site routing
+
+This design covers D2–D4 of the December 21 launch. The platform team owns
+three independent, persistent gateway controls. Each accepts `0` or `1` and
+defaults to off. They are startup settings. This repository supplies no live
+values. Production changes require separate owner and company approval.
+
+| Setting                | Enabled behavior                                            | Effect of turning it off                                                                  |
+| ---------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `OD_PROD_FULL_SITE`    | Stream unclaimed requests once to the internal OpenGame API | Unclaimed requests get 404 and upgrades are refused while the site listener is configured |
+| `OD_PROD_MOTION_MOUNT` | Serve Motion documents, shell, services and discovery       | Return those paths to the unclaimed set                                                   |
+| `OD_PROD_GAME_MOUNT`   | Serve Game HTML, the controlled API and Game shell          | Return those paths to the unclaimed set                                                   |
+
+Leaving all three settings absent preserves the original listener, including
+OGSD and [standalone delivery](production-app-delivery.md). Explicit zeros
+without a production proxy chain or delivery also preserve that listener.
+With a chain or staged production delivery and explicit zeros, only probes
+remain available. This prevents the generic shell from serving staged products
+after rollback. The site listener requires `OD_DEPLOYMENT_ENV=prod` and rejects
+lane settings. It accepts only `apps.open-design.ai` for public traffic.
+Preview stays on its existing origin. The legacy SPA owns its navigation switch.
+
+## Request ownership
+
+- `/healthz` and `/readyz` are gateway endpoints, including for probes with an
+  internal Host and no forwarded headers. Readiness returns 503 during drain.
+  Neither endpoint reports product health.
+- Motion owns the complete `/motion` segment, including `/motion/_svc`,
+  `/motion/_shell`, and its versioned modules. Its only additional routes are
+  `/.well-known/oauth-authorization-server/motion/_svc` and
+  `/.well-known/oauth-protected-resource/motion/_svc/mcp`.
+- Game owns GET requests accepting HTML under the complete `/studios/game`
+  segment. Its independent asset prefix is `/studios/game/_shell`. Its API
+  uses the [method and resource table](../apps/gateway/src/game-oidc-routes.ts)
+  with the [mounted restrictions](../apps/gateway/src/ogsd-api.ts). Unlisted
+  methods and resources inside `/api/game` fail closed. Neighboring paths
+  such as `/api/games` stay with the original site. Non-document requests
+  and upgrades on studio pages stay there too.
+- Game uses the original `om_*` cookies and `/auth`, including login, callback
+  and logout. Motion uses `omm_*` under `/motion`. Billing and cross-product
+  publishing require both mounts and matching sessions on the paired route
+  under `/motion/_shell/game`. Game-only documents disable these paired calls.
+- The [internal service pair](../registry/production-services.json) must match
+  the enabled entries in the signed delivery registry. Each mount has its own
+  registry and release reader. A missing reader, bad service or bad signed
+  graph makes that product unavailable. The forwarder needs no product keys.
+  Game validates the preview origin against `https://preview.open-design.ai`.
+  Upload tickets require the exact HTTPS origin in `OD_GAME_STORAGE_ORIGIN`.
+
+## Proxy contract
+
+`OD_PROD_PROXY_CHAIN` is required whenever any control is enabled. It has no
+default. List one to eight semicolon-separated groups, nearest proxy first.
+Each group is a comma-separated list of nonzero IPv4 or IPv6 CIDRs. With an
+ALB directly in front of the gateway, the only group is the ALB socket
+ranges. With an ingress between them, list ingress ranges first and ALB
+ranges second. Include any additional trusted edge in its exact position.
+The chain assumes each proxy appends its peer to X-Forwarded-For.
+
+The gateway verifies the socket and each successive trusted hop from the
+right. It uses only the immediately preceding client address. Extra values
+to the left cannot select the client. Missing, malformed, unspecified,
+proxy-range or conflicting CF-Connecting-IP values cause a local 400.
+Check the actual append behavior and approved ranges before enabling traffic.
+Do not use a catch-all range or the Test lane's hop count.
+
+The forwarder pins Host and HTTPS, rebuilds forwarding headers, strips Motion
+cookies in both directions and preserves raw request targets, redirects,
+separate Set-Cookie lines, ranges and encoded bodies. Uploads, SSE and WebSocket
+traffic use the existing streaming listener and shutdown deadline.
+
+## Local verification
+
+Run `pnpm test apps/gateway/src/production-site.test.ts apps/gateway/src/production-release.test.ts apps/gateway/src/game-full-site.test.ts apps/shell/src/session/ogsd.test.ts`.
+These use local listeners, simulated services and temporary signing keys.
+The matrix covers all eight control combinations. Live ingress verification,
+the original SPA transition and any rollout remain separate work.

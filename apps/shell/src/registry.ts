@@ -1,4 +1,9 @@
 import {
+  productionGameShell,
+  productionOrigin,
+  productionStudio,
+} from "../../../registry/production-site.ts";
+import {
   isInAppPath,
   isProductName,
   RESERVED_PRODUCT_NAMES,
@@ -25,6 +30,7 @@ export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   mount?: MotionMount;
   gameTestOidc?: true;
   ogsdGame?: true;
+  pairedGame?: boolean;
   /** Where `/` leads: an in-app path. */
   home?: string;
   /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
@@ -41,11 +47,10 @@ const REGISTRY_RETRY_DELAY_MS = 500;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-export const shellAssetBase = new URL(import.meta.url).pathname.startsWith(
-  motionMount.shellAssetPrefix + "/",
-)
-  ? motionMount.shellAssetPrefix
-  : "";
+export const shellAssetBase =
+  [motionMount.shellAssetPrefix, productionGameShell].find((prefix) =>
+    new URL(import.meta.url).pathname.startsWith(prefix + "/"),
+  ) ?? "";
 
 const registrySelector = 'script#od-public-registry[type="application/json"]';
 
@@ -142,10 +147,11 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   if (links) registry.links = links;
   Object.assign(registry, readShellRuntimeSettings(value, isInAppPath).settings);
   if (value.ogsdGame === true) {
+    const prod = globalThis.location?.origin === productionOrigin;
     if (
-      globalThis.location?.origin !== ogsdOrigin ||
-      !gameStudioPath(location.pathname) ||
-      value.shellAssetPrefix !== motionMount.shellAssetPrefix ||
+      (!prod && globalThis.location?.origin !== ogsdOrigin) ||
+      !(prod ? productionStudio(location.pathname) : gameStudioPath(location.pathname)) ||
+      value.shellAssetPrefix !== (prod ? productionGameShell : motionMount.shellAssetPrefix) ||
       registry.products.length !== 1 ||
       registry.products[0]?.name !== GAME_PRODUCT ||
       registry.services?.product !== ogsdApi ||
@@ -155,6 +161,7 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
     )
       return;
     registry.ogsdGame = true;
+    if (prod) registry.pairedGame = value.pairedGame === true;
     registry.home = ogsdBase;
   }
   if (value.mountBase === undefined) return registry;

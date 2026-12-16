@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { productionOrigin, productionGameShell } from "../../../../registry/production-site.ts";
 import { expect, it, vi } from "vitest";
 import { shellFetch } from "@opendesignai/shell-sdk";
 import { ogsdApi, ogsdBase, ogsdOrigin, ogsdDual } from "../../../../registry/ogsd-game.ts";
@@ -86,3 +87,19 @@ it.each(["account_mismatch", "workspace_mismatch"])(
     ).rejects.toMatchObject({ name: "AbortError" });
   },
 );
+
+it("keeps production Game assets independent from the Motion mount and Test origin", () => {
+  const settings = {
+    ogsdGame: true,
+    products: [{ name: "game" }],
+    shellAssetPrefix: productionGameShell,
+    services: { product: ogsdApi, auth: "/auth" },
+  };
+  vi.stubGlobal("location", new URL(ogsdBase + "/deep/link", productionOrigin));
+  expect(parsePublicRegistry(settings)?.pairedGame).toBe(false);
+  expect(parsePublicRegistry({ ...settings, pairedGame: true })?.pairedGame).toBe(true);
+  expect(parsePublicRegistry(settings)).toMatchObject({ ogsdGame: true, home: ogsdBase });
+  expect(parsePublicRegistry({ ...settings, shellAssetPrefix: "/motion/_shell" })).toBeUndefined();
+  vi.stubGlobal("location", new URL(ogsdBase, ogsdOrigin));
+  expect(parsePublicRegistry(settings)).toBeUndefined();
+});

@@ -1,3 +1,4 @@
+import { productionOrigin } from "../../../../registry/production-site.ts";
 import type { SessionAccount } from "@opendesignai/contracts";
 import { prepareRequest, type DocumentTransport } from "../../../../registry/release.ts";
 import { dualGamePath, ogsdApi, ogsdDual, ogsdOrigin } from "../../../../registry/ogsd-game.ts";
@@ -20,6 +21,7 @@ export function notifyGameChange(change: SessionChange) {
 export function bindGameDocument(
   session: ReturnType<typeof createSession>,
   doc: Document & DocumentTransport,
+  paired = true,
 ) {
   let scope: string | undefined;
   let blocked = false;
@@ -52,7 +54,8 @@ export function bindGameDocument(
   doc[prepareRequest] = (input, init) => {
     const source = input instanceof Request ? input : undefined;
     const url = new URL(source?.url ?? String(input), doc.baseURI);
-    if (url.origin !== ogsdOrigin) return;
+    if (url.origin !== (location.origin === productionOrigin ? productionOrigin : ogsdOrigin))
+      return;
     const method = (init?.method ?? source?.method ?? "GET").toUpperCase();
     if (
       method === "GET" &&
@@ -64,6 +67,7 @@ export function bindGameDocument(
     }
     if (!url.pathname.startsWith(ogsdApi + "/")) return;
     const dual = dualGamePath(url.pathname);
+    if (dual && !paired) throw new DOMException("Paired session unavailable", "AbortError");
     if (!dual && ["GET", "HEAD"].includes(method)) return;
     const { account, loading } = session.snapshot();
     if (blocked || loading || !account.user || !account.workspace || scope !== owner(account))

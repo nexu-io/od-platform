@@ -1,3 +1,4 @@
+import { productionOrigin } from "../../../../registry/production-site.ts";
 import {
   isInAppPath,
   type AuthFailure,
@@ -95,7 +96,9 @@ export function createSession(options: SessionOptions) {
     options.product,
     options.auth,
     undefined,
-    options.ogsdGame ? motionMount.shellAssetPrefix : options.mount?.shellAssetPrefix,
+    options.ogsdGame && globalThis.location?.origin !== productionOrigin
+      ? motionMount.shellAssetPrefix
+      : options.mount?.shellAssetPrefix,
   );
   let billingHandoff = api.upgrade;
   const intents = pendingIntents(storage);

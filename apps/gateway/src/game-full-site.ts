@@ -1,3 +1,4 @@
+import { productionMount, productionRoute, type ProductionSite } from "./production-route.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
   request as httpRequest,
@@ -17,7 +18,7 @@ import { noteGameForward } from "./request-observation.ts";
 type Site = NonNullable<ReturnType<typeof readGameFullSite>>;
 const idleMs = 3_600_000;
 
-function endToEnd(message: IncomingMessage) {
+function endToEnd(message: IncomingMessage, production = false) {
   const skip = new Set([
     "connection",
     "keep-alive",
@@ -34,7 +35,13 @@ function endToEnd(message: IncomingMessage) {
   const headers: OutgoingHttpHeaders = Object.create(null);
   for (const [key, values] of Object.entries(message.headersDistinct))
     if (!skip.has(key) && values) headers[key] = values;
+  if (production && Array.isArray(headers["set-cookie"]))
+    headers["set-cookie"] = headers["set-cookie"].filter((line) => !motionCookie(line));
   return headers;
+}
+
+function motionCookie(pair: string) {
+  return /^(?:omm_|__Secure-od-motion-)/u.test(pair.trimStart());
 }
 
 function inRange(ip: string | undefined, ranges: BlockList) {
@@ -48,6 +55,27 @@ function canonicalIp(ip: string | undefined) {
     const address = new SocketAddress({ address: ip, family: "ipv6" }).address;
     return address.replace(/^::ffff:(?=\d+\.)/u, "");
   }
+}
+
+export function productionIp(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
+  const forwarded = request.headers["x-forwarded-for"];
+  if (!trusted.length || typeof forwarded !== "string") return;
+  const chain = forwarded.split(",").map((value) => value.trim());
+  let hop = request.socket.remoteAddress;
+  for (const ranges of trusted) {
+    if (!inRange(hop, ranges)) return;
+    hop = chain.pop();
+  }
+  const ip = canonicalIp(hop);
+  if (!ip || ip === "0.0.0.0" || ip === "::" || trusted.some((ranges) => inRange(ip, ranges)))
+    return;
+  const reported = request.headers["cf-connecting-ip"];
+  if (
+    reported !== undefined &&
+    (typeof reported !== "string" || canonicalIp(reported.trim()) !== ip)
+  )
+    return;
+  return ip;
 }
 
 export function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
@@ -97,9 +125,7 @@ function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip
   headers["x-forwarded-port"] = origin.port || "443";
   headers["x-forwarded-for"] = ip;
   headers["x-real-ip"] = ip;
-  const cookies = request.headers.cookie
-    ?.split(";")
-    .filter((pair) => !/^(?:omm_|__Secure-od-motion-)/u.test(pair.trimStart()));
+  const cookies = request.headers.cookie?.split(";").filter((pair) => !motionCookie(pair));
   if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
   else delete headers.cookie;
   if (upgrade) {
@@ -110,7 +136,14 @@ function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip
   return headers;
 }
 
-function tunnel(client: Socket, head: Buffer, peer: Duplex, reply: IncomingMessage, data: Buffer) {
+function tunnel(
+  client: Socket,
+  head: Buffer,
+  peer: Duplex,
+  reply: IncomingMessage,
+  data: Buffer,
+  production: boolean,
+) {
   peer.on("error", () => client.destroy());
   if (client.destroyed || !client.writable) {
     peer.destroy();
@@ -118,7 +151,7 @@ function tunnel(client: Socket, head: Buffer, peer: Duplex, reply: IncomingMessa
   }
   client.once("close", () => peer.destroy());
   peer.once("close", () => client.destroy());
-  const headers = endToEnd(reply);
+  const headers = endToEnd(reply, production);
   const lines = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const [key, values] of Object.entries(headers))
     for (const value of [values].flat()) lines.push(key + ": " + value);
@@ -128,7 +161,22 @@ function tunnel(client: Socket, head: Buffer, peer: Duplex, reply: IncomingMessa
   client.pipe(peer).pipe(client);
 }
 
-export function gameFullSite({ upstream, mount, trusted }: Site, draining: () => boolean) {
+export function productionListener(site: ProductionSite, draining: () => boolean) {
+  return gameFullSite(
+    { upstream: new URL(productionMount.gameService), mount: productionMount, production: site },
+    draining,
+  );
+}
+
+type Routing = Site | { upstream: URL; mount: Site["mount"]; production: ProductionSite };
+export function gameFullSite(config: Routing, draining: () => boolean) {
+  const { upstream, mount } = config;
+  const production = "production" in config ? config.production : undefined;
+  function destinationFor(request: IncomingMessage, upgrade: boolean) {
+    return production
+      ? productionRoute(request, production, upgrade)
+      : gameFullSiteRoute(request.url ?? "", mount);
+  }
   const origin = new URL(mount.exitOrigin);
   const secure = upstream.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
@@ -139,10 +187,17 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
   function forward(request: IncomingMessage, response: ServerResponse, head?: Buffer) {
     const started = performance.now();
     const client = request.socket;
-    const ip = clientIp(request, trusted) ?? "0.0.0.0";
-    if (ip === "0.0.0.0") {
+    const ip =
+      "production" in config
+        ? productionIp(request, config.production.trusted)
+        : (clientIp(request, config.trusted) ?? "0.0.0.0");
+    if (!ip || ip === "0.0.0.0") {
       unknownIpTotal++;
       console.warn(JSON.stringify({ event: "game_unknown_client_ip", total: unknownIpTotal }));
+    }
+    if (!ip) {
+      response.writeHead(400).end();
+      return;
     }
     const outbound = send(upstream, {
       path: request.url,
@@ -203,7 +258,7 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
       reply = incoming;
       noteGameForward(response, reply);
       response.sendDate = false;
-      response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming));
+      response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming, !!production));
       response.flushHeaders();
       incoming.pipe(response);
     });
@@ -222,7 +277,7 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
         reply = incoming;
         response.detachSocket(client);
         record();
-        tunnel(client, head, peer, incoming, data);
+        tunnel(client, head, peer, incoming, data, !!production);
       });
       outbound.end();
     } else request.pipe(outbound);
@@ -231,7 +286,7 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
   return {
     idleMs,
     handle(request: IncomingMessage, response: ServerResponse) {
-      const destination = gameFullSiteRoute(request.url ?? "", mount);
+      const destination = destinationFor(request, false);
       if (destination === "too-long") response.writeHead(414).end();
       else if (destination === "invalid") response.writeHead(400).end();
       else if (
@@ -243,6 +298,7 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
         )
       )
         return false;
+      else if (production && !production.forward) response.writeHead(404).end();
       else if (draining()) response.writeHead(503, { Connection: "close" }).end();
       else forward(request, response);
       return true;
@@ -250,7 +306,7 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
     upgrade(request: IncomingMessage, socket: Duplex, head: Buffer) {
       const client = request.socket;
       client.on("error", () => client.destroy());
-      const destination = gameFullSiteRoute(request.url ?? "", mount);
+      const destination = destinationFor(request, true);
       if (destination === "too-long") {
         socket.end("HTTP/1.1 414 URI Too Long\r\nConnection: close\r\n\r\n");
         return;
@@ -260,6 +316,7 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
         return;
       }
       if (
+        (production && !production.forward) ||
         request.method !== "GET" ||
         request.headers["content-length"] !== undefined ||
         request.headers["transfer-encoding"] !== undefined ||

@@ -11,7 +11,7 @@ import { reservedVisitorCookie } from "./visitor-consent.ts";
 import type { PublishedRegistry } from "./registry.ts";
 import type { readMotionMount } from "./env.ts";
 
-export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>>;
+export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>> & { production?: true };
 type GatewayEnv = { Bindings: HttpBindings };
 type Gateway = Hono<GatewayEnv>;
 

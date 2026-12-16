@@ -1,3 +1,4 @@
+import { productionGameShell, productionPreview } from "../../../registry/production-site.ts";
 import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
@@ -192,6 +193,12 @@ export function serveShell<E extends Env>(
       !notFound &&
       (registry.ogsdGame || registry.gameTestOidc) &&
       (redirect?.product ?? direct) === GAME_PRODUCT;
+    const gamePreview =
+      registry.shellAssetPrefix === productionGameShell
+        ? productionPreview
+        : registry.ogsdGame
+          ? laneGame.preview
+          : undefined;
     const csp = isIndex && headers?.reportShellCsp ? shellCsp(gameDocument) : undefined;
     let rendered;
     if (isIndex && location) {
@@ -234,13 +241,13 @@ export function serveShell<E extends Env>(
           "Cache-Control": "no-store",
         });
       const showPreview =
-        headers?.testGamePreview &&
+        (headers?.testGamePreview || gamePreview === productionPreview) &&
         !notFound &&
         (registry.gameTestOidc || (redirect?.product ?? direct) === GAME_PRODUCT);
       const document = showPreview
         ? rendered.html.replace(
             "</head>",
-            `<meta name="${mount.previewMeta}" content="${registry.ogsdGame ? laneGame.preview : registry.gameTestOidc ? mount.fixedPreviewOrigin : mount.previewOrigin}"></head>`,
+            `<meta name="${mount.previewMeta}" content="${gamePreview ?? (registry.gameTestOidc ? mount.fixedPreviewOrigin : mount.previewOrigin)}"></head>`,
           )
         : rendered.html;
       const html = withReleaseMeta(document, headers?.releaseId);
@@ -281,7 +288,7 @@ export function serveShell<E extends Env>(
                 policy,
                 headers.gameModelOrigin,
                 headers.gameStorageOrigin,
-                registry.ogsdGame ? laneGame.preview : undefined,
+                gamePreview,
               ),
             );
           } else if (csp) {

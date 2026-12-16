@@ -1,0 +1,4 @@
+{
+  "service": "http://opengame-api.opengame.svc.cluster.local",
+  "motion": "http://openmotion-api.openmotion.svc.cluster.local"
+}
