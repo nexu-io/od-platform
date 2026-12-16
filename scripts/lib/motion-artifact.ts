@@ -1,13 +1,16 @@
+import { fileSha256 } from "./gateway-inventory.ts";
 import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import {
   digest,
+  readMotionHost,
   readMotionRelease,
   type MotionRelease,
 } from "../../apps/gateway/src/motion-metadata.ts";
 import { readJson, releaseFileRequest } from "../../apps/gateway/src/motion-store.ts";
 import testApps from "../../registry/test-app-builds.json" with { type: "json" };
 import {
+  SHARED_BUILD_FILE,
   MOTION_PRODUCT,
   isReleaseFile,
   APP_RELEASE_METADATA_LIMIT,
@@ -48,14 +51,28 @@ function sortedFiles(files: Record<string, string>) {
   );
 }
 
-export function validateTestBuild(release: MotionRelease, size: number) {
-  if (size > APP_RELEASE_METADATA_LIMIT) throw new Error("Oversized Test App metadata");
+export async function checkedHost(shell: string, scope: "Production" | "Staging") {
+  assertPublicTree(shell);
+  const host = readMotionHost(JSON.parse(await readFile(join(shell, SHARED_BUILD_FILE), "utf8")));
+  for (const [url, hash] of Object.entries(host.files)) {
+    if (fileSha256(join(shell, url.slice(1))) !== hash)
+      throw new Error(`${scope} host asset does not match metadata: ${url}`);
+  }
+  return host;
+}
+
+export function validateArchiveBuild(
+  release: MotionRelease,
+  size: number,
+  scope: "Production" | "Test" = "Test",
+) {
+  if (size > APP_RELEASE_METADATA_LIMIT) throw new Error(`Oversized ${scope} App metadata`);
   const name = release.manifest.name;
   const base = motionReleaseBase(release.version, name);
   for (const file of Object.keys(release.files)) {
     // The gateway MIME table treats TypeScript declarations as MPEG transport streams.
     if (/\.d\.[cm]?ts$/iu.test(file) || !releaseFileRequest(base + file, name))
-      throw new Error(`Unsupported Test App asset: ${file}`);
+      throw new Error(`Unsupported ${scope} App asset: ${file}`);
   }
 }
 
@@ -112,7 +129,7 @@ export async function buildMotionArtifact(
   };
   const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) }, app);
   const metadata = JSON.stringify(release, null, 2) + "\n";
-  if (Object.hasOwn(testApps, app)) validateTestBuild(release, Buffer.byteLength(metadata));
+  if (Object.hasOwn(testApps, app)) validateArchiveBuild(release, Buffer.byteLength(metadata));
   await mkdir(target);
   const files = join(target, "files");
   await mkdir(files);

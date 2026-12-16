@@ -1,3 +1,4 @@
+import { productionTarget } from "./production-release.ts";
 import { isProductRoute, productBasePath } from "@opendesignai/contracts";
 import {
   motionReleaseBase,
@@ -28,54 +29,66 @@ export function motionStartupReader(
   pointer?: CurrentPointerReader,
   app: string = MOTION_PRODUCT,
   expectedEnvironment?: string,
+  image?: string,
 ) {
   const service = registry.services?.product;
+  const scope = expectedEnvironment === "prod" ? "Production" : "Staging";
   const read =
     pointer &&
-    refreshingPointer(pointer, async (current) => {
-      if (
-        current.app !== app ||
-        (expectedEnvironment && current.environment !== expectedEnvironment)
-      )
-        throw new Error("App pointer identity mismatch");
-      if (
-        expectedEnvironment &&
-        [current.stable, current.candidate, current.emergencyFallback].includes("b4")
-      )
-        throw new Error("Staging requires immutable App targets");
-      const load = async (version: string) => {
-        const graph = await resolveMotion(store, shell, service, {
-          version,
-          hostFingerprint: current.hostFingerprint,
-          app,
-        });
+    refreshingPointer(
+      pointer,
+      async (current) => {
+        if (
+          current.app !== app ||
+          (expectedEnvironment && current.environment !== expectedEnvironment)
+        )
+          throw new Error("App pointer identity mismatch");
         if (
           expectedEnvironment &&
-          (!graph || graph.release.hostFingerprint !== graph.host.fingerprint)
+          [current.stable, current.candidate, current.emergencyFallback].includes("b4")
         )
-          throw new Error("Staging graph host fingerprint mismatch");
-        return graph && { ...graph, generation: current.generation };
-      };
-      const baseline = await load(selectedRelease(current));
-      const optionalGraph = async (version: string) => {
-        try {
-          return { graph: await load(version) };
-        } catch {
-          console.warn("od-platform gateway: optional release graph unavailable");
-          return undefined;
+          throw new Error(`${scope} requires immutable App targets`);
+        const load = async (version: string) => {
+          const graph = await resolveMotion(store, shell, service, {
+            version,
+            hostFingerprint: current.hostFingerprint,
+            app,
+          });
+          if (
+            expectedEnvironment &&
+            (!graph || graph.release.hostFingerprint !== graph.host.fingerprint)
+          )
+            throw new Error(`${scope} graph host fingerprint mismatch`);
+          return graph && { ...graph, generation: current.generation };
+        };
+        if (expectedEnvironment === "prod") {
+          const baseline = await load(productionTarget(current, image ?? ""));
+          return { current, baseline, candidate: undefined, fallback: undefined };
         }
-      };
-      const candidate =
-        hasCandidate(current) && current.candidate ? optionalGraph(current.candidate) : undefined;
-      const fallback =
-        app === MOTION_PRODUCT && (hasCandidate(current) || current.kill)
-          ? current.kill || current.emergencyFallback === current.stable
-            ? { graph: baseline }
-            : optionalGraph(current.emergencyFallback)
-          : undefined;
-      const [validatedCandidate, validatedFallback] = await Promise.all([candidate, fallback]);
-      return { current, baseline, candidate: validatedCandidate, fallback: validatedFallback };
-    });
+        const baseline = await load(selectedRelease(current));
+        const optionalGraph = async (version: string) => {
+          try {
+            return { graph: await load(version) };
+          } catch {
+            console.warn("od-platform gateway: optional release graph unavailable");
+            return undefined;
+          }
+        };
+        const candidate =
+          hasCandidate(current) && current.candidate ? optionalGraph(current.candidate) : undefined;
+        const fallback =
+          app === MOTION_PRODUCT && (hasCandidate(current) || current.kill)
+            ? current.kill || current.emergencyFallback === current.stable
+              ? { graph: baseline }
+              : optionalGraph(current.emergencyFallback)
+            : undefined;
+        const [validatedCandidate, validatedFallback] = await Promise.all([candidate, fallback]);
+        return { current, baseline, candidate: validatedCandidate, fallback: validatedFallback };
+      },
+      undefined,
+      // A stalled sibling must finish waiting before the healthy snapshot expires.
+      expectedEnvironment === "prod" ? 4000 : undefined,
+    );
   if (read) {
     return async (audience?: () => Promise<ReleaseAudience | undefined>) => {
       const initial = await read.get();

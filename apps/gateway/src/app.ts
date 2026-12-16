@@ -54,6 +54,8 @@ import {
   STAGING_ENV,
   stagingServicesAreIsolated,
 } from "../../../registry/staging-release.ts";
+import { production } from "../../../registry/production-release.ts";
+import { productionDelivery } from "./production-release.ts";
 import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
@@ -117,6 +119,7 @@ export interface GatewayOptions {
   releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
   statisticsConsent?: ReturnType<typeof createStatisticsConsent>;
   appStore?: string;
+  productionKeys?: (app: string) => Promise<string>;
   appArchive?: AssetArchive;
   appPointers?: ReadonlyMap<string, CurrentPointerReader>;
   assetArchive?: AssetArchive;
@@ -172,6 +175,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   if (options.registry.gameTestPartition && options.deployment !== "test")
     throw new Error("Game mount requires fixed Test");
   const { mount } = options;
+  const prod = productionDelivery(options);
   const staging = options.deployment === STAGING_ENV;
   if (staging && !stagingServicesAreIsolated(options.registry))
     throw new Error("Staging requires isolated synthetic services");
@@ -461,12 +465,10 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
     registry.motionDelivery && store && options.shellDir
       ? motionStartupReader(store, options.shellDir, publicRegistry, options.motionPointer)
       : undefined;
-  if (options.motionPointer && !registry.motionDelivery) {
+  if (options.motionPointer && !registry.motionDelivery)
     throw new Error("DynamoDB pointers require motionDelivery: import-map in the registry");
-  }
-  if (registry.motionDelivery && !motion) {
+  if (!prod && registry.motionDelivery && !motion)
     throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
-  }
   const readers = new Map<string, ReturnType<typeof motionStartupReader>>();
   if (motion) readers.set(MOTION_PRODUCT, motion);
   function registerStore(name: string, serve: (c: Context<GatewayEnv>) => Promise<Response>) {
@@ -480,26 +482,20 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
     });
   }
   if (store) registerStore(MOTION_PRODUCT, (c) => serveMotionFile(c, store));
-  for (const name of options.registry.appDelivery ?? []) {
-    const pointer = options.appPointers?.get(name);
+  const appPrefix = prod ? production.prefix : staging ? STAGING_APP_ARCHIVE_PREFIX : undefined;
+  const remoteEnabled = prod || staging || options.deployment === "test";
+  for (const name of prod ?? options.registry.appDelivery ?? []) {
+    const pointer =
+      prod && name === MOTION_PRODUCT ? options.motionPointer : options.appPointers?.get(name);
     const { appStore, appArchive, shellDir } = options;
     if (staging && (name !== GAME_PRODUCT || !appArchive || appStore || !pointer || !shellDir))
       throw new Error("Staging App delivery requires the isolated Game archive");
-    if (
-      (!staging && options.deployment !== "test") ||
-      !pointer ||
-      !shellDir ||
-      Boolean(appStore) === Boolean(appArchive)
-    )
+    if (!remoteEnabled || !pointer || !shellDir || Boolean(appStore) === Boolean(appArchive))
       throw new Error(
         "App pointer delivery requires Test, a reader, exactly one app store and shell directory",
       );
     if (appArchive) {
-      const remote = appArtifactArchive(
-        appArchive,
-        name,
-        staging ? STAGING_APP_ARCHIVE_PREFIX : undefined,
-      );
+      const remote = appArtifactArchive(appArchive, name, appPrefix, options.productionKeys);
       readers.set(
         name,
         motionStartupReader(
@@ -508,7 +504,8 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
           gameRegistry ?? publicRegistry,
           pointer,
           name,
-          staging ? STAGING_ENV : undefined,
+          prod ? "prod" : staging ? STAGING_ENV : undefined,
+          prod ? options.releaseId : undefined,
         ),
       );
       registerStore(name, remote.serve);

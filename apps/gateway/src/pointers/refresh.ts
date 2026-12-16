@@ -8,10 +8,12 @@ export function refreshingPointer<T>(
   read: CurrentPointerReader,
   validate: (pointer: CurrentPointer) => Promise<T>,
   clock?: () => number,
+  loadTimeoutMs?: number,
 ) {
   return leasedSnapshot(read, (pointer) => pointer.generation, validate, {
     name: "DynamoDB pointer",
     ...(clock && { clock }),
+    ...(loadTimeoutMs && { loadTimeoutMs }),
     retainOnReadFailure: true,
   });
 }

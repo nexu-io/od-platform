@@ -15,6 +15,10 @@ on:
         description: Register the composed main image in the fixed platform application
         type: boolean
         default: false
+      production_host:
+        description: Publish a host-only image and receipt (turn off compose_motion and all other modes)
+        type: boolean
+        default: false
       ogsd_game_host:
         description: Build and archive the isolated OGSD Game host without registration or deployment
         type: boolean
@@ -47,6 +51,27 @@ jobs:
           echo "Remote host builds and the fixed Test bootstrap are mutually exclusive" >&2
           exit 1
 
+  reject-mixed-production:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.production_host &&
+      (github.ref != 'refs/heads/main' || inputs.compose_motion || inputs.ogsd_game_host ||
+       inputs.test_remote_host || inputs.register_fixed_test || inputs.register_orbit || inputs.bootstrap_fixed_test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo "Production requires main and all other image and registration modes off" >&2
+          exit 1
+
+  production:
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.production_host && !inputs.compose_motion && !inputs.ogsd_game_host && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/production-gateway.yml
+
   reject-mixed-ogsd:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.ogsd_game_host &&
@@ -61,7 +86,7 @@ jobs:
           exit 1
 
   ogsd:
-    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ogsd_game_host && inputs.compose_motion && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test && vars.OD_ASSET_ARCHIVE_MODE == 'required'
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ogsd_game_host && inputs.compose_motion && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test && !inputs.production_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'
     permissions:
       contents: read
       packages: write
@@ -70,7 +95,7 @@ jobs:
     uses: ./.github/workflows/ogsd-gateway.yml
 
   release:
-    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test && !inputs.ogsd_game_host))
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test && !inputs.ogsd_game_host && !inputs.production_host))
     permissions:
       contents: read
       packages: write
@@ -91,7 +116,7 @@ jobs:
 
   archive-bootstrap:
     name: Re-verify the fixed Test bootstrap RC archive
-    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && !inputs.ogsd_game_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'
+    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && !inputs.ogsd_game_host && !inputs.production_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'
     permissions:
       contents: read
       id-token: write

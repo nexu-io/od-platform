@@ -1,3 +1,5 @@
+import { production } from "../../../registry/production-release.ts";
+import { productionKey } from "./production-release.ts";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
@@ -231,6 +233,7 @@ const app = createGateway({
   ...(motionPointer && { motionPointer }),
   ...(appStore && { appStore }),
   ...(appArchivePrefix && assetArchive && { appArchive: assetArchive }),
+  ...(appArchivePrefix === production.prefix && { productionKeys: productionKey }),
   appPointers,
   responseHeaderHosts,
   shellHeaders,

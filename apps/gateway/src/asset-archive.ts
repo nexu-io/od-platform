@@ -1,3 +1,4 @@
+import { production } from "../../../registry/production-release.ts";
 import { addAbortSignal, PassThrough, Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
@@ -88,8 +89,13 @@ async function serveFlight(
   }
   deadline.addEventListener("abort", expire, { once: true });
   try {
-    const { Body, ContentLength } = await client.send(
-      new GetObjectCommand({ Bucket: bucket, Key: flight.path.slice(1) }),
+    const prod = bucket === production.bucket && flight.path.startsWith("/" + production.prefix);
+    const { Body, ContentLength, ChecksumSHA256 } = await client.send(
+      new GetObjectCommand({
+        Bucket: bucket,
+        Key: flight.path.slice(1),
+        ...(prod && { ExpectedBucketOwner: production.account, ChecksumMode: "ENABLED" as const }),
+      }),
       { abortSignal: signal },
     );
     close();
@@ -105,6 +111,7 @@ async function serveFlight(
     const headers = new Headers({
       "Server-Timing": 'odAssetArchive;desc="hit"',
     });
+    if (prod && ChecksumSHA256) headers.set("x-amz-checksum-sha256", ChecksumSHA256);
     setAssetHeaders(headers, assetMimeType(flight.path) || "application/octet-stream");
     if (ContentLength !== undefined) headers.set("Content-Length", String(ContentLength));
     await streamReaders(flight, Body, headers, deadline, signal);
