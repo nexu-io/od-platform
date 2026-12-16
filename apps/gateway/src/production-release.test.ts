@@ -252,14 +252,14 @@ async function deliveryFixture(root: string, bad?: string) {
   return { options, mounted, motion, game, fingerprint, objects };
 }
 
-function identity() {
+function identity(appUserId = "same", externalWorkspaceId = "shared") {
   return Response.json({
     authenticated: true,
     authMode: "oidc",
     authMethod: "session_cookie",
-    user: { id: "owner", appUserId: "same" },
+    user: { id: "owner", appUserId },
     activeWorkspaceId: "local",
-    workspaces: [{ id: "local", externalWorkspaceId: "shared" }],
+    workspaces: [{ id: "local", externalWorkspaceId }],
   });
 }
 
@@ -313,6 +313,79 @@ it("disables paired routes when Motion cannot start and keeps signed Game availa
   expect(page.status).toBe(200);
   expect(page.body).toContain(game.version);
   expect(page.body).toContain('"pairedGame":false');
+});
+
+const gameBilling = "/api/game/account/billing";
+const pairedBilling = "/motion/_shell/game" + gameBilling;
+const gameOnly = { ...signedIn, cookie: "om_session=game" };
+
+it.each([false, true])(
+  "pins standalone Game billing when Motion is disabled or fails startup (enabled %s)",
+  async (motion) => {
+    using temp = tempDirectory("od-game-billing-");
+    const { mounted } = await deliveryFixture(temp.path);
+    if (motion) delete mounted.motionPointer;
+    const send = vi.fn<(req: Request) => Promise<Response>>(async (req) => {
+      if (req.url === services.service + "/auth/me") return identity();
+      return Response.json({ billing: { plan: "team" } });
+    });
+    using fixture = await productionFixture({ ...allRoutes, motion }, { ...mounted, fetch: send });
+    const read = await fixture.read(gameBilling, gameOnly);
+    expect(read.status).toBe(200);
+    expect(JSON.parse(read.body)).toEqual({ billing: { plan: "team" } });
+    expect(read.headers["cache-control"]).toBe("private, no-store");
+    expect(send.mock.calls.map(([req]) => [req.url, req.headers.get("cookie")])).toEqual([
+      [services.service + "/auth/me", gameOnly.cookie],
+      [services.service + "/motion-api/account/summary", gameOnly.cookie],
+    ]);
+    send.mockClear();
+    for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE"])
+      expect((await fixture.read(gameBilling, gameOnly, method)).status).toBe(404);
+    for (const product of ["motion", "design"])
+      expect(
+        (await fixture.read("/api/game/web-publish/" + product + "/a", gameOnly, "POST")).status,
+      ).toBe(404);
+    expect(
+      (await fixture.read(gameBilling, { ...signedIn, cookie: "omm_session=motion" })).status,
+    ).toBe(401);
+    expect(send).not.toHaveBeenCalled();
+    expect((await fixture.read(gameBilling, { cookie: gameOnly.cookie })).status).toBe(403);
+    for (const header of ["x-od-game-user", "x-od-game-workspace"])
+      expect((await fixture.read(gameBilling, { ...gameOnly, [header]: "stale" })).status).toBe(
+        403,
+      );
+    send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect((await fixture.read(gameBilling, gameOnly)).status).toBe(401);
+    expect(send.mock.calls.map(([req]) => req.url)).toEqual(
+      Array(4).fill(services.service + "/auth/me"),
+    );
+  },
+);
+
+it("rejects invalid Motion sessions on paired production billing without a standalone fallback", async () => {
+  using temp = tempDirectory("od-paired-billing-");
+  const { mounted } = await deliveryFixture(temp.path);
+  const send = vi.fn<(req: Request) => Promise<Response>>();
+  using fixture = await productionFixture(allRoutes, { ...mounted, fetch: send });
+  expect((await fixture.read(gameBilling, gameOnly)).status).toBe(404);
+  const empty = { ...signedIn, cookie: gameOnly.cookie + "; omm_session=" };
+  expect((await fixture.read(pairedBilling, empty)).status).toBe(401);
+  expect(send).not.toHaveBeenCalled();
+  for (const [peer, status, code] of [
+    [new Response(null, { status: 401 }), 401, "UNAUTHORIZED"],
+    [identity("other"), 403, "account_mismatch"],
+    [identity("same", "other"), 403, "workspace_mismatch"],
+  ] as const) {
+    send.mockClear();
+    send.mockResolvedValueOnce(identity()).mockResolvedValueOnce(peer);
+    const result = await fixture.read(pairedBilling, signedIn);
+    expect(result.status).toBe(status);
+    expect(JSON.parse(result.body)).toMatchObject({ code });
+    expect(send.mock.calls.map(([req]) => req.url)).toEqual([
+      services.service + "/auth/me",
+      services.motion + "/auth/me",
+    ]);
+  }
 });
 
 it("uses the same trusted forwarding headers on both paths and preserves anonymous asset caching", async () => {
@@ -495,17 +568,13 @@ it.each(["motion", "game"])(
     expect((await fixture.read("/api/game/not-listed")).status).toBe(404);
     expect((await fixture.read("/api/games")).body).toBe("/api/games");
     const origin = productionOrigin;
-    const billing = "/motion/_shell/game/api/game/account/billing";
-    expect(
-      (
-        await fixture.read(billing, {
-          origin,
-          cookie,
-          "x-od-game-user": "owner",
-          "x-od-game-workspace": "local",
-        })
-      ).status,
-    ).toBe(200);
+    send.mockClear();
+    expect((await fixture.read(pairedBilling, gameOnly)).status).toBe(200);
+    expect(send.mock.calls.map(([req]) => [req.url, req.headers.get("cookie")])).toEqual([
+      [services.service + "/auth/me", "om_session=game"],
+      [services.service + "/motion-api/account/summary", "om_session=game"],
+    ]);
+    expect((await fixture.read(pairedBilling, signedIn)).status).toBe(200);
     expect(send.mock.calls.at(-2)?.[0].headers.get("cookie")).toBe("omm_session=motion");
     expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("om_session=game");
     send.mockClear();

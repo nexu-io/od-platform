@@ -241,7 +241,76 @@ it("pins upload and preview origins and reads immutable dictionaries anonymously
   expect((await request(ogsdApi + "/super-agent/uploads/tickets", "POST")).status).toBe(200);
 });
 
-it("requires both sessions on every controlled operation, comparing external identities", async () => {
+const billing = ogsdDual + ogsdApi + "/account/billing";
+const gameOnly = { ...access, cookie: "om_session=owner" };
+
+it("reads billing with the verified Game session and checks Motion as soon as it appears", async () => {
+  const { request, send } = fixture(identity("peer", "other"));
+  const result = await request(billing, "GET", gameOnly);
+  expect(result.status).toBe(200);
+  expect(result.headers.get("cache-control")).toBe("private, no-store");
+  expect(send.mock.calls.map(([req]) => [req.url, req.headers.get("cookie")])).toEqual([
+    [laneGame.service + "/auth/me", gameOnly.cookie],
+    [laneGame.service + "/motion-api/account/summary", gameOnly.cookie],
+  ]);
+  expect((await request(billing)).status).toBe(403);
+  const intent = { ...gameOnly, cookie: gameOnly.cookie + "; omm_oidc_intent=choice" };
+  expect((await request(billing + "?refresh=true", "GET", intent)).status).toBe(200);
+  expect(send.mock.lastCall?.[0].url).toBe(
+    laneGame.service + "/motion-api/account/summary?refresh=true",
+  );
+});
+
+it("keeps the Game user and workspace pinned even before Motion login", async () => {
+  const { request, send } = fixture();
+  for (const key of ["x-od-game-user", "x-od-game-workspace"]) {
+    expect((await request(billing, "GET", { ...gameOnly, [key]: "stale" })).status).toBe(403);
+  }
+  expect(send.mock.calls.map(([req]) => req.url)).toEqual(
+    Array(2).fill(laneGame.service + "/auth/me"),
+  );
+});
+
+it("rejects expired Game or Motion sessions without retrying billing", async () => {
+  const { request, send } = fixture();
+  send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  expect((await request(billing, "GET", gameOnly)).status).toBe(401);
+  send
+    .mockResolvedValueOnce(Response.json(identity("owner")))
+    .mockResolvedValueOnce(Response.json({ authenticated: false }));
+  const sso = { ...access, cookie: gameOnly.cookie + "; omm_sso_session_0123456789abcdef=expired" };
+  expect((await request(billing, "GET", sso)).status).toBe(401);
+  expect(send.mock.calls.map(([req]) => req.url)).toEqual([
+    laneGame.service + "/auth/me",
+    laneGame.service + "/auth/me",
+    laneGame.motion + "/auth/me",
+  ]);
+});
+
+it("rejects missing Game, invalid Motion cookies and unpaired publishing before forwarding", async () => {
+  const { request, send } = fixture();
+  for (const [cookie, status] of [
+    ["", 401],
+    ["omm_session=peer", 401],
+    ["om_session=owner; omm_session=", 401],
+    ["om_session=owner; omm_sso_session_0123456789abcdef=", 401],
+    ["om_session=owner; omm_session=a b", 400],
+    ["om_session=owner; omm_session=a,b", 400],
+    ["om_session=owner; omm_session", 400],
+    ["om_session=owner; omm_session=a; omm_session=b", 400],
+  ] as const)
+    expect((await request(billing, "GET", { ...access, cookie })).status).toBe(status);
+  expect((await request(ogsdApi + "/account/billing", "GET", gameOnly)).status).toBe(404);
+  expect((await request(billing, "POST", gameOnly)).status).toBe(404);
+  for (const product of ["motion", "design"]) {
+    const url = ogsdDual + ogsdApi + "/web-publish/" + product + "/a";
+    for (const method of ["GET", "POST", "DELETE"])
+      expect((await request(url, method, gameOnly)).status).toBe(401);
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("compares external identities for billing and publishing when both sessions are present", async () => {
   for (const [peer, code] of [
     [identity("peer", "other"), "account_mismatch"],
     [identity("peer", "same", "other"), "workspace_mismatch"],
@@ -253,9 +322,6 @@ it("requires both sessions on every controlled operation, comparing external ide
       ["web-publish/motion/a", "POST"],
     ] as const) {
       const url = ogsdDual + ogsdApi + "/" + path;
-      expect((await request(url, method, { ...access, cookie: "om_session=owner" })).status).toBe(
-        401,
-      );
       const result = await request(url, method);
       expect(result.status).toBe(code ? 403 : 200);
       expect(result.headers.get("x-frame-options")).toBe("DENY");

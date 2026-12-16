@@ -4,8 +4,10 @@ export const ogsdBase = config.base;
 export const ogsdApi = config.api;
 export const ogsdDual = config.dual;
 
+export const gameBillingPath = ogsdApi + "/account/billing";
+
 export function dualGamePath(path: string) {
-  return /^\/api\/game\/(?:web-publish\/(?:motion|design)\/|account\/billing$)/u.test(path);
+  return path === gameBillingPath || /^\/api\/game\/web-publish\/(?:motion|design)\//u.test(path);
 }
 
 export function gameStudioPath(path: string) {

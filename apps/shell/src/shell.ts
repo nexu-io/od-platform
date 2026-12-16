@@ -264,6 +264,7 @@ export function createShell(options: ShellOptions): Shell {
     desktop,
     service: registry.services?.product,
     ogsdGame: registry.ogsdGame,
+    pairedGame: registry.pairedGame,
     links: { ...registry.links },
     ...(registry.mount && {
       exitToBilling: () => shell.navigation.navigate("/settings/subscription"),

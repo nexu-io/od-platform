@@ -6,6 +6,7 @@ import {
 import { isInAppPath, type SessionAccount } from "@opendesignai/contracts";
 import { prepareRequest, type DocumentTransport } from "../../../../registry/release.ts";
 import {
+  gameBillingPath,
   gameStudioPath,
   ogsdBase,
   dualGamePath,
@@ -93,7 +94,12 @@ export function bindGameDocument(
     }
     if (!url.pathname.startsWith(ogsdApi + "/")) return;
     const dual = dualGamePath(url.pathname);
-    if (dual && !paired) throw new DOMException("Paired session unavailable", "AbortError");
+    if (
+      dual &&
+      !paired &&
+      (method !== "GET" || url.pathname !== gameBillingPath || url.origin !== productionOrigin)
+    )
+      throw new DOMException("Paired session unavailable", "AbortError");
     if (!dual && ["GET", "HEAD"].includes(method)) return;
     const { account, loading } = session.snapshot();
     if (blocked || loading || !account.user || !account.workspace || scope !== owner(account))
@@ -101,7 +107,7 @@ export function bindGameDocument(
     const headers = new Headers(init?.headers ?? source?.headers);
     headers.set("x-od-game-user", encodeURIComponent(account.user.id));
     headers.set("x-od-game-workspace", encodeURIComponent(account.workspace.id));
-    if (dual) url.pathname = ogsdDual + url.pathname;
+    if (dual && paired) url.pathname = ogsdDual + url.pathname;
     const signal = init?.signal ?? source?.signal;
     return [
       dual ? (source ? new Request(url, source) : url) : input,

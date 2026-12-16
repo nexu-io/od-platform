@@ -1,6 +1,12 @@
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
-import { dualGamePath, ogsdApi, ogsdDual, ogsdOrigin } from "../../../registry/ogsd-game.ts";
+import {
+  dualGamePath,
+  gameBillingPath,
+  ogsdApi,
+  ogsdDual,
+  ogsdOrigin,
+} from "../../../registry/ogsd-game.ts";
 import { isRecord } from "../../../registry/motion-delivery.ts";
 import type { GatewayOptions } from "./app.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
@@ -15,16 +21,19 @@ import { laneGame } from "./ogsd.ts";
 import { productionOrigin, productionPreview } from "../../../registry/production-site.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 const summary = "/auth/me";
+const billing = "/motion-api/account/summary";
 const runtime = "/cloud-api/games/runtime-config";
 const tickets = "/cloud-api/super-agent/uploads/tickets";
 
-function route(url: URL, method: string) {
+function route(url: URL, method: string, paired: boolean) {
   const dual = url.pathname.startsWith(ogsdDual + "/");
+  if (dual && !paired) return;
   if (dual) url.pathname = url.pathname.slice(ogsdDual.length);
+  if (url.pathname === gameBillingPath)
+    return method === "GET" && dual === paired ? billing : undefined;
   if (!url.pathname.startsWith(ogsdApi + "/") || dual !== dualGamePath(url.pathname)) return;
   const path = url.pathname.slice(ogsdApi.length);
   if (method === "GET" && path === "/account/summary") return summary;
-  if (method === "GET" && path === "/account/billing") return "/motion-api/account/summary";
   if (method === "POST" && path === "/account/workspaces/switch") return "/motion-api" + path;
   if (/^\/(?:model-catalog|games\/model-preview-ticket)(?:\/|$)/u.test(path)) return;
   return gameTarget(url, method);
@@ -59,6 +68,7 @@ async function checkedResponse(
 }
 
 export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
+  const paired = options.productionGame !== "standalone";
   const origin = options.productionGame ? productionOrigin : ogsdOrigin;
   const host = new URL(origin).host;
   const settings = options.productionGame
@@ -85,9 +95,9 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           )))
     )
       return failure(403);
-    const target = route(url, method);
+    const target = route(url, method, paired);
     if (!target) return failure(404);
-    const dual = dualGamePath(url.pathname);
+    const dual = paired && dualGamePath(url.pathname);
     const locale = target.startsWith("/cloud-api/games/locales/");
     const write = method !== "GET" && method !== "HEAD";
     if (headers.has("content-encoding") || headers.has("x-od-game-assertion")) return failure(400);
@@ -109,7 +119,9 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     const signal = AbortSignal.any([deadline.signal, request.signal]);
     try {
       if (!anonymous) {
-        if (!game.present || (dual && !motion?.present)) return failure(401);
+        if (!game.present) return failure(401);
+        if (motion && !motion.present && (target !== billing || motion.hasSessionCookie))
+          return failure(401);
         const owner = await readIdentity(send, settings.service, game.session, signal, host);
         if (owner instanceof Response) return owner;
         const { user, activeWorkspaceId, workspaces, role } = owner.value;
@@ -130,13 +142,13 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
             { headers: { "cache-control": "private, no-store" } },
           );
         }
-        if (motion) {
+        if (motion?.present) {
           const peer = await readIdentity(send, settings.motion, motion.session, signal, host);
           if (peer instanceof Response) return peer;
           if (peer.account !== owner.account) return ownerMismatch("account_mismatch");
           if (peer.workspace !== owner.workspace) return ownerMismatch("workspace_mismatch");
         }
-        if (write || dual) {
+        if (write || dual || target === billing) {
           if (headers.get("x-od-game-user") !== encodeURIComponent(user.id))
             return ownerMismatch("account_mismatch");
           if (headers.get("x-od-game-workspace") !== encodeURIComponent(String(activeWorkspaceId)))
