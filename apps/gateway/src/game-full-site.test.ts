@@ -937,6 +937,7 @@ it("matches the fourth-generation listener with OGSD Game absent or explicitly o
       "/studios/game",
       "/studios/game/editor/one",
       "/api/game/games/g/play/cover.webp",
+      "/api/game/games/g/play/.publication/ebefbc63-f55e-4d9f-95b7-202570c11aef/themes/original.webp",
       "/api/game/games/g/play/~t/fixture.sig/themes/space.webp",
       "/studios//game",
       "/api/x/../game/games",

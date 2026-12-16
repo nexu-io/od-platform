@@ -36,19 +36,19 @@ function route(url: URL, method: string, paired: boolean) {
   if (method === "GET" && path === "/account/summary") return summary;
   if (method === "POST" && path === "/account/workspaces/switch") return "/motion-api" + path;
   if (/^\/(?:model-catalog|games\/model-preview-ticket)(?:\/|$)/u.test(path)) return;
-  if (method === "GET" && !path.startsWith("/games/locales/")) {
-    const image = playImagePath.exec(path);
-    if (image)
+  if ((method === "GET" || method === "HEAD") && !path.startsWith("/games/locales/")) {
+    const [, publication, extension] = playImagePath.exec(path) ?? [];
+    if (extension && (method === "GET" || publication))
       return {
         target: "/cloud-api" + path,
-        type: "image/" + (image[1] === "jpg" ? "jpeg" : image[1]),
+        type: "image/" + (extension === "jpg" ? "jpeg" : extension),
       };
   }
   return gameTarget(url, method);
 }
 
 const playImagePath =
-  /^\/games\/[\w~-]+\/play\/(?:~t\/[\w-]+(?:\.[\w-]+)?\/)?(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(webp|png|jpe?g|gif|avif)$/u;
+  /^\/games\/[\w~-]+\/play\/(?:~t\/[\w-]+(?:\.[\w-]+)?\/)?(?:\.publication\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/)?(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(webp|png|jpe?g|gif|avif)$/u;
 
 async function playImage(response: Response, type: string) {
   const media = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();

@@ -149,7 +149,7 @@
         "apps/gateway/src/motion-route-startup.ts": "911d906d2e914cb93265cc79c3c6ab65047bff1657c83f1296848040bd76a6c7",
         "apps/gateway/src/motion-store.ts": "0201e78d5767266bf788828e0ad80dcb9ff3e9875fa4fa22c7b653c6a518f702",
         "apps/gateway/src/mount-observation.ts": "9ff1afe470de77a25d0c85be28b66d482680d515d8645cd9f679b19099d73757",
-        "apps/gateway/src/ogsd-api.ts": "c1b9656dfc288bdc8b97a6d269f0befe025ebc0f51ee0b1a38e9422a38e2bb51",
+        "apps/gateway/src/ogsd-api.ts": "8061866586232bcb65ec5b0ee90d8526384d080dc71858301bc55cffdd70cab6",
         "apps/gateway/src/ogsd.ts": "baa7170d61de4cc75ac5729a8ea09058b2a089af31341371fa0fa1671570d890",
         "apps/gateway/src/pointers/dynamo.ts": "15db2242cbfa717e7d631bb38850fcece95ae5e1bb0ceac361bb44212d1f0f15",
         "apps/gateway/src/pointers/file.ts": "fcc7cc528d2d02053924719374265c85bbbee222e40d1152db41d42a4e18c9b4",

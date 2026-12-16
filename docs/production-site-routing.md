@@ -34,7 +34,9 @@ Preview stays on its existing origin. The legacy SPA owns its navigation switch.
   uses the [method and resource table](../apps/gateway/src/game-oidc-routes.ts)
   with the [mounted restrictions](../apps/gateway/src/ogsd-api.ts).
   The mount also allows GETs for raster images under `games/:id/play/`, including
-  signed `~t/:token/` paths. The upstream verifies play access. Unlisted
+  signed `~t/:token/` paths. As in [OGSD](ogsd-game-mount.md), images pinned
+  with `.publication/:publicationId/` accept GET and HEAD.
+  The upstream verifies play access. Unlisted
   methods and resources inside `/api/game` fail closed. Neighboring paths
   such as `/api/games` stay with the original site. Non-document requests
   and upgrades on studio pages stay there too.
