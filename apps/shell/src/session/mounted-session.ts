@@ -6,7 +6,7 @@ import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import type { ProjectPreview } from "./verified-preview.ts";
-import { silentSignIn } from "./silent.ts";
+import { silentSignIn, silentTimeout } from "./silent.ts";
 import { changeKey, optOut, pending, takeSessionRequest } from "./startup-session.ts";
 
 const attempted = "auth.motion-attempt";
@@ -226,19 +226,20 @@ export function createMountedSession(
         hook_id: "silent_sync",
         returnTo: complete,
       });
-      const result = await silentSignIn(
-        auth + "/login?" + params,
-        signal,
-        complete,
-        switching ? 10_000 : undefined,
-      );
-      if (signal.aborted || revision() !== generation) return "unavailable";
-      state = await check(signal);
-      if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
-      if (state === "motion_signed_out") {
+      const url = auth + "/login?" + params;
+      const budgets = switching ? [10_000] : [15_000, 15_000];
+      for (const budget of budgets) {
+        const result = await silentSignIn(url, signal, complete, budget);
+        if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
+        state = await check(signal);
+        if (signal.aborted || revision() !== generation || readTicket()) return "unavailable";
+        if (state !== "motion_signed_out") break;
         if (result === "miss") return "continue";
-        if (result !== "login_required") return "retry";
+        if (result === "login_required") return state;
+        if (result !== silentTimeout || shared((store) => store.getItem(optOut) !== "1") !== true)
+          return "retry";
       }
+      if (state === "motion_signed_out") return "retry";
     }
     if (state === "matched") {
       switching = false;

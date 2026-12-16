@@ -195,7 +195,7 @@ it("loads only styles from the mounted release directory", () => {
   expect(source("")).toBeUndefined();
 });
 
-it("tries silent login before interactive login and uses the mounted logout endpoint", async () => {
+it("retries one timeout before interactive login and uses the mounted logout endpoint", async () => {
   const { assigned } = stubLocation(editor);
   const frames = autoLoadIframes();
   vi.useFakeTimers();
@@ -204,15 +204,16 @@ it("tries silent login before interactive login and uses the mounted logout endp
   const { shell, close } = boot();
   try {
     const checking = shell.session.getAccount();
-    await vi.advanceTimersByTimeAsync(5100);
+    await vi.advanceTimersByTimeAsync(30_000);
     const account = await checking;
     expect(shell.session.snapshot().pair).toBe("retry");
     expect(account.state).not.toBe("signed-in");
     expect(send.mock.calls.map(([url]) => url)).toEqual([
       "/motion/_shell/session",
       "/motion/_shell/session",
+      "/motion/_shell/session",
     ]);
-    expect(frames).toHaveLength(1);
+    expect(frames).toHaveLength(2);
     const silent = new URL(frames[0]!);
     expect(silent.pathname).toBe("/motion/_svc/auth/login");
     expect(silent.searchParams.get("prompt")).toBe("none");
@@ -398,6 +399,40 @@ function captureFrames() {
   }) as typeof document.body.appendChild);
   return frames;
 }
+
+it.each([
+  [6000, "matched"],
+  [14_999, "matched"],
+  [15_000, "matched"],
+  [15_000, "account_mismatch"],
+] as const)(
+  "honors the %i ms session probe returning %s without retrying",
+  async (delay, state) => {
+    const { change, send } = gateway("motion_signed_out");
+    const { shell, close } = boot();
+    const frames = captureFrames();
+    vi.useFakeTimers();
+    try {
+      const checking = shell.session.getAccount();
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(send).toHaveBeenCalledOnce();
+      change(state);
+      await vi.advanceTimersByTimeAsync(1);
+      if (delay < 15_000) {
+        const frame = frames[0]!;
+        Object.defineProperty(frame, "contentWindow", {
+          value: { location: new URL("/motion/_svc/auth/silent-complete", location.origin) },
+        });
+        frame.dispatchEvent(new Event("load"));
+      }
+      await checking;
+      expect(shell.session.snapshot().pair).toBe(state);
+      expect(frames).toHaveLength(1);
+    } finally {
+      close();
+    }
+  },
+);
 
 it("checks the session again after the exact silent landing and attempts only once", async () => {
   const { send } = gateway("motion_signed_out");
@@ -623,7 +658,7 @@ it("discards a confirmed logout hint on a new host revision", async () => {
   }
 });
 
-it("permits one requested account repair despite opt-out and one new silent attempt per revision", async () => {
+it("permits one requested account repair despite opt-out and one bounded silent sequence per revision", async () => {
   const store = browserStorage("local");
   store.setItem(optOutKey, "1");
   const { change } = gateway("account_mismatch");
@@ -648,10 +683,10 @@ it("permits one requested account repair despite opt-out and one new silent atte
     expect(frames).toHaveLength(1);
     store.removeItem(optOutKey);
     const login = shell.session.getAccount(true);
-    await vi.advanceTimersByTimeAsync(5100);
+    await vi.advanceTimersByTimeAsync(30_000);
     await login;
     await shell.session.getAccount(true);
-    expect(frames).toHaveLength(2);
+    expect(frames).toHaveLength(3);
   } finally {
     close();
   }
