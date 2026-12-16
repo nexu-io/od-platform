@@ -1,4 +1,4 @@
-import { cookieName, scopeCookies, rewriteLocation } from "./proxy-response.ts";
+import { cookieName, filterCookies, scopeCookies, rewriteLocation } from "./proxy-response.ts";
 import {
   mountLocation,
   mountedGateway,
@@ -7,6 +7,9 @@ import {
   motionServicePath,
   type MotionMount,
 } from "./motion-mount.ts";
+import { ogsdApiHandler } from "./ogsd-api.ts";
+import { activeOptions, checkLane, separateGame } from "./ogsd.ts";
+import { ogsdDual, ogsdApi, ogsdBase } from "../../../registry/ogsd-game.ts";
 import { gameOidc } from "./game-oidc.ts";
 import { gameCookiePrefix } from "./game-oidc-cookies.ts";
 import { mountedGame, gamePath } from "./game-session.ts";
@@ -98,6 +101,7 @@ import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./s
 export interface GatewayOptions {
   registry: GatewayRegistry;
   mount?: MotionMount;
+  ogsdTrusted?: NonNullable<ReturnType<typeof import("./env.ts").readGameFullSite>>["trusted"];
   motionEditorPreload?: ReturnType<typeof readMotionEditorPreload>;
   deployment?: string;
   gameCloudflare?: ReturnType<typeof readGameCloudflare>;
@@ -163,7 +167,8 @@ export function gatewayOwnsPath(path: string, prefixes: readonly string[]): bool
 
 type GatewayEnv = { Bindings: HttpBindings };
 
-export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
+export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
+  const options = activeOptions(input);
   if (options.registry.gameTestPartition && options.deployment !== "test")
     throw new Error("Game mount requires fixed Test");
   const { mount } = options;
@@ -175,10 +180,14 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     throw new Error("The staging Game fixture cannot coexist with app delivery");
   const registry = fixtureEnabled ? gameFixtureRegistry(options.registry) : options.registry;
   const services = new Map(registry.products.map(({ name, serviceUrl }) => [name, serviceUrl]));
+  const lane = checkLane(options, services);
   const motionService = services.get(MOTION_PRODUCT);
   if (
     mount &&
-    (!motionService || registry.products.some((p) => p.serviceUrl && p.name !== MOTION_PRODUCT))
+    (!motionService ||
+      registry.products.some(
+        (p) => p.serviceUrl && p.name !== MOTION_PRODUCT && !(lane && p.name === GAME_PRODUCT),
+      ))
   )
     throw new Error("Motion mount requires Motion as the only enabled service");
   const designEnabled = Boolean(services.get(DESIGN_PRODUCT));
@@ -207,8 +216,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       responseHeaders(
         options.responseHeaderHosts,
         registry.services?.auth,
-        !!oidc,
+        !!oidc || !!lane,
         mount?.servicePrefix,
+        !!lane,
       ),
     );
   const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);
@@ -343,7 +353,9 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
-  const game = oidc ?? mountedGame(options, timeoutMs);
+  const game = lane
+    ? ogsdApiHandler(options, timeoutMs)
+    : (oidc ?? mountedGame(options, timeoutMs));
   app.notFound((c) => {
     noteGatewayRoute(c, "unmatched");
     return c.text("404 Not Found", 404, NO_STORE);
@@ -356,6 +368,8 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   const publicRegistry = publishRegistry(registry, options.localRouting?.product);
+  const gameRegistry =
+    lane && mount ? separateGame(publicRegistry, mount.shellAssetPrefix) : undefined;
   if (mount) mountRegistry(publicRegistry, mount);
   if (oidc) publicRegistry.gameTestOidc = true;
   const registryWithoutDesign = designEnabled
@@ -491,7 +505,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         motionStartupReader(
           remote.read,
           shellDir,
-          publicRegistry,
+          gameRegistry ?? publicRegistry,
           pointer,
           name,
           staging ? STAGING_ENV : undefined,
@@ -500,7 +514,10 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
       registerStore(name, remote.serve);
     } else if (appStore) {
       const root = join(appStore, name);
-      readers.set(name, motionStartupReader(root, shellDir, publicRegistry, pointer, name));
+      readers.set(
+        name,
+        motionStartupReader(root, shellDir, gameRegistry ?? publicRegistry, pointer, name),
+      );
       registerStore(name, (c) => serveMotionFile(c, root, name));
     }
   }
@@ -670,6 +687,7 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
     return response;
   }
 
+  if (lane) app.all(ogsdDual + ogsdApi + "/*", game);
   if (routeContract.gameCatalogue)
     app.get(GAME_CATALOGUE_ROUTE, (c) =>
       catalogueRead(c) ? forward(c, GAME_PRODUCT) : c.notFound(),
@@ -734,13 +752,27 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
         },
       }),
     };
+    const gameReader = readers.get(GAME_PRODUCT);
+    if (gameRegistry && gameReader) {
+      readers.delete(GAME_PRODUCT);
+      app.get(
+        ogsdBase + "/*",
+        serveShell(
+          options.shellDir,
+          gameRegistry,
+          campaigns,
+          { ...headers, requirePointer: true },
+          new Map([[GAME_PRODUCT, gameReader]]),
+        ),
+      );
+    }
     const fullShell = serveShell<GatewayEnv>(
       options.shellDir,
       publicRegistry,
       campaigns,
       {
         ...headers,
-        requirePointer: Boolean(options.motionPointer || options.registry.appDelivery?.length),
+        requirePointer: Boolean(options.motionPointer || (!lane && registry.appDelivery?.length)),
       },
       readers,
     );
@@ -760,16 +792,6 @@ export function createGateway(options: GatewayOptions): Hono<GatewayEnv> {
   }
 
   return mount ? mountedGateway(app, mount) : app;
-}
-
-function filterCookies(headers: Headers, permitsCookie: (pair: string) => boolean): void {
-  const cookie = headers.get("cookie");
-  if (!cookie) return;
-  const pairs = cookie.split(";");
-  const remaining = pairs.filter(permitsCookie);
-  if (remaining.length === pairs.length) return;
-  if (remaining.some((pair) => pair.trim())) headers.set("cookie", remaining.join(";"));
-  else headers.delete("cookie");
 }
 
 function statisticsCookie(pair: string) {

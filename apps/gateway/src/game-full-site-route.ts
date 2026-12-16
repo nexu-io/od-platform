@@ -1,6 +1,9 @@
+import { posix } from "node:path";
+import { gameStudioPath, ogsdApi, ogsdBase } from "../../../registry/ogsd-game.ts";
 import { motionServicePath, type MotionMount } from "./motion-mount.ts";
 
 function owner(path: string, mount: MotionMount) {
+  if (mount.ogsdGame && (gameStudioPath(path) || path.startsWith(ogsdApi + "/"))) return "studio";
   if (motionServicePath(path, mount)) return "service";
   if (path === mount.shellAssetPrefix || path.startsWith(mount.shellAssetPrefix + "/"))
     return "shell";
@@ -55,7 +58,17 @@ export function gameFullSiteRoute(target: string, mount: MotionMount) {
   const decoded = decodedPath(raw);
   if (decoded === undefined) return "invalid";
   // URL parsing can rejoin split escapes at each pass and trim any segment exposed at the end by dot removal or delimiters.
-  if (!(decoded + "/").includes(mount.mountBase.toLowerCase() + "/")) return "upstream";
+  const segments = decoded + "/";
+  if (!segments.includes(mount.mountBase.toLowerCase() + "/")) {
+    if (!mount.ogsdGame) return "upstream";
+    const normalized = posix.normalize(decoded) + "/";
+    if (
+      ![ogsdApi, ogsdBase].some(
+        (base) => segments.includes(base + "/") || normalized.includes(base + "/"),
+      )
+    )
+      return "upstream";
+  }
   if (!canonicalPath(raw)) return "invalid";
   const original = owner(raw, mount);
   return owner(raw.toLowerCase(), mount) === original ? original : "invalid";

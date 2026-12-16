@@ -1,0 +1,161 @@
+import type { HttpBindings } from "@hono/node-server";
+import type { Context } from "hono";
+import { dualGamePath, ogsdApi, ogsdDual, ogsdOrigin } from "../../../registry/ogsd-game.ts";
+import { isRecord } from "../../../registry/motion-delivery.ts";
+import type { GatewayOptions } from "./app.ts";
+import { fetchWithHost } from "./fetch-with-host.ts";
+import { clientIp } from "./game-full-site.ts";
+import { allowsGuest, readIdentity, upstreamHeaders } from "./game-oidc.ts";
+import { gameInput } from "./game-oidc-input.ts";
+import { gameResponse, gameTarget } from "./game-oidc-routes.ts";
+import { boundedJson, failure, ownerMismatch } from "./game-session-response.ts";
+import { laneCookies } from "./lane-cookies.ts";
+import { laneGame } from "./ogsd.ts";
+
+const host = new URL(ogsdOrigin).host;
+const summary = "/auth/me";
+const runtime = "/cloud-api/games/runtime-config";
+const tickets = "/cloud-api/super-agent/uploads/tickets";
+
+function route(url: URL, method: string) {
+  const dual = url.pathname.startsWith(ogsdDual + "/");
+  if (dual) url.pathname = url.pathname.slice(ogsdDual.length);
+  if (!url.pathname.startsWith(ogsdApi + "/") || dual !== dualGamePath(url.pathname)) return;
+  const path = url.pathname.slice(ogsdApi.length);
+  if (method === "GET" && path === "/account/summary") return summary;
+  if (method === "GET" && path === "/account/billing") return "/motion-api/account/summary";
+  if (method === "POST" && path === "/account/workspaces/switch") return "/motion-api" + path;
+  if (/^\/(?:model-catalog|games\/model-preview-ticket)(?:\/|$)/u.test(path)) return;
+  return gameTarget(url, method);
+}
+
+async function checkedResponse(response: Response, target: string, guest?: URLSearchParams) {
+  const result = await gameResponse(response, target, guest, laneGame.preview);
+  if (!result.ok || (target !== runtime && target !== tickets)) return result;
+  const data = await boundedJson(result, 65536);
+  if (!isRecord(data)) return failure(502);
+  if (target === runtime && data.previewOrigin !== laneGame.preview) return failure(502);
+  if (target === tickets) {
+    const url = typeof data.uploadUrl === "string" && URL.parse(data.uploadUrl);
+    if (
+      !url ||
+      url.origin !== laneGame.storage ||
+      url.username ||
+      url.password ||
+      !url.pathname.startsWith(laneGame.bucket)
+    )
+      return failure(502);
+  }
+  return Response.json(data, {
+    status: result.status,
+    headers: { "cache-control": "private, no-store" },
+  });
+}
+
+export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
+  const send = options.fetch ?? fetchWithHost;
+  return async (c: Context<{ Bindings: HttpBindings }>) => {
+    const incoming = c.env?.incoming;
+    const request = c.req.raw;
+    const { method, headers } = request;
+    const url = new URL(request.url);
+    if (
+      url.host !== host ||
+      (incoming &&
+        (incoming.headersDistinct.host?.[0] !== host ||
+          incoming.url?.split("?", 1)[0] !== url.pathname ||
+          ["host", "origin", "cookie", "sec-fetch-site"].some(
+            (key) => (incoming.headersDistinct[key]?.length ?? 0) > 1,
+          )))
+    )
+      return failure(403);
+    const target = route(url, method);
+    if (!target) return failure(404);
+    const dual = dualGamePath(url.pathname);
+    const locale = target.startsWith("/cloud-api/games/locales/");
+    const write = method !== "GET" && method !== "HEAD";
+    if (headers.has("content-encoding") || headers.has("x-od-game-assertion")) return failure(400);
+    if (
+      !locale &&
+      (((write || headers.has("origin")) && headers.get("origin") !== ogsdOrigin) ||
+        (headers.has("sec-fetch-site") && headers.get("sec-fetch-site") !== "same-origin"))
+    )
+      return failure(403);
+    const game = laneCookies(locale ? new Headers() : headers, false);
+    const motion = dual ? laneCookies(headers, true) : undefined;
+    if (!game || (dual && !motion)) return failure(400);
+    const anonymous =
+      locale ||
+      (!write &&
+        allowsGuest(method, target, { hasGame: game.present, hasMotion: false }, url.searchParams));
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), timeout);
+    const signal = AbortSignal.any([deadline.signal, request.signal]);
+    try {
+      if (!anonymous) {
+        if (!game.present || (dual && !motion?.present)) return failure(401);
+        const owner = await readIdentity(send, laneGame.service, game.session, signal, host);
+        if (owner instanceof Response) return owner;
+        const { user, activeWorkspaceId, workspaces, role } = owner.value;
+        if (
+          !isRecord(user) ||
+          typeof user.id !== "string" ||
+          !user.id ||
+          !Array.isArray(workspaces)
+        )
+          return failure(403);
+        if (target === summary) {
+          const active: unknown = workspaces.find(
+            (entry: unknown) => isRecord(entry) && entry.id === activeWorkspaceId,
+          );
+          if (!isRecord(active)) return failure(403);
+          return Response.json(
+            { ...owner.value, activeWorkspace: { ...active, role }, upgradeHandoffEnabled: false },
+            { headers: { "cache-control": "private, no-store" } },
+          );
+        }
+        if (motion) {
+          const peer = await readIdentity(send, laneGame.motion, motion.session, signal, host);
+          if (peer instanceof Response) return peer;
+          if (peer.account !== owner.account) return ownerMismatch("account_mismatch");
+          if (peer.workspace !== owner.workspace) return ownerMismatch("workspace_mismatch");
+        }
+        if (write || dual) {
+          if (headers.get("x-od-game-user") !== encodeURIComponent(user.id))
+            return ownerMismatch("account_mismatch");
+          if (headers.get("x-od-game-workspace") !== encodeURIComponent(String(activeWorkspaceId)))
+            return ownerMismatch("workspace_mismatch");
+        }
+      }
+      const body = await gameInput(target, request, signal);
+      if (body instanceof Response) return body;
+      const forwarded = upstreamHeaders(
+        anonymous ? "" : game.session,
+        locale ? undefined : headers,
+        host,
+      );
+      const ip = incoming && options.ogsdTrusted && clientIp(incoming, options.ogsdTrusted);
+      if (ip) {
+        forwarded.set("x-forwarded-for", ip);
+        forwarded.set("x-real-ip", ip);
+        const country = headers.get("cf-ipcountry");
+        if (target === runtime && country && /^[A-Z]{2}$/u.test(country))
+          forwarded.set("cf-ipcountry", country);
+      }
+      const response = await send(
+        new Request(laneGame.service + target + url.search, {
+          method,
+          headers: forwarded,
+          redirect: "manual",
+          signal,
+          ...(body && { body, duplex: "half" }),
+        }),
+      );
+      return await checkedResponse(response, target, anonymous ? url.searchParams : undefined);
+    } catch {
+      return failure(deadline.signal.aborted ? 504 : 502);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}

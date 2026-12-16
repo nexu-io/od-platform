@@ -365,3 +365,28 @@ it("isolates the registered product build from Test App signing and deployment",
     /actions\/download-artifact@[^]*motion-release\.ts pack --app "\$APP" --source "\$SOURCE"[^]*actions\/attest-build-provenance@[^]*app-release\/release\.json[^]*verify_attestation[^]*build-test-app "\$GITHUB_SHA"/,
   );
 });
+
+it("isolates the OGSD build from standard publication, fixed Test and registration", () => {
+  const caller = readFileSync(join(WORKFLOWS, "publish-gateway-image.yml"), "utf8");
+  const workflow = readFileSync(join(WORKFLOWS, "ogsd-gateway.yml"), "utf8");
+  const script = readFileSync("scripts/build-ogsd-gateway.sh", "utf8");
+  expect(caller).toMatch(
+    /^ {6}ogsd_game_host:\n {8}description: .+\n {8}type: boolean\n {8}default: false$/m,
+  );
+  const [, isolated, normal, bootstrap] = caller.split(/^  (?:ogsd|release|archive-bootstrap):$/m);
+  expect(isolated).toContain(
+    "inputs.ogsd_game_host && inputs.compose_motion && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test",
+  );
+  expect(isolated).toContain("uses: ./.github/workflows/ogsd-gateway.yml");
+  for (const job of [normal, bootstrap]) expect(job).toContain("!inputs.ogsd_game_host");
+  expect(workflow).not.toMatch(/register-gateway|gateway-release.yml|ORBIT_|fixed-test/);
+  expect(workflow).toContain("bash scripts/build-ogsd-gateway.sh");
+  expect(workflow).toContain('test "$DIGEST" = "$ARCHIVED"');
+  expect(workflow).toContain('sha256sum "$RUNNER_TEMP/host.json"');
+  expect(script).toContain("gateway.args.OD_OGSD_GAME_HOST=1");
+  expect(script).toContain("node scripts/verify-remote-host.ts");
+  expect(script).not.toContain("OD_TEST_REMOTE_HOST");
+  const docker = readFileSync("Dockerfile", "utf8");
+  expect(docker).toContain("ARG OD_OGSD_GAME_HOST=0");
+  expect(docker).toContain("--mode remote --artifact .compose/ogsd-motion-release");
+});

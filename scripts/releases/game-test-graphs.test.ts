@@ -1,3 +1,5 @@
+import motionRegistry from "../../compose/registry.motion.json" with { type: "json" };
+import { laneGame } from "../../apps/gateway/src/ogsd.ts";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -18,7 +20,13 @@ import { productBasePath } from "../../packages/contracts/src/product-binding.ts
 import { createGateway } from "../../apps/gateway/src/app.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import { FilePointerStore } from "../../apps/gateway/src/pointers/file.ts";
-import { body, documentHost, fileCurrentReader, writeJson } from "../lib/motion-release-fixture.ts";
+import {
+  body,
+  documentHost,
+  fileCurrentReader,
+  host,
+  writeJson,
+} from "../lib/motion-release-fixture.ts";
 import { checkArchiveReceipt } from "./test-archive.ts";
 import { tempDirectory } from "../lib/temp-directory.ts";
 import { buildGameFixtures, gameFixtures } from "./game-test-graphs.ts";
@@ -315,8 +323,13 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   expect(run([...initial, ...table.slice(0, -1), "us-west-2"]).stderr).toContain(
     "fixed Test pointer",
   );
-  await checkDynamoReceipts(root, cli([...initial, ...table]), previous, () =>
-    ok([...previous.args, ...scope]),
+  await checkDynamoReceipts(
+    root,
+    cli([...initial, ...table]),
+    previous,
+    () => ok([...previous.args, ...scope]),
+    cli(["status", ...scope, ...table]),
+    "game",
   );
   ok(initial);
   expect(run(initial).status).toBe(1);
@@ -365,11 +378,86 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   }
 }, 30_000);
 
+it("archives and activates the OGSD Game graph only with the rendered lane registry", async () => {
+  using temp = tempDirectory("ogsd-test-release-");
+  const root = temp.path;
+  const { registryFile, run, scope, prepare, cli, ok } = await testApp(root);
+  const registry = {
+    products: [
+      { name: "motion", serviceUrl: laneGame.motion, features: { diskless: true } },
+      { name: "game", serviceUrl: laneGame.service },
+    ],
+    services: motionRegistry.services,
+    sharedSessionCookies: { motion: "omm_session" },
+    home: "/motion/explore",
+    defaultLocale: "zh-CN",
+    links: { mcpSetup: "/motion/mcp-setup" },
+    appDelivery: ["game"],
+    gameTestPartition: laneGame.partition,
+  };
+  const graph = prepare("c");
+  const second = join(root, "second");
+  const lane = [...scope, "--game-test-partition", laneGame.partition, "--host", second];
+  const table = ["--table", "refly-test-od-release-pointers", "--region", "us-east-1"];
+  const status = ["status", ...lane, ...table];
+  for (const changes of [
+    { sharedSessionCookies: { motion: "om_session" } },
+    { motionDelivery: "import-map" },
+    { gameTestPartition: "game-mount-1214" },
+    { products: [{ name: "motion", serviceUrl: "https://other.invalid" }, registry.products[1]] },
+    { products: [registry.products[0], { name: "game", serviceUrl: "https://other.invalid" }] },
+  ]) {
+    await writeJson(registryFile, { ...registry, ...changes });
+    expect(run(status).stderr).toMatch(/OGSD|gameTestPartition/);
+  }
+  await writeJson(registryFile, registry);
+  expect(run([...graph.args, ...scope]).stderr).toContain("OGSD");
+  expect(
+    run(["status", ...scope, ...table, "--game-test-partition", "game-mount-1214"]).stderr,
+  ).toContain("OGSD");
+  expect(run([...status.slice(0, -1), "us-west-2"]).stderr).toContain(
+    "Invalid fixed Test Game pointer",
+  );
+  await host(second, "19.2.8");
+  expect(run([...graph.args, ...lane]).stderr).toContain("host fingerprint");
+  expect(existsSync(join(root, "calls"))).toBe(false);
+  await documentHost(second);
+  const descriptor = join(second, ".od-motion-host.json");
+  const bytes = readFileSync(descriptor);
+  appendFileSync(descriptor, "\n");
+  expect(run([...graph.args, ...lane]).stderr).toContain("descriptor SHA");
+  writeFileSync(descriptor, bytes);
+  const archive = () => ok([...graph.args, ...lane]);
+  expect(archive()).toBe(graph.version);
+  const activate = cli([
+    "activate",
+    ...lane,
+    ...table,
+    "--expect-generation",
+    "0",
+    "--expect",
+    "b4",
+    "--to",
+    graph.version,
+    "--fallback",
+    graph.version,
+    "--actor",
+    "operator",
+    "--approval",
+    "test",
+    "--reason",
+    "switch",
+  ]);
+  await checkDynamoReceipts(root, activate, graph, archive, cli(status), laneGame.partition);
+}, 30_000);
+
 async function checkDynamoReceipts(
   root: string,
   args: string[],
   previous: { version: string },
   recover: () => string,
+  status: string[],
+  expectedApp: string,
 ) {
   const operations: string[] = [];
   await using server = createServer((req, res) => {
@@ -388,6 +476,13 @@ async function checkDynamoReceipts(
     AWS_ENDPOINT_URL_DYNAMODB: "http://127.0.0.1:" + address.port,
   });
   const activate = () => promisify(execFile)(process.execPath, args, { env, timeout: 5000 });
+  const { stdout } = await promisify(execFile)(process.execPath, status, { env, timeout: 5000 });
+  expect(JSON.parse(stdout)).toMatchObject({
+    environment: "test",
+    app: expectedApp,
+    generation: 0,
+  });
+  expect(operations.splice(0)).toEqual(["GetItem"]);
   const receipt = join(root, "game", "test-" + previous.version + ".sha256");
   unlinkSync(receipt);
   await expect(activate()).rejects.toMatchObject({ stderr: expect.stringContaining("ENOENT") });

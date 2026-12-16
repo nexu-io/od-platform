@@ -1,0 +1,90 @@
+import type { SessionAccount } from "@opendesignai/contracts";
+import { prepareRequest, type DocumentTransport } from "../../../../registry/release.ts";
+import { dualGamePath, ogsdApi, ogsdDual, ogsdOrigin } from "../../../../registry/ogsd-game.ts";
+import { changeKey, pending, optOut } from "./startup-session.ts";
+import { browserStorage } from "../storage/persistence.ts";
+import type { SessionChange } from "./sync.ts";
+import type { createSession } from "./session.ts";
+
+export function notifyGameChange(change: SessionChange) {
+  const store = browserStorage("local");
+  if (change === "logout") store.setItem(optOut, "1");
+  if (change === "login") store.removeItem(optOut);
+  store.removeItem("om:swr:v1:private-scope");
+  store.setItem(
+    changeKey,
+    JSON.stringify({ revision: crypto.randomUUID(), signedOut: change === "logout" }),
+  );
+}
+
+export function bindGameDocument(
+  session: ReturnType<typeof createSession>,
+  doc: Document & DocumentTransport,
+) {
+  let scope: string | undefined;
+  let blocked = false;
+  const lifetime = new AbortController();
+  function invalidate() {
+    if (blocked) return;
+    blocked = true;
+    lifetime.abort();
+    location.reload();
+  }
+  session.subscribe(() => {
+    const { loading, account } = session.snapshot();
+    if (loading || blocked || account.state === "unavailable") return;
+    const next = owner(account);
+    if (scope !== undefined && scope !== next) invalidate();
+    scope = next;
+  });
+  window.addEventListener("storage", (event) => {
+    if (
+      event.key === changeKey ||
+      event.key === pending ||
+      event.key === optOut ||
+      event.key === null
+    )
+      invalidate();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) invalidate();
+  });
+  doc[prepareRequest] = (input, init) => {
+    const source = input instanceof Request ? input : undefined;
+    const url = new URL(source?.url ?? String(input), doc.baseURI);
+    if (url.origin !== ogsdOrigin) return;
+    const method = (init?.method ?? source?.method ?? "GET").toUpperCase();
+    if (
+      method === "GET" &&
+      /^\/cloud-api\/games\/locales\/[a-f0-9]{64}\.json$/u.test(url.pathname) &&
+      !url.search
+    ) {
+      url.pathname = ogsdApi + url.pathname.slice("/cloud-api".length);
+      return [url, { ...init, credentials: "omit", redirect: "error" }];
+    }
+    if (!url.pathname.startsWith(ogsdApi + "/")) return;
+    const dual = dualGamePath(url.pathname);
+    if (!dual && ["GET", "HEAD"].includes(method)) return;
+    const { account, loading } = session.snapshot();
+    if (blocked || loading || !account.user || !account.workspace || scope !== owner(account))
+      throw new DOMException("Session changed", "AbortError");
+    const headers = new Headers(init?.headers ?? source?.headers);
+    headers.set("x-od-game-user", encodeURIComponent(account.user.id));
+    headers.set("x-od-game-workspace", encodeURIComponent(account.workspace.id));
+    if (dual) url.pathname = ogsdDual + url.pathname;
+    const signal = init?.signal ?? source?.signal;
+    return [
+      dual ? (source ? new Request(url, source) : url) : input,
+      {
+        ...init,
+        headers,
+        signal: signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
+        redirect: "error",
+      },
+    ];
+  };
+}
+
+function owner(account: SessionAccount) {
+  return JSON.stringify([account.user?.id, account.workspace?.id]);
+}

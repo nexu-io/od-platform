@@ -67,3 +67,13 @@ export function rewriteLocation(
   const suffix = /[?#].*$/.exec(redirect.href)?.[0] ?? "";
   headers.set("location", `${origin}${path}${suffix}`);
 }
+
+export function filterCookies(headers: Headers, permitsCookie: (pair: string) => boolean): void {
+  const cookie = headers.get("cookie");
+  if (!cookie) return;
+  const pairs = cookie.split(";");
+  const remaining = pairs.filter(permitsCookie);
+  if (remaining.length === pairs.length) return;
+  if (remaining.some((pair) => pair.trim())) headers.set("cookie", remaining.join(";"));
+  else headers.delete("cookie");
+}

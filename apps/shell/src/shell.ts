@@ -159,7 +159,7 @@ export function createShell(options: ShellOptions): Shell {
     const manifest = productsByName.get(product)?.manifest;
     return manifest ? productBinding(manifest).trackingProduct : product;
   };
-  const trackingService = registry.services?.product;
+  const trackingService = registry.ogsdGame ? undefined : registry.services?.product;
   const trackingPrefix = trackingService?.replace(/\/$/u, "");
   const legacyTrackingOwner =
     trackingPrefix &&
@@ -213,6 +213,7 @@ export function createShell(options: ShellOptions): Shell {
     desktop,
     ...(desktop && { onVisible: () => billing.focus() }),
     mount: registry.mount,
+    ogsdGame: registry.ogsdGame,
     product: registry.services?.product,
     auth: registry.services?.auth,
     pricing: registry.links?.pricing,
@@ -238,6 +239,7 @@ export function createShell(options: ShellOptions): Shell {
       const scope = JSON.stringify([account.state, account.user?.id, account.workspace?.id]);
       if (scope !== catalogScope) {
         if (registry.mount && catalogScope) projects.clear(migration.product);
+        if (registry.ogsdGame && catalogScope) projects.clear(GAME_PRODUCT);
         catalogScope = scope;
         if (models.configured) models.invalidate();
       }
@@ -261,6 +263,7 @@ export function createShell(options: ShellOptions): Shell {
   const billing = createBilling({
     desktop,
     service: registry.services?.product,
+    ogsdGame: registry.ogsdGame,
     links: { ...registry.links },
     ...(registry.mount && {
       exitToBilling: () => shell.navigation.navigate("/settings/subscription"),
@@ -341,7 +344,7 @@ export function createShell(options: ShellOptions): Shell {
     }),
     startBilling() {
       if (session.configured || registry.links?.pricing || registry.links?.billingConsole) {
-        void campaigns.refresh();
+        if (!registry.ogsdGame) void campaigns.refresh();
         billing.start();
       }
     },

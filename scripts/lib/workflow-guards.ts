@@ -1,3 +1,6 @@
+const ogsd =
+  "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.ogsd_game_host == 'true' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'";
+
 export const workflowGuards = new Map([
   [
     "archive-contract-index.yml/archive",
@@ -59,13 +62,20 @@ export const workflowGuards = new Map([
     "publish-design-test.yml/publish",
     "inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'nexu-io/od-platform'",
   ],
+  ["ogsd-gateway.yml/build", ogsd],
+  ["ogsd-gateway.yml/publish", ogsd],
+  ["ogsd-gateway.yml/archive", "needs.publish.outputs.digest != '' && " + ogsd],
+  [
+    "publish-gateway-image.yml/ogsd",
+    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ogsd_game_host && inputs.compose_motion && !inputs.test_remote_host && !inputs.register_fixed_test && !inputs.register_orbit && !inputs.bootstrap_fixed_test && vars.OD_ASSET_ARCHIVE_MODE == 'required'",
+  ],
   [
     "publish-gateway-image.yml/release",
-    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test))",
+    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.bootstrap_fixed_test && !inputs.ogsd_game_host))",
   ],
   [
     "publish-gateway-image.yml/archive-bootstrap",
-    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'",
+    "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.bootstrap_fixed_test && !inputs.test_remote_host && !inputs.ogsd_game_host && vars.OD_ASSET_ARCHIVE_MODE == 'required'",
   ],
   [
     "publish-gateway-image.yml/register-bootstrap",

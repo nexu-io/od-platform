@@ -115,7 +115,12 @@ function redirect(raw: string, login: boolean) {
   if (safeReturn(destination)) return destination;
 }
 
-export async function gameResponse(response: Response, target: string, guest?: URLSearchParams) {
+export async function gameResponse(
+  response: Response,
+  target: string,
+  guest?: URLSearchParams,
+  previewOrigin = mount.fixedPreviewOrigin,
+) {
   const headers = new Headers(response.headers);
   const auth = target.startsWith("/auth/");
   const cors = [...headers.keys()].filter((key) => key.startsWith("access-control-"));
@@ -161,7 +166,7 @@ export async function gameResponse(response: Response, target: string, guest?: U
     const prefix = target.slice(0, -"/preview-url".length) + "/play/";
     url.pathname = url.pathname.replace(/^\/motion-api\//u, "/cloud-api/");
     if (
-      url.origin !== mount.fixedPreviewOrigin ||
+      url.origin !== previewOrigin ||
       url.username ||
       url.password ||
       !url.pathname.startsWith(prefix)

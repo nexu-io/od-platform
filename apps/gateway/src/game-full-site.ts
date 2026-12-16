@@ -9,6 +9,8 @@ import { request as httpsRequest } from "node:https";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { readGameFullSite } from "./env.ts";
+import { acceptsHtml } from "./shell.ts";
+import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import { noteGameForward } from "./request-observation.ts";
 
@@ -48,7 +50,7 @@ function canonicalIp(ip: string | undefined) {
   }
 }
 
-function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
+export function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
   if (!inRange(request.socket.remoteAddress, trusted.ingress)) return;
   const forwarded = request.headers["x-forwarded-for"];
   if (typeof forwarded !== "string") return;
@@ -232,7 +234,15 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
       const destination = gameFullSiteRoute(request.url ?? "", mount);
       if (destination === "too-long") response.writeHead(414).end();
       else if (destination === "invalid") response.writeHead(400).end();
-      else if (destination !== "upstream") return false;
+      else if (
+        destination !== "upstream" &&
+        !(
+          destination === "studio" &&
+          gameStudioPath(request.url?.split("?", 1)[0] ?? "") &&
+          (request.method !== "GET" || !acceptsHtml(request.headers.accept))
+        )
+      )
+        return false;
       else if (draining()) response.writeHead(503, { Connection: "close" }).end();
       else forward(request, response);
       return true;
@@ -253,7 +263,8 @@ export function gameFullSite({ upstream, mount, trusted }: Site, draining: () =>
         request.method !== "GET" ||
         request.headers["content-length"] !== undefined ||
         request.headers["transfer-encoding"] !== undefined ||
-        destination !== "upstream" ||
+        (destination !== "upstream" &&
+          !(destination === "studio" && gameStudioPath(request.url?.split("?", 1)[0] ?? ""))) ||
         request.headers.upgrade?.toLowerCase() !== "websocket"
       ) {
         socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");

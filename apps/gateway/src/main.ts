@@ -206,6 +206,7 @@ const app = createGateway({
   gameCloudflare: readGameCloudflare(),
   gameSigning: readGameSigning(),
   registry,
+  ...(mount?.ogsdGame && fullSite && { ogsdTrusted: fullSite.trusted }),
   deployment,
   ...(verifyDesign &&
     designAudience && { designTest: (request: Request) => verifyDesign(request, designAudience) }),

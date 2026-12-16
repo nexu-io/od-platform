@@ -26,12 +26,13 @@ import type { createSession } from "../session/session.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
 import { checkoutReturn } from "./checkout-return.ts";
-import { billingStatus } from "./summary.ts";
+import { billingSummary, billingStatus } from "./summary.ts";
 import { billingEvent, entitlementFields } from "./telemetry.ts";
 
 type Product = { name?: string; trackingProduct: string };
 type Upgrade = { request: UpgradeRequest; product: Product; entryId: string };
 type Options = {
+  ogsdGame?: boolean | undefined;
   exitToBilling?(): void;
   desktop?: DesktopHost | undefined;
   service: string | undefined;
@@ -107,13 +108,22 @@ function upgradeEvent(
 
 export function createBilling(options: Options) {
   const { session, links, campaigns, desktop } = options;
-  const resolutionCap = serviceEndpoint(options.service, "account/resolution-cap");
+  const resolutionCap = serviceEndpoint(
+    options.ogsdGame ? undefined : options.service,
+    "account/resolution-cap",
+  );
   const listeners = new Set<() => void>();
   let upgrade: Upgrade | null = null;
   let lastFocus = -Infinity;
 
   async function summary(refresh?: boolean) {
     await session.getAccount(refresh);
+    if (options.ogsdGame) {
+      const url = serviceEndpoint(options.service, "account/billing");
+      const result = await requestService(url && refresh ? url + "?refresh=true" : url, {});
+      const raw = result?.ok && (await readResponse(result));
+      return billingSummary(isPlainObject(raw) ? raw.billing : undefined);
+    }
     return session.snapshot().billing;
   }
 
@@ -123,10 +133,13 @@ export function createBilling(options: Options) {
     async summary() {
       const before = session.snapshot().billing;
       const aborted = session.abortedReads();
-      await session.getAccount(true);
-      const { billing, busy } = session.snapshot();
+      const billing = await summary(true);
+      const { busy } = session.snapshot();
       if (busy || session.abortedReads() !== aborted) return;
-      return { billing, unchanged: JSON.stringify(before) === JSON.stringify(billing) };
+      return {
+        billing,
+        unchanged: !!options.ogsdGame || JSON.stringify(before) === JSON.stringify(billing),
+      };
     },
     summaryChanged: options.summaryChanged,
     catalogChanged: options.catalogChanged,
@@ -353,6 +366,20 @@ export function createBilling(options: Options) {
       return launched();
     }
 
+    if (options.ogsdGame)
+      return summary(true).then((verified) => {
+        const current = session.snapshot().account;
+        if (
+          !verified.available ||
+          !active() ||
+          current.user?.id !== accountId ||
+          current.workspace?.id !== workspaceId
+        ) {
+          popup?.close();
+          return hostOk({ opened: false });
+        }
+        return navigate();
+      });
     const pending = campaigns.refresh();
     const defaultHeader =
       !fromUpgrade &&
@@ -490,6 +517,7 @@ export function createBilling(options: Options) {
   }
 
   return {
+    verifyCheckout: options.ogsdGame,
     start: () => checkout.start(!desktop),
     focus,
     getSummary: summary,

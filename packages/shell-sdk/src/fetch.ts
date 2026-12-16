@@ -1,4 +1,10 @@
-import { RELEASE_DIGEST, RELEASE_HEADER, RELEASE_META } from "../../../registry/release.ts";
+import {
+  prepareRequest,
+  type DocumentTransport,
+  RELEASE_DIGEST,
+  RELEASE_HEADER,
+  RELEASE_META,
+} from "../../../registry/release.ts";
 
 const releaseKey = Symbol.for("od.shell.release.v1");
 type ReleaseState = { listeners: Set<() => void>; mismatch: boolean };
@@ -34,6 +40,11 @@ async function fetchWithRelease(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
+  const prepared = (globalThis.document as DocumentTransport | undefined)?.[prepareRequest]?.(
+    input,
+    init,
+  );
+  if (prepared) [input, init] = prepared;
   const digest =
     typeof document === "undefined"
       ? null

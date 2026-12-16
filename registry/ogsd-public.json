@@ -1,0 +1,6 @@
+{
+  "origin": "https://opengame-ogsd.powerformer.net",
+  "base": "/studios/game",
+  "api": "/api/game",
+  "dual": "/motion/_shell/game"
+}

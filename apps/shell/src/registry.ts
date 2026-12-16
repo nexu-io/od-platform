@@ -4,6 +4,8 @@ import {
   RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
 } from "@opendesignai/contracts";
+import { gameStudioPath, ogsdOrigin, ogsdBase, ogsdApi } from "../../../registry/ogsd-game.ts";
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { motionMount, type MotionMount } from "../../../registry/shell-mount.ts";
@@ -22,6 +24,7 @@ import {
 export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   mount?: MotionMount;
   gameTestOidc?: true;
+  ogsdGame?: true;
   /** Where `/` leads: an in-app path. */
   home?: string;
   /** Named destinations the shell links to, each an in-app path or an `https:` URL. */
@@ -138,6 +141,22 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   const links = pick(value.links, isRegistryLink);
   if (links) registry.links = links;
   Object.assign(registry, readShellRuntimeSettings(value, isInAppPath).settings);
+  if (value.ogsdGame === true) {
+    if (
+      globalThis.location?.origin !== ogsdOrigin ||
+      !gameStudioPath(location.pathname) ||
+      value.shellAssetPrefix !== motionMount.shellAssetPrefix ||
+      registry.products.length !== 1 ||
+      registry.products[0]?.name !== GAME_PRODUCT ||
+      registry.services?.product !== ogsdApi ||
+      registry.services.auth !== "/auth" ||
+      value.mountBase ||
+      registry.gameTestOidc
+    )
+      return;
+    registry.ogsdGame = true;
+    registry.home = ogsdBase;
+  }
   if (value.mountBase === undefined) return registry;
   const { mountBase, servicePrefix, shellAssetPrefix } = motionMount;
   const { exitOrigin, serviceBase } = value;

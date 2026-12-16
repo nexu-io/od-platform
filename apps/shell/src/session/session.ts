@@ -26,6 +26,9 @@ import { hadSessionKey, pendingIntents } from "./intents.ts";
 import { oneTap } from "./one-tap.ts";
 import { campaignPricingHref, openPricing, type PricingAttribution } from "./pricing.ts";
 import { silentSignIn } from "./silent.ts";
+import { gameStudioPath, ogsdBase } from "../../../../registry/ogsd-game.ts";
+import { motionMount } from "../../../../registry/shell-mount.ts";
+import { notifyGameChange } from "./ogsd.ts";
 import { sessionStamp } from "./startup-session.ts";
 import { createPreviewHandoff } from "./verified-preview.ts";
 import type { HistoryCoordinator } from "../routing/history.ts";
@@ -37,6 +40,7 @@ const loginPendingKey = "auth.login-pending";
 type Storage = ReturnType<typeof createPersistence>["shell"];
 
 type SessionOptions = {
+  ogsdGame?: boolean | undefined;
   mount?: MotionMount | undefined;
   desktop?: DesktopHost | undefined;
   onVisible?(): void;
@@ -87,7 +91,12 @@ export function createSession(options: SessionOptions) {
   let stopMounted: (() => void) | undefined;
   let previousProject: string | undefined;
   let alignment: AbortController | undefined;
-  const api = sessionApi(options.product, options.auth, undefined, options.mount?.shellAssetPrefix);
+  const api = sessionApi(
+    options.product,
+    options.auth,
+    undefined,
+    options.ogsdGame ? motionMount.shellAssetPrefix : options.mount?.shellAssetPrefix,
+  );
   let billingHandoff = api.upgrade;
   const intents = pendingIntents(storage);
   const attribution = oneTapAttribution(storage);
@@ -254,6 +263,7 @@ export function createSession(options: SessionOptions) {
   function trySilent(signal: AbortSignal) {
     if (
       nativeLogin ||
+      options.ogsdGame ||
       !api.silentComplete ||
       optedOut() ||
       typeof document === "undefined" ||
@@ -376,9 +386,10 @@ export function createSession(options: SessionOptions) {
           : undefined;
       publish(next, confirmedChange, fromPeer);
       if (!fromPeer && confirmedChange === "login" && next.account.state === "signed-in")
-        sync.publish(confirmedChange);
+        announce(confirmedChange);
       if (
         initial &&
+        !options.ogsdGame &&
         !options.mount &&
         !nativeLogin &&
         next.account.state === "signed-out" &&
@@ -412,6 +423,11 @@ export function createSession(options: SessionOptions) {
       else revalidate();
     },
   );
+
+  function announce(change: SessionChange) {
+    if (options.ogsdGame) optional(() => notifyGameChange(change));
+    sync.publish(change);
+  }
 
   const lock = () => update({ loading: true, pair: undefined, message: "" });
 
@@ -473,7 +489,7 @@ export function createSession(options: SessionOptions) {
   function publishRecovery(next: SessionSummary) {
     if (next.account.state === "signed-in") {
       publish(next, "login");
-      sync.publish("login");
+      announce("login");
     } else {
       publish(accountState("reauth-required", next.account.guestMode ?? view.account.guestMode));
     }
@@ -481,12 +497,12 @@ export function createSession(options: SessionOptions) {
   }
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
-    if (mounted && [401, 403, 503].includes(failure.status)) {
+    const mismatch =
+      failure.status === 403 &&
+      (failure.code === "account_mismatch" || failure.code === "workspace_mismatch");
+    if ((mounted && [401, 403, 503].includes(failure.status)) || (options.ogsdGame && mismatch)) {
       const expired = view.account.state === "signed-in";
-      if (
-        failure.status === 403 &&
-        !["account_mismatch", "workspace_mismatch"].includes(failure.code ?? "")
-      ) {
+      if (failure.status === 403 && !mismatch) {
         revalidate();
         return Promise.resolve({ handled: false });
       }
@@ -613,6 +629,11 @@ export function createSession(options: SessionOptions) {
           : "/",
       hook_id: request.hookId || "header_signin",
     });
+    if (
+      options.ogsdGame &&
+      (!isInAppPath(destination) || !gameStudioPath(destination.split(/[?#]/u, 1)[0] ?? ""))
+    )
+      params.set("returnTo", ogsdBase);
     if (mounted && (view.pair === "game_signed_out" || view.pair === "choose_account")) {
       mounted.login(view.pair === "game_signed_out", destination, view.pair === "choose_account");
       return true;
@@ -689,7 +710,7 @@ export function createSession(options: SessionOptions) {
         },
         "logout",
       );
-      sync.publish("logout");
+      announce("logout");
     } finally {
       update({ busy: false });
     }
@@ -717,7 +738,7 @@ export function createSession(options: SessionOptions) {
         update({ message: "Could not switch workspaces. Please try again." });
         return;
       }
-      sync.publish("workspace");
+      announce("workspace");
       await load(true, "workspace");
     } finally {
       update({ busy: false });
