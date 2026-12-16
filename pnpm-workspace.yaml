@@ -54,7 +54,7 @@ catalog:
 # - strictDepBuilds: fail on a dependency with a build script nobody reviewed (default).
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
-  - "@opendesignai/harness@0.7.0-alpha.4" # Remove after 2026-12-15 UTC.
+  - "@opendesignai/harness@0.8.0-alpha.1" # Remove after 2026-12-17 UTC.
 minimumReleaseAgeStrict: true
 trustPolicy: no-downgrade
 blockExoticSubdeps: true

@@ -33,9 +33,10 @@
     "env:promote-check": "node scripts/env/cli.ts promote-check"
   },
   "devDependencies": {
-    "@opendesignai/harness": "0.7.0-alpha.4",
+    "@opendesignai/harness": "0.8.0-alpha.1",
     "@types/node": "catalog:",
     "ajv": "catalog:",
+    "jscpd": "5.4.3",
     "knip": "catalog:",
     "oxc-parser": "0.160.0",
     "oxfmt": "catalog:",
