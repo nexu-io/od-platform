@@ -261,14 +261,17 @@ importers:
   .:
     devDependencies:
       '@opendesignai/harness':
-        specifier: 0.7.0-alpha.4
-        version: 0.7.0-alpha.4(oxlint@1.96.0)
+        specifier: 0.8.0-alpha.1
+        version: 0.8.0-alpha.1(jscpd@5.4.3)(knip@6.50.0)(oxlint@1.96.0)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
+      jscpd:
+        specifier: 5.4.3
+        version: 5.4.3
       knip:
         specifier: 'catalog:'
         version: 6.50.0
@@ -771,14 +774,20 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
 
-  '@opendesignai/harness@0.7.0-alpha.4':
-    resolution: {integrity: sha512-TBy/hCi6ek+nXxktx5ZZLUdSN0//uZgFnR/R5XaDaaV0fNMNXdna3MykYDZGyReORf79PkZ8kCO81gbkv/2VSQ==}
+  '@opendesignai/harness@0.8.0-alpha.1':
+    resolution: {integrity: sha512-9YTXAOp1U1J0Y3+OR/Xh8tg6zHE4ywCLphs764eZXZRneUoDwT0JjSbB9NjUMSKMsoToSVofpdClh78AtLyYKA==}
     engines: {node: '>=22.18.0'}
     hasBin: true
     peerDependencies:
+      jscpd: '*'
+      knip: '*'
       oxlint: 1.96.0
       oxlint-tsgolint: 7.0.2009
     peerDependenciesMeta:
+      jscpd:
+        optional: true
+      knip:
+        optional: true
       oxlint-tsgolint:
         optional: true
 
@@ -2867,17 +2876,16 @@ snapshots:
       '@tybys/wasm-util': 0.10.5
     optional: true
 
-  '@opendesignai/harness@0.7.0-alpha.4(oxlint@1.96.0)':
+  '@opendesignai/harness@0.8.0-alpha.1(jscpd@5.4.3)(knip@6.50.0)(oxlint@1.96.0)':
     dependencies:
-      jscpd: 5.4.3
-      knip: 6.50.0
       oxc-parser: 0.160.0
       oxlint: 1.96.0
       semver: 7.8.6
       smol-toml: 1.9.1
       yaml: 2.9.1
-    transitivePeerDependencies:
-      - '@clack/prompts'
+    optionalDependencies:
+      jscpd: 5.4.3
+      knip: 6.50.0
 
   '@openfeature/core@1.12.0': {}
 
