@@ -7,9 +7,14 @@ ARG OD_APP_COMPOSITION
 ARG OD_MOTION_TARBALL
 ARG OD_MOTION_SOURCE
 ARG OD_TEST_REMOTE_HOST=0
+ARG OD_OGSD_GAME_HOST=0
 ARG OD_PLATFORM_SOURCE
 ENV OD_PLATFORM_SOURCE=$OD_PLATFORM_SOURCE
-RUN if [ "$OD_TEST_REMOTE_HOST" = "1" ]; then \
+RUN if [ "$OD_OGSD_GAME_HOST" = "1" ]; then \
+      test "$OD_TEST_REMOTE_HOST" = "0" && test "$OD_APP_COMPOSITION" != "1" && test -n "$OD_MOTION_TARBALL" && test -n "$OD_MOTION_SOURCE"; \
+    elif [ "$OD_OGSD_GAME_HOST" != "0" ]; then \
+      exit 1; \
+    elif [ "$OD_TEST_REMOTE_HOST" = "1" ]; then \
       test "$OD_APP_COMPOSITION" != "1" && test -n "$OD_MOTION_TARBALL" && test -n "$OD_MOTION_SOURCE"; \
     else \
       test "$OD_TEST_REMOTE_HOST" = "0"; \
@@ -19,7 +24,9 @@ RUN if [ "$OD_TEST_REMOTE_HOST" = "1" ]; then \
       node scripts/compose-apps.ts --out-dir /workspace/apps/shell/dist --registry-out /workspace/registry/products.json --symbols-dir /workspace/.compose/shell-symbols; \
     elif [ -n "$OD_MOTION_TARBALL" ]; then \
       set --; \
-      if [ "$OD_TEST_REMOTE_HOST" = "1" ]; then \
+      if [ "$OD_OGSD_GAME_HOST" = "1" ]; then \
+        set -- --mode remote --artifact .compose/ogsd-motion-release --source "$OD_MOTION_SOURCE"; \
+      elif [ "$OD_TEST_REMOTE_HOST" = "1" ]; then \
         set -- --mode remote --artifact .compose/test-motion-release --source "$OD_MOTION_SOURCE"; \
       fi; \
       pnpm compose:motion --tarball "$OD_MOTION_TARBALL" --symbols-dir /workspace/.compose/shell-symbols "$@" && \

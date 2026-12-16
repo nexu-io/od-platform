@@ -41,13 +41,19 @@ Check enforced CSP separately. Leave `OD_GAME_SIGNING_*` and `OD_GAME_MODEL_PREV
 
 ## Readiness and recovery
 
-1. Obtain a compatible remote-capable shell with the pinned Motion package and `.od-motion-host.json`.
-   A normal composed image lacks this file. The current [publication workflow](../.github/workflows/gateway-release.yml) couples remote builds to fixed Test registration.
-   An OGSD-only build needs a separately approved image source. Do not trigger a fixed Test publication for this window.
+1. After image publication approval, manually dispatch [Publish gateway image](../.github/workflows/publish-gateway-image.yml) on the reviewed main tip.
+   Set only `compose_motion=true` and `ogsd_game_host=true`. Asset archival must be required. Leave registration, bootstrap and fixed Test host inputs off.
+   The [OGSD workflow](../.github/workflows/ogsd-gateway.yml) composes the pinned Motion package, verifies the shared files, publishes a distinct OGSD tag, attests its digest and archives the immutable gateway assets.
+   It does not register or deploy anything. Normal main images still omit the host descriptor.
+   Record the digest, platform and Motion commits, descriptor SHA-256 and fingerprint from the successful run.
+   Verify provenance against `ogsd-gateway.yml` and use the same digest on both replicas.
 2. Pair the Game backend, original navigation changes and hashed locale files with the reviewed hosted build.
    Follow the [Test release process](test-app-release.md) for two approved compatible graphs, retaining source and builder SHAs, host fingerprints and rollback digests.
-   Only the registered branch tip is eligible for signing. Check every serving shell before activation.
-3. After the freeze and explicit Test approvals, use `--app game --game-test-partition game-mount-ogsd-bd3dd431` for status, activation and rollback.
+   Only the registered branch tip is eligible for signing.
+   Extract the entire `/app/shell` from each serving replica. Require both `.od-motion-host.json` hashes to match the build receipt.
+   Supply a separate `--host` for each extracted directory to check shared file bytes, platform capabilities and dependency ranges for both graphs.
+3. After the freeze and explicit Test approvals, use `--app game --environment test --game-test-partition game-mount-ogsd-bd3dd431 --registry <rendered-products.json>`
+   with `archive`, `status`, `activate` (including rollback) and `check-hosts`. Use the table and region above for pointer commands.
    Verify `test#game-mount-ogsd-bd3dd431` / `current` and the Game archive independently.
    Confirm the fourth-generation baseline with the flag off. During the window, avoid mixed responses across pods and verify version and generation on two fresh documents.
 4. For a bad graph, restore the retained release using the current generation. For routing or session failures, turn off the flag while keeping full-site forwarding.

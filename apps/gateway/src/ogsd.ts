@@ -1,7 +1,7 @@
 import { ogsdOrigin, ogsdBase, ogsdApi } from "../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import type { GatewayOptions } from "./app.ts";
-import type { PublishedRegistry } from "./registry.ts";
+import type { GatewayRegistry, PublishedRegistry } from "./registry.ts";
 import laneGame from "../../../registry/ogsd-game.json" with { type: "json" };
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 
@@ -29,6 +29,21 @@ export function activeOptions(options: GatewayOptions): GatewayOptions {
   return { ...options, registry: active };
 }
 
+export function matchesLaneRegistry(registry: GatewayRegistry) {
+  const { products, appDelivery, services, sharedSessionCookies } = registry;
+  return (
+    products.length === 2 &&
+    products.some((p) => p.name === GAME_PRODUCT && p.serviceUrl === laneGame.service) &&
+    products.some((p) => p.name === MOTION_PRODUCT && p.serviceUrl === laneGame.motion) &&
+    registry.gameTestPartition === laneGame.partition &&
+    !registry.motionDelivery &&
+    appDelivery?.length === 1 &&
+    appDelivery[0] === GAME_PRODUCT &&
+    sharedSessionCookies?.motion === "omm_session" &&
+    (!services || (services.product === "/motion-api" && services.auth === "/auth"))
+  );
+}
+
 export function checkLane(options: GatewayOptions, services: Map<string, string | undefined>) {
   const { mount, registry, shellHeaders } = options;
   if (!mount?.ogsdGame) {
@@ -45,13 +60,7 @@ export function checkLane(options: GatewayOptions, services: Map<string, string 
     options.localRouting ||
     mount.exitOrigin !== ogsdOrigin ||
     mount.gameService !== laneGame.service ||
-    services.get(GAME_PRODUCT) !== laneGame.service ||
-    services.get(MOTION_PRODUCT) !== laneGame.motion ||
-    registry.gameTestPartition !== laneGame.partition ||
-    registry.motionDelivery ||
-    registry.appDelivery?.length !== 1 ||
-    registry.appDelivery[0] !== GAME_PRODUCT ||
-    registry.sharedSessionCookies?.motion !== "omm_session" ||
+    !matchesLaneRegistry(registry) ||
     shellHeaders?.gameModelOrigin ||
     shellHeaders?.gameStorageOrigin !== laneGame.storage
   )
