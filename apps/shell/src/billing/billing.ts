@@ -33,6 +33,7 @@ type Product = { name?: string; trackingProduct: string };
 type Upgrade = { request: UpgradeRequest; product: Product; entryId: string };
 type Options = {
   ogsdGame?: boolean | undefined;
+  pairedGame?: boolean | undefined;
   exitToBilling?(): void;
   desktop?: DesktopHost | undefined;
   service: string | undefined;
@@ -259,6 +260,7 @@ export function createBilling(options: Options) {
         "The checkout URL does not belong to a configured billing origin",
       );
     }
+    if (options.ogsdGame && options.pairedGame === false) return hostOk({ opened: false });
     if (options.exitToBilling) {
       options.exitToBilling();
       return hostOk({ opened: true });

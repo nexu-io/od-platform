@@ -98,8 +98,14 @@ it.each(
     expect((await read(path, {}, "POST")).status).toBe(legacy);
     expect((await read(path, upgrade)).status).toBe(ws);
   }
-  for (const path of ["/api/game/games", productionGameShell + "/assets/a.js"]) {
-    expect((await read(path)).status).toBe(settings.game ? 503 : legacy);
+  for (const path of [
+    "/api/game/games",
+    "/api/game/account/billing",
+    productionGameShell + "/assets/a.js",
+  ]) {
+    const response = await read(path);
+    expect(response.status).toBe(settings.game ? 503 : legacy);
+    expect(response.body).toBe(!settings.game && settings.forward ? path : "");
     expect((await read(path, upgrade)).status).toBe(settings.game ? 400 : ws);
   }
   for (const path of ["/healthz", "/readyz"]) {

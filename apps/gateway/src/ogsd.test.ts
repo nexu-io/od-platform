@@ -293,15 +293,20 @@ it("rejects missing Game, invalid Motion cookies and unpaired publishing before 
     ["", 401],
     ["omm_session=peer", 401],
     ["om_session=owner; omm_session=", 401],
+    ["om_session=owner; omm_sso_session_0123456789abcdef=", 401],
+    ["om_session=owner; omm_session=a b", 400],
+    ["om_session=owner; omm_session=a,b", 400],
+    ["om_session=owner; omm_session", 400],
     ["om_session=owner; omm_session=a; omm_session=b", 400],
   ] as const)
     expect((await request(billing, "GET", { ...access, cookie })).status).toBe(status);
   expect((await request(ogsdApi + "/account/billing", "GET", gameOnly)).status).toBe(404);
   expect((await request(billing, "POST", gameOnly)).status).toBe(404);
-  for (const method of ["GET", "POST", "DELETE"])
-    expect(
-      (await request(ogsdDual + ogsdApi + "/web-publish/motion/a", method, gameOnly)).status,
-    ).toBe(401);
+  for (const product of ["motion", "design"]) {
+    const url = ogsdDual + ogsdApi + "/web-publish/" + product + "/a";
+    for (const method of ["GET", "POST", "DELETE"])
+      expect((await request(url, method, gameOnly)).status).toBe(401);
+  }
   expect(send).not.toHaveBeenCalled();
 });
 

@@ -1,4 +1,7 @@
-import { ogsdApi } from "../../../../registry/ogsd-game.ts";
+import { bindGameDocument } from "../session/ogsd.ts";
+import { productionOrigin } from "../../../../registry/production-site.ts";
+import { shellFetch } from "@opendesignai/shell-sdk";
+import { ogsdApi, ogsdBase, ogsdDual, ogsdOrigin } from "../../../../registry/ogsd-game.ts";
 import campaignFile from "../../../../registry/campaigns.json" with { type: "json" };
 import type { SessionAccount, TrackEvent } from "@opendesignai/contracts";
 import { afterEach, expect, it, vi } from "vitest";
@@ -25,12 +28,14 @@ afterEach(() => {
 function fixture({
   state = "signed-in",
   frame = false,
+  mountedGame = false,
   desktop = false,
   campaigns = createCampaignAttribution(),
   pricing = pricingOrigin + "/pricing/",
 }: {
   state?: SessionAccount["state"];
   frame?: boolean;
+  mountedGame?: boolean;
   desktop?: boolean;
   campaigns?: ReturnType<typeof createCampaignAttribution>;
   pricing?: string;
@@ -64,7 +69,8 @@ function fixture({
     }),
   }).shell;
   const session = createSession({
-    product: undefined,
+    product: mountedGame ? ogsdApi : undefined,
+    ogsdGame: mountedGame,
     auth: "/auth",
     pricing,
     locale: "zh-CN",
@@ -85,8 +91,10 @@ function fixture({
     billing: { available: true, plan: "plus" },
     appUserId: "fixture-user",
   };
-  vi.spyOn(session, "snapshot").mockReturnValue(view);
-  vi.spyOn(session, "getAccount").mockImplementation(async () => view.account);
+  if (!mountedGame) {
+    vi.spyOn(session, "snapshot").mockReturnValue(view);
+    vi.spyOn(session, "getAccount").mockImplementation(async () => view.account);
+  }
   const track = vi.fn<(product: string, event: TrackEvent) => void>();
   const options: Parameters<typeof createBilling>[0] = {
     desktop: desktop
@@ -940,24 +948,70 @@ it("verifies OGSD billing before leaving the reserved tab and again on return", 
   );
 });
 
-it("reads current OGSD billing on the first Game mount and after remounting", async () => {
-  const { options } = fixture();
-  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
+function boundGame(origin: string, pairedGame?: boolean) {
+  const pricing = "/settings/subscription";
+  const { options, open, assign } = fixture({ pricing, mountedGame: true });
+  const url = new URL(ogsdBase, origin);
+  vi.stubGlobal("location", { origin, pathname: url.pathname, assign });
+  vi.stubGlobal("document", { baseURI: url.href, querySelector: () => null });
+  bindGameDocument(options.session, document, pairedGame);
+  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true, pairedGame });
   const send = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", send);
-  for (const balance of ["12", "10"]) {
-    const mounted = createProductBridge(game.name, [billing.provider(game, () => true)]);
-    const quota = { remainingPercent: 50, resetsAt: null };
-    send.mockResolvedValueOnce(
-      Response.json({
-        billing: { plan: "team", balanceUsd: balance, quota: { ...quota, kind: "5h" } },
-      }),
-    );
-    await expect(mounted.bridge.invoke("billing@1", "getSummary", {})).resolves.toEqual({
-      ok: true,
-      data: { available: true, plan: "team", balance, quota: { ...quota, window: "5h" } },
+  send.mockResolvedValueOnce(
+    Response.json({
+      authenticated: true,
+      user: { id: "user 1" },
+      activeWorkspace: { id: "team/A", name: "A", role: "owner" },
+    }),
+  );
+  return { billing, pricing, send, open, assign, session: options.session };
+}
+
+it.each([
+  [ogsdOrigin, undefined],
+  [productionOrigin, true],
+  [productionOrigin, false],
+] as const)(
+  "binds Game billing on mount and remount at %s (paired %s)",
+  async (origin, pairedGame) => {
+    const { billing, send } = boundGame(origin, pairedGame);
+    for (const balance of ["12", "10"]) {
+      const mounted = createProductBridge(game.name, [billing.provider(game, () => true)]);
+      const quota = { remainingPercent: 50, resetsAt: null };
+      send.mockResolvedValueOnce(
+        Response.json({
+          billing: { plan: "team", balanceUsd: balance, quota: { ...quota, kind: "5h" } },
+        }),
+      );
+      await expect(mounted.bridge.invoke("billing@1", "getSummary", {})).resolves.toEqual({
+        ok: true,
+        data: { available: true, plan: "team", balance, quota: { ...quota, window: "5h" } },
+      });
+      const [input, init] = send.mock.calls.at(-1)!;
+      expect(new URL(String(input), origin).href).toBe(
+        origin + (pairedGame === false ? "" : ogsdDual) + ogsdApi + "/account/billing",
+      );
+      const headers = new Headers(init?.headers);
+      expect(headers.get("x-od-game-user")).toBe("user%201");
+      expect(headers.get("x-od-game-workspace")).toBe("team%2FA");
+      mounted.close();
+    }
+    expect(send).toHaveBeenCalledTimes(3);
+  },
+);
+
+it("blocks standalone Game checkout, billing writes and cross-product publishing", async () => {
+  const { billing, pricing, send, open, assign, session } = boundGame(productionOrigin, false);
+  await session.getAccount();
+  expect(await billing.openCheckout({ url: pricing }, game)).toMatchObject({
+    data: { opened: false },
+  });
+  expect(open).not.toHaveBeenCalled();
+  expect(assign).not.toHaveBeenCalled();
+  for (const path of ["/account/billing", "/web-publish/motion/a", "/web-publish/design/a"])
+    await expect(shellFetch(ogsdApi + path, { method: "POST" })).rejects.toMatchObject({
+      name: "AbortError",
     });
-    mounted.close();
-  }
-  expect(send.mock.calls.map(([url]) => url)).toEqual(Array(2).fill(ogsdApi + "/account/billing"));
+  expect(send).toHaveBeenCalledOnce();
 });
