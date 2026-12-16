@@ -36,7 +36,34 @@ function route(url: URL, method: string, paired: boolean) {
   if (method === "GET" && path === "/account/summary") return summary;
   if (method === "POST" && path === "/account/workspaces/switch") return "/motion-api" + path;
   if (/^\/(?:model-catalog|games\/model-preview-ticket)(?:\/|$)/u.test(path)) return;
+  if (method === "GET" && !path.startsWith("/games/locales/")) {
+    const image = playImagePath.exec(path);
+    if (image)
+      return {
+        target: "/cloud-api" + path,
+        type: "image/" + (image[1] === "jpg" ? "jpeg" : image[1]),
+      };
+  }
   return gameTarget(url, method);
+}
+
+const playImagePath =
+  /^\/games\/[\w~-]+\/play\/(?:~t\/[\w-]+(?:\.[\w-]+)?\/)?(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(webp|png|jpe?g|gif|avif)$/u;
+
+async function playImage(response: Response, type: string) {
+  const media = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (response.status !== 200 || media !== type || response.headers.has("location")) {
+    await response.body?.cancel();
+    return failure(response.status >= 400 ? response.status : 502);
+  }
+  return new Response(response.body, {
+    headers: {
+      "content-type": type,
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+    },
+  });
 }
 
 async function checkedResponse(
@@ -95,8 +122,10 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           )))
     )
       return failure(403);
-    const target = route(url, method, paired);
-    if (!target) return failure(404);
+    const operation = route(url, method, paired);
+    if (!operation) return failure(404);
+    const { target, type } =
+      typeof operation === "string" ? { target: operation, type: undefined } : operation;
     const dual = paired && dualGamePath(url.pathname);
     const locale = target.startsWith("/cloud-api/games/locales/");
     const write = method !== "GET" && method !== "HEAD";
@@ -112,6 +141,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     if (!game || (dual && !motion)) return failure(400);
     const anonymous =
       locale ||
+      (type && !game.present) ||
       (!write &&
         allowsGuest(method, target, { hasGame: game.present, hasMotion: false }, url.searchParams));
     const deadline = new AbortController();
@@ -179,6 +209,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           ...(body && { body, duplex: "half" }),
         }),
       );
+      if (type) return await playImage(response, type);
       return await checkedResponse(
         response,
         target,

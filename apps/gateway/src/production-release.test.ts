@@ -315,6 +315,26 @@ it("disables paired routes when Motion cannot start and keeps signed Game availa
   expect(page.body).toContain('"pairedGame":false');
 });
 
+it.each([false, true])(
+  "relays only read-only Game play images with Motion enabled %s",
+  async (motion) => {
+    using temp = tempDirectory("od-play-");
+    const { mounted } = await deliveryFixture(temp.path);
+    const send = vi.fn<(req: Request) => Promise<Response>>(
+      async () => new Response("image", { headers: { "content-type": "image/webp" } }),
+    );
+    using fixture = await productionFixture({ ...allRoutes, motion }, { ...mounted, fetch: send });
+    const path = "/games/g/play/~t/fixture.sig/themes/space.webp";
+    const response = await fixture.read("/api/game" + path);
+    expect(response.status).toBe(200);
+    expect(response.body).toBe("image");
+    expect(response.headers["content-type"]).toBe("image/webp");
+    expect(send.mock.lastCall?.[0].url).toBe(services.service + "/cloud-api" + path);
+    expect((await fixture.read("/api/game" + path, signedIn, "POST")).status).toBe(404);
+    expect(send).toHaveBeenCalledTimes(1);
+  },
+);
+
 const gameBilling = "/api/game/account/billing";
 const pairedBilling = "/motion/_shell/game" + gameBilling;
 const gameOnly = { ...signedIn, cookie: "om_session=game" };

@@ -933,6 +933,7 @@ it("only dispatches the mounted asset tool and its supported GUI actions", async
 });
 
 it.each([
+  ["GET", "games/g1/play/cover.webp"],
   ["GET", "super-agent/uploads/u1"],
   ["GET", "super-agent/uploads/u1?format=json&download=1"],
   ["GET", "super-agent/file-content?raw=0&raw=1"],

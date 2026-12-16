@@ -40,8 +40,12 @@ function fixture(
     return reply(request);
   });
   const app = createGateway({ ...options, fetch: send });
-  const request = (path: string, method = "GET", headers: Record<string, string> = access) =>
-    app.request(ogsdOrigin + path, { method, headers });
+  const request = (
+    path: string,
+    method = "GET",
+    headers: Record<string, string> = access,
+    body?: string,
+  ) => app.request(ogsdOrigin + path, { method, headers, ...(body && { body }) });
   return { request, send };
 }
 
@@ -100,6 +104,8 @@ it("keeps legacy routes, raw static targets and sibling API segments upstream", 
     "/api/games",
     "/studios/gamepad",
     "/studios/game/app.css",
+    "/auth/upgrade-handoff?targetPath=/pricing",
+    "/mcp",
     "/__od/releases/game/file",
   ])
     expect(gameFullSiteRoute(path, mount)).toBe("upstream");
@@ -239,6 +245,137 @@ it("pins upload and preview origins and reads immutable dictionaries anonymously
     url: laneGame.preview + "/cloud-api/games/a/play/index.html?t=demo",
   });
   expect((await request(ogsdApi + "/super-agent/uploads/tickets", "POST")).status).toBe(200);
+});
+
+const play = "/api/game/games/lantern-hop/play/";
+const signed = "~t/om_gpt_fixture.signature/";
+
+it("streams nested template images without cookies and private covers with only the verified Game session", async () => {
+  const bytes = new Uint8Array([0, 128, 255]);
+  const { request, send } = fixture(
+    undefined,
+    () =>
+      new Response(bytes, {
+        headers: {
+          "content-type": "image/webp",
+          "set-cookie": "om_session=other",
+          "access-control-allow-origin": "*",
+          "cache-control": "public",
+        },
+      }),
+  );
+  for (const [file, headers] of [
+    [signed + "themes/original.webp?rev=1&v=a%2Fb", {}],
+    [signed + "assets/fox.webp", { cookie: "omm_session=peer" }],
+    [signed + "heroes/h0.webp", access],
+    ["cover.webp", access],
+  ] as const) {
+    send.mockClear();
+    const response = await request(play + file, "GET", headers);
+    expect(response.status).toBe(200);
+    expect(await response.bytes()).toEqual(bytes);
+    expect(response.headers.get("content-type")).toBe("image/webp");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(response.headers.has("access-control-allow-origin")).toBe(false);
+    const upstream = send.mock.lastCall?.[0];
+    expect(upstream?.url).toBe(laneGame.service + "/cloud-api/games/lantern-hop/play/" + file);
+    expect(upstream?.headers.get("cookie")).toBe(headers === access ? "om_session=owner" : null);
+    expect(send).toHaveBeenCalledTimes(headers === access ? 2 : 1);
+  }
+});
+
+it("keeps executable previews, noncanonical play paths and non-GET requests out of the image relay", async () => {
+  const { request, send } = fixture();
+  for (const name of [
+    "index.html",
+    "game.js",
+    "icon.svg",
+    "data.json",
+    "~t/a.webp",
+    "a//b.webp",
+    "a%2fb.webp",
+    "a%252fb.webp",
+    "a%5cb.webp",
+  ])
+    expect((await request(play + name)).status).toBe(404);
+  for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE"])
+    expect((await request(play + signed + "cover.webp", method)).status).toBe(404);
+  for (const file of [
+    "../cover.webp",
+    "%2e%2e/cover.webp",
+    "a%2Fb.webp",
+    "a%252fb.webp",
+    "a\\b.webp",
+  ])
+    expect(gameFullSiteRoute(play + file, mount)).toBe("invalid");
+  expect((await request(play + "cover.webp", "GET", { origin: "https://other" })).status).toBe(403);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("fails closed on invalid preview media, redirects and expired sessions", async () => {
+  const { request, send } = fixture();
+  for (const type of ["text/html", "image/svg+xml", "image/png", "application/json"]) {
+    send.mockResolvedValueOnce(new Response("unexpected", { headers: { "content-type": type } }));
+    expect((await request(play + "cover.webp", "GET", {})).status).toBe(502);
+  }
+  send.mockResolvedValueOnce(Response.redirect("https://other.invalid"));
+  expect((await request(play + "cover.webp", "GET", {})).status).toBe(502);
+  send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  expect((await request(play + "cover.webp", "GET", {})).status).toBe(403);
+  send.mockClear();
+  send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  expect((await request(play + "cover.webp")).status).toBe(401);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("preserves turn JSON and delivers chat and tool patches as separate SSE frames", async () => {
+  const channel = new TransformStream<Uint8Array, Uint8Array>();
+  const { request, send } = fixture(undefined, (req) =>
+    req.method === "POST"
+      ? Response.json({ conversation: {} })
+      : new Response(channel.readable, {
+          headers: { "content-type": "text/event-stream; charset=utf-8" },
+        }),
+  );
+  const chat = "/api/game/super-agent/chats/c1/";
+  const body = '{"studio":"game", "prompt":"read project"}';
+  const turn = await request(
+    chat + "turn",
+    "POST",
+    { ...access, "content-type": "application/json" },
+    body,
+  );
+  expect(turn.status).toBe(200);
+  const posted = send.mock.lastCall?.[0];
+  expect(posted?.url).toBe(laneGame.service + "/cloud-api/super-agent/chats/c1/turn");
+  expect(posted?.headers.get("content-type")).toBe("application/json");
+  expect(await posted?.text()).toBe(body);
+  const response = await request(chat + "events", "GET", {
+    ...access,
+    accept: "text/event-stream",
+    "last-event-id": "9",
+  });
+  const events = send.mock.lastCall?.[0];
+  expect(events?.url).toBe(laneGame.service + "/cloud-api/super-agent/chats/c1/events");
+  expect(events?.headers.get("accept")).toBe("text/event-stream");
+  expect(events?.headers.get("last-event-id")).toBe("9");
+  expect(events?.headers.get("cookie")).toBe("om_session=owner");
+  const writer = channel.writable.getWriter();
+  const reader = response.body!.getReader();
+  for (const frame of [
+    "id: 10\nevent: chat\ndata: {}\n\n",
+    'id: 11\nevent: chat-patch\ndata: {"base":"10","tool":"opendesign_project_read"}\n\n',
+  ]) {
+    const bytes = new TextEncoder().encode(frame);
+    const write = writer.write(bytes);
+    expect((await reader.read()).value).toEqual(bytes);
+    await write;
+  }
+  await writer.close();
+  expect((await reader.read()).done).toBe(true);
 });
 
 const billing = ogsdDual + ogsdApi + "/account/billing";
