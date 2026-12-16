@@ -1,0 +1,302 @@
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { ogsdApi, ogsdBase, ogsdDual, ogsdOrigin } from "../../../registry/ogsd-game.ts";
+import { motionMount } from "../../../registry/shell-mount.ts";
+import {
+  artifact,
+  body,
+  documentHost,
+  payload,
+} from "../../../scripts/lib/motion-release-fixture.ts";
+import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
+import { createGateway, type GatewayOptions } from "./app.ts";
+import { readMotionMount } from "./env.ts";
+import { gameFullSiteRoute } from "./game-full-site-route.ts";
+import { gamePointerApp, mountedReader } from "./game-mount.ts";
+import { laneGame } from "./ogsd.ts";
+import { initialPointer } from "./pointers/model.ts";
+import { parseRegistry } from "./registry.ts";
+
+const mount = {
+  ...motionMount,
+  exitOrigin: ogsdOrigin,
+  gameService: laneGame.service,
+  ogsdGame: true,
+};
+const registry = parseRegistry(
+  JSON.stringify({
+    products: [
+      { name: "motion", serviceUrl: laneGame.motion },
+      { name: "game", serviceUrl: laneGame.service },
+    ],
+    sharedSessionCookies: { motion: "omm_session" },
+    appDelivery: ["game"],
+    gameTestPartition: laneGame.partition,
+  }),
+);
+const initial = initialPointer({ app: "game", environment: "test" });
+const options = {
+  deployment: "test",
+  registry,
+  mount,
+  shellDir: "unused",
+  appStore: "unused",
+  shellHeaders: {
+    gameStorageOrigin: laneGame.storage,
+    reportShellCsp: true,
+    preconnectOrigins: [],
+    originAgentCluster: false,
+  },
+  appPointers: new Map([["game", async () => initial]]),
+  responseHeaderHosts: new Set([new URL(ogsdOrigin).host]),
+} satisfies GatewayOptions;
+const access = {
+  origin: ogsdOrigin,
+  cookie: "om_session=owner; omm_session=peer; preference=a",
+  "x-od-game-user": "owner",
+  "x-od-game-workspace": "local",
+  "x-workspace-id": "override",
+  authorization: "ignored",
+};
+const identity = (id: string, appUserId = "same", externalWorkspaceId = "shared") => ({
+  authenticated: true,
+  authMode: "oidc",
+  authMethod: "session_cookie",
+  user: { id, appUserId },
+  role: "owner",
+  activeWorkspaceId: id === "owner" ? "local" : "different",
+  workspaces: [{ id: id === "owner" ? "local" : "different", name: "test", externalWorkspaceId }],
+});
+const id = "ba630373-140d-4b5a-b314-0730212276a0";
+function fixture(
+  peer = identity("peer"),
+  reply = (request: Request) => Response.json({ path: request.url }),
+) {
+  const send = vi.fn<(request: Request) => Promise<Response>>(async (request: Request) => {
+    if (request.url === laneGame.service + "/auth/me") return Response.json(identity("owner"));
+    if (request.url === laneGame.motion + "/auth/me") return Response.json(peer);
+    return reply(request);
+  });
+  const app = createGateway({ ...options, fetch: send });
+  const request = (path: string, method = "GET", headers: Record<string, string> = access) =>
+    app.request(ogsdOrigin + path, { method, headers });
+  return { request, send };
+}
+
+afterEach(() => vi.unstubAllEnvs());
+
+it("requires the exact Test lane, service pair, session namespace, storage and isolated partition", () => {
+  for (const changed of [
+    { deployment: "production" },
+    { mount: { ...mount, ogsdGame: false, exitOrigin: "https://other" } },
+    { mount: { ...mount, exitOrigin: "https://example.org" } },
+    { mount: { ...mount, gameService: "http://other" } },
+    { registry: { ...registry, gameTestPartition: "game-mount-1214" } },
+    { registry: { ...registry, sharedSessionCookies: { motion: "om_session" } } },
+    {
+      registry: {
+        ...registry,
+        products: registry.products.map((p) => ({ ...p, serviceUrl: "http://other" })),
+      },
+    },
+    { shellHeaders: { ...options.shellHeaders, gameStorageOrigin: "https://other" } },
+    { shellHeaders: { ...options.shellHeaders, gameModelOrigin: "https://other" } },
+  ])
+    expect(() => createGateway({ ...options, ...changed })).toThrow(/OGSD|fixed Test/u);
+  expect(() =>
+    parseRegistry(JSON.stringify({ ...registry, gameTestPartition: "game-mount-1214" })),
+  ).toThrow(/gameTestPartition/u);
+  vi.stubEnv("OD_OGSD_GAME_MOUNT", "1");
+  expect(() => readMotionMount()).toThrow(/OGSD/u);
+  vi.stubEnv("OD_OGSD_GAME_MOUNT", "yes");
+  expect(() => readMotionMount()).toThrow(/OD_OGSD_GAME_MOUNT/u);
+});
+
+it("restores the Motion-only registry on a flag-only rollback without reading a staged pointer", async () => {
+  const read = vi.fn<() => Promise<typeof initial>>(async () => initial);
+  const app = createGateway({
+    ...options,
+    mount: { ...mount, ogsdGame: false },
+    appPointers: new Map([["game", read]]),
+  });
+  const published = await app.request(ogsdOrigin + "/motion/_shell/__od/registry");
+  expect(await published.json()).toMatchObject({ products: [{ name: "motion" }] });
+  for (const path of [ogsdBase, ogsdApi + "/games", ogsdDual + ogsdApi + "/account/billing"])
+    expect((await app.request(ogsdOrigin + path)).status).toBe(404);
+  expect(read).not.toHaveBeenCalled();
+  expect(registry.products).toHaveLength(2);
+});
+
+it("keeps legacy routes, raw static targets and sibling API segments upstream", () => {
+  for (const path of [
+    "/?page=game",
+    "/game",
+    "/auth/login",
+    "/motion-api/games",
+    "/cloud-api/games",
+    "/assets/x.js",
+    "/api/games",
+    "/studios/gamepad",
+    "/studios/game/app.css",
+    "/__od/releases/game/file",
+  ])
+    expect(gameFullSiteRoute(path, mount)).toBe("upstream");
+  for (const path of [
+    ogsdBase,
+    ogsdBase + "/explore",
+    ogsdBase + "/editor/a",
+    ogsdBase + "/play/1",
+    ogsdApi + "/games",
+  ])
+    expect(gameFullSiteRoute(path, mount)).toBe("studio");
+  for (const path of [
+    "/API/game/games",
+    "/api%2fgame/games",
+    "/studios/game/../game",
+    "/studios%2Fgame",
+  ])
+    expect(gameFullSiteRoute(path, mount)).toBe("invalid");
+});
+
+it("binds the Game document and its graph alone, leaving Motion up during a pointer outage", async () => {
+  using dir = tempDirectory("ogsd-");
+  const shellDir = join(dir.path, "shell");
+  const fingerprint = await documentHost(shellDir);
+  const { version } = await artifact(join(dir.path, "game", "releases"), {
+    ...body,
+    manifest: { ...body.manifest, name: "game" },
+  });
+  const key = gamePointerApp(
+    "game",
+    laneGame.partition,
+    "test",
+    "refly-test-od-release-pointers",
+    "us-east-1",
+  );
+  expect(key).toBe("game-mount-ogsd-bd3dd431");
+  const read = vi.fn<() => Promise<typeof initial>>(async () => ({
+    ...initial,
+    app: key,
+    generation: 3,
+    stable: version,
+    hostFingerprint: [fingerprint],
+  }));
+  const gateway = () =>
+    createGateway({
+      ...options,
+      shellDir,
+      appStore: dir.path,
+      appPointers: new Map([["game", mountedReader("game", key, read)]]),
+    });
+  const app = gateway();
+  const page = (path: string, instance = app) =>
+    instance.request(ogsdOrigin + path, { headers: { accept: "text/html" } });
+  const motion = await (await page("/motion")).text();
+  expect(read).not.toHaveBeenCalled();
+  expect(motion).not.toContain(laneGame.preview);
+  const response = await page(ogsdBase + "/editor/demo");
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const entry = "/motion/_shell/__od/releases/game/" + version + "/App.js";
+  expect(html).toContain(entry);
+  expect(html).toContain(laneGame.preview);
+  expect(html).not.toContain(laneGame.service);
+  expect(html).not.toContain("omm_session");
+  const csp = response.headers.get("content-security-policy-report-only");
+  expect(csp).toContain("frame-src " + laneGame.preview);
+  expect(csp).toContain("connect-src 'self' " + laneGame.storage);
+  expect(await (await app.request(ogsdOrigin + entry)).text()).toBe(payload);
+  const published = await (await page("/motion/_shell/__od/registry")).text();
+  expect(published).not.toContain('"game"');
+  read.mockRejectedValue(new Error("unavailable"));
+  const failed = gateway();
+  expect((await page(ogsdBase, failed)).status).toBe(503);
+  expect(await (await page("/motion", failed)).text()).toBe(motion);
+});
+
+it("forwards only allowlisted Game operations using the verified session", async () => {
+  const { request, send } = fixture();
+  for (const [path, method] of [
+    ["games/a/tuning/draft", "PUT"],
+    ["super-agent/uploads/tickets", "POST"],
+    ["super-agent/uploads/" + id + "/confirm", "POST"],
+  ] as const) {
+    const res = await request(ogsdApi + "/" + path, method);
+    expect(res.status).toBe(path.endsWith("tickets") ? 502 : 200);
+    const req = send.mock.calls.at(-1)?.[0];
+    expect(req?.url).toBe(laneGame.service + "/cloud-api/" + path);
+    expect(req?.headers.get("cookie")).toBe("om_session=owner");
+    expect(req?.headers.get("authorization")).toBeNull();
+    expect(req?.headers.get("x-workspace-id")).toBeNull();
+  }
+  const save = ogsdApi + "/games/a/tuning/draft";
+  expect((await request(save, "PUT", { ...access, origin: "https://other" })).status).toBe(403);
+  expect((await request(save, "PUT", { origin: ogsdOrigin })).status).toBe(401);
+  expect((await request(save, "PUT", { ...access, "x-od-game-user": "previous" })).status).toBe(
+    403,
+  );
+  expect((await request(save, "PUT", { ...access, "x-od-game-workspace": "old" })).status).toBe(
+    403,
+  );
+  expect((await request(save, "POST")).status).toBe(404);
+  expect((await request(ogsdApi + "/games/model-preview-ticket", "POST")).status).toBe(404);
+  expect((await request(ogsdApi + "/web-publish/motion/a", "POST")).status).toBe(404);
+});
+
+it("pins upload and preview origins and reads immutable dictionaries anonymously", async () => {
+  const { request, send } = fixture(undefined, (req) => {
+    if (req.url.endsWith("preview-url"))
+      return Response.json({
+        url: laneGame.preview + "/motion-api/games/a/play/index.html?t=demo",
+      });
+    if (req.url.endsWith("tickets"))
+      return Response.json({
+        uploadId: id,
+        uploadUrl: laneGame.storage + laneGame.bucket + "test",
+      });
+    return Response.json(
+      { ok: true },
+      { headers: { "cache-control": "public, max-age=31536000, immutable" } },
+    );
+  });
+  const dictionary = await request(ogsdApi + "/games/locales/" + "a".repeat(64) + ".json");
+  expect(dictionary.headers.get("cache-control")).toContain("immutable");
+  expect(send.mock.calls[0]?.[0].headers.has("cookie")).toBe(false);
+  expect(await (await request(ogsdApi + "/games/a/preview-url")).json()).toEqual({
+    url: laneGame.preview + "/cloud-api/games/a/play/index.html?t=demo",
+  });
+  expect((await request(ogsdApi + "/super-agent/uploads/tickets", "POST")).status).toBe(200);
+});
+
+it("requires both sessions on every controlled operation, comparing external identities", async () => {
+  for (const [peer, code] of [
+    [identity("peer", "other"), "account_mismatch"],
+    [identity("peer", "same", "other"), "workspace_mismatch"],
+    [identity("peer"), undefined],
+  ] as const) {
+    const { request, send } = fixture(peer);
+    for (const [path, method] of [
+      ["account/billing", "GET"],
+      ["web-publish/motion/a", "POST"],
+    ] as const) {
+      const url = ogsdDual + ogsdApi + "/" + path;
+      expect((await request(url, method, { ...access, cookie: "om_session=owner" })).status).toBe(
+        401,
+      );
+      const result = await request(url, method);
+      expect(result.status).toBe(code ? 403 : 200);
+      expect(await result.json()).toMatchObject(
+        code
+          ? { code }
+          : {
+              path:
+                laneGame.service +
+                (method === "GET"
+                  ? "/motion-api/account/summary"
+                  : "/cloud-api/web-publish/motion/a"),
+            },
+      );
+    }
+    expect(send.mock.calls.filter(([r]) => r.url.endsWith("/auth/me"))).toHaveLength(4);
+  }
+});

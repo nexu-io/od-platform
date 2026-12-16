@@ -1,3 +1,4 @@
+import { gameStudioPath, ogsdApi, ogsdDual } from "../../../registry/ogsd-game.ts";
 import { observeMount } from "./request-observation.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import type { HttpBindings } from "@hono/node-server";
@@ -162,6 +163,16 @@ export function mountedGateway(app: Gateway, mount: MotionMount): Gateway {
     const rawPath = c.env?.incoming?.url?.split("?", 1)[0];
     if (rawPath && rawPath !== path && (service || under(rawPath, mount.servicePrefix)))
       return c.notFound();
+    if (
+      mount.ogsdGame &&
+      (gameStudioPath(path) ||
+        path.startsWith(ogsdApi + "/") ||
+        path.startsWith(ogsdDual + ogsdApi + "/"))
+    ) {
+      if (url.host !== new URL(mount.exitOrigin).host || (rawPath && rawPath !== path))
+        return c.notFound();
+      return app.fetch(request, c.env);
+    }
     if (service) {
       const invalid = invalidServicePath(service);
       if (invalid) return invalid;

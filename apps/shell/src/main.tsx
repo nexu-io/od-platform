@@ -19,6 +19,7 @@ import { motionExit } from "./routing/motion.ts";
 import { createNavigation } from "./routing/navigation.ts";
 import { watchReleaseMismatch } from "./routing/release.ts";
 import { createShell } from "./shell.ts";
+import { bindGameDocument } from "./session/ogsd.ts";
 import { markStartup } from "./startup-timing.ts";
 import { installShellTelemetry } from "./tracking/shell-events.ts";
 import { chunkReloadNotice } from "./ui/chunk-reload-notice.ts";
@@ -82,7 +83,10 @@ const shell = createShell({
           packageLoader(packageProducts),
         ]
       : [
-          remoteLoader(document, registry?.mount?.shellAssetPrefix),
+          remoteLoader(
+            document,
+            registry?.ogsdGame ? shellAssetBase : registry?.mount?.shellAssetPrefix,
+          ),
           packageLoader(packageProducts),
           gameFixtureLoader,
         ],
@@ -106,6 +110,7 @@ const shell = createShell({
   defaultTitle: document.title,
   storage,
 });
+if (registry?.ogsdGame) bindGameDocument(shell.session, document);
 markStartup("registry-ready");
 telemetry = installShellTelemetry(shell);
 const stopConsent = desktop && syncDesktopConsent(desktop, shell.tracking);
@@ -131,12 +136,13 @@ await shell.i18n.loadMessages();
 markStartup("locale-end");
 if (!shell.mount) {
   if (shell.session.configured) shell.session.start();
-  shell.startBilling();
+  if (!registry?.ogsdGame) shell.startBilling();
 }
 const router = createShellRouter(shell, registry !== undefined);
 shell.navigation = createNavigation({
   router,
   mount: shell.mount,
+  ogsdGame: registry?.ogsdGame,
   history,
   sessions: shell.sessions,
   guards: shell.guards,

@@ -3,6 +3,7 @@ import {
   GAME_FIXTURE_FEATURE,
   GAME_FIXTURE_ORIGIN,
 } from "../../../registry/game-fixture.ts";
+import { laneGame } from "./ogsd.ts";
 import type { MotionMount } from "./motion-mount.ts";
 import { fixedGame, GAME_PARTITION, GAME_TEST_SERVICE } from "./game-mount.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
@@ -202,7 +203,9 @@ export function validateRegistry(value: unknown): string[] {
         (entry: unknown) =>
           isObject(entry) &&
           entry.name === GAME_PRODUCT &&
-          (entry.serviceUrl === GAME_TEST_SERVICE || entry.serviceUrl === fixedGame),
+          (value.gameTestPartition === laneGame.partition
+            ? entry.serviceUrl === laneGame.service
+            : entry.serviceUrl === GAME_TEST_SERVICE || entry.serviceUrl === fixedGame),
       ))
   )
     problems.push("gameTestPartition requires isolated fixed Test Game delivery");

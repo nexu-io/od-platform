@@ -1,5 +1,5 @@
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
-import { isProductRoute } from "@opendesignai/contracts";
+import { isInAppPath, isProductRoute } from "@opendesignai/contracts";
 /**
  * How the shell moves between products and its own pages without two routers fighting over
  * one history (B2 risk 1; findings in docs/shell.md). Rules:
@@ -15,6 +15,7 @@ import { isProductRoute } from "@opendesignai/contracts";
  *    `history.go(0)`, a reload.
  * 3. Before a product is left the shell emits `leaveRequested`, then honours its leave guard.
  */
+import { gameStudioPath } from "../../../../registry/ogsd-game.ts";
 import type { MotionMount } from "../../../../registry/shell-mount.ts";
 import { motionExit } from "./motion.ts";
 import type { LeaveGuards } from "./leave.ts";
@@ -36,6 +37,7 @@ export interface ShellNavigation {
 }
 
 export interface NavigationOptions {
+  ogsdGame?: boolean | undefined;
   mount?: MotionMount | undefined;
   router: { navigate(to: string, options?: { replace?: boolean }): Promise<void> };
   history: HistoryCoordinator;
@@ -106,12 +108,15 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
 
   const navigate: ShellNavigation["navigate"] = (to, { replace = false, onNavigated } = {}) => {
     if (busy) return;
-    to = destination(new URL(to, "https://shell.invalid")) ?? to;
+    if (options.ogsdGame && !isInAppPath(to)) return;
+    const outside =
+      options.ogsdGame && !gameStudioPath(new URL(to, "https://shell.invalid").pathname);
+    if (!outside) to = destination(new URL(to, "https://shell.invalid")) ?? to;
     const mounted = sessions.mounted();
     const before = history.href();
     const from =
       mounted && owner(new URL(before, "https://shell.invalid")) === mounted ? mounted : null;
-    const exit = options.mount && motionExit(options.mount, to, before);
+    const exit = outside ? to : options.mount && motionExit(options.mount, to, before);
     const target = exit ? null : productOf(to);
     busy = true;
     void (async () => {

@@ -33,6 +33,7 @@ import type { ReleaseAudience } from "./pointers/model.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
+import { laneGame } from "./ogsd.ts";
 import { shellCsp, withGameOrigins } from "./shell-csp.ts";
 import { isVersionedModelBookmark } from "./request-routes.ts";
 import { noteGatewayRoute } from "./request-observation.ts";
@@ -188,7 +189,9 @@ export function serveShell<E extends Env>(
     if (!notFound) noteGatewayRoute(c, isIndex ? "shell.document" : "shell.asset");
     const startup = isIndex && !notFound ? resolveShellFile(rootDir, STARTUP_ASSET) : undefined;
     const gameDocument =
-      !notFound && registry.gameTestOidc && (redirect?.product ?? direct) === GAME_PRODUCT;
+      !notFound &&
+      (registry.ogsdGame || registry.gameTestOidc) &&
+      (redirect?.product ?? direct) === GAME_PRODUCT;
     const csp = isIndex && headers?.reportShellCsp ? shellCsp(gameDocument) : undefined;
     let rendered;
     if (isIndex && location) {
@@ -237,7 +240,7 @@ export function serveShell<E extends Env>(
       const document = showPreview
         ? rendered.html.replace(
             "</head>",
-            `<meta name="${mount.previewMeta}" content="${registry.gameTestOidc ? mount.fixedPreviewOrigin : mount.previewOrigin}"></head>`,
+            `<meta name="${mount.previewMeta}" content="${registry.ogsdGame ? laneGame.preview : registry.gameTestOidc ? mount.fixedPreviewOrigin : mount.previewOrigin}"></head>`,
           )
         : rendered.html;
       const html = withReleaseMeta(document, headers?.releaseId);
@@ -274,7 +277,12 @@ export function serveShell<E extends Env>(
           if (gameDocument && policy) {
             response.headers.set(
               report,
-              withGameOrigins(policy, headers.gameModelOrigin, headers.gameStorageOrigin),
+              withGameOrigins(
+                policy,
+                headers.gameModelOrigin,
+                headers.gameStorageOrigin,
+                registry.ogsdGame ? laneGame.preview : undefined,
+              ),
             );
           } else if (csp) {
             response.headers.set(report, csp.policy);

@@ -1,0 +1,79 @@
+// @vitest-environment happy-dom
+import { expect, it, vi } from "vitest";
+import { shellFetch } from "@opendesignai/shell-sdk";
+import { ogsdApi, ogsdBase, ogsdOrigin, ogsdDual } from "../../../../registry/ogsd-game.ts";
+import { parsePublicRegistry } from "../registry.ts";
+import { createTracking } from "../tracking/tracking.ts";
+import { createMemoryStorage, signedInPayload, stubLocation } from "./session-browser.fixture.ts";
+import { createSession } from "./session.ts";
+import { bindGameDocument } from "./ogsd.ts";
+
+it("recognizes only an isolated Game document on the lane", () => {
+  const settings = {
+    ogsdGame: true,
+    products: [{ name: "game" }],
+    shellAssetPrefix: "/motion/_shell",
+    services: { product: ogsdApi, auth: "/auth" },
+  };
+  expect(parsePublicRegistry(settings)).toBeUndefined();
+  vi.stubGlobal("location", new URL(ogsdBase, ogsdOrigin));
+  expect(parsePublicRegistry(settings)).toMatchObject({ ogsdGame: true, home: ogsdBase });
+  expect(parsePublicRegistry({ ...settings, gameTestOidc: true })).toBeUndefined();
+  expect(
+    parsePublicRegistry({ ...settings, services: { product: ogsdApi, auth: "/auth/game" } }),
+  ).toBeUndefined();
+  vi.stubGlobal("location", new URL("/motion", ogsdOrigin));
+  expect(parsePublicRegistry(settings)).toBeUndefined();
+});
+
+it("uses the original login, pins writes and aborts the old document on a workspace change", async () => {
+  const { assigned } = stubLocation();
+  const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
+  const { storage } = createMemoryStorage();
+  const send = vi.fn<typeof fetch>(async () => Response.json(signedInPayload()));
+  vi.stubGlobal("fetch", send);
+  const session = createSession({
+    ogsdGame: true,
+    product: ogsdApi,
+    auth: "/auth",
+    pricing: undefined,
+    locale: "en",
+    storage,
+    tracking: createTracking(undefined, storage),
+    trackingProduct: () => "fixture",
+    track: async () => undefined,
+    href: () => ogsdBase,
+    accountChanged() {},
+  });
+  bindGameDocument(session, document);
+  await session.getAccount();
+  const url = ogsdOrigin + ogsdApi;
+  await shellFetch(url + "/games/demo/tuning/draft", { method: "PUT", body: "{}" });
+  const init = send.mock.calls.at(-1)?.[1];
+  expect(new Headers(init?.headers).get("x-od-game-user")).toBe("user-1");
+  expect(new Headers(init?.headers).get("x-od-game-workspace")).toBe("personal");
+  expect(init?.body).toBe("{}");
+  await shellFetch(url + "/account/billing");
+  expect(String(send.mock.calls.at(-1)?.[0])).toBe(
+    ogsdOrigin + ogsdDual + ogsdApi + "/account/billing",
+  );
+  const path = "/games/locales/" + "a".repeat(64) + ".json";
+  await shellFetch(ogsdOrigin + "/cloud-api" + path);
+  expect(String(send.mock.calls.at(-1)?.[0])).toBe(url + path);
+  expect(send.mock.calls.at(-1)?.[1]?.credentials).toBe("omit");
+  session.requestSignIn({ returnTo: "/auth/callback" });
+  const login = new URL(assigned[0]!, ogsdOrigin);
+  expect(login.pathname).toBe("/auth/login");
+  expect(login.searchParams.get("returnTo")).toBe(ogsdBase);
+  send.mockResolvedValueOnce(
+    Response.json(
+      signedInPayload({ activeWorkspace: { id: "studio", name: "Studio", role: "editor" } }),
+    ),
+  );
+  await session.getAccount(true);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(init?.signal?.aborted).toBe(true);
+  await expect(
+    shellFetch(url + "/games/demo/tuning/draft", { method: "PUT" }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+});

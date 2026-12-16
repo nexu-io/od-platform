@@ -465,6 +465,16 @@ export function readGameSigning() {
 }
 
 export function readMotionMount() {
+  // @temporary ogsd-game-mount
+  const enabled = process.env.OD_OGSD_GAME_MOUNT;
+  if (enabled !== undefined && enabled !== "0" && enabled !== "1")
+    throw new Error("OD_OGSD_GAME_MOUNT must be 0 or 1");
+  if (
+    enabled === "1" &&
+    (!process.env.OD_GAME_FULL_SITE_URL ||
+      process.env.OD_GAME_FULL_SITE_URL !== process.env.OD_GAME_SERVICE_URL)
+  )
+    throw new Error("OGSD Game requires matching full-site and Game services");
   const mountBase = process.env.OD_MOUNT_BASE;
   const servicePrefix = process.env.OD_SERVICE_PREFIX;
   const shellAssetPrefix = process.env.OD_SHELL_ASSET_PREFIX;
@@ -486,7 +496,14 @@ export function readMotionMount() {
     URL.parse(gameService)?.origin !== gameService
   )
     throw new Error("OD_GAME_SERVICE_URL must be an internal HTTP(S) origin");
-  return { mountBase, servicePrefix, shellAssetPrefix, exitOrigin, gameService };
+  return {
+    mountBase,
+    servicePrefix,
+    shellAssetPrefix,
+    exitOrigin,
+    gameService,
+    ...(enabled === "1" && { ogsdGame: true }),
+  };
 }
 
 export function readMotionEditorPreload(): "mount" | "core" {

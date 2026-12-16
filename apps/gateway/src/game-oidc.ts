@@ -57,10 +57,10 @@ export function oidcIdentity(value: unknown) {
   return { account, workspace, value };
 }
 
-function upstreamHeaders(cookie: string, input?: Headers) {
+export function upstreamHeaders(cookie: string, input?: Headers, host = testHost) {
   const headers = new Headers({
-    host: testHost,
-    "x-forwarded-host": testHost,
+    host,
+    "x-forwarded-host": host,
     "x-forwarded-proto": "https",
     accept: "application/json",
   });
@@ -80,10 +80,16 @@ function upstreamHeaders(cookie: string, input?: Headers) {
 }
 
 type Send = typeof fetchWithHost;
-async function readIdentity(send: Send, service: string, cookie: string, signal: AbortSignal) {
+export async function readIdentity(
+  send: Send,
+  service: string,
+  cookie: string,
+  signal: AbortSignal,
+  host = testHost,
+) {
   const response = await send(
     new Request(service + "/auth/me", {
-      headers: upstreamHeaders(cookie),
+      headers: upstreamHeaders(cookie, undefined, host),
       signal,
       redirect: "manual",
     }),
@@ -127,7 +133,7 @@ function publicTemplate(target: string, query: URLSearchParams) {
   return query.get("kind") === "template" || (pin !== null && !query.has("kind"));
 }
 
-function allowsGuest(
+export function allowsGuest(
   method: string,
   target: string,
   cookies: { hasGame: boolean; hasMotion: boolean },

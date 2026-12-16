@@ -1,0 +1,8 @@
+{
+  "service": "http://opengame-0-bd3dd431.orbit-opengame-bd3dd431.svc.cluster.local:4173",
+  "motion": "http://openmotion-ogsd-api.openmotion.svc.cluster.local",
+  "partition": "game-mount-ogsd-bd3dd431",
+  "preview": "https://preview-opengame-ogsd.powerformer.net",
+  "storage": "https://s3-opengame-ogsd.powerformer.net",
+  "bucket": "/opengame/"
+}

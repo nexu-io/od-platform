@@ -17,7 +17,7 @@ import { getRequestListener } from "@hono/node-server";
 import { afterEach, expect, it, vi } from "vitest";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { createGateway } from "./app.ts";
-import { readGameFullSite } from "./env.ts";
+import { readGameFullSite, readMotionMount } from "./env.ts";
 import { gameFullSite } from "./game-full-site.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import { motionServicePath } from "./motion-mount.ts";
@@ -54,19 +54,25 @@ async function listen(server: Server) {
   return new URL("http://127.0.0.1:" + (server.address() as AddressInfo).port);
 }
 
-async function fixture(handler: RequestListener, enabled = true, observe = false, proxies = cidrs) {
+async function fixture(
+  handler: RequestListener,
+  enabled = true,
+  observe = false,
+  proxies = cidrs,
+  configuration = mount,
+) {
   const game = createServer(handler);
   const upstream = await listen(game);
   vi.stubEnv("OD_GAME_FULL_SITE_URL", enabled ? upstream.origin : undefined);
   vi.stubEnv("OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", proxies);
   vi.stubEnv("OD_GAME_FULL_SITE_ALB_CIDRS", alb);
   vi.stubEnv("OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS", cloudflare);
-  const config = readGameFullSite(mount);
+  const config = readGameFullSite(configuration);
   let draining = false;
   const site = config && gameFullSite(config, () => draining);
   const app = createGateway({
     registry: { products: [{ name: "motion", serviceUrl: "http://motion.internal" }] },
-    mount,
+    mount: configuration,
     fetch: async (req) => new Response(req.url),
   });
   const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
@@ -889,4 +895,54 @@ it("observes upstream status and duration and returns a short 502 on connection 
   const failed = await read("/fail");
   expect(failed.status).toBe(502);
   expect(failed.data.toString()).toBe("Bad Gateway");
+});
+
+const reflect: RequestListener = (req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=7");
+  res.setHeader("Vary", "Accept");
+  res.setHeader("X-Site", "fourth");
+  res.end(JSON.stringify([req.url, req.headers.cookie, req.headers.range]));
+};
+
+it("matches the fourth-generation listener with OGSD Game absent or explicitly off", async () => {
+  const baseline = await fixture(reflect);
+  vi.stubEnv("OD_MOUNT_BASE", mount.mountBase);
+  vi.stubEnv("OD_SERVICE_PREFIX", mount.servicePrefix);
+  vi.stubEnv("OD_SHELL_ASSET_PREFIX", mount.shellAssetPrefix);
+  vi.stubEnv("OD_GAME_SERVICE_URL", mount.gameService);
+  vi.stubEnv("OD_EXIT_ORIGIN", mount.exitOrigin);
+  for (const value of [undefined, "0"]) {
+    vi.stubEnv("OD_OGSD_GAME_MOUNT", value);
+    const configuration = readMotionMount();
+    expect(configuration).toStrictEqual(mount);
+    const current = await fixture(reflect, true, false, cidrs, configuration);
+    for (const path of [
+      "/",
+      "/motion",
+      "/motionx",
+      "/motion/_shell/__od/registry",
+      "/motion/_svc/install.md",
+      ...discovery,
+      "/auth/me",
+      "/cloud-api/games",
+      "/motion-api/games",
+      "/api/game/games",
+      "/api/games",
+      "/studios/game",
+      "/studios/game/editor/one",
+      "/assets/logo.svg",
+    ]) {
+      const headers = {
+        cookie: "om_session=a; omm_session=b; __Secure-od-motion-id=c",
+        accept: "text/html",
+        range: "bytes=0-2",
+      };
+      const before = await baseline.read(path, "GET", headers);
+      const after = await current.read(path, "GET", headers);
+      delete before.headers.date;
+      delete after.headers.date;
+      expect(after).toStrictEqual(before);
+      expect(after.data.toString()).not.toContain("omm_session");
+    }
+  }
 });
