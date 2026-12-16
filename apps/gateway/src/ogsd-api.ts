@@ -12,7 +12,8 @@ import { boundedJson, failure, ownerMismatch } from "./game-session-response.ts"
 import { laneCookies } from "./lane-cookies.ts";
 import { laneGame } from "./ogsd.ts";
 
-const host = new URL(ogsdOrigin).host;
+import { productionOrigin, productionPreview } from "../../../registry/production-site.ts";
+import services from "../../../registry/production-services.json" with { type: "json" };
 const summary = "/auth/me";
 const runtime = "/cloud-api/games/runtime-config";
 const tickets = "/cloud-api/super-agent/uploads/tickets";
@@ -29,20 +30,25 @@ function route(url: URL, method: string) {
   return gameTarget(url, method);
 }
 
-async function checkedResponse(response: Response, target: string, guest?: URLSearchParams) {
-  const result = await gameResponse(response, target, guest, laneGame.preview);
+async function checkedResponse(
+  response: Response,
+  target: string,
+  settings: { preview: string; storage: string | undefined; bucket: string },
+  guest?: URLSearchParams,
+) {
+  const result = await gameResponse(response, target, guest, settings.preview);
   if (!result.ok || (target !== runtime && target !== tickets)) return result;
   const data = await boundedJson(result, 65536);
   if (!isRecord(data)) return failure(502);
-  if (target === runtime && data.previewOrigin !== laneGame.preview) return failure(502);
+  if (target === runtime && data.previewOrigin !== settings.preview) return failure(502);
   if (target === tickets) {
     const url = typeof data.uploadUrl === "string" && URL.parse(data.uploadUrl);
     if (
       !url ||
-      url.origin !== laneGame.storage ||
+      url.origin !== settings.storage ||
       url.username ||
       url.password ||
-      !url.pathname.startsWith(laneGame.bucket)
+      !url.pathname.startsWith(settings.bucket)
     )
       return failure(502);
   }
@@ -53,6 +59,16 @@ async function checkedResponse(response: Response, target: string, guest?: URLSe
 }
 
 export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
+  const origin = options.productionGame ? productionOrigin : ogsdOrigin;
+  const host = new URL(origin).host;
+  const settings = options.productionGame
+    ? {
+        ...services,
+        preview: productionPreview,
+        storage: options.shellHeaders?.gameStorageOrigin,
+        bucket: "/",
+      }
+    : laneGame;
   const send = options.fetch ?? fetchWithHost;
   return async (c: Context<{ Bindings: HttpBindings }>) => {
     const incoming = c.env?.incoming;
@@ -77,7 +93,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     if (headers.has("content-encoding") || headers.has("x-od-game-assertion")) return failure(400);
     if (
       !locale &&
-      (((write || headers.has("origin")) && headers.get("origin") !== ogsdOrigin) ||
+      (((write || headers.has("origin")) && headers.get("origin") !== origin) ||
         (headers.has("sec-fetch-site") && headers.get("sec-fetch-site") !== "same-origin"))
     )
       return failure(403);
@@ -94,7 +110,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     try {
       if (!anonymous) {
         if (!game.present || (dual && !motion?.present)) return failure(401);
-        const owner = await readIdentity(send, laneGame.service, game.session, signal, host);
+        const owner = await readIdentity(send, settings.service, game.session, signal, host);
         if (owner instanceof Response) return owner;
         const { user, activeWorkspaceId, workspaces, role } = owner.value;
         if (
@@ -115,7 +131,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           );
         }
         if (motion) {
-          const peer = await readIdentity(send, laneGame.motion, motion.session, signal, host);
+          const peer = await readIdentity(send, settings.motion, motion.session, signal, host);
           if (peer instanceof Response) return peer;
           if (peer.account !== owner.account) return ownerMismatch("account_mismatch");
           if (peer.workspace !== owner.workspace) return ownerMismatch("workspace_mismatch");
@@ -143,7 +159,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           forwarded.set("cf-ipcountry", country);
       }
       const response = await send(
-        new Request(laneGame.service + target + url.search, {
+        new Request(settings.service + target + url.search, {
           method,
           headers: forwarded,
           redirect: "manual",
@@ -151,7 +167,12 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           ...(body && { body, duplex: "half" }),
         }),
       );
-      return await checkedResponse(response, target, anonymous ? url.searchParams : undefined);
+      return await checkedResponse(
+        response,
+        target,
+        settings,
+        anonymous ? url.searchParams : undefined,
+      );
     } catch {
       return failure(deadline.signal.aborted ? 504 : 502);
     } finally {

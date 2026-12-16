@@ -52,6 +52,18 @@ function canonicalPath(raw: string) {
 }
 
 export function gameFullSiteRoute(target: string, mount: MotionMount) {
+  return checkedRoute(
+    target,
+    [mount.mountBase.toLowerCase(), ...(mount.ogsdGame ? [ogsdApi, ogsdBase] : [])],
+    (path) => owner(path, mount),
+  );
+}
+
+export function checkedRoute<T extends string>(
+  target: string,
+  bases: string[],
+  classify: (path: string) => T,
+) {
   const raw = target.split("?", 1)[0] ?? "";
   if (Buffer.byteLength(raw) > 8192) return "too-long";
   if (!target.startsWith("/") || target.includes("#")) return "invalid";
@@ -59,17 +71,10 @@ export function gameFullSiteRoute(target: string, mount: MotionMount) {
   if (decoded === undefined) return "invalid";
   // URL parsing can rejoin split escapes at each pass and trim any segment exposed at the end by dot removal or delimiters.
   const segments = decoded + "/";
-  if (!segments.includes(mount.mountBase.toLowerCase() + "/")) {
-    if (!mount.ogsdGame) return "upstream";
-    const normalized = posix.normalize(decoded) + "/";
-    if (
-      ![ogsdApi, ogsdBase].some(
-        (base) => segments.includes(base + "/") || normalized.includes(base + "/"),
-      )
-    )
-      return "upstream";
-  }
+  const normalized = posix.normalize(decoded) + "/";
+  if (!bases.some((base) => segments.includes(base + "/") || normalized.includes(base + "/")))
+    return "upstream";
   if (!canonicalPath(raw)) return "invalid";
-  const original = owner(raw, mount);
-  return owner(raw.toLowerCase(), mount) === original ? original : "invalid";
+  const original = classify(raw);
+  return classify(raw.toLowerCase()) === original ? original : "invalid";
 }

@@ -3,7 +3,7 @@ import { observeMount } from "./request-observation.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
-import { invalidServicePath, laneSession, publicService } from "./lane-session.ts";
+import { invalidServicePath, laneSession, publicAsset, publicService } from "./lane-session.ts";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { OFREP_BULK_PATH } from "../../../registry/feature-protocol.ts";
 import { STATISTICS_CONSENT_COOKIE } from "../../../registry/statistics-consent.ts";
@@ -11,7 +11,7 @@ import { reservedVisitorCookie } from "./visitor-consent.ts";
 import type { PublishedRegistry } from "./registry.ts";
 import type { readMotionMount } from "./env.ts";
 
-export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>>;
+export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>> & { production?: true };
 type GatewayEnv = { Bindings: HttpBindings };
 type Gateway = Hono<GatewayEnv>;
 
@@ -148,6 +148,14 @@ export function mountedService(
       return result;
     }
     const response = await (trace ? trace.forward(c.req.raw, () => forward(c)) : forward(c));
+    if (
+      mount.production &&
+      (!service ||
+        !publicAsset(service, c.req.method) ||
+        response.headers.has("set-cookie") ||
+        response.status >= 400)
+    )
+      response.headers.set("Cache-Control", "private, no-store");
     mountResponseCookies(response.headers, mount.mountBase, service, c.req.method);
     return response;
   };

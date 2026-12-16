@@ -51,18 +51,22 @@ export function publicService(path: string, method: string) {
   if (externalProtocol(path, method)) return true;
   if (method === "OPTIONS") return path === "/mcp" || oauth.has(path) || discovery.has(path);
   return (
+    publicAsset(path, method) ||
+    ((method === "GET" || method === "HEAD") &&
+      (discovery.has(path) ||
+        [
+          "/connect/integration",
+          "/connect/config",
+          "/connect/guide",
+          "/__hyperframes_config",
+        ].includes(path)))
+  );
+}
+
+export function publicAsset(path: string, method: string) {
+  return (
     (method === "GET" || method === "HEAD") &&
-    (discovery.has(path) ||
-      [
-        "/install.md",
-        "/connect/integration",
-        "/connect/config",
-        "/connect/guide",
-        "/__hyperframes_config",
-        "/preview-browser-export.js",
-        "/favicon.svg",
-        "/favicon.ico",
-      ].includes(path) ||
+    (["/install.md", "/preview-browser-export.js", "/favicon.svg", "/favicon.ico"].includes(path) ||
       /^\/(?:mcp-ui|design-system|web|editor-assets|guide-assets|icons\/timeline)(?:\/|$)/u.test(
         path,
       ))
@@ -130,6 +134,7 @@ async function logout(
   motion: () => Request,
   jar: Jar,
   base: string,
+  retry: boolean,
 ) {
   const headers = new Headers(privateHeaders);
   const result = (ok: boolean) => {
@@ -141,8 +146,10 @@ async function logout(
   };
   if (game && !(await signOut(send, game, headers, "/"))) return result(false);
   if (await signOut(send, motion(), headers, base)) return result(true);
-  console.warn("od-platform gateway: retrying Motion logout");
-  if (await signOut(send, motion(), headers, base)) return result(true);
+  if (retry) {
+    console.warn("od-platform gateway: retrying Motion logout");
+    if (await signOut(send, motion(), headers, base)) return result(true);
+  }
   if (game)
     for (const name of jar.names)
       headers.append("Set-Cookie", scopedCookie(name + "=; Max-Age=0", base));
@@ -186,6 +193,7 @@ async function align(
 
 export function laneSession(mount: MotionMount, motionService: string) {
   const host = new URL(mount.exitOrigin).host;
+  const retry = !mount.production;
   return async (request: Request, service: string | undefined, local: string, send: Send) => {
     const url = new URL(request.url);
     const method = request.method;
@@ -248,6 +256,7 @@ export function laneSession(mount: MotionMount, motionService: string) {
         motionLogout,
         motion,
         mount.mountBase,
+        retry,
       );
     const check = () =>
       compare(
@@ -275,7 +284,7 @@ export function laneSession(mount: MotionMount, motionService: string) {
         return failure(400);
       if (state !== "account_mismatch" && state !== "workspace_mismatch")
         return state === "matched" ? failure(403) : rejected(state);
-      return logout(send, undefined, motionLogout, motion, mount.mountBase);
+      return logout(send, undefined, motionLogout, motion, mount.mountBase, retry);
     }
     if (state === "matched") return;
     if (authorize && state !== "unavailable") {

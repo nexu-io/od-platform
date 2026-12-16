@@ -11,8 +11,9 @@ import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { gamePointerApp, mountedReader } from "./game-mount.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
-import { gameFullSite } from "./game-full-site.ts";
-import { createGateway } from "./app.ts";
+import { productionRequestListener } from "./production-site.ts";
+import { gameFullSite, productionListener } from "./game-full-site.ts";
+import { createGateway, type GatewayOptions } from "./app.ts";
 import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
 import { featureSnapshotReader, motionFeatureIdentity } from "./feature-runtime.ts";
 import {
@@ -23,6 +24,7 @@ import {
   readGameCloudflare,
   readGameSigning,
   readGameFullSite,
+  readProductionSite,
   readMotionMount,
   readMotionEditorPreload,
   readPort,
@@ -58,6 +60,7 @@ import { loadStatisticsConsent } from "./statistics-consent-runtime.ts";
 
 // A bad setting stops the gateway here with one line, before it listens anywhere.
 let mount: ReturnType<typeof readMotionMount>;
+let productionSite: ReturnType<typeof readProductionSite>;
 let fullSite: ReturnType<typeof readGameFullSite>;
 let motionEditorPreload: ReturnType<typeof readMotionEditorPreload>;
 let port: number;
@@ -72,6 +75,7 @@ let preview: Awaited<ReturnType<typeof loadPreview>>;
 let designSettings: ReturnType<typeof readDesignTestSettings>;
 let designMachinePath: ReturnType<typeof readDesignMachineSetting>;
 try {
+  productionSite = readProductionSite();
   mount = readMotionMount();
   fullSite = readGameFullSite(mount);
   motionEditorPreload = readMotionEditorPreload();
@@ -97,7 +101,7 @@ const registry = parseRegistry(await readFile(registryPath, "utf8"));
 const pointerReader = pointerSettings && createPointerReader(pointerSettings);
 const motionPointer =
   registry.motionDelivery && pointerReader ? pointerReader(MOTION_PRODUCT) : undefined;
-if (pointerSettings && !registry.motionDelivery && !registry.appDelivery?.length)
+if (!productionSite && pointerSettings && !registry.motionDelivery && !registry.appDelivery?.length)
   throw new Error("DynamoDB pointers require registry delivery");
 const appPointers = new Map(
   registry.appDelivery?.flatMap((app) =>
@@ -203,8 +207,9 @@ try {
   console.warn("od-platform gateway: Test statistics consent disabled");
 }
 let draining = false;
-const app = createGateway({
-  ...(mount && { mount, motionEditorPreload }),
+const options: GatewayOptions = {
+  ...(mount && { mount }),
+  ...((mount || productionSite?.motion) && { motionEditorPreload }),
   gameCloudflare: readGameCloudflare(),
   gameSigning: readGameSigning(),
   registry,
@@ -241,15 +246,20 @@ const app = createGateway({
   ...(assetArchive && { assetArchive }),
   ...(releaseId && { releaseId }),
   isDraining: () => draining,
-});
+};
+
+const handleRequest = productionSite
+  ? productionRequestListener(options, productionSite)
+  : getRequestListener(createGateway(options).fetch);
 if (preview) startPreviewCleanup(preview);
 const metricsServer =
   metrics && metricsPort !== undefined && observationEnv
     ? listenMetrics(metrics, metricsPort, observationEnv)
     : undefined;
-const handleRequest = getRequestListener(app.fetch);
 const requestsBySocket = new WeakMap<Socket, { pending: number }>();
-const site = fullSite && gameFullSite(fullSite, () => draining);
+const site = productionSite
+  ? productionListener(productionSite, () => draining)
+  : fullSite && gameFullSite(fullSite, () => draining);
 const server = createServer((request, response) => {
   if (observationEnv)
     observeRequest(

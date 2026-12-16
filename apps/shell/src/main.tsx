@@ -110,7 +110,7 @@ const shell = createShell({
   defaultTitle: document.title,
   storage,
 });
-if (registry?.ogsdGame) bindGameDocument(shell.session, document);
+if (registry?.ogsdGame) bindGameDocument(shell.session, document, registry.pairedGame);
 markStartup("registry-ready");
 telemetry = installShellTelemetry(shell);
 const stopConsent = desktop && syncDesktopConsent(desktop, shell.tracking);

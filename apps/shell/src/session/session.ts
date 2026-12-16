@@ -1,3 +1,4 @@
+import { productionOrigin } from "../../../../registry/production-site.ts";
 import {
   isInAppPath,
   type AuthFailure,
@@ -26,9 +27,8 @@ import { hadSessionKey, pendingIntents } from "./intents.ts";
 import { oneTap } from "./one-tap.ts";
 import { campaignPricingHref, openPricing, type PricingAttribution } from "./pricing.ts";
 import { silentSignIn } from "./silent.ts";
-import { gameStudioPath, ogsdBase } from "../../../../registry/ogsd-game.ts";
 import { motionMount } from "../../../../registry/shell-mount.ts";
-import { notifyGameChange } from "./ogsd.ts";
+import { gameReturn, notifyGameChange } from "./ogsd.ts";
 import { sessionStamp } from "./startup-session.ts";
 import { createPreviewHandoff } from "./verified-preview.ts";
 import type { HistoryCoordinator } from "../routing/history.ts";
@@ -95,7 +95,9 @@ export function createSession(options: SessionOptions) {
     options.product,
     options.auth,
     undefined,
-    options.ogsdGame ? motionMount.shellAssetPrefix : options.mount?.shellAssetPrefix,
+    options.ogsdGame && globalThis.location?.origin !== productionOrigin
+      ? motionMount.shellAssetPrefix
+      : options.mount?.shellAssetPrefix,
   );
   let billingHandoff = api.upgrade;
   const intents = pendingIntents(storage);
@@ -629,11 +631,7 @@ export function createSession(options: SessionOptions) {
           : "/",
       hook_id: request.hookId || "header_signin",
     });
-    if (
-      options.ogsdGame &&
-      (!isInAppPath(destination) || !gameStudioPath(destination.split(/[?#]/u, 1)[0] ?? ""))
-    )
-      params.set("returnTo", ogsdBase);
+    if (options.ogsdGame) params.set("returnTo", gameReturn(destination));
     if (mounted && (view.pair === "game_signed_out" || view.pair === "choose_account")) {
       mounted.login(view.pair === "game_signed_out", destination, view.pair === "choose_account");
       return true;

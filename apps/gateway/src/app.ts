@@ -8,7 +8,7 @@ import {
   type MotionMount,
 } from "./motion-mount.ts";
 import { ogsdApiHandler } from "./ogsd-api.ts";
-import { activeOptions, checkLane, separateGame } from "./ogsd.ts";
+import { activeOptions, checkLane, separateGame, productionGameRegistry } from "./ogsd.ts";
 import { ogsdDual, ogsdApi, ogsdBase } from "../../../registry/ogsd-game.ts";
 import { gameOidc } from "./game-oidc.ts";
 import { gameCookiePrefix } from "./game-oidc-cookies.ts";
@@ -119,6 +119,7 @@ export interface GatewayOptions {
   releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
   statisticsConsent?: ReturnType<typeof createStatisticsConsent>;
   appStore?: string;
+  productionGame?: "paired" | "standalone";
   productionKeys?: (app: string) => Promise<string>;
   appArchive?: AssetArchive;
   appPointers?: ReadonlyMap<string, CurrentPointerReader>;
@@ -129,7 +130,7 @@ export interface GatewayOptions {
   campaignsPath?: string | URL;
   campaignClock?: () => number;
   isDraining?: () => boolean;
-  fetch?: (request: Request) => Promise<Response>;
+  fetch?: typeof fetchWithHost;
   upstreamTimeoutMs?: number;
   testFeature?: ((request: Request) => Promise<FeatureProbeDecision>) &
     Partial<Pick<ReturnType<typeof createTestFeatureDecision>, "evaluate" | "revision">>;
@@ -174,7 +175,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   const options = activeOptions(input);
   if (options.registry.gameTestPartition && options.deployment !== "test")
     throw new Error("Game mount requires fixed Test");
-  const { mount } = options;
+  const { mount, productionGame } = options;
   const prod = productionDelivery(options);
   const staging = options.deployment === STAGING_ENV;
   if (staging && !stagingServicesAreIsolated(options.registry))
@@ -220,9 +221,9 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       responseHeaders(
         options.responseHeaderHosts,
         registry.services?.auth,
-        !!oidc || !!lane,
+        !!oidc || !!lane || !!productionGame,
         mount?.servicePrefix,
-        !!lane,
+        !!lane || !!productionGame,
       ),
     );
   const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);
@@ -357,9 +358,10 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
     if (options.releaseId) c.header(RELEASE_HEADER, options.releaseId);
     if (c.error) c.header("Cache-Control", NO_STORE["Cache-Control"]);
   });
-  const game = lane
-    ? ogsdApiHandler(options, timeoutMs)
-    : (oidc ?? mountedGame(options, timeoutMs));
+  const game =
+    lane || productionGame
+      ? ogsdApiHandler(options, timeoutMs)
+      : (oidc ?? mountedGame(options, timeoutMs));
   app.notFound((c) => {
     noteGatewayRoute(c, "unmatched");
     return c.text("404 Not Found", 404, NO_STORE);
@@ -371,9 +373,9 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   const campaigns = campaignSource(options.campaignsPath, options.campaignClock, options.releaseId);
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
-  const publicRegistry = publishRegistry(registry, options.localRouting?.product);
-  const gameRegistry =
-    lane && mount ? separateGame(publicRegistry, mount.shellAssetPrefix) : undefined;
+  const published = publishRegistry(registry, options.localRouting?.product);
+  const publicRegistry = productionGameRegistry(published, productionGame);
+  const gameRegistry = lane && mount ? separateGame(published, mount.shellAssetPrefix) : undefined;
   if (mount) mountRegistry(publicRegistry, mount);
   if (oidc) publicRegistry.gameTestOidc = true;
   const registryWithoutDesign = designEnabled
@@ -643,8 +645,8 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
               );
             });
           }
-          if (mount && !options.fetch)
-            return fetchWithHost(request, { progress: () => timer.refresh() });
+          if (mount && (!options.fetch || prod))
+            return (options.fetch ?? fetchWithHost)(request, { progress: () => timer.refresh() });
           return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },
       });
@@ -679,12 +681,14 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       );
       rewriteLocation(response.headers, target, prefix, incoming);
     }
-    if (catalogue || isolatedPrefix) response.headers.set("Cache-Control", "private, no-store");
+    if (catalogue || (isolatedPrefix && !mount?.production))
+      response.headers.set("Cache-Control", "private, no-store");
     response.headers.delete(RELEASE_HEADER);
     return response;
   }
 
-  if (lane) app.all(ogsdDual + ogsdApi + "/*", game);
+  if (productionGame) app.all(ogsdApi + "/*", game);
+  if (lane || productionGame === "paired") app.all(ogsdDual + ogsdApi + "/*", game);
   if (routeContract.gameCatalogue)
     app.get(GAME_CATALOGUE_ROUTE, (c) =>
       catalogueRead(c) ? forward(c, GAME_PRODUCT) : c.notFound(),
@@ -702,7 +706,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   for (const prefix of new Set([...SERVICE_PREFIXES, ...prefixes]))
     app.all(`${prefix}/*`, (c) => proxyResource(c.req.raw, () => forward(c, fallback)));
   app.all(INSTALL_PATH, (c) => forward(c, fallback));
-  if (!options.localRouting) {
+  if (!options.localRouting && !productionGame) {
     for (const path of migration.paths) app.all(path, (c) => forward(c, fallback));
     const motionEnabled = Boolean(services.get(migration.product));
     const gameEnabled = Boolean(services.get(GAME_PRODUCT));

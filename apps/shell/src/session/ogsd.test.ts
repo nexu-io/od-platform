@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { productionOrigin, productionGameShell } from "../../../../registry/production-site.ts";
 import { expect, it, vi } from "vitest";
 import { shellFetch } from "@opendesignai/shell-sdk";
 import { ogsdApi, ogsdBase, ogsdOrigin, ogsdDual } from "../../../../registry/ogsd-game.ts";
@@ -26,27 +27,51 @@ it("recognizes only an isolated Game document on the lane", () => {
   expect(parsePublicRegistry(settings)).toBeUndefined();
 });
 
+function gameSession() {
+  const { storage } = createMemoryStorage();
+  return createSession({
+    ogsdGame: true,
+    product: ogsdApi,
+    auth: "/auth",
+    pricing: undefined,
+    locale: "en",
+    storage,
+    tracking: createTracking(undefined, storage),
+    trackingProduct: () => "fixture",
+    track: async () => undefined,
+    href: () => ogsdBase,
+    accountChanged() {},
+  });
+}
+
+const deepLink = "/studios/game/projects/demo/versions/2?from=editor&tab=files#history";
+it.each([
+  [productionOrigin, deepLink, deepLink],
+  [productionOrigin, "/studios/games/other", ogsdBase],
+  [productionOrigin, "//outside.invalid/studios/game", ogsdBase],
+  [productionOrigin, "/studios/game/../../auth/callback", ogsdBase],
+  [productionOrigin, "/studios/game/%2e%2e/auth", ogsdBase],
+  [productionOrigin, "/studios/game/_shell/assets/main.js", ogsdBase],
+  [ogsdOrigin, deepLink, ogsdBase],
+  [ogsdOrigin, "/studios/game/play/one?x=2", "/studios/game/play/one?x=2"],
+] as const)("bounds Game login returns on %s for %s", (origin, returnTo, expected) => {
+  const assign = vi.fn<(url: string) => void>();
+  vi.stubGlobal("location", { origin, assign });
+  const session = gameSession();
+  expect(session.requestSignIn({ returnTo })).toBe(true);
+  const login = new URL(assign.mock.calls[0]![0], origin);
+  expect(login.pathname).toBe("/auth/login");
+  expect(login.searchParams.get("returnTo")).toBe(expected);
+});
+
 it.each(["account_mismatch", "workspace_mismatch"])(
   "rechecks the original login and aborts stale writes after %s",
   async (code) => {
     const { assigned } = stubLocation();
     const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
-    const { storage } = createMemoryStorage();
     const send = vi.fn<typeof fetch>(async () => Response.json(signedInPayload()));
     vi.stubGlobal("fetch", send);
-    const session = createSession({
-      ogsdGame: true,
-      product: ogsdApi,
-      auth: "/auth",
-      pricing: undefined,
-      locale: "en",
-      storage,
-      tracking: createTracking(undefined, storage),
-      trackingProduct: () => "fixture",
-      track: async () => undefined,
-      href: () => ogsdBase,
-      accountChanged() {},
-    });
+    const session = gameSession();
     bindGameDocument(session, document);
     await session.getAccount();
     const url = ogsdOrigin + ogsdApi;
@@ -86,3 +111,19 @@ it.each(["account_mismatch", "workspace_mismatch"])(
     ).rejects.toMatchObject({ name: "AbortError" });
   },
 );
+
+it("keeps production Game assets independent from the Motion mount and Test origin", () => {
+  const settings = {
+    ogsdGame: true,
+    products: [{ name: "game" }],
+    shellAssetPrefix: productionGameShell,
+    services: { product: ogsdApi, auth: "/auth" },
+  };
+  vi.stubGlobal("location", new URL(ogsdBase + "/deep/link", productionOrigin));
+  expect(parsePublicRegistry(settings)?.pairedGame).toBe(false);
+  expect(parsePublicRegistry({ ...settings, pairedGame: true })?.pairedGame).toBe(true);
+  expect(parsePublicRegistry(settings)).toMatchObject({ ogsdGame: true, home: ogsdBase });
+  expect(parsePublicRegistry({ ...settings, shellAssetPrefix: "/motion/_shell" })).toBeUndefined();
+  vi.stubGlobal("location", new URL(ogsdBase, ogsdOrigin));
+  expect(parsePublicRegistry(settings)).toBeUndefined();
+});

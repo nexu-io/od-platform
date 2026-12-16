@@ -27,8 +27,23 @@ import {
 } from "../../../scripts/lib/motion-release-fixture.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { productionRelease } from "../../../scripts/releases/production-release.ts";
-import { readAppArchivePrefix, readArchiveSettings, readPointerSettings } from "./env.ts";
-import { createGateway } from "./app.ts";
+import {
+  readAppArchivePrefix,
+  readArchiveSettings,
+  readPointerSettings,
+  readShellHeaders,
+} from "./env.ts";
+import services from "../../../registry/production-services.json" with { type: "json" };
+import {
+  productionGameShell,
+  productionOrigin,
+  productionPreview,
+} from "../../../registry/production-site.ts";
+import {
+  client as forwardedIp,
+  productionFixture,
+} from "../../../scripts/lib/production-site-fixture.ts";
+import { createGateway, type GatewayOptions } from "./app.ts";
 import { FilePointerStore } from "./pointers/file.ts";
 import { initialPointer, PointerConflict } from "./pointers/model.ts";
 import { digest } from "./motion-metadata.ts";
@@ -177,57 +192,218 @@ it("rejects cross-product signing keys, non-production graphs and tampering", as
   ).rejects.toThrow("metadata");
 });
 
+async function deliveryFixture(root: string, bad?: string) {
+  const fingerprint = await documentHost(root);
+  const objects = new Map<string, string>();
+  async function reader(app: string) {
+    const { version, envelope } = await build(root, app, fingerprint);
+    const base = "/" + production.prefix + app + "/" + version + "/";
+    objects.set(
+      base + "release.json",
+      JSON.stringify(
+        app === bad ? { ...envelope, signature: Buffer.alloc(64).toString("base64") } : envelope,
+      ),
+    );
+    const pointer = {
+      ...initialPointer({ environment: "prod", app }),
+      generation: 2,
+      approval: "approved",
+      stable: digest("previous"),
+      emergencyFallback: digest("previous"),
+      candidate: version,
+      rolloutId: imageRollout(image),
+      hostFingerprint: [fingerprint],
+      weight: 100,
+    };
+    return { version, pointer, read: async () => pointer };
+  }
+  const motion = await reader("motion");
+  const game = await reader("game");
+  const options: GatewayOptions = {
+    registry,
+    deployment: "prod",
+    releaseId: image,
+    shellDir: root,
+    productionKeys: key,
+    motionPointer: motion.read,
+    appPointers: new Map([["game", game.read]]),
+    appArchive: async (_, path) => {
+      const text = objects.get(path);
+      return text
+        ? new Response(text, {
+            headers: {
+              "Content-Length": String(Buffer.byteLength(text)),
+              "x-amz-checksum-sha256": Buffer.from(digest(text), "hex").toString("base64"),
+            },
+          })
+        : new Response(null, { status: 404 });
+    },
+  };
+  const mounted = {
+    ...options,
+    registry: {
+      ...registry,
+      products: [
+        { name: "motion", serviceUrl: services.motion },
+        { name: "game", serviceUrl: services.service },
+      ],
+    },
+  };
+  return { options, mounted, motion, game, fingerprint, objects };
+}
+
+function identity() {
+  return Response.json({
+    authenticated: true,
+    authMode: "oidc",
+    authMethod: "session_cookie",
+    user: { id: "owner", appUserId: "same" },
+    activeWorkspaceId: "local",
+    workspaces: [{ id: "local", externalWorkspaceId: "shared" }],
+  });
+}
+
+const allRoutes = { forward: true, motion: true, game: true };
+const signedIn = {
+  cookie: "om_session=game; omm_session=motion",
+  origin: productionOrigin,
+  "x-od-game-user": "owner",
+  "x-od-game-workspace": "local",
+};
+
+it("serves only probes when production delivery is staged with all routes off and an empty chain", async () => {
+  configure();
+  expect(readAppArchivePrefix()).toBe(production.prefix);
+  using temp = tempDirectory("od-probes-");
+  const { mounted } = await deliveryFixture(temp.path);
+  const upstream = vi.fn<import("node:http").RequestListener>((_, res) => res.end("upstream"));
+  const archive = vi.fn<NonNullable<GatewayOptions["appArchive"]>>(mounted.appArchive!);
+  using fixture = await productionFixture(
+    { forward: false, motion: false, game: false },
+    { ...mounted, appArchive: archive },
+    upstream,
+    "",
+  );
+  for (const path of ["/healthz", "/readyz"])
+    expect((await fixture.read(path)).body).toBe('{"ok":true}');
+  for (const path of [
+    "/",
+    "/motion",
+    "/studios/game",
+    "/api/game/games",
+    "/__od/registry",
+    "/auth/callback",
+  ])
+    expect((await fixture.read(path)).status).toBe(404);
+  expect(archive).not.toHaveBeenCalled();
+  expect(upstream).not.toHaveBeenCalled();
+  fixture.drain();
+  expect((await fixture.read("/readyz")).status).toBe(503);
+});
+
+it("disables paired routes when Motion cannot start and keeps signed Game available", async () => {
+  using temp = tempDirectory("od-start-");
+  const { mounted, game } = await deliveryFixture(temp.path);
+  delete mounted.motionPointer;
+  using fixture = await productionFixture(allRoutes, mounted);
+  expect((await fixture.read("/motion")).status).toBe(503);
+  for (const path of ["/motion/_shell/game", "/motion/_shell/game/api/game/account/billing"])
+    expect((await fixture.read(path, signedIn)).status).toBe(404);
+  const page = await fixture.read("/studios/game");
+  expect(page.status).toBe(200);
+  expect(page.body).toContain(game.version);
+  expect(page.body).toContain('"pairedGame":false');
+});
+
+it("uses the same trusted forwarding headers on both paths and preserves anonymous asset caching", async () => {
+  using temp = tempDirectory("od-headers-");
+  const { mounted } = await deliveryFixture(temp.path);
+  const immutable = "public, max-age=31536000, immutable";
+  const send = vi.fn<(req: Request) => Promise<Response>>(async (req) => {
+    if (req.url.endsWith("/auth/me")) return identity();
+    return new Response("body", {
+      headers: {
+        "Cache-Control": immutable,
+        ...(req.url.endsWith("session.js") && { "set-cookie": "omm_session=bad" }),
+      },
+    });
+  });
+  using fixture = await productionFixture(allRoutes, { ...mounted, fetch: send }, (req, res) =>
+    res.end(JSON.stringify(req.headers)),
+  );
+  const forged = Object.fromEntries(
+    [
+      "x-original-forwarded-for",
+      "x-cluster-client-ip",
+      "x-proxyuser-ip",
+      "x-original-host",
+      "x-host",
+      "x-original-url",
+      "x-rewrite-url",
+      "forwarded",
+      "true-client-ip",
+      "x-client-ip",
+      "x-forwarded-host",
+      "x-real-ip",
+    ].map((name) => [name, "forged"]),
+  );
+  const headers = { ...signedIn, ...forged, authorization: "ignored" };
+  const asset = "/motion/_svc/editor-assets/chunk-123.js";
+  for (const method of ["GET", "HEAD"])
+    expect((await fixture.read(asset, headers, method)).headers["cache-control"]).toBe(immutable);
+  const outgoing = Object.fromEntries(send.mock.calls[0]![0].headers);
+  expect(outgoing.cookie).toBeUndefined();
+  expect(outgoing.authorization).toBeUndefined();
+  for (const actual of [outgoing, JSON.parse((await fixture.read("/", headers)).body)]) {
+    expect(Object.values(actual)).not.toContain("forged");
+    expect(actual).toMatchObject({
+      host: new URL(productionOrigin).host,
+      "x-forwarded-host": new URL(productionOrigin).host,
+      "x-forwarded-proto": "https",
+      "x-real-ip": forwardedIp,
+      "x-forwarded-for": forwardedIp,
+    });
+  }
+  for (const path of ["editor-assets/session.js", "motion-api/projects", "mcp", "auth/login"]) {
+    const reply = await fixture.read("/motion/_svc/" + path, headers);
+    expect(reply.status).toBe(200);
+    expect(reply.headers["cache-control"]).toBe("private, no-store");
+  }
+});
+
+it.each([
+  ["https://files.example", "https://files.example/bucket/demo?signature=fixture", 200],
+  ["https://files.example", "https://files.example.other/bucket/demo", 502],
+  ["https://files.example", "https://files.example:8443/bucket/demo", 502],
+  ["https://files.example", "http://files.example/bucket/demo", 502],
+  [undefined, "https://files.example/bucket/demo", 502],
+] as const)(
+  "checks production ticket storage %s against %s",
+  async (storage, uploadUrl, expected) => {
+    vi.stubEnv("OD_GAME_STORAGE_ORIGIN", storage);
+    using temp = tempDirectory("od-storage-");
+    const { mounted } = await deliveryFixture(temp.path);
+    using fixture = await productionFixture(allRoutes, {
+      ...mounted,
+      shellHeaders: readShellHeaders(),
+      fetch: async (req) =>
+        req.url.endsWith("/auth/me") ? identity() : Response.json({ uploadUrl }),
+    });
+    const result = await fixture.read("/api/game/super-agent/uploads/tickets", signedIn, "POST");
+    expect(result.status).toBe(expected);
+    expect(JSON.parse(result.body).uploadUrl).toBe(expected === 200 ? uploadUrl : undefined);
+  },
+);
+
 it.each(["motion", "game"])(
   "isolates a bad %s graph while serving the other current release",
   async (bad) => {
     using temp = tempDirectory("od-prod-");
-    const fingerprint = await documentHost(temp.path);
-    const objects = new Map<string, string>();
-    async function reader(app: string) {
-      const { version, envelope } = await build(temp.path, app, fingerprint);
-      const base = "/" + production.prefix + app + "/" + version + "/";
-      objects.set(
-        base + "release.json",
-        JSON.stringify(
-          app === bad ? { ...envelope, signature: Buffer.alloc(64).toString("base64") } : envelope,
-        ),
-      );
-      const pointer = {
-        ...initialPointer({ environment: "prod", app }),
-        generation: 2,
-        approval: "approved",
-        stable: digest("previous"),
-        emergencyFallback: digest("previous"),
-        candidate: version,
-        rolloutId: imageRollout(image),
-        hostFingerprint: [fingerprint],
-        weight: 100,
-      };
-      return { version, pointer, read: async () => pointer };
-    }
-    const motion = await reader("motion");
-    const game = await reader("game");
-    const gateway = () =>
-      createGateway({
-        registry,
-        deployment: "prod",
-        releaseId: image,
-        shellDir: temp.path,
-        productionKeys: key,
-        motionPointer: motion.read,
-        appPointers: new Map([["game", game.read]]),
-        appArchive: async (_, path) => {
-          const text = objects.get(path);
-          return text
-            ? new Response(text, {
-                headers: {
-                  "Content-Length": String(Buffer.byteLength(text)),
-                  "x-amz-checksum-sha256": Buffer.from(digest(text), "hex").toString("base64"),
-                },
-              })
-            : new Response(null, { status: 404 });
-        },
-      });
+    const { options, mounted, motion, game, fingerprint, objects } = await deliveryFixture(
+      temp.path,
+      bad,
+    );
+    const gateway = () => createGateway(options);
     const app = gateway();
     const healthy = bad === GAME_PRODUCT ? motion : game;
     const path = healthy === motion ? "/motion/explore" : "/game/app/";
@@ -255,6 +431,91 @@ it.each(["motion", "game"])(
         await app.request(motionReleaseBase(healthy.version, healthy.pointer.app) + "App.js")
       ).text(),
     ).toBe(payload);
+    const send = vi.fn<(req: Request) => Promise<Response>>(async (req) => {
+      if (req.url.endsWith("/auth/me")) return identity();
+      if (req.url === services.service + "/auth/logout") return Response.json({ ok: true });
+      if (req.url.endsWith("/auth/login?returnTo=%2Fmotion"))
+        return new Response(null, {
+          status: 302,
+          headers: [
+            ["location", "/auth/callback"],
+            ["set-cookie", "omm_oidc_tx=good"],
+            ["set-cookie", "om_session=bad"],
+          ],
+        });
+      return Response.json({ previewOrigin: productionPreview });
+    });
+    for (const dual of [false, true]) {
+      using fixture = await productionFixture(
+        { forward: true, motion: dual || healthy === motion, game: dual || healthy === game },
+        { ...mounted, fetch: send },
+      );
+      const gamePath = "/studios/game/editor/abc";
+      const page = await fixture.read(healthy === motion ? path : gamePath);
+      const prefix = healthy === motion ? "/motion/_shell" : productionGameShell;
+      expect(page.status).toBe(200);
+      expect(page.headers.vary?.includes("Accept") ?? false).toBe(healthy === game);
+      expect(page.body.includes('"pairedGame":true')).toBe(dual && healthy === game);
+      expect(page.body.includes(productionPreview)).toBe(healthy === game);
+      expect(page.body).toContain(prefix + motionReleaseBase(healthy.version, healthy.pointer.app));
+      expect(page.body).not.toContain(bad === GAME_PRODUCT ? game.version : motion.version);
+      expect(
+        (
+          await fixture.read(
+            prefix + motionReleaseBase(healthy.version, healthy.pointer.app) + "App.js",
+          )
+        ).body,
+      ).toBe(payload);
+      expect((await fixture.read(healthy === motion ? gamePath : "/motion")).status).toBe(
+        dual ? 503 : 200,
+      );
+      expect((await fixture.read("/auth/callback")).body).toBe("/auth/callback");
+      expect((await fixture.read("/readyz")).status).toBe(200);
+    }
+    using fixture = await productionFixture(
+      { forward: true, motion: true, game: true },
+      { ...mounted, fetch: send },
+    );
+    const cookie = "om_session=game; omm_session=motion";
+    const login = await fixture.read("/motion/_svc/auth/login", { cookie });
+    expect(login.headers.location).toBe("/motion/_svc/auth/callback");
+    expect(login.headers["set-cookie"]).toEqual([
+      "omm_oidc_tx=good; Secure; HttpOnly; SameSite=Lax; Path=/motion",
+    ]);
+    expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("omm_session=motion");
+    expect((await fixture.read("/api/game/games/runtime-config")).status).toBe(200);
+    const runtime = send.mock.calls.at(-1)?.[0];
+    expect(runtime?.url).toBe(services.service + "/cloud-api/games/runtime-config");
+    expect(runtime?.headers.get("cookie")).toBeNull();
+    expect(runtime?.headers.get("host")).toBe(new URL(productionOrigin).host);
+    expect(runtime?.headers.get("x-forwarded-for")).toBe(forwardedIp);
+    expect((await fixture.read("/api/game/account/summary", { cookie })).status).toBe(200);
+    expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("om_session=game");
+    expect((await fixture.read("/api/game/games", {}, "PATCH")).status).toBe(404);
+    expect((await fixture.read("/api/game/not-listed")).status).toBe(404);
+    expect((await fixture.read("/api/games")).body).toBe("/api/games");
+    const origin = productionOrigin;
+    const billing = "/motion/_shell/game/api/game/account/billing";
+    expect(
+      (
+        await fixture.read(billing, {
+          origin,
+          cookie,
+          "x-od-game-user": "owner",
+          "x-od-game-workspace": "local",
+        })
+      ).status,
+    ).toBe(200);
+    expect(send.mock.calls.at(-2)?.[0].headers.get("cookie")).toBe("omm_session=motion");
+    expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("om_session=game");
+    send.mockClear();
+    expect((await fixture.read("/motion/_shell/logout", { cookie, origin }, "POST")).status).toBe(
+      503,
+    );
+    expect(send.mock.calls.map(([request]) => request.url)).toEqual([
+      services.service + "/auth/logout",
+      services.motion + "/auth/logout",
+    ]);
     const fallback = await build(temp.path, healthy.pointer.app, fingerprint, "c".repeat(40));
     objects.set(
       "/" + production.prefix + healthy.pointer.app + "/" + fallback.version + "/release.json",
