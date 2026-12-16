@@ -79,7 +79,7 @@ const app = values.app ?? MOTION_PRODUCT;
 if (
   values.environment === "prod" ||
   values.table?.trim() === production.table ||
-  values.table?.endsWith("/" + production.table)
+  values.table?.trim().endsWith("/" + production.table)
 )
   throw new Error("Use the dedicated production release CLI");
 

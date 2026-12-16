@@ -37,11 +37,31 @@ trust policy. Use temporary sessions and a separate role for each operation.
       `/var/run/od-production/motion.pub` on the gateway and release runner.
       Keep private keys in the approved build signing service. Review the
       repository, product commit and builder provenance before signing.
-      Retain verification material for older assets across key changes.
+      Each file accepts one or more complete Ed25519 SPKI PEM blocks. Add the
+      new key alongside the old one on all readers and release runners before
+      changing signers. Any listed key can verify a signature. Malformed blocks
+      or other algorithms invalidate the file. Retain every key needed to serve
+      older assets and verify rollback releases.
 
 ## Build the host from a reviewed platform commit
 
-Use a clean archive of the approved full commit on main. This local build
+In **Publish gateway image**, manually select `main` and set only
+`production_host=true`. Turn off `compose_motion` (which defaults on), OGSD,
+remote Test, fixed Test registration, Orbit registration and bootstrap.
+Mixed modes fail before publication. A push to main never selects this job.
+
+The read-only build packages a clean archive of the dispatched commit.
+A separate publisher verifies the archive SHA-256, runtime image ID and main
+tip. It pushes only `ghcr.io/nexu-io/od-platform-gateway:prod-host-<sha>-<run>-<attempt>`,
+pulls the digest back, checks the shared files and verifies the GitHub build
+provenance against `production-gateway.yml` and the exact main commit.
+Keep the `production-receipt-<run>-<attempt>` artifact with the approval evidence.
+Its `receipt.json` records the image digest, source SHA, host descriptor SHA-256,
+fingerprint, shared file hashes and the reviewed Motion pin. The pin is reference
+data only. Both products load remotely. This workflow has no cloud archive,
+registration or deployment step.
+
+For local verification use a clean archive of the approved full commit on main. This local build
 does not push or register an image. The production build creates shared
 modules from the locked shell dependencies with no bundled product. It verifies
 `.od-motion-host.json` against the actual asset bytes and private symbol receipt.
@@ -118,7 +138,9 @@ Dry runs perform local checks only. The separate read-only command
 requires the status role and contacts AWS. Use `motion` for the other partition.
 Only after approval may a writer replace `--dry-run` with
 `--write-production --approval <reference>`. Archive verifies every uploaded
-or pre-existing object and writes the descriptor last. Activation reads back
+or pre-existing object and writes the descriptor last. Both readback steps
+require the stored S3 SHA-256 checksum and the hash of the downloaded bytes
+to match the signed inventory. Activation reads back
 both complete archives before CAS. Use generation 0 only for an empty partition.
 On conflict inspect status and review the new state before retrying.
 
@@ -128,3 +150,25 @@ graph for the new host without changing its product content. Coordinate image
 and pointer changes in an approved window since mismatched replicas refuse
 mounts. To revert, obtain separate approval and activate the retained previous
 graph with the current graph as previous and the new expected generation.
+
+## Upgrade the host without changing either product
+
+Use `activate --host-only` separately for each product. Keep the two distinct
+product releases in their existing roles. The normal activation path promotes
+the active graph to stable, which is inappropriate for this operation.
+
+1. Record the current generation, image, stable and candidate versions. A
+   first activation or a killed rollout cannot use this mode.
+2. Rebind both signed descriptors to the new shell's fingerprint. Preserve
+   every other body field and its order, recalculate both versions, have
+   the approved signer sign them, and archive both new graphs. If the
+   fingerprint stays the same, reuse the existing signed graphs.
+3. Pass the rebound stable directory as `--previous` and the rebound current
+   directory as `--candidate`. Use the new image digest and extracted shell.
+   For a local rehearsal run the activation command above with `--host-only`
+   and `--dry-run`.
+4. After separate approval, the write path checks both versions against the
+   old fingerprint, rejects product changes or an unchanged image, verifies
+   both archives and advances by CAS. Stable remains the emergency fallback.
+   To restore the old host, use the same procedure with its retained pair and
+   the latest generation after separate approval.

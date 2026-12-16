@@ -73,6 +73,23 @@ export function productionKey(app: string) {
   return readFile(`/var/run/od-production/${productionApp(app)}.pub`, "utf8");
 }
 
+function verificationKeys(pem: string) {
+  const blocks = pem.trim().split(/(?=-----BEGIN PUBLIC KEY-----)/u);
+  return blocks.map((block) => {
+    const text = block.trim();
+    if (
+      !/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----$/u.test(
+        text,
+      )
+    )
+      throw new Error("Expected production SPKI public keys");
+    const publicKey = createPublicKey(text);
+    if (publicKey.asymmetricKeyType !== "ed25519")
+      throw new Error("Expected Ed25519 production public keys");
+    return publicKey;
+  });
+}
+
 export async function signedRelease(value: unknown, app: string, key = productionKey) {
   if (
     !isRecord(value) ||
@@ -90,12 +107,12 @@ export async function signedRelease(value: unknown, app: string, key = productio
     )
   )
     throw new Error("Fixture graph cannot be published to production");
-  const publicKey = createPublicKey(await key(app));
+  const publicKeys = verificationKeys(await key(app));
+  const message = Buffer.from(`od-platform:prod:${app}:${release.version}`);
   const signature = Buffer.from(value.signature, "base64");
   if (
     signature.toString("base64") !== value.signature ||
-    publicKey.asymmetricKeyType !== "ed25519" ||
-    !verify(null, Buffer.from(`od-platform:prod:${app}:${release.version}`), publicKey, signature)
+    !publicKeys.some((publicKey) => verify(null, message, publicKey, signature))
   )
     throw new Error("Invalid production release signature");
   return release;

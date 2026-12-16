@@ -32,6 +32,7 @@ export function motionStartupReader(
   image?: string,
 ) {
   const service = registry.services?.product;
+  const scope = expectedEnvironment === "prod" ? "Production" : "Staging";
   const read =
     pointer &&
     refreshingPointer(
@@ -46,7 +47,7 @@ export function motionStartupReader(
           expectedEnvironment &&
           [current.stable, current.candidate, current.emergencyFallback].includes("b4")
         )
-          throw new Error("Staging requires immutable App targets");
+          throw new Error(`${scope} requires immutable App targets`);
         const load = async (version: string) => {
           const graph = await resolveMotion(store, shell, service, {
             version,
@@ -57,7 +58,7 @@ export function motionStartupReader(
             expectedEnvironment &&
             (!graph || graph.release.hostFingerprint !== graph.host.fingerprint)
           )
-            throw new Error("Staging graph host fingerprint mismatch");
+            throw new Error(`${scope} graph host fingerprint mismatch`);
           return graph && { ...graph, generation: current.generation };
         };
         if (expectedEnvironment === "prod") {

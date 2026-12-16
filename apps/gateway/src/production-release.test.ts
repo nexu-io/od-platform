@@ -1,3 +1,14 @@
+import { spawnSync } from "node:child_process";
+import { Readable } from "node:stream";
+import { S3Client, type GetObjectCommand } from "@aws-sdk/client-s3";
+import { readAssetArchive } from "./asset-archive.ts";
+import { appArtifactArchive } from "./app-artifact-archive.ts";
+import { Hono } from "hono";
+import { checkedHost } from "../../../scripts/lib/motion-artifact.ts";
+import lane from "../../../registry/ogsd-game.json" with { type: "json" };
+import { GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
+import { STAGING_GAME_SERVICE, STAGING_MOTION_SERVICE } from "../../../registry/staging-release.ts";
+import { fixedGame } from "./game-mount.ts";
 import { motionStartupReader } from "./motion-document.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { generateKeyPairSync, sign } from "node:crypto";
@@ -9,6 +20,7 @@ import { motionReleaseBase } from "../../../registry/motion-delivery.ts";
 import {
   artifact,
   body,
+  host,
   payload,
   documentHost,
   writeJson,
@@ -42,7 +54,10 @@ const settings = {
 function configure() {
   for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
 }
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 it("preserves the existing production shell archive without product delivery", () => {
   configure();
   for (const name of Object.keys(settings))
@@ -119,11 +134,17 @@ const keys = new Map(["game", "motion"].map((app) => [app, generateKeyPairSync("
 async function key(app: string) {
   return keys.get(app)!.publicKey.export({ format: "pem", type: "spki" }).toString();
 }
-async function build(root: string, app: string, hostFingerprint: string, source = body.source) {
+async function build(
+  root: string,
+  app: string,
+  hostFingerprint: string,
+  source = body.source,
+  title = body.manifest.title,
+) {
   const metadata = {
     ...body,
     source,
-    manifest: { ...body.manifest, name: app },
+    manifest: { ...body.manifest, name: app, title },
     environment: "prod",
     hostFingerprint,
   };
@@ -234,7 +255,22 @@ it.each(["motion", "game"])(
         await app.request(motionReleaseBase(healthy.version, healthy.pointer.app) + "App.js")
       ).text(),
     ).toBe(payload);
+    const fallback = await build(temp.path, healthy.pointer.app, fingerprint, "c".repeat(40));
+    objects.set(
+      "/" + production.prefix + healthy.pointer.app + "/" + fallback.version + "/release.json",
+      JSON.stringify(fallback.envelope),
+    );
     const current = { ...healthy.pointer };
+    Object.assign(healthy.pointer, {
+      kill: true,
+      stable: fallback.version,
+      emergencyFallback: fallback.version,
+    });
+    const killed = await gateway().request(path);
+    expect(killed.status).toBe(200);
+    const html = await killed.text();
+    expect(html).toContain(fallback.version);
+    expect(html).not.toContain(healthy.version);
     for (const invalid of [
       { environment: "test" },
       { app: "game-mount-test" },
@@ -277,18 +313,18 @@ it.each(["game", "motion"])(
     const scope = ["--environment", "prod", "--app", app];
     const run = (...args: string[]) => productionRelease([...scope, ...args], io);
     const archive = ["archive", "--approval", "review", "--artifact"];
-    const activate = [
+    const activation = (stable: string, candidate: string, generation: number, release = image) => [
       "activate",
       "--host",
       shell,
       "--registry",
       config,
       "--previous",
-      previous.artifactDir,
+      stable,
       "--candidate",
-      next.artifactDir,
+      candidate,
       "--x-od-release",
-      image,
+      release,
       "--approval",
       "review",
       "--actor",
@@ -296,8 +332,9 @@ it.each(["game", "motion"])(
       "--reason",
       "launch",
       "--expect-generation",
-      "0",
+      String(generation),
     ];
+    const activate = activation(previous.artifactDir, next.artifactDir, 0);
     await expect(run(...activate)).rejects.toThrow("dry-run");
     await expect(run(...archive, next.artifactDir)).rejects.toThrow("dry-run");
     await expect(run(...activate, "--write-production", "--dry-run")).rejects.toThrow("dry-run");
@@ -339,6 +376,51 @@ it.each(["game", "motion"])(
       ),
     ).rejects.toThrow("host mismatch");
     expect((await store.read()).audit).toHaveLength(1);
+    const rollback = activation(next.artifactDir, previous.artifactDir, 1);
+    await run(...rollback, "--write-production");
+    expect(await run("status")).toMatchObject({
+      generation: 2,
+      stable: next.version,
+      emergencyFallback: next.version,
+      candidate: previous.version,
+    });
+    await host(shell, "19.2.10");
+    const newHost = (await checkedHost(shell, "Production")).fingerprint;
+    const current = await build(temp.path, app, newHost);
+    const retained = await build(temp.path, app, newHost, "b".repeat(40));
+    const changed = await build(temp.path, app, newHost, "c".repeat(40));
+    const newImage = "sha256:" + digest("new gateway");
+    const upgrade = activation(retained.artifactDir, current.artifactDir, 2, newImage);
+    for (const { artifactDir } of [retained, current, changed])
+      await run(...archive, artifactDir, "--write-production");
+    await expect(run(...upgrade, "--write-production")).rejects.toThrow("Previous graph");
+    for (const dir of [retained.artifactDir, current.artifactDir]) {
+      await expect(
+        run(
+          ...upgrade.map((arg) => (arg === dir ? changed.artifactDir : arg)),
+          "--host-only",
+          "--write-production",
+        ),
+      ).rejects.toThrow("unchanged production graphs");
+    }
+    await run(...upgrade, "--host-only", "--write-production");
+    expect(await run("status")).toMatchObject({
+      generation: 3,
+      stable: retained.version,
+      emergencyFallback: retained.version,
+      candidate: current.version,
+      "x-od-release": newImage,
+      hostFingerprint: [newHost],
+    });
+    await documentHost(shell);
+    const swap = activation(previous.artifactDir, next.artifactDir, 3, image);
+    await run(...swap, "--write-production");
+    expect(await run("status")).toMatchObject({
+      generation: 4,
+      stable: previous.version,
+      candidate: next.version,
+      hostFingerprint: [fingerprint],
+    });
   },
 );
 
@@ -360,4 +442,117 @@ it("bounds stalled production reads inside the sibling lease", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([
+  lane.service,
+  lane.motion,
+  fixedGame,
+  GAME_FIXTURE_ORIGIN,
+  STAGING_GAME_SERVICE,
+  STAGING_MOTION_SERVICE,
+])("refuses the non-production service %s", (serviceUrl) => {
+  expect(() =>
+    productionRegistry({
+      ...registry,
+      products: [
+        { name: "game", serviceUrl },
+        { name: "motion", serviceUrl: "http://motion.example" },
+      ],
+    }),
+  ).toThrow("production product registry");
+});
+
+it.each(["Game (Test fixture)", "Synthetic staging Game", "Test-only Game pointer fixture"])(
+  "rejects signed fixture %s",
+  async (title) => {
+    using temp = tempDirectory("od-fixture-");
+    const { envelope } = await build(temp.path, "game", digest("host"), body.source, title);
+    await expect(signedRelease(envelope, "game", key)).rejects.toThrow("Fixture graph");
+  },
+);
+
+it("accepts signatures from any active Ed25519 key and rejects unrelated or malformed key sets", async () => {
+  using temp = tempDirectory("od-rotation-");
+  const { envelope, version } = await build(temp.path, "game", digest("host"));
+  const current = await key("game");
+  const rotated = generateKeyPairSync("ed25519");
+  const next = rotated.publicKey.export({ format: "pem", type: "spki" }).toString();
+  const ring = async () => next + "\n" + current;
+  const signature = sign(
+    null,
+    Buffer.from("od-platform:prod:game:" + version),
+    rotated.privateKey,
+  ).toString("base64");
+  await expect(signedRelease(envelope, "game", ring)).resolves.toEqual(envelope.release);
+  await expect(signedRelease({ ...envelope, signature }, "game", ring)).resolves.toEqual(
+    envelope.release,
+  );
+  await expect(
+    signedRelease(envelope, "game", async () => next + (await key("motion"))),
+  ).rejects.toThrow("signature");
+  const other = generateKeyPairSync("ec", { namedCurve: "P-256" })
+    .publicKey.export({ format: "pem", type: "spki" })
+    .toString();
+  await expect(signedRelease(envelope, "game", async () => current + other)).rejects.toThrow(
+    "Ed25519",
+  );
+  await expect(signedRelease(envelope, "game", async () => current + "invalid")).rejects.toThrow(
+    "SPKI",
+  );
+});
+
+it("requests owned S3 objects with checksums and withholds files without a SHA-256", async () => {
+  configure();
+  using temp = tempDirectory("od-prod-s3-");
+  const { envelope, version } = await build(temp.path, "game", digest("host"));
+  const client = S3Client.prototype as unknown as {
+    send: (command: GetObjectCommand) => Promise<{ Body: Readable; ContentLength: number }>;
+  };
+  const send = vi.spyOn(client, "send").mockImplementation(async (command) => {
+    const text = command.input.Key?.endsWith("/release.json") ? JSON.stringify(envelope) : payload;
+    return { Body: Readable.from([Buffer.from(text)]), ContentLength: Buffer.byteLength(text) };
+  });
+  const store = appArtifactArchive(
+    readAssetArchive(production.prefix)!,
+    "game",
+    production.prefix,
+    key,
+  );
+  const app = new Hono();
+  app.get("*", store.serve);
+  const response = await app.request(motionReleaseBase(version, "game") + "App.js");
+  expect(response.status).toBe(503);
+  expect(await response.text()).not.toContain(payload);
+  expect(send.mock.calls.map(([command]) => command.input)).toEqual(
+    ["release.json", "files/App.js"].map((file) => ({
+      Bucket: production.bucket,
+      Key: production.prefix + "game/" + version + "/" + file,
+      ExpectedBucketOwner: production.account,
+      ChecksumMode: "ENABLED",
+    })),
+  );
+});
+
+it.each([
+  ["prod", "local"],
+  ["test", production.table],
+  ["test", " arn:aws:dynamodb:us-east-1:186593931982:table/" + production.table + " "],
+])("blocks legacy production writes via %s and %s before AWS", (env, table) => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "scripts/releases/motion-release.ts",
+      "activate",
+      "--environment",
+      env,
+      "--table",
+      table,
+      "--region",
+      production.region,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("Use the dedicated production release CLI");
 });

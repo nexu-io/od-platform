@@ -45,7 +45,11 @@ async function graph(dir: string, app: string, key: typeof productionKey) {
     await archiveFiles(files, root + "files/", release.files, (k, p, h) => object(k, p, h, write));
     await object(root + "release.json", path, digest(bytes), write);
   }
-  return { release, archive };
+  function versionFor(hostFingerprint: string | undefined) {
+    const { version: _, ...body } = release;
+    return digest(JSON.stringify({ ...body, hostFingerprint }));
+  }
+  return { release, archive, versionFor };
 }
 
 export async function productionRelease(args: string[], io = aws) {
@@ -65,6 +69,7 @@ export async function productionRelease(args: string[], io = aws) {
       approval: { type: "string" },
       actor: { type: "string" },
       reason: { type: "string" },
+      "host-only": { type: "boolean" },
       "dry-run": { type: "boolean" },
       "write-production": { type: "boolean" },
     },
@@ -83,6 +88,8 @@ export async function productionRelease(args: string[], io = aws) {
   )
     throw new Error("Specify archive, status or activate and --environment prod");
   const app = productionApp(required("app"));
+  const hostOnly = values["host-only"] === true;
+  if (hostOnly && action !== "activate") throw new Error("--host-only requires activation");
   const dry = values["dry-run"] === true;
   const write = values["write-production"] === true;
   if (action === "status") {
@@ -115,6 +122,8 @@ export async function productionRelease(args: string[], io = aws) {
   const expected = Number(generation);
   if (!/^(0|[1-9]\d*)$/.test(generation) || !Number.isSafeInteger(expected + 1))
     throw new Error("Invalid expected generation");
+  if (hostOnly && !expected)
+    throw new Error("Host upgrade requires an existing production pointer");
   const registry = parseRegistry(await readFile(required("registry"), "utf8"));
   if (!productionRegistry(registry).includes(app)) throw new Error("Product delivery disabled");
   const host = await checkedHost(required("host"), "Production");
@@ -146,17 +155,27 @@ export async function productionRelease(args: string[], io = aws) {
     const store = io.store(app);
     const current = await store.read();
     if (current.generation !== expected) throw new PointerConflict();
-    const { version: _, ...prior } = previous.release;
-    const active = digest(
-      JSON.stringify({ ...prior, hostFingerprint: current.hostFingerprint[0] }),
-    );
-    if (expected && (current.kill ? current.emergencyFallback : current.candidate) !== active)
+    const fingerprint = current.hostFingerprint[0];
+    if (hostOnly) {
+      if (
+        current.kill ||
+        current.rolloutId === state.rolloutId ||
+        previous.versionFor(fingerprint) !== current.stable ||
+        current.emergencyFallback !== current.stable ||
+        candidate.versionFor(fingerprint) !== current.candidate
+      )
+        throw new Error("Host upgrade requires a new image and both unchanged production graphs");
+    } else if (
+      expected &&
+      (current.kill ? current.emergencyFallback : current.candidate) !==
+        previous.versionFor(fingerprint)
+    )
       throw new Error("Previous graph must be the active production release");
     await previous.archive(false, io.object);
     await candidate.archive(false, io.object);
     await store.compareAndSwap(expected, state, change);
   }
-  return { app, dry, generation: expected + 1, "x-od-release": image, ...state, change };
+  return { app, dry, hostOnly, generation: expected + 1, "x-od-release": image, ...state, change };
 }
 
 if (import.meta.main) console.log(JSON.stringify(await productionRelease(process.argv.slice(2))));

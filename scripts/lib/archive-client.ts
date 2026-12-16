@@ -38,6 +38,7 @@ export function archiveClient(
 
   async function object(key: string, path: string, sha: string, write = true) {
     const target = ["--expected-bucket-owner", account, "--bucket", bucket, "--key", key];
+    const checksum = Buffer.from(sha, "hex").toString("base64");
     if (write)
       try {
         await execute("aws", [
@@ -48,7 +49,7 @@ export function archiveClient(
           "--if-none-match",
           "*",
           "--checksum-sha256",
-          Buffer.from(sha, "hex").toString("base64"),
+          checksum,
           "--body",
           path,
         ]);
@@ -61,9 +62,22 @@ export function archiveClient(
         ))
           throw new Error(`${scope} App archive write failed`, { cause: error });
       }
-    using scratch = tempDirectory("od-app-test-archive-");
+    using scratch = tempDirectory(`od-app-${scope.toLowerCase()}-archive-`);
     const copy = join(scratch.path, "object");
-    await execute("aws", [...aws, "s3api", "get-object", ...target, copy]);
+    const options =
+      scope === "Production"
+        ? ["--checksum-mode", "ENABLED", "--query", "ChecksumSHA256", "--output", "text"]
+        : [];
+    const { stdout } = await execute("aws", [
+      ...aws,
+      "s3api",
+      "get-object",
+      ...target,
+      ...options,
+      copy,
+    ]);
+    if (scope === "Production" && stdout.trim() !== checksum)
+      throw new Error(`Production App archive SHA-256 checksum missing or mismatched: ${key}`);
     if (fileSha256(copy) !== sha) throw new Error(`${scope} App archive digest mismatch: ${key}`);
   }
 
