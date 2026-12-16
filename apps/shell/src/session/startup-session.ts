@@ -1,3 +1,4 @@
+import { isPlainObject } from "@opendesignai/contracts";
 import { subscribeReleaseMismatch } from "@opendesignai/shell-sdk";
 import { motionMount } from "../../../../registry/shell-mount.ts";
 import { editorProject, motionExit } from "../routing/motion.ts";
@@ -10,6 +11,32 @@ export const changeKey = "om:account-change";
 export const pending = "ogsd.logoutPending.v1";
 export const optOut = "om_od_silent_signin_opt_out";
 
+export const switchKey = "om:account-switch-pending";
+
+export function switchRemaining(store: Storage) {
+  const raw = store.getItem(switchKey);
+  if (!raw) return 0;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    // fail-open: A malformed host marker must not invalidate the session stamp.
+    return 0;
+  }
+  if (
+    !isPlainObject(value) ||
+    value.v !== 1 ||
+    typeof value.id !== "string" ||
+    !value.id ||
+    (value.via !== "switch" && value.via !== "login") ||
+    typeof value.at !== "number" ||
+    !Number.isSafeInteger(value.at)
+  )
+    return 0;
+  const age = Date.now() - value.at;
+  return age < 0 ? 0 : Math.max(0, 30_000 - age);
+}
+
 const startup = Symbol.for("od.shell.session.request");
 
 type StartupDocument = Document & {
@@ -20,7 +47,7 @@ export function sessionStamp(storage: ShellStorage) {
   try {
     const local = browserStorage("local");
     const generation = intentGeneration(storage);
-    if (!generation || local.getItem(pending)) return;
+    if (!generation || local.getItem(pending) || switchRemaining(local)) return;
     return JSON.stringify([
       local.getItem(changeKey),
       local.getItem(optOut),
