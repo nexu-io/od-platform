@@ -14,6 +14,7 @@ export function leasedSnapshot<S, T>(
     clock?: () => number;
     retainOnReadFailure?: boolean;
     continuous?: boolean;
+    loadTimeoutMs?: number;
   },
 ) {
   const clock = options.clock ?? (() => performance.now());
@@ -91,7 +92,7 @@ export function leasedSnapshot<S, T>(
             active = false;
             readFailure("refresh timed out");
             resolve();
-          }, leaseMs).unref();
+          }, options.loadTimeoutMs ?? leaseMs).unref();
         }),
       ]);
     } finally {

@@ -1,3 +1,4 @@
+import { production } from "../../../registry/production-release.ts";
 import { BlockList, isIP } from "node:net";
 import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-machine.ts";
 import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
@@ -34,7 +35,60 @@ export const shellDir = process.env.OD_SHELL_DIR;
 export const motionStore = process.env.OD_MOTION_STORE;
 export const appStore = process.env.OD_APP_STORE;
 
+function productionSettings() {
+  const env = process.env;
+  const enabled = env.OD_PROD_APP_DELIVERY;
+  const token = env.AWS_WEB_IDENTITY_TOKEN_FILE;
+  if (enabled === undefined || enabled === "0") {
+    if (
+      env.OD_POINTER_DDB_TABLE?.trim() === production.table ||
+      env.OD_POINTER_DDB_TABLE?.trim().endsWith("/" + production.table) ||
+      env.OD_POINTER_DDB_READ_ROLE_ARN?.trim() === production.pointerReader ||
+      (env.OD_DEPLOYMENT_ENV !== "prod" &&
+        (env.AWS_ROLE_ARN?.trim() === production.archiveReader ||
+          env.OD_ASSET_ARCHIVE_BUCKET?.trim() === production.bucket))
+    )
+      throw new Error("Production readers require explicit production delivery");
+    return;
+  }
+  if (
+    enabled !== "1" ||
+    env.OD_DEPLOYMENT_ENV !== "prod" ||
+    env.OD_APP_ARCHIVE_PREFIX !== production.prefix ||
+    env.OD_ASSET_ARCHIVE_BUCKET !== production.bucket ||
+    env.OD_ASSET_ARCHIVE_REGION !== production.region ||
+    env.AWS_ROLE_ARN !== production.archiveReader ||
+    !token?.startsWith("/") ||
+    token.trim() !== token ||
+    env.AWS_PROFILE !== undefined ||
+    env.AWS_DEFAULT_PROFILE !== undefined ||
+    env.OD_POINTER_DDB_ENABLED !== "1" ||
+    env.OD_POINTER_DDB_TABLE !== production.table ||
+    env.OD_POINTER_DDB_REGION !== production.region ||
+    env.OD_POINTER_DDB_READ_ROLE_ARN !== production.pointerReader ||
+    env.OD_APP_STORE !== undefined ||
+    env.OD_MOTION_STORE !== undefined ||
+    env.OD_FEATURE_DDB_TABLE?.trim() === production.table ||
+    [env.OD_PR_PREVIEW_ROLE_ARN, env.OD_FEATURE_DDB_READ_ROLE_ARN].some(
+      (role) =>
+        role?.trim() === production.archiveReader || role?.trim() === production.pointerReader,
+    ) ||
+    env.OD_OGSD_GAME_MOUNT === "1" ||
+    env.OD_TRAFFIC_DRILL_ENABLED === "1" ||
+    readGameSigning() ||
+    !readReleaseId()
+  )
+    throw new Error("Invalid production delivery settings");
+  return {
+    table: production.table,
+    region: production.region,
+    roleArn: production.pointerReader,
+    webIdentityTokenFile: token,
+  };
+}
+
 export function readAppArchivePrefix() {
+  if (productionSettings()) return production.prefix;
   const prefix = process.env.OD_APP_ARCHIVE_PREFIX;
   if (process.env.OD_DEPLOYMENT_ENV === STAGING_ENV) {
     if (prefix === undefined && process.env.OD_POINTER_DDB_ENABLED !== "1") return;
@@ -219,6 +273,7 @@ export function readShutdownTimeout(): number {
 
 /** Optional archive bucket and its AWS region. EKS supplies the web identity settings. */
 export function readArchiveSettings() {
+  productionSettings();
   const bucket = process.env.OD_ASSET_ARCHIVE_BUCKET;
   const region = process.env.OD_ASSET_ARCHIVE_REGION;
   const roleArn = process.env.AWS_ROLE_ARN;
@@ -285,6 +340,8 @@ export function readReleaseId() {
 }
 
 export function readPointerSettings() {
+  const prod = productionSettings();
+  if (prod) return prod;
   const enabled = process.env.OD_POINTER_DDB_ENABLED;
   if (enabled === undefined || enabled === "0") return;
   if (enabled !== "1") throw new Error("OD_POINTER_DDB_ENABLED must be 0 or 1");

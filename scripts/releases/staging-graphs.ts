@@ -3,14 +3,13 @@ import { join } from "node:path";
 import {
   checkMotionHost,
   digest,
-  readMotionHost,
   readMotionRelease,
   type MotionHostBuild,
 } from "../../apps/gateway/src/motion-metadata.ts";
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
 import composed from "../../compose/registry.motion.json" with { type: "json" };
 import fixture from "../../registry/game-fixture.json" with { type: "json" };
-import { MOTION_PRODUCT, SHARED_BUILD_FILE } from "../../registry/motion-delivery.ts";
+import { MOTION_PRODUCT } from "../../registry/motion-delivery.ts";
 import { RELEASE_DIGEST } from "../../registry/release.ts";
 import {
   STAGING_ENV,
@@ -18,9 +17,8 @@ import {
   STAGING_GAME_SERVICE,
   STAGING_MOTION_SERVICE,
 } from "../../registry/staging-release.ts";
-import { artifactFiles } from "../lib/motion-artifact.ts";
+import { artifactFiles, checkedHost } from "../lib/motion-artifact.ts";
 import { assertPublicTree } from "../lib/public-tree.ts";
-import { fileSha256 } from "../lib/gateway-inventory.ts";
 
 export async function checkedStagingGraph(dir: string, app: string) {
   assertPublicTree(dir);
@@ -86,14 +84,8 @@ export function mount(element) {
   });
 }
 
-export async function readStagingHost(shell: string) {
-  assertPublicTree(shell);
-  const host = readMotionHost(JSON.parse(await readFile(join(shell, SHARED_BUILD_FILE), "utf8")));
-  for (const [url, hash] of Object.entries(host.files)) {
-    if (fileSha256(join(shell, url.slice(1))) !== hash)
-      throw new Error(`Staging host asset does not match metadata: ${url}`);
-  }
-  return host;
+export function readStagingHost(shell: string) {
+  return checkedHost(shell, "Staging");
 }
 
 export async function buildStagingGraphs(

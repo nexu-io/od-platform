@@ -1,3 +1,9 @@
+import {
+  isProductionApp,
+  production,
+  productionApp,
+} from "../../../registry/production-release.ts";
+import { signedRelease } from "./production-release.ts";
 import type { Context } from "hono";
 import {
   APP_RELEASE_METADATA_LIMIT,
@@ -20,6 +26,7 @@ export function isAppArchivePath(path: string, prefix: string) {
   const [app, version, ...parts] = path.slice(prefix.length + 1).split("/");
   const file = parts.join("/");
   return (
+    (prefix !== production.prefix || isProductionApp(app ?? "")) &&
     /^[a-z0-9][a-z0-9-]{0,63}$/.test(app ?? "") &&
     isReleaseVersion(version) &&
     (file === "release.json" || (file.startsWith("files/") && isReleaseFile(file.slice(6))))
@@ -38,7 +45,10 @@ export function appArtifactArchive(
   archive: AssetArchive,
   app: string,
   archivePrefix = TEST_APP_ARCHIVE_PREFIX,
+  keys?: (app: string) => Promise<string>,
 ) {
+  const prod = archivePrefix === production.prefix;
+  if (prod) productionApp(app);
   const cache = new Map<string, Promise<MotionRelease>>();
   const prefix = "/" + archivePrefix + app + "/";
   async function fetchRelease(version: string) {
@@ -56,7 +66,9 @@ export function appArtifactArchive(
     const metadata: unknown = await response.json();
     if (!stagingMetadataMatches(metadata, archivePrefix === STAGING_APP_ARCHIVE_PREFIX))
       throw new MetadataUnavailable(503);
-    const release = readMotionRelease(metadata, app);
+    const release = prod
+      ? await signedRelease(metadata, app, keys)
+      : readMotionRelease(metadata, app);
     if (release.version !== version) throw new MetadataUnavailable(503);
     return release;
   }
@@ -79,7 +91,17 @@ export function appArtifactArchive(
     try {
       const release = await read(version);
       if (!Object.hasOwn(release.files, file)) return c.notFound();
-      return await archive(c.req.raw, prefix + version + "/files/" + file);
+      const response = await archive(c.req.raw, prefix + version + "/files/" + file);
+      if (
+        prod &&
+        response.ok &&
+        response.headers.get("x-amz-checksum-sha256") !==
+          Buffer.from(release.files[file]!, "hex").toString("base64")
+      ) {
+        await response.body?.cancel();
+        throw new MetadataUnavailable(503);
+      }
+      return response;
     } catch (error) {
       return c.text(
         "App release unavailable",

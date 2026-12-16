@@ -1,3 +1,4 @@
+import { production } from "../../registry/production-release.ts";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -75,6 +76,12 @@ const {
 });
 
 const app = values.app ?? MOTION_PRODUCT;
+if (
+  values.environment === "prod" ||
+  values.table?.trim() === production.table ||
+  values.table?.endsWith("/" + production.table)
+)
+  throw new Error("Use the dedicated production release CLI");
 
 function required(name: keyof typeof values): string {
   const value = values[name];

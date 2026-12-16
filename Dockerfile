@@ -3,6 +3,7 @@ WORKDIR /workspace
 RUN npm install --global pnpm@12.26.0
 COPY . .
 RUN pnpm install --frozen-lockfile
+ARG OD_PROD_REMOTE_HOST=0
 ARG OD_APP_COMPOSITION
 ARG OD_MOTION_TARBALL
 ARG OD_MOTION_SOURCE
@@ -18,7 +19,15 @@ RUN if [ "$OD_OGSD_GAME_HOST" = "1" ]; then \
       test "$OD_APP_COMPOSITION" != "1" && test -n "$OD_MOTION_TARBALL" && test -n "$OD_MOTION_SOURCE"; \
     else \
       test "$OD_TEST_REMOTE_HOST" = "0"; \
-    fi && if [ "$OD_APP_COMPOSITION" = "1" ]; then \
+    fi && if [ "$OD_PROD_REMOTE_HOST" = "1" ]; then \
+      test "$OD_OGSD_GAME_HOST" = "0" && \
+      test "$OD_TEST_REMOTE_HOST" = "0" && test -z "$OD_APP_COMPOSITION" && \
+      test -z "$OD_MOTION_TARBALL" && test -z "$OD_MOTION_SOURCE" && test -n "$OD_PLATFORM_SOURCE" && \
+      pnpm --filter '@opendesignai/shell^...' --filter '@opendesignai/gateway...' -r run build && \
+      OD_SYMBOLS_DIR=/workspace/.compose/shell-symbols pnpm --filter @opendesignai/shell build --config vite/compose-motion.config.ts --mode motion-remote && \
+      node scripts/verify-remote-host.ts apps/shell/dist .compose/shell-symbols; \
+    elif [ "$OD_PROD_REMOTE_HOST" != "0" ]; then exit 1; \
+    elif [ "$OD_APP_COMPOSITION" = "1" ]; then \
       test -z "$OD_MOTION_TARBALL" && \
       pnpm --filter '@opendesignai/shell^...' --filter '@opendesignai/gateway...' -r run build && \
       node scripts/compose-apps.ts --out-dir /workspace/apps/shell/dist --registry-out /workspace/registry/products.json --symbols-dir /workspace/.compose/shell-symbols; \
