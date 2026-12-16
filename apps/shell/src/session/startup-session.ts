@@ -16,7 +16,13 @@ export const switchKey = "om:account-switch-pending";
 export function switchRemaining(store: Storage) {
   const raw = store.getItem(switchKey);
   if (!raw) return 0;
-  const value: unknown = JSON.parse(raw);
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    // fail-open: A malformed host marker must not invalidate the session stamp.
+    return 0;
+  }
   if (
     !isPlainObject(value) ||
     value.v !== 1 ||

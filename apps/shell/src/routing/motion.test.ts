@@ -905,6 +905,7 @@ it.each([
   "revision",
   "logout",
   "pending",
+  "host switch",
   "expired",
   "dispose",
 ])("rejects a preview after a change to %s", async (change) => {
@@ -926,6 +927,7 @@ it.each([
     if (change === "revision") changeAccount();
     if (change === "logout") await shell.session.signOut();
     if (change === "pending") browserStorage("local").setItem(pendingKey, "pending");
+    if (change === "host switch") beginSwitch("pending");
     if (change === "expired") vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5001);
     if (change === "dispose") shell.session.dispose();
     expect(takeVerifiedPreview(change === "project" ? "43" : "42")).toBeUndefined();
@@ -1376,25 +1378,91 @@ it("holds newly opened tabs until the host cancels and the session is checked ag
   }
 });
 
-it("checks the latest host switch once at its deadline and keeps a failed check locked", async () => {
-  vi.useFakeTimers();
-  const { send } = gateway("unavailable");
+it.each(["matched", "unavailable"])(
+  "checks an abandoned host switch once at its deadline (%s)",
+  async (state) => {
+    vi.useFakeTimers();
+    const { send } = gateway(state);
+    const { shell, close } = boot();
+    try {
+      beginSwitch("first");
+      await vi.advanceTimersByTimeAsync(10_000);
+      shell.session.start();
+      await vi.advanceTimersByTimeAsync(15_000);
+      beginSwitch("replacement", "login");
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(send).not.toHaveBeenCalled();
+      expect(shell.session.snapshot().loading).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(shell.session.snapshot().pair).toBe(state);
+      expect(shell.session.snapshot().loading).toBe(false);
+      expect(browserStorage("local").getItem(switchKey)).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(send.mock.calls.map(([url]) => url)).toEqual([
+        "/motion/_shell/session",
+        ...(state === "matched" ? ["/motion/_svc/motion-api/account/summary?refresh=true"] : []),
+      ]);
+    } finally {
+      close();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each([
+  ["non-JSON", null],
+  ["unknown version", { v: 2 }],
+  ["empty ID", { id: "" }],
+  ["invalid source", { via: "logout" }],
+  ["future", { at: Date.now() + 86_400_000 }],
+  ["expired", { at: Date.now() - 30_000 }],
+] as const)("preserves startup and preview handoff for a %s switch marker", async (_, fields) => {
+  stubLocation(editor);
+  const raw = fields
+    ? JSON.stringify({ v: 1, id: "one", via: "login", at: Date.now(), ...fields })
+    : "{";
+  browserStorage("local").setItem(switchKey, raw);
+  const { send } = gateway("matched");
   const { shell, close } = boot();
   try {
-    beginSwitch("first");
-    await vi.advanceTimersByTimeAsync(10_000);
-    shell.session.start();
-    await vi.advanceTimersByTimeAsync(15_000);
-    beginSwitch("replacement", "login");
-    await vi.advanceTimersByTimeAsync(29_999);
-    expect(send).not.toHaveBeenCalled();
-    expect(shell.session.snapshot().loading).toBe(true);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(shell.session.snapshot().pair).toBe("unavailable");
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(send.mock.calls.map(([url]) => url)).toEqual(["/motion/_shell/session"]);
+    beginStartup(shell);
+    expect(send).toHaveBeenCalledOnce();
+    await shell.session.getAccount();
+    expect(shell.session.bindPreview?.()?.context.takeVerifiedPreview("42")?.projectId).toBe("42");
+  } finally {
+    takeSessionRequest(document);
+    close();
+  }
+});
+
+it("refuses an unbound preview before the pending switch event arrives", async () => {
+  stubLocation(editor);
+  gateway("matched");
+  const { shell, close } = boot();
+  try {
+    await shell.session.getAccount();
+    beginSwitch("pending");
+    expect(shell.session.bindPreview?.()).toBeUndefined();
   } finally {
     close();
-    vi.useRealTimers();
+  }
+});
+
+it("allows a second account repair after a failed logout", async () => {
+  const { send, change } = gateway("account_mismatch");
+  const { shell, close } = boot();
+  try {
+    await shell.session.getAccount();
+    send.mockImplementationOnce(async () => Response.json({ ok: false }, { status: 503 }));
+    await shell.session.align(false);
+    expect(shell.session.snapshot().pair).toBe("account_mismatch");
+    expect(shell.session.snapshot().message).toContain("Could not sign out");
+    change("matched");
+    await shell.session.align(false);
+    expect(send.mock.calls.filter(([url]) => url === "/motion/_svc/auth/logout")).toHaveLength(2);
+    expect(shell.session.snapshot().pair).toBe("matched");
+    expect(shell.session.snapshot().message).toBe("");
+  } finally {
+    close();
   }
 });
