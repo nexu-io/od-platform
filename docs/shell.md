@@ -212,6 +212,24 @@ redirect. It inserts the loading markup into `#root` and publishes module preloa
 and in its `Link` header. The registry and the build artifact contain public data. The gateway
 keeps the artifact itself outside the public static route.
 
+#### Mounted session checks
+
+The gateway retries an upstream `GET /auth/me` once after a 5xx response on the mounted and
+whole-site paths. The 100 ms wait and both attempts share the original cancellation signal
+and deadline. A 4xx response ends the lookup immediately. The retry covers only identity
+lookups. The gateway forwards a business request at most once.
+
+The shared `om:account-change` key also changes when a settings tab hydrates an existing
+account. A revision with `signedOut: false` triggers a background check, as do peer login and
+workspace notices. Theme and locale writes leave the editor alone. The shell still locks on
+explicit logout, pending host switches, HTTP 401 and HTTP 403 owner mismatches.
+
+For [opted-in products](contract.md#12-mount-entry), a reported 503 starts the same background
+check. If verification is temporarily unavailable, the shell keeps local work mounted and
+retries after one second, doubling the delay up to 30 seconds. A verified change of user or
+workspace replaces the frame. Sign-out, a mismatch or lost project access closes it. Only a
+successful check for the same owner can release the pause. Unmounting clears the subscription.
+
 The composed Motion editor can reuse the shell’s successful `preview/open` check at startup.
 Like the Motion service base, this extension is local to the Motion mount. The shell can supply
 two optional synchronous functions on the context passed to `mount`:

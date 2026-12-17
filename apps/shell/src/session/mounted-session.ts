@@ -181,9 +181,21 @@ export function createMountedSession(
     return delay;
   }
 
+  function pendingTransition() {
+    return readTicket() !== null || observed !== null || hostSwitchDelay() > 0;
+  }
+
   function needsInvalidation() {
+    return revision() !== last || pendingTransition();
+  }
+
+  function needsLock() {
+    if (pendingTransition()) return true;
+    const raw = revision();
+    if (raw === last) return false;
+    const change: unknown = raw && shared(() => JSON.parse(raw));
     return (
-      revision() !== last || readTicket() !== null || observed !== null || hostSwitchDelay() > 0
+      !isPlainObject(change) || change.signedOut !== false || typeof change.revision !== "string"
     );
   }
 
@@ -331,6 +343,7 @@ export function createMountedSession(
       (body.state === "account_mismatch" || body.state === "workspace_mismatch")
     )
       return body.state;
+    if (response.status === 401) return "motion_signed_out";
     if ([403, 404, 410].includes(response.status)) return "project_unavailable";
     return response.status === 200 &&
       isPlainObject(body) &&
@@ -344,7 +357,9 @@ export function createMountedSession(
     const changed = (event: StorageEvent) => {
       if (event.key === changeKey) {
         if (last === revision()) return;
-      } else if (
+        return refresh();
+      } else if (event.key === optOut && event.newValue === null) return refresh();
+      else if (
         event.key !== optOut &&
         event.key !== pending &&
         event.key !== null &&
@@ -372,12 +387,26 @@ export function createMountedSession(
     verifyProject,
     login,
     markLogin,
+    canLogin(pair: PairState | undefined) {
+      return (
+        pair &&
+        [
+          "matched",
+          "game_signed_out",
+          "motion_signed_out",
+          "continue",
+          "retry",
+          "choose_account",
+        ].includes(pair)
+      );
+    },
     cancelLogin: () => storage.remove(explicit, "session"),
     align,
     beginLogout,
     finishLogout,
     hostSwitchDelay,
     needsInvalidation,
+    needsLock,
     listen,
   };
 }

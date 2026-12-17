@@ -341,6 +341,36 @@ it.each([
   expect(send.mock.calls.every(([req]) => req.url.endsWith("/auth/me"))).toBe(true);
 });
 
+it.each([
+  [502, 200, 200, 2],
+  [500, 503, 503, 2],
+  [401, 200, 401, 1],
+  [403, 200, 503, 1],
+] as const)(
+  "checks the mounted identity after HTTP %i then %i",
+  async (first, second, status, attempts) => {
+    const checks: Request[] = [];
+    const writes: Request[] = [];
+    const app = createGateway({
+      ...options,
+      fetch: async (req) => {
+        if (req.url === mount.gameService + "/auth/me") return Response.json(identity());
+        if (req.url === motion + "/auth/me") {
+          checks.push(req);
+          return Response.json(identity(), { status: checks.length === 1 ? first : second });
+        }
+        writes.push(req);
+        return Response.json({ ok: true });
+      },
+    });
+    const response = await app.request(svc + "/motion-api/projects", { method: "POST", headers });
+    expect(response.status).toBe(status);
+    expect(checks).toHaveLength(attempts);
+    expect(checks.every((req) => req.signal === checks[0]?.signal)).toBe(true);
+    expect(writes).toHaveLength(status === 200 ? 1 : 0);
+  },
+);
+
 it.each([200, 503])(
   "logs out in order without the identity gate after Game status %s",
   async (status) => {

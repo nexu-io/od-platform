@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { isIP } from "node:net";
 import { fixedGame, readTestGame } from "./game-mount.ts";
 import type { HttpBindings } from "@hono/node-server";
@@ -80,6 +81,14 @@ export function upstreamHeaders(cookie: string, input?: Headers, host = testHost
 }
 
 type Send = typeof fetchWithHost;
+export async function lookupIdentity(send: Send, request: Request) {
+  const response = await send(request);
+  if (response.status < 500) return response;
+  void response.body?.cancel().catch(() => undefined);
+  await delay(100, undefined, { signal: request.signal });
+  return send(request);
+}
+
 export async function readIdentity(
   send: Send,
   service: string,

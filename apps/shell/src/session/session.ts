@@ -29,6 +29,7 @@ import { silentSignIn } from "./silent.ts";
 import { motionMount } from "../../../../registry/shell-mount.ts";
 import { independentGame, gameReturn, notifyGameChange } from "./ogsd.ts";
 import { sessionStamp } from "./startup-session.ts";
+import { createMountedRecheck } from "./mounted-recheck.ts";
 import { createPreviewHandoff } from "./verified-preview.ts";
 import type { HistoryCoordinator } from "../routing/history.ts";
 import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
@@ -60,6 +61,7 @@ type SessionOptions = {
 };
 
 type SessionSummary = AccountSummary & {
+  checked?: SessionAccount;
   pair?: PairState | undefined;
   generation?: string | undefined;
 };
@@ -87,6 +89,7 @@ export const sessionUnavailableMessage =
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
   const mounted = options.mount && createMountedSession(options.mount, storage, options.product);
+  const recheck = mounted && createMountedRecheck(revalidate);
   let switchTimer: ReturnType<typeof setTimeout> | undefined;
   let stopMounted: (() => void) | undefined;
   let previousProject: string | undefined;
@@ -173,25 +176,29 @@ export function createSession(options: SessionOptions) {
       mounted.verifyProject(project, signal),
     ]);
     if (signal.aborted || stale()) return unavailable;
-    if (initialAccess === "account_mismatch" || initialAccess === "workspace_mismatch")
+    if (
+      initialAccess === "account_mismatch" ||
+      initialAccess === "workspace_mismatch" ||
+      initialAccess === "motion_signed_out"
+    )
       return { ...unavailable, pair: initialAccess };
     if (summary.account.state !== "signed-in")
-      return { ...summary, generation, pair: "unavailable" };
+      return { ...summary, generation, pair: summary.mismatch ?? "unavailable" };
     const current = mounted.project(options.href());
     let access: ProjectAccess = initialAccess;
     if (project !== current) {
       if (view.loading || view.pair !== "matched" || initialAccess === "unavailable")
-        return unavailable;
+        return { ...unavailable, checked: summary.account };
       access = await mounted.verifyProject(current, signal);
       if (signal.aborted || stale() || current !== mounted.project(options.href()))
-        return unavailable;
+        return { ...unavailable, checked: summary.account };
     }
     if (typeof access !== "string") {
       offer?.(access, summary.account);
       access = "matched";
     }
     if (access !== "matched" && access !== "project_unavailable")
-      return { ...unavailable, pair: access };
+      return { ...unavailable, pair: access, checked: summary.account };
     if (access === "project_unavailable" && current && current === previousProject)
       return { ...summary, generation, pair: "previous_account_project" };
     return { ...summary, generation, pair: access };
@@ -322,7 +329,7 @@ export function createSession(options: SessionOptions) {
   ): Promise<SessionAccount> {
     const held = holdSwitch();
     if (held) return Promise.resolve(held);
-    const force = refresh === true;
+    const force = refresh === true || (fromPeer && refresh === "revalidate");
     if (!change && read) {
       if (!force || read.forced) return read.promise;
       return read.promise.then(() => load(true));
@@ -341,6 +348,7 @@ export function createSession(options: SessionOptions) {
       if (blocked) return blocked;
       if (!mounted && refresh === "revalidate" && next.account.state === "unavailable")
         return view.account;
+      if (recheck?.retain(view, next, refresh === "revalidate")) return next.account;
       let localChange = change;
       if (
         !mounted &&
@@ -417,7 +425,7 @@ export function createSession(options: SessionOptions) {
         optedOutInPage = true;
         tracking.setIdentity(null, "peer");
       }
-      if (mounted) return invalidate();
+      if (mounted) return type === "logout" ? invalidate() : revalidatePeer();
       void load(true, type, true);
     },
     () => optional(intents.reconcile),
@@ -450,6 +458,7 @@ export function createSession(options: SessionOptions) {
     cancelRead();
     if (view.busy && !alignment) return;
     alignment?.abort();
+    recheck?.reset();
     if (immediate) flushSync(lock);
     else lock();
     if (view.busy) return;
@@ -484,8 +493,15 @@ export function createSession(options: SessionOptions) {
     invalidate(true);
   }
 
+  function revalidatePeer() {
+    if (mounted?.needsLock() || view.pair !== "matched" || view.loading || view.busy)
+      return invalidateOnResume();
+    cancelRead();
+    void load("revalidate", undefined, true);
+  }
+
   function revalidate() {
-    if (mounted?.needsInvalidation()) return invalidateOnResume();
+    if (mounted?.needsInvalidation()) return revalidatePeer();
     if (!read && !view.busy) void load("revalidate");
   }
 
@@ -509,7 +525,8 @@ export function createSession(options: SessionOptions) {
         revalidate();
         return Promise.resolve({ handled: false });
       }
-      invalidate();
+      if (failure.status === 503 && recheck?.pause()) revalidatePeer();
+      else invalidate();
       return Promise.resolve(
         failure.status === 503
           ? { handled: true, kind: "auth_unavailable" }
@@ -608,20 +625,7 @@ export function createSession(options: SessionOptions) {
 
   function requestSignIn(request: SignInRequest = {}) {
     if (!api.canSignIn || view.busy) return false;
-    if (
-      mounted &&
-      (!view.pair ||
-        [
-          "unavailable",
-          "project_unavailable",
-          "previous_account_project",
-          "logout_pending",
-          "game_logout_pending",
-          "workspace_mismatch",
-          "account_mismatch",
-        ].includes(view.pair))
-    )
-      return false;
+    if (mounted && !mounted.canLogin(view.pair)) return false;
     const destination =
       request.returnTo ?? request.intent?.returnTo ?? recoveryReturnTo ?? options.href();
     const params = new URLSearchParams({
@@ -746,6 +750,7 @@ export function createSession(options: SessionOptions) {
 
   return {
     bindPreview: preview?.bind,
+    bindRecheck: recheck?.bind,
     configured: api.configured,
     canSignIn: api.canSignIn,
     billingHandoff: () => (options.ogsdGame ? undefined : billingHandoff),
@@ -755,6 +760,7 @@ export function createSession(options: SessionOptions) {
       clearTimeout(switchTimer);
       stopMounted?.();
       preview?.dispose();
+      recheck?.dispose();
       if (mounted) {
         cancelRead();
         alignment?.abort();

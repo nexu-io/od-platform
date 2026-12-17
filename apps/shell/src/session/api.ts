@@ -4,6 +4,7 @@ import { billingSummary } from "../billing/summary.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 
 export type AccountSummary = {
+  mismatch?: "account_mismatch" | "workspace_mismatch";
   account: SessionAccount;
   billing: BillingSummary;
   workspaces: { id: string; name: string }[];
@@ -123,10 +124,18 @@ export function sessionApi(
     loginUrl: (params: URLSearchParams) => login && `${login}?${params}`,
     silentComplete,
     upgrade,
-    async summary(refresh: boolean, signal: AbortSignal) {
+    async summary(refresh: boolean, signal: AbortSignal): Promise<AccountSummary> {
       const url = summary && (refresh ? `${summary}?refresh=true` : summary);
       const response = await request(url, { signal });
       if (response?.status === 401) return signedOut(await readResponse(response));
+      if (response?.status === 403) {
+        const body = await readResponse(response);
+        if (
+          isPlainObject(body) &&
+          (body.state === "account_mismatch" || body.state === "workspace_mismatch")
+        )
+          return { ...accountState("unavailable"), mismatch: body.state };
+      }
       if (!response?.ok) return accountState("unavailable");
       return readSummary(await readResponse(response));
     },

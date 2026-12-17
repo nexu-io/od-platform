@@ -1,6 +1,6 @@
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { isRecord } from "../../../registry/motion-delivery.ts";
-import { oidcIdentity } from "./game-oidc.ts";
+import { lookupIdentity, oidcIdentity } from "./game-oidc.ts";
 import { boundedJson, failure } from "./game-session-response.ts";
 import { clearsMotionSession, copyLaneCookies, laneCookies, scopedCookie } from "./lane-cookies.ts";
 import type { MotionMount } from "./motion-mount.ts";
@@ -78,7 +78,7 @@ export function publicAsset(path: string, method: string) {
 }
 
 async function readSession(send: Send, request: Request) {
-  const result = await send(request);
+  const result = await lookupIdentity(send, request);
   if (result.status !== 200) {
     await result.body?.cancel();
     if (result.status === 401) return null;

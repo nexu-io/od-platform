@@ -51,6 +51,25 @@ function fixture(
 
 afterEach(() => vi.unstubAllEnvs());
 
+it.each([
+  [502, 200, 200, 2],
+  [503, 502, 503, 2],
+  [403, 200, 403, 1],
+] as const)(
+  "checks the site owner after HTTP %i then %i",
+  async (first, second, status, attempts) => {
+    const { request, send } = fixture();
+    send
+      .mockResolvedValueOnce(new Response(null, { status: first }))
+      .mockResolvedValueOnce(Response.json(identity("owner"), { status: second }));
+    const result = await request(ogsdApi + "/account/summary");
+    expect(result.status).toBe(status);
+    expect(send.mock.calls.map(([req]) => req.url)).toEqual(
+      Array(attempts).fill(laneGame.service + "/auth/me"),
+    );
+  },
+);
+
 it("requires the exact Test lane, service pair, session namespace, storage and isolated partition", () => {
   for (const changed of [
     { deployment: "production" },

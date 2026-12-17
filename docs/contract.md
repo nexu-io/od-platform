@@ -160,6 +160,22 @@ export function mount(el: HTMLElement, ctx: MountContext): MountHandle | Promise
 | `locale`   | BCP 47 locale chosen by the shell. Products never negotiate the language; changes arrive as `i18n@1` `localeChanged`.                                                                             |
 | `env`      | `{ mode, features }`. `mode` is `web`, `desktop` or `embedded` (treat unknown modes as `web`); `features` are the shell's feature switches (absent key = off). Fixed for the lifetime of a mount. |
 
+The optional mount hook `onSessionConfirmed?(listener: () => void): () => void` lets a product
+opt into recovery after a mounted service reports HTTP 503. Register before starting requests.
+The returned function unsubscribes. Registration applies only to this mount and does not change
+manifest negotiation, the mount entry version or the `session@1` wire format.
+
+1. Register with `const stop = ctx.onSessionConfirmed?.(resumePausedReads)`.
+2. Pause affected reads and report the 503 immediately through `session@1.reportAuthFailure`.
+   A handled result acknowledges the report. Keep reads paused until confirmation.
+3. On confirmation, resume only the current mount's unavailable reads. Keep any newer sign-out
+   or mismatch block in place. Never replay a write. Call `stop?.()` on teardown.
+
+The shell confirms only after a fresh check of both sessions, the same user and workspace and
+any active editor project. A changed owner or sign-out retires the mount. Hosts without this
+hook and products without an active listener keep the previous 503 remount behavior.
+See [mounted session checks](shell.md#mounted-session-checks).
+
 Three groups of shell modules Motion uses today were not in the first capability list. Where
 they went, and why:
 

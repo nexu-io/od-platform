@@ -40,7 +40,7 @@
         "packages/contracts/src/json-read.ts": "9ed2159b6140b74b79ad60c8d85e5c9620956b416b19ea89a37bea5225f57d40",
         "packages/contracts/src/json.ts": "5019478518da17741d9b15c0b65aa657fa00bc049581ac308a7c272fc53ac723",
         "packages/contracts/src/manifest.ts": "8b2bf18be29905ef5a5aca195ba3c38bfba3ddcfda7b2a55080ab1b710b851ce",
-        "packages/contracts/src/mount.ts": "89a5ded68bb01402f15881b171b14e4ced926a76a46f6d8e283d3709e4cf3dc1",
+        "packages/contracts/src/mount.ts": "31825f409712b901e0cec1b3d6e201423f9f3b6075de798f1ffd28982d4dc301",
         "packages/contracts/src/negotiate-locale.ts": "b7250c158859778a667740ba0e3ec6049d6f45cdcaa4b47dfaf9f22c03513e46",
         "packages/contracts/src/negotiate.ts": "a688bf0c7671c740c7bc704c18e178c6768f297c3047590232a64f7d2d8165bf",
         "packages/contracts/src/paths.ts": "edaf0bfec44469393833e8f42ce12c87cbdd288baf46643a3ece4205b8e2117c",
@@ -64,7 +64,7 @@
       "apiSnapshots": {
         "packages/contracts/api/contracts-capabilities.api.d.ts": "dbb614bb492c7896029e6f86128bf7d3e47ded64d97a008db7dde3f3b28ec9ac",
         "packages/contracts/api/contracts-testing.api.d.ts": "25a45b6d9d34de55e0f197d61aad0591db1c18c39d9f9b991111b6a5d7b75d41",
-        "packages/contracts/api/contracts.api.d.ts": "ede9e4013118a8c5488f35773c92d3f5704833cfae3f7be8b524305d03d9f0ac"
+        "packages/contracts/api/contracts.api.d.ts": "0d531fdcee06d503ff21f5d3a38f2362a83f35dc48096e5b864889737c00d00f"
       },
       "schemas": {
         "packages/contracts/schema/feature-tree.v1.json": "806009f8b63e37528b435e02f0ec2cb27e69593b01a5e124412075194fa0acac",
@@ -133,7 +133,7 @@
         "apps/gateway/src/game-oidc-cookies.ts": "f5f8da4f25b5e5fc8a04ffc47aa96673a2b07ee5f87b57faf3278f7384d81124",
         "apps/gateway/src/game-oidc-input.ts": "f2e865109f55bae2e2fccaf2a94b272d9a5ef78e67f2f4aeb98305b41cd9a775",
         "apps/gateway/src/game-oidc-routes.ts": "c19c1e51b1c3ca943536d3a5396b9acbde0567ed507f50629065e1b081809493",
-        "apps/gateway/src/game-oidc.ts": "4a013892aeec791a96b4560ce88872be1a714955a751e0d296f47ffebf9c30a9",
+        "apps/gateway/src/game-oidc.ts": "3090db7c237cec821d4c0e01adb2a56e7021809eef23fd7c735a00d7a8d7bdba",
         "apps/gateway/src/game-session-motion.ts": "f8776dd165aa8b42a4926522f2ccb139b3a6c1165e9e74e3f26d6eb36700e9be",
         "apps/gateway/src/game-session-request.ts": "ec0a37bc88a7902c42e769c3d8f3488dd76f35a998131fa4d3a6f5fd274e2378",
         "apps/gateway/src/game-session-response.ts": "06f84e73076033eb83188d22e6dcfb34e21bf4618e04acce90311cc8acab8e7b",
@@ -141,7 +141,7 @@
         "apps/gateway/src/gateway-metrics.ts": "23baa913587cef25233d3a0923ee114d46415e264df099364f85aa1eb9f7a491",
         "apps/gateway/src/http-dimensions.ts": "83a483bef4edd504d0dcb92e0f769feba54db39ce2f421ce29975ece883da295",
         "apps/gateway/src/lane-cookies.ts": "375799c537ee29519236d47d40b18fdb4a4bbed9f7aeb55645ce356c4e7cfac6",
-        "apps/gateway/src/lane-session.ts": "c19414644c83f2a0577d4b3de7f80fcd34805897b2a6a354484451a8e1729544",
+        "apps/gateway/src/lane-session.ts": "d8029b32ef846595c3ac547b4e348be82890f2e5a4d6c78240d6eb84cab4ade3",
         "apps/gateway/src/leased-snapshot.ts": "08b3e804461bdcf8be60199631d0bb716c4b22fb6a6c85431a7d9fa9b75142f7",
         "apps/gateway/src/motion-document.ts": "5b8221c7097deaa653a0b7e53b1b2e1b4bf6ab2d242ca36de3cb088ba822a802",
         "apps/gateway/src/motion-metadata.ts": "369de9cde2943e79da51a7089744fb83b39a2bb64eb35954a51f24bd13613a5d",
@@ -149,7 +149,7 @@
         "apps/gateway/src/motion-route-startup.ts": "911d906d2e914cb93265cc79c3c6ab65047bff1657c83f1296848040bd76a6c7",
         "apps/gateway/src/motion-store.ts": "0201e78d5767266bf788828e0ad80dcb9ff3e9875fa4fa22c7b653c6a518f702",
         "apps/gateway/src/mount-observation.ts": "9ff1afe470de77a25d0c85be28b66d482680d515d8645cd9f679b19099d73757",
-        "apps/gateway/src/ogsd-api.ts": "8b33f45a9d5b8b93d63e9d79d22f04f0bf57acc5bd29e7da0af30889fb1ee0e1",
+        "apps/gateway/src/ogsd-api.ts": "d428a5eb75b18d539f1c6cfe73c1ed024c616d2b970451d6380f91f38b4cb31e",
         "apps/gateway/src/ogsd.ts": "6f715d60a22e59fbe46a07d365bab33ffed536245cfd49ff973cb64fa07f19d9",
         "apps/gateway/src/pointers/dynamo.ts": "15db2242cbfa717e7d631bb38850fcece95ae5e1bb0ceac361bb44212d1f0f15",
         "apps/gateway/src/pointers/file.ts": "fcc7cc528d2d02053924719374265c85bbbee222e40d1152db41d42a4e18c9b4",
