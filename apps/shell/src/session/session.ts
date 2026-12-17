@@ -1,4 +1,3 @@
-import { productionOrigin } from "../../../../registry/production-site.ts";
 import {
   isInAppPath,
   type AuthFailure,
@@ -28,7 +27,7 @@ import { oneTap } from "./one-tap.ts";
 import { campaignPricingHref, openPricing, type PricingAttribution } from "./pricing.ts";
 import { silentSignIn } from "./silent.ts";
 import { motionMount } from "../../../../registry/shell-mount.ts";
-import { gameReturn, notifyGameChange } from "./ogsd.ts";
+import { independentGame, gameReturn, notifyGameChange } from "./ogsd.ts";
 import { sessionStamp } from "./startup-session.ts";
 import { createPreviewHandoff } from "./verified-preview.ts";
 import type { HistoryCoordinator } from "../routing/history.ts";
@@ -96,7 +95,7 @@ export function createSession(options: SessionOptions) {
     options.product,
     options.auth,
     undefined,
-    options.ogsdGame && globalThis.location?.origin !== productionOrigin
+    options.ogsdGame && !independentGame()
       ? motionMount.shellAssetPrefix
       : options.mount?.shellAssetPrefix,
   );

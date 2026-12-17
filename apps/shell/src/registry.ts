@@ -154,12 +154,15 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   Object.assign(registry, readShellRuntimeSettings(value, isInAppPath).settings);
   if (value.ogsdGame === true) {
     const prod = globalThis.location?.origin === productionOrigin;
+    const independent =
+      prod || (value.testOverlay === true && value.shellAssetPrefix === productionGameShell);
     if (
       (value.testOverlay === true
         ? globalThis.location?.origin !== overlayOrigin
         : !prod && globalThis.location?.origin !== ogsdOrigin) ||
-      !(prod ? productionStudio(location.pathname) : gameStudioPath(location.pathname)) ||
-      value.shellAssetPrefix !== (prod ? productionGameShell : motionMount.shellAssetPrefix) ||
+      !(independent ? productionStudio(location.pathname) : gameStudioPath(location.pathname)) ||
+      value.shellAssetPrefix !==
+        (independent ? productionGameShell : motionMount.shellAssetPrefix) ||
       registry.products.length !== 1 ||
       registry.products[0]?.name !== GAME_PRODUCT ||
       registry.services?.product !== ogsdApi ||
@@ -169,7 +172,7 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
     )
       return;
     registry.ogsdGame = true;
-    if (prod) registry.pairedGame = value.pairedGame === true;
+    if (independent) registry.pairedGame = value.pairedGame === true;
     registry.home = ogsdBase;
   }
   if (value.mountBase === undefined) return registry;

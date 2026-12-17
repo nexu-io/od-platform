@@ -199,7 +199,7 @@ export function serveShell<E extends Env>(
       (redirect?.product ?? direct) === GAME_PRODUCT;
     const cover = registry.testOverlay || registry.exitOrigin === overlay.origin;
     const gamePreview =
-      registry.shellAssetPrefix === productionGameShell
+      registry.shellAssetPrefix === productionGameShell && !cover
         ? productionPreview
         : registry.ogsdGame
           ? cover
@@ -249,7 +249,7 @@ export function serveShell<E extends Env>(
           "Cache-Control": "no-store",
         });
       const showPreview =
-        (headers?.testGamePreview || gamePreview === productionPreview) &&
+        (headers?.testGamePreview || registry.shellAssetPrefix === productionGameShell) &&
         !notFound &&
         (registry.gameTestOidc || (redirect?.product ?? direct) === GAME_PRODUCT);
       const document = showPreview

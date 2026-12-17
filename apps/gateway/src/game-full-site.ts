@@ -1,4 +1,4 @@
-import { productionMount, productionRoute, type ProductionSite } from "./production-route.ts";
+import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
   request as httpRequest,
@@ -166,10 +166,8 @@ function tunnel(
 }
 
 export function productionListener(site: ProductionSite, draining: () => boolean) {
-  return gameFullSite(
-    { upstream: new URL(productionMount.gameService), mount: productionMount, production: site },
-    draining,
-  );
+  const mount = siteMount(site);
+  return gameFullSite({ upstream: new URL(mount.gameService), mount, production: site }, draining);
 }
 
 export function overlayProbe(request: IncomingMessage) {

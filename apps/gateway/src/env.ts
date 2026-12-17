@@ -645,6 +645,28 @@ export function readProductionSite() {
   const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } =
     process.env;
   const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
+  const env = process.env;
+  const test = env.OD_TEST_SITE_HOST !== undefined;
+  if (
+    test &&
+    (env.OD_DEPLOYMENT_ENV !== "test" ||
+      env.OD_TEST_SITE_HOST !== new URL(overlay.origin).host ||
+      flags.includes(undefined) ||
+      !OD_PROD_PROXY_CHAIN ||
+      env.OD_GAME_TEST_OVERLAY === "1" ||
+      env.OD_OGSD_GAME_MOUNT === "1" ||
+      env.OD_PR_PREVIEW_CONFIG ||
+      env.OD_PROD_APP_DELIVERY === "1" ||
+      env.OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS !== undefined ||
+      env.OD_APP_ARCHIVE_PREFIX !== TEST_APP_ARCHIVE_PREFIX ||
+      env.OD_POINTER_DDB_ENABLED !== "1" ||
+      env.OD_POINTER_DDB_TABLE !== "refly-test-od-release-pointers" ||
+      env.OD_POINTER_DDB_REGION !== "us-east-1" ||
+      env.OD_MOTION_STORE !== undefined ||
+      env.OD_APP_STORE !== undefined ||
+      readGameSigning())
+  )
+    throw new Error("Invalid Test site settings");
   if (flags.every((value) => value === undefined)) return;
   if (
     flags.every((value) => value === undefined || value === "0") &&
@@ -655,7 +677,7 @@ export function readProductionSite() {
   if (flags.some((value) => value !== undefined && value !== "0" && value !== "1"))
     throw new Error("Production site switches must be 0 or 1");
   if (
-    process.env.OD_DEPLOYMENT_ENV !== "prod" ||
+    (!test && process.env.OD_DEPLOYMENT_ENV !== "prod") ||
     readMotionMount() ||
     process.env.OD_GAME_FULL_SITE_URL
   )
@@ -664,9 +686,10 @@ export function readProductionSite() {
   const game = OD_PROD_GAME_MOUNT === "1";
   const forward = OD_PROD_FULL_SITE === "1";
   const chain = OD_PROD_PROXY_CHAIN ? OD_PROD_PROXY_CHAIN.split(";") : [];
-  if ((motion || game || forward) && (!chain.length || chain.length > 8))
+  if ((test || motion || game || forward) && (!chain.length || chain.length > 8))
     throw new Error("OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy");
   return {
+    ...(test && { test: true as const }),
     motion,
     game,
     forward,

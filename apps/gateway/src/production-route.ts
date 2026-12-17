@@ -1,3 +1,4 @@
+import { overlay } from "../../../registry/game-test-overlay.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import type { IncomingMessage } from "node:http";
 import { ogsdApi, ogsdBase, ogsdDual } from "../../../registry/ogsd-game.ts";
@@ -13,12 +14,18 @@ import { motionServicePath } from "./motion-mount.ts";
 import { acceptsHtml } from "./shell.ts";
 
 export type ProductionSite = NonNullable<ReturnType<typeof readProductionSite>>;
-export const productionMount = {
+const productionMount = {
   ...motionMount,
   production: true as const,
   exitOrigin: productionOrigin,
   gameService: services.service,
 };
+
+const testMount = { ...productionMount, exitOrigin: overlay.origin, gameService: overlay.service };
+
+export function siteMount(site: ProductionSite) {
+  return site.test ? testMount : productionMount;
+}
 
 function owner(path: string, site: ProductionSite) {
   if (path === "/healthz" || path === "/readyz") return "probe";
@@ -53,7 +60,7 @@ export function productionRoute(request: IncomingMessage, site: ProductionSite, 
   const route = checkedRoute(request.url ?? "", bases, (path) => owner(path, site));
   if (route === "probe" || route === "invalid" || route === "too-long") return route;
   if (
-    request.headers.host !== new URL(productionOrigin).host ||
+    request.headers.host !== new URL(siteMount(site).exitOrigin).host ||
     request.headersDistinct.host?.length !== 1
   )
     return "invalid";

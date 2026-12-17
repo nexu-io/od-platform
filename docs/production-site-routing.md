@@ -16,7 +16,7 @@ OGSD and [standalone delivery](production-app-delivery.md). Explicit zeros
 without a production proxy chain or delivery also preserve that listener.
 With a chain or staged production delivery and explicit zeros, only probes
 remain available. This prevents the generic shell from serving staged products
-after rollback. The site listener requires `OD_DEPLOYMENT_ENV=prod` and rejects
+after rollback. The production listener requires `OD_DEPLOYMENT_ENV=prod` and rejects
 lane settings. It accepts only `apps.open-design.ai` for public traffic.
 Preview stays on its existing origin. The legacy SPA owns its navigation switch.
 
@@ -88,3 +88,39 @@ Run `pnpm test apps/gateway/src/production-site.test.ts apps/gateway/src/product
 These use local listeners, simulated services and temporary signing keys.
 The matrix covers all eight control combinations. Live ingress verification,
 the original SPA transition and any rollout remain separate work.
+
+## Rehearsal on the ordinary Test host
+
+Platform owns the temporary `OD_TEST_SITE_HOST` string. It defaults to absent.
+Remove it at handback by 2027-01-20. Only the literal hostname
+`apps.open-design.powerformer.net` with `OD_DEPLOYMENT_ENV=test` opts in.
+Use the [shared Test registry, readers and dependencies](shared-game-test.md)
+on a dedicated gateway. Keep the Test service pair, Game partition, storage
+and Motion preview. Set `OD_SHELL_CSP_REPORT_ONLY=1`. Omit the overlay, OGSD,
+mount path, exit, Game service, full-site URL and full-site CIDR settings.
+Omit local stores, signing, production delivery and PR previews. Use root
+`/healthz` and `/readyz`. Supply `OD_PROD_PROXY_CHAIN` with verified Test
+ranges in socket-first order, for example `<Test ALB CIDRs>;<Cloudflare CIDRs>`
+only when those are the two proxies. Verify the actual XFF chain first.
+
+The three columns are `OD_PROD_FULL_SITE`, `OD_PROD_MOTION_MOUNT` and
+`OD_PROD_GAME_MOUNT`. Set all three explicitly on both replicas.
+
+| Step           | Test ingress    | Full | Motion | Game |
+| -------------- | --------------- | ---- | ------ | ---- |
+| 1 B            | Direct OpenGame | 0    | 0      | 0    |
+| 2 Pass through | Gateway         | 1    | 0      | 0    |
+| 3 Motion       | Gateway         | 1    | 1      | 0    |
+| 4 Both         | Gateway         | 1    | 1      | 1    |
+| 5 Game         | Gateway         | 1    | 0      | 1    |
+| 6 B            | Direct OpenGame | 0    | 0      | 0    |
+| 7 Both         | Gateway         | 1    | 1      | 1    |
+
+B requires an approved external Test ingress change. Restore direct routing
+**before** setting zeroes, which leave only probes on the gateway. Stage and
+verify each gateway configuration before routing traffic to it. Pin the digest
+and wait for both replicas. Record ingress, flags, probes, upstream identity,
+fresh documents and versioned modules under each enabled shell, including
+`/studios/game/_shell` with Motion off. Check login, paired and standalone
+billing, previews, cookies, client IP and WebSocket traffic. Keep direct
+rollback available and verify unrelated Test targets at handback.
