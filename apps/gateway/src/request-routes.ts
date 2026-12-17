@@ -5,7 +5,13 @@ import migration from "../../../registry/migration.json" with { type: "json" };
 import { CAMPAIGNS_PATH } from "../../../registry/campaign-schema.ts";
 import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
 import { gameRequest } from "./game-document.ts";
-import { GAME_CATALOGUE_ROUTE, isGameCatalogueRead } from "./game-catalogue.ts";
+import type { GatewayOptions } from "./app.ts";
+import { fixedGame, GAME_TEST_SERVICE } from "./game-mount.ts";
+import {
+  GAME_CATALOGUE_ROUTE,
+  isFixedCatalogueRead,
+  isGameCatalogueRead,
+} from "./game-catalogue.ts";
 import { GAME_FIXTURE_MODULE, GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
 import { OFREP_BULK_PATH, FEATURE_EVENTS_PATH } from "../../../registry/feature-protocol.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
@@ -38,24 +44,32 @@ interface RouteContract {
   motion: boolean;
   game: GameRouting;
   gameFixture?: boolean;
-  gameCatalogue?: boolean;
+  gameCatalogue?: { matches: typeof isGameCatalogueRead; anonymous: boolean } | undefined;
   enabledProducts?: readonly string[];
 }
 
 export function gatewayRouteContract(
   services: ReadonlyMap<string, string | undefined>,
   gameFixture = false,
-  catalogueOwner?: string,
+  options?: Pick<GatewayOptions, "registry" | "gameSigning">,
 ): RouteContract {
   const motion = Boolean(services.get(migration.product));
   const game = services.get(GAME_PRODUCT);
+  function catalogue() {
+    if (!game || gameFixture || new URL(game).origin === GAME_FIXTURE_ORIGIN) return;
+    if (
+      options?.registry.gameTestPartition &&
+      !options.gameSigning &&
+      (game === GAME_TEST_SERVICE || game === fixedGame)
+    )
+      return { matches: isFixedCatalogueRead, anonymous: true };
+    if (options?.registry.gameCatalogueOwner === GAME_PRODUCT)
+      return { matches: isGameCatalogueRead, anonymous: false };
+  }
   return {
     motion,
     gameFixture,
-    gameCatalogue:
-      catalogueOwner === GAME_PRODUCT &&
-      !gameFixture &&
-      Boolean(game && new URL(game).origin !== GAME_FIXTURE_ORIGIN),
+    gameCatalogue: catalogue(),
     enabledProducts: [...services].filter(([, service]) => Boolean(service)).map(([name]) => name),
     game: game ? "native" : motion ? "legacy" : "none",
   };
@@ -133,7 +147,7 @@ export function routeIntent(
     game: "legacy",
   },
 ) {
-  if (gameCatalogue && isGameCatalogueRead(method, documentPath)) {
+  if (gameCatalogue?.matches(method, documentPath)) {
     return {
       route_contract_version: 1,
       route_namespace: "product_api",

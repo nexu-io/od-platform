@@ -7,7 +7,7 @@ import mount from "../../../registry/game-mount.json" with { type: "json" };
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { readGameCloudflare } from "./env.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
-import { fixedGame } from "./game-mount.ts";
+import { fixedGame, GAME_TEST_SERVICE } from "./game-mount.ts";
 import { gameOrigin } from "./game-session-request.ts";
 import { testHost } from "./game-session-motion.ts";
 import { initialPointer } from "./pointers/model.ts";
@@ -90,6 +90,75 @@ it("enables OIDC only for the unsigned fixed Test pair and hides the internal se
     products: [{ name: "motion" }, { name: "game" }],
     gameTestOidc: true,
   });
+});
+
+const catalogue = "/cloud-api/games";
+const feed = catalogue + "/external-feed";
+
+it.each([fixedGame, GAME_TEST_SERVICE])(
+  "only relays anonymous catalogue reads to %s",
+  async (serviceUrl) => {
+    const products = registry.products.map((product) =>
+      product.serviceUrl === fixedGame ? { ...product, serviceUrl } : product,
+    );
+    const send = vi.fn<(req: Request) => Promise<Response>>(
+      async (req: Request) =>
+        new Response(req.method === "HEAD" ? null : "[]", {
+          headers: { "Content-Type": "application/json", "Set-Cookie": "og_session=private" },
+        }),
+    );
+    const app = createGateway({ ...options, registry: { ...registry, products }, fetch: send });
+    const headers = {
+      ...access,
+      "cf-access-jwt-assertion": "private",
+      "x-http-method-override": "POST",
+    };
+    for (const path of [catalogue, feed]) {
+      for (const method of ["GET", "HEAD"]) {
+        const result = await app.request(gameOrigin + path + "?limit=5&token=private", {
+          method,
+          headers,
+        });
+        expect(result.status).toBe(200);
+        expect(await result.text()).toBe(method === "HEAD" ? "" : "[]");
+        expect(result.headers.has("set-cookie")).toBe(false);
+        expect(result.headers.get("cache-control")).toContain("no-store");
+        expect(result.headers.get("x-frame-options")).toBe("DENY");
+        const req = send.mock.calls.at(-1)![0];
+        expect(req.url).toBe(serviceUrl + path + "?limit=5");
+        expect(req.method).toBe(method);
+        expect(req.redirect).toBe("manual");
+        expect(Object.fromEntries(req.headers)).toEqual({
+          accept: "application/json",
+          host: testHost,
+          "x-forwarded-host": testHost,
+          "x-forwarded-proto": "https",
+        });
+      }
+      for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+        expect((await app.request(gameOrigin + path, { method, headers })).status).toBe(404);
+    }
+    expect(send).toHaveBeenCalledTimes(4);
+  },
+);
+
+it("keeps the fixed Test catalogue separate from private, preview and other cloud routes", async () => {
+  const { request, app, send } = fixture();
+  for (const path of [
+    catalogue + "/",
+    feed + "/more",
+    catalogue + "/private",
+    catalogue + "/a/preview-url",
+    catalogue + "/random-trial",
+    catalogue + "//external-feed",
+    catalogue + "%2fexternal-feed",
+    catalogue + "/%65xternal-feed",
+    "/cloud-api/%2567ames",
+    "/cloud-api/account/summary",
+  ])
+    expect((await request(path)).status).toBe(404);
+  expect((await app.request("https://other.invalid" + catalogue)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
 });
 
 it.each(["login", "callback", "silent-complete", "me", "session", "logout"])(
@@ -726,10 +795,15 @@ it("validates ingress and distinct header fields on a Node IncomingMessage", asy
         req.end();
       });
     expect(await read()).toBe(403);
+    expect(await read([], catalogue)).toBe(403);
     peer = "10.10.1.10";
+    for (const path of ["/other/.." + catalogue, catalogue + "/%2e%2e/games", feed + "/."])
+      expect(await read([], path)).toBe(404);
     expect(await read(["Host", testHost])).toBe(403);
     expect(await read(["Sec-Fetch-Site", "same-origin"])).toBe(403);
     expect(send).not.toHaveBeenCalled();
+    expect(await read([], feed)).toBe(200);
+    expect(send.mock.calls.at(-1)![0].url).toBe(fixedGame + feed);
     expect(await read()).toBe(200);
     const country = ["CF-IPCountry", "CN", "X-Vercel-IP-Country", "US"];
     const config = "/api/game/games/runtime-config";

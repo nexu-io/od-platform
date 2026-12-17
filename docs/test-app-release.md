@@ -110,6 +110,13 @@ session unchanged. Restore the prior signed version with a new generation
 before disabling delivery, restoring the fixture and removing the two Test
 network rules. Keep the audit rows and both signed graphs for existing pages.
 
+On fixed Test, both unsigned Game services also accept `GET` and `HEAD` at
+`/cloud-api/games` and `/cloud-api/games/external-feed`. The gateway uses the
+Game service selected by the isolated registry and forwards only the existing
+catalogue query fields (`limit`, `offset`, `cursor`, `locale`, `category`, `sort`).
+These reads always run as a guest, even in a signed-in browser. Keep session
+operations on `/api/game`. No `gameCatalogueOwner` entry is needed.
+
 ## Game OIDC on fixed Test
 
 The private registry opts in by selecting the exact `fixedServiceUrl` in

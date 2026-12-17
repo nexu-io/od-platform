@@ -82,6 +82,7 @@ it("requires a private ownership declaration and a real Game service", async () 
     expect(() => parseRegistry(JSON.stringify(invalid))).toThrow(/gameCatalogueOwner/u);
   }
   for (const config of [
+    { products: [motion] },
     { products },
     { products: [motion], links: { gameTestFixture: "/game/app" } },
   ]) {
@@ -92,14 +93,16 @@ it("requires a private ownership declaration and a real Game service", async () 
       shellDir: "unused",
       fetch,
     });
-    expect((await gateway.request(catalogue)).status).toBe(404);
+    for (const path of [catalogue, catalogue + "/external-feed"])
+      for (const method of ["GET", "HEAD"])
+        expect((await gateway.request(path, { method })).status).toBe(404);
     expect(fetch).not.toHaveBeenCalled();
   }
 });
 
 it("classifies only opted-in catalogue reads as Game API traffic", () => {
   const services = new Map([[game.name, game.serviceUrl]]);
-  const enabled = gatewayRouteContract(services, false, registry.gameCatalogueOwner);
+  const enabled = gatewayRouteContract(services, false, { registry });
   const intent = routeIntent(catalogue, "GET", false, catalogue, enabled);
   expect(intent).toMatchObject({
     product: "game",

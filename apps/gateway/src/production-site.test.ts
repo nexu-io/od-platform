@@ -84,6 +84,10 @@ it.each(
     expect(response.status).toBe(legacy);
     expect(response.body).toBe(settings.forward ? path : "");
   }
+  for (const path of ["/cloud-api/games", "/cloud-api/games/external-feed"]) {
+    expect((await read(path)).body).toBe(settings.forward ? path : "");
+    expect((await read(path, {}, "HEAD")).status).toBe(legacy);
+  }
   for (const path of [
     "/motion",
     "/motion/_svc/auth/login",
