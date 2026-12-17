@@ -145,7 +145,7 @@
         "apps/gateway/src/leased-snapshot.ts": "08b3e804461bdcf8be60199631d0bb716c4b22fb6a6c85431a7d9fa9b75142f7",
         "apps/gateway/src/motion-document.ts": "f32cd8f83b4ac8aa0f4f405a0b276812983bc68952ef89a58cdd97caec816cd3",
         "apps/gateway/src/motion-metadata.ts": "369de9cde2943e79da51a7089744fb83b39a2bb64eb35954a51f24bd13613a5d",
-        "apps/gateway/src/motion-mount.ts": "b9a1c36562a59040394d55f5d37f3bb373791f7de61771ab40525df0513b233d",
+        "apps/gateway/src/motion-mount.ts": "a3926eb9199f7b27aa74d6a9097e82d6cf6fcb87d9004ead8686b9f762b03640",
         "apps/gateway/src/motion-route-startup.ts": "911d906d2e914cb93265cc79c3c6ab65047bff1657c83f1296848040bd76a6c7",
         "apps/gateway/src/motion-store.ts": "0201e78d5767266bf788828e0ad80dcb9ff3e9875fa4fa22c7b653c6a518f702",
         "apps/gateway/src/mount-observation.ts": "9ff1afe470de77a25d0c85be28b66d482680d515d8645cd9f679b19099d73757",

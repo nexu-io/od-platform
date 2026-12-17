@@ -535,6 +535,8 @@ The shell starts with the saved `od.shell.v1.locale` preference, migrated on dem
 catalog wins. The contracts negotiator checks exact tags, then matching languages with
 a matching script first. For example, `zh-HK` resolves to `zh-CN` in the pilot. The shell
 then falls back to the registry's `defaultLocale` or to `en` if the setting is absent.
+For mounted Motion, the gateway supplies `zh-CN` when the registry omits that setting,
+matching standalone Motion on browsers with no supported language.
 
 Each catalog in `apps/shell/src/i18n/locales` contains the same `shell` message keys and
 loads in its own chunk. The shell owns `<html lang>` and supplies the current locale when
