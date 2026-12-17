@@ -60,7 +60,12 @@ export function checkLane(options: GatewayOptions, services: Map<string, string 
   if (!mount?.ogsdGame) {
     if (
       registry.gameTestPartition === overlay.partition ||
-      services.get(MOTION_PRODUCT) === overlay.motion ||
+      (services.get(MOTION_PRODUCT) === overlay.motion &&
+        !(
+          options.deployment === "test" &&
+          mount?.production &&
+          mount.exitOrigin === overlay.origin
+        )) ||
       registry.gameTestPartition === laneGame.partition ||
       services.get(GAME_PRODUCT) === laneGame.service
     )
@@ -117,10 +122,14 @@ export function separateGame(
 export function productionGameRegistry(
   registry: PublishedRegistry,
   mode: GatewayOptions["productionGame"],
+  deployment?: string,
 ) {
   if (!mode) return registry;
   return {
-    ...separateGame(registry, { shellAssetPrefix: productionGameShell }),
+    ...separateGame(registry, {
+      shellAssetPrefix: productionGameShell,
+      testOverlay: deployment === "test",
+    }),
     pairedGame: mode === "paired",
   };
 }

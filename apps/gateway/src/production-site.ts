@@ -3,27 +3,58 @@ import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
-import { productionGameShell, productionOrigin } from "../../../registry/production-site.ts";
+import { productionGameShell } from "../../../registry/production-site.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { productionIp } from "./game-full-site.ts";
-import { productionMount, productionRoute, type ProductionSite } from "./production-route.ts";
+import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
+import { overlay } from "../../../registry/game-test-overlay.ts";
+import { matchesSiteRegistry } from "./ogsd.ts";
 
-const origin = new URL(productionOrigin);
+function checkTestSite(options: GatewayOptions) {
+  if (
+    options.deployment !== "test" ||
+    options.productionKeys ||
+    options.appStore ||
+    options.motionStore ||
+    options.motionPointer ||
+    options.mount ||
+    options.gameSigning ||
+    options.prPreview ||
+    options.prFrontendPreview ||
+    options.localRouting ||
+    !options.shellDir ||
+    !options.appArchive ||
+    !options.appPointers?.has(GAME_PRODUCT) ||
+    options.shellHeaders?.gameModelOrigin ||
+    options.shellHeaders?.gameStorageOrigin !== overlay.storage ||
+    options.shellHeaders.preconnectOrigins.length !== 1 ||
+    options.shellHeaders.preconnectOrigins[0] !== overlay.motionPreview ||
+    !matchesSiteRegistry(options.registry, overlay)
+  )
+    throw new Error("Invalid Test site dependencies");
+}
 
-function productGateway(options: GatewayOptions, game: boolean, paired = false) {
+function productGateway(
+  options: GatewayOptions,
+  site: ProductionSite,
+  game: boolean,
+  paired = false,
+) {
   const name = game ? GAME_PRODUCT : MOTION_PRODUCT;
   const registry = options.registry;
   const products = registry.products.filter((item) => item.name === name);
   if (
-    !options.productionKeys ||
-    products.length !== 1 ||
-    products[0]?.serviceUrl !== (game ? services.service : services.motion) ||
-    (game ? !registry.appDelivery?.includes(name) : !registry.motionDelivery)
+    !site.test &&
+    (!options.productionKeys ||
+      products.length !== 1 ||
+      products[0]?.serviceUrl !== (game ? services.service : services.motion) ||
+      (game ? !registry.appDelivery?.includes(name) : !registry.motionDelivery))
   )
     return;
   try {
     const isolated = { ...registry, products };
+    if (site.test) delete isolated.gameTestPartition;
     const input = { ...options, registry: isolated };
     if (game) {
       delete isolated.motionDelivery;
@@ -34,10 +65,11 @@ function productGateway(options: GatewayOptions, game: boolean, paired = false) 
       delete isolated.gameCatalogueOwner;
       isolated.sharedSessionCookies = { motion: "omm_session" };
       isolated.isolatedSessionCookiePrefixes = { motion: "omm_" };
-      input.mount = productionMount;
+      input.mount = siteMount(site);
     }
     return createGateway(input);
-  } catch {
+  } catch (error) {
+    if (site.test) throw error;
     console.error("od-platform gateway: invalid production mount for " + name);
     return;
   }
@@ -48,13 +80,16 @@ export function productionRequestListener(
   site: ProductionSite,
   overrideGlobalObjects = true,
 ) {
-  if (options.deployment !== "prod" || options.mount) throw new Error("Invalid production site");
+  if (site.test) checkTestSite(options);
+  else if (options.mount || options.deployment !== "prod")
+    throw new Error("Invalid production site");
+  const origin = new URL(siteMount(site).exitOrigin);
   const { client, scoped } = clientScope(options, origin);
-  const motion = site.motion && productGateway(scoped, false);
-  const game = site.game && productGateway(scoped, true, Boolean(motion));
+  const motion = site.motion && productGateway(scoped, site, false);
+  const game = site.game && productGateway(scoped, site, true, Boolean(motion));
   const probes = createGateway({
     registry: { products: [] },
-    deployment: "prod",
+    deployment: site.test ? "test" : "prod",
     ...(options.isDraining && { isDraining: options.isDraining }),
     ...(options.releaseId && { releaseId: options.releaseId }),
   });

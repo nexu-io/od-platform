@@ -180,6 +180,7 @@ test("header Pricing keeps the mounted Game editor and chat deep link in the ori
 for (const [origin, prefix] of [
   [ogsdOrigin, motionMount.shellAssetPrefix],
   [overlayOrigin, motionMount.shellAssetPrefix],
+  [overlayOrigin, productionGameShell],
   [productionOrigin, productionGameShell],
 ] as const) {
   test(`mounted Game follows standalone Motion locale changes and reloads under ${origin}${prefix}`, async ({

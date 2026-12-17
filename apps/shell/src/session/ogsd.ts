@@ -15,16 +15,23 @@ import {
   ogsdOrigin,
   overlayOrigin,
 } from "../../../../registry/ogsd-game.ts";
+import { shellAssetBase } from "../registry.ts";
 import { changeKey, pending, optOut } from "./startup-session.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { SessionChange } from "./sync.ts";
 import type { createSession } from "./session.ts";
 
+export function independentGame() {
+  return (
+    globalThis.location?.origin === productionOrigin ||
+    (globalThis.location?.origin === overlayOrigin && shellAssetBase === productionGameShell)
+  );
+}
+
 export function gameReturn(destination: string) {
   if (!isInAppPath(destination)) return ogsdBase;
   const path = destination.split(/[?#]/u, 1)[0] ?? "";
-  if (globalThis.location?.origin !== productionOrigin)
-    return gameStudioPath(path) ? destination : ogsdBase;
+  if (!independentGame()) return gameStudioPath(path) ? destination : ogsdBase;
   if (
     !productionStudio(path) ||
     path === productionGameShell ||
@@ -101,7 +108,7 @@ export function bindGameDocument(
     if (
       dual &&
       !paired &&
-      (method !== "GET" || url.pathname !== gameBillingPath || url.origin !== productionOrigin)
+      (method !== "GET" || url.pathname !== gameBillingPath || !independentGame())
     )
       throw new DOMException("Paired session unavailable", "AbortError");
     if (!dual && ["GET", "HEAD"].includes(method)) return;

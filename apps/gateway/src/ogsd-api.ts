@@ -97,20 +97,24 @@ async function checkedResponse(
 
 export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
   const paired = options.productionGame !== "standalone";
+  const test = options.productionGame && options.deployment === "test";
   const origin = options.productionGame
-    ? productionOrigin
+    ? test
+      ? overlay.origin
+      : productionOrigin
     : (options.mount?.exitOrigin ?? ogsdOrigin);
   const host = new URL(origin).host;
-  const settings = options.productionGame
-    ? {
-        ...services,
-        preview: productionPreview,
-        storage: options.shellHeaders?.gameStorageOrigin,
-        bucket: "/",
-      }
-    : options.mount?.testOverlay
-      ? overlay
-      : laneGame;
+  const settings =
+    options.productionGame && !test
+      ? {
+          ...services,
+          preview: productionPreview,
+          storage: options.shellHeaders?.gameStorageOrigin,
+          bucket: "/",
+        }
+      : test || options.mount?.testOverlay
+        ? overlay
+        : laneGame;
   const send = options.fetch ?? fetchWithHost;
   return async (c: Context<{ Bindings: HttpBindings }>) => {
     const incoming = c.env?.incoming;
