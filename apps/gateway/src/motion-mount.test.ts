@@ -794,6 +794,60 @@ it("pins every silent login to exactly one completion URL", async () => {
   }
 });
 
+it("forwards only public catalog and health reads without a session or credentials", async () => {
+  const send = vi.fn<(request: Request) => Promise<Response>>(
+    async (request: Request) =>
+      new Response(null, {
+        status: request.url.endsWith("/motion-api/health") ? 503 : 200,
+        headers: { "set-cookie": "omm_session=unexpected; Path=/; Secure" },
+      }),
+  );
+  const app = createGateway({ ...options, fetch: send });
+  for (const path of [
+    "/motion-api/template-catalog?covered=true&limit=6",
+    "/api/template-catalog",
+    "/api/health",
+    "/motion-api/health",
+  ]) {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await app.request(svc + path, {
+        method,
+        ...(method === "HEAD" && {
+          headers: { ...headers, authorization: "Bearer ignored", "x-workspace-id": "other" },
+        }),
+      });
+      expect(response.status).toBe(path === "/motion-api/health" ? 503 : 200);
+      expect(response.headers.has("set-cookie")).toBe(false);
+      const forwarded = send.mock.lastCall?.[0];
+      expect(forwarded?.url).toBe(motion + path);
+      expect(forwarded?.method).toBe(method);
+      for (const name of ["cookie", "authorization", "x-workspace-id"])
+        expect(forwarded?.headers.has(name)).toBe(false);
+    }
+  }
+  expect(send).toHaveBeenCalledTimes(8);
+});
+
+it("keeps catalog writes, private reads and lookalike paths behind the session check", async () => {
+  const send = vi.fn<(request: Request) => Promise<Response>>(async () => new Response());
+  const app = createGateway({ ...options, fetch: send });
+  for (const [method, path] of [
+    ["POST", "/motion-api/template-catalog"],
+    ["PUT", "/api/health"],
+    ["DELETE", "/api/template-catalog"],
+    ["PATCH", "/motion-api/health"],
+    ["POST", "/motion-api/templates/demo/clone"],
+    ["POST", "/api/templates/demo/open"],
+    ["GET", "/motion-api/projects"],
+    ["GET", "/motion-api/template-catalog/private"],
+    ["GET", "/api/healthcheck"],
+    ["GET", "/api/%68ealth"],
+  ] as const) {
+    expect((await app.request(svc + path, { method, headers: { origin } })).status).toBe(401);
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("strips credentials from public reads and protocol preflights only on their exact routes", async () => {
   const app = createGateway({
     ...options,
