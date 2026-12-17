@@ -167,7 +167,7 @@
         "apps/gateway/src/request-status.ts": "8cac01634c3db03e6f6c4eeb18d2189c8071bc0ee765c8240db187ec1f1366fe",
         "apps/gateway/src/response-headers.ts": "3b0181e995dc6457b5c88f24685e9bd94daff90a85ea54649753e333e311f842",
         "apps/gateway/src/session-observation.ts": "0e89ecc61cb66aec107f97e418d42d39e06c5e9039266ed068871327df066fc7",
-        "apps/gateway/src/shell-csp.ts": "feb357e63e9212c045d204d0558121a042622b90b0135b8680c26741b1ddcc25",
+        "apps/gateway/src/shell-csp.ts": "1d4857b78f8c506411ffeb2affc0cc6e968ef39b691200f24c6524689773440b",
         "apps/gateway/src/shell.ts": "c0d259259134eb692289c3a504ef2cfe48af3c551254f42393a1fda1452d5121",
         "apps/gateway/src/statistics-consent-keys.ts": "959cf3e568956841639d36d0492c90b16a716f4bfdb50a3431b4948acffeb5b1",
         "apps/gateway/src/statistics-consent.ts": "b9ed6edacb45b7f919ee891f49898011680c0f9b120259a08534a1b0b5871369",
