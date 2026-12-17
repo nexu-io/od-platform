@@ -224,11 +224,17 @@ it.each([200, 401, 403, 503])(
       await shell.billing.getSummary();
       await render();
       const header = container.querySelector("header")!;
+      const navigate = vi.spyOn(shell.navigation, "navigate").mockImplementation(() => {});
       const button = [...header.querySelectorAll("button")].find(
         (b) => b.textContent === "Pricing",
       );
       expect(button).toBeDefined();
       await act(async () => button!.click());
+      expect(navigate).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+      expect(navigate.mock.calls[0]?.[0]).toBe(status === 200 ? subscription : undefined);
+      if (status === 200) {
+        await act(() => shell.billing.getSummary());
+      }
       expect(header.querySelector('[role="alert"]')?.textContent).toContain(
         "Could not open billing.",
       );

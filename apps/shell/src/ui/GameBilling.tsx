@@ -61,7 +61,7 @@ export function GameBilling({
   const { openCampaignCheckout } = useShell();
   const state = useSyncExternalStore(game.subscribe, game.snapshot);
   const [opening, setOpening] = useState(false);
-  const [failure, setFailure] = useState<{ state: typeof state; blocked: boolean }>();
+  const [failure, setFailure] = useState<typeof state>();
   const enabled = state.upgradeHandoffEnabled && pricing === gameSubscription;
   async function open() {
     setOpening(true);
@@ -71,14 +71,9 @@ export function GameBilling({
         hookId: "header_pricing",
         url: gameSubscription,
       });
-      if (!result.ok || !result.data.opened) {
-        setFailure({
-          state: game.snapshot(),
-          blocked: !result.ok && result.error.details?.popupBlocked === true,
-        });
-      }
+      if (!result.ok || !result.data.opened) setFailure(game.snapshot());
     } catch {
-      setFailure({ state: game.snapshot(), blocked: false });
+      setFailure(game.snapshot());
     } finally {
       setOpening(false);
     }
@@ -91,10 +86,10 @@ export function GameBilling({
           {opening ? t("Loading…") : "Pricing"}
         </button>
       )}
-      {failure?.state === state && (
+      {(failure === state || state.popupBlocked) && (
         <span role="alert">
           {t("Could not open billing.")}{" "}
-          {enabled && failure.blocked && (
+          {enabled && state.popupBlocked && (
             <ShellLink to={gameSubscription} className="od:underline">
               {t("Manage subscription")}
             </ShellLink>

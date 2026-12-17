@@ -236,8 +236,16 @@ for (const [origin, prefix] of [
   });
 }
 
-for (const blocked of [false, true]) {
-  test(`a fresh mounted Game shows billing and opens Pricing with popups ${blocked ? "blocked" : "allowed"}`, async ({
+for (const [action, entry, blocked] of [
+  ["Pricing", "direct", false],
+  ["Pricing", "direct", true],
+  ["Pricing", "via link", true],
+  ["Pricing", "reload", true],
+  ["Top up credits", "direct", true],
+  ["Top up credits", "via link", true],
+  ["Top up credits", "reload", true],
+] as const) {
+  test(`mounted Game opens ${action} from ${entry} with popups ${blocked ? "blocked" : "allowed"}`, async ({
     context,
     page,
     request,
@@ -248,6 +256,8 @@ for (const blocked of [false, true]) {
     await context.route("**/*", async (route) => {
       const { origin, pathname, search } = new URL(route.request().url());
       if (origin !== ogsdOrigin) return route.abort();
+      if (pathname === "/motion")
+        return route.fulfill({ contentType: "text/html", body: `<a href="${ogsdBase}">Game</a>` });
       if (pathname === ogsdBase) {
         const html = await (
           await request.get(ogsdBase, { headers: { accept: "text/html" } })
@@ -261,6 +271,9 @@ for (const blocked of [false, true]) {
         };
         return route.fulfill({
           contentType: "text/html",
+          ...(blocked && {
+            headers: { "Content-Security-Policy": "sandbox allow-same-origin allow-scripts" },
+          }),
           body: html.replace(/(id="od-public-registry">)[^<]+/u, "$1" + JSON.stringify(registry)),
         });
       }
@@ -290,18 +303,22 @@ for (const blocked of [false, true]) {
         return route.fulfill({ response: await request.get(pathname) });
       return route.abort();
     });
-    if (blocked)
-      await page.addInitScript(() => {
-        window.open = () => null;
-      });
-    await page.goto(ogsdOrigin + ogsdBase);
-    await expect(page.getByTestId("game-test-fixture")).toBeVisible();
+    if (entry === "via link") {
+      await page.goto(ogsdOrigin + "/motion");
+      await page.getByRole("link", { name: "Game" }).click();
+    } else await page.goto(ogsdOrigin + ogsdBase);
+    const fixture = page.getByTestId("game-test-fixture");
+    await expect(fixture).toBeVisible();
+    if (entry === "reload") {
+      await page.reload();
+      await expect(fixture).toBeVisible();
+    }
     const header = page.locator(".od-frame__header");
     await expect(header).toContainText("Alex");
     await expect(header).toContainText("Free plan");
     await expect(header).toContainText("$12.50");
     await header.screenshot({ path: info.outputPath("game-header.png") });
-    const button = header.getByRole("button", { name: "Pricing" });
+    const button = (action === "Pricing" ? header : fixture).getByRole("button", { name: action });
     if (!blocked) {
       const [tab] = await Promise.all([context.waitForEvent("page"), button.click()]);
       await expect(tab.locator("body")).toHaveText("Subscription");
@@ -312,12 +329,9 @@ for (const blocked of [false, true]) {
       return;
     }
     await button.click();
-    await expect(header.getByRole("alert")).toContainText("Could not open billing.");
-    expect(reads).toContain("?refresh=true");
-    const fallback = header.getByRole("link", { name: "Manage subscription" });
-    await expect(fallback).toHaveAttribute("href", pricing);
-    await header.screenshot({ path: info.outputPath("game-blocked.png") });
-    await fallback.click();
     await expect(page).toHaveURL(ogsdOrigin + pricing);
+    await expect(page.locator("body")).toHaveText("Subscription");
+    expect(reads).toContain("?refresh=true");
+    expect(context.pages()).toHaveLength(1);
   });
 }

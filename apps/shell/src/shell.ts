@@ -1,4 +1,5 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
+import { gameSubscription } from "../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
   isProductRoute,
@@ -268,8 +269,9 @@ export function createShell(options: ShellOptions): Shell {
     ogsdGame: registry.ogsdGame,
     pairedGame: registry.pairedGame,
     links: { ...registry.links },
-    ...(registry.mount && {
-      exitToBilling: () => shell.navigation.navigate("/settings/subscription"),
+    ...((registry.mount || registry.ogsdGame) && {
+      exitToBilling: (onNavigated) =>
+        shell.navigation.navigate(gameSubscription, onNavigated && { onNavigated }),
     }),
     get locale() {
       return i18n.getSnapshot().locale;

@@ -6,6 +6,7 @@ import { billingSummary } from "./summary.ts";
 type State = {
   billing: BillingSummary;
   upgradeHandoffEnabled: boolean;
+  popupBlocked?: boolean;
 };
 
 type ReadMode = "normal" | "background" | "refresh";
@@ -75,9 +76,11 @@ export function createGameBilling(
     if (mode === "background" && (!response || response.status >= 500)) return state;
     if (!isPlainObject(raw)) return publish(empty());
     const billing = billingSummary(raw.billing);
+    const upgradeHandoffEnabled = paired && billing.available && raw.upgradeHandoffEnabled === true;
     return publish({
       billing,
-      upgradeHandoffEnabled: paired && billing.available && raw.upgradeHandoffEnabled === true,
+      upgradeHandoffEnabled,
+      ...(upgradeHandoffEnabled && state.popupBlocked && { popupBlocked: true }),
     });
   }
 
@@ -99,6 +102,9 @@ export function createGameBilling(
     start() {
       started = true;
       if (owner) void read();
+    },
+    setPopupBlocked(popupBlocked: boolean) {
+      if (Boolean(state.popupBlocked) !== popupBlocked) publish({ ...state, popupBlocked });
     },
     revalidate() {
       if (!pending && performance.now() - lastRead >= backgroundInterval) void read("background");

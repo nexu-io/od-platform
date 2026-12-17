@@ -14,6 +14,16 @@ export function mount(el, { bridge, basePath, locale }) {
   account.textContent = "Shell session: pending";
   const tracking = doc.createElement("p");
   tracking.textContent = "Tracking capability: pending";
+  const topUp = doc.createElement("button");
+  topUp.type = "button";
+  topUp.textContent = "Top up credits";
+  const checkout = () =>
+    void bridge.invoke("billing@1", "openCheckout", {
+      hookId: "failure_card_topup",
+      entryId: crypto.randomUUID(),
+      attribution: { studioId: "game", gateReason: "insufficient_credits", userPlan: "free" },
+    });
+  topUp.addEventListener("click", checkout);
   const motion = doc.createElement("button");
   motion.type = "button";
   motion.textContent = "Continue with Motion";
@@ -36,11 +46,12 @@ export function mount(el, { bridge, basePath, locale }) {
     )?.status;
     tracking.textContent = `Tracking capability: ${status ?? "unavailable"}`;
   });
-  panel.append(heading, mountPath, identity, account, tracking, motion);
+  panel.append(heading, mountPath, identity, account, tracking, motion, topUp);
   el.append(panel);
   return {
     unmount() {
       unsubscribe();
+      topUp.removeEventListener("click", checkout);
       motion.removeEventListener("click", navigate);
       panel.remove();
     },

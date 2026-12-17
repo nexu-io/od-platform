@@ -36,7 +36,7 @@ type Upgrade = { request: UpgradeRequest; product: Product; entryId: string };
 type Options = {
   ogsdGame?: boolean | undefined;
   pairedGame?: boolean | undefined;
-  exitToBilling?(): void;
+  exitToBilling?(onNavigated?: () => void): void;
   desktop?: DesktopHost | undefined;
   service: string | undefined;
   links: Readonly<Record<string, string>>;
@@ -269,7 +269,7 @@ export function createBilling(options: Options) {
       )
         return hostErr("POLICY_DENIED", "Expected the registered Game subscription page");
     }
-    if (options.exitToBilling) {
+    if (!game && options.exitToBilling) {
       options.exitToBilling();
       return hostOk({ opened: true });
     }
@@ -295,6 +295,7 @@ export function createBilling(options: Options) {
       !openLink &&
       (detachedPricing(product, mode) || campaignSelection.placement === "shell.accountOffer");
     const popup = detached ? reservePricingWindow() : undefined;
+    game?.setPopupBlocked(false);
     if (detached && !popup && !game) return hostOk({ opened: false });
 
     function navigate() {
@@ -339,6 +340,7 @@ export function createBilling(options: Options) {
         },
       );
       if (!href || popup?.closed()) {
+        if (href && popup) game?.setPopupBlocked(true);
         popup?.close();
         return hostOk({ opened: false });
       }
@@ -367,6 +369,12 @@ export function createBilling(options: Options) {
         if (nativeExternal || !openLink) remember();
         return hostOk({ opened: true });
       };
+      if (game && detached && !popup) {
+        game.setPopupBlocked(true);
+        if (!options.exitToBilling) return hostOk({ opened: false });
+        options.exitToBilling(launched);
+        return hostOk({ opened: true });
+      }
       if (nativeExternal)
         return openDesktopPricing(native, href).then((opened) =>
           opened ? launched() : hostOk({ opened: false }),
@@ -376,6 +384,7 @@ export function createBilling(options: Options) {
         else if (popup) popup.open(href);
         else location.assign(href);
       } catch {
+        if (popup) game?.setPopupBlocked(true);
         popup?.close();
         return hostOk({ opened: false });
       }
@@ -397,10 +406,6 @@ export function createBilling(options: Options) {
           popup?.close();
           return hostOk({ opened: false });
         }
-        if (detached && !popup)
-          return hostErr("EXEC_FAILED", "Could not open the subscription tab", {
-            popupBlocked: true,
-          });
         return navigate();
       });
     const pending = campaigns.refresh();
