@@ -66,9 +66,7 @@ export function motionStartupReader(
         };
         if (expectedEnvironment === "prod") {
           const target = productionTarget(current, image ?? "");
-          const baseline = await load(current.kill ? target.stable : target.candidate, [
-            target.fingerprint,
-          ]);
+          const baseline = await load(target.version, [target.fingerprint]);
           return { current, baseline, candidate: undefined, fallback: undefined };
         }
         const baseline = await load(selectedRelease(current));

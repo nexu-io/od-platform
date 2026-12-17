@@ -51,7 +51,8 @@ Check enforced CSP separately. Leave `OD_GAME_SIGNING_*` and `OD_GAME_MODEL_PREV
    Set only `compose_motion=true` and `ogsd_game_host=true`. Asset archival must be required. Leave registration, bootstrap and fixed Test host inputs off.
    The [OGSD workflow](../.github/workflows/ogsd-gateway.yml) composes the pinned Motion package, verifies the shared files, publishes a distinct OGSD tag, attests its digest and archives the immutable gateway assets.
    It does not register or deploy anything. Normal main images still omit the host descriptor.
-   Record the digest, platform and Motion commits, descriptor SHA-256 and fingerprint from the successful run.
+   Retain the complete plain-text receipt from each successful run for `finish-hosts --image-receipt`, including the rollback image.
+   Verify the digest, platform and Motion commits, descriptor SHA-256 and fingerprint.
    Verify provenance against `ogsd-gateway.yml` and use the same digest on both replicas.
 2. Pair the Game backend, original navigation changes and hashed locale files with the reviewed hosted build.
    Follow the [Test release process](test-app-release.md) for two approved compatible graphs, retaining source and builder SHAs, host fingerprints and rollback digests.
@@ -66,7 +67,8 @@ Check enforced CSP separately. Leave `OD_GAME_SIGNING_*` and `OD_GAME_MODEL_PREV
    Each Pod compares its own descriptor fingerprint with the pointer set. An unapproved host returns 503 for Game even when Ready.
    Add the target by CAS before rollout, confirm both old Pods see the pair, roll and drain, then require two Ready target Pods and direct reads before the cleanup CAS.
    Rollback uses the same sequence in reverse. During a partial rollout keep both approvals until the surviving pair passes readback.
-   Keep packaged Motion and its registry unchanged.
+   OGSD packages Motion in the gateway and forbids `motionDelivery` and `motionTestPartition`.
+   It has no Motion pointer to rotate. Keep the Motion pin and registry unchanged and verify Motion on both Pods.
 5. Outside a host transition, for a bad graph, restore the retained release using the current generation. For routing or session failures, turn off the flag while keeping full-site forwarding.
    A staged OGSD Game entry becomes inactive. Verify the Motion-only registry and original site on every pod before restoring the previous configuration and images.
    Retain old assets for open tabs and check reload behavior.

@@ -120,22 +120,24 @@ export async function signedRelease(value: unknown, app: string, key = productio
 }
 
 export function productionTarget(pointer: CurrentPointer, image: string) {
-  const { gameHost, hostFingerprint, rolloutId } = pointer;
+  const { gameHost, motionHost, hostFingerprint, rolloutId } = pointer;
+  const binding = gameHost ?? motionHost;
   const requested = imageRollout(image);
-  const next = gameHost?.rolloutId === requested ? gameHost : undefined;
+  const next = binding?.rolloutId === requested ? binding : undefined;
   if (
     !pointer.generation ||
     !pointer.approval ||
-    (gameHost &&
-      (pointer.app !== GAME_PRODUCT ||
-        pointer.environment !== "prod" ||
-        !hostFingerprint.includes(gameHost.fingerprint) ||
-        gameHost.rolloutId === rolloutId ||
+    (gameHost && pointer.app !== GAME_PRODUCT) ||
+    (motionHost && pointer.app !== MOTION_PRODUCT) ||
+    (binding &&
+      (pointer.environment !== "prod" ||
+        !hostFingerprint.includes(binding.fingerprint) ||
+        binding.rolloutId === rolloutId ||
         !rolloutId ||
         !/^prod-sha256-[0-9a-f]{64}$/.test(rolloutId))) ||
-    !(hostFingerprint.length === 1 || (gameHost && hostFingerprint.length === 2)) ||
+    !(hostFingerprint.length === 1 || (binding && hostFingerprint.length === 2)) ||
     (!next && rolloutId !== requested) ||
-    pointer.weight !== 100 ||
+    (pointer.weight !== 100 && pointer.weight !== 0) ||
     pointer.rules.length ||
     !isReleaseVersion(pointer.stable) ||
     pointer.stable !== pointer.emergencyFallback ||
@@ -143,12 +145,15 @@ export function productionTarget(pointer: CurrentPointer, image: string) {
     pointer.candidate === pointer.stable
   )
     throw new Error("Invalid production release pointer");
+  const stable = next?.stable ?? pointer.stable;
+  const candidate = next?.candidate ?? pointer.candidate;
   return {
     fingerprint:
       next?.fingerprint ??
-      hostFingerprint.find((fp) => fp !== gameHost?.fingerprint) ??
+      hostFingerprint.find((fp) => fp !== binding?.fingerprint) ??
       hostFingerprint[0]!,
-    stable: next?.stable ?? pointer.stable,
-    candidate: next?.candidate ?? pointer.candidate,
+    stable,
+    candidate,
+    version: pointer.kill || pointer.weight === 0 ? stable : candidate,
   };
 }

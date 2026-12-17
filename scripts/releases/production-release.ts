@@ -1,5 +1,5 @@
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
-import { checkGameReadback } from "./game-host-readback.ts";
+import { checkHostReadback } from "./host-readback.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
@@ -98,14 +98,14 @@ export async function productionRelease(args: string[], io = aws) {
   if (hostOnly && action !== "activate") throw new Error("--host-only requires activation");
   const dry = values["dry-run"] === true;
   const write = values["write-production"] === true;
-  const rotate = app === GAME_PRODUCT && hostOnly;
+  const field = app === GAME_PRODUCT ? "gameHost" : "motionHost";
   const phase = values.phase;
   if (
-    (rotate ? phase !== "prepare" && phase !== "finish" : phase !== undefined) ||
+    (hostOnly ? phase !== "prepare" && phase !== "finish" : phase !== undefined) ||
     (values.readback !== undefined && phase !== "finish") ||
-    (values.snapshot !== undefined && !(dry && rotate))
+    (values.snapshot !== undefined && !(dry && hostOnly))
   )
-    throw new Error("Game host upgrade requires --phase prepare or finish");
+    throw new Error("Production host upgrade requires --phase prepare or finish");
   if (action === "status") {
     if (write || dry) throw new Error("Production status is read-only");
     await io.authorize(table + "-status");
@@ -172,12 +172,11 @@ export async function productionRelease(args: string[], io = aws) {
     );
     return readPointer(pointer, { environment: "prod", app });
   }
-  if (store || rotate) {
+  if (store || hostOnly) {
     const current = store ? await store.read() : await snapshot();
 
     if (current.generation !== expected) throw new PointerConflict();
-    const fingerprint = current.hostFingerprint[0];
-    if (app === GAME_PRODUCT && expected) {
+    if (expected) {
       const active = productionTarget(
         current,
         current.rolloutId?.replace(/^prod-sha256-/, "sha256:") ?? "",
@@ -185,62 +184,55 @@ export async function productionRelease(args: string[], io = aws) {
       if (phase === "finish") {
         const target = productionTarget(current, image);
         if (
-          !current.gameHost ||
+          !current[field] ||
           target.fingerprint !== host.fingerprint ||
           target.stable !== state.stable ||
           target.candidate !== state.candidate
         )
-          throw new Error("Expected an approved Game host transition target");
+          throw new Error("Expected an approved production host transition target");
         state.kill = current.kill;
-        await checkGameReadback(
-          required("readback"),
-          "prod#" + app,
-          expected,
-          image,
-          host.fingerprint,
-          current.kill ? target.stable : target.candidate,
-        );
-      } else if (
-        current.gameHost ||
-        (!rotate &&
-          (current.rolloutId !== state.rolloutId || active.fingerprint !== host.fingerprint))
-      )
-        throw new Error("Game image changes require a host transition");
-    }
-    if (hostOnly && phase !== "finish") {
-      if (
-        current.kill ||
-        current.rolloutId === state.rolloutId ||
-        previous.versionFor(fingerprint) !== current.stable ||
-        current.emergencyFallback !== current.stable ||
-        candidate.versionFor(fingerprint) !== current.candidate
-      )
-        throw new Error("Host upgrade requires a new image and both unchanged production graphs");
-      if (rotate) {
+        state.weight = current.weight;
+      } else if (current[field]) {
+        throw new Error("Finish the current host transition first");
+      } else if (phase === "prepare") {
+        if (
+          current.rolloutId === state.rolloutId ||
+          previous.versionFor(active.fingerprint) !== current.stable ||
+          candidate.versionFor(active.fingerprint) !== current.candidate
+        )
+          throw new Error("Host upgrade requires a new image and both unchanged production graphs");
         state = {
           ...readState(current),
           approval,
           hostFingerprint: [...new Set([...current.hostFingerprint, host.fingerprint])],
-          gameHost: {
+          [field]: {
             fingerprint: host.fingerprint,
             rolloutId: imageRollout(image),
             stable: state.stable,
             candidate: candidate.release.version,
           },
         };
+      } else {
+        if (current.rolloutId !== state.rolloutId || active.fingerprint !== host.fingerprint)
+          throw new Error("Image changes require a host transition");
+        if (active.version !== previous.release.version)
+          throw new Error("Previous graph must be the active production release");
       }
-    } else if (
-      !hostOnly &&
-      expected &&
-      (current.kill ? current.emergencyFallback : current.candidate) !==
-        previous.versionFor(fingerprint)
-    )
-      throw new Error("Previous graph must be the active production release");
+    }
     if (store) {
       await previous.archive(false, io.object);
       await candidate.archive(false, io.object);
-      await store.compareAndSwap(expected, state, change);
     }
+    if (phase === "finish")
+      await checkHostReadback(
+        required("readback"),
+        "prod#" + app,
+        expected,
+        image,
+        host.fingerprint,
+        productionTarget(current, image).version,
+      );
+    if (store) await store.compareAndSwap(expected, state, change);
   }
   return {
     app,

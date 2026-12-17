@@ -1,4 +1,4 @@
-import { checkGameReadback } from "./game-host-readback.ts";
+import { checkHostReadback } from "./host-readback.ts";
 import { overlay } from "../../registry/game-test-overlay.ts";
 import { production } from "../../registry/production-release.ts";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
@@ -72,6 +72,7 @@ const {
     "next-host": { type: "string" },
     readback: { type: "string" },
     image: { type: "string" },
+    "image-receipt": { type: "string" },
     to: { type: "string" },
     expect: { type: "string" },
     actor: { type: "string" },
@@ -176,6 +177,21 @@ async function readHostCohort(dirs: string[]) {
     new Set(descriptors.map(({ sha }) => sha)).size > 1
   )
     throw new Error("Mounted Test serving shells must share a host fingerprint and descriptor SHA");
+  if (finish) {
+    const receipt = (await readFile(required("image-receipt"), "utf8"))
+      .trim()
+      .split(/\r?\n(?:\r?\n)*/);
+    const serving = descriptors[0]!;
+    if (
+      receipt.length !== 5 ||
+      receipt[0] !== "OGSD gateway " + required("image") ||
+      !/^Platform [0-9a-f]{40}$/.test(receipt[1]!) ||
+      !/^Motion [0-9a-f]{40}$/.test(receipt[2]!) ||
+      receipt[3] !== "Host SHA-256 " + serving.sha ||
+      receipt[4] !== "Host fingerprint " + serving.host.fingerprint
+    )
+      throw new Error("OGSD image receipt does not match the requested digest and serving shells");
+  }
   const live = descriptors.map(({ host }) => host);
   const next = prepare ? await readHostDirectory(required("next-host")) : undefined;
   const retained = await Promise.all((values["retained-host"] ?? []).map(readHostDirectory));
@@ -469,7 +485,7 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
         "Invalid OGSD host transition. Prepare before rolling and finish after readback",
       );
     if (finish)
-      await checkGameReadback(
+      await checkHostReadback(
         required("readback"),
         "test#" + current.app,
         expected,
@@ -496,7 +512,10 @@ try {
   if (
     (rotate && !lane) ||
     (!prepare && values["next-host"] !== undefined) ||
-    (!finish && (values.readback !== undefined || values.image !== undefined))
+    (!finish &&
+      (values.readback !== undefined ||
+        values.image !== undefined ||
+        values["image-receipt"] !== undefined))
   )
     throw new Error("Invalid OGSD host transition arguments");
   switch (action) {

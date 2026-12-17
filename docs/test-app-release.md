@@ -137,6 +137,15 @@ node "$cli" status "${lane[@]}"
 4. Require rollout completion, zero serving or draining old Pods and two
    Ready target Pods. Extract new directories `NEW_A` and `NEW_B`, match
    both descriptors to the receipt and collect the [readback](#game-readback).
+   Save the five plain-text lines of the verified target image's
+   [OGSD receipt job summary](../.github/workflows/ogsd-gateway.yml)
+   in `IMAGE_RECEIPT`. Preserve the lines beginning with `OGSD gateway`,
+   `Platform`, `Motion`, `Host SHA-256` and `Host fingerprint` in that order.
+   The CLI checks `--image` against the receipt digest and both Pod records,
+   and the receipt's host SHA-256 and fingerprint against both extracted
+   descriptors. The pointer stores fingerprints only. A shell directory
+   cannot prove its image digest. Verify the receipt's origin, both commit
+   SHAs, image provenance and actual running digests independently.
    Recheck status. Set `PAIR_GENERATION` to the observed G+1. With separate
    approval remove the retired fingerprint.
 
@@ -144,7 +153,7 @@ node "$cli" status "${lane[@]}"
 live=(--host "$NEW_A" --host "$NEW_B")
 node "$cli" check-hosts "${lane[@]}" "${live[@]}"
 node "$cli" finish-hosts "${lane[@]}" "${live[@]}" --image "$TARGET_DIGEST" \
-  --readback "$READBACK" --expect-generation "$PAIR_GENERATION" --expect "$CURRENT" \
+  --image-receipt "$IMAGE_RECEIPT" --readback "$READBACK" --expect-generation "$PAIR_GENERATION" --expect "$CURRENT" \
   --actor "$OPERATOR" --reason "$CHANGE" --approval "$FINISH_APPROVAL"
 node "$cli" status "${lane[@]}"
 ```
@@ -158,7 +167,7 @@ any further action. Never replay a generation or use `activate` or
 `set-pointer` to rotate hosts. Before preparation succeeds, stay on the
 old image. While both are approved, keep the pair until one side is fully
 serving. To abort, restore the original digest under rollout approval,
-repeat step 4 with the restored Pods, image and fresh evidence, then finish
+repeat step 4 with the restored Pods, original image receipt and fresh evidence, then finish
 to the original fingerprint. After cleanup, reverse source and target and
 repeat both CAS steps with new approvals. Keep the window open until the
 single remaining fingerprint is confirmed.
@@ -172,15 +181,21 @@ and `od-game-release` generation and version from a fresh 200 HTML GET
 of `/studios/game` with `Accept: text/html` and the correct host. Require
 both Pods to match the approved target. A probe or two load-balanced
 requests cannot establish this. Set `drained` only after every other Pod
-has left service and drained. Recollect if membership changes.
+has left service and drained. Record two distinct Kubernetes Pod UIDs from
+`metadata.uid` in canonical lowercase UUIDv4 format. Use the earlier of the
+two observations for `observedAt`, in UTC with seconds or milliseconds and
+a trailing `Z`. The CLI reuses the [live job receipt limit](env-tools.md)
+of 15 minutes. Future timestamps and older receipts fail closed. Use synced
+clocks and recollect both reads on expiry or membership changes.
 
 ```json
 {
   "partition": "test#game-mount-ogsd-bd3dd431",
+  "observedAt": "2026-12-17T12:30:00.000Z",
   "drained": true,
   "pods": [
     {
-      "uid": "<uid-a>",
+      "uid": "275248ed-3a10-4101-8cfc-21fb3ae08bdd",
       "ready": true,
       "image": "sha256:<digest>",
       "fingerprint": "<hash>",
@@ -188,7 +203,7 @@ has left service and drained. Recollect if membership changes.
       "version": "<graph>"
     },
     {
-      "uid": "<uid-b>",
+      "uid": "2fe65aad-9a59-49fb-8b8a-e563ae17a7c9",
       "ready": true,
       "image": "sha256:<digest>",
       "fingerprint": "<hash>",
@@ -199,7 +214,9 @@ has left service and drained. Recollect if membership changes.
 }
 ```
 
-Replace all examples with observed values. Production uses `prod#game`.
+Replace all examples with observed values. For [production](production-app-delivery.md#shared-gateway-rotation-and-rollback),
+collect separate `prod#game` and `prod#motion` receipts on the same two Pods.
+For Motion use `/motion` and `od-motion-release` with its own generation and version.
 The CLI validates the supplied evidence offline. The operator must verify
 its source and freshness and keep it with the approval and raw reads.
 
