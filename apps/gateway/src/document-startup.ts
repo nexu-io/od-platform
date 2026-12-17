@@ -161,14 +161,18 @@ export async function renderDocument(
   let selected = selection();
   const target = selectProduct(location, registry, redirect, selected.canLoad);
   if (target === GAME_PRODUCT && selected.unavailable.has(target)) {
-    const game = selected.snapshots.find(([app]) => app === GAME_PRODUCT)?.[1];
+    const index = selected.snapshots.findIndex(([app]) => app === target);
+    const game = selected.snapshots[index]?.[1];
     if (
       game &&
       "pending" in game &&
       game.pending instanceof Promise &&
       (await waitForGame(game.pending))
-    )
+    ) {
+      const read = readers?.get(target);
+      if (audience && read) prepared[index] = [target, await read(audience)];
       selected = selection();
+    }
   }
   const { snapshots, available, unavailable, canLoad } = selected;
   if (

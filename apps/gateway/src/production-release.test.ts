@@ -14,7 +14,7 @@ import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { production, imageRollout } from "../../../registry/production-release.ts";
 import { motionReleaseBase } from "../../../registry/motion-delivery.ts";
 import {
@@ -501,94 +501,180 @@ it.each([
 
 const gameDocument = { headers: { Accept: "text/html" } };
 
+async function gameReplacement(root: string, { kill = false, stallMotion = false } = {}) {
+  const { options, game, objects, fingerprint, motion } = await deliveryFixture(root);
+  const next = await build(root, GAME_PRODUCT, fingerprint, "c".repeat(40));
+  objects.set(
+    "/" + production.prefix + GAME_PRODUCT + "/" + next.version + "/release.json",
+    JSON.stringify(next.envelope),
+  );
+  const gate = Promise.withResolvers<string>();
+  const read = vi.fn<typeof game.read>(game.read);
+  const verify = vi.fn<typeof key>(key);
+  const readers = vi.spyOn(pointers, "refreshingPointer");
+  if (stallMotion)
+    options.motionPointer = vi
+      .fn<typeof motion.read>()
+      .mockResolvedValueOnce(motion.pointer)
+      .mockReturnValue(new Promise(() => {}));
+  const app = createGateway({
+    ...options,
+    appPointers: new Map([[GAME_PRODUCT, read]]),
+    productionKeys: (name) => (name === GAME_PRODUCT ? verify(name) : key(name)),
+  });
+  const page = async () => app.request("/studios/game", gameDocument);
+  game.pointer.generation = 1;
+  motion.pointer.generation = 1;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  onTestFinished(async () => {
+    gate.resolve(await key(GAME_PRODUCT));
+    vi.useRealTimers();
+  });
+  const first = await page();
+  expect(first.status).toBe(200);
+  expect(await first.text()).toContain('"generation":1');
+  game.pointer.generation++;
+  if (kill) {
+    game.pointer.kill = true;
+    game.pointer.stable = game.pointer.emergencyFallback = next.version;
+  } else game.pointer.candidate = next.version;
+  verify.mockReturnValueOnce(gate.promise);
+  await vi.advanceTimersByTimeAsync(2_000);
+  await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
+  const index = readers.mock.calls.findIndex(([source]) => source === read);
+  const snapshot: ReturnType<typeof pointers.refreshingPointer> =
+    readers.mock.results[index]!.value;
+  const peek = vi.spyOn(snapshot, "peek");
+  return { game, motion, next, read, verify, gate, peek, page, app };
+}
+
 it.each(["valid", "invalid", "timeout", "kill", "invalid kill"])(
   "handles concurrent Game documents during %s replacement validation",
   async (mode) => {
     using temp = tempDirectory("od-game-generation-");
-    const { options, game, objects, fingerprint, motion } = await deliveryFixture(temp.path);
-    const next = await build(temp.path, GAME_PRODUCT, fingerprint, "c".repeat(40));
-    objects.set(
-      "/" + production.prefix + GAME_PRODUCT + "/" + next.version + "/release.json",
-      JSON.stringify(next.envelope),
+    const { game, motion, next, read, verify, gate, peek, page, app } = await gameReplacement(
+      temp.path,
+      { kill: mode.includes("kill") },
     );
-    const gate = Promise.withResolvers<string>();
-    const read = vi.fn<typeof game.read>(game.read);
-    const verify = vi.fn<typeof key>(key);
-    const readers = vi.spyOn(pointers, "refreshingPointer");
-    const app = createGateway({
-      ...options,
-      appPointers: new Map([[GAME_PRODUCT, read]]),
-      productionKeys: (name) => (name === GAME_PRODUCT ? verify(name) : key(name)),
-    });
-    const page = async () => app.request("/studios/game", gameDocument);
-    game.pointer.generation = 1;
-    motion.pointer.generation = 1;
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    try {
-      const first = await page();
-      expect(first.status).toBe(200);
-      expect(await first.text()).toContain('"generation":1');
-      game.pointer.generation++;
-      if (mode.includes("kill")) {
-        game.pointer.kill = true;
-        game.pointer.stable = game.pointer.emergencyFallback = next.version;
-      } else game.pointer.candidate = next.version;
-      verify.mockReturnValueOnce(gate.promise);
-      await vi.advanceTimersByTimeAsync(2_000);
-      await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
-      const index = readers.mock.calls.findIndex(([source]) => source === read);
-      const peek = vi.spyOn(readers.mock.results[index]!.value, "peek");
-      let finished = 0;
-      const requests = Promise.all(
-        Array.from({ length: 3 }, () => page().finally(() => finished++)),
-      );
-      await vi.waitFor(() => expect(peek).toHaveBeenCalledTimes(3));
-      const sibling = await app.request("/motion/explore");
-      expect(sibling.status).toBe(200);
-      expect(await sibling.text()).toContain(motion.version);
-      for (const path of ["/healthz", "/readyz"])
-        expect((await app.request(path)).status).toBe(200);
-      const early = finished;
-      if (mode === "timeout") await vi.advanceTimersByTimeAsync(2_000);
-      else gate.resolve(await key(mode.startsWith("invalid") ? "motion" : GAME_PRODUCT));
-      const success = mode === "valid" || mode === "kill";
-      for (const response of await requests) {
-        expect(response.status).toBe(success ? 200 : 503);
-        expect(response.headers.get("Cache-Control")).toContain("no-store");
-        const html = await response.text();
-        expect(html).not.toContain(game.version);
-        expect(html.includes(next.version)).toBe(success);
-        expect(html.includes('"generation":2')).toBe(success);
-      }
-      expect(early).toBe(0);
-      expect(read).toHaveBeenCalledTimes(2);
-      expect(verify).toHaveBeenCalledTimes(2);
-      if (mode === "timeout") {
-        await vi.advanceTimersByTimeAsync(2_000);
-        gate.resolve(await key(GAME_PRODUCT));
-        await vi.advanceTimersByTimeAsync(0);
-      }
-      expect((await page()).status).toBe(success ? 200 : 503);
-    } finally {
-      gate.resolve(await key(GAME_PRODUCT));
-      vi.useRealTimers();
+    let finished = 0;
+    const requests = Promise.all(Array.from({ length: 3 }, () => page().finally(() => finished++)));
+    await vi.waitFor(() => expect(peek).toHaveBeenCalledTimes(3));
+    const sibling = await app.request("/motion/explore");
+    expect(sibling.status).toBe(200);
+    expect(await sibling.text()).toContain(motion.version);
+    for (const path of ["/healthz", "/readyz"]) expect((await app.request(path)).status).toBe(200);
+    const early = finished;
+    if (mode === "timeout") await vi.advanceTimersByTimeAsync(2_000);
+    else gate.resolve(await key(mode.startsWith("invalid") ? "motion" : GAME_PRODUCT));
+    const success = mode === "valid" || mode === "kill";
+    for (const response of await requests) {
+      expect(response.status).toBe(success ? 200 : 503);
+      expect(response.headers.get("Cache-Control")).toContain("no-store");
+      const html = await response.text();
+      expect(html).not.toContain(game.version);
+      expect(html.includes(next.version)).toBe(success);
+      expect(html.includes('"generation":2')).toBe(success);
     }
+    expect(early).toBe(0);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(verify).toHaveBeenCalledTimes(2);
+    if (mode === "timeout") {
+      await vi.advanceTimersByTimeAsync(2_000);
+      gate.resolve(await key(GAME_PRODUCT));
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect((await page()).status).toBe(success ? 200 : 503);
   },
 );
+
+it("keeps the shared Game refresh alive after a document times out", async () => {
+  using temp = tempDirectory("od-game-slow-");
+  const { page, peek, gate, next, read, verify } = await gameReplacement(temp.path);
+  const waiting = page();
+  await vi.waitFor(() => expect(peek).toHaveBeenCalledOnce());
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect((await waiting).status).toBe(503);
+  await vi.advanceTimersByTimeAsync(5_000 - performance.now());
+  gate.resolve(await key(GAME_PRODUCT));
+  await vi.waitFor(() => expect(peek()).toMatchObject({ status: "ready" }));
+  const later = await page();
+  expect(later.status).toBe(200);
+  const html = await later.text();
+  expect(html).toContain(next.version);
+  expect(html).toContain('"generation":2');
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(verify).toHaveBeenCalledTimes(2);
+});
+
+it("omits Motion if its lease expires while a Game document waits", async () => {
+  using temp = tempDirectory("od-motion-expiry-");
+  const { page, peek, gate, next, motion, app } = await gameReplacement(temp.path, {
+    stallMotion: true,
+  });
+  await vi.advanceTimersByTimeAsync(3_500 - performance.now());
+  const waiting = page();
+  await vi.waitFor(() => expect(peek).toHaveBeenCalledOnce());
+  expect(await (await app.request("/motion/explore")).text()).toContain(motion.version);
+  await vi.advanceTimersByTimeAsync(5_000 - performance.now());
+  gate.resolve(await key(GAME_PRODUCT));
+  const response = await waiting;
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain(next.version);
+  expect(html).not.toContain(motion.version);
+  expect(html).toContain('id="od-motion-release">null</script>');
+});
+
+it("finishes the observed Game generation before reading a newer upstream kill", async () => {
+  using temp = tempDirectory("od-game-next-");
+  const { page, peek, gate, game, next, read } = await gameReplacement(temp.path);
+  const waiting = page();
+  await vi.waitFor(() => expect(peek).toHaveBeenCalledOnce());
+  Object.assign(game.pointer, {
+    generation: 3,
+    kill: true,
+    stable: game.version,
+    emergencyFallback: game.version,
+  });
+  gate.resolve(await key(GAME_PRODUCT));
+  const second = await waiting;
+  expect(second.status).toBe(200);
+  const secondHtml = await second.text();
+  expect(secondHtml).toContain(next.version);
+  expect(secondHtml).toContain('"generation":2');
+  expect(read).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(2_000);
+  const third = await page();
+  expect(third.status).toBe(200);
+  const thirdHtml = await third.text();
+  expect(thirdHtml).toContain('"generation":3');
+  expect(thirdHtml).toContain(game.version);
+  expect(thirdHtml).not.toContain(next.version);
+  expect(read).toHaveBeenCalledTimes(3);
+});
 
 it("rejects a Game replacement without approval before loading its graph", async () => {
   using temp = tempDirectory("od-game-approval-");
   const { options, game } = await deliveryFixture(temp.path);
-  const app = createGateway(options);
+  const appArchive = vi.fn<NonNullable<GatewayOptions["appArchive"]>>(options.appArchive!);
+  const productionKeys = vi.fn<typeof key>(key);
+  const app = createGateway({ ...options, appArchive, productionKeys });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     expect((await app.request("/studios/game", gameDocument)).status).toBe(200);
     game.pointer.generation++;
+    expect(appArchive).toHaveBeenCalledTimes(2);
+    expect(productionKeys).toHaveBeenCalledTimes(2);
+    appArchive.mockClear();
+    productionKeys.mockClear();
+    game.pointer.candidate = digest("uncached replacement");
     game.pointer.approval = "";
     await vi.advanceTimersByTimeAsync(2_000);
     const revoked = await app.request("/studios/game", gameDocument);
     expect(revoked.status).toBe(503);
     expect(await revoked.text()).not.toContain(game.version);
+    expect(appArchive).not.toHaveBeenCalled();
+    expect(productionKeys).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
   }
