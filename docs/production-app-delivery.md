@@ -110,6 +110,11 @@ fixture settings, Test partitions, Game pilot signing and traffic drills.
 
 ## Product release contract
 
+Before signing a new Game build, verify that its reviewed source SHA matches
+the current tip of `main` in `nexu-io/opengame`. Record that SHA with the build
+provenance. Archive and activation verify signed artifacts without querying
+the live branch, so retained releases remain available for rollback.
+
 For each production build, use the schema 1 graph from the product commit.
 Include `environment: "prod"` and the image's `hostFingerprint` in the body
 before computing `version` as the lowercase SHA-256 of UTF-8
