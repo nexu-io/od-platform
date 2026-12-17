@@ -1,4 +1,7 @@
 import mount from "../../../registry/game-mount.json" with { type: "json" };
+import { motionMount } from "../../../registry/shell-mount.ts";
+import { productionGameRegistry, separateGame } from "./ogsd.ts";
+import type { PublishedRegistry } from "./registry.ts";
 import { Hono } from "hono";
 import { gameOrigin } from "./game-session-request.ts";
 import { serveShell } from "./shell.ts";
@@ -99,7 +102,7 @@ it("reports only the mounted Game media and preview sources on fixed Test", asyn
   expect(game.headers.get(enforce)).toBe("frame-ancestors 'none'");
   const directives = game.headers.get(report)?.split("; ");
   expect(directives?.filter((value) => value.includes("https:"))).toEqual([
-    "img-src 'self' data: https://releases.open-design.ai",
+    "img-src 'self' data: https://releases.open-design.ai https://r.open-design.ai",
     "media-src 'self' https://releases.open-design.ai",
     "font-src 'self' https://releases.open-design.ai",
     "frame-src " + mount.fixedPreviewOrigin,
@@ -110,16 +113,32 @@ it("reports only the mounted Game media and preview sources on fixed Test", asyn
   expect(home.headers.get(report)).not.toContain("https:");
 });
 
-function gameReader() {
+it.each(["production", "lane", "overlay"])(
+  "allows community covers only in Game img-src on %s",
+  async (site) => {
+    vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", "1");
+    const published = { products: [{ name: "game" }] };
+    const read = gameReader(
+      site === "production"
+        ? productionGameRegistry(published, "paired")
+        : separateGame(published, { ...motionMount, testOverlay: site === "overlay" }),
+    );
+    const covers = "https://r.open-design.ai";
+    const game = await read("/studios/game/explore");
+    expect(game.status).toBe(200);
+    const directives = game.headers.get(report)?.split("; ");
+    expect(directives?.filter((value) => value.includes(covers))).toEqual([
+      "img-src 'self' data: https://releases.open-design.ai " + covers,
+    ]);
+    expect((await read("/")).headers.get(report)).not.toContain(covers);
+  },
+);
+
+function gameReader(
+  gameRegistry: PublishedRegistry = { products: [{ name: "game" }], gameTestOidc: true },
+) {
   const app = new Hono();
-  app.use(
-    serveShell(
-      shellDir,
-      { products: [{ name: "game" }], gameTestOidc: true },
-      campaignSource(),
-      readShellHeaders(),
-    ),
-  );
+  app.use(serveShell(shellDir, gameRegistry, campaignSource(), readShellHeaders()));
   return (path: string) => app.request(gameOrigin + path, { headers: { accept: "text/html" } });
 }
 
