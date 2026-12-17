@@ -191,10 +191,10 @@ export async function productionRelease(args: string[], io = aws) {
         )
           throw new Error("Expected an approved production host transition target");
         state.kill = current.kill;
-        state.weight = current.weight;
       } else if (current[field]) {
         throw new Error("Finish the current host transition first");
       } else if (phase === "prepare") {
+        if (current.kill) throw new Error("Cannot prepare a host transition while kill is active");
         if (
           current.rolloutId === state.rolloutId ||
           previous.versionFor(active.fingerprint) !== current.stable ||

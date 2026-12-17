@@ -141,6 +141,7 @@ node "$cli" status "${lane[@]}"
    [OGSD receipt job summary](../.github/workflows/ogsd-gateway.yml)
    in `IMAGE_RECEIPT`. Preserve the lines beginning with `OGSD gateway`,
    `Platform`, `Motion`, `Host SHA-256` and `Host fingerprint` in that order.
+   Empty lines and whitespace-only lines are ignored.
    The CLI checks `--image` against the receipt digest and both Pod records,
    and the receipt's host SHA-256 and fingerprint against both extracted
    descriptors. The pointer stores fingerprints only. A shell directory
@@ -183,10 +184,11 @@ both Pods to match the approved target. A probe or two load-balanced
 requests cannot establish this. Set `drained` only after every other Pod
 has left service and drained. Record two distinct Kubernetes Pod UIDs from
 `metadata.uid` in canonical lowercase UUIDv4 format. Use the earlier of the
-two observations for `observedAt`, in UTC with seconds or milliseconds and
-a trailing `Z`. The CLI reuses the [live job receipt limit](env-tools.md)
-of 15 minutes. Future timestamps and older receipts fail closed. Use synced
-clocks and recollect both reads on expiry or membership changes.
+two observations for `observedAt`. Use RFC 3339 UTC with `Z` or `+00:00`
+and optional fractional seconds of any precision. The CLI reuses the
+[live job receipt limit](env-tools.md) of 15 minutes and tolerates up to
+60 seconds of forward clock skew. Use synced clocks and recollect both
+reads on expiry or membership changes.
 
 ```json
 {

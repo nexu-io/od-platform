@@ -1030,7 +1030,7 @@ it.each(["game", "motion"])(
     });
     await store.compareAndSwap(
       9,
-      { ...readState(same), kill: true, weight: 0 },
+      { ...readState(same), kill: true },
       { source: "guard", actor: "guard", reason: "incident", at: new Date().toISOString() },
     );
     await writeJson(readback, hostReadback(app, newImage, fingerprint, next.version, 10));
@@ -1038,7 +1038,7 @@ it.each(["game", "motion"])(
     const killed = await run("status");
     expect(killed).toMatchObject({
       generation: 11,
-      weight: 0,
+      weight: 100,
       hostFingerprint: [fingerprint],
       "x-od-release": newImage,
       kill: true,
@@ -1048,22 +1048,10 @@ it.each(["game", "motion"])(
     });
     expect(killed).not.toHaveProperty(field);
 
-    await run(...retainedPair(11), "--host-only", "--phase", "prepare", "--write-production");
-    expect(await run("status")).toMatchObject({
-      generation: 12,
-      kill: true,
-      weight: 0,
-      [field]: { stable: next.version },
-    });
-    await writeJson(readback, hostReadback(app, image, fingerprint, next.version, 12));
-    await run(...retainedPair(12), ...finish);
-    expect(await run("status")).toMatchObject({
-      generation: 13,
-      kill: true,
-      weight: 0,
-      "x-od-release": image,
-      emergencyFallback: next.version,
-    });
+    await expect(
+      run(...retainedPair(11), "--host-only", "--phase", "prepare", "--write-production"),
+    ).rejects.toThrow("kill");
+    expect(await run("status")).toEqual(killed);
   },
 );
 
@@ -1217,6 +1205,37 @@ it("keeps paired production Game identity separate from verified billing", async
 });
 
 it.each([
+  { app: "game", path: "/studios/game" },
+  { app: "motion", path: "/motion" },
+] as const)(
+  "rejects zero weight outside a $app host transition even with an archived fallback",
+  async ({ app, path }) => {
+    using temp = tempDirectory("od-weight-");
+    const fixture = await deliveryFixture(temp.path);
+    const fallback = await build(temp.path, app, fixture.fingerprint, "b".repeat(40));
+    fixture.objects.set(
+      "/" + production.prefix + app + "/" + fallback.version + "/release.json",
+      JSON.stringify(fallback.envelope),
+    );
+    const { pointer } = fixture[app];
+    Object.assign(pointer, {
+      stable: fallback.version,
+      emergencyFallback: fallback.version,
+      kill: true,
+    });
+    const read = async () => {
+      using server = await productionFixture(allRoutes, fixture.mounted);
+      return await server.read(path);
+    };
+    expect((await read()).body).toContain(fallback.version);
+    pointer.weight = 0;
+    expect((await read()).status).toBe(503);
+    pointer.kill = false;
+    expect((await read()).status).toBe(503);
+  },
+);
+
+it.each([
   { app: "game", path: "/studios/game", other: "motion", otherPath: "/motion" },
   { app: "motion", path: "/motion", other: "game", otherPath: "/studios/game" },
 ] as const)(
@@ -1292,10 +1311,10 @@ it.each([
     expect(killed.status).toBe(200);
     expect(killed.body).toContain(fallback.version);
     expect(killed.body).not.toContain(graph.version);
-    pointer.kill = false;
     pointer.weight = 0;
-    await serves(shell, newImage, fallback.version);
-    await serves(temp.path, image, original.version);
+    expect((await page(shell, newImage)).status).toBe(503);
+    pointer.kill = false;
+    expect((await page(temp.path, image)).status).toBe(503);
     pointer.weight = 50;
     expect((await page(shell, newImage)).status).toBe(503);
   },

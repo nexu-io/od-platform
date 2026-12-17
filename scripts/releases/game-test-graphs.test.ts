@@ -1031,30 +1031,14 @@ it("aborts OGSD preparation without changing a killed candidate rollout", async 
     writeFileSync(receipt, bad);
     await expect(run(finish)).rejects.toMatchObject({ stderr: expect.stringContaining("receipt") });
   }
-  writeFileSync(receipt, valid);
+  writeFileSync(receipt, valid.replaceAll("\n\n", "\r\n  \t\r\n"));
   await run(finish);
   expect(current()).toMatchObject({ ...selection, generation: 3 });
 }, 30_000);
 
 const now = Date.parse("2026-12-17T00:05:00.000Z");
-it.each([
-  ["missing timestamp", { observedAt: undefined }, {}],
-  ["future timestamp", { observedAt: new Date(now + 1).toISOString() }, {}],
-  ["expired timestamp", { observedAt: new Date(now - 900001).toISOString() }, {}],
-  ["invalid timestamp", { observedAt: "today" }, {}],
-  ["date without time", { observedAt: "2026-12-17" }, {}],
-  ["short UID", {}, { uid: "a" }],
-  ["malformed UID", {}, { uid: "275248ed-3a10-4101-8cfc-21fb3ae08bdg" }],
-  ["nil UID", {}, { uid: "00000000-0000-0000-0000-000000000000" }],
-  ["duplicate UID", {}, { uid: "ba2428b3-05d4-4735-a807-1f7730c99508" }],
-  ["not Ready", {}, { ready: false }],
-  ["wrong fingerprint", {}, { fingerprint: digest("other") }],
-  ["stale generation", {}, { generation: 1 }],
-  ["wrong graph", {}, { version: digest("other") }],
-  ["wrong image", {}, { image: "sha256:" + digest("wrong") }],
-] as const)("rejects Game readback with %s", async (_, fields, other) => {
-  using temp = tempDirectory("game-readback-");
-  const file = join(temp.path, "readback.json");
+function readbackFixture(root: string) {
+  const file = join(root, "readback.json");
   const partition = "test#" + laneGame.partition;
   const pod = {
     uid: "ba2428b3-05d4-4735-a807-1f7730c99508",
@@ -1072,10 +1056,54 @@ it.each([
   };
   const check = () =>
     checkHostReadback(file, partition, 2, pod.image, pod.fingerprint, pod.version);
+  return { file, evidence, check };
+}
+
+it.each([
+  "2026-12-17T00:05:00Z",
+  "2026-12-17T00:04:59.1Z",
+  "2026-12-17T00:04:59.123456789012Z",
+  "2026-12-17T00:05:00+00:00",
+  "2026-12-17T00:05:00.123456+00:00",
+  "2026-12-17T00:06:00.000Z",
+])("accepts Game readback at %s", async (observedAt) => {
+  using temp = tempDirectory("game-readback-");
+  const { file, evidence, check } = readbackFixture(temp.path);
+  using clock = vi.spyOn(Date, "now");
+  clock.mockReturnValue(now);
+  await writeJson(file, { ...evidence, observedAt });
+  await expect(check()).resolves.toBeUndefined();
+});
+
+it.each([
+  ["missing timestamp", { observedAt: undefined }, {}],
+  ["clock skew over 60 seconds", { observedAt: new Date(now + 60_001).toISOString() }, {}],
+  ["submillisecond excess", { observedAt: "2026-12-17T00:06:00.0000001Z" }, {}],
+  ["non-UTC offset", { observedAt: "2026-12-17T01:05:00+01:00" }, {}],
+  ["invalid day", { observedAt: "2026-11-31T00:05:00Z" }, {}],
+  ["expired timestamp", { observedAt: new Date(now - 900001).toISOString() }, {}],
+  ["invalid timestamp", { observedAt: "today" }, {}],
+  ["date without time", { observedAt: "2026-12-17" }, {}],
+  ["short UID", {}, { uid: "a" }],
+  ["malformed UID", {}, { uid: "275248ed-3a10-4101-8cfc-21fb3ae08bdg" }],
+  ["nil UID", {}, { uid: "00000000-0000-0000-0000-000000000000" }],
+  ["duplicate UID", {}, { uid: "ba2428b3-05d4-4735-a807-1f7730c99508" }],
+  ["not Ready", {}, { ready: false }],
+  ["wrong fingerprint", {}, { fingerprint: digest("other") }],
+  ["stale generation", {}, { generation: 1 }],
+  ["wrong graph", {}, { version: digest("other") }],
+  ["wrong image", {}, { image: "sha256:" + digest("wrong") }],
+] as const)("rejects Game readback with %s", async (_, fields, other) => {
+  using temp = tempDirectory("game-readback-");
+  const { file, evidence, check } = readbackFixture(temp.path);
   using clock = vi.spyOn(Date, "now");
   clock.mockReturnValue(now);
   await writeJson(file, evidence);
   await expect(check()).resolves.toBeUndefined();
-  await writeJson(file, { ...evidence, ...fields, pods: [pod, { ...evidence.pods[1], ...other }] });
+  await writeJson(file, {
+    ...evidence,
+    ...fields,
+    pods: [evidence.pods[0], { ...evidence.pods[1], ...other }],
+  });
   await expect(check()).rejects.toThrow("readback");
 });

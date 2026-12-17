@@ -5,11 +5,15 @@ import { fresh, timestamp } from "../env/types.ts";
 
 function freshObservation(value: unknown) {
   if (typeof value !== "string") return false;
-  const normalized = timestamp(value);
-  return (
-    normalized === value.replace(/(T[0-9]{2}:[0-9]{2}:[0-9]{2})Z$/, "$1.000Z") &&
-    fresh(normalized, Date.now())
-  );
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(?:Z|\+00:00)$/.exec(value);
+  if (!match) return false;
+  const fraction = match[2] ?? "";
+  const canonical = match[1] + "." + fraction.slice(0, 3).padEnd(3, "0") + "Z";
+  if (timestamp(canonical) !== canonical) return false;
+  const now = Date.now();
+  const ahead = Date.parse(canonical) - now;
+  if (ahead <= 0) return fresh(canonical, now);
+  return ahead < 60_000 || (ahead === 60_000 && !/[1-9]/.test(fraction.slice(3)));
 }
 
 export async function checkHostReadback(

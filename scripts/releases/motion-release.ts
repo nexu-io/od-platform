@@ -180,7 +180,8 @@ async function readHostCohort(dirs: string[]) {
   if (finish) {
     const receipt = (await readFile(required("image-receipt"), "utf8"))
       .trim()
-      .split(/\r?\n(?:\r?\n)*/);
+      .split(/\r?\n/)
+      .filter((line) => line.trim() !== "");
     const serving = descriptors[0]!;
     if (
       receipt.length !== 5 ||

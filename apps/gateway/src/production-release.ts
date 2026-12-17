@@ -137,7 +137,7 @@ export function productionTarget(pointer: CurrentPointer, image: string) {
         !/^prod-sha256-[0-9a-f]{64}$/.test(rolloutId))) ||
     !(hostFingerprint.length === 1 || (binding && hostFingerprint.length === 2)) ||
     (!next && rolloutId !== requested) ||
-    (pointer.weight !== 100 && pointer.weight !== 0) ||
+    pointer.weight !== 100 ||
     pointer.rules.length ||
     !isReleaseVersion(pointer.stable) ||
     pointer.stable !== pointer.emergencyFallback ||
@@ -154,6 +154,6 @@ export function productionTarget(pointer: CurrentPointer, image: string) {
       hostFingerprint[0]!,
     stable,
     candidate,
-    version: pointer.kill || pointer.weight === 0 ? stable : candidate,
+    version: pointer.kill ? stable : candidate,
   };
 }

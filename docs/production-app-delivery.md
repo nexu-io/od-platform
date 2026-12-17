@@ -174,11 +174,13 @@ enforce the ordering across products.
 1. Freeze concurrent changes. Save both status snapshots, image receipts,
    signed artifacts and direct Pod reads. Require a singleton binding per
    product, matching audit and two Ready Pods serving the same current image
-   and the expected versions. Verify both images can serve both generations
-   of immutable assets for open tabs. For each product, rebind stable and
-   candidate to the target fingerprint, preserving every other body field
-   and its order. Recompute versions, sign and archive both as above. Reuse
-   signed graphs if the fingerprint is unchanged.
+   and the expected versions. Production requires weight 100 throughout.
+   Stop before prepare if either product has kill set. Verify both images
+   can serve both generations of immutable assets for open tabs.
+   For each product, rebind stable and candidate to the target fingerprint,
+   preserving every other body field and its order. Recompute versions,
+   sign and archive both as above. Reuse signed graphs if the fingerprint
+   is unchanged.
 2. **Prepare Game, then Motion.** Set `app` to `game` and then `motion`.
    Use separate snapshot paths, signed pairs, approvals and observed
    generations `G` for each product. Use the same target digest, extracted
@@ -203,9 +205,10 @@ node "$cli" "${prepare[@]}" --dry-run --snapshot "$SNAPSHOT"
    approved fingerprints and the matching temporary binding below. It holds
    the target rollout ID, fingerprint, stable and candidate. Equal fingerprints
    share one set member. Each image selects only its bound signed graphs.
-   Preserve kill and weight. Kill or guard weight zero selects that image's
-   stable graph, which is also its emergency fallback. Otherwise weight 100
-   selects candidate. Do not mix product releases with a host transition.
+   Each image serves its candidate unless kill is set after prepare. In
+   that case verify its stable graph, which is also its emergency fallback,
+   and preserve kill through finish. Do not mix product releases with a
+   host transition.
 
 | Order | Partition     | Binding      | Direct HTML GET | Release script      |
 | ----- | ------------- | ------------ | --------------- | ------------------- |
@@ -225,7 +228,8 @@ node "$cli" "${prepare[@]}" --dry-run --snapshot "$SNAPSHOT"
    Hold the freeze and independently verify the source and freshness of all
    reads. Use the earlier observation per pair as `observedAt` in UTC.
    The [live job receipt limit](env-tools.md) of 15 minutes applies through
-   archive verification. Recollect on expiry or any membership or state change.
+   archive verification. Allow at most 60 seconds of forward clock skew.
+   Recollect on expiry or any membership or state change.
 6. **Finish Motion, then Game**, only after both products pass step 5.
    Reset `scope`, `target`, `SNAPSHOT` and `READBACK` for each product.
    Use its latest verified paired generation as `PAIR_GENERATION`.

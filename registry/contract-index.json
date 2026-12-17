@@ -157,7 +157,7 @@
         "apps/gateway/src/pointers/model.ts": "f12576a6771abd2b0b45f4b075d80cd3c2e66f2588dc17c940d59d23635f861b",
         "apps/gateway/src/pointers/refresh.ts": "85901c57dcee171aba301b46d6e11dbebf4dd05ba9eb198728c9197622441d52",
         "apps/gateway/src/pr-preview.ts": "97a03897105587378b55186ec121d6899e953fcd86d4846ea7e7176f3ff96e32",
-        "apps/gateway/src/production-release.ts": "0112e6244beb9eabc3288c995c59f8313fd5edc5f81e193498887f126ba530f8",
+        "apps/gateway/src/production-release.ts": "06b9c27418b8053cfdbd082d34a93f4eedf2ce612929e95344c3e18074bed45b",
         "apps/gateway/src/production-route.ts": "343215a04278d1558777a5adf8482fab68868fb3ec7df82751bdd4a8f8982edd",
         "apps/gateway/src/proxy-response.ts": "c1b1f1ecbf7276c71c09529f481fe778fdac9531cd83d40220dcf001c8e4ca94",
         "apps/gateway/src/registry.ts": "428754e8aac074569ce60593b9b14221f0f650442c1267bd335efb5f6b88d734",
