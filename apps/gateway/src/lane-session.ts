@@ -55,6 +55,10 @@ export function publicService(path: string, method: string) {
     ((method === "GET" || method === "HEAD") &&
       (discovery.has(path) ||
         [
+          "/api/health",
+          "/motion-api/health",
+          "/api/template-catalog",
+          "/motion-api/template-catalog",
           "/connect/integration",
           "/connect/config",
           "/connect/guide",
