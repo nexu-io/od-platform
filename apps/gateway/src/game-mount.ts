@@ -1,5 +1,6 @@
 import { isFixedCatalogueRead } from "./game-catalogue.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
+import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../../registry/motion-delivery.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 
 import mount from "../../../registry/game-mount.json" with { type: "json" };
@@ -7,6 +8,22 @@ import mount from "../../../registry/game-mount.json" with { type: "json" };
 export const fixedGame = mount.fixedServiceUrl;
 export const GAME_TEST_SERVICE = mount.serviceUrl;
 export const GAME_PARTITION = /^game-mount-[a-z0-9-]{1,48}$/u;
+
+export function motionTestKey(
+  partition: string,
+  environment: string,
+  table: string | undefined,
+  region: string | undefined,
+) {
+  if (
+    partition !== TEST_MOTION_PARTITION ||
+    environment !== "test" ||
+    table !== "refly-test-od-release-pointers" ||
+    region !== "us-east-1"
+  )
+    throw new Error("Invalid Test Motion pointer");
+  return partition;
+}
 
 export function gamePointerApp(
   app: string,
@@ -37,10 +54,14 @@ export function mountedReader(
     if (
       pointer.environment !== "test" ||
       pointer.app !== key ||
-      app !== GAME_PRODUCT ||
+      (app !== GAME_PRODUCT && !(app === MOTION_PRODUCT && key === TEST_MOTION_PARTITION)) ||
       !pointer.generation
     )
-      throw new Error("Missing isolated Game pointer");
+      throw new Error(
+        app === MOTION_PRODUCT
+          ? "Missing isolated Motion pointer"
+          : "Missing isolated Game pointer",
+      );
     return { ...pointer, app };
   };
 }

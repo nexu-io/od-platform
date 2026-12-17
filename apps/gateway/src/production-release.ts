@@ -24,6 +24,7 @@ export function productionRegistry(registry: GatewayRegistry) {
   if (
     !apps.length ||
     registry.gameTestPartition !== undefined ||
+    registry.motionTestPartition !== undefined ||
     registry.links?.[GAME_FIXTURE_LINK] !== undefined ||
     registry.appDelivery?.some((name) => name !== GAME_PRODUCT) ||
     registry.products.some(

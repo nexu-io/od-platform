@@ -25,7 +25,7 @@ import { RELEASE_HEADER } from "../../../registry/release.ts";
 import { SOURCE_MAP_PATH } from "../../../registry/source-maps.ts";
 import { designMachineRoute } from "../../../registry/design-test-machine.ts";
 import type { DesignMachineVerifier, MachineDenyReason } from "./design-test-machine.ts";
-import { appArtifactArchive } from "./app-artifact-archive.ts";
+import { appArtifactArchive, archiveProducts } from "./app-artifact-archive.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { campaignSource } from "./campaigns.ts";
 import { fetchWithHost, setForwardedHeaders } from "./fetch-with-host.ts";
@@ -469,8 +469,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       : undefined;
   if (options.motionPointer && !registry.motionDelivery)
     throw new Error("DynamoDB pointers require motionDelivery: import-map in the registry");
-  if (!prod && registry.motionDelivery && !motion)
-    throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
+  const deliveries = archiveProducts(options, prod, Boolean(motion));
   const readers = new Map<string, ReturnType<typeof motionStartupReader>>();
   if (motion) readers.set(MOTION_PRODUCT, motion);
   function registerStore(name: string, serve: (c: Context<GatewayEnv>) => Promise<Response>) {
@@ -486,9 +485,9 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   if (store) registerStore(MOTION_PRODUCT, (c) => serveMotionFile(c, store));
   const appPrefix = prod ? production.prefix : staging ? STAGING_APP_ARCHIVE_PREFIX : undefined;
   const remoteEnabled = prod || staging || options.deployment === "test";
-  for (const name of prod ?? options.registry.appDelivery ?? []) {
+  for (const name of deliveries) {
     const pointer =
-      prod && name === MOTION_PRODUCT ? options.motionPointer : options.appPointers?.get(name);
+      name === MOTION_PRODUCT ? options.motionPointer : options.appPointers?.get(name);
     const { appStore, appArchive, shellDir } = options;
     if (staging && (name !== GAME_PRODUCT || !appArchive || appStore || !pointer || !shellDir))
       throw new Error("Staging App delivery requires the isolated Game archive");
@@ -496,6 +495,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       throw new Error(
         "App pointer delivery requires Test, a reader, exactly one app store and shell directory",
       );
+    const productRegistry = name === GAME_PRODUCT && gameRegistry ? gameRegistry : publicRegistry;
     if (appArchive) {
       const remote = appArtifactArchive(appArchive, name, appPrefix, options.productionKeys);
       readers.set(
@@ -503,7 +503,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
         motionStartupReader(
           remote.read,
           shellDir,
-          gameRegistry ?? publicRegistry,
+          productRegistry,
           pointer,
           name,
           prod ? "prod" : staging ? STAGING_ENV : undefined,
@@ -513,10 +513,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       registerStore(name, remote.serve);
     } else if (appStore) {
       const root = join(appStore, name);
-      readers.set(
-        name,
-        motionStartupReader(root, shellDir, gameRegistry ?? publicRegistry, pointer, name),
-      );
+      readers.set(name, motionStartupReader(root, shellDir, productRegistry, pointer, name));
       registerStore(name, (c) => serveMotionFile(c, root, name));
     }
   }

@@ -9,7 +9,7 @@ import { createGateway, type GatewayOptions } from "./app.ts";
 import { productionIp } from "./game-full-site.ts";
 import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
-import { matchesSiteRegistry } from "./ogsd.ts";
+import { matchesSiteRegistry, matchesRehearsalRegistry } from "./ogsd.ts";
 
 function checkTestSite(options: GatewayOptions) {
   if (
@@ -17,7 +17,6 @@ function checkTestSite(options: GatewayOptions) {
     options.productionKeys ||
     options.appStore ||
     options.motionStore ||
-    options.motionPointer ||
     options.mount ||
     options.gameSigning ||
     options.prPreview ||
@@ -30,7 +29,9 @@ function checkTestSite(options: GatewayOptions) {
     options.shellHeaders?.gameStorageOrigin !== overlay.storage ||
     options.shellHeaders.preconnectOrigins.length !== 1 ||
     options.shellHeaders.preconnectOrigins[0] !== overlay.motionPreview ||
-    !matchesSiteRegistry(options.registry, overlay)
+    !(options.motionPointer
+      ? matchesRehearsalRegistry(options.registry)
+      : matchesSiteRegistry(options.registry, overlay))
   )
     throw new Error("Invalid Test site dependencies");
 }
@@ -58,6 +59,7 @@ function productGateway(
     const input = { ...options, registry: isolated };
     if (game) {
       delete isolated.motionDelivery;
+      if (site.test) delete isolated.motionTestPartition;
       delete input.motionPointer;
       input.productionGame = paired ? "paired" : "standalone";
     } else {

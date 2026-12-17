@@ -2,16 +2,28 @@
 
 ## Contract for infra/apps
 
+### Choose one gateway mode
+
+For the [production-candidate rehearsal](production-site-routing.md#rehearsal-on-the-ordinary-test-host),
+use the private registry below with the two additional
+[Test Motion archive fields](test-app-release.md#test-motion-archive-rehearsal).
+Set `OD_TEST_SITE_HOST=apps.open-design.powerformer.net`, all three site switches
+and the verified Test proxy chain. Omit `OD_GAME_TEST_OVERLAY` and the legacy
+mount and full-site settings. Check the gateway archive reader and the
+isolated pointer grants before activating either package.
+
+### Legacy overlay only
+
 Use a dedicated gateway for `https://apps.open-design.powerformer.net`. Platform owns
 `OD_GAME_TEST_OVERLAY` under the [temporary Game mount](../registry/temporary.json).
 Absent or `0` leaves the existing deployments alone. Only `1` enables both stages.
 Remove this configuration at handback, by 2027-01-20 at the latest.
-The ordinary host is reserved for this explicit mode. A partial overlay fails startup.
+A partial overlay fails startup.
 
 Use the following private `products.json` on both replicas. Only these two products,
 the one delivery entry, the service paths, the Motion session name and the isolated
 partition are accepted together. Keep Motion packaged and diskless. No fixture,
-`motionDelivery`, `gameCatalogueOwner` or isolated cookie override. Locale, links
+`motionDelivery`, `motionTestPartition`, `gameCatalogueOwner` or isolated cookie override. Locale, links
 and telemetry follow the existing registry rules.
 
 ```json

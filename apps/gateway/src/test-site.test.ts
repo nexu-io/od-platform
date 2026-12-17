@@ -1,3 +1,9 @@
+import { BlockList } from "node:net";
+import { motionMount } from "../../../registry/shell-mount.ts";
+import { ogsdOrigin } from "../../../registry/ogsd-game.ts";
+import { TEST_MOTION_PARTITION, motionReleaseBase } from "../../../registry/motion-delivery.ts";
+import { mountedReader } from "./game-mount.ts";
+import { laneGame } from "./ogsd.ts";
 import { createSecretKey } from "node:crypto";
 import { Hono } from "hono";
 import { siteMount } from "./production-route.ts";
@@ -5,14 +11,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { productionGameShell, productionOrigin } from "../../../registry/production-site.ts";
 import { direct, productionFixture } from "../../../scripts/lib/production-site-fixture.ts";
-import { body, documentHost } from "../../../scripts/lib/motion-release-fixture.ts";
+import { body, documentHost, payload } from "../../../scripts/lib/motion-release-fixture.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { readProductionSite, readShellHeaders } from "./env.ts";
 import { digest } from "./motion-metadata.ts";
 import { initialPointer } from "./pointers/model.ts";
 import { productionRequestListener } from "./production-site.ts";
 import { parseRegistry } from "./registry.ts";
-import type { GatewayOptions } from "./app.ts";
+import { createGateway, type GatewayOptions } from "./app.ts";
 
 const host = new URL(overlay.origin).host;
 const registry = parseRegistry(
@@ -285,4 +291,151 @@ it.each(
   });
   expect(paired.status).toBe(settings.motion ? (settings.game ? 200 : 404) : root.status);
   expect(paired.body.includes('"plan":"team"')).toBe(settings.motion && settings.game);
+});
+
+const rehearsal = parseRegistry(
+  JSON.stringify({
+    ...registry,
+    motionDelivery: "import-map",
+    motionTestPartition: TEST_MOTION_PARTITION,
+    products: [
+      { name: "motion", serviceUrl: overlay.motion, features: { diskless: true } },
+      { name: "game", serviceUrl: overlay.service },
+    ],
+    home: "/motion/explore",
+    defaultLocale: "zh-CN",
+    links: { mcpSetup: "/motion/mcp-setup" },
+  }),
+);
+
+it("requires the exact rehearsal registry and both readers even with mounts off", () => {
+  vi.stubEnv("OD_PROD_MOTION_MOUNT", "0");
+  vi.stubEnv("OD_PROD_GAME_MOUNT", "0");
+  const site = readProductionSite()!;
+  const base = { ...options("shell", "fingerprint"), registry: rehearsal };
+  const incomplete = { ...rehearsal };
+  delete incomplete.motionDelivery;
+  for (const input of [
+    base,
+    { ...base, registry: incomplete, motionPointer },
+    { ...base, registry: { ...rehearsal, gameTestPartition: laneGame.partition }, motionPointer },
+  ])
+    expect(() => productionRequestListener(input, site, false)).toThrow("Invalid Test site");
+  expect(() => productionRequestListener({ ...base, motionPointer }, site, false)).not.toThrow();
+});
+
+it.each([overlay, laneGame])(
+  "excludes Motion archive delivery from the legacy $partition mount",
+  (site) => {
+    const cover = site === overlay;
+    const input = {
+      ...options("shell", "fingerprint"),
+      registry: {
+        ...rehearsal,
+        gameTestPartition: site.partition,
+        products: [
+          { name: "motion", serviceUrl: site.motion },
+          { name: "game", serviceUrl: site.service },
+        ],
+      },
+      motionPointer,
+      shellHeaders: { ...readShellHeaders(), gameStorageOrigin: site.storage },
+      ogsdTrusted: { ingress: undefined, alb: new BlockList(), cloudflare: new BlockList() },
+      mount: {
+        ...motionMount,
+        exitOrigin: cover ? overlay.origin : ogsdOrigin,
+        gameService: site.service,
+        ogsdGame: true,
+        ...(cover && { testOverlay: true }),
+      },
+    };
+    expect(() => createGateway(input)).toThrow(
+      cover ? "Invalid shared Test configuration" : "Invalid OGSD Game Test configuration",
+    );
+  },
+);
+
+it("switches each Test package back and forth on the same gateway and retains old assets", async () => {
+  using dir = tempDirectory("test-archive-switch-");
+  const image = "sha256:" + "e".repeat(64);
+  const fingerprint = await documentHost(dir.path);
+  const objects = new Map<string, string>();
+  function release(name: string, source: string) {
+    const metadata = { ...body, source: source.repeat(40), manifest: { ...body.manifest, name } };
+    const id = digest(JSON.stringify(metadata));
+    const prefix = "/app-releases/test/" + name + "/" + id + "/";
+    objects.set(prefix + "release.json", JSON.stringify({ ...metadata, version: id }));
+    objects.set(prefix + "files/App.js", payload);
+    return id;
+  }
+  function makeProduct(app: string, key: string) {
+    const previous = release(app, "a");
+    const next = release(app, "b");
+    const current = {
+      ...initialPointer({ environment: "test", app: key }),
+      generation: 1,
+      stable: previous,
+      emergencyFallback: previous,
+      hostFingerprint: [fingerprint],
+    };
+    const read = mountedReader(app, key, async () => current);
+    return { previous, next, current, read };
+  }
+  const motion = makeProduct("motion", TEST_MOTION_PARTITION);
+  const game = makeProduct("game", overlay.partition);
+  const input: GatewayOptions = {
+    ...options(dir.path, fingerprint),
+    releaseId: image,
+    registry: rehearsal,
+    motionPointer: motion.read,
+    appPointers: new Map([["game", game.read]]),
+    appArchive: async (_, path) => {
+      const text = objects.get(path);
+      return text
+        ? new Response(text, { headers: { "Content-Length": String(Buffer.byteLength(text)) } })
+        : new Response(null, { status: 404 });
+    },
+  };
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  try {
+    expect(() => createGateway(input)).toThrow("OGSD Game mount disabled");
+    using gateway = await productionFixture({ forward: true, motion: true, game: true }, input);
+    async function verify() {
+      for (const [path, product] of [
+        ["/motion", motion],
+        ["/studios/game/editor/project", game],
+      ] as const) {
+        const response = await gateway.read(path);
+        expect(response.status).toBe(200);
+        expect(response.headers["x-od-release"]).toBe(image);
+        const html = response.body;
+        expect(html).toContain(product.current.stable);
+        expect(html).toContain('"generation":' + product.current.generation);
+      }
+    }
+    await verify();
+    for (const item of [motion, game]) {
+      for (const target of [item.next, item.previous]) {
+        item.current.stable = target;
+        item.current.generation++;
+        await vi.advanceTimersByTimeAsync(2100);
+        await verify();
+      }
+    }
+    for (const target of [motion.previous, motion.next]) {
+      const base = "/motion/_shell" + motionReleaseBase(target);
+      expect((await gateway.read(base + "App.js")).body).toBe(payload);
+      expect((await gateway.read(base + "release.json")).status).toBe(404);
+    }
+    motion.current.stable = "b4";
+    motion.current.generation++;
+    await vi.advanceTimersByTimeAsync(2100);
+    expect((await gateway.read("/motion")).status).toBe(503);
+    const healthy = await gateway.read("/studios/game/editor/project");
+    expect(healthy.status).toBe(200);
+    expect(healthy.body).toContain(game.previous);
+    expect(healthy.headers["x-od-release"]).toBe(image);
+  } finally {
+    vi.useRealTimers();
+  }
 });
