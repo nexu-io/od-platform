@@ -44,6 +44,7 @@ type SessionOptions = {
   mount?: MotionMount | undefined;
   desktop?: DesktopHost | undefined;
   onVisible?(): void;
+  onRevalidated?(): void;
   product: string | undefined;
   auth: string | undefined;
   pricing: string | undefined;
@@ -298,7 +299,7 @@ export function createSession(options: SessionOptions) {
       const url = campaignPricingHref({
         desktop: Boolean(options.desktop),
         pricing: options.pricing,
-        authHandoff: !view.dev && view.upgradeHandoff ? api.upgrade : undefined,
+        authHandoff: !view.dev && view.upgradeHandoff !== false ? api.upgrade : undefined,
         locale: options.locale,
         trackingProduct: options.trackingProduct(),
         source: "onetap",
@@ -387,6 +388,7 @@ export function createSession(options: SessionOptions) {
           ? localChange
           : undefined;
       publish(next, confirmedChange, fromPeer);
+      if (refresh === "revalidate" && next.account.state === "signed-in") options.onRevalidated?.();
       if (!fromPeer && confirmedChange === "login" && next.account.state === "signed-in")
         announce(confirmedChange);
       if (
@@ -747,7 +749,7 @@ export function createSession(options: SessionOptions) {
     bindPreview: preview?.bind,
     configured: api.configured,
     canSignIn: api.canSignIn,
-    billingHandoff: () => billingHandoff,
+    billingHandoff: () => (options.ogsdGame ? undefined : billingHandoff),
     intents,
     start,
     dispose() {

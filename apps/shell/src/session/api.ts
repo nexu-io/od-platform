@@ -76,7 +76,8 @@ function readSummary(raw: unknown): AccountSummary {
     billing: billingSummary(raw.billing),
     workspaces: [...workspaces].map(([id, name]) => ({ id, name })),
     ...(typeof user.appUserId === "string" && user.appUserId && { appUserId: user.appUserId }),
-    upgradeHandoff: raw.upgradeHandoffEnabled !== false,
+    upgradeHandoff:
+      typeof raw.upgradeHandoffEnabled === "boolean" ? raw.upgradeHandoffEnabled : undefined,
     dev: raw.authMode === "dev",
   };
 }

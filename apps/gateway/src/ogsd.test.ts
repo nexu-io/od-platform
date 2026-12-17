@@ -577,3 +577,19 @@ it.each([false, true])("preserves the lane asset response with Game mount %s", a
   expect(result.headers.get("cache-control")).toBe(cache);
   expect(await result.text()).toBe("anonymous");
 });
+
+it.each([true, false])(
+  "keeps the handoff flag (%s) on the verified billing read only",
+  async (upgradeHandoffEnabled) => {
+    const data = { billing: { plan: "free", balanceUsd: "0.50" }, upgradeHandoffEnabled };
+    const { request, send } = fixture(undefined, () => Response.json(data));
+    send.mockResolvedValueOnce(Response.json({ ...identity("owner"), ...data }));
+    const summary = await request(ogsdApi + "/account/summary", "GET", gameOnly);
+    expect(await summary.json()).toEqual({
+      ...identity("owner"),
+      activeWorkspace: { ...identity("owner").workspaces[0], role: "owner" },
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(await (await request(billing, "GET", gameOnly)).json()).toEqual(data);
+  },
+);
