@@ -28,6 +28,7 @@ import { createLeavePrompt, LeaveDialog } from "./ui/LeaveDialog.tsx";
 import { createShellRouter } from "./ui/routes.tsx";
 import { preserveInjectedStartup } from "./ui/product-startup.ts";
 import { preloadStartupProduct } from "./ui/startup-product.ts";
+import { MOTION_LOCALE_KEY } from "./storage/legacy-preferences.ts";
 import { createPersistence } from "./storage/persistence.ts";
 import { bindTheme, createTheme } from "./styles/theme.ts";
 import "./styles/shell.css";
@@ -110,6 +111,14 @@ const shell = createShell({
   defaultTitle: document.title,
   storage,
 });
+if (storage.dualWrite && (registry?.mount || registry?.ogsdGame)) {
+  window.addEventListener("storage", (event) => {
+    if (event.key === MOTION_LOCALE_KEY) shell.i18n.refreshLocale();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) shell.i18n.refreshLocale();
+  });
+}
 if (registry?.ogsdGame) bindGameDocument(shell.session, document, registry.pairedGame);
 markStartup("registry-ready");
 telemetry = installShellTelemetry(shell);

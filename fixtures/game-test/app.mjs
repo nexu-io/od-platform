@@ -1,7 +1,8 @@
 /** @type {import("@opendesignai/contracts").ProductMount} */
-export function mount(el, { bridge, basePath }) {
+export function mount(el, { bridge, basePath, locale }) {
   const doc = el.ownerDocument;
   const panel = doc.createElement("section");
+  panel.lang = locale;
   panel.dataset.testid = "game-test-fixture";
   const heading = doc.createElement("h1");
   heading.textContent = "Game — Test fixture";

@@ -4,7 +4,10 @@ import { startSessionRequest } from "../session/startup-session.ts";
 import { createPersistence } from "../storage/persistence.ts";
 import { applyInitialTheme } from "./theme.ts";
 
-const { shell } = createPersistence();
+const { shell } = createPersistence({
+  dualWrite: import.meta.env.VITE_OD_STORAGE_DUAL_WRITE !== "0",
+  sharedLocale: document.documentElement.hasAttribute("data-od-shared-locale"),
+});
 if (!Reflect.has(window, "__OPENMOTION_HOST__"))
   document.addEventListener("readystatechange", () => startSessionRequest(document, shell), {
     once: true,

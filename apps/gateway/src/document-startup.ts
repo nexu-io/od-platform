@@ -104,7 +104,7 @@ export async function renderDocument(
       .replace("<style data-od-host>", `<style data-od-host${nonceAttribute}>`)
       .replace(/<script id="od-initial-theme"(?=[ >])/u, (tag) => tag + nonceAttribute);
   }
-  html = withDefaultLocale(html, registry.defaultLocale);
+  html = withDefaultLocale(html, registry);
   const settings = jsonScript("od-public-registry", registry);
   const offers = campaigns?.document.campaigns.length
     ? jsonScript(CAMPAIGNS_SCRIPT_ID, {
