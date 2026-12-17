@@ -18,6 +18,7 @@ import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { MOTION_RELEASES_PATH } from "../../../registry/motion-delivery.ts";
 import { isPrPreviewPath, PR_PREVIEW_PATH } from "../../../registry/pr-preview.ts";
 import { LEGACY_ASSETS_PAGE, SHELL_ASSET_PATH } from "../../../registry/shell-assets.ts";
+import { motionExitAliases, motionMount } from "../../../registry/shell-mount.ts";
 import { isShellPage } from "../../../registry/shell-routes.ts";
 import { STATISTICS_CONSENT_PATH } from "../../../registry/statistics-consent.ts";
 import { VISITOR_CONSENT_PATH } from "../../../registry/visitor-consent.ts";
@@ -92,6 +93,16 @@ const legacyDocuments = redirectTable.sections.flatMap(({ rules }) =>
 const productDocuments = redirectTable.sections.flatMap(({ rules }) =>
   rules.map(({ to }) => templatePattern(to, false)),
 );
+
+export function isMountedMotionDocument(path: string) {
+  return (
+    motionExitAliases.test(path) ||
+    path === motionMount.mountBase + "/motion" ||
+    path === motionMount.mountBase + "/motion/" ||
+    productDocuments.some((pattern) => pattern.test(path))
+  );
+}
+
 const gameFamily = /^\/(?:game|studios\/game)(?:\/|$)/iu;
 const legacyAsset = (path: string) =>
   migration.paths.includes(path) ||

@@ -1,11 +1,12 @@
 import { isInAppPath } from "@opendesignai/contracts";
-import { motionMount, type MotionMount } from "../../../../registry/shell-mount.ts";
-
-const aliases =
-  /^\/motion\/(explore|community|settings|studios\/game|game|design|agent|super-agent|pricing|billing)(?=\/|$)/u;
+import {
+  motionExitAliases,
+  motionMount,
+  type MotionMount,
+} from "../../../../registry/shell-mount.ts";
 
 function aliasPath(pathname: string) {
-  if (!aliases.test(pathname)) return;
+  if (!motionExitAliases.test(pathname)) return;
   return pathname
     .slice(motionMount.mountBase.length)
     .replace(/^\/community(?=\/|$)/u, "/explore/community")

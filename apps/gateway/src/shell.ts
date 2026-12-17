@@ -36,7 +36,7 @@ import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
 import { laneGame } from "./ogsd.ts";
 import { shellCsp, withGameOrigins } from "./shell-csp.ts";
-import { isVersionedModelBookmark } from "./request-routes.ts";
+import { isMountedMotionDocument, isVersionedModelBookmark } from "./request-routes.ts";
 import { noteGatewayRoute } from "./request-observation.ts";
 
 export interface ShellHeaders {
@@ -183,7 +183,10 @@ export function serveShell<E extends Env>(
         return next();
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
-      notFound = !isShellPage(documentPath) && !productRoute && !redirect;
+      notFound =
+        registry.mountBase && direct === MOTION_PRODUCT
+          ? !isMountedMotionDocument(documentPath)
+          : !isShellPage(documentPath) && !productRoute && !redirect;
     }
 
     const isIndex = file.filename === indexPath;
@@ -216,6 +219,7 @@ export function serveShell<E extends Env>(
         csp?.attribute,
         snapshot,
         notFound &&
+          !productRoute &&
           !headers?.requirePointer &&
           (readers?.size ?? 0) <= 1 &&
           readers?.has(MOTION_PRODUCT)
