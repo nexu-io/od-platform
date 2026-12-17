@@ -154,6 +154,46 @@ it("scopes shell scripts, styles, preloads, release URLs and import maps", async
   expect(doc).toContain('"styles":["' + base + 'app.css"]');
   expect(doc).not.toMatch(/"\/(?:assets|__od)\//u);
   expect(await (await remote.request(base + "App.js")).text()).toBe(payload);
+  const missing = await remote.request("/motion/404");
+  expect(missing.status).toBe(404);
+  expect(await missing.text()).toContain('"@od/motion":"' + base + 'App.js"');
+});
+
+it("returns a shell document with the mounted Motion route status on GET and HEAD", async () => {
+  using temp = tempDirectory("od-motion-documents-");
+  await writeFile(join(temp.path, "index.html"), '<head></head><div id="root"></div>');
+  const app = createGateway({ ...options, shellDir: temp.path });
+  const missing = [
+    "/motion/projects",
+    "/motion/404/",
+    "/motion/unknown?from=editor",
+    "/motion/unknown/nested",
+    "/motion/editor/id/extra",
+    "/motion/pricing-extra",
+  ];
+  const pages = [
+    "/motion",
+    "/motion/?project=demo",
+    "/motion/motion",
+    "/motion/templates",
+    "/motion/editor/project/",
+    "/motion/models/vendor/model",
+    "/motion/pricing?plan=monthly",
+    "/motion/billing",
+    "/motion/community/topic",
+    "/motion/settings/account",
+    "/motion/studios/game/play/42",
+  ];
+  for (const path of [...missing, ...pages]) {
+    const url = origin + path;
+    const response = await app.request(url);
+    expect(response.status).toBe(missing.includes(path) ? 404 : 200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toContain('"serviceBase":"/motion/_svc"');
+    const head = await app.request(url, { method: "HEAD" });
+    expect(head.status).toBe(response.status);
+    expect(await head.text()).toBe("");
+  }
 });
 
 it("scopes encoded initial locale preloads only when the shell is mounted", async () => {
