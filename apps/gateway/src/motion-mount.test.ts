@@ -112,8 +112,29 @@ it("exposes only the mount and exact discovery documents", async () => {
     shellAssetPrefix: "/motion/_shell",
     exitOrigin: origin,
     serviceBase: "/motion/_svc",
+    defaultLocale: "zh-CN",
   });
 });
+
+it.each([undefined, "ja"] as const)(
+  "uses the same mounted Motion fallback at boot and at runtime with registry locale %s",
+  async (defaultLocale) => {
+    using temp = tempDirectory("od-motion-locale-");
+    await writeFile(
+      join(temp.path, "index.html"),
+      '<html><head><script id="od-initial-theme"></script></head><div id="root"></div></html>',
+    );
+    const app = createGateway({
+      ...options,
+      registry: { ...registry, ...(defaultLocale && { defaultLocale }) },
+      shellDir: temp.path,
+    });
+    const html = await (await app.request("/motion/editor/demo")).text();
+    const fallback = defaultLocale ?? "zh-CN";
+    expect(html).toContain(`data-od-default-locale="${fallback}" data-od-shared-locale`);
+    expect(html).toContain(`"defaultLocale":"${fallback}"`);
+  },
+);
 
 it("scopes shell scripts, styles, preloads, release URLs and import maps", async () => {
   using temp = tempDirectory("od-lane-");

@@ -21,6 +21,7 @@ function under(path: string, base: string) {
 
 export function mountRegistry(registry: PublishedRegistry, mount: MotionMount) {
   const { servicePrefix, shellAssetPrefix, mountBase, exitOrigin } = mount;
+  registry.defaultLocale ??= "zh-CN";
   Object.assign(registry, {
     servicePrefix,
     shellAssetPrefix,
