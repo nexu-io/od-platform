@@ -13,6 +13,7 @@ import {
   ogsdApi,
   ogsdDual,
   ogsdOrigin,
+  overlayOrigin,
 } from "../../../../registry/ogsd-game.ts";
 import { changeKey, pending, optOut } from "./startup-session.ts";
 import { browserStorage } from "../storage/persistence.ts";
@@ -81,7 +82,10 @@ export function bindGameDocument(
   doc[prepareRequest] = (input, init) => {
     const source = input instanceof Request ? input : undefined;
     const url = new URL(source?.url ?? String(input), doc.baseURI);
-    if (url.origin !== (location.origin === productionOrigin ? productionOrigin : ogsdOrigin))
+    if (
+      url.origin !==
+      ([productionOrigin, overlayOrigin].includes(location.origin) ? location.origin : ogsdOrigin)
+    )
       return;
     const method = (init?.method ?? source?.method ?? "GET").toUpperCase();
     if (

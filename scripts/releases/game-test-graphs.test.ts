@@ -1,3 +1,4 @@
+import { overlay } from "../../registry/game-test-overlay.ts";
 import motionRegistry from "../../compose/registry.motion.json" with { type: "json" };
 import { laneGame } from "../../apps/gateway/src/ogsd.ts";
 import { promisify } from "node:util";
@@ -378,14 +379,20 @@ it("publishes signed multi-file graphs, switches two Test gateways and keeps old
   }
 }, 30_000);
 
-it("archives and activates the OGSD Game graph only with the rendered lane registry", async () => {
+it.each([laneGame, overlay])(
+  "verifies $partition before activation",
+  verifyIsolatedRelease,
+  30_000,
+);
+
+async function verifyIsolatedRelease(site: typeof laneGame) {
   using temp = tempDirectory("ogsd-test-release-");
   const root = temp.path;
   const { registryFile, run, scope, prepare, cli, ok } = await testApp(root);
   const registry = {
     products: [
-      { name: "motion", serviceUrl: laneGame.motion, features: { diskless: true } },
-      { name: "game", serviceUrl: laneGame.service },
+      { name: "motion", serviceUrl: site.motion, features: { diskless: true } },
+      { name: "game", serviceUrl: site.service },
     ],
     services: motionRegistry.services,
     sharedSessionCookies: { motion: "omm_session" },
@@ -393,11 +400,11 @@ it("archives and activates the OGSD Game graph only with the rendered lane regis
     defaultLocale: "zh-CN",
     links: { mcpSetup: "/motion/mcp-setup" },
     appDelivery: ["game"],
-    gameTestPartition: laneGame.partition,
+    gameTestPartition: site.partition,
   };
   const graph = prepare("c");
   const second = join(root, "second");
-  const lane = [...scope, "--game-test-partition", laneGame.partition, "--host", second];
+  const lane = [...scope, "--game-test-partition", site.partition, "--host", second];
   const table = ["--table", "refly-test-od-release-pointers", "--region", "us-east-1"];
   const status = ["status", ...lane, ...table];
   for (const changes of [
@@ -448,8 +455,8 @@ it("archives and activates the OGSD Game graph only with the rendered lane regis
     "--reason",
     "switch",
   ]);
-  await checkDynamoReceipts(root, activate, graph, archive, cli(status), laneGame.partition);
-}, 30_000);
+  await checkDynamoReceipts(root, activate, graph, archive, cli(status), site.partition);
+}
 
 async function checkDynamoReceipts(
   root: string,
@@ -460,11 +467,19 @@ async function checkDynamoReceipts(
   expectedApp: string,
 ) {
   const operations: string[] = [];
+  const transactions: string[] = [];
   await using server = createServer((req, res) => {
     operations.push(String(req.headers["x-amz-target"]).split(".").at(-1)!);
-    req.resume();
-    res.writeHead(200, { "Content-Type": "application/x-amz-json-1.0" });
-    res.end("{}");
+    let payload = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => {
+      payload += chunk;
+    });
+    req.on("end", () => {
+      if (payload.includes("TransactItems")) transactions.push(payload);
+      res.writeHead(200, { "Content-Type": "application/x-amz-json-1.0" });
+      res.end("{}");
+    });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -494,6 +509,11 @@ async function checkDynamoReceipts(
   expect(recover()).toBe(previous.version);
   await activate();
   expect(operations.slice(2)).toEqual(["GetItem", "GetItem", "TransactWriteItems"]);
+  expect(transactions).toHaveLength(1);
+  const keys = JSON.parse(transactions[0]!).TransactItems.map(
+    ({ Put }: { Put: { Item: { pk: { S: string } } } }) => Put.Item.pk.S,
+  );
+  expect(keys).toEqual(["test#" + expectedApp, "test#" + expectedApp]);
 }
 
 it.each(["index.html", "assets/app.d.ts", "assets/export.xml", "file.unknownextension"])(

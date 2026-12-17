@@ -3,7 +3,7 @@ import { productionKey } from "./production-release.ts";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
-import { getRequestListener } from "@hono/node-server";
+import { gatewayListener } from "./gateway-listener.ts";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { fromIni } from "@aws-sdk/credential-provider-ini";
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
@@ -13,7 +13,7 @@ import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { productionRequestListener } from "./production-site.ts";
 import { gameFullSite, productionListener } from "./game-full-site.ts";
-import { createGateway, type GatewayOptions } from "./app.ts";
+import type { GatewayOptions } from "./app.ts";
 import { createTestFeatureDecision, type TestFeatureInputs } from "./feature-decision.ts";
 import { featureSnapshotReader, motionFeatureIdentity } from "./feature-runtime.ts";
 import {
@@ -250,7 +250,7 @@ const options: GatewayOptions = {
 
 const handleRequest = productionSite
   ? productionRequestListener(options, productionSite)
-  : getRequestListener(createGateway(options).fetch);
+  : gatewayListener(options);
 if (preview) startPreviewCleanup(preview);
 const metricsServer =
   metrics && metricsPort !== undefined && observationEnv

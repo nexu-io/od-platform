@@ -1,4 +1,5 @@
 import config from "./ogsd-public.json" with { type: "json" };
+export const overlayOrigin = "https://apps.open-design.powerformer.net";
 export const ogsdOrigin = config.origin;
 export const ogsdBase = config.base;
 export const ogsdApi = config.api;

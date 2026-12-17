@@ -1,3 +1,4 @@
+import { gameTestSite } from "./ogsd.ts";
 import { isProductRoute } from "@opendesignai/contracts";
 import { extname } from "node:path";
 import redirectTable from "../../../registry/redirects.json" with { type: "json" };
@@ -60,6 +61,7 @@ export function gatewayRouteContract(
     if (!game || gameFixture || new URL(game).origin === GAME_FIXTURE_ORIGIN) return;
     if (
       options?.registry.gameTestPartition &&
+      !gameTestSite(options.registry.gameTestPartition) &&
       !options.gameSigning &&
       (game === GAME_TEST_SERVICE || game === fixedGame)
     )

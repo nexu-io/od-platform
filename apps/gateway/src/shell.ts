@@ -1,3 +1,4 @@
+import { overlay } from "../../../registry/game-test-overlay.ts";
 import { productionGameShell, productionPreview } from "../../../registry/production-site.ts";
 import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -196,11 +197,14 @@ export function serveShell<E extends Env>(
       !notFound &&
       (registry.ogsdGame || registry.gameTestOidc) &&
       (redirect?.product ?? direct) === GAME_PRODUCT;
+    const cover = registry.testOverlay || registry.exitOrigin === overlay.origin;
     const gamePreview =
       registry.shellAssetPrefix === productionGameShell
         ? productionPreview
         : registry.ogsdGame
-          ? laneGame.preview
+          ? cover
+            ? overlay.preview
+            : laneGame.preview
           : undefined;
     const csp = isIndex && headers?.reportShellCsp ? shellCsp(gameDocument) : undefined;
     let rendered;
@@ -285,7 +289,17 @@ export function serveShell<E extends Env>(
           }
           const report = "Content-Security-Policy-Report-Only";
           const policy = csp?.policy ?? response.headers.get(report);
-          if (gameDocument && policy) {
+          if (cover && policy) {
+            response.headers.set(
+              report,
+              withGameOrigins(
+                policy,
+                undefined,
+                gameDocument ? overlay.storage : overlay.motionStorage,
+                gameDocument ? overlay.preview : overlay.motionPreview,
+              ),
+            );
+          } else if (gameDocument && policy) {
             response.headers.set(
               report,
               withGameOrigins(

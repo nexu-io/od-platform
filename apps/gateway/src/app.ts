@@ -375,7 +375,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   const published = publishRegistry(registry, options.localRouting?.product);
   const publicRegistry = productionGameRegistry(published, productionGame);
-  const gameRegistry = lane && mount ? separateGame(published, mount.shellAssetPrefix) : undefined;
+  const gameRegistry = lane && mount ? separateGame(published, mount) : undefined;
   if (mount) mountRegistry(publicRegistry, mount);
   if (oidc) publicRegistry.gameTestOidc = true;
   const registryWithoutDesign = designEnabled
@@ -646,7 +646,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
               );
             });
           }
-          if (mount && (!options.fetch || prod))
+          if (mount && (!options.fetch || prod || mount.testOverlay))
             return (options.fetch ?? fetchWithHost)(request, { progress: () => timer.refresh() });
           return request.headers.has("host") ? fetchMcp(request) : fetchUpstream(request);
         },

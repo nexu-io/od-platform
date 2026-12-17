@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { clientScope } from "./client-scope.ts";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
@@ -6,8 +6,7 @@ import { appReleasePath, MOTION_PRODUCT } from "../../../registry/motion-deliver
 import { productionGameShell, productionOrigin } from "../../../registry/production-site.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import { createGateway, type GatewayOptions } from "./app.ts";
-import { fetchWithHost } from "./fetch-with-host.ts";
-import { productionIp, proxyHeader } from "./game-full-site.ts";
+import { productionIp } from "./game-full-site.ts";
 import { productionMount, productionRoute, type ProductionSite } from "./production-route.ts";
 
 const origin = new URL(productionOrigin);
@@ -50,25 +49,7 @@ export function productionRequestListener(
   overrideGlobalObjects = true,
 ) {
   if (options.deployment !== "prod" || options.mount) throw new Error("Invalid production site");
-  const client = new AsyncLocalStorage<string>();
-  const send = options.fetch ?? fetchWithHost;
-  const scoped: GatewayOptions = {
-    ...options,
-    fetch(request, stream) {
-      const ip = client.getStore();
-      if (!ip) throw new Error("Missing production client");
-      const headers = request.headers;
-      for (const key of Array.from(headers.keys()))
-        if (proxyHeader(key) || key.startsWith("cf-")) headers.delete(key);
-      headers.set("host", origin.host);
-      headers.set("x-forwarded-host", origin.host);
-      headers.set("x-forwarded-proto", "https");
-      headers.set("x-forwarded-port", "443");
-      headers.set("x-real-ip", ip);
-      headers.set("x-forwarded-for", ip);
-      return send(request, stream);
-    },
-  };
+  const { client, scoped } = clientScope(options, origin);
   const motion = site.motion && productGateway(scoped, false);
   const game = site.game && productGateway(scoped, true, Boolean(motion));
   const probes = createGateway({

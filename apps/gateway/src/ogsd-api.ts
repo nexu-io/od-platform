@@ -1,3 +1,4 @@
+import { overlay } from "../../../registry/game-test-overlay.ts";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
 import {
@@ -96,7 +97,9 @@ async function checkedResponse(
 
 export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
   const paired = options.productionGame !== "standalone";
-  const origin = options.productionGame ? productionOrigin : ogsdOrigin;
+  const origin = options.productionGame
+    ? productionOrigin
+    : (options.mount?.exitOrigin ?? ogsdOrigin);
   const host = new URL(origin).host;
   const settings = options.productionGame
     ? {
@@ -105,7 +108,9 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
         storage: options.shellHeaders?.gameStorageOrigin,
         bucket: "/",
       }
-    : laneGame;
+    : options.mount?.testOverlay
+      ? overlay
+      : laneGame;
   const send = options.fetch ?? fetchWithHost;
   return async (c: Context<{ Bindings: HttpBindings }>) => {
     const incoming = c.env?.incoming;

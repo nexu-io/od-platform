@@ -1,0 +1,7 @@
+{
+  "motion": "http://openmotion-cover-api.openmotion.svc.cluster.local",
+  "partition": "game-mount-shared-test",
+  "storage": "https://refly-test-opengame-cas-186593931982.s3.us-east-1.amazonaws.com",
+  "motionPreview": "https://cover-motion-preview.powerformer.net",
+  "motionStorage": "https://refly-test-openmotion-cas-186593931982.s3.us-east-1.amazonaws.com"
+}
