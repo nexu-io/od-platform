@@ -92,6 +92,136 @@ Motion. To roll back, activate the retained version with the latest generation.
 Check that old lazy imports still work. Restore the fixture configuration before
 returning to a bundled host. See [host rollout and leases](motion-release.md#additional-app-management-localtest).
 
+## Rotate an OGSD Game host
+
+Use this procedure only for the [OGSD lane](ogsd-game-mount.md) with an
+existing hosted release. A fresh key starts with one fingerprint via the
+initial activation above. Freeze product and gateway changes for the window.
+Keep the exact rendered registry, both image receipts, signed graphs and
+archive receipts. Verify both generations' hashed assets are archived and
+readable across replicas. Stop on a missing file or a URL collision.
+
+```bash
+set -euo pipefail
+cli=scripts/releases/motion-release.ts
+lane=(--environment test --app game --game-test-partition game-mount-ogsd-bd3dd431
+  --table refly-test-od-release-pointers --region us-east-1 --store "$STORE" --registry "$REGISTRY")
+old=(--host "$OLD_A" --host "$OLD_B")
+node "$cli" status "${lane[@]}"
+node "$cli" check-hosts "${lane[@]}" "${old[@]}"
+```
+
+1. Match `test#game-mount-ogsd-bd3dd431/current`, the latest audit entry,
+   generation `G`, selected version `CURRENT` (stable or emergency on kill),
+   and one fingerprint to both serving Pods. Extract each complete
+   `/app/shell` into its own directory. Match descriptor SHA-256 and
+   fingerprint to the receipt. Extract `NEXT_SHELL` from the verified target
+   image by digest. If the fingerprints are identical, keep the single
+   approval and do the same rollout and readbacks without pointer writes.
+2. With a separate pointer approval, add the target before changing any Pod.
+   This checks every active, candidate and fallback graph against both builds.
+   The two live hosts must still agree. Only the next image may differ.
+
+```bash
+node "$cli" prepare-hosts "${lane[@]}" "${old[@]}" --next-host "$NEXT_SHELL" \
+  --expect-generation "$G" --expect "$CURRENT" --actor "$OPERATOR" \
+  --reason "$CHANGE" --approval "$PREPARE_APPROVAL"
+node "$cli" status "${lane[@]}"
+```
+
+3. Require generation G+1, exactly both fingerprints, unchanged selection
+   fields and a matching new audit row. Wait for both old Pods to return
+   that generation and version on fresh Game HTML. Roll the approved digest
+   only now. Watch Game HTML and assets through the mixed period. Stop on
+   any 503, unexpected version, asset failure or Motion regression.
+4. Require rollout completion, zero serving or draining old Pods and two
+   Ready target Pods. Extract new directories `NEW_A` and `NEW_B`, match
+   both descriptors to the receipt and collect the [readback](#game-readback).
+   Save the five plain-text lines of the verified target image's
+   [OGSD receipt job summary](../.github/workflows/ogsd-gateway.yml)
+   in `IMAGE_RECEIPT`. Preserve the lines beginning with `OGSD gateway`,
+   `Platform`, `Motion`, `Host SHA-256` and `Host fingerprint` in that order.
+   Empty lines and whitespace-only lines are ignored.
+   The CLI checks `--image` against the receipt digest and both Pod records,
+   and the receipt's host SHA-256 and fingerprint against both extracted
+   descriptors. The pointer stores fingerprints only. A shell directory
+   cannot prove its image digest. Verify the receipt's origin, both commit
+   SHAs, image provenance and actual running digests independently.
+   Recheck status. Set `PAIR_GENERATION` to the observed G+1. With separate
+   approval remove the retired fingerprint.
+
+```bash
+live=(--host "$NEW_A" --host "$NEW_B")
+node "$cli" check-hosts "${lane[@]}" "${live[@]}"
+node "$cli" finish-hosts "${lane[@]}" "${live[@]}" --image "$TARGET_DIGEST" \
+  --image-receipt "$IMAGE_RECEIPT" --readback "$READBACK" --expect-generation "$PAIR_GENERATION" --expect "$CURRENT" \
+  --actor "$OPERATOR" --reason "$CHANGE" --approval "$FINISH_APPROVAL"
+node "$cli" status "${lane[@]}"
+```
+
+5. Verify G+2, only the target fingerprint, both audit entries and fresh
+   Game documents on each Pod. Retest Motion and lazy imports from old tabs.
+   Keep both images, graphs and assets for rollback.
+
+On conflict or uncertain write outcome, reread current and audit before
+any further action. Never replay a generation or use `activate` or
+`set-pointer` to rotate hosts. Before preparation succeeds, stay on the
+old image. While both are approved, keep the pair until one side is fully
+serving. To abort, restore the original digest under rollout approval,
+repeat step 4 with the restored Pods, original image receipt and fresh evidence, then finish
+to the original fingerprint. After cleanup, reverse source and target and
+repeat both CAS steps with new approvals. Keep the window open until the
+single remaining fingerprint is confirmed.
+
+### Game readback
+
+Collect a fresh operator receipt from the rollout controller and direct
+per-Pod reads under the change freeze. Record the Pod UID, Ready condition,
+running manifest digest, verified local `.od-motion-host.json` fingerprint
+and `od-game-release` generation and version from a fresh 200 HTML GET
+of `/studios/game` with `Accept: text/html` and the correct host. Require
+both Pods to match the approved target. A probe or two load-balanced
+requests cannot establish this. Set `drained` only after every other Pod
+has left service and drained. Record two distinct Kubernetes Pod UIDs from
+`metadata.uid` in canonical lowercase UUIDv4 format. Use the earlier of the
+two observations for `observedAt`. Use RFC 3339 UTC with `Z` or `+00:00`
+and optional fractional seconds of any precision. The CLI reuses the
+[live job receipt limit](env-tools.md) of 15 minutes and tolerates up to
+60 seconds of forward clock skew. Use synced clocks and recollect both
+reads on expiry or membership changes.
+
+```json
+{
+  "partition": "test#game-mount-ogsd-bd3dd431",
+  "observedAt": "2026-12-17T12:30:00.000Z",
+  "drained": true,
+  "pods": [
+    {
+      "uid": "275248ed-3a10-4101-8cfc-21fb3ae08bdd",
+      "ready": true,
+      "image": "sha256:<digest>",
+      "fingerprint": "<hash>",
+      "generation": 42,
+      "version": "<graph>"
+    },
+    {
+      "uid": "2fe65aad-9a59-49fb-8b8a-e563ae17a7c9",
+      "ready": true,
+      "image": "sha256:<digest>",
+      "fingerprint": "<hash>",
+      "generation": 42,
+      "version": "<graph>"
+    }
+  ]
+}
+```
+
+Replace all examples with observed values. For [production](production-app-delivery.md#shared-gateway-rotation-and-rollback),
+collect separate `prod#game` and `prod#motion` receipts on the same two Pods.
+For Motion use `/motion` and `od-motion-release` with its own generation and version.
+The CLI validates the supplied evidence offline. The operator must verify
+its source and freshness and keep it with the approval and raw reads.
+
 ## Isolated Game rehearsal
 
 For the fixed Test gateway, set the private registry field

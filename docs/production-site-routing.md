@@ -20,6 +20,10 @@ after rollback. The production listener requires `OD_DEPLOYMENT_ENV=prod` and re
 lane settings. It accepts only `apps.open-design.ai` for public traffic.
 Preview stays on its existing origin. The legacy SPA owns its navigation switch.
 
+Before first traffic and for any shared gateway replacement or rollback, follow
+[Shared gateway rotation and rollback](production-app-delivery.md#shared-gateway-rotation-and-rollback).
+Check both Game and Motion documents on each Ready Pod before retiring a binding.
+
 ## Request ownership
 
 - `/healthz` and `/readyz` are gateway endpoints, including for probes with an

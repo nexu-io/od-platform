@@ -145,30 +145,122 @@ both complete archives before CAS. Use generation 0 only for an empty partition.
 On conflict inspect status and review the new state before retrying.
 
 The previous release becomes both stable and emergency fallback. The candidate
-is current for all visitors. For a host change, rebind and sign the previous
-graph for the new host without changing its product content. Coordinate image
-and pointer changes in an approved window since mismatched replicas refuse
-mounts. To revert, obtain separate approval and activate the retained previous
-graph with the current graph as previous and the new expected generation.
+is current for all visitors. For a product-only rollback on the same image,
+obtain separate approval and activate the retained previous graph with the
+current graph as previous and the latest generation.
 
-## Upgrade the host without changing either product
+## Shared gateway rotation and rollback
 
-Use `activate --host-only` separately for each product. Keep the two distinct
-product releases in their existing roles. The normal activation path promotes
-the active graph to stable, which is inappropriate for this operation.
+For the December 21 launch, verify that both the launch and rollback images
+understand `gameHost` and `motionHost` before admitting traffic. Upgrade every
+tool that reads or writes pointers, including the read-only status CLI and
+release-guard controller. Older gateways fail closed on an unknown binding
+in current. Older tools replaying audit fail closed on any entry containing
+an unknown binding, even after finish removes it from current. Retain
+compatible tools for rollback. Stop if any reader or writer is incompatible.
 
-1. Record the current generation, image, stable and candidate versions. A
-   first activation or a killed rollout cannot use this mode.
-2. Rebind both signed descriptors to the new shell's fingerprint. Preserve
-   every other body field and its order, recalculate both versions, have
-   the approved signer sign them, and archive both new graphs. If the
-   fingerprint stays the same, reuse the existing signed graphs.
-3. Pass the rebound stable directory as `--previous` and the rebound current
-   directory as `--candidate`. Use the new image digest and extracted shell.
-   For a local rehearsal run the activation command above with `--host-only`
-   and `--dry-run`.
-4. After separate approval, the write path checks both versions against the
-   old fingerprint, rejects product changes or an unchanged image, verifies
-   both archives and advances by CAS. Stable remains the emergency fallback.
-   To restore the old host, use the same procedure with its retained pair and
-   the latest generation after separate approval.
+For a confirmed empty partition, activate the approved launch image with
+one fingerprint before exposing the route. Verify both products on both
+Ready Pods before first traffic. Once pointers exist, every image change
+requires the following sequence, including a hotfix with an unchanged
+fingerprint or a rollback. Production has no bundled product fallback.
+Readiness alone cannot prove either document is available.
+
+Each production write, rollout, rollback and traffic change needs explicit
+owner and company approval for that action. The two partitions have
+independent approvals, generations and CAS operations. The operator must
+enforce the ordering across products.
+
+1. Freeze concurrent changes. Save both status snapshots, image receipts,
+   signed artifacts and direct Pod reads. Require a singleton binding per
+   product, matching audit and two Ready Pods serving the same current image
+   and the expected versions. Production requires weight 100 throughout.
+   Stop before prepare if either product has kill set. Verify both images
+   can serve both generations of immutable assets for open tabs.
+   For each product, rebind stable and candidate to the target fingerprint,
+   preserving every other body field and its order. Recompute versions,
+   sign and archive both as above. Reuse signed graphs if the fingerprint
+   is unchanged.
+2. **Prepare Game, then Motion.** Set `app` to `game` and then `motion`.
+   Use separate snapshot paths, signed pairs, approvals and observed
+   generations `G` for each product. Use the same target digest, extracted
+   shell and registry. Dry-run each phase locally against fresh status.
+   The write reads the live pointer and checks both archives.
+
+```bash
+set -euo pipefail
+cli=scripts/releases/production-release.ts
+scope=(--environment prod --app "$app")
+node "$cli" status "${scope[@]}" > "$SNAPSHOT"
+target=(--host-only --previous "$TARGET_STABLE" --candidate "$TARGET_CANDIDATE"
+  --host "$TARGET_SHELL" --registry "$REGISTRY" --x-od-release "$TARGET_DIGEST"
+  --actor "$OPERATOR" --reason "$CHANGE")
+prepare=(activate "${scope[@]}" "${target[@]}" --phase prepare --expect-generation "$G")
+node "$cli" "${prepare[@]}" --dry-run --snapshot "$SNAPSHOT"
+```
+
+3. After approval replace `--dry-run --snapshot "$SNAPSHOT"` with
+   `--write-production --approval "$PREPARE_APPROVAL"`. Read status and audit
+   after each CAS. Require G+1 with original image and graphs intact, both
+   approved fingerprints and the matching temporary binding below. It holds
+   the target rollout ID, fingerprint, stable and candidate. Equal fingerprints
+   share one set member. Each image selects only its bound signed graphs.
+   Each image serves its candidate unless kill is set after prepare. In
+   that case verify its stable graph, which is also its emergency fallback,
+   and preserve kill through finish. Do not mix product releases with a
+   host transition.
+
+| Order | Partition     | Binding      | Direct HTML GET | Release script      |
+| ----- | ------------- | ------------ | --------------- | ------------------- |
+| 1     | `prod#game`   | `gameHost`   | `/studios/game` | `od-game-release`   |
+| 2     | `prod#motion` | `motionHost` | `/motion`       | `od-motion-release` |
+
+4. **Roll once, only after both prepares.** Require fresh 200 HTML for both
+   products on both original Pods with their respective prepared generations
+   and versions. Monitor both documents and assets on each image throughout
+   the roll. Stop on any mismatch or failure.
+5. Require every old Pod drained and the same two Ready target Pod UIDs
+   for both products. Collect a separate [readback](test-app-release.md#game-readback)
+   for each row above. Match each running digest, X-OD-Release, descriptor
+   SHA-256 and fingerprint to the approved image receipt. Check each
+   document's generation and selected version against its own pointer.
+   The CLI validates supplied evidence offline and never queries the cluster.
+   Hold the freeze and independently verify the source and freshness of all
+   reads. Use the earlier observation per pair as `observedAt` in UTC.
+   The [live job receipt limit](env-tools.md) of 15 minutes applies through
+   archive verification. Allow at most 60 seconds of forward clock skew.
+   Recollect on expiry or any membership or state change.
+6. **Finish Motion, then Game**, only after both products pass step 5.
+   Reset `scope`, `target`, `SNAPSHOT` and `READBACK` for each product.
+   Use its latest verified paired generation as `PAIR_GENERATION`.
+
+```bash
+node "$cli" status "${scope[@]}" > "$SNAPSHOT"
+finish=(activate "${scope[@]}" "${target[@]}" --phase finish
+  --expect-generation "$PAIR_GENERATION" --readback "$READBACK")
+node "$cli" "${finish[@]}" --dry-run --snapshot "$SNAPSHOT"
+```
+
+7. After independent approval replace the dry-run and snapshot arguments
+   with `--write-production --approval "$FINISH_APPROVAL"`. After each CAS
+   require one generation increment (G+2 without an intervening guard),
+   one fingerprint, target image and graphs, unchanged kill and weight,
+   no temporary binding and a matching audit row. Verify both products
+   on both Pods again, including old tab assets. Keep the freeze until both
+   singleton pointers and the fleet agree.
+
+On conflict, guard action or uncertain write outcome, stop and reread both
+pointers and audits. Recheck the selected versions and collect fresh evidence.
+Never replay a generation or clear a guard action to complete a rotation.
+
+- If only one prepare committed, keep the original fleet. Complete preparation
+  or finish the prepared partition against the original pair after step 5
+  with the original image as the surviving target.
+- During a partial rollout keep both bindings for both products. If aborting,
+  restore the original image under separate approval. Repeat steps 5–7 with
+  the restored Pods, original image receipt and original signed pairs.
+- If one finish committed, keep the target fleet while completing the other.
+  To roll back instead, first prepare the cleaned partition for the original
+  image. Confirm both partitions cover both images on both Pods before
+  rolling back. Repeat steps 4–7 towards the original image.
+- After both finishes, reverse source and target and repeat the full sequence.

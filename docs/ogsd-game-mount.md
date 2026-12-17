@@ -51,7 +51,8 @@ Check enforced CSP separately. Leave `OD_GAME_SIGNING_*` and `OD_GAME_MODEL_PREV
    Set only `compose_motion=true` and `ogsd_game_host=true`. Asset archival must be required. Leave registration, bootstrap and fixed Test host inputs off.
    The [OGSD workflow](../.github/workflows/ogsd-gateway.yml) composes the pinned Motion package, verifies the shared files, publishes a distinct OGSD tag, attests its digest and archives the immutable gateway assets.
    It does not register or deploy anything. Normal main images still omit the host descriptor.
-   Record the digest, platform and Motion commits, descriptor SHA-256 and fingerprint from the successful run.
+   Retain the complete plain-text receipt from each successful run for `finish-hosts --image-receipt`, including the rollback image.
+   Verify the digest, platform and Motion commits, descriptor SHA-256 and fingerprint.
    Verify provenance against `ogsd-gateway.yml` and use the same digest on both replicas.
 2. Pair the Game backend, original navigation changes and hashed locale files with the reviewed hosted build.
    Follow the [Test release process](test-app-release.md) for two approved compatible graphs, retaining source and builder SHAs, host fingerprints and rollback digests.
@@ -59,10 +60,16 @@ Check enforced CSP separately. Leave `OD_GAME_SIGNING_*` and `OD_GAME_MODEL_PREV
    Extract the entire `/app/shell` from each serving replica. Require both `.od-motion-host.json` hashes to match the build receipt.
    Supply a separate `--host` for each extracted directory to check shared file bytes, platform capabilities and dependency ranges for both graphs.
 3. After the freeze and explicit Test approvals, use `--app game --environment test --game-test-partition game-mount-ogsd-bd3dd431 --registry <rendered-products.json>`
-   with `archive`, `status`, `activate` (including rollback) and `check-hosts`. Use the table and region above for pointer commands.
+   with `archive`, `status`, `activate` (including product rollback), `check-hosts`, `prepare-hosts` and `finish-hosts`. Use the table and region above for pointer commands.
    Verify `test#game-mount-ogsd-bd3dd431` / `current` and the Game archive independently.
-   Confirm the fourth-generation baseline with the flag off. During the window, avoid mixed responses across pods and verify version and generation on two fresh documents.
-4. For a bad graph, restore the retained release using the current generation. For routing or session failures, turn off the flag while keeping full-site forwarding.
+   For initial enablement, verify the baseline with the flag off. Verify the selected graph and generation on each Pod after enablement.
+4. For every image change with Game live, follow [Rotate an OGSD Game host](test-app-release.md#rotate-an-ogsd-game-host).
+   Each Pod compares its own descriptor fingerprint with the pointer set. An unapproved host returns 503 for Game even when Ready.
+   Add the target by CAS before rollout, confirm both old Pods see the pair, roll and drain, then require two Ready target Pods and direct reads before the cleanup CAS.
+   Rollback uses the same sequence in reverse. During a partial rollout keep both approvals until the surviving pair passes readback.
+   OGSD packages Motion in the gateway and forbids `motionDelivery` and `motionTestPartition`.
+   It has no Motion pointer to rotate. Keep the Motion pin and registry unchanged and verify Motion on both Pods.
+5. Outside a host transition, for a bad graph, restore the retained release using the current generation. For routing or session failures, turn off the flag while keeping full-site forwarding.
    A staged OGSD Game entry becomes inactive. Verify the Motion-only registry and original site on every pod before restoring the previous configuration and images.
    Retain old assets for open tabs and check reload behavior.
 
