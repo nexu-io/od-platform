@@ -150,3 +150,80 @@ Pilot tool callbacks and task execution require separate work.
   dedicated service selection by 2027-01-31. No new environment variable.
 - Reuse the existing Game mount, API prefix and auth namespace. The sign-in
   and reload actions reuse translated shell labels. No new tracking events.
+
+## Test Motion archive rehearsal
+
+Use only the [Test site mode](production-site-routing.md#rehearsal-on-the-ordinary-test-host)
+with `OD_TEST_SITE_HOST=apps.open-design.powerformer.net`, all three site switches,
+the verified Test proxy chain and `OD_APP_ARCHIVE_PREFIX=app-releases/test/`.
+Omit `OD_GAME_TEST_OVERLAY`, the legacy mount and full-site settings, and both
+local stores. Add both `"motionDelivery": "import-map"` and
+`"motionTestPartition": "motion-mount-shared-test"` to the
+[shared Test registry](shared-game-test.md), retaining `game-mount-shared-test`.
+Both fields default to absent. The legacy overlay and lane reject the combined
+registry. Keep lane and fixed Test registries, keys and local stores unchanged.
+
+Check the grants in infra/cloud#430 against the actual Test gateway identity
+before use. Stop if any grant is missing.
+
+- Confirm the cover gateway's service account uses the archive reader covered
+  by `od_gateway_assets_fixed_reader` and can read `app-releases/test/motion/*`.
+  If the role differs, have infra verify its equivalent grant first.
+- Verify DynamoDB `LeadingKeys` includes `test#motion-mount-shared-test` for
+  the Test pointer reader and the separate pointer publisher. Confirm the
+  reader can get current state and the publisher can read state and audit
+  and transact both writes. Preserve the separate Game key and grants.
+
+Retain two approved `motion-independent-release` artifacts attested by
+platform main `ci.yml`, each with its platform builder and pinned Motion SHA.
+Use their `motion-release` directories. The generic Test App builder does not
+produce these. Verify the remote-capable gateway digest, matching host
+descriptors and all serving shell files. The dedicated Test Motion publisher
+`refly-test-od-motion-artifact-publisher` needs conditional creation and
+read-back only under `app-releases/test/motion/`. Verify grants with infra
+before use. Stop if the identity or authorizations are missing.
+
+Run install and archive once per artifact in a private Motion store. Save
+the two returned digests as `PREVIOUS` and `NEXT`.
+
+```bash
+set -euo pipefail
+cli=scripts/releases/motion-release.ts
+scope=(--app motion --environment test --store "$STORE")
+site=("${scope[@]}" --registry "$REGISTRY" --motion-test-partition motion-mount-shared-test)
+hosts=(--host "$SHELL_A" --host "$SHELL_B")
+ddb=(--table refly-test-od-release-pointers --region us-east-1)
+version=$(node "$cli" install "${scope[@]}" --artifact "$ARTIFACT")
+node "$cli" archive "${site[@]}" "${hosts[@]}" --source "$PRODUCT_SHA" --builder "$PLATFORM_SHA" --to "$version"
+```
+
+Verify read-back and receipts for both graphs. Switch to the separately
+approved Test pointer publisher. Save current state and audit for
+`test#motion-mount-shared-test`. Stop on unexpected state or conflict.
+Use `0` and `b4` as expectations only for a confirmed new key. Activate
+N−1 first if necessary. Use the latest observed generation and selected
+release for each approved step. Keep N−1 as the immutable fallback.
+
+```bash
+motion_status() { node "$cli" status "${site[@]}" "${ddb[@]}"; }
+motion_switch() {
+  node "$cli" activate "${site[@]}" "${ddb[@]}" "${hosts[@]}" \
+    --expect-generation "$1" --expect "$2" --to "$3" --fallback "$PREVIOUS" \
+    --actor "$OPERATOR" --reason "$CHANGE" --approval "$4"
+  motion_status
+  node "$cli" check-hosts "${site[@]}" "${ddb[@]}" "${hosts[@]}"
+}
+motion_status
+# Only if N−1 is not already active
+motion_switch "$INITIAL_GENERATION" "$CURRENT" "$PREVIOUS" "$BASELINE_APPROVAL"
+motion_switch "$PREVIOUS_GENERATION" "$PREVIOUS" "$NEXT" "$FORWARD_APPROVAL"
+motion_switch "$NEXT_GENERATION" "$NEXT" "$PREVIOUS" "$ROLLBACK_APPROVAL"
+```
+
+Pause between steps until both replicas report the intended generation on
+fresh Motion documents. Record the version, `X-OD-Release`, Pod digests,
+unchanged Game version and generation, and old and new lazy module reads.
+Then repeat the [Game procedure](shared-game-test.md) with its own store,
+publisher and key while holding Motion fixed. Preserve both graph pairs and
+audit history through handback. Restore any prior rollout with reviewed
+`set-pointer` state, a fresh generation and separate approval.

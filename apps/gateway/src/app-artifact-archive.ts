@@ -1,3 +1,4 @@
+import { overlay } from "../../../registry/game-test-overlay.ts";
 import {
   isProductionApp,
   production,
@@ -7,6 +8,8 @@ import { signedRelease } from "./production-release.ts";
 import type { Context } from "hono";
 import {
   APP_RELEASE_METADATA_LIMIT,
+  MOTION_PRODUCT,
+  TEST_MOTION_PARTITION,
   TEST_APP_ARCHIVE_PREFIX,
   isReleaseVersion,
   isReleaseFile,
@@ -15,11 +18,39 @@ import {
   STAGING_APP_ARCHIVE_PREFIX,
   stagingMetadataMatches,
 } from "../../../registry/staging-release.ts";
+import type { GatewayOptions } from "./app.ts";
 import type { AssetArchive } from "./asset-archive.ts";
 import { readMotionRelease, type MotionRelease } from "./motion-metadata.ts";
 import { releaseFileRequest } from "./motion-store.ts";
 
 const cacheLimit = 32;
+
+export function archiveProducts(
+  options: GatewayOptions,
+  prod: string[] | undefined,
+  localMotion: boolean,
+) {
+  const { registry, deployment, appArchive, appStore, motionStore } = options;
+  const apps = registry.appDelivery ?? [];
+  if (registry.motionTestPartition !== undefined) {
+    if (
+      registry.motionDelivery !== "import-map" ||
+      registry.motionTestPartition !== TEST_MOTION_PARTITION ||
+      !options.mount?.production ||
+      options.mount.exitOrigin !== overlay.origin ||
+      deployment !== "test" ||
+      !appArchive ||
+      appStore ||
+      motionStore ||
+      prod
+    )
+      throw new Error("Invalid Test Motion archive settings");
+    return [MOTION_PRODUCT, ...apps];
+  }
+  if (!prod && registry.motionDelivery && !localMotion)
+    throw new Error("motionDelivery requires OD_MOTION_STORE and OD_SHELL_DIR");
+  return prod ?? apps;
+}
 
 export function isAppArchivePath(path: string, prefix: string) {
   if (!path.startsWith("/" + prefix)) return false;

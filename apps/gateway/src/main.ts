@@ -8,7 +8,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { fromIni } from "@aws-sdk/credential-provider-ini";
 import { fromTokenFile } from "@aws-sdk/credential-provider-web-identity";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
-import { gamePointerApp, mountedReader } from "./game-mount.ts";
+import { gamePointerApp, motionTestKey, mountedReader } from "./game-mount.ts";
 import { dynamoCurrentReader } from "./pointers/dynamo.ts";
 import { readAssetArchive } from "./asset-archive.ts";
 import { productionRequestListener } from "./production-site.ts";
@@ -141,7 +141,10 @@ function createPointerReader(settings: NonNullable<ReturnType<typeof readPointer
           }),
   });
   return (app: string) => {
-    const key = gamePointerApp(app, registry.gameTestPartition, deployment, table, region);
+    const key =
+      app === MOTION_PRODUCT && registry.motionTestPartition
+        ? motionTestKey(registry.motionTestPartition, deployment, table, region)
+        : gamePointerApp(app, registry.gameTestPartition, deployment, table, region);
     return mountedReader(
       app,
       key,

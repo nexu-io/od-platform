@@ -20,8 +20,13 @@ import {
   type PointerStore,
 } from "../../apps/gateway/src/pointers/model.ts";
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
-import { gameTestSite, laneGame, matchesSiteRegistry } from "../../apps/gateway/src/ogsd.ts";
-import { gamePointerApp } from "../../apps/gateway/src/game-mount.ts";
+import {
+  gameTestSite,
+  laneGame,
+  matchesSiteRegistry,
+  matchesRehearsalRegistry,
+} from "../../apps/gateway/src/ogsd.ts";
+import { gamePointerApp, motionTestKey } from "../../apps/gateway/src/game-mount.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import {
   isReleaseVersion,
@@ -59,6 +64,7 @@ const {
     source: { type: "string" },
     builder: { type: "string" },
     registry: { type: "string" },
+    "motion-test-partition": { type: "string" },
     "game-test-partition": { type: "string" },
     host: { type: "string", multiple: true },
     "retained-host": { type: "string", multiple: true },
@@ -77,6 +83,16 @@ const {
 });
 
 const app = values.app ?? MOTION_PRODUCT;
+const motionPartition = values["motion-test-partition"];
+const remoteMotion = motionPartition !== undefined;
+const immutable = app !== MOTION_PRODUCT || remoteMotion;
+if (
+  remoteMotion &&
+  (app !== MOTION_PRODUCT ||
+    values.environment !== "test" ||
+    values["game-test-partition"] !== undefined)
+)
+  throw new Error("Motion partition requires Test Motion");
 if (
   values.environment === "prod" ||
   values.table?.trim() === production.table ||
@@ -148,7 +164,7 @@ async function install(root: string, artifact: string) {
 async function readHostCohort(dirs: string[]) {
   const descriptors = await Promise.all(dirs.map(readHostDirectory));
   if (
-    gameTestSite(values["game-test-partition"]) &&
+    (remoteMotion || gameTestSite(values["game-test-partition"])) &&
     new Set(descriptors.map(({ sha }) => sha)).size > 1
   )
     throw new Error("Mounted Test serving shells must share a host fingerprint and descriptor SHA");
@@ -196,17 +212,23 @@ async function readHostAsset(dir: string, url: string) {
 async function registryForRelease() {
   const registry = parseRegistry(await readFile(required("registry"), "utf8"));
   const partition = values["game-test-partition"];
+  if (app === MOTION_PRODUCT && registry.motionTestPartition !== motionPartition)
+    throw new Error("Motion pointer does not match the registry partition");
   const site =
     gameTestSite(partition) ??
     gameTestSite(registry.gameTestPartition) ??
     (registry.products.some((p) => p.serviceUrl === laneGame.service) ? laneGame : undefined) ??
     (registry.products.some((p) => p.serviceUrl === overlay.motion) ? overlay : undefined);
+  if (remoteMotion && !site) throw new Error("Test Motion requires the shared Test site registry");
   if (site) {
+    const rehearsal = site === overlay && matchesRehearsalRegistry(registry);
+    const validTarget = remoteMotion
+      ? rehearsal
+      : app === GAME_PRODUCT && partition === site.partition;
     if (
-      app !== GAME_PRODUCT ||
+      !validTarget ||
       values.environment !== "test" ||
-      partition !== site.partition ||
-      !matchesSiteRegistry(registry, site)
+      (!rehearsal && !matchesSiteRegistry(registry, site))
     )
       throw new Error("OGSD or shared Game release requires the exact Test registry and partition");
     if (values.table !== undefined || values.region !== undefined)
@@ -256,7 +278,7 @@ async function archive() {
   const builder = required("builder");
   if (
     values.environment !== "test" ||
-    app === MOTION_PRODUCT ||
+    !immutable ||
     version === "b4" ||
     !/^[a-f0-9]{40}$/.test(builder) ||
     !values.host?.length
@@ -280,13 +302,13 @@ async function validateTargets(
   const hosts = await readHostCohort(values.host);
   for (const version of new Set(versions)) {
     if (version === "b4") {
-      if (app !== MOTION_PRODUCT)
-        throw new Error("Non-Motion releases require an immutable fallback");
+      if (immutable) throw new Error("Archived releases require an immutable fallback");
       continue;
     }
     const release = await validatedRelease(root, version, hosts, service);
     if (
       values.table &&
+      immutable &&
       values.environment === "test" &&
       (action === "activate" || action === "set-pointer")
     )
@@ -313,13 +335,15 @@ function pointerStore(): PointerStore {
   const environment = required("environment");
   const key = {
     environment,
-    app: gamePointerApp(
-      app,
-      values["game-test-partition"],
-      environment,
-      values.table,
-      values.region,
-    ),
+    app: remoteMotion
+      ? motionTestKey(motionPartition, environment, values.table, values.region)
+      : gamePointerApp(
+          app,
+          values["game-test-partition"],
+          environment,
+          values.table,
+          values.region,
+        ),
   };
   if (key.environment === STAGING_ENV) {
     if (
@@ -364,7 +388,7 @@ async function pointerRegistry() {
 
 async function commitPointer(root: string, store: PointerStore, setState: boolean) {
   const registry = await pointerRegistry();
-  if (values.table && values.environment !== STAGING_ENV && app !== MOTION_PRODUCT)
+  if (values.table && values.environment !== STAGING_ENV && immutable)
     await checkTestPointerPublisher(app, required("environment"), values.table, required("region"));
   const expected = expectedGeneration();
   const current = await store.read();
@@ -375,23 +399,23 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
         ...readState(current, true),
         stable: target("to"),
         candidate: null,
-        emergencyFallback:
-          app === MOTION_PRODUCT
-            ? "b4"
-            : values.fallback === undefined
-              ? current.emergencyFallback
-              : target("fallback"),
+        emergencyFallback: !immutable
+          ? "b4"
+          : values.fallback === undefined
+            ? current.emergencyFallback
+            : target("fallback"),
         rolloutId: null,
         weight: 0,
         kill: false,
         rules: [],
       };
   if (!setState && selectedRelease(current) !== target("expect")) throw new PointerConflict();
-  if (
-    app !== MOTION_PRODUCT &&
-    [state.stable, state.emergencyFallback, state.candidate].includes("b4")
-  )
-    throw new Error("Non-Motion releases require an immutable fallback");
+  if (immutable && [state.stable, state.emergencyFallback, state.candidate].includes("b4"))
+    throw new Error(
+      remoteMotion
+        ? "Test Motion requires an immutable fallback"
+        : "Non-Motion releases require an immutable fallback",
+    );
   const targets = [
     state.stable,
     state.emergencyFallback,
@@ -452,7 +476,10 @@ try {
       break;
     }
     case "status":
-      if (app === GAME_PRODUCT && (values.registry || gameTestSite(values["game-test-partition"])))
+      if (
+        (app === MOTION_PRODUCT && (remoteMotion || values.registry)) ||
+        (app === GAME_PRODUCT && (values.registry || gameTestSite(values["game-test-partition"])))
+      )
         await pointerRegistry();
       console.log(JSON.stringify(await readStatus(), null, 2));
       break;

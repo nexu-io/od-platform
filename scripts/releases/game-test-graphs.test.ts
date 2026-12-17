@@ -22,6 +22,7 @@ import { createGateway } from "../../apps/gateway/src/app.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import { FilePointerStore } from "../../apps/gateway/src/pointers/file.ts";
 import {
+  artifact as writeArtifact,
   body,
   documentHost,
   fileCurrentReader,
@@ -456,6 +457,30 @@ async function verifyIsolatedRelease(site: typeof laneGame) {
     "switch",
   ]);
   await checkDynamoReceipts(root, activate, graph, archive, cli(status), site.partition);
+  if (site !== overlay) return;
+  await writeJson(registryFile, {
+    ...registry,
+    motionDelivery: "import-map",
+    motionTestPartition: "motion-mount-shared-test",
+  });
+  expect(archive()).toBe(graph.version);
+}
+
+function replaceOption(args: string[], flag: string, value?: string) {
+  const index = args.indexOf(flag);
+  if (index < 0) throw new Error("Missing option " + flag);
+  return args.toSpliced(index, 2, ...(value === undefined ? [] : [flag, value]));
+}
+
+async function rejectMutableTargets(run: (args: string[]) => Promise<unknown>, args: string[]) {
+  for (const invalid of [
+    replaceOption(args, "--to", "b4"),
+    replaceOption(args, "--fallback", "b4"),
+    replaceOption(args, "--fallback"),
+  ])
+    await expect(run(invalid)).rejects.toMatchObject({
+      stderr: expect.stringContaining("Test Motion requires an immutable fallback"),
+    });
 }
 
 async function checkDynamoReceipts(
@@ -465,20 +490,40 @@ async function checkDynamoReceipts(
   recover: () => string,
   status: string[],
   expectedApp: string,
+  { product, workflow, next }: { product: string; workflow: string; next?: string } = {
+    product: "game",
+    workflow: "build-test-app",
+  },
 ) {
   const operations: string[] = [];
   const transactions: string[] = [];
+  let current: unknown;
+  const audit: unknown[] = [];
   await using server = createServer((req, res) => {
-    operations.push(String(req.headers["x-amz-target"]).split(".").at(-1)!);
+    const operation = String(req.headers["x-amz-target"]).split(".").at(-1)!;
+    operations.push(operation);
     let payload = "";
     req.setEncoding("utf8");
     req.on("data", (chunk: string) => {
       payload += chunk;
     });
     req.on("end", () => {
-      if (payload.includes("TransactItems")) transactions.push(payload);
+      if (operation === "TransactWriteItems") {
+        transactions.push(payload);
+        const [record, entry] = JSON.parse(payload).TransactItems;
+        current = record.Put.Item;
+        audit.push(entry.Put.Item);
+      }
       res.writeHead(200, { "Content-Type": "application/x-amz-json-1.0" });
-      res.end("{}");
+      res.end(
+        JSON.stringify(
+          operation === "GetItem"
+            ? { Item: current }
+            : operation === "Query"
+              ? { Items: audit }
+              : {},
+        ),
+      );
     });
   });
   server.listen(0, "127.0.0.1");
@@ -486,19 +531,21 @@ async function checkDynamoReceipts(
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing local DynamoDB endpoint");
   const env = archiveEnvironment(root, {
-    FIXTURE_SIGNER: "build-test-app",
+    FIXTURE_SIGNER: workflow,
     FIXTURE_ROLE: publisher.replace("game-artifact", "release-pointers"),
     AWS_ENDPOINT_URL_DYNAMODB: "http://127.0.0.1:" + address.port,
   });
-  const activate = () => promisify(execFile)(process.execPath, args, { env, timeout: 5000 });
-  const { stdout } = await promisify(execFile)(process.execPath, status, { env, timeout: 5000 });
+  const run = (command: string[]) =>
+    promisify(execFile)(process.execPath, command, { env, timeout: 5000 });
+  const activate = () => run(args);
+  const { stdout } = await run(status);
   expect(JSON.parse(stdout)).toMatchObject({
     environment: "test",
     app: expectedApp,
     generation: 0,
   });
   expect(operations.splice(0)).toEqual(["GetItem"]);
-  const receipt = join(root, "game", "test-" + previous.version + ".sha256");
+  const receipt = join(root, product, "test-" + previous.version + ".sha256");
   unlinkSync(receipt);
   await expect(activate()).rejects.toMatchObject({ stderr: expect.stringContaining("ENOENT") });
   writeFileSync(receipt, "invalid");
@@ -507,13 +554,35 @@ async function checkDynamoReceipts(
   });
   expect(operations).toEqual(["GetItem", "GetItem"]);
   expect(recover()).toBe(previous.version);
+  if (next) await rejectMutableTargets(run, args);
+  expect(transactions).toHaveLength(0);
+  operations.length = 0;
   await activate();
-  expect(operations.slice(2)).toEqual(["GetItem", "GetItem", "TransactWriteItems"]);
+  expect(operations).toEqual(["GetItem", "GetItem", "TransactWriteItems"]);
   expect(transactions).toHaveLength(1);
   const keys = JSON.parse(transactions[0]!).TransactItems.map(
     ({ Put }: { Put: { Item: { pk: { S: string } } } }) => Put.Item.pk.S,
   );
   expect(keys).toEqual(["test#" + expectedApp, "test#" + expectedApp]);
+  if (!next) return;
+  let stable = previous.version;
+  for (const [generation, version] of [previous.version, next, previous.version].entries()) {
+    if (generation) {
+      const update = replaceOption(args, "--expect-generation", String(generation));
+      await run(replaceOption(replaceOption(update, "--expect", stable), "--to", version));
+    }
+    await run([status[0]!, "check-hosts", ...status.slice(2)]);
+    const pointer = JSON.parse((await run(status)).stdout);
+    expect(pointer).toMatchObject({
+      app: expectedApp,
+      generation: generation + 1,
+      stable: version,
+      emergencyFallback: previous.version,
+    });
+    expect(pointer.audit).toHaveLength(generation + 1);
+    stable = version;
+  }
+  expect(transactions).toHaveLength(3);
 }
 
 it.each(["index.html", "assets/app.d.ts", "assets/export.xml", "file.unknownextension"])(
@@ -568,3 +637,157 @@ it("checks serialized UTF-8 bytes before signing and refuses pinned rehearsal gr
   ).toContain("Expected a registered Test App build");
   expect(existsSync(join(temp.path, "calls"))).toBe(false);
 }, 15000);
+
+async function motionCli(root: string) {
+  const store = join(root, "motion");
+  const shell = join(root, "shell");
+  await documentHost(shell);
+  const graph = await writeArtifact(join(store, "releases"), body);
+  const registryFile = join(root, "registry.json");
+  const key = "motion-mount-shared-test";
+  const registry = {
+    products: [
+      { name: "motion", serviceUrl: overlay.motion },
+      { name: "game", serviceUrl: overlay.service },
+    ],
+    services: motionRegistry.services,
+    sharedSessionCookies: { motion: "omm_session" },
+    gameTestPartition: overlay.partition,
+    appDelivery: ["game"],
+    motionDelivery: "import-map",
+    motionTestPartition: key,
+  };
+  await writeJson(registryFile, registry);
+  const cli = "scripts/releases/motion-release.ts";
+  const scope = [
+    "--app",
+    "motion",
+    "--store",
+    store,
+    "--registry",
+    registryFile,
+    "--host",
+    shell,
+    "--environment",
+    "test",
+  ];
+  const partition = ["--motion-test-partition", key];
+  const archive = [
+    cli,
+    "archive",
+    ...scope,
+    "--to",
+    graph.version,
+    "--source",
+    body.source,
+    "--builder",
+    source,
+  ];
+  const exec = fakeArchive(root);
+  const role = {
+    FIXTURE_ROLE: publisher.replace("game-artifact", "motion-artifact"),
+    FIXTURE_SIGNER: "ci",
+  };
+  const publish = (overrides = {}) => exec({ ...role, ...overrides }, [...archive, ...partition]);
+  const target = [
+    ...scope,
+    ...partition,
+    "--table",
+    "refly-test-od-release-pointers",
+    "--region",
+    "us-east-1",
+  ];
+  const activate = [
+    cli,
+    "activate",
+    ...target,
+    "--expect-generation",
+    "0",
+    "--expect",
+    "b4",
+    "--to",
+    graph.version,
+    "--fallback",
+    graph.version,
+    "--actor",
+    "operator",
+    "--approval",
+    "approved",
+    "--reason",
+    "rehearsal",
+  ];
+  const status = [cli, "status", ...target];
+  return {
+    registryFile,
+    registry,
+    exec,
+    role,
+    archive,
+    partition,
+    publish,
+    status,
+    activate,
+    graph,
+    store,
+    key,
+  };
+}
+
+it("rejects Test Motion archive and pointer scope mismatches", async () => {
+  using temp = tempDirectory("test-motion-scope-");
+  const root = temp.path;
+  const { registryFile, registry, exec, role, archive, partition, publish, status, activate } =
+    await motionCli(root);
+  expect(exec(role, archive).status).toBe(1);
+  expect(publish({ FIXTURE_ROLE: publisher }).stderr).toContain("dedicated Test publisher");
+  expect(publish({ FIXTURE_SIGNER: "build-test-app" }).stderr).toContain("provenance");
+  await writeJson(registryFile, { ...registry, motionTestPartition: undefined });
+  expect(publish().stderr).toContain("registry partition");
+  expect(existsSync(join(root, "calls"))).toBe(false);
+  await writeJson(registryFile, registry);
+  const second = join(root, "second");
+  await documentHost(second);
+  appendFileSync(join(second, ".od-motion-host.json"), "\n");
+  expect(exec(role, [...archive, ...partition, "--host", second]).stderr).toContain(
+    "descriptor SHA",
+  );
+  const isolated = { ...role, AWS_ENDPOINT_URL_DYNAMODB: "http://127.0.0.1:1" };
+  for (const invalid of [
+    replaceOption(status, "--table", "refly-test-od-release-pointers-other"),
+    replaceOption(status, "--region", "us-west-2"),
+  ])
+    expect(exec(isolated, invalid).stderr).toContain("Invalid Test Motion pointer");
+  for (const invalid of [
+    replaceOption(status, "--environment", "prod"),
+    [...status, "--game-test-partition", overlay.partition],
+  ])
+    expect(exec(isolated, invalid).stderr).toContain("Motion partition requires Test Motion");
+  expect(exec(isolated, activate).stderr).toContain("dedicated Test publisher");
+}, 30000);
+
+it("archives main CI Motion and checks hosts through the isolated pointer round trip", async () => {
+  using temp = tempDirectory("test-motion-publish-");
+  const root = temp.path;
+  const { exec, role, archive, partition, publish, status, activate, graph, store, key } =
+    await motionCli(root);
+  const recover = () => publish().stdout.trim();
+  expect(recover()).toBe(graph.version);
+  const prefix = join(root, "app-releases/test/motion", graph.version);
+  expect(JSON.parse(readFileSync(join(prefix, "release.json"), "utf8"))).toMatchObject({
+    version: graph.version,
+  });
+  expect(digest(readFileSync(join(prefix, "files/App.js")))).toBe(body.files["App.js"]);
+  const revision = "b".repeat(40);
+  const next = await writeArtifact(join(store, "releases"), { ...body, source: revision });
+  const secondArchive = replaceOption(
+    replaceOption(archive, "--source", revision),
+    "--to",
+    next.version,
+  );
+  expect(exec(role, [...secondArchive, ...partition]).stdout.trim()).toBe(next.version);
+  await checkDynamoReceipts(root, activate, graph, recover, status, key, {
+    product: "motion",
+    workflow: "ci",
+    next: next.version,
+  });
+}, 30000);

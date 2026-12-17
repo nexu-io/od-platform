@@ -32,7 +32,8 @@ export function motionStartupReader(
   image?: string,
 ) {
   const service = registry.services?.product;
-  const scope = expectedEnvironment === "prod" ? "Production" : "Staging";
+  const testMotion = !expectedEnvironment && app === MOTION_PRODUCT && typeof store !== "string";
+  const scope = testMotion ? "Test" : expectedEnvironment === "prod" ? "Production" : "Staging";
   const read =
     pointer &&
     refreshingPointer(
@@ -40,11 +41,12 @@ export function motionStartupReader(
       async (current) => {
         if (
           current.app !== app ||
+          (testMotion && (current.environment !== "test" || !current.generation)) ||
           (expectedEnvironment && current.environment !== expectedEnvironment)
         )
           throw new Error("App pointer identity mismatch");
         if (
-          expectedEnvironment &&
+          (expectedEnvironment || testMotion) &&
           [current.stable, current.candidate, current.emergencyFallback].includes("b4")
         )
           throw new Error(`${scope} requires immutable App targets`);

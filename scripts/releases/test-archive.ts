@@ -6,7 +6,7 @@ import type { MotionRelease } from "../../apps/gateway/src/motion-metadata.ts";
 import { archiveFiles } from "../lib/archive-files.ts";
 import { validateArchiveBuild } from "../lib/motion-artifact.ts";
 import { releaseDirectory } from "../../apps/gateway/src/motion-store.ts";
-import { TEST_APP_ARCHIVE_PREFIX } from "../../registry/motion-delivery.ts";
+import { MOTION_PRODUCT, TEST_APP_ARCHIVE_PREFIX } from "../../registry/motion-delivery.ts";
 import testApps from "../../registry/test-app-builds.json" with { type: "json" };
 import { gameFixtures } from "./game-test-graphs.ts";
 
@@ -18,7 +18,8 @@ const { authorize: checkTestPublisher, object: publishTestObject } = archiveClie
 );
 export { checkTestPublisher, publishTestObject };
 
-const apps = new Map(Object.entries(testApps));
+const apps = new Map<string, { publisher: string }>(Object.entries(testApps));
+apps.set(MOTION_PRODUCT, { publisher: "refly-test-od-motion-artifact-publisher" });
 const pointerTable = "refly-test-od-release-pointers";
 
 export async function checkTestPointerPublisher(

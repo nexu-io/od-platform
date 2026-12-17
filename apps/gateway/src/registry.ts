@@ -7,7 +7,7 @@ import { gameTestSite } from "./ogsd.ts";
 import type { MotionMount } from "./motion-mount.ts";
 import { fixedGame, GAME_PARTITION, GAME_TEST_SERVICE } from "./game-mount.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
-import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../../registry/motion-delivery.ts";
 import {
   isInAppPath,
   isProductName,
@@ -42,6 +42,7 @@ export type GatewayRegistry = ProductRegistry &
     sharedSessionCookies?: Readonly<Record<string, string>>;
     isolatedSessionCookiePrefixes?: Readonly<Record<string, string>>;
     motionDelivery?: "import-map";
+    motionTestPartition?: typeof TEST_MOTION_PARTITION;
     gameCatalogueOwner?: typeof GAME_PRODUCT;
     appDelivery?: string[];
     gameTestPartition?: string;
@@ -149,6 +150,11 @@ export function validateRegistry(value: unknown): string[] {
         ...checkMap(entry.features, `${at}.features`, FEATURE_KEY, isBoolean, "a boolean"),
       );
   });
+  if (
+    "motionTestPartition" in value &&
+    (value.motionTestPartition !== TEST_MOTION_PARTITION || value.motionDelivery !== "import-map")
+  )
+    problems.push("motionTestPartition requires the isolated Test Motion archive and import map");
   if ("motionDelivery" in value) {
     if (value.motionDelivery !== "import-map") {
       problems.push('motionDelivery must be "import-map" when set');

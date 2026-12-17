@@ -5,7 +5,7 @@ import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import type { GatewayOptions } from "./app.ts";
 import type { GatewayRegistry, PublishedRegistry } from "./registry.ts";
 import laneGame from "../../../registry/ogsd-game.json" with { type: "json" };
-import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
+import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../../registry/motion-delivery.ts";
 
 export { laneGame };
 
@@ -48,10 +48,20 @@ export function matchesSiteRegistry(registry: GatewayRegistry, site: typeof lane
     products.some((p) => p.name === MOTION_PRODUCT && p.serviceUrl === site.motion) &&
     registry.gameTestPartition === site.partition &&
     !registry.motionDelivery &&
+    registry.motionTestPartition === undefined &&
     appDelivery?.length === 1 &&
     appDelivery[0] === GAME_PRODUCT &&
     sharedSessionCookies?.motion === "omm_session" &&
     (!services || (services.product === "/motion-api" && services.auth === "/auth"))
+  );
+}
+
+export function matchesRehearsalRegistry(registry: GatewayRegistry) {
+  const { motionDelivery, motionTestPartition, ...shared } = registry;
+  return (
+    motionDelivery === "import-map" &&
+    motionTestPartition === TEST_MOTION_PARTITION &&
+    matchesSiteRegistry(shared, overlay)
   );
 }
 
