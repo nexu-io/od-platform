@@ -6,6 +6,7 @@ import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
 import { readMotionMount } from "./env.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
+import { lookupIdentity } from "./game-oidc.ts";
 import { gamePointerApp, mountedReader } from "./game-mount.ts";
 import { laneGame } from "./ogsd.ts";
 import { withGameOrigins } from "./shell-csp.ts";
@@ -50,6 +51,25 @@ function fixture(
 }
 
 afterEach(() => vi.unstubAllEnvs());
+
+it.each([
+  [502, 200, 200, 2],
+  [503, 502, 503, 2],
+  [403, 200, 403, 1],
+] as const)(
+  "checks the site owner after HTTP %i then %i",
+  async (first, second, status, attempts) => {
+    const { request, send } = fixture();
+    send
+      .mockResolvedValueOnce(new Response(null, { status: first }))
+      .mockResolvedValueOnce(Response.json(identity("owner"), { status: second }));
+    const result = await request(ogsdApi + "/account/summary");
+    expect(result.status).toBe(status);
+    expect(send.mock.calls.map(([req]) => req.url)).toEqual(
+      Array(attempts).fill(laneGame.service + "/auth/me"),
+    );
+  },
+);
 
 it("requires the exact Test lane, service pair, session namespace, storage and isolated partition", () => {
   for (const changed of [
@@ -593,3 +613,40 @@ it.each([true, false])(
     expect(await (await request(billing, "GET", gameOnly)).json()).toEqual(data);
   },
 );
+
+it("never retries non-GET identity requests", async () => {
+  const { send } = fixture();
+  send.mockResolvedValueOnce(new Response(null, { status: 502 }));
+  const request = new Request(laneGame.service + "/auth/me", { method: "POST" });
+  expect((await lookupIdentity(send, request)).status).toBe(502);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("stops identity backoff when the shared deadline aborts", async () => {
+  const { send } = fixture();
+  const controller = new AbortController();
+  const body = new ReadableStream({
+    cancel() {
+      setTimeout(() => controller.abort(), 10);
+    },
+  });
+  send.mockResolvedValueOnce(new Response(body, { status: 503 }));
+  const request = new Request(laneGame.service + "/auth/me", { signal: controller.signal });
+  await expect(lookupIdentity(send, request)).rejects.toMatchObject({ name: "AbortError" });
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("retries the dual Motion check with the same signal and forwards billing once", async () => {
+  const { request, send } = fixture();
+  send
+    .mockResolvedValueOnce(Response.json(identity("owner")))
+    .mockResolvedValueOnce(new Response(null, { status: 502 }));
+  expect((await request(billing)).status).toBe(200);
+  expect(send.mock.calls.map(([req]) => req.url)).toEqual([
+    laneGame.service + "/auth/me",
+    laneGame.motion + "/auth/me",
+    laneGame.motion + "/auth/me",
+    laneGame.service + "/motion-api/account/summary",
+  ]);
+  expect(send.mock.calls[1]?.[0].signal).toBe(send.mock.calls[2]?.[0].signal);
+});

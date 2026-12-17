@@ -12,7 +12,7 @@ import { isRecord } from "../../../registry/motion-delivery.ts";
 import type { GatewayOptions } from "./app.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import { clientIp } from "./game-full-site.ts";
-import { allowsGuest, readIdentity, upstreamHeaders } from "./game-oidc.ts";
+import { allowsGuest, lookupIdentity, readIdentity, upstreamHeaders } from "./game-oidc.ts";
 import { gameInput } from "./game-oidc-input.ts";
 import { gameResponse, gameTarget } from "./game-oidc-routes.ts";
 import { boundedJson, failure, ownerMismatch } from "./game-session-response.ts";
@@ -116,6 +116,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
         ? overlay
         : laneGame;
   const send = options.fetch ?? fetchWithHost;
+  const lookup = (request: Request) => lookupIdentity(send, request);
   return async (c: Context<{ Bindings: HttpBindings }>) => {
     const incoming = c.env?.incoming;
     const request = c.req.raw;
@@ -161,7 +162,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
         if (!game.present) return failure(401);
         if (motion && !motion.present && (target !== billing || motion.hasSessionCookie))
           return failure(401);
-        const owner = await readIdentity(send, settings.service, game.session, signal, host);
+        const owner = await readIdentity(lookup, settings.service, game.session, signal, host);
         if (owner instanceof Response) return owner;
         const { user, activeWorkspaceId, workspaces, role } = owner.value;
         if (
@@ -187,7 +188,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           );
         }
         if (motion?.present) {
-          const peer = await readIdentity(send, settings.motion, motion.session, signal, host);
+          const peer = await readIdentity(lookup, settings.motion, motion.session, signal, host);
           if (peer instanceof Response) return peer;
           if (peer.account !== owner.account) return ownerMismatch("account_mismatch");
           if (peer.workspace !== owner.workspace) return ownerMismatch("workspace_mismatch");

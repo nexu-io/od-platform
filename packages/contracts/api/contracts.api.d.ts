@@ -437,6 +437,7 @@ export interface MountContext {
    */
   locale: string;
   env: RuntimeEnv;
+  onSessionConfirmed?(listener: () => void): () => void;
 }
 export interface MountHandle {
   /** Removes everything the product rendered and releases its subscriptions. */

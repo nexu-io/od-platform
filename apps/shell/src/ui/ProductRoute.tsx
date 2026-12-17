@@ -254,6 +254,7 @@ function ProductHost({
     markStartup("mount-start");
     const preview =
       name === MOTION_PRODUCT && shell.mount ? shell.session.bindPreview?.() : undefined;
+    const recheck = shell.session.bindRecheck?.();
     const session = startMount(element, {
       product: name,
       module,
@@ -261,6 +262,7 @@ function ProductHost({
       boundMount: startup,
       context: {
         ...preview?.context,
+        ...recheck?.context,
         bridge: bridge.bridge,
         basePath: product.basePath,
         locale: shell.locale,
@@ -312,6 +314,7 @@ function ProductHost({
       },
       onError(error) {
         preview?.dispose();
+        recheck?.dispose();
         setFailure(error instanceof Error ? error.message : String(error));
       },
     });
@@ -322,6 +325,7 @@ function ProductHost({
       disconnectScroll?.();
       stopRestoring?.();
       preview?.dispose();
+      recheck?.dispose();
       guardActive = false;
       probeObserver?.disconnect();
       productProbe?.dispose();

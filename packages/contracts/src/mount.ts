@@ -52,6 +52,7 @@ export interface MountContext {
    */
   locale: string;
   env: RuntimeEnv;
+  onSessionConfirmed?(listener: () => void): () => void;
 }
 
 export interface MountHandle {

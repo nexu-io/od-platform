@@ -465,8 +465,8 @@ it("checks the session again after the exact silent landing and attempts only on
 const pendingKey = "ogsd.logoutPending.v1";
 const revisionKey = "om:account-change";
 const optOutKey = "om_od_silent_signin_opt_out";
-function changeAccount() {
-  const next = JSON.stringify({ revision: crypto.randomUUID(), signedOut: false });
+function changeAccount(signedOut = false) {
+  const next = JSON.stringify({ revision: crypto.randomUUID(), signedOut });
   browserStorage("local").setItem(revisionKey, next);
   return next;
 }
@@ -554,7 +554,7 @@ it.each([false, true])(
 );
 
 it.each(["pageshow", "focus", "visibilitychange", "online", "pending"])(
-  "unmounts the old Motion frame immediately on %s before a delayed session response",
+  "locks Motion on %s after peer logout or a persisted page restore before the response",
   async (trigger) => {
     stubLocation(editor);
     const { send } = gateway("matched");
@@ -578,7 +578,7 @@ it.each(["pageshow", "focus", "visibilitychange", "online", "pending"])(
           pendingKey,
           JSON.stringify({ from: "motion", generation: "initial" }),
         );
-      } else if (trigger !== "pageshow") changeAccount();
+      } else if (trigger !== "pageshow") changeAccount(true);
       const event = trigger === "pending" ? "focus" : trigger;
       const calls = event === "visibilitychange" ? visible.mock.calls : listened.mock.calls;
       const listener = calls.find(([type]) => type === event)?.[1];
@@ -595,6 +595,36 @@ it.each(["pageshow", "focus", "visibilitychange", "online", "pending"])(
       root.unmount();
       close();
       check.resolve(Response.json({ state: "game_signed_out" }));
+    }
+  },
+);
+
+it.each(["focus", "visibilitychange", "online"])(
+  "rechecks a missed settings revision on %s without replacing the editor",
+  async (event) => {
+    stubLocation(editor);
+    const { send } = gateway("matched");
+    const { shell, close } = boot();
+    const { host, root } = renderFrame(shell);
+    try {
+      const target = event === "visibilitychange" ? document : window;
+      const listen = vi.spyOn(target, "addEventListener");
+      shell.session.start();
+      await shell.session.getAccount();
+      await vi.waitFor(() => expect(host.querySelector("#od-main-content")).not.toBeNull());
+      const frame = host.querySelector("#od-main-content");
+      send.mockClear();
+      changeAccount();
+      const listener = listen.mock.calls.find(([name]) => name === event)?.[1];
+      if (typeof listener !== "function") throw new Error("Missing " + event);
+      listener(new Event(event));
+      expect(host.querySelector("#od-main-content")).toBe(frame);
+      await shell.session.getAccount();
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(host.querySelector("#od-main-content")).toBe(frame);
+    } finally {
+      root.unmount();
+      close();
     }
   },
 );

@@ -6,6 +6,7 @@ import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import type { ProjectPreview } from "./verified-preview.ts";
+import { intentGeneration } from "./sync.ts";
 import { silentSignIn, silentTimeout } from "./silent.ts";
 import {
   changeKey,
@@ -76,6 +77,7 @@ function shared<T>(fn: (store: Storage) => T) {
   }
 }
 
+const optedOut = () => shared((store) => store.getItem(optOut) === "1");
 const revision = () => shared((store) => store.getItem(changeKey) ?? "initial");
 
 export function createMountedSession(
@@ -100,6 +102,8 @@ export function createMountedSession(
   let switching = false;
   let clearedRevision: string | undefined;
   let last = revision();
+  let ownerGeneration = intentGeneration(storage);
+  let previousOptOut = optedOut();
   let aligned = false;
 
   function notify(signedOut: boolean) {
@@ -181,13 +185,40 @@ export function createMountedSession(
     return delay;
   }
 
-  function needsInvalidation() {
+  function pendingTransition() {
+    return readTicket() !== null || observed !== null || hostSwitchDelay() > 0;
+  }
+
+  function boundaryChanged() {
+    const current = intentGeneration(storage);
     return (
-      revision() !== last || readTicket() !== null || observed !== null || hostSwitchDelay() > 0
+      current?.id !== ownerGeneration?.id ||
+      current?.stamp !== ownerGeneration?.stamp ||
+      (!previousOptOut && optedOut() === true)
     );
   }
 
-  async function verify(signal: AbortSignal): Promise<PairState> {
+  function needsInvalidation() {
+    return revision() !== last || pendingTransition() || boundaryChanged();
+  }
+
+  function needsLock() {
+    if (!ownerGeneration || pendingTransition() || boundaryChanged()) return true;
+    const raw = revision();
+    if (raw === last) return false;
+    const change: unknown = raw && shared(() => JSON.parse(raw));
+    return (
+      !isPlainObject(change) ||
+      change.signedOut !== false ||
+      typeof change.revision !== "string" ||
+      !change.revision.trim()
+    );
+  }
+
+  async function verify(signal: AbortSignal, live: boolean): Promise<PairState> {
+    if (!live) ownerGeneration = intentGeneration(storage);
+    const nextOptOut = optedOut();
+    if (!live || !nextOptOut) previousOptOut = nextOptOut;
     let generation = revision();
     if (last !== generation) {
       switching = false;
@@ -212,7 +243,11 @@ export function createMountedSession(
       return state;
     }
     const stale = () =>
-      signal.aborted || revision() !== generation || readTicket() || hostSwitchDelay() > 0;
+      signal.aborted ||
+      revision() !== generation ||
+      readTicket() ||
+      hostSwitchDelay() > 0 ||
+      boundaryChanged();
     if (stale()) return "unavailable";
     const permitted = shared((store) => {
       const intent = storage.get(explicit, "session");
@@ -222,6 +257,7 @@ export function createMountedSession(
         storage.remove(explicit, "session");
         storage.remove(shellOptOut);
         store.removeItem(optOut);
+        previousOptOut = false;
         storage.remove(attempted, "session");
       } else if (store.getItem(optOut) === "1") {
         if (!switching) return false;
@@ -331,6 +367,10 @@ export function createMountedSession(
       (body.state === "account_mismatch" || body.state === "workspace_mismatch")
     )
       return body.state;
+    if (response.status === 401)
+      return isPlainObject(body) && body.state === "game_signed_out"
+        ? "game_signed_out"
+        : "motion_signed_out";
     if ([403, 404, 410].includes(response.status)) return "project_unavailable";
     return response.status === 200 &&
       isPlainObject(body) &&
@@ -344,7 +384,9 @@ export function createMountedSession(
     const changed = (event: StorageEvent) => {
       if (event.key === changeKey) {
         if (last === revision()) return;
-      } else if (
+        return refresh();
+      } else if (event.key === optOut && event.newValue === null) return refresh();
+      else if (
         event.key !== optOut &&
         event.key !== pending &&
         event.key !== null &&
@@ -372,12 +414,26 @@ export function createMountedSession(
     verifyProject,
     login,
     markLogin,
+    canLogin(pair: PairState | undefined) {
+      return (
+        pair !== undefined &&
+        [
+          "matched",
+          "game_signed_out",
+          "motion_signed_out",
+          "continue",
+          "retry",
+          "choose_account",
+        ].includes(pair)
+      );
+    },
     cancelLogin: () => storage.remove(explicit, "session"),
     align,
     beginLogout,
     finishLogout,
     hostSwitchDelay,
     needsInvalidation,
+    needsLock,
     listen,
   };
 }
