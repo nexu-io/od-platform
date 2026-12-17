@@ -124,7 +124,7 @@ export interface ShellOptions {
   ask(message: string): boolean | Promise<boolean>;
   setDocumentTitle(title: string): void;
   defaultTitle: string;
-  storage?: Omit<PersistenceOptions, "legacyKeys">;
+  storage?: Omit<PersistenceOptions, "legacyKeys" | "sharedLocale">;
 }
 
 export function createShell(options: ShellOptions): Shell {
@@ -150,6 +150,7 @@ export function createShell(options: ShellOptions): Shell {
   );
   const persistence = createPersistence({
     ...options.storage,
+    sharedLocale: Boolean(registry.mount || registry.ogsdGame),
     legacyKeys: new Map(
       [...storageSettings].map(([name, storage]) => [name, storage.legacyKeys ?? []]),
     ),

@@ -38,6 +38,14 @@ export function createI18n({
     notify();
   };
 
+  const applyLocale = (locale: ShellLocale) => {
+    if (snapshot.locale === locale) return;
+    snapshot = { locale };
+    notify();
+    onChange?.(locale);
+    void loadMessages();
+  };
+
   const setLocale = async ({ locale }: { locale: string }) => {
     if (!isShellLocale(locale)) return hostErr("INVALID_PARAMS", "unsupported shell locale");
     try {
@@ -49,12 +57,7 @@ export function createI18n({
       }
       return hostErr("INTERNAL_ERROR", "could not save the shell locale");
     }
-    if (snapshot.locale !== locale) {
-      snapshot = { locale };
-      notify();
-      onChange?.(locale);
-      void loadMessages();
-    }
+    applyLocale(locale);
     return hostOk({ locale });
   };
 
@@ -69,6 +72,7 @@ export function createI18n({
     provider,
     setLocale,
     loadMessages,
+    refreshLocale: () => applyLocale(resolveShellLocale(storage, languages, defaultLocale)),
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);

@@ -1,5 +1,6 @@
 import { storageKey, type LegacyStorageKey, type StorageArea } from "@opendesignai/contracts";
-import { LEGACY_THEME_KEY } from "./legacy-preferences.ts";
+import { isShellLocale } from "../../../../registry/shell-locales.ts";
+import { LEGACY_THEME_KEY, MOTION_LOCALE_KEY } from "./legacy-preferences.ts";
 import { compileLegacyKeys } from "./legacy-rules.ts";
 
 export type StorageBackend = Pick<Storage, "getItem" | "setItem" | "removeItem"> &
@@ -16,12 +17,14 @@ export function browserStorage<Area extends StorageArea>(
 export interface PersistenceOptions {
   open?: (area: StorageArea) => StorageBackend;
   dualWrite?: boolean;
+  sharedLocale?: boolean;
   legacyKeys?: ReadonlyMap<string, readonly LegacyStorageKey[]>;
 }
 
 export function createPersistence({
   open = browserStorage,
   dualWrite = true,
+  sharedLocale = false,
   legacyKeys = new Map(),
 }: PersistenceOptions = {}) {
   const resolveLegacy = compileLegacyKeys(legacyKeys);
@@ -61,6 +64,21 @@ export function createPersistence({
       get(key: string, area: StorageArea = "local", migrate = true) {
         const { store, current, marker, legacy } = target(key, area);
         const value = store.getItem(current);
+        if (sharedLocale && dualWrite && owner === "shell" && legacy?.key === MOTION_LOCALE_KEY) {
+          const locale = store.getItem(legacy.key);
+          if (!isShellLocale(locale)) return value;
+          if (migrate && value !== locale) {
+            try {
+              commit(store, [
+                { key: marker, value: "1" },
+                { key: current, value: locale },
+              ]);
+            } catch {
+              // fail-open: Motion's saved choice is usable even if the shell copy exceeds quota.
+            }
+          }
+          return locale;
+        }
         if (value !== null || !legacy || store.getItem(marker) !== null) return value;
         const raw = store.getItem(legacy.key);
         const old = raw === null ? null : legacy.read(raw);

@@ -327,6 +327,10 @@ also update the legacy copy for manifest allowlisted keys and shell-owned prefer
 including existing session keys.
 The stored theme is a JSON object with `theme` and `embeddedTheme` fields. The legacy theme
 and product preferences share one object, so the storage layer updates their fields independently.
+While dual writes are enabled, mounted Motion and Game share the live `motion.studio.locale`
+preference with standalone Motion pages. Both boot and mount prefer a supported Motion value
+because only the shell writes both keys and neither key records a timestamp. Mount repairs the
+shell copy. Other deployments retain the one-time migration order.
 Build the shell with `VITE_OD_STORAGE_DUAL_WRITE=0` at T0 to stop updating legacy copies.
 One-time reads from legacy storage continue for values without a current copy or migration marker.
 

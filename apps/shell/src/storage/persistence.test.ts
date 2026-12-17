@@ -3,6 +3,9 @@ import type { LegacyStorageKey } from "@opendesignai/contracts";
 import { checkHost } from "@opendesignai/contracts/testing";
 import { createProductBridge } from "../bridge/product-bridge.ts";
 import { storageProvider } from "../bridge/storage.ts";
+import { motionMount } from "../../../../registry/shell-mount.ts";
+import type { ShellRegistry } from "../registry.ts";
+import { resolveShellLocale } from "../i18n/locale.ts";
 import { createShell } from "../shell.ts";
 import type { HistoryCoordinator } from "../routing/history.ts";
 import { LEGACY_THEME_KEY } from "./legacy-preferences.ts";
@@ -464,4 +467,104 @@ describe("persistence", () => {
       );
     },
   );
+});
+
+function localeShell(
+  registry: ShellRegistry = { products: [{ name: "game" }], ogsdGame: true },
+  dualWrite = true,
+) {
+  const { local, open } = stores();
+  const mount = () =>
+    createShell({
+      registry,
+      storage: { open, dualWrite },
+      languages: ["fr"],
+      history: {
+        href: (): string => registry.home ?? "/",
+        subscribe: (_listener: () => void) => () => {},
+      } as HistoryCoordinator,
+      loaders: [],
+      ask: () => true,
+      setDocumentTitle() {},
+      defaultTitle: "OpenDesign",
+    });
+  return { local, mount, open };
+}
+
+describe("locale shared with standalone Motion", () => {
+  const current = "od.shell.v1.locale";
+  const motion = "motion.studio.locale";
+  it.each([
+    ["en", "zh-CN"],
+    ["zh-CN", "en"],
+  ])("follows Motion from %s to %s after migration", async (first, next) => {
+    const { local, mount, open } = localeShell();
+    local.setItem(motion, first);
+    expect(mount().locale).toBe(first);
+    local.setItem(motion, next);
+    const { shell } = createPersistence({ open, sharedLocale: true });
+    expect(resolveShellLocale({ get: (key) => shell.get(key, "local", false) }, ["fr"])).toBe(next);
+    expect(local.getItem(current)).toBe(first);
+    const game = mount();
+    expect(game.locale).toBe(next);
+    expect(local.getItem(current)).toBe(next);
+    const { bridge } = createProductBridge("game", game.providersFor("game"));
+    expect(await bridge.invoke("i18n@1", "getLocale")).toMatchObject({ data: { locale: next } });
+    await game.i18n.setLocale({ locale: first });
+    expect(local.getItem(motion)).toBe(first);
+    expect(mount().locale).toBe(first);
+  });
+
+  it.each([
+    [true, true, null],
+    [true, true, "invalid"],
+    [true, false, "en"],
+    [false, true, "en"],
+  ] as const)(
+    "keeps the shell preference with mount=%s dualWrite=%s Motion=%s",
+    (mounted, dualWrite, saved) => {
+      const { local, mount } = localeShell(
+        mounted ? undefined : { products: [{ name: "game" }] },
+        dualWrite,
+      );
+      local.setItem(current, "ja");
+      if (saved) local.setItem(motion, saved);
+      expect(mount().locale).toBe("ja");
+      expect(local.getItem(motion)).toBe(saved);
+    },
+  );
+
+  it("updates mounted Motion and broadcasts a changed preference only once", () => {
+    const { local, mount } = localeShell({
+      products: [{ name: "motion" }],
+      mount: {
+        ...motionMount,
+        serviceBase: motionMount.servicePrefix,
+        exitOrigin: "https://example.test",
+      },
+    });
+    local.setItem(current, "en");
+    local.setItem(motion, "zh-CN");
+    const shell = mount();
+    expect(shell.locale).toBe("zh-CN");
+    const emit = vi.fn<() => number>(() => 1);
+    shell.sessions.register("motion", { emit, disposed: Promise.resolve() });
+    local.setItem(motion, "ja");
+    shell.i18n.refreshLocale();
+    shell.i18n.refreshLocale();
+    expect(shell.locale).toBe("ja");
+    expect(emit).toHaveBeenCalledExactlyOnceWith("i18n@1", "localeChanged", { locale: "ja" });
+  });
+
+  it("uses a new Motion choice even when repairing the migrated value fails", () => {
+    const { local, mount } = localeShell();
+    local.setItem(motion, "en");
+    expect(mount().locale).toBe("en");
+    local.setItem(motion, "zh-CN");
+    vi.spyOn(local, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    expect(mount().locale).toBe("zh-CN");
+    expect(local.getItem(current)).toBe("en");
+  });
 });

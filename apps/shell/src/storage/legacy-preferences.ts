@@ -1,5 +1,6 @@
 import type { LegacyStorageKey } from "@opendesignai/contracts";
 
+export const MOTION_LOCALE_KEY = "motion.studio.locale";
 export const LEGACY_THEME_KEY = "hf-studio-ui-preferences";
 
 export const SHELL_LEGACY_KEYS: readonly LegacyStorageKey[] = [
@@ -13,7 +14,7 @@ export const SHELL_LEGACY_KEYS: readonly LegacyStorageKey[] = [
     area: "session",
   },
   { key: "device-id", legacy: "openmotion:tracking:device_id" },
-  { key: "locale", legacy: "motion.studio.locale" },
+  { key: "locale", legacy: MOTION_LOCALE_KEY },
   { key: "theme", legacy: LEGACY_THEME_KEY },
   { key: "auth.pending-intent", legacy: "openmotion.auth.pending-draft.v1", area: "session" },
   { key: "auth.home-draft", legacy: "motion.home.draft.v1" },

@@ -1,5 +1,14 @@
-import { productApiPrefix } from "@opendesignai/contracts";
+import { readFile } from "node:fs/promises";
+import { renderDocument } from "../../apps/gateway/src/document-startup.ts";
+import { separateGame } from "../../apps/gateway/src/ogsd.ts";
+import { GAME_FIXTURE_MODULE } from "../../registry/game-fixture.ts";
+import { ogsdBase, ogsdOrigin } from "../../registry/ogsd-game.ts";
+import { productionGameShell, productionOrigin } from "../../registry/production-site.ts";
+import { motionMount } from "../../registry/shell-mount.ts";
+import { compileRedirects } from "../../registry/shell-routes.ts";
+import { productBasePath, productApiPrefix } from "@opendesignai/contracts";
 import { expect, test } from "@playwright/test";
+import { storedValues, storeValues } from "./helpers.ts";
 
 test("mounts the Game Test fixture at the canonical route and keeps Motion bookmarks", async ({
   page,
@@ -160,3 +169,60 @@ test("header Pricing keeps the mounted Game editor and chat deep link in the ori
   await expect(page).toHaveURL(new URL(path, baseURL).href);
   await expect(fixture).toHaveAttribute("data-mount", "original");
 });
+
+for (const [origin, prefix] of [
+  [ogsdOrigin, motionMount.shellAssetPrefix],
+  [productionOrigin, productionGameShell],
+] as const) {
+  test(`mounted Game follows standalone Motion locale changes and reloads under ${prefix}`, async ({
+    context,
+    page,
+    request,
+  }) => {
+    await context.setOffline(true);
+    const registry = separateGame(
+      { products: [{ name: "game", features: { platformGameFixture: true } }] },
+      prefix,
+    );
+    const document = await renderDocument(
+      await readFile(new URL("../../apps/shell/dist/index.html", import.meta.url), "utf8"),
+      registry,
+      new URL(ogsdBase, origin),
+      compileRedirects({ sections: [] }, () => true, productBasePath),
+      undefined,
+    );
+    await context.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (path === ogsdBase)
+        return route.fulfill({ contentType: "text/html", body: document!.html });
+      if (path === "/settings")
+        return route.fulfill({ contentType: "text/html", body: "<title>Motion</title>" });
+      if (path === GAME_FIXTURE_MODULE) return route.fulfill({ response: await request.get(path) });
+      if (path.startsWith(prefix + "/assets/"))
+        return route.fulfill({ response: await request.get(path.slice(prefix.length)) });
+      return route.fulfill({ json: { authenticated: false } });
+    });
+    const game = page.getByTestId("game-test-fixture");
+    const html = page.locator("html");
+    await page.goto(origin + "/settings");
+    await storeValues(page, "local", { "motion.studio.locale": "zh-CN" });
+    await storeValues(page, "local", { "motion.studio.locale": "en" });
+    await page.goto(origin + ogsdBase);
+    await expect(game).toHaveAttribute("lang", "en");
+    await page.goto(origin + "/settings");
+    await storeValues(page, "local", { "motion.studio.locale": "zh-CN" });
+    await page.goto(origin + ogsdBase);
+    await expect(html).toHaveAttribute("data-od-boot-locale", "zh-CN");
+    await expect(game).toHaveAttribute("lang", "zh-CN");
+    expect(await storedValues(page, "local", ["od.shell.v1.locale"])).toEqual(["zh-CN"]);
+    await page.reload();
+    await expect(game).toHaveAttribute("lang", "zh-CN");
+    await expect(html).toHaveAttribute("lang", "zh-CN");
+    const other = await context.newPage();
+    await other.goto(origin + "/settings");
+    await storeValues(other, "local", { "motion.studio.locale": "en" });
+    await expect(html).toHaveAttribute("lang", "en");
+  });
+}
