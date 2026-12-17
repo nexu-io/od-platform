@@ -26,6 +26,7 @@ export function leasedSnapshot<S, T>(
   let nextRefresh = -Infinity;
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<void> | undefined;
+  let replacing = false;
   let blocking: Promise<void> | undefined;
 
   function readFailure(reason: string) {
@@ -70,7 +71,10 @@ export function leasedSnapshot<S, T>(
         readFailure("generation regression or conflict rejected");
         return;
       }
-      if (observed?.generation !== revision) safe = undefined;
+      if (observed?.generation !== revision) {
+        safe = undefined;
+        replacing = observed !== undefined;
+      }
       observed = { generation: revision, source: structuredClone(source) };
       try {
         const value = await validate(observed.source);
@@ -107,6 +111,7 @@ export function leasedSnapshot<S, T>(
     inFlight = refresh().finally(() => {
       initialized = true;
       inFlight = undefined;
+      replacing = false;
       nextRefresh = clock() + refreshMs;
       timer = setTimeout(() => {
         if (options.continuous || clock() < lastAccess + leaseMs) void start();
@@ -131,5 +136,6 @@ export function leasedSnapshot<S, T>(
       return peek();
     },
     peek,
+    pendingReplacement: () => (replacing ? inFlight : undefined),
   };
 }

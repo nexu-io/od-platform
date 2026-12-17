@@ -44,6 +44,7 @@ import {
   productionFixture,
 } from "../../../scripts/lib/production-site-fixture.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
+import * as pointers from "./pointers/refresh.ts";
 import { FilePointerStore } from "./pointers/file.ts";
 import { initialPointer, PointerConflict } from "./pointers/model.ts";
 import { digest } from "./motion-metadata.ts";
@@ -497,6 +498,101 @@ it.each([
     expect(JSON.parse(result.body).uploadUrl).toBe(expected === 200 ? uploadUrl : undefined);
   },
 );
+
+const gameDocument = { headers: { Accept: "text/html" } };
+
+it.each(["valid", "invalid", "timeout", "kill", "invalid kill"])(
+  "handles concurrent Game documents during %s replacement validation",
+  async (mode) => {
+    using temp = tempDirectory("od-game-generation-");
+    const { options, game, objects, fingerprint, motion } = await deliveryFixture(temp.path);
+    const next = await build(temp.path, GAME_PRODUCT, fingerprint, "c".repeat(40));
+    objects.set(
+      "/" + production.prefix + GAME_PRODUCT + "/" + next.version + "/release.json",
+      JSON.stringify(next.envelope),
+    );
+    const gate = Promise.withResolvers<string>();
+    const read = vi.fn<typeof game.read>(game.read);
+    const verify = vi.fn<typeof key>(key);
+    const readers = vi.spyOn(pointers, "refreshingPointer");
+    const app = createGateway({
+      ...options,
+      appPointers: new Map([[GAME_PRODUCT, read]]),
+      productionKeys: (name) => (name === GAME_PRODUCT ? verify(name) : key(name)),
+    });
+    const page = async () => app.request("/studios/game", gameDocument);
+    game.pointer.generation = 1;
+    motion.pointer.generation = 1;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const first = await page();
+      expect(first.status).toBe(200);
+      expect(await first.text()).toContain('"generation":1');
+      game.pointer.generation++;
+      if (mode.includes("kill")) {
+        game.pointer.kill = true;
+        game.pointer.stable = game.pointer.emergencyFallback = next.version;
+      } else game.pointer.candidate = next.version;
+      verify.mockReturnValueOnce(gate.promise);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
+      const index = readers.mock.calls.findIndex(([source]) => source === read);
+      const peek = vi.spyOn(readers.mock.results[index]!.value, "peek");
+      let finished = 0;
+      const requests = Promise.all(
+        Array.from({ length: 3 }, () => page().finally(() => finished++)),
+      );
+      await vi.waitFor(() => expect(peek).toHaveBeenCalledTimes(3));
+      const sibling = await app.request("/motion/explore");
+      expect(sibling.status).toBe(200);
+      expect(await sibling.text()).toContain(motion.version);
+      for (const path of ["/healthz", "/readyz"])
+        expect((await app.request(path)).status).toBe(200);
+      const early = finished;
+      if (mode === "timeout") await vi.advanceTimersByTimeAsync(2_000);
+      else gate.resolve(await key(mode.startsWith("invalid") ? "motion" : GAME_PRODUCT));
+      const success = mode === "valid" || mode === "kill";
+      for (const response of await requests) {
+        expect(response.status).toBe(success ? 200 : 503);
+        expect(response.headers.get("Cache-Control")).toContain("no-store");
+        const html = await response.text();
+        expect(html).not.toContain(game.version);
+        expect(html.includes(next.version)).toBe(success);
+        expect(html.includes('"generation":2')).toBe(success);
+      }
+      expect(early).toBe(0);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(verify).toHaveBeenCalledTimes(2);
+      if (mode === "timeout") {
+        await vi.advanceTimersByTimeAsync(2_000);
+        gate.resolve(await key(GAME_PRODUCT));
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect((await page()).status).toBe(success ? 200 : 503);
+    } finally {
+      gate.resolve(await key(GAME_PRODUCT));
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("rejects a Game replacement without approval before loading its graph", async () => {
+  using temp = tempDirectory("od-game-approval-");
+  const { options, game } = await deliveryFixture(temp.path);
+  const app = createGateway(options);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    expect((await app.request("/studios/game", gameDocument)).status).toBe(200);
+    game.pointer.generation++;
+    game.pointer.approval = "";
+    await vi.advanceTimersByTimeAsync(2_000);
+    const revoked = await app.request("/studios/game", gameDocument);
+    expect(revoked.status).toBe(503);
+    expect(await revoked.text()).not.toContain(game.version);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it.each(["motion", "game"])(
   "isolates a bad %s graph while serving the other current release",
