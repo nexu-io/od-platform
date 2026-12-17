@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
+import { ogsdApi } from "../../../../registry/ogsd-game.ts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRef } from "@opendesignai/contracts";
 import { installHistoryCoordinator } from "../routing/history.ts";
+import { signedInPayload } from "../session/session-browser.fixture.ts";
+import type { ShellRegistry } from "../registry.ts";
 import { createShell } from "../shell.ts";
 import { createShellRouter } from "./routes.tsx";
 import { ShellContext } from "./context.ts";
@@ -17,11 +20,11 @@ vi.mock("./ProductRoute.tsx", () => ({
   },
 }));
 
-function setup(path: string) {
+function setup(path: string, registry?: ShellRegistry) {
   window.history.replaceState(null, "", path);
   const history = installHistoryCoordinator();
   const shell = createShell({
-    registry: { products: [{ name: "alpha" }, { name: "broken" }] },
+    registry: registry ?? { products: [{ name: "alpha" }, { name: "broken" }] },
     loaders: [],
     history,
     languages: ["en"],
@@ -151,4 +154,193 @@ describe("the shell frame", () => {
       unregister?.();
     }
   });
+});
+
+const subscription = "/settings/subscription";
+const gameSettings: ShellRegistry = {
+  products: [{ name: "game" }],
+  services: { product: ogsdApi, auth: "/auth" },
+  links: { pricing: subscription },
+  ogsdGame: true,
+};
+
+it.each([
+  { pairedGame: true, enabled: true, show: true },
+  { pairedGame: false, enabled: true, show: false },
+  { pairedGame: true, enabled: false, show: false },
+  { pairedGame: true, enabled: undefined, show: false },
+])(
+  "renders verified Game billing and gates checkout for %j",
+  async ({ pairedGame, enabled, show }) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) =>
+        Response.json(
+          String(input).endsWith("/account/billing")
+            ? { billing: { plan: "free", balanceUsd: "0" }, upgradeHandoffEnabled: enabled }
+            : signedInPayload({ upgradeHandoffEnabled: false }),
+        ),
+      ),
+    );
+    const { shell, container, render, dispose } = setup("/studios/game", {
+      ...gameSettings,
+      pairedGame,
+    });
+    try {
+      await shell.billing.getSummary();
+      await render();
+      const header = container.querySelector("header")!;
+      expect(header.textContent).toContain("Free plan");
+      expect(header.textContent).toContain("$0.00");
+      expect(header.textContent?.includes("Pricing")).toBe(show);
+      expect(shell.billing.game?.snapshot().upgradeHandoffEnabled).toBe(show);
+      expect(
+        await act(async () => shell.billing.openUpgrade({ mode: "upgrade", hookId: "game" })),
+      ).toMatchObject({ data: { opened: show } });
+    } finally {
+      await dispose();
+    }
+  },
+);
+
+it.each([200, 401, 403, 503])(
+  "only offers a blocked-tab fallback after verified billing (%s)",
+  async (status) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (input) => {
+        if (String(input).includes("/account/summary")) return Response.json(signedInPayload());
+        if (String(input).includes("refresh=true") && status !== 200)
+          return new Response(null, { status });
+        return Response.json({
+          billing: { plan: "plus", balanceUsd: "9" },
+          upgradeHandoffEnabled: true,
+        });
+      }),
+    );
+    vi.spyOn(window, "open").mockReturnValue(null);
+    const { shell, container, render, dispose } = setup("/studios/game", gameSettings);
+    try {
+      await shell.billing.getSummary();
+      await render();
+      const header = container.querySelector("header")!;
+      const button = [...header.querySelectorAll("button")].find(
+        (b) => b.textContent === "Pricing",
+      );
+      expect(button).toBeDefined();
+      await act(async () => button!.click());
+      expect(header.querySelector('[role="alert"]')?.textContent).toContain(
+        "Could not open billing.",
+      );
+      expect(header.querySelector('[role="alert"] a')?.getAttribute("href")).toBe(
+        status === 200 ? subscription : undefined,
+      );
+      expect(header.textContent?.includes("$9.00")).toBe(status === 200);
+      expect(header.textContent?.includes("Pricing")).toBe(status === 200);
+      await act(() => shell.session.signOut());
+      expect(shell.session.snapshot().account.state).toBe("signed-out");
+      expect(header.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      await dispose();
+    }
+  },
+);
+
+it.each([true, false, undefined])(
+  "uses the fixed Test session billing after Game OIDC verification (handoff %s)",
+  async (enabled) => {
+    vi.stubGlobal("location", new URL("https://apps-test.powerformer.net/studios/game"));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () =>
+        Response.json(
+          signedInPayload({
+            billing: { plan: "free", balanceUsd: "3.50" },
+            upgradeHandoffEnabled: enabled,
+          }),
+        ),
+      ),
+    );
+    const { shell, container, render, dispose } = setup("/studios/game", {
+      products: gameSettings.products,
+      gameTestOidc: true,
+      services: { product: "/product-service", auth: "/auth" },
+      links: { pricing: "https://pricing.example.test/pricing/" },
+    });
+    try {
+      await shell.session.getAccount();
+      await render();
+      expect(shell.gameSession?.snapshot()).toBe("ready");
+      const header = container.querySelector("header")!;
+      expect(header.textContent).toContain("$3.50");
+      expect(header.textContent?.includes("Pricing")).toBe(enabled === true);
+    } finally {
+      await dispose();
+    }
+  },
+);
+
+it("keeps ordinary Game pricing independent from mounted billing", async () => {
+  const { shell, container, render, dispose } = setup("/studios/game", {
+    products: gameSettings.products,
+    links: { pricing: "https://pricing.example.test/pricing/" },
+  });
+  try {
+    await render();
+    expect(shell.billing.game).toBeUndefined();
+    const link = container.querySelector('header a[target="_blank"]');
+    expect(link?.textContent).toBe("Pricing");
+    expect(link?.getAttribute("href")).toMatch(/^https:\/\/pricing\.example\.test\/pricing\//u);
+  } finally {
+    await dispose();
+  }
+});
+
+it("revalidates Game on focus without forcing billing, preserves transient failures and handles expiry", async () => {
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(signedInPayload()))
+    .mockResolvedValueOnce(
+      Response.json({ billing: { plan: "free", balanceUsd: "7" }, upgradeHandoffEnabled: true }),
+    );
+  vi.stubGlobal("fetch", send);
+  const { shell, container, render, dispose } = setup("/studios/game", gameSettings);
+  try {
+    await shell.billing.getSummary();
+    await render();
+    const header = container.querySelector("header")!;
+    const focus = async (elapsed: number, response: Response, billing?: Response) => {
+      now += elapsed;
+      send.mockClear().mockResolvedValueOnce(response);
+      if (billing) send.mockResolvedValueOnce(billing);
+      await act(async () => shell.billing.focus());
+      const urls = [ogsdApi + "/account/summary"];
+      if (billing) urls.push(ogsdApi + "/account/billing");
+      expect(send.mock.calls.map(([url]) => String(url))).toEqual(urls);
+    };
+    await focus(300, Response.json(signedInPayload()));
+    await focus(300, Response.json(signedInPayload()));
+    await focus(60_000, new Response(null, { status: 503 }));
+    expect(shell.session.snapshot().account.state).toBe("signed-in");
+    expect(header.textContent).toContain("$7.00");
+    await focus(300, Response.json(signedInPayload()), new Response(null, { status: 503 }));
+    expect(header.textContent).toContain("$7.00");
+    await focus(
+      60_000,
+      Response.json(signedInPayload()),
+      Response.json({
+        billing: { plan: "free", balanceUsd: "5" },
+        upgradeHandoffEnabled: true,
+      }),
+    );
+    expect(header.textContent).toContain("$5.00");
+    await focus(300, new Response(null, { status: 401 }));
+    expect(shell.session.snapshot().account.state).toBe("reauth-required");
+    expect(header.textContent).not.toContain("$5.00");
+    expect(header.textContent).toContain("Your session has expired.");
+  } finally {
+    await dispose();
+  }
 });

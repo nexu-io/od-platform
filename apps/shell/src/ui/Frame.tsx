@@ -1,9 +1,11 @@
+import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { SessionControls } from "./SessionControls.tsx";
 import { CampaignBanner, CampaignModal, PricingEntry } from "./Campaigns.tsx";
+import { FixedGameBilling, GameBilling } from "./GameBilling.tsx";
 import { Breadcrumb } from "./Breadcrumb.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 import { UpgradeDialog } from "./UpgradeDialog.tsx";
@@ -11,7 +13,7 @@ import { MotionHeaderControls } from "./MotionHeaderControls.tsx";
 import type { ProductHeaderContext } from "./product-header.ts";
 
 export function Frame() {
-  const { products, links, navigation, session, campaigns } = useShell();
+  const { products, links, navigation, session, campaigns, billing, gameSession } = useShell();
   const [header, setHeader] = useState<ProductHeaderContext["header"]>(null);
   const [productMain, setMain] = useState<ProductHeaderContext["main"]>(null);
   const [presentedOwner, setPresentedOwner] = useState<string | null>(null);
@@ -64,12 +66,23 @@ export function Frame() {
       ))}
     </select>
   );
+  const fixedGame = current?.name === GAME_PRODUCT && gameSession;
+  const accountMenu = !billing.game && !fixedGame && availableHeader?.variant === "account-menu";
+  const pricingEntry = pricing && (
+    <PricingEntry pricing={pricing} badge={views["shell.pricingBadge"]} />
+  );
   const actions = (
     <div className="od-frame__actions">
       <ShellLink to="/settings" current={includesPath("/settings", pathname)}>
         {t("Settings")}
       </ShellLink>
-      {pricing && <PricingEntry pricing={pricing} badge={views["shell.pricingBadge"]} />}
+      {billing.game ? (
+        <GameBilling game={billing.game} pricing={pricing} />
+      ) : fixedGame ? (
+        <FixedGameBilling gate={fixedGame}>{pricingEntry}</FixedGameBilling>
+      ) : (
+        pricingEntry
+      )}
       {session.configured ? (
         <SessionControls />
       ) : (
@@ -87,21 +100,19 @@ export function Frame() {
     setPresentedOwner,
     scrollPositions,
     presentedEntries,
-    brand:
-      availableHeader?.variant === "account-menu" ? (
-        switcher || null
-      ) : (
-        <div className="od-frame__brand">
-          {brand}
-          {switcher}
-        </div>
-      ),
-    actions:
-      availableHeader?.variant === "account-menu" ? (
-        <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
-      ) : (
-        actions
-      ),
+    brand: accountMenu ? (
+      switcher || null
+    ) : (
+      <div className="od-frame__brand">
+        {brand}
+        {switcher}
+      </div>
+    ),
+    actions: accountMenu ? (
+      <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
+    ) : (
+      actions
+    ),
   };
   return (
     <div className="od-frame">

@@ -2,7 +2,13 @@ import { readFile } from "node:fs/promises";
 import { renderDocument } from "../../apps/gateway/src/document-startup.ts";
 import { separateGame } from "../../apps/gateway/src/ogsd.ts";
 import { GAME_FIXTURE_MODULE } from "../../registry/game-fixture.ts";
-import { ogsdBase, ogsdOrigin } from "../../registry/ogsd-game.ts";
+import {
+  ogsdBase,
+  ogsdOrigin,
+  ogsdDual,
+  gameBillingPath,
+  ogsdApi,
+} from "../../registry/ogsd-game.ts";
 import { productionGameShell, productionOrigin } from "../../registry/production-site.ts";
 import { motionMount } from "../../registry/shell-mount.ts";
 import { compileRedirects } from "../../registry/shell-routes.ts";
@@ -224,5 +230,91 @@ for (const [origin, prefix] of [
     await other.goto(origin + "/settings");
     await storeValues(other, "local", { "motion.studio.locale": "en" });
     await expect(html).toHaveAttribute("lang", "en");
+  });
+}
+
+for (const blocked of [false, true]) {
+  test(`a fresh mounted Game shows billing and opens Pricing with popups ${blocked ? "blocked" : "allowed"}`, async ({
+    context,
+    page,
+    request,
+  }, info) => {
+    const pricing = "/settings/subscription";
+    const reads: string[] = [];
+    await context.setOffline(true);
+    await context.route("**/*", async (route) => {
+      const { origin, pathname, search } = new URL(route.request().url());
+      if (origin !== ogsdOrigin) return route.abort();
+      if (pathname === ogsdBase) {
+        const html = await (
+          await request.get(ogsdBase, { headers: { accept: "text/html" } })
+        ).text();
+        const registry = {
+          ogsdGame: true,
+          products: [{ name: "game", features: { platformGameFixture: true } }],
+          shellAssetPrefix: "/motion/_shell",
+          services: { product: ogsdApi, auth: "/auth" },
+          links: { pricing, billingConsole: pricing },
+        };
+        return route.fulfill({
+          contentType: "text/html",
+          body: html.replace(/(id="od-public-registry">)[^<]+/u, "$1" + JSON.stringify(registry)),
+        });
+      }
+      if (pathname === ogsdApi + "/account/summary")
+        return route.fulfill({
+          json: {
+            authenticated: true,
+            user: { id: "user", displayName: "Alex" },
+            activeWorkspace: { id: "team", name: "Studio", role: "owner" },
+          },
+        });
+      if (pathname === ogsdDual + gameBillingPath) {
+        const headers = route.request().headers();
+        if (headers["x-od-game-user"] !== "user" || headers["x-od-game-workspace"] !== "team")
+          return route.fulfill({ status: 403 });
+        reads.push(search);
+        return route.fulfill({
+          json: {
+            billing: { plan: "free", balanceUsd: "12.50" },
+            upgradeHandoffEnabled: true,
+          },
+        });
+      }
+      if (pathname === pricing)
+        return route.fulfill({ contentType: "text/html", body: "Subscription" });
+      if (pathname.startsWith("/assets/") || pathname.startsWith("/__od/game-fixture/"))
+        return route.fulfill({ response: await request.get(pathname) });
+      return route.abort();
+    });
+    if (blocked)
+      await page.addInitScript(() => {
+        window.open = () => null;
+      });
+    await page.goto(ogsdOrigin + ogsdBase);
+    await expect(page.getByTestId("game-test-fixture")).toBeVisible();
+    const header = page.locator(".od-frame__header");
+    await expect(header).toContainText("Alex");
+    await expect(header).toContainText("Free plan");
+    await expect(header).toContainText("$12.50");
+    await header.screenshot({ path: info.outputPath("game-header.png") });
+    const button = header.getByRole("button", { name: "Pricing" });
+    if (!blocked) {
+      const [tab] = await Promise.all([context.waitForEvent("page"), button.click()]);
+      await expect(tab.locator("body")).toHaveText("Subscription");
+      expect(new URL(tab.url()).pathname).toBe(pricing);
+      await expect(page).toHaveURL(ogsdOrigin + ogsdBase);
+      expect(reads).toContain("?refresh=true");
+      await tab.close();
+      return;
+    }
+    await button.click();
+    await expect(header.getByRole("alert")).toContainText("Could not open billing.");
+    expect(reads).toContain("?refresh=true");
+    const fallback = header.getByRole("link", { name: "Manage subscription" });
+    await expect(fallback).toHaveAttribute("href", pricing);
+    await header.screenshot({ path: info.outputPath("game-blocked.png") });
+    await fallback.click();
+    await expect(page).toHaveURL(ogsdOrigin + pricing);
   });
 }

@@ -929,7 +929,9 @@ it("verifies OGSD billing before leaving the reserved tab and again on return", 
   const send = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(new Response(null, { status: 403 }))
-    .mockImplementation(async () => Response.json({ billing: { plan: "team" } }));
+    .mockImplementation(async () =>
+      Response.json({ billing: { plan: "team" }, upgradeHandoffEnabled: true }),
+    );
   vi.stubGlobal("fetch", send);
   const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
   const checkout = () => billing.openCheckout({ hookId: "header_pricing", url: pricing }, game);
@@ -1014,4 +1016,107 @@ it("blocks standalone Game checkout, billing writes and cross-product publishing
       name: "AbortError",
     });
   expect(send).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "/pricing",
+  "/settings/subscription?return_to=https://else.invalid",
+  "/settings/subscription#x",
+  "//else.invalid/settings/subscription",
+  "https://else.invalid/settings/subscription",
+])("refuses unregistered mounted Game checkout %s even with a blocked popup", async (url) => {
+  const { billing, session, send, open } = boundGame(ogsdOrigin);
+  await session.getAccount();
+  open.mockReturnValue(null);
+  expect(await billing.openCheckout({ hookId: "header_pricing", url }, game)).toMatchObject({
+    ok: false,
+    error: { code: "POLICY_DENIED" },
+  });
+  expect(open).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledOnce();
+});
+
+const gameIdentity = (id: string) =>
+  Response.json({
+    authenticated: true,
+    user: { id: "user" },
+    activeWorkspace: { id, name: "team", role: "owner" },
+  });
+
+it("joins the header and SDK reads and discards an old workspace response", async () => {
+  const { options } = fixture({ mountedGame: true });
+  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
+  const delayed = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(gameIdentity("a"))
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce(gameIdentity("b"))
+    .mockResolvedValueOnce(
+      Response.json({ billing: { plan: "free", balanceUsd: "0" }, upgradeHandoffEnabled: false }),
+    );
+  vi.stubGlobal("fetch", send);
+  billing.start();
+  const first = billing.getSummary();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await options.session.getAccount(true);
+  expect(billing.game?.snapshot().billing.available).toBe(false);
+  await vi.waitFor(() => expect(billing.game?.snapshot().billing.balance).toBe("0"));
+  delayed.resolve(
+    Response.json({ billing: { plan: "team", balanceUsd: "25" }, upgradeHandoffEnabled: true }),
+  );
+  await expect(first).resolves.toEqual({ available: false });
+  expect(billing.game?.snapshot()).toEqual({
+    billing: { available: true, plan: "free", balance: "0" },
+    upgradeHandoffEnabled: false,
+  });
+  expect(send).toHaveBeenCalledTimes(4);
+});
+
+it("aborts a superseded Game read and shares the forced result with its callers", async () => {
+  const { options } = fixture({ mountedGame: true });
+  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
+  const delayed = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(gameIdentity("a"))
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce(gameIdentity("a"))
+    .mockResolvedValueOnce(
+      Response.json({ billing: { plan: "plus", balanceUsd: "10" }, upgradeHandoffEnabled: true }),
+    );
+  vi.stubGlobal("fetch", send);
+  const first = billing.getSummary();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  const fresh = await billing.getSummary(true);
+  expect(send.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+  expect(fresh).toEqual({ available: true, plan: "plus", balance: "10" });
+  await expect(first).resolves.toEqual(fresh);
+  delayed.resolve(Response.json({ billing: { plan: "free" } }));
+  await delayed.promise;
+  expect(billing.game?.snapshot().billing).toBe(fresh);
+});
+
+it("forces both mounted Game reads on a Pricing click and checkout return", async () => {
+  const pricing = "/settings/subscription";
+  const { options } = fixture({ mountedGame: true, pricing });
+  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
+  const send = vi.fn<typeof fetch>(async (input) =>
+    String(input).includes("/account/summary")
+      ? gameIdentity("a")
+      : Response.json({ billing: { plan: "free" }, upgradeHandoffEnabled: true }),
+  );
+  vi.stubGlobal("fetch", send);
+  await billing.getSummary();
+  send.mockClear();
+  expect(
+    await billing.openCheckout({ hookId: "header_pricing", url: pricing }, game),
+  ).toMatchObject({ data: { opened: true } });
+  billing.focus();
+  await vi.waitFor(() => expect(options.summaryChanged).toHaveBeenCalledOnce());
+  const forced = [
+    ogsdApi + "/account/summary?refresh=true",
+    ogsdApi + "/account/billing?refresh=true",
+  ];
+  expect(send.mock.calls.map(([url]) => String(url))).toEqual([...forced, ...forced]);
 });
