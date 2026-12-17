@@ -212,7 +212,7 @@ export function createShell(options: ShellOptions): Shell {
     sessions.broadcast("billing@1", "summaryChanged", summary);
   const session: ReturnType<typeof createSession> = createSession({
     desktop,
-    ...(desktop && { onVisible: () => billing.focus() }),
+    ...((desktop || registry.ogsdGame) && { onVisible: () => billing.focus() }),
     mount: registry.mount,
     ogsdGame: registry.ogsdGame,
     product: registry.services?.product,

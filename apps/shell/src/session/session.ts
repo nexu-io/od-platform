@@ -298,7 +298,7 @@ export function createSession(options: SessionOptions) {
       const url = campaignPricingHref({
         desktop: Boolean(options.desktop),
         pricing: options.pricing,
-        authHandoff: !view.dev && view.upgradeHandoff ? api.upgrade : undefined,
+        authHandoff: !view.dev && view.upgradeHandoff !== false ? api.upgrade : undefined,
         locale: options.locale,
         trackingProduct: options.trackingProduct(),
         source: "onetap",
@@ -747,7 +747,7 @@ export function createSession(options: SessionOptions) {
     bindPreview: preview?.bind,
     configured: api.configured,
     canSignIn: api.canSignIn,
-    billingHandoff: () => billingHandoff,
+    billingHandoff: () => (options.ogsdGame ? undefined : billingHandoff),
     intents,
     start,
     dispose() {

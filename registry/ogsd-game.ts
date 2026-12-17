@@ -4,6 +4,7 @@ export const ogsdBase = config.base;
 export const ogsdApi = config.api;
 export const ogsdDual = config.dual;
 
+export const gameSubscription = "/settings/subscription";
 export const gameBillingPath = ogsdApi + "/account/billing";
 
 export function dualGamePath(path: string) {

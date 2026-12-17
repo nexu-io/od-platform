@@ -1,5 +1,5 @@
 import { productionGameShell } from "../../../registry/production-site.ts";
-import { ogsdOrigin, ogsdBase, ogsdApi } from "../../../registry/ogsd-game.ts";
+import { ogsdOrigin, ogsdBase, ogsdApi, gameSubscription } from "../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import type { GatewayOptions } from "./app.ts";
 import type { GatewayRegistry, PublishedRegistry } from "./registry.ts";
@@ -82,7 +82,7 @@ export function separateGame(
     home: ogsdBase,
     ...(registry.defaultLocale && { defaultLocale: registry.defaultLocale }),
     services: { product: ogsdApi, auth: "/auth" },
-    links: { pricing: "/settings/subscription", billingConsole: "/settings/subscription" },
+    links: { pricing: gameSubscription, billingConsole: gameSubscription },
   };
 }
 

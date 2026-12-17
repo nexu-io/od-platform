@@ -168,7 +168,12 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           );
           if (!isRecord(active)) return failure(403);
           return Response.json(
-            { ...owner.value, activeWorkspace: { ...active, role }, upgradeHandoffEnabled: false },
+            {
+              ...owner.value,
+              activeWorkspace: { ...active, role },
+              billing: undefined,
+              upgradeHandoffEnabled: undefined,
+            },
             { headers: { "cache-control": "private, no-store" } },
           );
         }

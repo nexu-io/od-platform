@@ -916,3 +916,19 @@ it.each([
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("Use the dedicated production release CLI");
 });
+
+it("keeps paired production Game identity separate from verified billing", async () => {
+  using temp = tempDirectory("od-paired-handoff-");
+  const { mounted } = await deliveryFixture(temp.path);
+  const data = { billing: { plan: "free", balanceUsd: "8" }, upgradeHandoffEnabled: true };
+  const send = async (req: Request) =>
+    req.url.endsWith("/auth/me") ? identity() : Response.json(data);
+  using fixture = await productionFixture(allRoutes, { ...mounted, fetch: send });
+  const summary = await fixture.read("/api/game/account/summary", gameOnly);
+  expect(summary.status).toBe(200);
+  expect(JSON.parse(summary.body)).not.toHaveProperty("upgradeHandoffEnabled");
+  for (const headers of [gameOnly, signedIn]) {
+    const result = await fixture.read(pairedBilling, headers);
+    expect(JSON.parse(result.body)).toEqual(data);
+  }
+});

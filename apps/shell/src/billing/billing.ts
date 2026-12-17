@@ -1,3 +1,4 @@
+import { gameSubscription } from "../../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import {
   hostErr,
@@ -26,7 +27,8 @@ import type { createSession } from "../session/session.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
 import { checkoutReturn } from "./checkout-return.ts";
-import { billingSummary, billingStatus } from "./summary.ts";
+import { createGameBilling } from "./game.ts";
+import { billingStatus } from "./summary.ts";
 import { billingEvent, entitlementFields } from "./telemetry.ts";
 
 type Product = { name?: string; trackingProduct: string };
@@ -117,14 +119,13 @@ export function createBilling(options: Options) {
   let upgrade: Upgrade | null = null;
   let lastFocus = -Infinity;
 
+  const game = options.ogsdGame
+    ? createGameBilling(session, options.service, options.pairedGame !== false)
+    : undefined;
+
   async function summary(refresh?: boolean) {
     await session.getAccount(refresh);
-    if (options.ogsdGame) {
-      const url = serviceEndpoint(options.service, "account/billing");
-      const result = await requestService(url && refresh ? url + "?refresh=true" : url, {});
-      const raw = result?.ok && (await readResponse(result));
-      return billingSummary(isPlainObject(raw) ? raw.billing : undefined);
-    }
+    if (game) return (await game.read(refresh)).billing;
     return session.snapshot().billing;
   }
 
@@ -260,7 +261,14 @@ export function createBilling(options: Options) {
         "The checkout URL does not belong to a configured billing origin",
       );
     }
-    if (options.ogsdGame && options.pairedGame === false) return hostOk({ opened: false });
+    if (game) {
+      if (options.pairedGame === false) return hostOk({ opened: false });
+      if (
+        links.pricing !== gameSubscription ||
+        (request.url !== undefined && request.url !== gameSubscription)
+      )
+        return hostErr("POLICY_DENIED", "Expected the registered Game subscription page");
+    }
     if (options.exitToBilling) {
       options.exitToBilling();
       return hostOk({ opened: true });
@@ -287,7 +295,7 @@ export function createBilling(options: Options) {
       !openLink &&
       (detachedPricing(product, mode) || campaignSelection.placement === "shell.accountOffer");
     const popup = detached ? reservePricingWindow() : undefined;
-    if (detached && !popup) return hostOk({ opened: false });
+    if (detached && !popup && !game) return hostOk({ opened: false });
 
     function navigate() {
       const campaign = campaigns.resolve(at, product.name, campaignSelection, {
@@ -297,7 +305,9 @@ export function createBilling(options: Options) {
       });
       const useConsole = campaign?.destination === "console";
       const hostedModal = useConsole && campaign.placement === "motion:launchModal";
-      const target = requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl));
+      const target = game
+        ? pricing
+        : (requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl)));
       if (!target) {
         popup?.close();
         return hostOk({ opened: false });
@@ -320,7 +330,11 @@ export function createBilling(options: Options) {
           at,
           attribution: campaign,
           explicit:
-            Boolean(requestedUrl) || useConsole || !pricing || Boolean(customProductPricing),
+            Boolean(game) ||
+            Boolean(requestedUrl) ||
+            useConsole ||
+            !pricing ||
+            Boolean(customProductPricing),
           modalSource: modalSource ?? (hostedModal ? new URL(location.href) : undefined),
         },
       );
@@ -368,11 +382,14 @@ export function createBilling(options: Options) {
       return launched();
     }
 
-    if (options.ogsdGame)
+    if (game)
       return summary(true).then((verified) => {
         const current = session.snapshot().account;
+        const latest = game.snapshot();
         if (
           !verified.available ||
+          verified !== latest.billing ||
+          !latest.upgradeHandoffEnabled ||
           !active() ||
           current.user?.id !== accountId ||
           current.workspace?.id !== workspaceId
@@ -380,6 +397,10 @@ export function createBilling(options: Options) {
           popup?.close();
           return hostOk({ opened: false });
         }
+        if (detached && !popup)
+          return hostErr("EXEC_FAILED", "Could not open the subscription tab", {
+            popupBlocked: true,
+          });
         return navigate();
       });
     const pending = campaigns.refresh();
@@ -500,7 +521,11 @@ export function createBilling(options: Options) {
     )
       return hostErr("INVALID_PARAMS", "Expected a mode, hook id and optional in-app return path");
     const canOpen =
-      request.mode === "guest" ? session.canSignIn : Boolean(links.pricing || links.billingConsole);
+      request.mode === "guest"
+        ? session.canSignIn
+        : game
+          ? game.snapshot().upgradeHandoffEnabled && links.pricing === gameSubscription
+          : Boolean(links.pricing || links.billingConsole);
     if (!canOpen) return hostOk({ opened: false });
     void campaigns.refresh();
     const current = { request, product, entryId: entryIdFor(request.entryId) };
@@ -514,13 +539,19 @@ export function createBilling(options: Options) {
     if (now - lastFocus < 250) return;
     lastFocus = now;
     void checkout.refresh().then((refreshed) => {
-      if (!refreshed) session.revalidate();
+      if (!refreshed) {
+        if (game) void summary(true);
+        else session.revalidate();
+      }
     });
   }
 
   return {
-    verifyCheckout: options.ogsdGame,
-    start: () => checkout.start(!desktop),
+    game,
+    start() {
+      checkout.start(!desktop && !game);
+      game?.start();
+    },
     focus,
     getSummary: summary,
     headerPricingLink,
