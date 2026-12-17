@@ -259,6 +259,7 @@
       "introducedOn": "2026-12-16",
       "files": [
         "apps/gateway/src/app.ts",
+        "apps/gateway/src/client-scope.ts",
         "apps/gateway/src/env.ts",
         "apps/gateway/src/game-full-site-route.ts",
         "apps/gateway/src/game-full-site.ts",
@@ -266,9 +267,11 @@
         "apps/gateway/src/game-oidc.ts",
         "apps/gateway/src/main.ts",
         "apps/gateway/src/motion-mount.ts",
+        "apps/gateway/src/gateway-listener.ts",
         "apps/gateway/src/ogsd-api.ts",
         "apps/gateway/src/ogsd.ts",
         "apps/gateway/src/registry.ts",
+        "apps/gateway/src/request-routes.ts",
         "apps/gateway/src/shell-csp.ts",
         "apps/gateway/src/shell.ts",
         "apps/shell/src/billing/billing.ts",
@@ -287,12 +290,14 @@
         "scripts/check-workflow-permissions.ts",
         "scripts/lib/workflow-guards.ts",
         "scripts/releases/motion-release.ts",
+        "registry/game-test-overlay.json",
+        "registry/game-test-overlay.ts",
         "registry/ogsd-game.json",
         "registry/ogsd-game.ts",
         "registry/ogsd-public.json",
         "registry/release.ts"
       ],
-      "exit": "Remove the default-off OD_OGSD_GAME_MOUNT and its Test-only route, session and delivery adapters after OGSD acceptance and restoration of original Game navigation.",
+      "exit": "Remove the default-off OD_GAME_TEST_OVERLAY after shared Test handback. Retire OD_OGSD_GAME_MOUNT and the shared Test-only route, session and delivery adapters after OGSD acceptance and restoration of original Game navigation.",
       "removeBy": "2027-01-20"
     }
   ]

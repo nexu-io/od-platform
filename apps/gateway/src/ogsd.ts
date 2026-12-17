@@ -1,3 +1,4 @@
+import { overlay } from "../../../registry/game-test-overlay.ts";
 import { productionGameShell } from "../../../registry/production-site.ts";
 import { ogsdOrigin, ogsdBase, ogsdApi, gameSubscription } from "../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
@@ -30,13 +31,22 @@ export function activeOptions(options: GatewayOptions): GatewayOptions {
   return { ...options, registry: active };
 }
 
-export function matchesLaneRegistry(registry: GatewayRegistry) {
+export function gameTestSite(partition: unknown) {
+  return [laneGame, overlay].find((site) => site.partition === partition);
+}
+
+export function matchesSiteRegistry(registry: GatewayRegistry, site: typeof laneGame) {
   const { products, appDelivery, services, sharedSessionCookies } = registry;
   return (
+    (site.partition !== overlay.partition ||
+      (!!services &&
+        !registry.isolatedSessionCookiePrefixes &&
+        !registry.gameCatalogueOwner &&
+        Object.keys(sharedSessionCookies ?? {}).length === 1)) &&
     products.length === 2 &&
-    products.some((p) => p.name === GAME_PRODUCT && p.serviceUrl === laneGame.service) &&
-    products.some((p) => p.name === MOTION_PRODUCT && p.serviceUrl === laneGame.motion) &&
-    registry.gameTestPartition === laneGame.partition &&
+    products.some((p) => p.name === GAME_PRODUCT && p.serviceUrl === site.service) &&
+    products.some((p) => p.name === MOTION_PRODUCT && p.serviceUrl === site.motion) &&
+    registry.gameTestPartition === site.partition &&
     !registry.motionDelivery &&
     appDelivery?.length === 1 &&
     appDelivery[0] === GAME_PRODUCT &&
@@ -49,29 +59,46 @@ export function checkLane(options: GatewayOptions, services: Map<string, string 
   const { mount, registry, shellHeaders } = options;
   if (!mount?.ogsdGame) {
     if (
+      registry.gameTestPartition === overlay.partition ||
+      services.get(MOTION_PRODUCT) === overlay.motion ||
       registry.gameTestPartition === laneGame.partition ||
       services.get(GAME_PRODUCT) === laneGame.service
     )
       throw new Error("OGSD Game mount disabled");
     return;
   }
+  const site = mount.testOverlay ? overlay : laneGame;
+  if (
+    mount.testOverlay &&
+    (options.prFrontendPreview ||
+      options.prPreview ||
+      !options.ogsdTrusted ||
+      options.ogsdTrusted.ingress ||
+      shellHeaders?.preconnectOrigins.length !== 1 ||
+      shellHeaders.preconnectOrigins[0] !== overlay.motionPreview)
+  )
+    throw new Error("Invalid shared Test dependencies");
   if (
     options.deployment !== "test" ||
     options.gameSigning ||
     options.localRouting ||
-    mount.exitOrigin !== ogsdOrigin ||
-    mount.gameService !== laneGame.service ||
-    !matchesLaneRegistry(registry) ||
+    mount.exitOrigin !== (mount.testOverlay ? overlay.origin : ogsdOrigin) ||
+    mount.gameService !== site.service ||
+    !matchesSiteRegistry(registry, site) ||
     shellHeaders?.gameModelOrigin ||
-    shellHeaders?.gameStorageOrigin !== laneGame.storage
+    shellHeaders?.gameStorageOrigin !== site.storage
   )
-    throw new Error("Invalid OGSD Game Test configuration");
+    throw new Error(
+      mount.testOverlay
+        ? "Invalid shared Test configuration"
+        : "Invalid OGSD Game Test configuration",
+    );
   return true;
 }
 
 export function separateGame(
   registry: PublishedRegistry,
-  shellAssetPrefix: string,
+  { shellAssetPrefix, testOverlay }: { shellAssetPrefix: string; testOverlay?: boolean },
 ): PublishedRegistry {
   const products = registry.products.filter(({ name }) => name === GAME_PRODUCT);
   registry.products = registry.products.filter(({ name }) => name !== GAME_PRODUCT);
@@ -79,6 +106,7 @@ export function separateGame(
     products,
     shellAssetPrefix,
     ogsdGame: true,
+    ...(testOverlay && { testOverlay }),
     home: ogsdBase,
     ...(registry.defaultLocale && { defaultLocale: registry.defaultLocale }),
     services: { product: ogsdApi, auth: "/auth" },
@@ -91,5 +119,8 @@ export function productionGameRegistry(
   mode: GatewayOptions["productionGame"],
 ) {
   if (!mode) return registry;
-  return { ...separateGame(registry, productionGameShell), pairedGame: mode === "paired" };
+  return {
+    ...separateGame(registry, { shellAssetPrefix: productionGameShell }),
+    pairedGame: mode === "paired",
+  };
 }

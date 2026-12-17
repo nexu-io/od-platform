@@ -2,7 +2,13 @@
 import { productionOrigin, productionGameShell } from "../../../../registry/production-site.ts";
 import { expect, it, vi } from "vitest";
 import { shellFetch } from "@opendesignai/shell-sdk";
-import { ogsdApi, ogsdBase, ogsdOrigin, ogsdDual } from "../../../../registry/ogsd-game.ts";
+import {
+  ogsdApi,
+  ogsdBase,
+  ogsdOrigin,
+  overlayOrigin,
+  ogsdDual,
+} from "../../../../registry/ogsd-game.ts";
 import { parsePublicRegistry } from "../registry.ts";
 import { createTracking } from "../tracking/tracking.ts";
 import { createMemoryStorage, signedInPayload, stubLocation } from "./session-browser.fixture.ts";
@@ -23,6 +29,11 @@ it("recognizes only an isolated Game document on the lane", () => {
   expect(
     parsePublicRegistry({ ...settings, services: { product: ogsdApi, auth: "/auth/game" } }),
   ).toBeUndefined();
+  const overlay = { ...settings, testOverlay: true };
+  expect(parsePublicRegistry(overlay)).toBeUndefined();
+  vi.stubGlobal("location", new URL(ogsdBase, overlayOrigin));
+  expect(parsePublicRegistry(settings)).toBeUndefined();
+  expect(parsePublicRegistry(overlay)).toMatchObject({ ogsdGame: true, home: ogsdBase });
   vi.stubGlobal("location", new URL("/motion", ogsdOrigin));
   expect(parsePublicRegistry(settings)).toBeUndefined();
 });
@@ -43,6 +54,21 @@ function gameSession() {
     accountChanged() {},
   });
 }
+
+it("restricts shared Test writes and paired billing to the current site", async () => {
+  vi.stubGlobal("location", new URL(ogsdBase, overlayOrigin));
+  const send = vi.fn<typeof fetch>(async () => Response.json(signedInPayload()));
+  vi.stubGlobal("fetch", send);
+  const session = gameSession();
+  bindGameDocument(session, document);
+  await session.getAccount();
+  const path = ogsdApi + "/account/billing";
+  await shellFetch(overlayOrigin + path);
+  expect(String(send.mock.calls.at(-1)?.[0])).toBe(overlayOrigin + ogsdDual + path);
+  expect(new Headers(send.mock.calls.at(-1)?.[1]?.headers).get("x-od-game-user")).toBe("user-1");
+  await shellFetch(ogsdOrigin + path);
+  expect(new Headers(send.mock.calls.at(-1)?.[1]?.headers).has("x-od-game-user")).toBe(false);
+});
 
 const deepLink = "/studios/game/projects/demo/versions/2?from=editor&tab=files#history";
 it.each([

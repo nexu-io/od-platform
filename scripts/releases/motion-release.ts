@@ -1,3 +1,4 @@
+import { overlay } from "../../registry/game-test-overlay.ts";
 import { production } from "../../registry/production-release.ts";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -19,7 +20,7 @@ import {
   type PointerStore,
 } from "../../apps/gateway/src/pointers/model.ts";
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
-import { laneGame, matchesLaneRegistry } from "../../apps/gateway/src/ogsd.ts";
+import { gameTestSite, laneGame, matchesSiteRegistry } from "../../apps/gateway/src/ogsd.ts";
 import { gamePointerApp } from "../../apps/gateway/src/game-mount.ts";
 import { parseRegistry } from "../../apps/gateway/src/registry.ts";
 import {
@@ -147,10 +148,10 @@ async function install(root: string, artifact: string) {
 async function readHostCohort(dirs: string[]) {
   const descriptors = await Promise.all(dirs.map(readHostDirectory));
   if (
-    values["game-test-partition"] === laneGame.partition &&
+    gameTestSite(values["game-test-partition"]) &&
     new Set(descriptors.map(({ sha }) => sha)).size > 1
   )
-    throw new Error("OGSD serving shells must share a host fingerprint and descriptor SHA");
+    throw new Error("Mounted Test serving shells must share a host fingerprint and descriptor SHA");
   const live = descriptors.map(({ host }) => host);
   const retained = await Promise.all((values["retained-host"] ?? []).map(readHostDirectory));
   const assets = new Map<string, string>();
@@ -195,18 +196,19 @@ async function readHostAsset(dir: string, url: string) {
 async function registryForRelease() {
   const registry = parseRegistry(await readFile(required("registry"), "utf8"));
   const partition = values["game-test-partition"];
-  if (
-    partition === laneGame.partition ||
-    registry.gameTestPartition === laneGame.partition ||
-    registry.products.some((p) => p.serviceUrl === laneGame.service)
-  ) {
+  const site =
+    gameTestSite(partition) ??
+    gameTestSite(registry.gameTestPartition) ??
+    (registry.products.some((p) => p.serviceUrl === laneGame.service) ? laneGame : undefined) ??
+    (registry.products.some((p) => p.serviceUrl === overlay.motion) ? overlay : undefined);
+  if (site) {
     if (
       app !== GAME_PRODUCT ||
       values.environment !== "test" ||
-      partition !== laneGame.partition ||
-      !matchesLaneRegistry(registry)
+      partition !== site.partition ||
+      !matchesSiteRegistry(registry, site)
     )
-      throw new Error("OGSD Game release requires the exact Test registry and partition");
+      throw new Error("OGSD or shared Game release requires the exact Test registry and partition");
     if (values.table !== undefined || values.region !== undefined)
       gamePointerApp(app, partition, values.environment, values.table, values.region);
   }
@@ -450,10 +452,7 @@ try {
       break;
     }
     case "status":
-      if (
-        app === GAME_PRODUCT &&
-        (values.registry || values["game-test-partition"] === laneGame.partition)
-      )
+      if (app === GAME_PRODUCT && (values.registry || gameTestSite(values["game-test-partition"])))
         await pointerRegistry();
       console.log(JSON.stringify(await readStatus(), null, 2));
       break;

@@ -5,6 +5,7 @@ import { GAME_FIXTURE_MODULE } from "../../registry/game-fixture.ts";
 import {
   ogsdBase,
   ogsdOrigin,
+  overlayOrigin,
   ogsdDual,
   gameBillingPath,
   ogsdApi,
@@ -178,9 +179,10 @@ test("header Pricing keeps the mounted Game editor and chat deep link in the ori
 
 for (const [origin, prefix] of [
   [ogsdOrigin, motionMount.shellAssetPrefix],
+  [overlayOrigin, motionMount.shellAssetPrefix],
   [productionOrigin, productionGameShell],
 ] as const) {
-  test(`mounted Game follows standalone Motion locale changes and reloads under ${prefix}`, async ({
+  test(`mounted Game follows standalone Motion locale changes and reloads under ${origin}${prefix}`, async ({
     context,
     page,
     request,
@@ -188,7 +190,7 @@ for (const [origin, prefix] of [
     await context.setOffline(true);
     const registry = separateGame(
       { products: [{ name: "game", features: { platformGameFixture: true } }] },
-      prefix,
+      { shellAssetPrefix: prefix, testOverlay: origin === overlayOrigin },
     );
     const document = await renderDocument(
       await readFile(new URL("../../apps/shell/dist/index.html", import.meta.url), "utf8"),

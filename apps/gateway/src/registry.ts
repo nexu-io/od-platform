@@ -3,7 +3,7 @@ import {
   GAME_FIXTURE_FEATURE,
   GAME_FIXTURE_ORIGIN,
 } from "../../../registry/game-fixture.ts";
-import { laneGame } from "./ogsd.ts";
+import { gameTestSite } from "./ogsd.ts";
 import type { MotionMount } from "./motion-mount.ts";
 import { fixedGame, GAME_PARTITION, GAME_TEST_SERVICE } from "./game-mount.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
@@ -193,6 +193,7 @@ export function validateRegistry(value: unknown): string[] {
         problems.push("Game appDelivery requires removal of the Game fixture settings");
     }
   }
+  const site = gameTestSite(value.gameTestPartition);
   if (
     "gameTestPartition" in value &&
     (typeof value.gameTestPartition !== "string" ||
@@ -203,8 +204,8 @@ export function validateRegistry(value: unknown): string[] {
         (entry: unknown) =>
           isObject(entry) &&
           entry.name === GAME_PRODUCT &&
-          (value.gameTestPartition === laneGame.partition
-            ? entry.serviceUrl === laneGame.service
+          (site
+            ? entry.serviceUrl === site.service
             : entry.serviceUrl === GAME_TEST_SERVICE || entry.serviceUrl === fixedGame),
       ))
   )

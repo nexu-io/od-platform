@@ -18,7 +18,7 @@ import { noteGameForward } from "./request-observation.ts";
 type Site = NonNullable<ReturnType<typeof readGameFullSite>>;
 const idleMs = 3_600_000;
 
-function endToEnd(message: IncomingMessage, production = false) {
+function endToEnd(message: IncomingMessage, isolate = false) {
   const skip = new Set([
     "connection",
     "keep-alive",
@@ -35,7 +35,7 @@ function endToEnd(message: IncomingMessage, production = false) {
   const headers: OutgoingHttpHeaders = Object.create(null);
   for (const [key, values] of Object.entries(message.headersDistinct))
     if (!skip.has(key) && values) headers[key] = values;
-  if (production && Array.isArray(headers["set-cookie"]))
+  if (isolate && Array.isArray(headers["set-cookie"]))
     headers["set-cookie"] = headers["set-cookie"].filter((line) => !motionCookie(line));
   return headers;
 }
@@ -79,6 +79,7 @@ export function productionIp(request: IncomingMessage, trusted: ProductionSite["
 }
 
 export function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
+  if (!trusted.ingress) return productionIp(request, [trusted.alb, trusted.cloudflare]);
   if (!inRange(request.socket.remoteAddress, trusted.ingress)) return;
   const forwarded = request.headers["x-forwarded-for"];
   if (typeof forwarded !== "string") return;
@@ -145,7 +146,7 @@ function tunnel(
   peer: Duplex,
   reply: IncomingMessage,
   data: Buffer,
-  production: boolean,
+  isolate: boolean,
 ) {
   peer.on("error", () => client.destroy());
   if (client.destroyed || !client.writable) {
@@ -154,7 +155,7 @@ function tunnel(
   }
   client.once("close", () => peer.destroy());
   peer.once("close", () => client.destroy());
-  const headers = endToEnd(reply, production);
+  const headers = endToEnd(reply, isolate);
   const lines = ["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket"];
   for (const [key, values] of Object.entries(headers))
     for (const value of [values].flat()) lines.push(key + ": " + value);
@@ -171,11 +172,24 @@ export function productionListener(site: ProductionSite, draining: () => boolean
   );
 }
 
+export function overlayProbe(request: IncomingMessage) {
+  return (
+    request.method === "GET" &&
+    (request.url === "/motion/_shell/readyz" || request.url === "/motion/_shell/healthz")
+  );
+}
+
 type Routing = Site | { upstream: URL; mount: Site["mount"]; production: ProductionSite };
 export function gameFullSite(config: Routing, draining: () => boolean) {
   const { upstream, mount } = config;
   const production = "production" in config ? config.production : undefined;
+  const isolate = !!production || !!mount.testOverlay;
   function destinationFor(request: IncomingMessage, upgrade: boolean) {
+    if (mount.testOverlay) {
+      if (!upgrade && overlayProbe(request)) return "shell";
+      if (request.headersDistinct.host?.length !== 1 || request.headers.host !== origin.host)
+        return "invalid";
+    }
     return production
       ? productionRoute(request, production, upgrade)
       : gameFullSiteRoute(request.url ?? "", mount);
@@ -193,7 +207,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     const ip =
       "production" in config
         ? productionIp(request, config.production.trusted)
-        : (clientIp(request, config.trusted) ?? "0.0.0.0");
+        : (clientIp(request, config.trusted) ?? (mount.testOverlay ? undefined : "0.0.0.0"));
     if (!ip || ip === "0.0.0.0") {
       unknownIpTotal++;
       console.warn(JSON.stringify({ event: "game_unknown_client_ip", total: unknownIpTotal }));
@@ -261,7 +275,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       reply = incoming;
       noteGameForward(response, reply);
       response.sendDate = false;
-      response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming, !!production));
+      response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming, isolate));
       response.flushHeaders();
       incoming.pipe(response);
     });
@@ -280,7 +294,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
         reply = incoming;
         response.detachSocket(client);
         record();
-        tunnel(client, head, peer, incoming, data, !!production);
+        tunnel(client, head, peer, incoming, data, isolate);
       });
       outbound.end();
     } else request.pipe(outbound);

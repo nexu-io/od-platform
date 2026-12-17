@@ -1,3 +1,4 @@
+import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
 import { BlockList, isIP } from "node:net";
 import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-machine.ts";
@@ -192,7 +193,9 @@ function readGameOrigin(name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_
 export function readShellHeaders() {
   const gameModelOrigin = readGameOrigin("OD_GAME_MODEL_PREVIEW_ORIGIN");
   const gameStorageOrigin = readGameOrigin("OD_GAME_STORAGE_ORIGIN");
-  const report = process.env.OD_SHELL_CSP_REPORT_ONLY ?? "0";
+  const report =
+    process.env.OD_SHELL_CSP_REPORT_ONLY ??
+    (process.env.OD_GAME_TEST_OVERLAY === "1" && !process.env.OD_CSP_REPORT_ONLY ? "1" : "0");
   if (report !== "0" && report !== "1") throw new Error("OD_SHELL_CSP_REPORT_ONLY must be 0 or 1");
   return {
     ...(gameModelOrigin && { gameModelOrigin }),
@@ -523,6 +526,9 @@ export function readGameSigning() {
 
 export function readMotionMount() {
   // @temporary ogsd-game-mount
+  const cover = process.env.OD_GAME_TEST_OVERLAY;
+  if (cover !== undefined && cover !== "0" && cover !== "1")
+    throw new Error("OD_GAME_TEST_OVERLAY must be 0 or 1");
   const enabled = process.env.OD_OGSD_GAME_MOUNT;
   if (enabled !== undefined && enabled !== "0" && enabled !== "1")
     throw new Error("OD_OGSD_GAME_MOUNT must be 0 or 1");
@@ -537,6 +543,20 @@ export function readMotionMount() {
   const shellAssetPrefix = process.env.OD_SHELL_ASSET_PREFIX;
   const exitOrigin = process.env.OD_EXIT_ORIGIN;
   const gameService = process.env.OD_GAME_SERVICE_URL;
+  if (cover === "1") {
+    if (
+      process.env.OD_DEPLOYMENT_ENV !== "test" ||
+      enabled === "1" ||
+      exitOrigin !== overlay.origin ||
+      gameService !== overlay.service ||
+      process.env.OD_GAME_FULL_SITE_URL !== gameService ||
+      process.env.OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS !== undefined ||
+      process.env.OD_PR_PREVIEW_CONFIG ||
+      process.env.OD_APP_ARCHIVE_PREFIX !== TEST_APP_ARCHIVE_PREFIX ||
+      process.env.OD_POINTER_DDB_ENABLED !== "1"
+    )
+      throw new Error("Invalid shared Test overlay");
+  } else if (exitOrigin === overlay.origin) throw new Error("Shared Test overlay disabled");
   if (![mountBase, servicePrefix, shellAssetPrefix, exitOrigin, gameService].some(Boolean)) return;
   if (
     mountBase !== "/motion" ||
@@ -559,7 +579,8 @@ export function readMotionMount() {
     shellAssetPrefix,
     exitOrigin,
     gameService,
-    ...(enabled === "1" && { ogsdGame: true }),
+    ...((enabled === "1" || cover === "1") && { ogsdGame: true }),
+    ...(cover === "1" && { testOverlay: true }),
   };
 }
 
@@ -586,10 +607,12 @@ export function readGameFullSite(mount: ReturnType<typeof readMotionMount>) {
     upstream,
     mount,
     trusted: {
-      ingress: proxyRanges(
-        "OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS",
-        process.env.OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS,
-      ),
+      ingress: mount.testOverlay
+        ? undefined
+        : proxyRanges(
+            "OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS",
+            process.env.OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS,
+          ),
       alb: proxyRanges("OD_GAME_FULL_SITE_ALB_CIDRS", process.env.OD_GAME_FULL_SITE_ALB_CIDRS),
       cloudflare: proxyRanges(
         "OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS",

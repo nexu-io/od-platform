@@ -9,7 +9,13 @@ import {
   RESERVED_PRODUCT_NAMES,
   type PublicRegistry,
 } from "@opendesignai/contracts";
-import { gameStudioPath, ogsdOrigin, ogsdBase, ogsdApi } from "../../../registry/ogsd-game.ts";
+import {
+  gameStudioPath,
+  ogsdOrigin,
+  overlayOrigin,
+  ogsdBase,
+  ogsdApi,
+} from "../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
@@ -149,7 +155,9 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   if (value.ogsdGame === true) {
     const prod = globalThis.location?.origin === productionOrigin;
     if (
-      (!prod && globalThis.location?.origin !== ogsdOrigin) ||
+      (value.testOverlay === true
+        ? globalThis.location?.origin !== overlayOrigin
+        : !prod && globalThis.location?.origin !== ogsdOrigin) ||
       !(prod ? productionStudio(location.pathname) : gameStudioPath(location.pathname)) ||
       value.shellAssetPrefix !== (prod ? productionGameShell : motionMount.shellAssetPrefix) ||
       registry.products.length !== 1 ||

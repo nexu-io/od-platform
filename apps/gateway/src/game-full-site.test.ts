@@ -13,14 +13,17 @@ import type { AddressInfo } from "node:net";
 import { posix } from "node:path";
 import { buffer, text } from "node:stream/consumers";
 import { gzipSync } from "node:zlib";
-import { getRequestListener } from "@hono/node-server";
+import { overlay } from "../../../registry/game-test-overlay.ts";
+import { gatewayListener } from "./gateway-listener.ts";
+import { parseRegistry } from "./registry.ts";
+import { gatewayRouteContract } from "./request-routes.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { laneOptions, initial, laneShell } from "../../../scripts/lib/ogsd-fixture.ts";
 import { laneGame } from "./ogsd.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
-import { readGameFullSite, readMotionMount } from "./env.ts";
+import { readGameFullSite, readMotionMount, readShellHeaders } from "./env.ts";
 import { gameFullSite } from "./game-full-site.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import { motionServicePath } from "./motion-mount.ts";
@@ -67,21 +70,27 @@ async function fixture(
 ) {
   const game = createServer(handler);
   const upstream = await listen(game);
-  vi.stubEnv("OD_GAME_FULL_SITE_URL", enabled ? upstream.origin : undefined);
-  vi.stubEnv("OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", proxies);
-  vi.stubEnv("OD_GAME_FULL_SITE_ALB_CIDRS", alb);
+  const cover = overrides?.mount?.testOverlay;
+  vi.stubEnv(
+    "OD_GAME_FULL_SITE_URL",
+    cover ? overlay.service : enabled ? upstream.origin : undefined,
+  );
+  vi.stubEnv("OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", cover ? undefined : proxies);
+  vi.stubEnv("OD_GAME_FULL_SITE_ALB_CIDRS", cover ? proxies : alb);
   vi.stubEnv("OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS", cloudflare);
   const config = readGameFullSite(overrides?.mount ?? configuration);
   let draining = false;
-  const site = config && gameFullSite(config, () => draining);
-  const app = createGateway({
-    registry: { products: [{ name: "motion", serviceUrl: "http://motion.internal" }] },
-    mount: configuration,
-    fetch: async (req) => new Response(req.url),
-    ...overrides,
-    ...(overrides && config && { ogsdTrusted: config.trusted }),
-  });
-  const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
+  const site = config && gameFullSite({ ...config, upstream }, () => draining);
+  const handle = gatewayListener(
+    {
+      registry: { products: [{ name: "motion", serviceUrl: "http://motion.internal" }] },
+      mount: configuration,
+      fetch: async (req) => new Response(req.url),
+      ...overrides,
+      ...(overrides && config && { ogsdTrusted: config.trusted }),
+    },
+    false,
+  );
   const gateway = createServer((req, res) => {
     if (observe) observeRequest(req, res, { env: "test" }, undefined);
     if (!site?.handle(req, res)) return handle(req, res);
@@ -95,7 +104,11 @@ async function fixture(
     return request(address, {
       method,
       path,
-      headers: { host: new URL(mount.exitOrigin).host, ...headers },
+      headers: {
+        host: new URL(cover ? overlay.origin : mount.exitOrigin).host,
+        ...(cover && trustedHeaders),
+        ...headers,
+      },
     });
   }
   async function read(path: string, method = "GET", headers: Record<string, string> = {}) {
@@ -719,33 +732,37 @@ it("retains status, redirects, cookie lines, cache validators and wire compressi
   }
 });
 
-it("streams over 100 MiB with backpressure before upload completion", async () => {
-  const first = Promise.withResolvers<void>();
-  const { start } = await fixture((req, res) => {
-    let count = 0;
-    req.on("data", (chunk: Buffer) => {
-      count += chunk.length;
-      first.resolve();
+it.each([false, true])(
+  "streams 101 MiB with backpressure (overlay %s)",
+  async (cover) => {
+    const first = Promise.withResolvers<void>();
+    const { start } = await transport(cover, (req, res) => {
+      let count = 0;
+      req.on("data", (chunk: Buffer) => {
+        count += chunk.length;
+        first.resolve();
+      });
+      req.on("end", () => res.end(String(count)));
     });
-    req.on("end", () => res.end(String(count)));
-  });
-  const upload = start("/upload", "PUT");
-  const result = once(upload, "response");
-  const chunk = Buffer.alloc(1024 * 1024);
-  for (let i = 0; i < 101; i++) {
-    if (!upload.write(chunk)) await once(upload, "drain");
-    if (i === 0) await first.promise;
-  }
-  upload.end();
-  const [response] = (await result) as [IncomingMessage];
-  expect(await text(response)).toBe(String(chunk.length * 101));
-}, 15000);
+    const upload = start("/upload", "PUT");
+    const result = once(upload, "response");
+    const chunk = Buffer.alloc(1024 * 1024);
+    for (let i = 0; i < 101; i++) {
+      if (!upload.write(chunk)) await once(upload, "drain");
+      if (i === 0) await first.promise;
+    }
+    upload.end();
+    const [response] = (await result) as [IncomingMessage];
+    expect(await text(response)).toBe(String(chunk.length * 101));
+  },
+  15000,
+);
 
-it("delivers SSE events independently and cancels upstream on disconnect", async () => {
+it.each([false, true])("streams SSE and cancels on disconnect (overlay %s)", async (cover) => {
   const timeout = vi.spyOn(ClientRequest.prototype, "setTimeout");
   const closed = Promise.withResolvers<void>();
   const next = Promise.withResolvers<ServerResponse>();
-  const { start } = await fixture((_req, res) => {
+  const { start } = await transport(cover, (_req, res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.write("data: first\n\n");
     next.resolve(res);
@@ -919,6 +936,7 @@ it("matches the fourth-generation listener with OGSD Game absent or explicitly o
   vi.stubEnv("OD_EXIT_ORIGIN", mount.exitOrigin);
   for (const value of [undefined, "0"]) {
     vi.stubEnv("OD_OGSD_GAME_MOUNT", value);
+    vi.stubEnv("OD_GAME_TEST_OVERLAY", value);
     const configuration = readMotionMount();
     expect(configuration).toStrictEqual(mount);
     const current = await fixture(reflect, true, false, cidrs, configuration);
@@ -999,4 +1017,279 @@ it("keeps the OGSD document boundary at the listener and forwards trusted runtim
   expect(outgoing?.get("cf-ipcountry")).toBe("US");
   expect((await read(runtime, "GET", { "cf-ipcountry": "US" })).status).toBe(200);
   expect(send.mock.calls[1]?.[0].headers.has("cf-ipcountry")).toBe(false);
+});
+
+const trustedHeaders = {
+  "x-forwarded-for": "198.51.100.9, 192.0.2.10, 203.0.113.7",
+  "cf-connecting-ip": "192.0.2.10",
+  "x-real-ip": "untrusted",
+  "x-forwarded-host": "untrusted",
+};
+
+function overlayOptions() {
+  for (const [name, value] of Object.entries({
+    OD_DEPLOYMENT_ENV: "test",
+    OD_GAME_TEST_OVERLAY: "1",
+    OD_EXIT_ORIGIN: overlay.origin,
+    OD_GAME_SERVICE_URL: overlay.service,
+    OD_GAME_FULL_SITE_URL: overlay.service,
+    OD_GAME_FULL_SITE_ALB_CIDRS: cidrs,
+    OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS: cloudflare,
+    OD_GAME_STORAGE_ORIGIN: overlay.storage,
+    OD_PRECONNECT_ORIGINS: overlay.motionPreview,
+    OD_MOUNT_BASE: mount.mountBase,
+    OD_SERVICE_PREFIX: mount.servicePrefix,
+    OD_SHELL_ASSET_PREFIX: mount.shellAssetPrefix,
+    OD_POINTER_DDB_ENABLED: "1",
+    OD_APP_ARCHIVE_PREFIX: "app-releases/test/",
+  }))
+    vi.stubEnv(name, value);
+  const configuration = readMotionMount()!;
+  const { trusted } = readGameFullSite(configuration)!;
+  return {
+    ...laneOptions,
+    mount: configuration,
+    ogsdTrusted: trusted,
+    shellHeaders: readShellHeaders(),
+    registry: parseRegistry(
+      JSON.stringify({
+        ...laneOptions.registry,
+        products: [
+          { name: "motion", serviceUrl: overlay.motion, features: { diskless: true } },
+          { name: "game", serviceUrl: overlay.service },
+        ],
+        services: { product: "/motion-api", auth: "/auth" },
+        gameTestPartition: overlay.partition,
+      }),
+    ),
+    responseHeaderHosts: new Set([new URL(overlay.origin).host]),
+  };
+}
+
+function transport(cover: boolean, upstream: RequestListener, options?: GatewayOptions) {
+  return fixture(
+    upstream,
+    true,
+    false,
+    cidrs,
+    mount,
+    cover ? (options ?? overlayOptions()) : undefined,
+  );
+}
+
+it("requires explicit shared Test settings and rejects mixed services and partitions", () => {
+  const options = overlayOptions();
+  expect(options.ogsdTrusted.ingress).toBeUndefined();
+  expect(() => createGateway(options)).not.toThrow();
+  for (const [key, value] of [
+    ["OD_GAME_TEST_OVERLAY", undefined],
+    ["OD_GAME_TEST_OVERLAY", "0"],
+    ["OD_GAME_TEST_OVERLAY", "true"],
+    ["OD_OGSD_GAME_MOUNT", "1"],
+    ["OD_DEPLOYMENT_ENV", "prod"],
+    ["OD_EXIT_ORIGIN", mount.exitOrigin],
+    ["OD_GAME_SERVICE_URL", laneGame.service],
+    ["OD_GAME_FULL_SITE_URL", undefined],
+    ["OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", cidrs],
+    ["OD_POINTER_DDB_ENABLED", "0"],
+    ["OD_APP_ARCHIVE_PREFIX", "app-releases/prod/"],
+    ["OD_PR_PREVIEW_CONFIG", "/preview/config.json"],
+  ] as const) {
+    vi.stubEnv(key, value);
+    expect(() => readMotionMount()).toThrow(/overlay|OD_GAME_TEST_OVERLAY/iu);
+    vi.unstubAllEnvs();
+    overlayOptions();
+  }
+  for (const changed of [
+    { mount: laneOptions.mount },
+    { registry: { ...options.registry, gameCatalogueOwner: "game" as const } },
+    { registry: laneOptions.registry },
+    { registry: { ...options.registry, gameTestPartition: "game-mount-1214" } },
+    { registry: { ...options.registry, sharedSessionCookies: { motion: "om_session" } } },
+    { shellHeaders: { ...options.shellHeaders, gameStorageOrigin: laneGame.storage } },
+    { shellHeaders: { ...options.shellHeaders, preconnectOrigins: [laneGame.preview] } },
+  ])
+    expect(() => createGateway({ ...options, ...changed })).toThrow(/OGSD|shared Test/u);
+});
+
+it("accepts only the exact host and direct ALB and Cloudflare chain except local probes", async () => {
+  const upstream = vi.fn<RequestListener>(reflectIp);
+  const { read } = await transport(true, upstream);
+  const probe = { host: "127.0.0.1:8787", "x-forwarded-for": "" };
+  for (const path of ["/motion/_shell/healthz", "/motion/_shell/readyz"])
+    expect((await read(path, "GET", probe)).status).toBe(200);
+  for (const path of ["/", "/motion", ...discovery, "/api/game/games", "/studios/game"]) {
+    for (const invalid of [
+      { host: "apps-test.powerformer.net" },
+      { "cf-connecting-ip": "192.0.2.11" },
+      { "x-forwarded-for": "192.0.2.10, 203.0.113.7, 10.0.0.2" },
+      { "x-forwarded-for": "192.0.2.10, 192.0.2.12" },
+      { "x-forwarded-for": "" },
+    ])
+      expect((await read(path, "GET", invalid)).status).toBe(400);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+  expect(JSON.parse((await read("/readyz")).data.toString())).toEqual(["192.0.2.10", "192.0.2.10"]);
+  const ipv6 = {
+    "x-forwarded-for": "2001:db8::5, 2001:db8:1::2",
+    "cf-connecting-ip": "2001:0db8::5",
+  };
+  expect(JSON.parse((await read("/", "GET", ipv6)).data.toString())).toEqual([
+    "2001:db8::5",
+    "2001:db8::5",
+  ]);
+  const other = await fixture(upstream, true, false, alb, mount, overlayOptions());
+  expect((await other.read("/")).status).toBe(400);
+});
+
+it("keeps the original catalogue session outside fixed Test anonymous routing", async () => {
+  const options = overlayOptions();
+  const services = new Map(options.registry.products.map((p) => [p.name, p.serviceUrl]));
+  expect(gatewayRouteContract(services, false, options).gameCatalogue).toBeUndefined();
+  const { read } = await transport(true, reflect, options);
+  const path = "/cloud-api/games?tag=a&tag=b";
+  const result = await read(path, "GET", { cookie: "om_session=owner; omm_session=peer" });
+  expect(JSON.parse(result.data.toString())).toEqual([path, "om_session=owner", null]);
+});
+
+it("keeps both shared Test shells, discoveries, cookies and signed origins separate", async () => {
+  using dir = tempDirectory("cover-");
+  const { shellDir, fingerprint, version } = await laneShell(dir.path);
+  const pointer = { ...initial, generation: 1, stable: version, hostFingerprint: [fingerprint] };
+  let ticketOrigin = overlay.storage;
+  const send = vi.fn<(request: Request) => Promise<Response>>(async (outbound) => {
+    if (outbound.url.endsWith("/auth/me"))
+      return Response.json({
+        authenticated: true,
+        authMode: "oidc",
+        authMethod: "session_cookie",
+        user: { id: "owner", appUserId: "same" },
+        activeWorkspaceId: "local",
+        workspaces: [{ id: "local", externalWorkspaceId: "shared" }],
+      });
+    if (outbound.url.endsWith("/auth/callback")) {
+      const headers = new Headers();
+      headers.append("Set-Cookie", "omm_session=motion; Path=/");
+      headers.append("Set-Cookie", "om_session=invalid; Path=/");
+      return new Response(null, { headers });
+    }
+    return Response.json({
+      previewOrigin: overlay.preview,
+      uploadUrl: ticketOrigin + "/upload",
+    });
+  });
+  const { read } = await transport(
+    true,
+    (req, res) => {
+      res.setHeader("set-cookie", ["omm_session=invalid", "om_session=game"]);
+      res.end(req.headers.cookie);
+    },
+    {
+      ...overlayOptions(),
+      shellDir,
+      appStore: dir.path,
+      fetch: send,
+      appPointers: new Map([["game", async () => pointer]]),
+    },
+  );
+  const cookie = "om_session=game; omm_session=motion; __Secure-od-motion-id=x";
+  const root = await read("/auth/callback", "GET", { cookie });
+  expect(root.data.toString()).toBe("om_session=game");
+  expect(root.headers["set-cookie"]).toEqual(["om_session=game"]);
+  for (const [path, preview, storage] of [
+    ["/studios/game", overlay.preview, overlay.storage],
+    ["/motion", overlay.motionPreview, overlay.motionStorage],
+  ] as const) {
+    const page = await read(path, "GET", { accept: "text/html" });
+    expect(page.status).toBe(200);
+    const csp = page.headers["content-security-policy-report-only"];
+    expect(csp).toContain("frame-src " + preview);
+    expect(csp).toContain("connect-src 'self' " + storage);
+    expect(csp).not.toMatch(/ogsd|apps-test-preview/u);
+    expect(page.data.toString()).not.toContain(laneGame.preview);
+  }
+  const html = (
+    await read("/studios/game/editor/one", "GET", { accept: "text/html" })
+  ).data.toString();
+  expect(html).toContain(overlay.preview);
+  expect(html).toContain('"testOverlay":true');
+  expect(html).toContain(version);
+  for (const path of discovery) {
+    expect((await read(path, "GET", { cookie })).status).toBe(200);
+    expect(send.mock.calls.at(-1)?.[0].url).toBe(overlay.motion + path);
+    expect(send.mock.calls.at(-1)?.[0].headers.has("cookie")).toBe(false);
+  }
+  const callback = await read("/motion/_svc/auth/callback", "GET", { cookie });
+  expect(callback.headers["set-cookie"]).toEqual([
+    "omm_session=motion; Secure; HttpOnly; SameSite=Lax; Path=/motion",
+  ]);
+  expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("omm_session=motion");
+  const runtime = "/api/game/games/runtime-config";
+  expect((await read(runtime)).status).toBe(200);
+  expect(send.mock.calls.at(-1)?.[0].url).toBe(overlay.service + "/cloud-api/games/runtime-config");
+  send.mockResolvedValueOnce(Response.json({ previewOrigin: laneGame.preview }));
+  expect((await read(runtime)).status).toBe(502);
+  const owner = {
+    cookie,
+    origin: overlay.origin,
+    "x-od-game-user": "owner",
+    "x-od-game-workspace": "local",
+  };
+  const tickets = "/api/game/super-agent/uploads/tickets";
+  expect((await read(tickets, "POST", owner)).status).toBe(200);
+  expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("om_session=game");
+  ticketOrigin = laneGame.storage;
+  expect((await read(tickets, "POST", owner)).status).toBe(502);
+  expect((await read(tickets, "POST", { ...owner, origin: mount.exitOrigin })).status).toBe(403);
+  expect((await read("/motion/_shell/game/api/game/account/billing", "GET", owner)).status).toBe(
+    200,
+  );
+  for (const [outbound] of send.mock.calls) {
+    expect(outbound.headers.get("host")).toBe(new URL(overlay.origin).host);
+    expect(outbound.headers.get("x-real-ip")).toBe("192.0.2.10");
+    expect(outbound.headers.get("x-forwarded-for")).toBe("192.0.2.10");
+  }
+});
+
+it("times out stalled mounted requests without sending them to the original site", async () => {
+  const upstream = vi.fn<RequestListener>(handler);
+  const { read } = await transport(true, upstream, {
+    ...overlayOptions(),
+    upstreamTimeoutMs: 50,
+    fetch: (outbound) =>
+      new Promise((_resolve, reject) => {
+        outbound.signal.addEventListener("abort", () => reject(outbound.signal.reason), {
+          once: true,
+        });
+      }),
+  });
+  for (const path of ["/api/game/games/runtime-config", "/motion/_svc/install.md"])
+    expect((await read(path)).status).toBe(504);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it("upgrades only original Game paths on the overlay and filters both cookie directions", async () => {
+  const { start, read, game } = await transport(true, handler);
+  expect((await read("/motion/_svc/mcp", "GET", upgradeHeaders)).status).toBe(400);
+  expect((await read("/room", "GET", { ...upgradeHeaders, host: "other.invalid" })).status).toBe(
+    400,
+  );
+  game.on("upgrade", (req, socket) => {
+    socket.write(
+      "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSet-Cookie: omm_session=bad\r\n\r\n",
+    );
+    socket.once("data", (data) =>
+      socket.end(req.headers.cookie + ":" + req.headers["x-real-ip"] + ":" + data.toString()),
+    );
+  });
+  const req = start("/room", "GET", {
+    ...upgradeHeaders,
+    cookie: "om_session=game; omm_session=motion",
+  });
+  const upgraded = once(req, "upgrade");
+  req.end();
+  const [reply, socket] = (await upgraded) as [IncomingMessage, import("node:net").Socket];
+  expect(reply.headers["set-cookie"]).toBeUndefined();
+  socket.write("ping");
+  expect(await text(socket)).toBe("om_session=game:192.0.2.10:ping");
 });
