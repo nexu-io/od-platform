@@ -143,6 +143,8 @@ it.each([
   ["/motion/studios/game/play/43", "/studios/game/play/43"],
   ["/motion/settings/account", "/settings/account"],
   ["/motion/community", "/explore/community"],
+  ["/motion/billing", "/settings/subscription"],
+  ["/motion/pricing", "/settings/subscription"],
 ])("replaces the old alias %s once and gives it a non-redirecting return path", (from, to) => {
   const here = from + "?tab=new#top";
   const url = new URL(motionExit(mount, here, here)!);

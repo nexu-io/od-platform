@@ -5,12 +5,13 @@ import {
   type MotionMount,
 } from "../../../../registry/shell-mount.ts";
 
+// The mounted host has no /pricing page, so Pricing lands on the subscription page like Billing.
 function aliasPath(pathname: string) {
   if (!motionExitAliases.test(pathname)) return;
   return pathname
     .slice(motionMount.mountBase.length)
     .replace(/^\/community(?=\/|$)/u, "/explore/community")
-    .replace(/^\/billing(?=\/|$)/u, "/settings/subscription")
+    .replace(/^\/(?:billing|pricing)(?=\/|$)/u, "/settings/subscription")
     .replace(/^\/super-agent(?=\/|$)/u, "/agent");
 }
 
