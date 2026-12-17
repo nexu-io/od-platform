@@ -220,7 +220,7 @@
         "registry/feature-snapshot.ts": "5012f16fe9e4af328f99942676e2be30ffbf67628287bf6388e3cc05aaad3380",
         "registry/feature-tree-types.ts": "8d0e3bb472e251744cef718affe63bab9dc6802748d6009f2ed80595d0a21759",
         "registry/feature-tree.json": "3bfa037154b6f741606e7633e2f77b7e6562be1257b4eaae109c4f0e65bdadde",
-        "registry/game-fixture.json": "8a3b19b7230115bc334fab1894ebb5bec61dec011980e6f15e6014808d1d4569",
+        "registry/game-fixture.json": "38f8ed51f7ca84938188826b97eeeed6fbcadd0dbe856969a312c18acde8405d",
         "registry/game-fixture.ts": "48104e675fc729bdda13186574df0786c94dceac95e718d068d8e874c0f6a1ac",
         "registry/game-mount.json": "b6e081038bc2655ac11d2fbfa9ffa7a8d5938b3413b226c4bf19a71611f535ff",
         "registry/game-routing.ts": "471d43ef78b6e8e5d3aa6c3d66bbd5f7fffb70965357e6f206934dab71696dc4",

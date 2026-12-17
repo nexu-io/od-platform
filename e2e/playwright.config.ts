@@ -79,7 +79,13 @@ export default defineConfig({
     },
     {
       name: "game-fixture",
-      use: { baseURL: `http://127.0.0.1:${port.fixture}` },
+      use: {
+        baseURL: `http://127.0.0.1:${port.fixture}`,
+        launchOptions: {
+          ...(chromePath && { executablePath: chromePath }),
+          ignoreDefaultArgs: ["--disable-popup-blocking"],
+        },
+      },
       testMatch: /game-fixture\.spec/,
     },
   ],

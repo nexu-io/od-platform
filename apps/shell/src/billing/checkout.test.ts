@@ -1120,3 +1120,50 @@ it("forces both mounted Game reads on a Pricing click and checkout return", asyn
   ];
   expect(send.mock.calls.map(([url]) => String(url))).toEqual([...forced, ...forced]);
 });
+
+it.each([true, false])(
+  "reserves a tab synchronously and only falls back for an active Game checkout (isActive %s)",
+  async (isActive) => {
+    const pricing = "/settings/subscription";
+    const { options, open, assign, track } = fixture({ pricing });
+    const exitToBilling = vi.fn<(onNavigated?: () => void) => void>();
+    const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true, exitToBilling });
+    const send = vi.fn<typeof fetch>(async () =>
+      Response.json({ billing: { plan: "free" }, upgradeHandoffEnabled: true }),
+    );
+    vi.stubGlobal("fetch", send);
+    open.mockReturnValue(null);
+    const result = billing.openCheckout({ hookId: "failure_card_topup" }, game, () => isActive);
+    expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+    expect(exitToBilling).not.toHaveBeenCalled();
+    await expect(result).resolves.toMatchObject({ data: { opened: isActive } });
+    expect(send).toHaveBeenCalledOnce();
+    expect(exitToBilling).toHaveBeenCalledTimes(isActive ? 1 : 0);
+    expect(assign).not.toHaveBeenCalled();
+    expect(track).not.toHaveBeenCalled();
+    exitToBilling.mock.calls[0]?.[0]?.();
+    expect(track).toHaveBeenCalledTimes(isActive ? 1 : 0);
+  },
+);
+
+it.each(["closed", "inaccessible"])(
+  "offers a verified Game link if the reserved tab becomes %s without forcing the editor to leave",
+  async (reason) => {
+    const { options, popup, link, assign } = fixture({ pricing: "/settings/subscription" });
+    const exitToBilling = vi.fn<() => void>();
+    const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true, exitToBilling });
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ billing: { plan: "free" }, upgradeHandoffEnabled: true }),
+    );
+    const pending = billing.openCheckout({ hookId: "failure_card_topup" }, game);
+    if (reason === "closed") popup.closed = true;
+    else
+      link.click.mockImplementation(() => {
+        throw new DOMException("Blocked", "SecurityError");
+      });
+    expect(await pending).toMatchObject({ data: { opened: false } });
+    expect(billing.game?.snapshot().popupBlocked).toBe(true);
+    expect(exitToBilling).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+  },
+);
