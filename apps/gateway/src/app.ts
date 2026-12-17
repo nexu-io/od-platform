@@ -10,7 +10,7 @@ import {
 import { ogsdApiHandler } from "./ogsd-api.ts";
 import { activeOptions, checkLane, separateGame, productionGameRegistry } from "./ogsd.ts";
 import { ogsdDual, ogsdApi, ogsdBase } from "../../../registry/ogsd-game.ts";
-import { gameOidc } from "./game-oidc.ts";
+import { gameOidc, readFixedCatalogue } from "./game-oidc.ts";
 import { gameCookiePrefix } from "./game-oidc-cookies.ts";
 import { mountedGame, gamePath } from "./game-session.ts";
 import type { readGameCloudflare, readGameSigning, readMotionEditorPreload } from "./env.ts";
@@ -37,7 +37,7 @@ import {
   type DesignTestAccess,
 } from "./design-test.ts";
 import { GAME_PRODUCT, GAME_AUTH_PREFIX, isGameAuthPath } from "../../../registry/game-routing.ts";
-import { GAME_CATALOGUE_ROUTE, isGameCatalogueRead } from "./game-catalogue.ts";
+import { GAME_CATALOGUE_ROUTE } from "./game-catalogue.ts";
 import { GAME_FIXTURE_MODULE, GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
 import {
   gameFixtureEnabled,
@@ -226,7 +226,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
         !!lane || !!productionGame,
       ),
     );
-  const routeContract = gatewayRouteContract(services, fixtureEnabled, registry.gameCatalogueOwner);
+  const routeContract = gatewayRouteContract(services, fixtureEnabled, options);
   const observation = options.deployment === "test" ? options.testSessionObservation : undefined;
   const controller =
     options.deployment === "test" && options.visitorConsent?.shared
@@ -385,7 +385,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       }
     : publicRegistry;
   const catalogueRead = (c: Context<GatewayEnv>) =>
-    routeContract.gameCatalogue && isGameCatalogueRead(c.req.method, new URL(c.req.url).pathname);
+    routeContract.gameCatalogue?.matches(c.req.method, new URL(c.req.url).pathname);
   const isPageNavigation = (c: Context<GatewayEnv>) =>
     !!options.shellDir &&
     c.req.method === "GET" &&
@@ -574,7 +574,6 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
     }
     return c.json(document);
   });
-
   async function forward(c: Context<GatewayEnv>, product: string | undefined): Promise<Response> {
     if (!product) return c.json({ error: "product_disabled" }, 404, NO_STORE);
     const serviceUrl = services.get(product);
@@ -584,12 +583,14 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
     noteGatewayRoute(c, undefined, product);
     if (fixtureEnabled && product === GAME_PRODUCT && serviceUrl === GAME_FIXTURE_ORIGIN)
       return gameFixtureResponse(c.req.raw);
+    const catalogue = product === GAME_PRODUCT && catalogueRead(c);
+    if (catalogue && routeContract.gameCatalogue?.anonymous)
+      return readFixedCatalogue(c, serviceUrl, fetchMcp, timeoutMs);
     if (product === GAME_PRODUCT && registry.gameTestPartition) return game(c);
     noteProxyTarget(c, product);
     const allowedSharedCookie = sharedSessionCookies.get(product);
     const isolatedPrefix = isolatedCookies.get(product);
     const incoming = new URL(c.req.url);
-    const catalogue = product === GAME_PRODUCT && catalogueRead(c);
     const permitsIsolatedCookie = (pair: string) => {
       const name = cookieName(pair);
       if (catalogue && !isolatedPrefix) return pair.includes("=") && name === allowedSharedCookie;
@@ -686,7 +687,6 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
     response.headers.delete(RELEASE_HEADER);
     return response;
   }
-
   if (productionGame) app.all(ogsdApi + "/*", game);
   if (lane || productionGame === "paired") app.all(ogsdDual + ogsdApi + "/*", game);
   if (routeContract.gameCatalogue)

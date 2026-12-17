@@ -12,7 +12,7 @@ import { ogsdApi, ogsdDual } from "../../../registry/ogsd-game.ts";
 import { serviceEndpoint } from "../../../registry/service-endpoint.ts";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
 import { isGameLocale } from "./game-oidc-routes.ts";
-import { isGameCatalogueRead } from "./game-catalogue.ts";
+import { isFixedCatalogueRead, isGameCatalogueRead } from "./game-catalogue.ts";
 import { isDesignTestHost } from "./design-test.ts";
 
 const HSTS = "Strict-Transport-Security";
@@ -99,6 +99,7 @@ function responsePolicy(
     path.startsWith("/__od/") && headers.get("Cache-Control") === IMMUTABLE_ASSET_CACHE;
   const api =
     isGameCatalogueRead(method, url.pathname) ||
+    isFixedCatalogueRead(method, url.pathname) ||
     (API.test(path) && !release) ||
     mime === "text/event-stream";
   const sensitive = preview || identity || headers.has("Set-Cookie") || Boolean(url.search);

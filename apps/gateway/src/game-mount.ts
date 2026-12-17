@@ -1,3 +1,4 @@
+import { isFixedCatalogueRead } from "./game-catalogue.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 
@@ -76,7 +77,11 @@ function publicTarget(incoming: URL) {
   }
   const path = publicPaths.get(pathname);
   if (!path) return;
-  const target = new URL(path, GAME_TEST_SERVICE);
+  return pagedTarget(incoming, path, GAME_TEST_SERVICE);
+}
+
+function pagedTarget({ searchParams }: URL, path: string, service: string) {
+  const target = new URL(path, service);
   for (const name of ["limit", "offset", "cursor", "locale", "category", "sort"]) {
     const value = searchParams.get(name);
     if (value !== null) target.searchParams.set(name, value);
@@ -111,10 +116,14 @@ export async function readTestGame(
   upstream: (request: Request) => Promise<Response>,
   timeout: number,
   observe: { start(): void; finish(result: Response | null): void },
+  catalogue?: { service: string; headers: Headers },
 ) {
   const incoming = new URL(request.url);
   const headers = { "Cache-Control": "no-store" };
-  const target = request.method === "GET" && publicTarget(incoming);
+  const target = catalogue
+    ? isFixedCatalogueRead(request.method, incoming.pathname) &&
+      pagedTarget(incoming, incoming.pathname, catalogue.service)
+    : request.method === "GET" && publicTarget(incoming);
   if (!target) return new Response(null, { status: 404, headers });
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), timeout);
@@ -122,7 +131,8 @@ export async function readTestGame(
   try {
     const result = await upstream(
       new Request(target, {
-        headers: { Accept: "application/json" },
+        method: request.method,
+        headers: catalogue?.headers ?? { Accept: "application/json" },
         redirect: "manual",
         signal: AbortSignal.any([request.signal, deadline.signal]),
       }),

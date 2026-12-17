@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { fixedGame } from "./game-mount.ts";
+import { fixedGame, readTestGame } from "./game-mount.ts";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
 import session from "../../../registry/game-session.json" with { type: "json" };
@@ -224,6 +224,40 @@ async function relay(
   }
 }
 
+type GameContext = Context<{ Bindings: HttpBindings }>;
+
+function ingressError(c: GameContext) {
+  const incoming = c.env?.incoming;
+  if (
+    incoming &&
+    (!trustedTransport(incoming, c.req.raw) ||
+      incoming.headersDistinct.host?.[0] !== testHost ||
+      ["host", "cookie", "origin", "sec-fetch-site", "x-forwarded-proto"].some(
+        (key) => (incoming.headersDistinct[key]?.length ?? 0) > 1,
+      ))
+  )
+    return failure(403);
+  const rawPath = incoming?.url?.split("?", 1)[0];
+  if (rawPath && rawPath !== new URL(c.req.url).pathname) return failure(404);
+}
+
+export function readFixedCatalogue(c: GameContext, service: string, send: Send, timeout: number) {
+  const error = ingressError(c);
+  if (error) return error;
+  if (!isDesignTestHost(c.req.raw)) return failure(404);
+  if (c.req.header("x-od-game-assertion") !== undefined) return failure(400);
+  return readTestGame(
+    c.req.raw,
+    send,
+    timeout,
+    {
+      start: () => noteProxyTarget(c, GAME_PRODUCT),
+      finish: (result) => noteUpstreamResponse(c, result),
+    },
+    { service, headers: upstreamHeaders("") },
+  );
+}
+
 export function gameOidc(options: GatewayOptions, timeout: number) {
   const { registry } = options;
   const service = (name: string) =>
@@ -239,19 +273,9 @@ export function gameOidc(options: GatewayOptions, timeout: number) {
     registry.sharedSessionCookies?.motion !== sessionName
   )
     throw new Error("Game OIDC requires unsigned fixed Test delivery and Motion");
-  return async (c: Context<{ Bindings: HttpBindings }>) => {
-    const incoming = c.env?.incoming;
-    if (
-      incoming &&
-      (!trustedTransport(incoming, c.req.raw) ||
-        incoming.headersDistinct.host?.[0] !== testHost ||
-        ["host", "cookie", "origin", "sec-fetch-site", "x-forwarded-proto"].some(
-          (key) => (incoming.headersDistinct[key]?.length ?? 0) > 1,
-        ))
-    )
-      return failure(403);
-    const rawPath = incoming?.url?.split("?", 1)[0];
-    if (rawPath && rawPath !== new URL(c.req.url).pathname) return failure(404);
+  return async (c: GameContext) => {
+    const error = ingressError(c);
+    if (error) return error;
     noteProxyTarget(c, GAME_PRODUCT);
 
     const result = await relay(
@@ -259,7 +283,7 @@ export function gameOidc(options: GatewayOptions, timeout: number) {
       upstream,
       options.fetch ?? fetchWithHost,
       timeout,
-      gameCountry(incoming, options.gameCloudflare),
+      gameCountry(c.env?.incoming, options.gameCloudflare),
     );
     noteUpstreamResponse(c, result);
     return result;
