@@ -237,6 +237,9 @@ it.each([200, 401, 403, 503])(
       );
       expect(header.textContent?.includes("$9.00")).toBe(status === 200);
       expect(header.textContent?.includes("Pricing")).toBe(status === 200);
+      await act(() => shell.session.signOut());
+      expect(shell.session.snapshot().account.state).toBe("signed-out");
+      expect(header.querySelector('[role="alert"]')).toBeNull();
     } finally {
       await dispose();
     }
@@ -288,6 +291,55 @@ it("keeps ordinary Game pricing independent from mounted billing", async () => {
     const link = container.querySelector('header a[target="_blank"]');
     expect(link?.textContent).toBe("Pricing");
     expect(link?.getAttribute("href")).toMatch(/^https:\/\/pricing\.example\.test\/pricing\//u);
+  } finally {
+    await dispose();
+  }
+});
+
+it("revalidates Game on focus without forcing billing, preserves transient failures and handles expiry", async () => {
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(signedInPayload()))
+    .mockResolvedValueOnce(
+      Response.json({ billing: { plan: "free", balanceUsd: "7" }, upgradeHandoffEnabled: true }),
+    );
+  vi.stubGlobal("fetch", send);
+  const { shell, container, render, dispose } = setup("/studios/game", gameSettings);
+  try {
+    await shell.billing.getSummary();
+    await render();
+    const header = container.querySelector("header")!;
+    const focus = async (elapsed: number, response: Response, billing?: Response) => {
+      now += elapsed;
+      send.mockClear().mockResolvedValueOnce(response);
+      if (billing) send.mockResolvedValueOnce(billing);
+      await act(async () => shell.billing.focus());
+      const urls = [ogsdApi + "/account/summary"];
+      if (billing) urls.push(ogsdApi + "/account/billing");
+      expect(send.mock.calls.map(([url]) => String(url))).toEqual(urls);
+    };
+    await focus(300, Response.json(signedInPayload()));
+    await focus(300, Response.json(signedInPayload()));
+    await focus(60_000, new Response(null, { status: 503 }));
+    expect(shell.session.snapshot().account.state).toBe("signed-in");
+    expect(header.textContent).toContain("$7.00");
+    await focus(300, Response.json(signedInPayload()), new Response(null, { status: 503 }));
+    expect(header.textContent).toContain("$7.00");
+    await focus(
+      60_000,
+      Response.json(signedInPayload()),
+      Response.json({
+        billing: { plan: "free", balanceUsd: "5" },
+        upgradeHandoffEnabled: true,
+      }),
+    );
+    expect(header.textContent).toContain("$5.00");
+    await focus(300, new Response(null, { status: 401 }));
+    expect(shell.session.snapshot().account.state).toBe("reauth-required");
+    expect(header.textContent).not.toContain("$5.00");
+    expect(header.textContent).toContain("Your session has expired.");
   } finally {
     await dispose();
   }

@@ -539,10 +539,7 @@ export function createBilling(options: Options) {
     if (now - lastFocus < 250) return;
     lastFocus = now;
     void checkout.refresh().then((refreshed) => {
-      if (!refreshed) {
-        if (game) void summary(true);
-        else session.revalidate();
-      }
+      if (!refreshed) session.revalidate();
     });
   }
 

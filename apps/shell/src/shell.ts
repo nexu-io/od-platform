@@ -213,6 +213,7 @@ export function createShell(options: ShellOptions): Shell {
   const session: ReturnType<typeof createSession> = createSession({
     desktop,
     ...((desktop || registry.ogsdGame) && { onVisible: () => billing.focus() }),
+    ...(registry.ogsdGame && { onRevalidated: () => billing.game?.revalidate() }),
     mount: registry.mount,
     ogsdGame: registry.ogsdGame,
     product: registry.services?.product,

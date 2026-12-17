@@ -44,6 +44,7 @@ type SessionOptions = {
   mount?: MotionMount | undefined;
   desktop?: DesktopHost | undefined;
   onVisible?(): void;
+  onRevalidated?(): void;
   product: string | undefined;
   auth: string | undefined;
   pricing: string | undefined;
@@ -387,6 +388,7 @@ export function createSession(options: SessionOptions) {
           ? localChange
           : undefined;
       publish(next, confirmedChange, fromPeer);
+      if (refresh === "revalidate" && next.account.state === "signed-in") options.onRevalidated?.();
       if (!fromPeer && confirmedChange === "login" && next.account.state === "signed-in")
         announce(confirmedChange);
       if (

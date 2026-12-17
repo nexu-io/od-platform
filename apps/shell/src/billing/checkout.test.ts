@@ -1072,3 +1072,51 @@ it("joins the header and SDK reads and discards an old workspace response", asyn
   });
   expect(send).toHaveBeenCalledTimes(4);
 });
+
+it("aborts a superseded Game read and shares the forced result with its callers", async () => {
+  const { options } = fixture({ mountedGame: true });
+  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
+  const delayed = Promise.withResolvers<Response>();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(gameIdentity("a"))
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce(gameIdentity("a"))
+    .mockResolvedValueOnce(
+      Response.json({ billing: { plan: "plus", balanceUsd: "10" }, upgradeHandoffEnabled: true }),
+    );
+  vi.stubGlobal("fetch", send);
+  const first = billing.getSummary();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  const fresh = await billing.getSummary(true);
+  expect(send.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+  expect(fresh).toEqual({ available: true, plan: "plus", balance: "10" });
+  await expect(first).resolves.toEqual(fresh);
+  delayed.resolve(Response.json({ billing: { plan: "free" } }));
+  await delayed.promise;
+  expect(billing.game?.snapshot().billing).toBe(fresh);
+});
+
+it("forces both mounted Game reads on a Pricing click and checkout return", async () => {
+  const pricing = "/settings/subscription";
+  const { options } = fixture({ mountedGame: true, pricing });
+  const billing = createBilling({ ...options, service: ogsdApi, ogsdGame: true });
+  const send = vi.fn<typeof fetch>(async (input) =>
+    String(input).includes("/account/summary")
+      ? gameIdentity("a")
+      : Response.json({ billing: { plan: "free" }, upgradeHandoffEnabled: true }),
+  );
+  vi.stubGlobal("fetch", send);
+  await billing.getSummary();
+  send.mockClear();
+  expect(
+    await billing.openCheckout({ hookId: "header_pricing", url: pricing }, game),
+  ).toMatchObject({ data: { opened: true } });
+  billing.focus();
+  await vi.waitFor(() => expect(options.summaryChanged).toHaveBeenCalledOnce());
+  const forced = [
+    ogsdApi + "/account/summary?refresh=true",
+    ogsdApi + "/account/billing?refresh=true",
+  ];
+  expect(send.mock.calls.map(([url]) => String(url))).toEqual([...forced, ...forced]);
+});
