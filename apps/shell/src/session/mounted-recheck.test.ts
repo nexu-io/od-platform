@@ -5,9 +5,9 @@ import { browserStorage, createPersistence } from "../storage/persistence.ts";
 import { createTracking } from "../tracking/tracking.ts";
 import { setupBroadcastBus, signedInPayload } from "./session-browser.fixture.ts";
 import { createSession } from "./session.ts";
-import { changeKey } from "./startup-session.ts";
+import { changeKey, optOut } from "./startup-session.ts";
 
-async function editor() {
+async function editor(href = () => "/motion/editor/42") {
   browserStorage("local").clear();
   browserStorage("session").clear();
   const bus = setupBroadcastBus();
@@ -29,7 +29,7 @@ async function editor() {
     tracking: createTracking(product, storage),
     trackingProduct: () => "motion",
     track: async () => undefined,
-    href: () => "/motion/editor/42",
+    href,
     accountChanged() {},
   });
   onTestFinished(() => session.dispose());
@@ -42,16 +42,21 @@ async function editor() {
   const changed = vi.fn<() => void>();
   session.subscribe(changed);
   send.mockClear();
-  function notify(key: string) {
-    browserStorage("local").setItem(
-      key,
-      JSON.stringify({ revision: crypto.randomUUID(), signedOut: false }),
-    );
-    const listener = listen.mock.calls.find(([event]) => event === "storage")?.[1];
-    if (typeof listener !== "function") throw new Error("Missing storage listener");
-    listener(new StorageEvent("storage", { key }));
+  function emit(event: Event) {
+    const listener = listen.mock.calls.find(([name]) => name === event.type)?.[1];
+    if (typeof listener !== "function") throw new Error("Missing " + event.type);
+    listener(event);
   }
-  return { session, send, confirmed, binding, changed, notify, stop, bus };
+  function notify(
+    key: string,
+    newValue: string | null = JSON.stringify({ revision: crypto.randomUUID(), signedOut: false }),
+  ) {
+    const local = browserStorage("local");
+    if (newValue === null) local.removeItem(key);
+    else local.setItem(key, newValue);
+    emit(new StorageEvent("storage", { key, newValue }));
+  }
+  return { session, send, confirmed, binding, changed, notify, stop, bus, storage, emit };
 }
 
 const unavailable = { status: 503, code: "unavailable" };
@@ -182,5 +187,231 @@ it("does not deliver a stale confirmation to a later mount", async () => {
   probe.resolve(Response.json({ state: "matched" }));
   await session.getAccount();
   expect(next).not.toHaveBeenCalled();
+  expect(confirmed).not.toHaveBeenCalled();
+});
+
+it.each(["retry", "focus", "peer"])(
+  "forces a fresh summary after a failed probe on %s",
+  async (trigger) => {
+    const { session, send, notify, emit } = await editor();
+    vi.useFakeTimers();
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    if (trigger === "peer") notify(changeKey);
+    else await session.reportAuthFailure(unavailable);
+    await session.getAccount();
+    if (trigger === "focus") emit(new Event("focus"));
+    else await vi.advanceTimersByTimeAsync(1000);
+    await session.getAccount();
+    expect(send.mock.calls[2]?.[0]).toContain("account/summary?refresh=true");
+  },
+);
+
+it.each(["logout", "generation", "stamp"])(
+  "locks on focus after missing a peer %s followed by login",
+  async (cause) => {
+    const { session, storage, send, emit } = await editor();
+    const stamp = cause === "generation" ? "0" : "42";
+    if (cause !== "logout")
+      storage.set(
+        "auth.intent-generation",
+        JSON.stringify({ revision: "rotated", before: "0", after: "42" }),
+      );
+    if (cause === "stamp") {
+      await session.getAccount(true);
+      send.mockClear();
+    }
+    if (stamp !== "0") storage.set("auth.logout-sync", stamp);
+    storage.set(
+      "auth.sync",
+      JSON.stringify({ type: "login", revision: "replacement", at: 43, logoutStamp: stamp }),
+    );
+    browserStorage("local").setItem(
+      changeKey,
+      JSON.stringify({ revision: "replacement", signedOut: false }),
+    );
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    emit(new Event("focus"));
+    expect(session.snapshot()).toMatchObject({ loading: true, pair: undefined });
+    await session.getAccount();
+    expect(session.snapshot().pair).toBe("unavailable");
+  },
+);
+
+it.each(["session", "summary", "revision", "opt-out"])(
+  "locks immediately when the %s boundary changes mid-probe",
+  async (source) => {
+    const { session, storage, send, confirmed } = await editor();
+    const probe = Promise.withResolvers<Response>();
+    if (source === "summary") send.mockImplementationOnce(matched);
+    send.mockImplementationOnce(() => probe.promise);
+    await session.reportAuthFailure(unavailable);
+    const pending = session.getAccount();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(source === "summary" ? 3 : 1));
+    if (source === "revision")
+      browserStorage("local").setItem(
+        changeKey,
+        JSON.stringify({ revision: "signed-out", signedOut: true }),
+      );
+    else if (source === "opt-out") browserStorage("local").setItem(optOut, "1");
+    else storage.set("auth.logout-sync", "42");
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    probe.resolve(source === "summary" ? Response.json(signedInPayload()) : await matched());
+    expect((await pending).state).toBe("unavailable");
+    expect(session.snapshot().pair).not.toBe("matched");
+    expect(confirmed).not.toHaveBeenCalled();
+    await session.getAccount();
+    expect(session.snapshot().pair).toBe("unavailable");
+  },
+);
+
+it("checks for missed logout before a delayed retry", async () => {
+  const { session, storage, send } = await editor();
+  vi.useFakeTimers();
+  send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await session.reportAuthFailure(unavailable);
+  await session.getAccount();
+  storage.set("auth.logout-sync", "42");
+  const probe = Promise.withResolvers<Response>();
+  send.mockImplementationOnce(() => probe.promise);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(session.snapshot()).toMatchObject({ loading: true, pair: undefined });
+  probe.resolve(Response.json({ state: "game_signed_out" }));
+  await session.getAccount();
+});
+
+it.each([
+  "{",
+  "{}",
+  '{"signedOut":false}',
+  '{"revision":"r"}',
+  '{"revision":"","signedOut":false}',
+  '{"revision":"  ","signedOut":false}',
+  null,
+])("locks on an untrusted account revision %s", async (value) => {
+  const { session, notify } = await editor();
+  notify(changeKey);
+  await session.getAccount();
+  notify(changeKey, value);
+  expect(session.snapshot()).toMatchObject({ loading: true, pair: undefined });
+  await session.getAccount();
+});
+
+it("rechecks an opt-in in place and locks immediately on opt-out", async () => {
+  const { session, notify, changed, send } = await editor();
+  notify(optOut, null);
+  expect(changed).not.toHaveBeenCalled();
+  await session.getAccount();
+  expect(send).toHaveBeenCalledTimes(3);
+  notify(optOut, "1");
+  expect(session.snapshot()).toMatchObject({ loading: true, pair: undefined });
+  await session.getAccount();
+});
+
+it.each([
+  [401, "game_signed_out"],
+  [401, "motion_signed_out"],
+  [403, "project_unavailable"],
+  [404, "project_unavailable"],
+  [410, "project_unavailable"],
+] as const)("retires the paused editor after preview HTTP %i (%s)", async (status, state) => {
+  const { session, send, confirmed } = await editor();
+  send
+    .mockImplementationOnce(matched)
+    .mockResolvedValueOnce(Response.json(signedInPayload()))
+    .mockResolvedValueOnce(Response.json({ state }, { status }));
+  await session.reportAuthFailure(unavailable);
+  const account = await session.getAccount();
+  expect(session.snapshot().pair).toBe(state);
+  expect(account.state).toBe(status === 401 ? "signed-out" : "signed-in");
+  expect(confirmed).not.toHaveBeenCalled();
+});
+
+it("honors host sign-out while checking the new project after navigation", async () => {
+  let href = "/motion/editor/42";
+  const { session, send } = await editor(() => href);
+  send
+    .mockImplementationOnce(matched)
+    .mockResolvedValueOnce(Response.json(signedInPayload()))
+    .mockImplementationOnce(async () => {
+      href = "/motion/editor/43";
+      return Response.json({ ok: true, projectId: "42" });
+    })
+    .mockResolvedValueOnce(Response.json({ state: "game_signed_out" }, { status: 401 }));
+  await session.reportAuthFailure(unavailable);
+  await session.getAccount();
+  expect(session.snapshot()).toMatchObject({
+    pair: "game_signed_out",
+    account: { state: "signed-out" },
+  });
+});
+
+it("shares a forced check for simultaneous reports but restarts on a new revision", async () => {
+  const { session, send, notify, confirmed } = await editor();
+  const probe = Promise.withResolvers<Response>();
+  send.mockImplementationOnce(() => probe.promise);
+  await Promise.all([
+    session.reportAuthFailure(unavailable),
+    session.reportAuthFailure(unavailable),
+  ]);
+  expect(send).toHaveBeenCalledOnce();
+  notify(changeKey);
+  expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  probe.resolve(await matched());
+  await session.getAccount();
+  expect(confirmed).toHaveBeenCalledOnce();
+});
+
+it.each(["dispose", "invalidate", "signOut"])(
+  "caps backoff at 30s and clears retries on %s",
+  async (action) => {
+    const { session, send } = await editor();
+    vi.useFakeTimers();
+    send.mockImplementation(async () => new Response(null, { status: 503 }));
+    await session.reportAuthFailure(unavailable);
+    await session.getAccount();
+    for (const delay of [1, 2, 4, 8, 16, 30, 30]) {
+      const calls = send.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(delay * 1000 - 1);
+      expect(send).toHaveBeenCalledTimes(calls);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(send).toHaveBeenCalledTimes(calls + 1);
+    }
+    if (action === "dispose") session.dispose();
+    else if (action === "invalidate") await session.reportAuthFailure({ status: 401 });
+    else await session.signOut();
+    expect(vi.getTimerCount()).toBe(0);
+    const count = send.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(send).toHaveBeenCalledTimes(count);
+  },
+);
+
+it("ignores a late result after session disposal", async () => {
+  const { session, send, confirmed, changed } = await editor();
+  const probe = Promise.withResolvers<Response>();
+  send.mockImplementationOnce(() => probe.promise);
+  await session.reportAuthFailure(unavailable);
+  const pending = session.getAccount();
+  session.dispose();
+  probe.resolve(await matched());
+  await pending;
+  expect(send).toHaveBeenCalledOnce();
+  expect(confirmed).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it("does not confirm a new pause with a forced read started before the failure", async () => {
+  const { session, send, confirmed } = await editor();
+  const old = Promise.withResolvers<Response>();
+  send
+    .mockImplementationOnce(() => old.promise)
+    .mockResolvedValueOnce(Response.json({ state: "game_signed_out" }));
+  const pending = session.getAccount(true);
+  await session.reportAuthFailure(unavailable);
+  expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  old.resolve(await matched());
+  await pending;
+  await session.getAccount();
+  expect(session.snapshot().pair).toBe("game_signed_out");
   expect(confirmed).not.toHaveBeenCalled();
 });

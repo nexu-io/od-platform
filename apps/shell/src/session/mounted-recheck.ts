@@ -11,15 +11,18 @@ function sameScope(previous: SessionAccount, current: SessionAccount) {
   return previous.user?.id === current.user?.id && previous.workspace?.id === current.workspace?.id;
 }
 
-export function createMountedRecheck(revalidate: () => void) {
+export function createMountedRecheck(revalidate: (join: boolean) => void) {
   let listeners = new Set<() => void>();
   let paused = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
 
+  const pending = () => paused || timer !== undefined;
+
   function reset() {
     paused = false;
     clearTimeout(timer);
+    timer = undefined;
     delay = 1000;
   }
 
@@ -48,14 +51,14 @@ export function createMountedRecheck(revalidate: () => void) {
   }
 
   function retain(view: Summary, next: Summary, background: boolean) {
-    if (view.pair !== "matched" || (!background && !paused)) return false;
+    if (view.pair !== "matched" || (!background && !pending())) return false;
     if (
       next.pair === "unavailable" &&
       next.account.state === "unavailable" &&
       (!next.checked || sameScope(view.account, next.checked))
     ) {
       clearTimeout(timer);
-      timer = setTimeout(revalidate, delay);
+      timer = setTimeout(() => revalidate(true), delay);
       delay = Math.min(delay * 2, 30_000);
       return true;
     }
@@ -78,9 +81,13 @@ export function createMountedRecheck(revalidate: () => void) {
     reset,
     dispose,
     retain,
+    pending,
     pause() {
-      paused = listeners.size > 0;
-      return paused;
+      if (!listeners.size) return false;
+      const join = paused;
+      paused = true;
+      revalidate(join);
+      return true;
     },
   };
 }

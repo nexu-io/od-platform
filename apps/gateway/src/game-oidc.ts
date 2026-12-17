@@ -83,7 +83,7 @@ export function upstreamHeaders(cookie: string, input?: Headers, host = testHost
 type Send = typeof fetchWithHost;
 export async function lookupIdentity(send: Send, request: Request) {
   const response = await send(request);
-  if (response.status < 500) return response;
+  if (request.method !== "GET" || response.status < 500) return response;
   void response.body?.cancel().catch(() => undefined);
   await delay(100, undefined, { signal: request.signal });
   return send(request);

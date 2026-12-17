@@ -1,3 +1,4 @@
+import { storageKey } from "@opendesignai/contracts";
 import { storeValues } from "./helpers.ts";
 import { expect, test } from "@playwright/test";
 import { motionMount } from "../../registry/shell-mount.ts";
@@ -103,11 +104,12 @@ test("keeps the mounted editor through a 503 and another tab opening appearance"
     probe,
     async (route) => {
       await resume.promise;
-      await route.fallback();
+      await route.fulfill({ status: 503, json: { state: "unavailable" } });
     },
     { times: 1 },
   );
   const recheck = page.waitForRequest(probe);
+  const fresh = page.waitForRequest("**/account/summary?refresh=true");
   await button.click();
   await recheck;
   try {
@@ -116,6 +118,7 @@ test("keeps the mounted editor through a 503 and another tab opening appearance"
   } finally {
     resume.resolve();
   }
+  await fresh;
   await expect(page.getByText("Session confirmed · reads resumed")).toBeVisible();
   await page.screenshot({ path: info.outputPath("resumed.png") });
   const settings = await context.newPage();
@@ -137,4 +140,30 @@ test("keeps the mounted editor through a 503 and another tab opening appearance"
   await hydrate();
   await expect.poll(() => original.evaluate((node) => node.isConnected)).toBe(false);
   await expect(button).toBeVisible();
+  const replacement = await button.elementHandle();
+  await settings.close();
+  const releaseProbe = Promise.withResolvers<void>();
+  await page.route(probe, async (route) => {
+    await releaseProbe.promise;
+    await route.fulfill({ status: 503, json: { state: "unavailable" } });
+  });
+  await storeValues(page, "local", {
+    [storageKey("shell", "auth.logout-sync")]: "42",
+    [storageKey("shell", "auth.sync")]: JSON.stringify({
+      type: "login",
+      at: 43,
+      revision: "next",
+      logoutStamp: "42",
+    }),
+    "om:account-change": JSON.stringify({ revision: "next", signedOut: false }),
+  });
+  try {
+    await page.locator("body").dispatchEvent("visibilitychange", { bubbles: true });
+    expect(await replacement.evaluate((node) => node.isConnected)).toBe(false);
+    await page.screenshot({ path: info.outputPath("missed-logout.png") });
+  } finally {
+    releaseProbe.resolve();
+  }
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(button).toHaveCount(0);
 });
