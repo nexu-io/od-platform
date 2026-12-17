@@ -1,3 +1,4 @@
+import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord, isReleaseVersion } from "../../../../registry/motion-delivery.ts";
@@ -18,6 +19,7 @@ export interface ReleaseState {
   kill: boolean;
   rules: Rule[];
   hostFingerprint: string[];
+  gameHost?: { fingerprint: string; rolloutId: string; stable: string; candidate: string };
   approval: string | null;
 }
 
@@ -108,7 +110,30 @@ function validRule(value: unknown): value is Rule {
   );
 }
 
-export function readState(value: unknown, inherited = false): ReleaseState {
+function gameHost(value: unknown, key: unknown) {
+  if (
+    !isRecord(key) ||
+    key.environment !== "prod" ||
+    key.app !== GAME_PRODUCT ||
+    !isRecord(value) ||
+    Object.keys(value).length !== 4 ||
+    !isReleaseVersion(value.fingerprint) ||
+    typeof value.rolloutId !== "string" ||
+    !/^prod-sha256-[0-9a-f]{64}$/.test(value.rolloutId) ||
+    !isReleaseVersion(value.stable) ||
+    !isReleaseVersion(value.candidate) ||
+    value.stable === value.candidate
+  )
+    throw new Error("Invalid production Game host binding");
+  return {
+    fingerprint: value.fingerprint,
+    rolloutId: value.rolloutId,
+    stable: value.stable,
+    candidate: value.candidate,
+  };
+}
+
+export function readState(value: unknown, inherited = false, identity?: PointerKey): ReleaseState {
   if (
     !isRecord(value) ||
     Object.keys(value).some(
@@ -122,6 +147,7 @@ export function readState(value: unknown, inherited = false): ReleaseState {
           "kill",
           "rules",
           "hostFingerprint",
+          "gameHost",
           "approval",
           "schema",
           "environment",
@@ -168,6 +194,7 @@ export function readState(value: unknown, inherited = false): ReleaseState {
     kill: value.kill,
     rules: value.rules as Rule[],
     hostFingerprint: value.hostFingerprint as string[],
+    ...("gameHost" in value && { gameHost: gameHost(value.gameHost, identity ?? value) }),
     approval: value.approval,
   };
 }
@@ -242,7 +269,7 @@ export function readPointer(value: unknown, key: PointerKey): Pointer {
     if (entry.generation !== index + 1 || (v2 && entry.source === "legacy"))
       throw new Error("Invalid release pointer audit sequence");
     v2 ||= entry.source !== "legacy";
-    const next = readState(entry.state, entry.source !== "release");
+    const next = readState(entry.state, entry.source !== "release", key);
     if (entry.source === "legacy") {
       if (
         (entry.legacyHosts !== undefined &&
@@ -278,11 +305,12 @@ export function advancePointer(
   if (change.source !== "release" && change.source !== "guard")
     throw new Error("Invalid release pointer writer");
   checkChange(change);
-  const next = readState(state, change.source === "guard");
+  const next = readState(state, change.source === "guard", current);
   checkTransition(readState(current, true), next, change.source);
   const generation = current.generation + 1;
+  const { gameHost: _, ...base } = current;
   return {
-    ...current,
+    ...base,
     ...next,
     generation,
     audit: [

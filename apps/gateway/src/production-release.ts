@@ -120,11 +120,21 @@ export async function signedRelease(value: unknown, app: string, key = productio
 }
 
 export function productionTarget(pointer: CurrentPointer, image: string) {
+  const { gameHost, hostFingerprint, rolloutId } = pointer;
+  const requested = imageRollout(image);
+  const next = gameHost?.rolloutId === requested ? gameHost : undefined;
   if (
     !pointer.generation ||
     !pointer.approval ||
-    pointer.hostFingerprint.length !== 1 ||
-    pointer.rolloutId !== imageRollout(image) ||
+    (gameHost &&
+      (pointer.app !== GAME_PRODUCT ||
+        pointer.environment !== "prod" ||
+        !hostFingerprint.includes(gameHost.fingerprint) ||
+        gameHost.rolloutId === rolloutId ||
+        !rolloutId ||
+        !/^prod-sha256-[0-9a-f]{64}$/.test(rolloutId))) ||
+    !(hostFingerprint.length === 1 || (gameHost && hostFingerprint.length === 2)) ||
+    (!next && rolloutId !== requested) ||
     pointer.weight !== 100 ||
     pointer.rules.length ||
     !isReleaseVersion(pointer.stable) ||
@@ -133,5 +143,12 @@ export function productionTarget(pointer: CurrentPointer, image: string) {
     pointer.candidate === pointer.stable
   )
     throw new Error("Invalid production release pointer");
-  return pointer.kill ? pointer.emergencyFallback : pointer.candidate;
+  return {
+    fingerprint:
+      next?.fingerprint ??
+      hostFingerprint.find((fp) => fp !== gameHost?.fingerprint) ??
+      hostFingerprint[0]!,
+    stable: next?.stable ?? pointer.stable,
+    candidate: next?.candidate ?? pointer.candidate,
+  };
 }

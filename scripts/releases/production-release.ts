@@ -1,3 +1,5 @@
+import { GAME_PRODUCT } from "../../registry/game-routing.ts";
+import { checkGameReadback } from "./game-host-readback.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
@@ -5,6 +7,7 @@ import { checkMotionHost, digest } from "../../apps/gateway/src/motion-metadata.
 import { dynamoPointerStore } from "../../apps/gateway/src/pointers/dynamo.ts";
 import {
   readState,
+  readPointer,
   PointerConflict,
   type PointerStore,
 } from "../../apps/gateway/src/pointers/model.ts";
@@ -70,6 +73,9 @@ export async function productionRelease(args: string[], io = aws) {
       actor: { type: "string" },
       reason: { type: "string" },
       "host-only": { type: "boolean" },
+      phase: { type: "string" },
+      readback: { type: "string" },
+      snapshot: { type: "string" },
       "dry-run": { type: "boolean" },
       "write-production": { type: "boolean" },
     },
@@ -92,6 +98,14 @@ export async function productionRelease(args: string[], io = aws) {
   if (hostOnly && action !== "activate") throw new Error("--host-only requires activation");
   const dry = values["dry-run"] === true;
   const write = values["write-production"] === true;
+  const rotate = app === GAME_PRODUCT && hostOnly;
+  const phase = values.phase;
+  if (
+    (rotate ? phase !== "prepare" && phase !== "finish" : phase !== undefined) ||
+    (values.readback !== undefined && phase !== "finish") ||
+    (values.snapshot !== undefined && !(dry && rotate))
+  )
+    throw new Error("Game host upgrade requires --phase prepare or finish");
   if (action === "status") {
     if (write || dry) throw new Error("Production status is read-only");
     await io.authorize(table + "-status");
@@ -133,7 +147,7 @@ export async function productionRelease(args: string[], io = aws) {
     if (release.hostFingerprint !== host.fingerprint) throw new Error("Production host mismatch");
     checkMotionHost(release, host, registry.services?.product);
   }
-  const state = readState({
+  let state = readState({
     stable: previous.release.version,
     emergencyFallback: previous.release.version,
     candidate: candidate.release.version,
@@ -150,13 +164,50 @@ export async function productionRelease(args: string[], io = aws) {
     at: new Date().toISOString(),
     source: "release" as const,
   };
-  if (write) {
-    await io.authorize("refly-prod-od-" + app + "-pointer-publisher");
-    const store = io.store(app);
-    const current = await store.read();
+  if (write) await io.authorize("refly-prod-od-" + app + "-pointer-publisher");
+  const store = write ? io.store(app) : undefined;
+  async function snapshot() {
+    const { "x-od-release": _, ...pointer } = JSON.parse(
+      await readFile(required("snapshot"), "utf8"),
+    );
+    return readPointer(pointer, { environment: "prod", app });
+  }
+  if (store || rotate) {
+    const current = store ? await store.read() : await snapshot();
+
     if (current.generation !== expected) throw new PointerConflict();
     const fingerprint = current.hostFingerprint[0];
-    if (hostOnly) {
+    if (app === GAME_PRODUCT && expected) {
+      const active = productionTarget(
+        current,
+        current.rolloutId?.replace(/^prod-sha256-/, "sha256:") ?? "",
+      );
+      if (phase === "finish") {
+        const target = productionTarget(current, image);
+        if (
+          !current.gameHost ||
+          target.fingerprint !== host.fingerprint ||
+          target.stable !== state.stable ||
+          target.candidate !== state.candidate
+        )
+          throw new Error("Expected an approved Game host transition target");
+        state.kill = current.kill;
+        await checkGameReadback(
+          required("readback"),
+          "prod#" + app,
+          expected,
+          image,
+          host.fingerprint,
+          current.kill ? target.stable : target.candidate,
+        );
+      } else if (
+        current.gameHost ||
+        (!rotate &&
+          (current.rolloutId !== state.rolloutId || active.fingerprint !== host.fingerprint))
+      )
+        throw new Error("Game image changes require a host transition");
+    }
+    if (hostOnly && phase !== "finish") {
       if (
         current.kill ||
         current.rolloutId === state.rolloutId ||
@@ -165,17 +216,41 @@ export async function productionRelease(args: string[], io = aws) {
         candidate.versionFor(fingerprint) !== current.candidate
       )
         throw new Error("Host upgrade requires a new image and both unchanged production graphs");
+      if (rotate) {
+        state = {
+          ...readState(current),
+          approval,
+          hostFingerprint: [...new Set([...current.hostFingerprint, host.fingerprint])],
+          gameHost: {
+            fingerprint: host.fingerprint,
+            rolloutId: imageRollout(image),
+            stable: state.stable,
+            candidate: candidate.release.version,
+          },
+        };
+      }
     } else if (
+      !hostOnly &&
       expected &&
       (current.kill ? current.emergencyFallback : current.candidate) !==
         previous.versionFor(fingerprint)
     )
       throw new Error("Previous graph must be the active production release");
-    await previous.archive(false, io.object);
-    await candidate.archive(false, io.object);
-    await store.compareAndSwap(expected, state, change);
+    if (store) {
+      await previous.archive(false, io.object);
+      await candidate.archive(false, io.object);
+      await store.compareAndSwap(expected, state, change);
+    }
   }
-  return { app, dry, hostOnly, generation: expected + 1, "x-od-release": image, ...state, change };
+  return {
+    app,
+    dry,
+    hostOnly,
+    generation: expected + 1,
+    "x-od-release": state.rolloutId?.replace(/^prod-sha256-/, "sha256:"),
+    ...state,
+    change,
+  };
 }
 
 if (import.meta.main) console.log(JSON.stringify(await productionRelease(process.argv.slice(2))));

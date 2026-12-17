@@ -935,15 +935,38 @@ it.each(["game", "motion"])(
     const upgrade = activation(retained.artifactDir, current.artifactDir, 2, newImage);
     for (const { artifactDir } of [retained, current, changed])
       await run(...archive, artifactDir, "--write-production");
-    await expect(run(...upgrade, "--write-production")).rejects.toThrow("Previous graph");
+    const phase = app === GAME_PRODUCT ? ["--phase", "prepare"] : [];
+    await expect(run(...upgrade, "--write-production")).rejects.toThrow(
+      app === GAME_PRODUCT ? "host transition" : "Previous graph",
+    );
     for (const dir of [retained.artifactDir, current.artifactDir]) {
       await expect(
         run(
           ...upgrade.map((arg) => (arg === dir ? changed.artifactDir : arg)),
           "--host-only",
+          ...phase,
           "--write-production",
         ),
       ).rejects.toThrow("unchanged production graphs");
+    }
+    if (app === GAME_PRODUCT) {
+      const rollbackHost = activation(next.artifactDir, previous.artifactDir, 4, image);
+      return await verifyGameRotation(run, shell, [
+        {
+          args: upgrade,
+          from: fingerprint,
+          to: newHost,
+          target: newImage,
+          version: current.version,
+        },
+        {
+          args: rollbackHost,
+          from: newHost,
+          to: fingerprint,
+          target: image,
+          version: previous.version,
+        },
+      ]);
     }
     await run(...upgrade, "--host-only", "--write-production");
     expect(await run("status")).toMatchObject({
@@ -1114,3 +1137,94 @@ it("keeps paired production Game identity separate from verified billing", async
     expect(JSON.parse(result.body)).toEqual(data);
   }
 });
+
+it("binds both production Game images to their own signed graphs during a rotation", async () => {
+  using temp = tempDirectory("od-rotation-");
+  const { mounted, game, motion, fingerprint, objects } = await deliveryFixture(temp.path);
+  const shell = join(temp.path, "next");
+  await documentHost(shell);
+  await host(shell, "19.2.10");
+  const next = (await checkedHost(shell, "Production")).fingerprint;
+  const graph = await build(temp.path, "game", next);
+  const newImage = "sha256:" + digest("new");
+  const gameHost = {
+    fingerprint: next,
+    rolloutId: imageRollout(newImage),
+    stable: digest("other"),
+    candidate: graph.version,
+  };
+  objects.set(
+    "/" + production.prefix + "game/" + graph.version + "/release.json",
+    JSON.stringify(graph.envelope),
+  );
+  const transition = { gameHost, hostFingerprint: [next, fingerprint] };
+  Object.assign(game.pointer, transition);
+  Object.assign(motion.pointer, transition);
+  async function page(shellDir: string, releaseId: string, path = "/studios/game") {
+    using fixture = await productionFixture(allRoutes, { ...mounted, shellDir, releaseId });
+    return await fixture.read(path);
+  }
+  expect((await page(temp.path, image)).body).toContain(game.version);
+  expect((await page(shell, newImage)).body).toContain(graph.version);
+  expect((await page(temp.path, image, "/motion")).status).toBe(503);
+  expect((await page(shell, image)).status).toBe(503);
+  expect((await page(temp.path, newImage)).status).toBe(503);
+  expect((await page(shell, "sha256:" + digest("unknown"))).status).toBe(503);
+  game.pointer.kill = true;
+  expect((await page(shell, newImage)).status).toBe(503);
+});
+
+async function verifyGameRotation(
+  run: (...args: string[]) => ReturnType<typeof productionRelease>,
+  shell: string,
+  steps: { args: string[]; from: string; to: string; target: string; version: string }[],
+) {
+  const snapshot = join(shell, "../status.json");
+  const readback = join(shell, "../pods.json");
+  for (const { args, from, to, target, version } of steps) {
+    const generation = Number(args.at(-1));
+    const begin = [...args, "--host-only", "--phase", "prepare"];
+    await writeJson(snapshot, await run("status"));
+    await run(...begin, "--dry-run", "--snapshot", snapshot);
+    await run(...begin, "--write-production");
+    await expect(run(...begin, "--write-production")).rejects.toThrow(PointerConflict);
+    const pair = await run("status");
+    expect(pair).toMatchObject({
+      generation: generation + 1,
+      hostFingerprint: [from, to],
+      gameHost: { rolloutId: imageRollout(target), candidate: version },
+    });
+    const finish = [
+      ...args.with(args.length - 1, String(generation + 1)),
+      "--host-only",
+      "--phase",
+      "finish",
+      "--readback",
+      readback,
+    ];
+    const pod = {
+      image: target,
+      uid: "a",
+      ready: true,
+      fingerprint: to,
+      version,
+      generation: generation + 1,
+    };
+    const evidence = { partition: "prod#game", drained: true, pods: [pod, { ...pod, uid: "b" }] };
+    await writeJson(readback, { ...evidence, drained: false });
+    await expect(run(...finish, "--write-production")).rejects.toThrow("readback");
+    await writeJson(readback, evidence);
+    await writeJson(snapshot, pair);
+    await run(...finish, "--dry-run", "--snapshot", snapshot);
+    await run(...finish, "--write-production");
+    const final = await run("status");
+    expect(final).toMatchObject({
+      generation: generation + 2,
+      hostFingerprint: [to],
+      candidate: version,
+      "x-od-release": target,
+    });
+    expect(final).not.toHaveProperty("gameHost");
+    await documentHost(shell);
+  }
+}

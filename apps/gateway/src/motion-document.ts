@@ -51,10 +51,10 @@ export function motionStartupReader(
           [current.stable, current.candidate, current.emergencyFallback].includes("b4")
         )
           throw new Error(`${scope} requires immutable App targets`);
-        const load = async (version: string) => {
+        const load = async (version: string, hostFingerprint = current.hostFingerprint) => {
           const graph = await resolveMotion(store, shell, service, {
             version,
-            hostFingerprint: current.hostFingerprint,
+            hostFingerprint,
             app,
           });
           if (
@@ -65,7 +65,10 @@ export function motionStartupReader(
           return graph && { ...graph, generation: current.generation };
         };
         if (expectedEnvironment === "prod") {
-          const baseline = await load(productionTarget(current, image ?? ""));
+          const target = productionTarget(current, image ?? "");
+          const baseline = await load(current.kill ? target.stable : target.candidate, [
+            target.fingerprint,
+          ]);
           return { current, baseline, candidate: undefined, fallback: undefined };
         }
         const baseline = await load(selectedRelease(current));

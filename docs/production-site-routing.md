@@ -20,6 +20,10 @@ after rollback. The production listener requires `OD_DEPLOYMENT_ENV=prod` and re
 lane settings. It accepts only `apps.open-design.ai` for public traffic.
 Preview stays on its existing origin. The legacy SPA owns its navigation switch.
 
+Before first traffic and for any Game host replacement or rollback, follow
+[Game host rotation and rollback](production-app-delivery.md#game-host-rotation-and-rollback).
+Check the actual Game document on each Ready Pod before retiring a binding.
+
 ## Request ownership
 
 - `/healthz` and `/readyz` are gateway endpoints, including for probes with an

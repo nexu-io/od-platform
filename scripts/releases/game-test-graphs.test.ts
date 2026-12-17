@@ -1,3 +1,7 @@
+import { ogsdOrigin, ogsdBase } from "../../registry/ogsd-game.ts";
+import { mountedReader } from "../../apps/gateway/src/game-mount.ts";
+import { laneOptions, laneShell } from "../lib/ogsd-fixture.ts";
+import { checkGameReadback } from "./game-host-readback.ts";
 import { overlay } from "../../registry/game-test-overlay.ts";
 import motionRegistry from "../../compose/registry.motion.json" with { type: "json" };
 import { laneGame } from "../../apps/gateway/src/ogsd.ts";
@@ -483,23 +487,12 @@ async function rejectMutableTargets(run: (args: string[]) => Promise<unknown>, a
     });
 }
 
-async function checkDynamoReceipts(
-  root: string,
-  args: string[],
-  previous: { version: string },
-  recover: () => string,
-  status: string[],
-  expectedApp: string,
-  { product, workflow, next }: { product: string; workflow: string; next?: string } = {
-    product: "game",
-    workflow: "build-test-app",
-  },
-) {
+async function pointerFixture(root: string, workflow: string) {
   const operations: string[] = [];
   const transactions: string[] = [];
   let current: unknown;
   const audit: unknown[] = [];
-  await using server = createServer((req, res) => {
+  const server = createServer((req, res) => {
     const operation = String(req.headers["x-amz-target"]).split(".").at(-1)!;
     operations.push(operation);
     let payload = "";
@@ -537,6 +530,28 @@ async function checkDynamoReceipts(
   });
   const run = (command: string[]) =>
     promisify(execFile)(process.execPath, command, { env, timeout: 5000 });
+  return {
+    run,
+    operations,
+    transactions,
+    [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
+  };
+}
+
+async function checkDynamoReceipts(
+  root: string,
+  args: string[],
+  previous: { version: string },
+  recover: () => string,
+  status: string[],
+  expectedApp: string,
+  { product, workflow, next }: { product: string; workflow: string; next?: string } = {
+    product: "game",
+    workflow: "build-test-app",
+  },
+) {
+  await using fixture = await pointerFixture(root, workflow);
+  const { run, operations, transactions } = fixture;
   const activate = () => run(args);
   const { stdout } = await run(status);
   expect(JSON.parse(stdout)).toMatchObject({
@@ -791,3 +806,131 @@ it("archives main CI Motion and checks hosts through the isolated pointer round 
     next: next.version,
   });
 }, 30000);
+
+it("rotates OGSD hosts in both directions with two audited CAS writes each", async () => {
+  using temp = tempDirectory("ogsd-rotate-");
+  const root = temp.path;
+  const { cli, registryFile, scope, store } = await testApp(root);
+  const { version, fingerprint: old } = await laneShell(root);
+  await writeJson(registryFile, laneOptions.registry);
+  await documentHost(join(root, "second"));
+  const descriptor = readFileSync(join(store, "releases", version, "release.json"));
+  writeFileSync(join(store, "test-" + version + ".sha256"), digest(descriptor));
+  await using fixture = await pointerFixture(root, "build-test-app");
+  const { run, transactions } = fixture;
+  const lane = [
+    ...scope,
+    "--game-test-partition",
+    laneGame.partition,
+    "--host",
+    join(root, "second"),
+    "--table",
+    "refly-test-od-release-pointers",
+    "--region",
+    "us-east-1",
+  ];
+  const args = cli([
+    "activate",
+    ...lane,
+    "--expect-generation",
+    "0",
+    "--expect",
+    "b4",
+    "--to",
+    version,
+    "--fallback",
+    version,
+    "--actor",
+    "operator",
+    "--approval",
+    "test",
+    "--reason",
+    "rotate",
+  ]);
+  const current = () =>
+    JSON.parse(JSON.parse(transactions.at(-1)!).TransactItems[0].Put.Item.payload.S);
+  await run(args);
+  const next = join(root, "next");
+  const original = join(root, "original");
+  await documentHost(original);
+  await documentHost(next);
+  await host(next, "19.2.10");
+  const probe = async (shellDir: string) => {
+    const reader = mountedReader("game", laneGame.partition, async () => current());
+    const gateway = createGateway({
+      ...laneOptions,
+      shellDir,
+      appStore: root,
+      appPointers: new Map([["game", reader]]),
+    });
+    const page = await gateway.request(ogsdOrigin + ogsdBase, { headers: { accept: "text/html" } });
+    return page.status;
+  };
+  const responses = () => Promise.all([probe(original), probe(next)]);
+  expect(await responses()).toEqual([200, 503]);
+  const fresh = JSON.parse(readFileSync(join(next, ".od-motion-host.json"), "utf8")).fingerprint;
+  const update = replaceOption(
+    replaceOption(args, "--expect", version),
+    "--expect-generation",
+    "1",
+  );
+  const rotate = replaceOption(replaceOption(update, "--to"), "--fallback");
+  const begin = [...rotate.with(1, "prepare-hosts"), "--next-host", next];
+  await run(begin);
+  expect(await responses()).toEqual([200, 200]);
+  expect(current()).toMatchObject({ hostFingerprint: [old, fresh], generation: 2 });
+  await expect(run(begin)).rejects.toMatchObject({ stderr: expect.stringContaining("changed") });
+  await expect(run(replaceOption(update, "--expect-generation", "2"))).rejects.toMatchObject({
+    stderr: expect.stringContaining("host transition"),
+  });
+  const file = join(root, "pods.json");
+  const image = "sha256:" + digest("image");
+  const finish = [
+    ...replaceOption(rotate.with(1, "finish-hosts"), "--expect-generation", "2"),
+    "--readback",
+    file,
+    "--image",
+    image,
+  ];
+  const shells = async (v: string) => {
+    for (const dir of ["shell", "second"]) await host(join(root, dir), v);
+  };
+  await shells("19.2.10");
+  const pod = { uid: "a", ready: true, fingerprint: fresh, image, generation: 2, version };
+  const proof = (other: object) =>
+    writeJson(file, {
+      partition: "test#" + laneGame.partition,
+      drained: true,
+      pods: [pod, { ...pod, uid: "b", ...other }],
+    });
+  for (const invalid of [
+    { ready: false },
+    { uid: "a" },
+    { fingerprint: old },
+    { generation: 1 },
+    { version: old },
+  ]) {
+    await proof(invalid);
+    await expect(
+      checkGameReadback(file, "test#" + laneGame.partition, 2, image, fresh, version),
+    ).rejects.toThrow("readback");
+  }
+  await expect(run(finish)).rejects.toMatchObject({ stderr: expect.stringContaining("readback") });
+  await proof({});
+  await run(finish);
+  expect(await responses()).toEqual([503, 200]);
+  expect(current()).toMatchObject({ hostFingerprint: [fresh], generation: 3 });
+  await run(
+    replaceOption(replaceOption(begin, "--expect-generation", "3"), "--next-host", original),
+  );
+  expect(await responses()).toEqual([200, 200]);
+  expect(current()).toMatchObject({ hostFingerprint: [fresh, old], generation: 4 });
+  await shells("19.2.9");
+  Object.assign(pod, { generation: 4, fingerprint: old });
+  await proof({});
+  await run(replaceOption(finish, "--expect-generation", "4"));
+  expect(current()).toMatchObject({ hostFingerprint: [old], generation: 5, stable: version });
+  expect(await responses()).toEqual([200, 503]);
+  expect(transactions).toHaveLength(5);
+  expect(JSON.parse((await run(cli(["status", ...lane]))).stdout).audit).toHaveLength(5);
+}, 30_000);

@@ -1,3 +1,4 @@
+import { checkGameReadback } from "./game-host-readback.ts";
 import { overlay } from "../../registry/game-test-overlay.ts";
 import { production } from "../../registry/production-release.ts";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
@@ -68,6 +69,9 @@ const {
     "game-test-partition": { type: "string" },
     host: { type: "string", multiple: true },
     "retained-host": { type: "string", multiple: true },
+    "next-host": { type: "string" },
+    readback: { type: "string" },
+    image: { type: "string" },
     to: { type: "string" },
     expect: { type: "string" },
     actor: { type: "string" },
@@ -83,6 +87,10 @@ const {
 });
 
 const app = values.app ?? MOTION_PRODUCT;
+const lane = app === GAME_PRODUCT && values["game-test-partition"] === laneGame.partition;
+const prepare = action === "prepare-hosts";
+const finish = action === "finish-hosts";
+const rotate = prepare || finish;
 const motionPartition = values["motion-test-partition"];
 const remoteMotion = motionPartition !== undefined;
 const immutable = app !== MOTION_PRODUCT || remoteMotion;
@@ -169,6 +177,7 @@ async function readHostCohort(dirs: string[]) {
   )
     throw new Error("Mounted Test serving shells must share a host fingerprint and descriptor SHA");
   const live = descriptors.map(({ host }) => host);
+  const next = prepare ? await readHostDirectory(required("next-host")) : undefined;
   const retained = await Promise.all((values["retained-host"] ?? []).map(readHostDirectory));
   const assets = new Map<string, string>();
   for (const host of [...live, ...retained.map((entry) => entry.host)]) {
@@ -188,6 +197,15 @@ async function readHostCohort(dirs: string[]) {
       if (digest(actual) !== hash)
         throw new Error(`Motion host ${dir} asset differs from fingerprint: ${url}`);
     }
+  }
+  if (next) {
+    const dir = await realpath(required("next-host"));
+    for (const [url, hash] of Object.entries(next.host.files)) {
+      const bytes = await readHostAsset(dir, url);
+      if (!bytes || digest(bytes) !== hash || (assets.has(url) && assets.get(url) !== hash))
+        throw new Error("Invalid or conflicting next host asset: " + url);
+    }
+    live.push(next.host);
   }
   return live;
 }
@@ -310,7 +328,7 @@ async function validateTargets(
       values.table &&
       immutable &&
       values.environment === "test" &&
-      (action === "activate" || action === "set-pointer")
+      (action === "activate" || action === "set-pointer" || rotate)
     )
       await checkArchiveReceipt(root, release);
     if (symbolWarnings && app === MOTION_PRODUCT) {
@@ -326,7 +344,8 @@ async function validateTargets(
       symbolWarnings.push(...warnSymbols(expected, warnings));
     }
   }
-  return [...new Set(hosts.map(({ fingerprint }) => fingerprint))].toSorted();
+  const fingerprints = [...new Set(hosts.map(({ fingerprint }) => fingerprint))];
+  return prepare ? fingerprints : fingerprints.toSorted();
 }
 
 function pointerStore(): PointerStore {
@@ -393,22 +412,35 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
   const expected = expectedGeneration();
   const current = await store.read();
   if (current.generation !== expected) throw new PointerConflict();
-  const state = setState
-    ? readState(await readJson(required("pointer")))
-    : {
-        ...readState(current, true),
-        stable: target("to"),
-        candidate: null,
-        emergencyFallback: !immutable
-          ? "b4"
-          : values.fallback === undefined
-            ? current.emergencyFallback
-            : target("fallback"),
-        rolloutId: null,
-        weight: 0,
-        kill: false,
-        rules: [],
-      };
+  if (
+    rotate &&
+    (!lane ||
+      !expected ||
+      values.host?.length !== 2 ||
+      new Set(await Promise.all(values.host.map((dir) => realpath(dir)))).size !== 2 ||
+      values.to !== undefined ||
+      values.fallback !== undefined ||
+      values.pointer !== undefined)
+  )
+    throw new Error("OGSD host transition requires two serving shells and an existing pointer");
+  const state = rotate
+    ? readState(current)
+    : setState
+      ? readState(await readJson(required("pointer")))
+      : {
+          ...readState(current, true),
+          stable: target("to"),
+          candidate: null,
+          emergencyFallback: !immutable
+            ? "b4"
+            : values.fallback === undefined
+              ? current.emergencyFallback
+              : target("fallback"),
+          rolloutId: null,
+          weight: 0,
+          kill: false,
+          rules: [],
+        };
   if (!setState && selectedRelease(current) !== target("expect")) throw new PointerConflict();
   if (immutable && [state.stable, state.emergencyFallback, state.candidate].includes("b4"))
     throw new Error(
@@ -425,6 +457,27 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
   const hosts = targets.every((version) => version === "b4")
     ? []
     : await validateTargets(root, targets, registry.services?.product, symbolWarnings);
+  if (lane && expected) {
+    const approved = current.hostFingerprint;
+    const live = hosts[0]!;
+    if (
+      !approved.includes(live) ||
+      approved.length !== (finish ? 2 : 1) ||
+      hosts.length !== (prepare ? 2 : 1)
+    )
+      throw new Error(
+        "Invalid OGSD host transition. Prepare before rolling and finish after readback",
+      );
+    if (finish)
+      await checkGameReadback(
+        required("readback"),
+        "test#" + current.app,
+        expected,
+        required("image"),
+        live,
+        selectedRelease(current),
+      );
+  }
   await store.compareAndSwap(
     expected,
     { ...state, hostFingerprint: hosts, approval: required("approval") },
@@ -440,6 +493,12 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
 
 try {
   checkKey({ environment: "local", app });
+  if (
+    (rotate && !lane) ||
+    (!prepare && values["next-host"] !== undefined) ||
+    (!finish && (values.readback !== undefined || values.image !== undefined))
+  )
+    throw new Error("Invalid OGSD host transition arguments");
   switch (action) {
     case "pack":
       console.log(
@@ -452,6 +511,8 @@ try {
     case "archive":
       console.log(await archive());
       break;
+    case "prepare-hosts":
+    case "finish-hosts":
     case "activate":
     case "set-pointer":
       await commitPointer(resolve(required("store")), pointerStore(), action === "set-pointer");
@@ -485,7 +546,7 @@ try {
       break;
     default:
       throw new Error(
-        "Specify pack, install, archive, activate, set-pointer, migrate, rollback-migration, check-hosts, or status",
+        "Specify pack, install, archive, activate, set-pointer, prepare-hosts, finish-hosts, migrate, rollback-migration, check-hosts, or status",
       );
   }
 } catch (error) {
