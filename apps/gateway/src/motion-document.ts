@@ -8,6 +8,7 @@ import {
   type MotionDocumentRelease,
   type SharedSpecifier,
 } from "../../../registry/motion-delivery.ts";
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import type { Redirect } from "../../../registry/shell-routes.ts";
 import { legacySettingsLocation } from "../../../registry/sections.ts";
 import { activeMotion, resolveMotion, type ReleaseMetadataReader } from "./motion-store.ts";
@@ -104,7 +105,11 @@ export function motionStartupReader(
           const { fallback } = snapshot.value;
           return fallback ? fallback.graph : unavailablePointer;
         }
-        if (snapshot.status !== "ready") return unavailablePointer;
+        if (snapshot.status !== "ready") {
+          const pending = app === GAME_PRODUCT && read.pendingReplacement();
+          if (pending) return { ...unavailablePointer, pending };
+          return unavailablePointer;
+        }
         const { current, baseline, candidate } = snapshot.value;
         return candidate && selectedRelease(current, context) === current.candidate
           ? candidate.graph

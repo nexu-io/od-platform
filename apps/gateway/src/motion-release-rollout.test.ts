@@ -8,6 +8,7 @@ import {
 } from "../../../registry/motion-delivery.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
+import { digest } from "./motion-metadata.ts";
 import { createStatisticsConsent, type ConsentRecord } from "./statistics-consent.ts";
 import { consentKeys } from "./statistics-consent-keys.ts";
 import {
@@ -15,7 +16,8 @@ import {
   STATISTICS_CONSENT_ORIGIN,
   type StatisticsConsentStatus,
 } from "../../../registry/statistics-consent.ts";
-import { readState, type ReleaseAudience } from "./pointers/model.ts";
+import * as pointers from "./pointers/refresh.ts";
+import { initialPointer, readState, type ReleaseAudience } from "./pointers/model.ts";
 import { FilePointerStore } from "./pointers/file.ts";
 import {
   registry,
@@ -199,3 +201,87 @@ it("binds the same consented cohort on two gateways, then rebinds only on naviga
     { timeout: 5_000 },
   );
 }, 15_000);
+
+it.each(["weight", "rule"])(
+  "preserves the request audience for a Game %s canary after replacement validation",
+  async (mode) => {
+    using temp = tempDirectory("od-game-canary-");
+    const fingerprint = await documentHost(temp.path);
+    const game = { ...body, manifest: { ...body.manifest, name: "game" } };
+    const graph = (source: string) => {
+      const metadata = { ...game, source: source.repeat(40) };
+      const version = digest(JSON.stringify(metadata));
+      const text = JSON.stringify({ ...metadata, version });
+      return {
+        version,
+        response: new Response(text, {
+          headers: { "Content-Length": String(Buffer.byteLength(text)) },
+        }),
+      };
+    };
+    const stable = graph("a");
+    const candidate = graph("b");
+    const pointer = {
+      ...initialPointer({ environment: "test", app: "game" }),
+      generation: 1,
+      stable: stable.version,
+      emergencyFallback: stable.version,
+      hostFingerprint: [fingerprint],
+      approval: "test",
+      rolloutId: "game-rollout",
+    };
+    const gate = Promise.withResolvers<Response>();
+    const archive = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(stable.response)
+      .mockReturnValueOnce(gate.promise);
+    const audience = vi.fn<(request: Request) => Promise<ReleaseAudience>>(async (request) => ({
+      statisticsConsent: true,
+      subject: { kind: "account", id: "fixture" },
+      internal: request.headers.get("X-Fixture") === "member",
+    }));
+    using readers = vi.spyOn(pointers, "refreshingPointer");
+    const app = createGateway({
+      deployment: "test",
+      shellDir: temp.path,
+      registry: {
+        products: [{ name: "game", serviceUrl: "http://game.example" }],
+        appDelivery: ["game"],
+      },
+      appPointers: new Map([["game", async () => pointer]]),
+      appArchive: archive,
+      releaseAudience: audience,
+    });
+    const page = async (headers: Record<string, string>) => {
+      const response = await app.request("/studios/game", rolloutNavigation(headers));
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const member = { "X-Fixture": "member" };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      expect(await page(member)).toContain(stable.version);
+      expect(audience).not.toHaveBeenCalled();
+      pointer.generation++;
+      pointer.candidate = candidate.version;
+      if (mode === "weight") pointer.weight = 100;
+      else pointer.rules = [{ kind: "internal" }];
+      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.waitFor(() => expect(archive).toHaveBeenCalledTimes(2));
+      using peek = vi.spyOn(readers.mock.results[0]!.value, "peek");
+      const waiting = Promise.all([page(member), page({ DNT: "1" })]);
+      await vi.waitFor(() => expect(peek).toHaveBeenCalledTimes(2));
+      gate.resolve(candidate.response);
+      const [included, excluded] = await waiting;
+      expect(included).toContain(candidate.version);
+      expect(excluded).toContain(stable.version);
+      expect(audience).toHaveBeenCalledTimes(1);
+      expect(included).toEqual(await page(member));
+      expect(excluded).toEqual(await page({ DNT: "1" }));
+      expect(audience).toHaveBeenCalledTimes(2);
+    } finally {
+      gate.resolve(candidate.response);
+      vi.useRealTimers();
+    }
+  },
+);

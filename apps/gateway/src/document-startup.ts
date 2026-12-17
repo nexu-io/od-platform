@@ -1,3 +1,4 @@
+import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT, releaseScriptId } from "../../../registry/motion-delivery.ts";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -86,6 +87,23 @@ function isExploreHome(location: URL, registry: PublishedRegistry, redirect: Red
   );
 }
 
+const gameValidationWaitMs = 2_000;
+
+async function waitForGame(pending: Promise<void>) {
+  const deadline = performance.now() + gameValidationWaitMs;
+  let timeout: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      pending.then(() => performance.now() < deadline),
+      new Promise<boolean>((resolve) => {
+        timeout = setTimeout(() => resolve(false), gameValidationWaitMs).unref();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function renderDocument(
   html: string,
   registry: PublishedRegistry,
@@ -118,26 +136,45 @@ export async function renderDocument(
       [...(readers ?? [])].map(async ([app, read]) => [app, await read(audience)] as const),
     ),
   ]);
-  const snapshots = prepared.map(([app, select]) => [app, select()] as const);
   const redirect = matchShellRedirect(
     redirects,
     location,
     isInAppPath,
     registry.products.some(({ name }) => isProductRoute(name, location.pathname)),
   );
-  const unavailable = new Set(
-    snapshots.flatMap(([app, snapshot]) => (snapshot && "unavailable" in snapshot ? [app] : [])),
-  );
-  const available = new Set(
-    snapshots.flatMap(([app, snapshot]) => (snapshot && !("mismatch" in snapshot) ? [app] : [])),
-  );
-  const canLoad = (app: string) => {
-    if (unavailable.has(app)) return false;
-    if (available.has(app)) return true;
-    const entry = startup && Object.hasOwn(startup, app) ? startup[app] : undefined;
-    return Boolean(entry && (!entry.needsProductService || registry.services?.product));
-  };
-  const target = selectProduct(location, registry, redirect, canLoad);
+  function selection() {
+    const snapshots = prepared.map(([app, select]) => [app, select()] as const);
+    const unavailable = new Set(
+      snapshots.flatMap(([app, snapshot]) => (snapshot && "unavailable" in snapshot ? [app] : [])),
+    );
+    const available = new Set(
+      snapshots.flatMap(([app, snapshot]) => (snapshot && !("mismatch" in snapshot) ? [app] : [])),
+    );
+    const canLoad = (app: string) => {
+      if (unavailable.has(app)) return false;
+      if (available.has(app)) return true;
+      const entry = startup && Object.hasOwn(startup, app) ? startup[app] : undefined;
+      return Boolean(entry && (!entry.needsProductService || registry.services?.product));
+    };
+    return { snapshots, available, unavailable, canLoad };
+  }
+  let selected = selection();
+  const target = selectProduct(location, registry, redirect, selected.canLoad);
+  if (target === GAME_PRODUCT && selected.unavailable.has(target)) {
+    const index = selected.snapshots.findIndex(([app]) => app === target);
+    const game = selected.snapshots[index]?.[1];
+    if (
+      game &&
+      "pending" in game &&
+      game.pending instanceof Promise &&
+      (await waitForGame(game.pending))
+    ) {
+      const read = readers?.get(target);
+      if (audience && read) prepared[index] = [target, await read(audience)];
+      selected = selection();
+    }
+  }
+  const { snapshots, available, unavailable, canLoad } = selected;
   if (
     (target && unavailable.has(target)) ||
     (readers?.size === 1 && unavailable.has(MOTION_PRODUCT))
