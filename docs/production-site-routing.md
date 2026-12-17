@@ -84,7 +84,7 @@ traffic use the existing streaming listener and shutdown deadline.
 
 ## Local verification
 
-Run `pnpm test apps/gateway/src/production-site.test.ts apps/gateway/src/production-release.test.ts apps/gateway/src/game-full-site.test.ts apps/shell/src/session/ogsd.test.ts`.
+Run `pnpm test apps/gateway/src/production-site.test.ts apps/gateway/src/production-release.test.ts apps/gateway/src/game-full-site.test.ts apps/gateway/src/test-site.test.ts apps/shell/src/session/ogsd.test.ts apps/shell/src/session/test-site.test.ts`.
 These use local listeners, simulated services and temporary signing keys.
 The matrix covers all eight control combinations. Live ingress verification,
 the original SPA transition and any rollout remain separate work.

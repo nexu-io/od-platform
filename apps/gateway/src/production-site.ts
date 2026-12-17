@@ -12,12 +12,13 @@ import { overlay } from "../../../registry/game-test-overlay.ts";
 import { matchesSiteRegistry } from "./ogsd.ts";
 
 function checkTestSite(options: GatewayOptions) {
-  const { motionDelivery: _, ...registry } = options.registry;
   if (
     options.deployment !== "test" ||
     options.productionKeys ||
     options.appStore ||
     options.motionStore ||
+    options.motionPointer ||
+    options.mount ||
     options.gameSigning ||
     options.prPreview ||
     options.prFrontendPreview ||
@@ -29,7 +30,7 @@ function checkTestSite(options: GatewayOptions) {
     options.shellHeaders?.gameStorageOrigin !== overlay.storage ||
     options.shellHeaders.preconnectOrigins.length !== 1 ||
     options.shellHeaders.preconnectOrigins[0] !== overlay.motionPreview ||
-    !matchesSiteRegistry(registry, overlay)
+    !matchesSiteRegistry(options.registry, overlay)
   )
     throw new Error("Invalid Test site dependencies");
 }
@@ -67,7 +68,8 @@ function productGateway(
       input.mount = siteMount(site);
     }
     return createGateway(input);
-  } catch {
+  } catch (error) {
+    if (site.test) throw error;
     console.error("od-platform gateway: invalid production mount for " + name);
     return;
   }
@@ -78,9 +80,9 @@ export function productionRequestListener(
   site: ProductionSite,
   overrideGlobalObjects = true,
 ) {
-  if (options.mount || (!site.test && options.deployment !== "prod"))
-    throw new Error("Invalid production site");
   if (site.test) checkTestSite(options);
+  else if (options.mount || options.deployment !== "prod")
+    throw new Error("Invalid production site");
   const origin = new URL(siteMount(site).exitOrigin);
   const { client, scoped } = clientScope(options, origin);
   const motion = site.motion && productGateway(scoped, site, false);

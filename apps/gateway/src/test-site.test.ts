@@ -1,3 +1,6 @@
+import { createSecretKey } from "node:crypto";
+import { Hono } from "hono";
+import { siteMount } from "./production-route.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { productionGameShell, productionOrigin } from "../../../registry/production-site.ts";
@@ -61,6 +64,8 @@ it.each([
   ["OD_GAME_TEST_OVERLAY", "1"],
   ["OD_OGSD_GAME_MOUNT", "1"],
   ["OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS", direct],
+  ["OD_GAME_FULL_SITE_ALB_CIDRS", direct],
+  ["OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS", direct],
   ["OD_GAME_FULL_SITE_URL", overlay.service],
   ["OD_EXIT_ORIGIN", overlay.origin],
   ["OD_GAME_SIGNING_KID", "key"],
@@ -74,6 +79,15 @@ it.each([
 ] as const)("rejects %s=%s", (name, value) => {
   vi.stubEnv(name, value);
   expect(readProductionSite).toThrow(/site|production|proxy|Motion|overlay|signing/i);
+});
+
+const signing = { path: "/unused", kid: "key", start: "2026-12-01", end: "2027-01-01" };
+it("rejects a complete Game signing configuration", () => {
+  vi.stubEnv("OD_GAME_SIGNING_KEY_PATH", signing.path);
+  vi.stubEnv("OD_GAME_SIGNING_KID", signing.kid);
+  vi.stubEnv("OD_GAME_SIGNING_START", signing.start);
+  vi.stubEnv("OD_GAME_SIGNING_END", signing.end);
+  expect(readProductionSite).toThrow("Invalid Test site settings");
 });
 
 const descriptor = { ...body, manifest: { ...body.manifest, name: "game" } };
@@ -105,11 +119,23 @@ function options(shellDir: string, fingerprint: string): GatewayOptions {
 
 it("requires the shared Test registry, readers and isolated services", () => {
   const headers = readShellHeaders();
+  const site = readProductionSite()!;
   const changes: Partial<GatewayOptions>[] = [
     { deployment: "prod" },
     { productionKeys: async () => "" },
     { appStore: "disk" },
     { motionStore: "disk" },
+    { gameSigning: signing },
+    { mount: siteMount(site) },
+    { localRouting: { prefixes: [] } },
+    { prFrontendPreview: async () => new Response() },
+    {
+      prPreview: {
+        host: "preview.invalid",
+        authorization: { key: createSecretKey(Buffer.alloc(32)), verify: async () => false },
+        routes: new Hono(),
+      },
+    },
     { shellDir: "" },
     { appPointers: new Map() },
     { registry: { ...registry, gameTestPartition: "game-mount-other" } },
@@ -118,7 +144,6 @@ it("requires the shared Test registry, readers and isolated services", () => {
     { shellHeaders: { ...headers, gameModelOrigin: productionOrigin } },
     { shellHeaders: { ...headers, preconnectOrigins: [productionOrigin] } },
   ];
-  const site = readProductionSite()!;
   const base = options("shell", "fingerprint");
   for (const change of changes)
     expect(() => productionRequestListener({ ...base, ...change }, site)).toThrow(
@@ -127,6 +152,37 @@ it("requires the shared Test registry, readers and isolated services", () => {
   delete base.appArchive;
   expect(() => productionRequestListener(base, site)).toThrow("Invalid Test site");
 });
+
+const motionPointer = async () => initialPointer({ app: "motion", environment: "test" });
+it("rejects unpartitioned Motion delivery and unexpected readers before mounting", () => {
+  vi.stubEnv("OD_PROD_MOTION_MOUNT", "0");
+  const site = readProductionSite()!;
+  const base = options("shell", "fingerprint");
+  const delivery = { ...registry, motionDelivery: "import-map" as const };
+  for (const change of [
+    { registry: delivery },
+    { motionPointer },
+    { registry: delivery, motionPointer },
+  ])
+    expect(() => productionRequestListener({ ...base, ...change }, site, false)).toThrow(
+      "Invalid Test site",
+    );
+});
+
+it.each(["OD_PROD_GAME_MOUNT", "OD_PROD_MOTION_MOUNT"])(
+  "surfaces construction errors with %s disabled",
+  (flag) => {
+    vi.stubEnv(flag, "0");
+    const site = readProductionSite()!;
+    expect(() =>
+      productionRequestListener(
+        { ...options("shell", "fingerprint"), designMachine: async () => "denied" },
+        site,
+        false,
+      ),
+    ).toThrow("Design machine acceptance requires fixed Test Design");
+  },
+);
 
 const flags = [false, true];
 it.each(
@@ -138,6 +194,17 @@ it.each(
   const input = options(dir.path, await documentHost(dir.path));
   const send = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
     expect(request.headers.get("host")).toBe(host);
+    if (request.url.endsWith("/auth/me"))
+      return Response.json({
+        authenticated: true,
+        authMode: "oidc",
+        authMethod: "session_cookie",
+        user: { id: "owner", appUserId: "same" },
+        activeWorkspaceId: "local",
+        workspaces: [{ id: "local", externalWorkspaceId: "shared" }],
+      });
+    if (request.url.endsWith("/motion-api/account/summary"))
+      return Response.json({ billing: { plan: "team" } });
     return Response.json({ previewOrigin: overlay.preview });
   });
   using fixture = await productionFixture(settings, { ...input, fetch: send }, (req, res) =>
@@ -175,6 +242,14 @@ it.each(
   expect(page.body.includes(version)).toBe(settings.game);
   expect(page.body.includes(overlay.preview)).toBe(settings.game);
   expect(page.body).not.toContain("preview.open-design.ai");
+  for (const [response, enabled, preview, storage] of [
+    [page, settings.game, overlay.preview, overlay.storage],
+    [await read("/motion"), settings.motion, overlay.motionPreview, overlay.motionStorage],
+  ] as const) {
+    const policy = response.headers["content-security-policy-report-only"] ?? "";
+    expect(policy.includes("frame-src " + preview)).toBe(enabled);
+    expect(policy.includes("connect-src 'self' " + storage)).toBe(enabled);
+  }
   const published = await read(productionGameShell + "/__od/registry");
   const gameRegistry = expect.objectContaining({
     shellAssetPrefix: productionGameShell,
@@ -198,4 +273,16 @@ it.each(
   expect((await read("/api/game/account/billing")).status).toBe(
     settings.game ? (settings.motion ? 404 : 401) : root.status,
   );
+  const billing = "/motion/_shell/game/api/game/account/billing";
+  expect((await read(billing)).status).toBe(
+    settings.motion ? (settings.game ? 401 : 404) : root.status,
+  );
+  const paired = await read(billing, {
+    cookie: "om_session=game; omm_session=motion",
+    origin: overlay.origin,
+    "x-od-game-user": "owner",
+    "x-od-game-workspace": "local",
+  });
+  expect(paired.status).toBe(settings.motion ? (settings.game ? 200 : 404) : root.status);
+  expect(paired.body.includes('"plan":"team"')).toBe(settings.motion && settings.game);
 });

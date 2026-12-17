@@ -658,6 +658,8 @@ export function readProductionSite() {
       env.OD_PR_PREVIEW_CONFIG ||
       env.OD_PROD_APP_DELIVERY === "1" ||
       env.OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS !== undefined ||
+      env.OD_GAME_FULL_SITE_ALB_CIDRS !== undefined ||
+      env.OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS !== undefined ||
       env.OD_APP_ARCHIVE_PREFIX !== TEST_APP_ARCHIVE_PREFIX ||
       env.OD_POINTER_DDB_ENABLED !== "1" ||
       env.OD_POINTER_DDB_TABLE !== "refly-test-od-release-pointers" ||
