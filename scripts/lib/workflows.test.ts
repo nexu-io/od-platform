@@ -2,7 +2,9 @@
 // queue runs CI, only a pull request's own runs cancel each other, every action is pinned to a
 // commit, and Dependabot keeps those pins current. Read as text: the files are small and the
 // rules are about single lines.
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tempDirectory } from "./temp-directory.ts";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -351,8 +353,9 @@ it("isolates the registered product build from Test App signing and deployment",
   const [build, attest] = workflow.split("\n  attest:\n");
   expect(workflow).not.toMatch(/secrets\.|aws-actions|set-pointer| archive | activate /);
   expect(build).not.toMatch(/: write|actions\/attest-/);
-  expect(build).toContain("registry/test-app-builds.json");
-  expect(build).toContain('[[ "$SOURCE" == "$tip" ]]');
+  const admission = readFileSync("scripts/lib/test-app-source.sh", "utf8");
+  expect(admission).toContain("registry/test-app-builds.json");
+  expect(admission).toContain('[[ "$SOURCE" == "$tip" ]]');
   expect(build).toContain('[[ "$(git rev-parse HEAD)" == "$SOURCE" ]]');
   expect(build).toContain('node "packages/$APP/build/install-hosted.mjs"');
   expect(build).toContain('npm run "build:$APP:hosted"');
@@ -370,7 +373,7 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(attest).toContain("build-test-app.yml@refs/heads/main");
   expect(attest).not.toMatch(/npm run|working-directory: product|repository: \$\{\{/);
   expect(attest).toMatch(
-    /actions\/download-artifact@[^]*motion-release\.ts pack --app "\$APP" --source "\$SOURCE"[^]*actions\/attest-build-provenance@[^]*app-release\/release\.json[^]*verify_attestation[^]*build-test-app "\$GITHUB_SHA"/,
+    /actions\/download-artifact@[^]*motion-release\.ts pack --app "\$APP" --source "\$SOURCE"[^]*actions\/attest-build-provenance@[^]*app-release\/release\.json[^]*gh attestation verify[^]*--source-digest "\$GITHUB_SHA"/,
   );
 });
 
@@ -397,4 +400,39 @@ it("isolates the OGSD build from standard publication, fixed Test and registrati
   const docker = readFileSync("Dockerfile", "utf8");
   expect(docker).toContain("ARG OD_OGSD_GAME_HOST=0");
   expect(docker).toContain("--mode remote --artifact .compose/ogsd-motion-release");
+});
+
+it.each([
+  ["motion", "openmotion", "feat/site-merge-motion-origin"],
+  ["game", "opengame", "feat/site-merge-1222"],
+])("restricts %s to its exact Test branch tip on both runners", (app, repository, branch) => {
+  using tmp = tempDirectory("test-app-admission-");
+  const source = "b".repeat(40);
+  const run = (ref: string, tip: string, expected: string) => {
+    writeFileSync(
+      join(tmp.path, "git"),
+      `#!/bin/bash
+[[ "$*" == "ls-remote --exit-code https://github.com/nexu-io/${repository}.git refs/heads/${expected}" ]] || exit 1
+echo ${tip}
+`,
+      { mode: 0o755 },
+    );
+    return spawnSync("bash", ["scripts/lib/test-app-source.sh"], {
+      env: {
+        PATH: tmp.path + ":/usr/bin:/bin",
+        GITHUB_REF: "refs/heads/" + ref,
+        APP: app,
+        SOURCE: source,
+        GITHUB_OUTPUT: join(tmp.path, "output"),
+      },
+    }).status;
+  };
+  expect(run("main", source, "pilot/mfe")).toBe(0);
+  expect(run("main", source, branch)).not.toBe(0);
+  expect(run("feat/site-merge-1222", source, branch)).toBe(0);
+  expect(run("feat/site-merge-1222", source, "pilot/mfe")).not.toBe(0);
+  expect(run("feat/site-merge-1222", "a".repeat(40), branch)).not.toBe(0);
+  expect(run("feat/site-merge-other", source, branch)).not.toBe(0);
+  const workflow = readFileSync(join(WORKFLOWS, "build-test-app.yml"), "utf8");
+  expect(workflow.match(/run: bash scripts\/lib\/test-app-source\.sh/g)).toHaveLength(2);
 });

@@ -2,10 +2,11 @@
 set -euo pipefail
 [[ "$1" == attestation && "$2" == verify ]] || exit 1
 shift 3
+ref="refs/heads/${FIXTURE_BRANCH:-main}"
 [[ "$1 $2 $3" == "--repo nexu-io/od-platform --cert-identity" ]] || exit 1
-[[ "$4" == "https://github.com/nexu-io/od-platform/.github/workflows/${FIXTURE_SIGNER:?}.yml@refs/heads/main" ]] || exit 1
+[[ "$4" == "https://github.com/nexu-io/od-platform/.github/workflows/${FIXTURE_SIGNER:?}.yml@$ref" ]] || exit 1
 shift 4
-[[ "$1 $2" == "--source-ref refs/heads/main" ]] || exit 1
+[[ "$1 $2" == "--source-ref $ref" ]] || exit 1
 shift 2
 if [[ "$1" == --source-digest ]]; then
   [[ "$2" =~ ^[0-9a-f]{40}$ ]] || exit 1
