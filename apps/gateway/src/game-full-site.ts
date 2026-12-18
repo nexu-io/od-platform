@@ -217,10 +217,12 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       response.writeHead(400).end();
       return;
     }
+    const headers = gameHeaders(request, origin, !!head, ip);
+    if (production?.studio) delete headers["x-od-public-origin"];
     const outbound = send(upstream, {
       path: request.url,
       method: request.method,
-      headers: gameHeaders(request, origin, !!head, ip),
+      headers,
       ...(head && { agent: false }),
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     });
@@ -331,6 +333,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   return {
     idleMs,
     handle(request: IncomingMessage, response: ServerResponse) {
+      if (production?.studio && request.headers.host === production.studio.host) return false;
       const destination = destinationFor(request, false);
       if (destination === "too-long") response.writeHead(414).end();
       else if (destination === "invalid") response.writeHead(400).end();

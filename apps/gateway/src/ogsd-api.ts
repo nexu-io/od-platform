@@ -1,3 +1,4 @@
+import { studioOrigin, studioGame } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
@@ -98,11 +99,13 @@ async function checkedResponse(
 export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
   const paired = options.productionGame !== "standalone";
   const test = options.productionGame && options.deployment === "test";
-  const origin = options.productionGame
-    ? test
-      ? overlay.origin
-      : productionOrigin
-    : (options.mount?.exitOrigin ?? ogsdOrigin);
+  const origin = options.studio
+    ? studioOrigin
+    : options.productionGame
+      ? test
+        ? overlay.origin
+        : productionOrigin
+      : (options.mount?.exitOrigin ?? ogsdOrigin);
   const host = new URL(origin).host;
   const settings =
     options.productionGame && !test
@@ -122,11 +125,14 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     const request = c.req.raw;
     const { method, headers } = request;
     const url = new URL(request.url);
+    const originalPath = options.studio
+      ? studioGame.serviceBase + url.pathname.slice(ogsdApi.length)
+      : url.pathname;
     if (
       url.host !== host ||
       (incoming &&
-        (incoming.headersDistinct.host?.[0] !== host ||
-          incoming.url?.split("?", 1)[0] !== url.pathname ||
+        ((!options.studio && incoming.headersDistinct.host?.[0] !== host) ||
+          incoming.url?.split("?", 1)[0] !== originalPath ||
           ["host", "origin", "cookie", "sec-fetch-site"].some(
             (key) => (incoming.headersDistinct[key]?.length ?? 0) > 1,
           )))

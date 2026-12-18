@@ -1,3 +1,4 @@
+import { studioOrigin, studioGame, studioHref, within } from "../../../../registry/studio.ts";
 import {
   productionOrigin,
   productionStudio,
@@ -21,14 +22,28 @@ import { browserStorage } from "../storage/persistence.ts";
 import type { SessionChange } from "./sync.ts";
 import type { createSession } from "./session.ts";
 
+function studioGameDocument() {
+  return (
+    globalThis.location?.origin === studioOrigin && shellAssetBase === studioGame.shellAssetPrefix
+  );
+}
+
 export function independentGame() {
   return (
+    studioGameDocument() ||
     globalThis.location?.origin === productionOrigin ||
     (globalThis.location?.origin === overlayOrigin && shellAssetBase === productionGameShell)
   );
 }
 
 export function gameReturn(destination: string) {
+  if (studioGameDocument()) {
+    const href = isInAppPath(destination) ? studioHref(destination) : studioGame.home;
+    const pathname = new URL(href, studioOrigin).pathname;
+    return within(pathname, studioGame.mountBase) && !/%(?:2e|2f|5c|25|00|0a|0d)/iu.test(pathname)
+      ? href
+      : studioGame.home;
+  }
   if (!isInAppPath(destination)) return ogsdBase;
   const path = destination.split(/[?#]/u, 1)[0] ?? "";
   if (!independentGame()) return gameStudioPath(path) ? destination : ogsdBase;
@@ -89,9 +104,13 @@ export function bindGameDocument(
   doc[prepareRequest] = (input, init) => {
     const source = input instanceof Request ? input : undefined;
     const url = new URL(source?.url ?? String(input), doc.baseURI);
+    const studio = studioGameDocument();
+    const api = studio ? studioGame.serviceBase : ogsdApi;
     if (
       url.origin !==
-      ([productionOrigin, overlayOrigin].includes(location.origin) ? location.origin : ogsdOrigin)
+      (studio || [productionOrigin, overlayOrigin].includes(location.origin)
+        ? location.origin
+        : ogsdOrigin)
     )
       return;
     const method = (init?.method ?? source?.method ?? "GET").toUpperCase();
@@ -100,16 +119,17 @@ export function bindGameDocument(
       /^\/cloud-api\/games\/locales\/[a-f0-9]{64}\.json$/u.test(url.pathname) &&
       !url.search
     ) {
-      url.pathname = ogsdApi + url.pathname.slice("/cloud-api".length);
+      url.pathname = api + url.pathname.slice("/cloud-api".length);
       return [url, { ...init, credentials: "omit", redirect: "error" }];
     }
-    if (!url.pathname.startsWith(ogsdApi + "/")) return;
-    const dual = dualGamePath(url.pathname);
     if (
-      dual &&
-      !paired &&
-      (method !== "GET" || url.pathname !== gameBillingPath || !independentGame())
+      !url.pathname.startsWith(api + "/") ||
+      (studio && within(url.pathname, studioGame.services.auth))
     )
+      return;
+    const local = ogsdApi + url.pathname.slice(api.length);
+    const dual = dualGamePath(local);
+    if (dual && !paired && (method !== "GET" || local !== gameBillingPath || !independentGame()))
       throw new DOMException("Paired session unavailable", "AbortError");
     if (!dual && ["GET", "HEAD"].includes(method)) return;
     const { account, loading } = session.snapshot();

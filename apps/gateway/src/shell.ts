@@ -148,7 +148,10 @@ export function serveShell<E extends Env>(
   headers?: ShellOptions,
   readers?: ReadonlyMap<string, MotionStartupReader>,
 ): MiddlewareHandler<E> {
-  const editorBudget = registry.mountBase ? (headers?.motionEditorPreload ?? "core") : undefined;
+  const motionMount = registry.mountBase && !registry.ogsdGame;
+  const independentGame =
+    registry.shellAssetPrefix === productionGameShell || registry.studio === GAME_PRODUCT;
+  const editorBudget = motionMount ? (headers?.motionEditorPreload ?? "core") : undefined;
   const products = new Set(registry.products.map(({ name }) => name));
   const redirects = compileRedirects(
     redirectTable as RedirectTable,
@@ -211,7 +214,7 @@ export function serveShell<E extends Env>(
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
       notFound =
-        registry.mountBase && direct === MOTION_PRODUCT
+        motionMount && direct === MOTION_PRODUCT
           ? !isMountedMotionDocument(documentPath)
           : !isShellPage(documentPath) && !productRoute && !redirect;
     }
@@ -225,7 +228,7 @@ export function serveShell<E extends Env>(
       (redirect?.product ?? direct) === GAME_PRODUCT;
     const cover = registry.testOverlay || registry.exitOrigin === overlay.origin;
     const gamePreview =
-      registry.shellAssetPrefix === productionGameShell && !cover
+      independentGame && !cover
         ? productionPreview
         : registry.ogsdGame
           ? cover
@@ -275,7 +278,7 @@ export function serveShell<E extends Env>(
           "Cache-Control": "no-store",
         });
       const showPreview =
-        (headers?.testGamePreview || registry.shellAssetPrefix === productionGameShell) &&
+        (headers?.testGamePreview || independentGame) &&
         !notFound &&
         (registry.gameTestOidc || (redirect?.product ?? direct) === GAME_PRODUCT);
       const document = showPreview

@@ -253,6 +253,19 @@ export function laneSession(mount: MotionMount, motionService: string) {
       });
     }
     const motionLogout = () => endpoint(motionService, "/auth/logout", motion.all);
+    if (mount.studio) {
+      if (fullLogout)
+        return logout(send, undefined, motionLogout, motion, mount.servicePrefix, false);
+      try {
+        const owner =
+          motion.present &&
+          (await readSession(send, endpoint(motionService, "/auth/me", motion.session)));
+        if (service) return owner ? undefined : rejected("motion_signed_out");
+        return rejected(owner ? "matched" : "motion_signed_out", true);
+      } catch {
+        return rejected("unavailable");
+      }
+    }
     if (fullLogout)
       return logout(
         send,

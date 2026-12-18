@@ -13,7 +13,7 @@ import { desktopLogin } from "../desktop/login.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createTracking } from "../tracking/tracking.ts";
 import { accountState, sessionApi, type AccountSummary } from "./api.ts";
-import { motionMount, type MotionMount } from "../../../../registry/shell-mount.ts";
+import { shellApi, motionMount, type MotionMount } from "../../../../registry/shell-mount.ts";
 import {
   createMountedSession,
   motionReturn,
@@ -97,9 +97,7 @@ export function createSession(options: SessionOptions) {
     options.product,
     options.auth,
     undefined,
-    options.ogsdGame && !independentGame()
-      ? motionMount.shellAssetPrefix
-      : options.mount?.shellAssetPrefix,
+    options.ogsdGame && !independentGame() ? motionMount.shellAssetPrefix : shellApi(options.mount),
   );
   let billingHandoff = api.upgrade;
   const intents = pendingIntents(storage);

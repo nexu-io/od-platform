@@ -10,7 +10,8 @@ import { loadProductModule, type ProductLoad } from "../products/load.ts";
 import { markStartup } from "../startup-timing.ts";
 import { watchLazyStyles } from "../products/lazy-styles.ts";
 import { startMount } from "../products/mount-session.ts";
-import { isProductRoute, type ProductModule } from "@opendesignai/contracts";
+import { within, studioGame } from "../../../../registry/studio.ts";
+import type { ProductModule } from "@opendesignai/contracts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
 import { DevNegotiationPanel } from "./DevNegotiationPanel.tsx";
 import { connectProductHeader, type ProductHeaderContext } from "./product-header.ts";
@@ -159,7 +160,7 @@ function ProductHost({
   const [startup] = useState(() => usesProductStartup(product));
   const [warmRestore] = useState(restoring);
   const requireHeader = providesHeader(product);
-  const activeRoute = isProductRoute(product.name, useBrowserPathname());
+  const activeRoute = within(useBrowserPathname(), product.basePath);
   useLayoutEffect(() => {
     hasPresented.current = presented;
     if (presented) markStartup("product-visible-commit");
@@ -265,6 +266,7 @@ function ProductHost({
         ...recheck?.context,
         bridge: bridge.bridge,
         basePath: product.basePath,
+        ...(shell.studio === GAME_PRODUCT && { apiPrefix: studioGame.serviceBase }),
         locale: shell.locale,
         env: {
           mode: shell.desktop ? "desktop" : "web",
@@ -406,8 +408,8 @@ function ProductStartup({
 
 export function ProductRedirect({ to }: { to: string }) {
   const { products } = useShell();
-  const product = products.find(({ name }) =>
-    isProductRoute(name, to.split(/[?#]/, 1)[0] ?? ""),
+  const product = products.find(({ basePath }) =>
+    within(to.split(/[?#]/, 1)[0] ?? "", basePath),
   )?.name;
   return (
     <>

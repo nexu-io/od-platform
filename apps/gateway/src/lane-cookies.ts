@@ -67,8 +67,13 @@ export function clearsMotionSession(headers: Headers, names: string[]) {
   return sessions.length > 0 && sessions.every((name) => removed.has(name));
 }
 
-export function copyLaneCookies(source: Headers, dest: Headers, base: string, logout: boolean) {
-  const motion = base !== "/";
+export function copyLaneCookies(
+  source: Headers,
+  dest: Headers,
+  base: string,
+  logout: boolean,
+  motion = base !== "/",
+) {
   for (const raw of source.getSetCookie()) {
     const [pair = "", ...attrs] = raw.split(";");
     const name = cookieName(pair);
@@ -77,7 +82,7 @@ export function copyLaneCookies(source: Headers, dest: Headers, base: string, lo
       continue;
     const original = attribute(attrs, "path");
     const path =
-      !motion && (original === "/auth" || original === "/auth/one-tap") ? original : base;
+      base === "/" && (original === "/auth" || original === "/auth/one-tap") ? original : base;
     dest.append("set-cookie", scopedCookie(raw, path));
   }
 }

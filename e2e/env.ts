@@ -9,6 +9,7 @@
  * also reported as GitHub annotations. Unset locally.
  */
 export const ci = Boolean(process.env.CI);
+export const studioAddress = "http://127.0.0.1:15186";
 
 /**
  * `OD_E2E_CHROME`: the path of an installed Chrome to run the tests in. Unset, Playwright's own

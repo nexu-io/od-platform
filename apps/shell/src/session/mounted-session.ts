@@ -1,6 +1,7 @@
+import { studioHref } from "../../../../registry/studio.ts";
 import { isInAppPath, isPlainObject } from "@opendesignai/contracts";
 import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
-import type { MotionMount } from "../../../../registry/shell-mount.ts";
+import { shellApi, type MotionMount } from "../../../../registry/shell-mount.ts";
 import { editorProject, motionPath } from "../routing/motion.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 import { browserStorage } from "../storage/persistence.ts";
@@ -42,11 +43,14 @@ export type ProjectAccess = PairState | ProjectPreview;
 
 export function motionReturn(path: string, mount: MotionMount) {
   if (!isInAppPath(path)) return mount.mountBase;
+  if (mount.studio) path = studioHref(path);
   const url = new URL(path, mount.exitOrigin);
   if (
-    !motionPath(url.pathname) ||
+    !motionPath(url.pathname, mount) ||
     /%(?:2e|2f|5c|25|0[ad]|00)/iu.test(url.pathname) ||
-    /^\/motion\/_(?:svc|shell)(?:\/|$)/u.test(url.pathname) ||
+    (mount.studio
+      ? /^\/_(?:svc|shell|api)(?:\/|$)/iu.test(url.pathname.slice(mount.mountBase.length))
+      : /^\/motion\/_(?:svc|shell)(?:\/|$)/u.test(url.pathname)) ||
     url.searchParams.getAll("returnTo").length > 1
   )
     return mount.mountBase;
@@ -90,8 +94,7 @@ export function createMountedSession(
     signal: AbortSignal,
     startup?: Promise<Response | null>,
   ): Promise<PairState> => {
-    const response = await (startup ??
-      requestService(mount.shellAssetPrefix + "/session", { signal }));
+    const response = await (startup ?? requestService(shellApi(mount) + "/session", { signal }));
     if (response?.status !== 200) return "unavailable";
     const body = await readResponse(response);
     return states.find((state) => isPlainObject(body) && body.state === state) ?? "unavailable";
@@ -238,6 +241,7 @@ export function createMountedSession(
     if (blocked) return blocked;
     let state: PairState = resume ? "motion_signed_out" : await check(signal, startup);
     if (signal.aborted || state === "unavailable") return state;
+    if (mount.studio && state === "motion_signed_out") return state;
     if (state === "game_signed_out") {
       shared(() => storage.remove(attempted, "session"));
       return state;
@@ -310,6 +314,7 @@ export function createMountedSession(
   }
 
   function login(game: boolean, returnTo: string, choose = false) {
+    if (mount.studio) game = false;
     markLogin(game);
     const params = new URLSearchParams({ returnTo: motionReturn(returnTo, mount) });
     if (game || choose) params.set("prompt", "login");

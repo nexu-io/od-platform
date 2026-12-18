@@ -1,4 +1,4 @@
-import { isProductRoute } from "@opendesignai/contracts";
+import { within } from "../../../../registry/studio.ts";
 import { MountedFrame } from "./MountedFrame.tsx";
 import { lazy, Suspense } from "react";
 import {
@@ -123,7 +123,7 @@ function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
 function ExactProductRoute({ product }: { product: ShellProduct }) {
   const shell = useShell();
   const location = useLocation();
-  if (!isProductRoute(product.name, location.pathname)) return <NotFound />;
+  if (!within(location.pathname, product.basePath)) return <NotFound />;
   const target = shell.redirect(location, { productRoute: true });
   if (target) return <ProductRedirect to={target} />;
   return <ProductRoute product={product} />;

@@ -41,11 +41,13 @@ export type RuntimeEnv = {
 export interface MountContext {
   bridge: UniversalHostBridge;
   /**
-   * Where the product is mounted: `productBasePath(name)`, e.g. `/motion` or `/studios/game`. The
+   * Where the product is mounted, e.g. `/motion`, `/studios/game` or `/studio/game`. The
    * product's router uses it as its basename and handles every path below it. Navigation to
    * other products or shell pages goes through `chrome@1`.
    */
   basePath: string;
+  /** Hosts can override the product API prefix. Older hosts leave the product default in effect. */
+  apiPrefix?: string;
   /**
    * BCP 47 locale chosen by the shell. Products never negotiate the language themselves;
    * later changes arrive as the `i18n@1` `localeChanged` event.

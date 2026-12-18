@@ -1,4 +1,4 @@
-import { isProductRoute } from "@opendesignai/contracts";
+import { within } from "../../../../registry/studio.ts";
 import { matchRoutes } from "react-router";
 import { SETTINGS_PATH } from "../../../../registry/shell-routes.ts";
 import { isLoadable } from "../products/catalog.ts";
@@ -26,7 +26,7 @@ export function preloadStartupProduct(shell: StartupShell, location: StartupLoca
     )
       return;
     const product = shell.products.find((candidate) => route.path === `${candidate.basePath}/*`);
-    if (product && !isProductRoute(product.name, current.pathname)) return;
+    if (product && !within(current.pathname, product.basePath)) return;
     const target =
       shell.redirect(current, { productRoute: Boolean(product) }) ??
       (route.index ? shell.home : null);

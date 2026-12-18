@@ -150,6 +150,7 @@ if (!shell.mount) {
 const router = createShellRouter(shell, registry !== undefined);
 shell.navigation = createNavigation({
   router,
+  studio: shell.studio,
   mount: shell.mount,
   ogsdGame: registry?.ogsdGame,
   history,

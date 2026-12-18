@@ -1,4 +1,6 @@
 import { accountRollout } from "./account-rollout.ts";
+import { studioHandler } from "./studio-site.ts";
+import { studioMotion } from "../../../registry/studio.ts";
 import { clientScope } from "./client-scope.ts";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
@@ -74,7 +76,14 @@ function productGateway(
       delete isolated.gameCatalogueOwner;
       isolated.sharedSessionCookies = { motion: "omm_session" };
       isolated.isolatedSessionCookiePrefixes = { motion: "omm_" };
-      input.mount = siteMount(site);
+      input.mount = options.studio
+        ? {
+            ...siteMount(site),
+            studio: true,
+            exitOrigin: studioMotion.exitOrigin,
+            servicePrefix: studioMotion.servicePrefix,
+          }
+        : siteMount(site);
     }
     return createGateway(input);
   } catch (error) {
@@ -102,9 +111,15 @@ export function productionRequestListener(
     ...(options.isDraining && { isDraining: options.isDraining }),
     ...(options.releaseId && { releaseId: options.releaseId }),
   });
+  const studio =
+    site.studio &&
+    studioHandler(options, site, site.studio, (input, isGame) =>
+      productGateway(input, site, isGame),
+    );
   const app = new Hono<{ Bindings: HttpBindings }>();
   app.all("*", (c) => {
     const incoming = c.env.incoming;
+    if (studio && incoming.headers.host === site.studio?.host) return studio(c);
     const route = productionRoute(incoming, site, false);
     if (route === "probe") return probes.fetch(c.req.raw, c.env);
     if (options.isDraining?.()) return c.body(null, 503, { Connection: "close" });
@@ -117,6 +132,7 @@ export function productionRequestListener(
     const url = new URL(c.req.url);
     if (url.pathname !== incoming.url?.split("?", 1)[0]) return c.body(null, 400);
     let request = c.req.raw;
+    if (studio) request.headers.delete("x-od-public-origin");
     if (route === "game-shell") {
       const local = url.pathname.slice(productionGameShell.length);
       if (

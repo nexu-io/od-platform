@@ -1,3 +1,4 @@
+import { studioHref } from "../../../../registry/studio.ts";
 import type { MouseEvent, ReactNode } from "react";
 import { motionExit } from "../routing/motion.ts";
 import { useShell } from "./context.ts";
@@ -11,7 +12,7 @@ export function ShellLink(props: {
   "data-menu-row"?: boolean;
   children: ReactNode;
 }) {
-  const { navigation, mount, history } = useShell();
+  const { navigation, mount, history, studio } = useShell();
   const exit = mount && motionExit(mount, props.to, history.href());
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -23,7 +24,7 @@ export function ShellLink(props: {
   };
   return (
     <a
-      href={exit ?? props.to}
+      href={exit ?? (studio ? studioHref(props.to) : props.to)}
       className={props.className}
       aria-current={props.current ? "page" : undefined}
       data-menu-row={props["data-menu-row"]}

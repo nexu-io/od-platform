@@ -68,7 +68,7 @@ import {
   stripPrPreviewResponse,
   type PreviewRoutes,
 } from "./pr-preview.ts";
-import { publishRegistry, type GatewayRegistry } from "./registry.ts";
+import { publishStudio, publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { proxyResource, responseHeaders } from "./response-headers.ts";
 import { withReleaseMeta } from "./release.ts";
 import {
@@ -108,6 +108,7 @@ import {
 } from "./shell.ts";
 
 export interface GatewayOptions {
+  studio?: true;
   registry: GatewayRegistry;
   mount?: MotionMount;
   ogsdTrusted?: NonNullable<ReturnType<typeof import("./env.ts").readGameFullSite>>["trusted"];
@@ -394,6 +395,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   const publicRegistry = productionGameRegistry(published, productionGame, options.deployment);
   const gameRegistry = lane && mount ? separateGame(published, mount) : undefined;
   if (mount) mountRegistry(publicRegistry, mount);
+  if (options.studio) publishStudio(publicRegistry, mount ? MOTION_PRODUCT : GAME_PRODUCT);
   if (oidc) publicRegistry.gameTestOidc = true;
   const registryWithoutDesign = designEnabled
     ? {

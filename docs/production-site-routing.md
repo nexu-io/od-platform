@@ -17,12 +17,58 @@ without a production proxy chain or delivery also preserve that listener.
 With a chain or staged production delivery and explicit zeros, only probes
 remain available. This prevents the generic shell from serving staged products
 after rollback. The production listener requires `OD_DEPLOYMENT_ENV=prod` and rejects
-lane settings. It accepts only `apps.open-design.ai` for public traffic.
+lane settings. By default it accepts only `apps.open-design.ai` for public traffic.
 Preview stays on its existing origin. The legacy SPA owns its navigation switch.
 
 Before first traffic and for any shared gateway replacement or rollback, follow
 [Shared gateway rotation and rollback](production-app-delivery.md#shared-gateway-rotation-and-rollback).
 Check both Game and Motion documents on each Ready Pod before retiring a binding.
+
+## Optional Studio origin
+
+The platform owns one additional startup setting, `OD_STUDIO_SITE`. Absence
+or `0` leaves the listener unchanged. It accepts a JSON object only on the
+production site listener with at least one of the controls above enabled.
+The following example uses a reserved hostname and illustrative proxy ranges.
+
+```json
+{
+  "origin": "https://studio-origin.example",
+  "proxyChain": "127.0.0.1/32;10.2.0.0/24;10.1.0.0/24",
+  "callbacks": {
+    "game": "https://open-design.ai/studio/_api/game/auth/callback",
+    "motion": "https://open-design.ai/studio/_api/motion/auth/callback"
+  }
+}
+```
+
+The Router must use the dedicated HTTPS origin as Host, overwrite
+`X-Forwarded-Host` with `open-design.ai`, set `X-Forwarded-Proto` to `https`
+and preserve the exact request target including query in `X-Original-URI`.
+The gateway verifies the socket peer first, then consumes `X-Forwarded-For`
+from right to left against the remaining trusted ranges. Exactly one client
+must remain. The Router must discard untrusted forwarding headers. Writes
+require the public Origin. The gateway rebuilds proxy headers and sets
+`X-OD-Public-Origin: https://open-design.ai` only on verified Studio requests
+to OpenGame. OpenGame must also verify its immediate proxy.
+
+- `/studio/motion/` and `/studio/game/` use the existing independent mount
+  controls. A UUID under `/studio/editor/` goes to the Game editor by temporary
+  redirect when mounted and the original video editor otherwise. Other site
+  pages require full-site forwarding and stay under `/studio/`.
+- `/studio-assets/{product}/` serves hashed shell files and signed product
+  releases. OpenGame site files use `/studio-assets/game/{build}/`, reserving
+  `assets` and `__od` for the platform. Asset requests carry no session cookies.
+- `/studio/_api/{product}/` carries the registry, auth and product requests.
+  Motion retains the `/motion-api` suffix. Mounted Game reads `ctx.apiPrefix`
+  and falls back to its existing API prefix when absent. Original site APIs
+  use `/studio/_api/site/`. The gateway removes that prefix for the upstream.
+- Game cookies use Path `/studio` and Motion cookies use
+  `/studio/_api/motion`. Each application receives only its own cookies.
+  The optional callbacks select each public `auth/callback` URL with an
+  optional single provider segment. The gateway supplies the configured URL
+  as `X-OD-OIDC-Callback` on auth requests. Provider registration and the
+  final login flow require separate integration validation.
 
 ## Request ownership
 

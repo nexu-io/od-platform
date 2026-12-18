@@ -1,4 +1,6 @@
 /** Assembles the shell from the registry: products, capability providers, routing. */
+import { shellApi } from "../../../registry/shell-mount.ts";
+import { studioSettings, within } from "../../../registry/studio.ts";
 import { gameSubscription } from "../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
@@ -50,6 +52,7 @@ import redirectTable from "../../../registry/redirects.json" with { type: "json"
 import migration from "../../../registry/migration.json" with { type: "json" };
 
 export interface Shell {
+  readonly studio?: ShellRegistry["studio"];
   readonly mount?: ShellRegistry["mount"];
   readonly desktop?: DesktopHost | undefined;
   readonly locale: string;
@@ -135,6 +138,8 @@ export function createShell(options: ShellOptions): Shell {
     options.loaders,
     shellOffer(registry.services?.product),
   );
+  if (registry.studio)
+    for (const product of products) product.basePath = studioSettings(registry.studio).mountBase;
   const sessions = createSessions();
   const viewProbe = options.viewDataset && createViewProbe(options.history, options.viewDataset);
   const guards = createLeaveGuards(options.ask);
@@ -179,7 +184,8 @@ export function createShell(options: ShellOptions): Shell {
   );
   const routeProduct = (href: string | null) => {
     const pathname = href?.split(/[?#]/, 1)[0] ?? "";
-    const direct = products.find(({ name }) => isProductRoute(name, pathname));
+    const direct = products.find(({ basePath }) => within(pathname, basePath));
+    if (registry.studio) return direct;
     if (!href || !redirects.gameEnabled || !isInAppPath(pathname)) return direct;
     const target = matchShellRedirect(
       redirects,
@@ -201,7 +207,7 @@ export function createShell(options: ShellOptions): Shell {
   options.setDocumentLocale?.(i18n.getSnapshot().locale);
   const campaignSource = createCampaignSource(
     options.initialCampaigns,
-    registry.mount?.shellAssetPrefix,
+    registry.studio ? studioSettings(registry.studio).serviceBase : shellApi(registry.mount),
   );
   const campaigns = createCampaignAttribution(campaignSource);
   const models = createModels(registry.services?.product, () =>
@@ -290,6 +296,7 @@ export function createShell(options: ShellOptions): Shell {
   });
   let titleOwner: string | null = null;
   const shell: Shell = {
+    studio: registry.studio,
     mount: registry.mount,
     desktop,
     get locale() {
@@ -424,7 +431,7 @@ export function createShell(options: ShellOptions): Shell {
     },
     navigation: unconnected,
     redirect(location, { productRoute } = { productRoute: false }) {
-      if (registry.mount) return null;
+      if (registry.mount || registry.studio) return null;
       const target = matchShellRedirect(
         redirects,
         location,
@@ -519,7 +526,7 @@ export function resolveHome(
   products: readonly ShellProduct[],
 ): string | null {
   const pathname = home?.split(/[?#]/, 1)[0] ?? "";
-  if (home && products.some(({ name }) => isProductRoute(name, pathname))) return home;
+  if (home && products.some(({ basePath }) => within(pathname, basePath))) return home;
   return (products.find(isLoadable) ?? products[0])?.basePath ?? null;
 }
 

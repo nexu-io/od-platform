@@ -12,7 +12,7 @@
  */
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
-import { chromePath, ci, tckOrigin } from "./env.ts";
+import { chromePath, ci, tckOrigin, studioAddress } from "./env.ts";
 import gameRegistry from "./game-redirect-registry.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -27,7 +27,7 @@ const port = {
   fixture: 15185,
 };
 const gameUpstream = gameRegistry.products[0]!.serviceUrl;
-const gatewayTests = /(?:empty|game-gateway|game-fixture)\.spec/;
+const gatewayTests = /(?:empty|game-gateway|game-fixture|studio-site)\.spec/;
 
 const gateway = (listen: number, registry: string, dist?: string) => ({
   command: `node apps/gateway/src/main.ts`,
@@ -75,7 +75,7 @@ export default defineConfig({
     {
       name: "game-gateway",
       use: { baseURL: `http://127.0.0.1:${port.game}` },
-      testMatch: /game-gateway\.spec/,
+      testMatch: /(?:game-gateway|studio-site)\.spec/,
     },
     {
       name: "game-fixture",
@@ -90,6 +90,23 @@ export default defineConfig({
     },
   ],
   webServer: [
+    {
+      command: "node scripts/studio-browser.ts",
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
+      cwd: root,
+      url: studioAddress + "/healthz",
+      env: {
+        PORT: new URL(studioAddress).port,
+        OD_DEPLOYMENT_ENV: "prod",
+        OD_PROD_MOTION_MOUNT: "1",
+        OD_PROD_GAME_MOUNT: "1",
+        OD_PROD_PROXY_CHAIN: "127.0.0.1/32",
+        OD_STUDIO_SITE: JSON.stringify({
+          origin: "https://studio.invalid",
+          proxyChain: "127.0.0.1/32",
+        }),
+      },
+    },
     gateway(port.gateway, "e2e/registry.json"),
     {
       command: "node e2e/game-redirect-upstream.ts",

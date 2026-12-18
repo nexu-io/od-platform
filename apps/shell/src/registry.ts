@@ -1,4 +1,13 @@
 import {
+  studioSettings,
+  studioMotion,
+  studioGame,
+  studioOrigin,
+  within,
+  studioLinks,
+  type StudioApp,
+} from "../../../registry/studio.ts";
+import {
   productionGameShell,
   productionOrigin,
   productionStudio,
@@ -34,6 +43,7 @@ import {
  */
 export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   mount?: MotionMount;
+  studio?: StudioApp;
   gameTestOidc?: true;
   ogsdGame?: true;
   pairedGame?: boolean;
@@ -54,10 +64,16 @@ const REGISTRY_RETRY_DELAY_MS = 500;
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export const shellAssetBase =
-  [motionMount.shellAssetPrefix, productionGameShell].find((prefix) =>
-    new URL(import.meta.url).pathname.startsWith(prefix + "/"),
-  ) ?? "";
+  [
+    motionMount.shellAssetPrefix,
+    productionGameShell,
+    studioMotion.shellAssetPrefix,
+    studioGame.shellAssetPrefix,
+  ].find((prefix) => new URL(import.meta.url).pathname.startsWith(prefix + "/")) ?? "";
 
+const studioDocument = [studioMotion, studioGame].find(
+  (app) => app.shellAssetPrefix === shellAssetBase,
+);
 const registrySelector = 'script#od-public-registry[type="application/json"]';
 
 export function readInlineRegistry(doc: Document): ShellRegistry | undefined {
@@ -81,13 +97,16 @@ export async function loadRegistry(
     registry = await readWithDeadline(fetchImpl, timeoutMs);
     if (!registry) console.warn("[od-shell] /__od/registry unavailable after retry");
   }
-  if (registry?.mount && typeof document !== "undefined") {
+  if ((registry?.mount || registry?.studio) && typeof document !== "undefined") {
     // Independently bundled SDK instances read the gateway settings from the document.
     const { mount, ...settings } = registry;
     const node = document.createElement("script");
     node.type = "application/json";
     node.id = "od-public-registry";
-    node.textContent = JSON.stringify({ ...settings, ...mount });
+    node.textContent = JSON.stringify({
+      ...settings,
+      ...(registry.studio ? studioSettings(registry.studio) : mount),
+    });
     const previous = document.querySelector(registrySelector);
     if (previous) previous.replaceWith(node);
     else document.head.append(node);
@@ -114,7 +133,10 @@ async function readWithDeadline(fetchImpl: Fetch, timeoutMs: number) {
 
 async function read(fetchImpl: Fetch, signal: AbortSignal): Promise<ShellRegistry | undefined> {
   try {
-    const res = await fetchImpl(shellAssetBase + "/__od/registry", { signal, cache: "no-store" });
+    const res = await fetchImpl(
+      (studioDocument?.serviceBase ?? shellAssetBase) + "/__od/registry",
+      { signal, cache: "no-store" },
+    );
     if (!res.ok) return;
     return parsePublicRegistry(await res.json());
   } catch {
@@ -152,6 +174,40 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   const links = pick(value.links, isRegistryLink);
   if (links) registry.links = links;
   Object.assign(registry, readShellRuntimeSettings(value, isInAppPath).settings);
+  if (value.studio !== undefined || studioDocument) {
+    const app = [studioMotion, studioGame].find((item) => item.studio === value.studio);
+    if (
+      !app ||
+      (studioDocument && studioDocument !== app) ||
+      globalThis.location?.origin !== studioOrigin ||
+      !within(location.pathname, app.mountBase) ||
+      entries.length !== 1 ||
+      registry.products[0]?.name !== app.studio ||
+      value.mountBase !== app.mountBase ||
+      value.exitOrigin !== studioOrigin ||
+      value.home !== app.home ||
+      value.serviceBase !== app.serviceBase ||
+      value.servicePrefix !== app.servicePrefix ||
+      value.shellAssetPrefix !== app.shellAssetPrefix ||
+      registry.services?.product !== app.services.product ||
+      registry.services.auth !== app.services.auth ||
+      value.gameTestOidc !== undefined ||
+      value.testOverlay !== undefined ||
+      (app === studioGame
+        ? value.ogsdGame !== true || value.pairedGame !== false
+        : value.ogsdGame !== undefined || value.pairedGame !== undefined)
+    )
+      return;
+    registry.studio = app.studio;
+    registry.services = { ...app.services };
+    registry.links = studioLinks(registry.links);
+    if (app === studioMotion) registry.mount = { ...app };
+    else {
+      registry.ogsdGame = true;
+      registry.pairedGame = false;
+    }
+    return registry;
+  }
   if (value.ogsdGame === true) {
     const prod = globalThis.location?.origin === productionOrigin;
     const independent =

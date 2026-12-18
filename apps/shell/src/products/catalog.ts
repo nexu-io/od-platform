@@ -8,6 +8,7 @@
  *   route; the route shows a notice and no other product is affected.
  * - A valid manifest without `od.app` has no user interface: no route, no navigation.
  */
+import { studioHref } from "../../../../registry/studio.ts";
 import {
   negotiate,
   productBasePath,
@@ -88,7 +89,7 @@ export function displayName(product: ShellProduct, locale: string): string {
 export function navLinks(product: ShellProduct, locale: string): { href: string; label: string }[] {
   if (!product.manifest) return [];
   return productBinding(product.manifest).nav.map((link: ProductNavLink) => ({
-    href: link.href,
+    href: product.basePath === productBasePath(product.name) ? link.href : studioHref(link.href),
     label: localize(link.label_i18n, link.label, locale),
   }));
 }

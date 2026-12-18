@@ -6,6 +6,18 @@ export function shellAssetPrefix(doc: Document = globalThis.document): string {
     if (
       value &&
       typeof value === "object" &&
+      "studio" in value &&
+      "serviceBase" in value &&
+      typeof value.studio === "string" &&
+      typeof value.serviceBase === "string" &&
+      /^\/studio\/_api\/(?:game|motion)$/u.test(value.serviceBase) &&
+      value.serviceBase === "/studio/_api/" + value.studio &&
+      doc.location?.origin === "https://open-design.ai"
+    )
+      return value.serviceBase;
+    if (
+      value &&
+      typeof value === "object" &&
       "shellAssetPrefix" in value &&
       value.shellAssetPrefix === "/motion/_shell"
     )

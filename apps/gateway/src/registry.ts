@@ -1,3 +1,4 @@
+import { studioSettings, studioLinks, type StudioApp } from "../../../registry/studio.ts";
 import {
   GAME_FIXTURE_LINK,
   GAME_FIXTURE_FEATURE,
@@ -51,7 +52,15 @@ export type GatewayRegistry = ProductRegistry &
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
 export type PublishedRegistry = PublicRegistry &
   ShellSettings &
-  Partial<Omit<MotionMount, "gameService">> & { serviceBase?: string; gameTestOidc?: true };
+  Partial<Omit<MotionMount, "gameService" | "studio">> & {
+    serviceBase?: string;
+    gameTestOidc?: true;
+    studio?: StudioApp;
+  };
+
+export function publishStudio(registry: PublishedRegistry, app: StudioApp) {
+  Object.assign(registry, studioSettings(app), { links: studioLinks(registry.links) });
+}
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;
