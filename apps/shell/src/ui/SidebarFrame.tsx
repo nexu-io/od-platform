@@ -1,7 +1,8 @@
 import { studioMotion } from "../../../../registry/studio.ts";
 import { studioDestinations, taskOwner } from "../../../../registry/studio-sidebar.ts";
+import { shellFetch } from "@opendesignai/shell-sdk";
 import { useStudioTasks } from "./StudioTasks.tsx";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Sidebar } from "@opendesignai/sidebar";
 import type { SidebarSettings } from "../../../../registry/sidebar.ts";
 import { readPreference } from "../storage/preference.ts";
@@ -49,6 +50,36 @@ function includes(base: string, path: string) {
   return path === base || path.startsWith(base + "/");
 }
 
+function useStudioDesign(enabled: boolean) {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    void shellFetch(studioDestinations.explore, {
+      mode: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      credentials: "omit",
+      headers: { accept: "text/html" },
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+    })
+      .then(async (response) => {
+        if (!response?.ok || response.headers.get("content-type")?.split(";")[0] !== "text/html")
+          return;
+        const head = (await response.text()).split("</head>", 1)[0];
+        const features = head?.match(/<meta name="cloud-features" content="([a-zA-Z,]+)">/u)?.[1];
+        if (!controller.signal.aborted)
+          setAvailable(!!features?.split(",").includes("designStudio"));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAvailable(false);
+      });
+    return () => controller.abort();
+  }, [enabled]);
+  return enabled && available;
+}
+
 export default function SidebarFrame({ settings }: { settings: SidebarSettings }) {
   const {
     history,
@@ -70,9 +101,14 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
     session.snapshot,
   );
   const badge = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot)["shell.pricingBadge"];
+  const design = useStudioDesign(
+    studio === studioMotion.studio &&
+      settings.items.designStudio === studioDestinations.designStudio,
+  );
   const entries = Object.entries(settings.items).filter(([key, to]) =>
     studio === studioMotion.studio
-      ? studioDestinations[key as keyof typeof studioDestinations] === to
+      ? (key !== "designStudio" || design) &&
+        studioDestinations[key as keyof typeof studioDestinations] === to
       : products.some((product) => includes(product.basePath, to)),
   );
   const items = Object.fromEntries(entries);
@@ -145,6 +181,7 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
       locale={locale}
       Link={ShellLink}
       current={active}
+      routeKey={current.href}
       home={items.explore ?? items.motionStudio ?? items.designStudio ?? "/"}
       resolve={(key, path, layout) => sidebarTarget(key, path, layout, current)}
       onSelect={({ key, trigger, nav_layout }) => {
@@ -186,8 +223,8 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
       }}
       results={tasks.rows}
       tasks={
-        !settings.tasks || tasks.denied || (signedIn && !owner) ? undefined : !signedIn ||
-          tasks.rows ? null : tasks.loaded ? (
+        !settings.tasks || (signedIn && !owner) ? undefined : !signedIn ||
+          (!tasks.failed && tasks.loaded) ? null : tasks.failed ? (
           <button type="button" className="od-side-row" onClick={tasks.retry}>
             {t("Retry")}
           </button>

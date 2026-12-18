@@ -36,6 +36,10 @@ for (const app of [studioMotion, studioGame]) {
       const url = new URL(route.request().url());
       if (url.origin !== studioOrigin) return route.abort();
       requests.push(url.pathname);
+      if (url.pathname === "/studio/explore") {
+        expect(await route.request().headerValue("cookie")).toBeNull();
+        expect(await route.request().headerValue("referer")).toBeNull();
+      }
       if (listUnavailable && url.pathname === studioTasks) {
         listUnavailable = false;
         return route.fulfill({ status: 502 });
@@ -59,7 +63,16 @@ for (const app of [studioMotion, studioGame]) {
       await expect(fixture).toHaveAttribute("data-od-site-sidebar", "true");
       await expect(side.locator(".od-side-motionStudio")).toHaveAttribute("aria-current", "page");
       await side.getByRole("button", { name: /Retry|重试/ }).click();
-      await expect(side.getByText("Studio draft")).toBeVisible();
+      const pinned = side
+        .getByRole("region", { name: "Pinned" })
+        .getByRole("link", { name: "Studio draft" });
+      await expect(pinned).toBeVisible();
+      await pinned.focus();
+      await page.keyboard.press("Tab");
+      await expect(
+        side.getByRole("region", { name: "Tasks" }).getByRole("link", { name: "Latest sketch" }),
+      ).toBeFocused();
+      await expect(side.locator(".od-side-designStudio")).toBeVisible();
       await expect(side.getByText(/__opengame_publish_bg__/)).toHaveCount(0);
       await expect(side.getByText("Studio draft").locator("..")).toHaveAttribute(
         "href",
@@ -74,6 +87,8 @@ for (const app of [studioMotion, studioGame]) {
       await page.keyboard.press("Escape");
       await expect(side.getByText("Playable")).toHaveCount(0);
       await side.locator(".od-side-head button").first().click();
+      await page.getByRole("searchbox").fill("design");
+      await expect(page.getByRole("dialog").locator(".od-side-designStudio")).toBeVisible();
       await page.getByRole("searchbox").fill("draft");
       await expect(page.getByRole("dialog").getByText("Studio draft")).toBeVisible();
       await page.getByRole("dialog").getByRole("button").click();
@@ -134,7 +149,7 @@ for (const app of [studioMotion, studioGame]) {
     expect(
       requests.filter(
         (path) =>
-          !(motion && path === studioTasks) &&
+          !(motion && [studioTasks, "/studio/explore"].includes(path)) &&
           !path.startsWith(app.mountBase + "/") &&
           !path.startsWith(app.shellAssetPrefix + "/") &&
           !path.startsWith(app.serviceBase + "/"),
@@ -256,7 +271,19 @@ for (const forward of [true, false]) {
             return route.fulfill({
               json: { conversations: [{ id: "active", title: "Completed draft", updatedAt: 2 }] },
             });
+          if (reads === 4) return route.fulfill({ status: 503 });
+          if (reads === 5)
+            return route.fulfill({
+              json: { conversations: [{ id: "other", title: "Reverified draft", updatedAt: 3 }] },
+            });
           return route.fulfill({ status: 403 });
+        }
+        if (url.pathname === "/studio/explore") {
+          expect(forward).toBe(true);
+          return route.fulfill({
+            contentType: "text/html",
+            body: '<head><meta name="cloud-features" content="gameStudio"></head>',
+          });
         }
         const response = await localResponse(route, url, baseURL!);
         if (!forward && route.request().resourceType() === "document") {
@@ -288,8 +315,15 @@ for (const forward of [true, false]) {
         return;
       }
       await expect(side.getByText("Active draft")).toBeVisible();
+      await expect(side.locator(".od-side-designStudio")).toHaveCount(0);
+      await page.keyboard.press("Control+k");
+      await page.getByRole("searchbox").fill("design");
+      await expect(page.getByRole("dialog").getByRole("link")).toHaveCount(0);
+      await page.getByRole("dialog").getByRole("button").click();
       await page.locator("body").dispatchEvent("focus", { bubbles: true });
       await expect.poll(() => reads).toBe(2);
+      const retry = side.getByRole("button", { name: "Retry" });
+      await expect(retry).toBeVisible();
       await expect(side.getByText("Active draft")).toBeVisible();
       await page.locator("body").dispatchEvent("visibilitychange", { bubbles: true });
       await expect(side.getByText("Completed draft")).toBeVisible();
@@ -299,6 +333,12 @@ for (const forward of [true, false]) {
       await page.locator("body").dispatchEvent("focus", { bubbles: true });
       await expect(side.getByText("Completed draft")).toHaveCount(0);
       expect(reads).toBe(4);
+      await retry.click();
+      await expect(side.getByText("Reverified draft")).toBeVisible();
+      await page.locator("body").dispatchEvent("focus", { bubbles: true });
+      await expect(side.getByText("Reverified draft")).toHaveCount(0);
+      await expect(retry).toBeVisible();
+      expect(reads).toBe(6);
       await page.unrouteAll({ behavior: "wait" });
     },
   );

@@ -29,3 +29,15 @@ it("preserves matching media scenes and models without carrying arbitrary parame
     ),
   ).toBe("/audio/speech?model=sample");
 });
+
+it.each(["music", "speech", "sfx", "voice-clone", "voice-changer", "dubbing", "stems"])(
+  "keeps the Audio tab %s on a mounted route",
+  (tab) => {
+    const current = new URL(
+      "https://local.invalid/studio/motion/audio/" + tab + "?model=sound&draft=local",
+    );
+    expect(sidebarTarget("audio", "/studio/audio/music", "drawer", current)).toBe(
+      "/studio/audio/" + tab + "?model=sound",
+    );
+  },
+);

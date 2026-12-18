@@ -2,7 +2,7 @@ import { requestService, readResponse } from "../service.ts";
 import { useEffect, useState } from "react";
 import { studioTasks, studioOwnerHeader } from "../../../../registry/studio-sidebar.ts";
 import { taskRows, type Task } from "./task-rows.ts";
-type Result = { owner: string; rows?: Task[] | undefined; denied?: boolean };
+type Result = { owner: string; rows?: Task[] | undefined; failed?: boolean };
 export function useStudioTasks(owner: string | undefined, externalTasks: boolean, game: boolean) {
   const [result, setResult] = useState<Result>();
   const [attempt, retry] = useState(0);
@@ -30,16 +30,18 @@ export function useStudioTasks(owner: string | undefined, externalTasks: boolean
         : undefined;
       if (controller.signal.aborted) return;
       busy = false;
-      if (response && [400, 401, 403, 404, 503].includes(response.status)) {
+      if (!response || (!response.ok && response.status !== 502)) {
         polling = false;
-        setResult({ owner, denied: true });
+        setResult({ owner, failed: true });
       } else if (rows) {
         polling = rows.some((row) => row.running);
         setResult({ owner, rows });
       } else {
-        setResult((previous) =>
-          previous?.owner === owner && previous.rows ? previous : { owner },
-        );
+        setResult((previous) => ({
+          owner,
+          failed: true,
+          rows: previous?.owner === owner ? previous.rows : undefined,
+        }));
       }
       timer = window.setTimeout(() => void refresh(), polling ? 2000 : 60000);
     };
@@ -66,7 +68,7 @@ export function useStudioTasks(owner: string | undefined, externalTasks: boolean
   const visible = owner && result?.owner === owner ? result : undefined;
   return {
     rows: visible?.rows,
-    denied: visible?.denied,
+    failed: visible?.failed,
     loaded: !!visible,
     retry: () => retry(attempt + 1),
   };

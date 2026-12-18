@@ -31,23 +31,31 @@ export async function studioTaskList(
       return;
     return owner.workspace;
   }
+  async function list() {
+    try {
+      const result = await send(
+        new Request(services.service + taskPath, {
+          headers: upstreamHeaders(game!.session, undefined, host),
+          redirect: "manual",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+        }),
+      );
+      if (result.status !== 200) {
+        await result.body?.cancel();
+        return failure(result.status >= 500 || [408, 429].includes(result.status) ? 502 : 403);
+      }
+      const data = await boundedJson(result, 4 * 1024 * 1024);
+      return isRecord(data) && Array.isArray(data.conversations) ? data : failure(502);
+    } catch {
+      return failure(502);
+    }
+  }
   try {
     const workspace = await verify();
     if (!workspace) return failure(403);
-    const result = await send(
-      new Request(services.service + taskPath, {
-        headers: upstreamHeaders(game.session, undefined, host),
-        redirect: "manual",
-        signal,
-      }),
-    );
-    if (result.status !== 200) {
-      await result.body?.cancel();
-      return failure(result.status >= 500 ? 502 : 403);
-    }
-    const data = await boundedJson(result, 4 * 1024 * 1024);
-    if (!isRecord(data) || !Array.isArray(data.conversations)) return failure(502);
+    const data = await list();
     if ((await verify()) !== workspace) return failure(403);
+    if (data instanceof Response) return data;
     return Response.json(
       { conversations: data.conversations },
       {

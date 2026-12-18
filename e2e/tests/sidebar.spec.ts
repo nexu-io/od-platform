@@ -44,7 +44,11 @@ test("sidebar filters disabled products and restores desktop collapse", async ({
   await expect(side.getByText("HOT")).toBeVisible();
   await expect(side.getByText("Nano Banana 3")).toBeVisible();
   await expect(side.getByText("HappyWan")).toBeVisible();
+  const body = page.locator(".od-frame__main");
+  const full = page.viewportSize()!.width;
+  await expect(body).toHaveCSS("width", full - 232 + "px");
   await side.getByLabel("Collapse sidebar").click();
+  await expect(body).toHaveCSS("width", full + "px");
   await page.reload();
   await page.getByLabel("Open sidebar").click();
   await side.getByLabel("Search menus and tasks").click();
@@ -86,6 +90,7 @@ test("sidebar narrow drawer expands studios, closes on Escape and changes langua
   await expect(drawer.getByText("Game Studio")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
+  await expect(open).toBeFocused();
   await open.click();
   await drawer.getByRole("button", { name: "Account menu" }).click();
   await drawer.getByRole("button", { name: /Language/ }).click();
@@ -94,4 +99,24 @@ test("sidebar narrow drawer expands studios, closes on Escape and changes langua
   await expect(page.locator(".od-side-drawer .od-side-gameStudio")).toContainText("游戏工作室");
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator(".od-side-explore").first()).toHaveText("灵感探索");
+});
+
+test("sidebar restores focus after programmatic navigation, Back and Forward", async ({ page }) => {
+  await enable(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/alpha/explore");
+  const open = page.getByLabel("Open sidebar");
+  const drawer = page.locator(".od-side-drawer");
+  for (const navigate of [
+    () => page.evaluate(() => history.pushState(history.state, "", "?scene=image")),
+    () => page.goBack(),
+    () => page.goForward(),
+    () => page.evaluate(() => history.replaceState(history.state, "", "#details")),
+  ]) {
+    await open.click();
+    await expect(drawer).toBeVisible();
+    await navigate();
+    await expect(drawer).toBeHidden();
+    await expect(open).toBeFocused();
+  }
 });

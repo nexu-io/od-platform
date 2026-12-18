@@ -1032,6 +1032,46 @@ it("checks both owners before and after reading private Studio tasks", async () 
   expect(reads).toBe(2);
 });
 
+it.each([
+  ["disconnect", 502],
+  ["timeout", 502],
+  ["overload", 502],
+  ["expired", 403],
+  ["identity down", 503],
+  ["identity lost on retry", 503],
+  ["switched on retry", 403],
+] as const)("rechecks the task owner when the list fails (%s)", async (scenario, status) => {
+  enable();
+  let lists = 0,
+    checks = 0;
+  using fixture = await productionFixture(flags, {
+    registry: { products: [] },
+    deployment: "prod",
+    fetch: async (request) => {
+      if (new URL(request.url).pathname === "/auth/me") {
+        checks++;
+        if (scenario === "identity down" || (lists && scenario === "identity lost on retry"))
+          throw new Error("identity unavailable");
+        return lists && scenario === "switched on retry" ? identity("changed") : identity();
+      }
+      lists++;
+      if (scenario === "timeout") throw new DOMException("list timeout", "TimeoutError");
+      if (scenario === "overload") return new Response(null, { status: 503 });
+      if (scenario === "expired") return new Response(null, { status: 401 });
+      throw new Error("connection reset");
+    },
+  });
+  const result = await fixture.read(studioTasks, {
+    ...headers(studioTasks),
+    cookie,
+    [studioOwnerHeader]: taskOwner("a", "ws"),
+  });
+  expect(result.status).toBe(status);
+  expect(lists).toBe(scenario === "identity down" ? 0 : 1);
+  expect(checks).toBe(lists ? 4 : 2);
+  expect(result.headers["cache-control"]).toContain("no-store");
+});
+
 it("allows exact sidebar HTML pages and rejects task writes, queries and aliases", async () => {
   enable();
   using fixture = await productionFixture(flags, {

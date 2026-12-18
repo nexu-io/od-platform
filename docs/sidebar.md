@@ -20,15 +20,17 @@ Use canonical product paths without query strings, escapes or fragments. The she
 
 The shell sets `data-od-site-sidebar="true"` on the root passed to `mount(el, ctx)` **before** calling the product. With the marker, omit duplicate global navigation and header slots. The shell waits for content, without waiting for slots. The marker is absent otherwise. No SDK change is required. Keep product links and leave guards on the existing bridge. The shell uses ShellLink and its normal session, preferences, pricing and account actions.
 
-The brand returns to Explore when enabled. Explore, Image and Video add `entry=workspace` on desktop. The host resolver accepts a known media scene and a bounded model ID from the current URL. It discards unrelated parameters. The desktop Studios list contains Game, Motion and Design. The drawer replaces Design with `cinema`, `shorts`, `marketing` and `explainer`. Missing keys hide entries. Settings include Help and, when a model service is configured, Models. Ultra annual and unknown-cycle Ultra accounts hide the upgrade card. Monthly Ultra stays eligible.
+The brand returns to Explore when enabled. Explore, Image and Video add `entry=workspace` on desktop. The host resolver accepts a known media scene and a bounded model ID from the current URL. Audio accepts music, sfx, speech, voice-clone, voice-changer, dubbing and stems. Some tabs only show previews in Game. It discards unrelated parameters. The desktop Studios list contains Game, Motion and Design. The drawer replaces Design with `cinema`, `shorts`, `marketing` and `explainer`. Missing keys hide entries. Settings include Help and, when a model service is configured, Models. Ultra annual and unknown-cycle Ultra accounts hide the upgrade card. Monthly Ultra stays eligible.
 
 ## Combined site
 
-Only Studio Motion opts in. `registry/studio-sidebar.ts` derives the menu from forwarding and the Game switch. The shell registers one product. ShellLink, studioHref and motionExit handle leave confirmation and a single returnTo. Design opens `/studio/agent?mode=design&scene=prototype`. Motion opens `/studio/motion/?mode=motion` and keeps the mounted editor. The mode parameter preserves intent, but the editor does not implement the Apps Agent conversation. With forwarding off the brand goes to Motion, site settings and offers disappear, and local preferences and session actions stay available. Library, 3D, Shorts, Marketing and Explainer have exact HTML read exceptions. Other paths under `/studio/studios/` stay denied.
+Only Studio Motion opts in. `registry/studio-sidebar.ts` derives the menu from forwarding and the Game switch. The shell registers one product. ShellLink, studioHref and motionExit handle leave confirmation and a single returnTo. Design opens `/studio/agent?mode=design&scene=prototype`. The Dec 19 product decision keeps Motion in its mounted partition with the platform sidebar. This is an explicit exception to production Apps navigation. Apps opens an Agent conversation at `/agent?mode=motion`. Both Studio menus open the mounted editor at `/studio/motion/?mode=motion`. The query does not start Agent chat. With forwarding off the brand goes to Motion, site settings and offers disappear, and local preferences and session actions stay available. Library, 3D, Shorts, Marketing and Explainer have exact HTML read exceptions. Other paths under `/studio/studios/` stay denied.
+
+The host filters the configured Design destination for both the desktop menu and search. When the destination is configured, it reads the public Explore HTML once per mount, without cookies, redirects or a referrer. Only the upstream Game `cloud-features` meta entry for `designStudio` enables it. Missing metadata and transport failures leave the entry hidden. This check governs visibility only. Game enforces access.
 
 GET `/studio/_api/motion/sidebar/tasks` requires both scoped sessions and an expected account and Motion workspace from the shell. The expected identity is only a consistency check. The gateway compares authenticated app user IDs and external workspace IDs before and after reading the list. Only site session cookies reach Game. Guests skip the request. Missing or unverified identity clears rows. No write, detail or query forwarding is enabled. Cloud responses drop external tasks independently of the section switch. A non-cloud adapter can set `externalTasks` and supply external rows. Without a Game mount these use Agent game mode.
 
-Focus and visibility refreshes share a five-second throttle. Running and waiting conversations trigger a two-second delay after each list read. Other visible sessions refresh every minute. Temporary list failures retain the verified rows. Search covers menu and loaded task titles. Full workspace search, task editing, hiding, claiming and per-conversation detail states stay with Game.
+Focus and visibility refreshes share a five-second throttle. Running and waiting conversations trigger a two-second delay after each list read. Other visible sessions refresh every minute. A list timeout, connection reset or 5xx returns 502 only after owner revalidation. Keep verified rows and show Retry. A failed identity check or expired session clears titles and search results and leaves a generic Retry action. Pinned and recent links have separate named regions. Search covers menu and loaded task titles. Full workspace search, task editing, hiding, claiming and per-conversation detail states stay with Game.
 
 ## Game integration and release
 
@@ -47,6 +49,7 @@ import "@opendesignai/sidebar/sidebar.css";
   home="/explore"
   locale={locale}
   current={activeItem}
+  routeKey={currentPage.href}
   items={enabledPaths}
   directories={{
     desktop: ["gameStudio", "motionStudio", "designStudio"],
@@ -67,6 +70,41 @@ import "@opendesignai/sidebar/sidebar.css";
 ```
 
 Use workspacePageRouting for `/agent?mode=motion`, `/agent?mode=design&scene=prototype` and the current scene, audio tab and model. WorkspaceSearch receives `close`. AgentTaskGroups receives `close` and `labels` and owns both pinned and recent headings. Keep AgentTasksContext for status, mutations, diskless filtering and account isolation. The entire upgrade card replaces the default offer. The feedback callback opens Game's own modal. The shell's optional HTTPS feedback link opens a dialog with a link to the configured form. Inject a public Chinese community destination with `communityzhCN` and Discord with `community`. Keep invitation credentials out of source and public registries. Emit one navigation event per activation and preserve Game's Library events in the adapter. The shell uses the existing ui_click schema with creative_nav and nav_layout=sidebar.
+
+### Standalone layout
+
+Place the Sidebar fragment and a sibling `main` directly inside `.workspace`. Pass the committed pathname, search and hash as `routeKey` on every navigation, including Back and Forward. The dialog closes and native focus returns to its opener. The host owns the grid because an inert rail retains its width for animation.
+
+```css
+.workspace {
+  display: grid;
+  height: 100dvh;
+  overflow: hidden;
+  grid-template-columns: 0 minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.workspace:has(> .od-side:not([inert])) {
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+.workspace > .od-side {
+  grid-area: 1 / 1 / 3 / 2;
+}
+.workspace > .od-side-bar {
+  grid-area: 1 / 2;
+}
+.workspace > main {
+  grid-area: 2 / 2;
+  min-width: 0;
+  overflow: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace {
+    transition: grid-template-columns 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+```
+
+At 1440px, verify a 1208px main area when open and 1440px when collapsed. At 767px and below the drawer overlays the full-width main area. Check programmatic navigation, browser history and Escape with keyboard focus on the opener.
 
 | New preference  | Legacy same-origin key                  | Default   |
 | --------------- | --------------------------------------- | --------- |

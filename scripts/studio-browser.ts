@@ -44,6 +44,11 @@ for (const file of ["index.html", "assets"])
 const workspace = { id: "one", name: "Local", role: "owner", externalWorkspaceId: "local" };
 mounted.fetch = async (request) => {
   const url = new URL(request.url);
+  if (url.pathname === "/explore")
+    return new Response(
+      '<head><meta name="cloud-features" content="gameStudio,designStudio"></head>',
+      { headers: { "content-type": "text/html" } },
+    );
   if (url.pathname === "/api/templates/sample/poster")
     return new Response(
       '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="blue"/></svg>',
@@ -67,6 +72,7 @@ mounted.fetch = async (request) => {
     return Response.json({
       conversations: [
         { id: "demo-task", title: "Studio draft", updatedAt: 2, pinned: true },
+        { id: "recent", title: "Latest sketch", updatedAt: 3 },
         { id: "internal", title: studioMenu.silentPublishTitle + "hidden", updatedAt: 4 },
       ],
       externalTasks: [{ studio: "game", projectId: "demo-game", title: "Playable", updatedAt: 3 }],

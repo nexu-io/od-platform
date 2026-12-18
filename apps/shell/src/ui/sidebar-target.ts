@@ -1,8 +1,4 @@
-const scenes = {
-  image: ["text-to-image", "image-edit", "remove-background", "image-blend", "relight"],
-  video: ["text-to-video", "image-to-video", "video-camera-control", "video-multi-shot"],
-  audio: ["music", "speech", "sound-effects", "voice-clone"],
-};
+import { scenes } from "../../../../registry/sidebar-media.ts";
 
 export function sidebarTarget(
   key: string,
@@ -18,7 +14,8 @@ export function sidebarTarget(
     if (key === "designStudio") query.set("scene", "prototype");
   }
   if (key === "image" || key === "video" || key === "audio") {
-    const scene = current.pathname.split("/").at(-1);
+    const segment = current.pathname.split("/").at(-1);
+    const scene = segment === "sound-effects" ? "sfx" : segment;
     if (
       scene &&
       scenes[key].includes(scene) &&
@@ -26,7 +23,12 @@ export function sidebarTarget(
     ) {
       path = path.replace(/\/(?:text-to-image|text-to-video|music)$/u, "/" + scene);
       const model = current.searchParams.get("model");
-      if (model && /^[\w./:-]{1,128}$/u.test(model)) query.set("model", model);
+      if (
+        model &&
+        /^[\w./:-]{1,128}$/u.test(model) &&
+        current.searchParams.getAll("model").length === 1
+      )
+        query.set("model", model);
     }
   }
   return query.size ? path + "?" + query : path;
