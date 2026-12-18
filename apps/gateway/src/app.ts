@@ -10,6 +10,7 @@ import {
 import { ogsdApiHandler } from "./ogsd-api.ts";
 import { activeOptions, checkLane, separateGame, productionGameRegistry } from "./ogsd.ts";
 import { ogsdDual, ogsdApi, ogsdBase } from "../../../registry/ogsd-game.ts";
+import type { accountRollout } from "./account-rollout.ts";
 import { gameOidc, readFixedCatalogue } from "./game-oidc.ts";
 import { gameCookiePrefix } from "./game-oidc-cookies.ts";
 import { mountedGame, gamePath } from "./game-session.ts";
@@ -98,7 +99,13 @@ import {
   stripSyntheticConsentHeader,
   type VisitorConsentSettings,
 } from "./visitor-consent.ts";
-import { acceptsHtml, serveShell, unavailablePage, type ShellHeaders } from "./shell.ts";
+import {
+  acceptsHtml,
+  documentAudience,
+  serveShell,
+  unavailablePage,
+  type ShellHeaders,
+} from "./shell.ts";
 
 export interface GatewayOptions {
   registry: GatewayRegistry;
@@ -116,6 +123,7 @@ export interface GatewayOptions {
   shellDir?: string;
   motionStore?: string;
   motionPointer?: CurrentPointerReader;
+  accountRollout?: ReturnType<typeof accountRollout>;
   productionAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
   releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
   statisticsConsent?: ReturnType<typeof createStatisticsConsent>;
@@ -244,12 +252,17 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
         )
     : undefined;
   const statisticsConsent = options.deployment === "test" ? options.statisticsConsent : undefined;
+  const accountAudience =
+    (prod || options.deployment === "test") && (productionGame || mount?.production)
+      ? options.accountRollout
+      : undefined;
   const releaseAudience =
-    options.deployment === "test"
+    accountAudience ??
+    (options.deployment === "test"
       ? (statisticsConsent?.audience ?? options.releaseAudience)
       : prod
         ? options.productionAudience
-        : undefined;
+        : undefined);
   const audienceRequests = new WeakMap<Request, Request>();
   let visitorGate: ReturnType<typeof registerVisitorConsent>;
   if (options.designMachine) {
@@ -303,6 +316,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       );
     else if (
       releaseAudience &&
+      (!accountAudience || c.env?.incoming?.headersDistinct.cookie?.length === 1) &&
       c.req.method === "GET" &&
       c.req.header("Sec-Fetch-Dest") === "document" &&
       acceptsHtml(c.req.header("Accept")) &&
@@ -511,6 +525,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
           name,
           prod ? "prod" : staging ? STAGING_ENV : undefined,
           prod ? options.releaseId : undefined,
+          Boolean(accountAudience),
         ),
       );
       registerStore(name, remote.serve);
@@ -731,26 +746,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
       assetArchive: options.assetArchive,
       releaseId: options.releaseId,
       ...(releaseAudience && {
-        releaseAudience: async (request: Request) => {
-          const original = audienceRequests.get(request);
-          if (!original) return;
-          const deadline = AbortSignal.timeout(1_500);
-          try {
-            return await Promise.race([
-              releaseAudience(
-                new Request(original, {
-                  signal: AbortSignal.any([request.signal, deadline]),
-                }),
-              ),
-              new Promise<undefined>((resolve) =>
-                deadline.addEventListener("abort", () => resolve(undefined), { once: true }),
-              ),
-            ]);
-          } catch {
-            console.warn("od-platform gateway: release audience unavailable");
-            return undefined;
-          }
-        },
+        releaseAudience: documentAudience(releaseAudience, audienceRequests),
       }),
     };
     const gameReader = readers.get(GAME_PRODUCT);

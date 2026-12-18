@@ -647,6 +647,13 @@ export function readProductionSite() {
   const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const env = process.env;
   const test = env.OD_TEST_SITE_HOST !== undefined;
+  const accountRollout = env.OD_ACCOUNT_ROLLOUT === "1";
+  if (
+    (env.OD_ACCOUNT_ROLLOUT !== undefined && !accountRollout && env.OD_ACCOUNT_ROLLOUT !== "0") ||
+    (accountRollout &&
+      (flags.every((flag) => flag === undefined) || (!test && env.OD_PROD_APP_DELIVERY !== "1")))
+  )
+    throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
@@ -692,6 +699,7 @@ export function readProductionSite() {
     throw new Error("OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy");
   return {
     ...(test && { test: true as const }),
+    ...(accountRollout && { accountRollout: true as const }),
     motion,
     game,
     forward,

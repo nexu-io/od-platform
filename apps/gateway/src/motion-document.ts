@@ -14,7 +14,12 @@ import { legacySettingsLocation } from "../../../registry/sections.ts";
 import { activeMotion, resolveMotion, type ReleaseMetadataReader } from "./motion-store.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
 import { refreshingPointer, unavailablePointer } from "./pointers/refresh.ts";
-import { hasCandidate, selectedRelease, type ReleaseAudience } from "./pointers/model.ts";
+import {
+  hasCandidate,
+  selectedAccountRelease,
+  selectedRelease,
+  type DocumentAudience,
+} from "./pointers/model.ts";
 import type { PublishedRegistry } from "./registry.ts";
 
 const EXPLORE_SHARED_HINTS: readonly SharedSpecifier[] = [
@@ -31,6 +36,7 @@ export function motionStartupReader(
   app: string = MOTION_PRODUCT,
   expectedEnvironment?: string,
   image?: string,
+  accountRollout = false,
 ) {
   const service = registry.services?.product;
   const testMotion = !expectedEnvironment && app === MOTION_PRODUCT && typeof store !== "string";
@@ -105,10 +111,14 @@ export function motionStartupReader(
       expectedEnvironment === "prod" ? 4000 : undefined,
     );
   if (read) {
-    return async (audience?: () => Promise<ReleaseAudience | undefined>) => {
+    return async (audience?: () => Promise<DocumentAudience | undefined>) => {
       const initial = await read.get();
       const context =
-        initial.status === "ready" && initial.value.candidate && audience
+        initial.status === "ready" &&
+        initial.value.candidate &&
+        audience &&
+        (!accountRollout ||
+          (initial.value.current.weight < 100 && !initial.value.current.rules.length))
           ? await audience()
           : undefined;
       return () => {
@@ -123,15 +133,20 @@ export function motionStartupReader(
           return unavailablePointer;
         }
         const { current, baseline, candidate } = snapshot.value;
-        return candidate && selectedRelease(current, context) === current.candidate
-          ? candidate.graph
-          : baseline;
+        if (!candidate) return baseline;
+        const version = accountRollout
+          ? selectedAccountRelease(current, context)
+          : selectedRelease(
+              current,
+              context && "statisticsConsent" in context ? context : undefined,
+            );
+        return version === current.candidate ? candidate.graph : baseline;
       };
     };
   }
   if (typeof store !== "string")
     throw new Error("Archive delivery requires an explicit pointer reader");
-  return async (_audience?: () => Promise<ReleaseAudience | undefined>) => {
+  return async (_audience?: () => Promise<DocumentAudience | undefined>) => {
     const snapshot = await activeMotion(store, shell, service);
     return () => snapshot;
   };

@@ -1,3 +1,4 @@
+import { accountRollout } from "./account-rollout.ts";
 import { clientScope } from "./client-scope.ts";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
@@ -57,6 +58,12 @@ function productGateway(
     const isolated = { ...registry, products };
     if (site.test) delete isolated.gameTestPartition;
     const input = { ...options, registry: isolated };
+    if (site.accountRollout) {
+      const host = new URL(siteMount(site).exitOrigin).host;
+      const service = products[0]?.serviceUrl;
+      if (!options.fetch || !service) throw new Error("Missing account rollout service");
+      input.accountRollout = accountRollout(options.fetch, service, host, !game);
+    }
     if (game) {
       delete isolated.motionDelivery;
       if (site.test) delete isolated.motionTestPartition;
