@@ -10,6 +10,8 @@ import { parse } from "yaml";
 import { checkWorkflows } from "../check-workflow-permissions.ts";
 
 const name = "site-merge-gateway.yml";
+const mainRef = "refs/heads/main";
+const workflowRef = "nexu-io/od-platform/.github/workflows/" + name + "@" + mainRef;
 const source = "c".repeat(40);
 const branch = "feat/site-merge-1222";
 const path =
@@ -18,6 +20,7 @@ const path =
   dirname(process.execPath) +
   ":/usr/bin:/bin";
 const review = { state: "APPROVED", commit: { oid: source } };
+const reviews = (nodes: unknown[], hasNextPage = false) => ({ nodes, pageInfo: { hasNextPage } });
 const pr = {
   state: "OPEN",
   isDraft: false,
@@ -25,7 +28,7 @@ const pr = {
   reviewDecision: "APPROVED",
   headRepository: { nameWithOwner: "nexu-io/od-platform" },
   headRef: { name: branch, target: { oid: source } },
-  latestOpinionatedReviews: { nodes: [review] },
+  latestOpinionatedReviews: reviews([review]),
 };
 function resolve(nodes: unknown[], sha = source, requested = "") {
   return spawnSync(
@@ -59,8 +62,12 @@ it("admits only a unique reviewed same-repo integration tip", () => {
     { isDraft: true },
     { reviewDecision: "REVIEW_REQUIRED" },
     { reviewDecision: "CHANGES_REQUESTED" },
-    { latestOpinionatedReviews: { nodes: [] } },
-    { latestOpinionatedReviews: { nodes: [{ ...review, commit: { oid: "a".repeat(40) } }] } },
+    {
+      reviewDecision: null,
+      latestOpinionatedReviews: reviews([review, { ...review, state: "CHANGES_REQUESTED" }]),
+    },
+    { latestOpinionatedReviews: reviews([]) },
+    { latestOpinionatedReviews: reviews([{ ...review, commit: { oid: "a".repeat(40) } }]) },
     { headRepository: { nameWithOwner: "fork/od-platform" } },
     { headRef: { ...pr.headRef, target: { oid: "a".repeat(40) } } },
     ...["main", "feat/site-merge-", "feat/site-merge-x/other", "feat/site-merge-x\n"].map(
@@ -71,6 +78,22 @@ it("admits only a unique reviewed same-repo integration tip", () => {
   expect(resolve([pr, pr]).status).not.toBe(0);
   expect(resolve([]).status).not.toBe(0);
 });
+
+it.each([null, "APPROVED"])(
+  "requires a complete writer review page with decision %s",
+  (reviewDecision) => {
+    const writers = [
+      ...Array.from({ length: 100 }, () => review),
+      { state: "CHANGES_REQUESTED", commit: { oid: source } },
+    ];
+    const first = writers.slice(0, 100);
+    const check = (latestOpinionatedReviews: unknown) =>
+      resolve([{ ...pr, reviewDecision, latestOpinionatedReviews }]).status;
+    expect(check(reviews(first))).toBe(0);
+    expect(check(reviews(first, writers.length > first.length))).not.toBe(0);
+    expect(check({ nodes: first })).not.toBe(0);
+  },
+);
 
 it("pins an explicit branch for stacked and other reviewed PRs", () => {
   for (const ref of ["feat/site-merge-shell", "integration/next/shell"]) {
@@ -84,7 +107,7 @@ it("pins an explicit branch for stacked and other reviewed PRs", () => {
     expect(resolve([pr], source, ref).status).not.toBe(0);
     expect(resolve([stacked], "d".repeat(40), ref).status).not.toBe(0);
     expect(
-      resolve([{ ...stacked, latestOpinionatedReviews: { nodes: [] } }], source, ref).status,
+      resolve([{ ...stacked, latestOpinionatedReviews: reviews([]) }], source, ref).status,
     ).not.toBe(0);
   }
   for (const ref of ["main", "a..b", "foo\nbar", "refs/heads/main"]) {
@@ -92,6 +115,28 @@ it("pins an explicit branch for stacked and other reviewed PRs", () => {
       resolve([{ ...pr, headRef: { ...pr.headRef, name: ref } }], source, ref).status,
     ).not.toBe(0);
   }
+});
+
+it("checks both exact refs without credentials or checkout before the build", () => {
+  const { jobs } = parse(readFileSync(".github/workflows/" + name, "utf8"));
+  expect(jobs.build.needs).toBe("admit");
+  expect(jobs.admit.permissions).toEqual({});
+  expect(jobs.admit.steps).toHaveLength(1);
+  expect(jobs.admit.steps[0].uses).toBeUndefined();
+  expect(jobs.admit.environment).toBeUndefined();
+  const admit = (ref: string, workflow: string) =>
+    spawnSync("bash", ["-c", jobs.admit.steps[0].run], {
+      env: { GITHUB_REF: ref, GITHUB_WORKFLOW_REF: workflow },
+    }).status;
+  expect(admit(mainRef, workflowRef)).toBe(0);
+  for (const variant of ["Main", "MAIN"]) {
+    const ref = "refs/heads/" + variant;
+    const workflow = workflowRef.replace(mainRef, ref);
+    expect(admit(ref, workflow)).not.toBe(0);
+    expect(admit(ref, workflowRef)).not.toBe(0);
+    expect(admit(mainRef, workflow)).not.toBe(0);
+  }
+  expect(admit(mainRef, workflowRef.replace("site-merge", "Site-merge"))).not.toBe(0);
 });
 
 it("isolates the branch build from both signing and Orbit credentials", () => {
@@ -144,7 +189,8 @@ it("registers both signed subjects only for the dedicated Test app", async () =>
   const env = {
     PATH: path,
     RUNNER_TEMP: dir.path,
-    GITHUB_REF: "refs/heads/main",
+    GITHUB_REF: mainRef,
+    GITHUB_WORKFLOW_REF: workflowRef,
     GITHUB_SHA: main,
     GITHUB_RUN_ID: "42",
     GITHUB_RUN_ATTEMPT: "2",
@@ -170,6 +216,7 @@ it("registers both signed subjects only for the dedicated Test app", async () =>
     { ORBIT_APP_ID: "ogsd" },
     { ORBIT_RELEASE_SOURCE_REF: "refs/heads/main" },
     { GITHUB_REF: sourceRef },
+    { GITHUB_WORKFLOW_REF: workflowRef.replace(mainRef, "refs/heads/Main") },
     { FIXTURE_RECEIPT: "invalid" },
     { FIXTURE_IMAGE: "invalid" },
     { FIXTURE_SOURCE: source },

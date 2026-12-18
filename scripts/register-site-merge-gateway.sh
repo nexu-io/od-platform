@@ -2,7 +2,9 @@
 set -euo pipefail
 umask 077
 : "${ORBIT_BUILD_TOKEN:?Configure the dedicated Test application build token}"
-[[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Expected main workflow" >&2; exit 1; }
+[[ "$GITHUB_REF" == refs/heads/main &&
+   "$GITHUB_WORKFLOW_REF" == nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/main ]] ||
+  { echo "Expected main workflow" >&2; exit 1; }
 
 source "$(dirname "$0")/lib/site-merge-gateway.sh"
 source "$(dirname "$0")/lib/verify-attestation.sh"

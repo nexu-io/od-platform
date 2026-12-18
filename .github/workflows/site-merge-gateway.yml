@@ -25,7 +25,20 @@ env:
   ORBIT_APP_ID: app_c9df48f012a94294ae96abc09badf1c5
 
 jobs:
+  admit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require exact main refs before checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_WORKFLOW_REF" = nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/main
+
   build:
+    needs: admit
     if: >-
       github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
       github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&

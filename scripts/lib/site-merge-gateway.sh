@@ -12,7 +12,10 @@ site_merge_ref() {
             nodes {
               state isDraft reviewDecision headRepository { nameWithOwner }
               headRef { name target { oid } }
-              latestOpinionatedReviews(first:100, writersOnly:true) { nodes { state commit { oid } } }
+              latestOpinionatedReviews(first:100, writersOnly:true) {
+                pageInfo { hasNextPage }
+                nodes { state commit { oid } }
+              }
             }
           }
         } }
@@ -26,6 +29,7 @@ GRAPHQL
       select(.totalCount == (.nodes | length)) | [.nodes[] |
         select(.state == "OPEN" and .isDraft == false and
           .headRepository.nameWithOwner == "nexu-io/od-platform" and .headRef.target.oid == $sha and
+          .latestOpinionatedReviews.pageInfo.hasNextPage == false and
           (.reviewDecision == "APPROVED" or
             (has("reviewDecision") and .reviewDecision == null and
              all(.latestOpinionatedReviews.nodes[]; .state != "CHANGES_REQUESTED"))) and

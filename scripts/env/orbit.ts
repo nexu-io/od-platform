@@ -52,6 +52,13 @@ async function findRelease(readers: Readers, app: string, releaseId: unknown) {
   return { failed: true };
 }
 
+function hasTestOnlyTag(uri: unknown) {
+  if (typeof uri !== "string") return false;
+  const reference = uri.split("@", 1)[0] ?? "";
+  const image = reference.slice(reference.lastIndexOf("/") + 1);
+  return image.split(":")[1]?.startsWith("test-only-") === true;
+}
+
 export async function readOrbit(
   readers: Readers,
   config: Environment,
@@ -141,9 +148,12 @@ export async function readOrbit(
   } else if (
     app === config.orbitApp &&
     (env !== "test" || app !== "app_c9df48f012a94294ae96abc09badf1c5") &&
-    [release?.source_ref, release?.build_id, artifact.uri, artifact.tag, artifact.scope].some(
-      (value) => typeof value === "string" && /feat\/site-merge-|test-only/.test(value),
-    )
+    ((typeof release?.source_ref === "string" &&
+      release.source_ref.startsWith("refs/heads/feat/site-merge-")) ||
+      (typeof release?.build_id === "string" && release.build_id.endsWith(":test-only")) ||
+      artifact.scope === "test-only" ||
+      (typeof artifact.tag === "string" && artifact.tag.startsWith("test-only-")) ||
+      hasTestOnlyTag(artifact.uri))
   ) {
     status = layer("drift", "Test-only gateway outside the site merge target");
   } else if (release?.available !== 1 && release?.available !== true) {
