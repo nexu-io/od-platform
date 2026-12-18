@@ -1,4 +1,9 @@
-import { studioHref, studioGame, studioMotion } from "../../../../registry/studio.ts";
+import {
+  reservedMountPath,
+  studioHref,
+  studioGame,
+  studioMotion,
+} from "../../../../registry/studio.ts";
 import { isInAppPath, isPlainObject } from "@opendesignai/contracts";
 import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import { shellApi, type MotionMount } from "../../../../registry/shell-mount.ts";
@@ -42,23 +47,26 @@ export type PairState =
 export type ProjectAccess = PairState | ProjectPreview;
 
 export function motionReturn(path: string, mount: MotionMount) {
-  if (!isInAppPath(path)) return mount.mountBase;
-  if (mount.studio) path = studioHref(path);
+  const game = mount.studio === studioGame.studio;
+  const fallback = game ? studioGame.home : mount.mountBase;
+  if (!isInAppPath(path)) return fallback;
+  if (mount.studio) path = studioHref(path, game ? studioGame.studio : studioMotion.studio);
   const url = new URL(path, mount.exitOrigin);
   if (
     !motionPath(url.pathname, mount) ||
     /%(?:2e|2f|5c|25|0[ad]|00)/iu.test(url.pathname) ||
     (mount.studio
-      ? /^\/_(?:svc|shell|api)(?:\/|$)/iu.test(url.pathname.slice(mount.mountBase.length))
+      ? reservedMountPath(url.pathname.slice(mount.mountBase.length))
       : /^\/motion\/_(?:svc|shell)(?:\/|$)/u.test(url.pathname)) ||
     url.searchParams.getAll("returnTo").length > 1
   )
-    return mount.mountBase;
+    return fallback;
   const back = url.searchParams.get("returnTo");
-  return back === null || isInAppPath(back) ? path : mount.mountBase;
+  return back === null || isInAppPath(back) ? path : fallback;
 }
 
 export function authorizationReturn(mount: MotionMount, search: string) {
+  if (mount.studio) return;
   const values = new URLSearchParams(search).getAll("authorizeReturnTo");
   const [value] = values;
   const path = mount.servicePrefix + "/oauth/authorize";

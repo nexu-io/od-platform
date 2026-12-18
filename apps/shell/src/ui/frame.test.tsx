@@ -3,6 +3,8 @@ import { studioGame } from "../../../../registry/studio.ts";
 import { ogsdApi } from "../../../../registry/ogsd-game.ts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ShellLink } from "./ShellLink.tsx";
 import { RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRef } from "@opendesignai/contracts";
@@ -405,6 +407,26 @@ it("unmounts Studio Game on cloud logout and retries a partial logout with the e
     expect(container.querySelector("button")?.textContent).toBe("Sign in");
   } finally {
     shell.session.dispose();
+    await dispose();
+  }
+});
+
+it("uses the shared editor dispatcher for a Game link opened in a new tab", async () => {
+  const { shell, dispose } = setup(studioGame.home, {
+    studio: studioGame.studio,
+    products: [{ name: studioGame.studio }],
+    ogsdGame: true,
+    pairedGame: false,
+  });
+  try {
+    const href = "/editor/12345678-abcd-4321-89ab-123456789abc?clip=2#scene";
+    const link = renderToStaticMarkup(
+      <ShellContext value={shell}>
+        <ShellLink to={href}>Editor</ShellLink>
+      </ShellContext>,
+    );
+    expect(link).toContain('href="/studio' + href + '"');
+  } finally {
     await dispose();
   }
 });

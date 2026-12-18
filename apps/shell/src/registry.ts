@@ -3,6 +3,9 @@ import {
   studioMotion,
   studioGame,
   studioOrigin,
+  studioTestOrigin,
+  studioLegacyTestOrigin,
+  reservedMountPath,
   within,
   studioLinks,
   type StudioApp,
@@ -44,6 +47,8 @@ import {
 export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   mount?: MotionMount;
   studio?: StudioApp;
+  exitOrigin?: string;
+  testOverlay?: true;
   gameTestOidc?: true;
   ogsdGame?: true;
   pairedGame?: boolean;
@@ -105,7 +110,7 @@ export async function loadRegistry(
     node.id = "od-public-registry";
     node.textContent = JSON.stringify({
       ...settings,
-      ...(registry.studio ? studioSettings(registry.studio) : mount),
+      ...(registry.studio ? studioSettings(registry.studio, registry.exitOrigin) : mount),
     });
     const previous = document.querySelector(registrySelector);
     if (previous) previous.replaceWith(node);
@@ -176,15 +181,17 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
   Object.assign(registry, readShellRuntimeSettings(value, isInAppPath).settings);
   if (value.studio !== undefined || studioDocument) {
     const app = [studioMotion, studioGame].find((item) => item.studio === value.studio);
+    const origin = globalThis.location?.origin;
+    if (!app || (origin !== studioOrigin && !studioTestOrigin(origin))) return;
+    const binding = studioSettings(app.studio, origin);
     if (
-      !app ||
       (studioDocument && studioDocument !== app) ||
-      globalThis.location?.origin !== studioOrigin ||
       !within(location.pathname, app.mountBase) ||
+      reservedMountPath(location.pathname.slice(app.mountBase.length)) ||
       entries.length !== 1 ||
       registry.products[0]?.name !== app.studio ||
       value.mountBase !== app.mountBase ||
-      value.exitOrigin !== studioOrigin ||
+      value.exitOrigin !== binding.exitOrigin ||
       value.home !== app.home ||
       value.serviceBase !== app.serviceBase ||
       value.servicePrefix !== app.servicePrefix ||
@@ -192,16 +199,18 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
       registry.services?.product !== app.services.product ||
       registry.services.auth !== app.services.auth ||
       value.gameTestOidc !== undefined ||
-      value.testOverlay !== undefined ||
+      value.testOverlay !== binding.testOverlay ||
       (app === studioGame
         ? value.ogsdGame !== true || value.pairedGame !== false
         : value.ogsdGame !== undefined || value.pairedGame !== undefined)
     )
       return;
     registry.studio = app.studio;
-    registry.services = { ...app.services };
-    registry.links = studioLinks(registry.links);
-    if (app === studioMotion) registry.mount = { ...app };
+    registry.exitOrigin = binding.exitOrigin;
+    if (binding.testOverlay) registry.testOverlay = true;
+    registry.services = binding.services;
+    registry.links = studioLinks(registry.links, app.studio);
+    if (app === studioMotion) registry.mount = binding;
     else {
       registry.ogsdGame = true;
       registry.pairedGame = false;
@@ -209,13 +218,16 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
     return registry;
   }
   if (value.ogsdGame === true) {
-    const prod = globalThis.location?.origin === productionOrigin;
+    const origin = globalThis.location?.origin;
+    const prod = origin === productionOrigin;
     const independent =
       prod || (value.testOverlay === true && value.shellAssetPrefix === productionGameShell);
+    const legacyTest =
+      independent && origin === studioLegacyTestOrigin && value.exitOrigin === origin;
     if (
       (value.testOverlay === true
-        ? globalThis.location?.origin !== overlayOrigin
-        : !prod && globalThis.location?.origin !== ogsdOrigin) ||
+        ? origin !== overlayOrigin && !legacyTest
+        : !prod && origin !== ogsdOrigin) ||
       !(independent ? productionStudio(location.pathname) : gameStudioPath(location.pathname)) ||
       value.shellAssetPrefix !==
         (independent ? productionGameShell : motionMount.shellAssetPrefix) ||

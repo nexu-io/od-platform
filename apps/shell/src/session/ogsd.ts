@@ -1,4 +1,10 @@
-import { studioOrigin, studioGame, studioHref, within } from "../../../../registry/studio.ts";
+import {
+  studioOrigin,
+  studioTestOrigin,
+  studioLegacyTestOrigin,
+  studioGame,
+  within,
+} from "../../../../registry/studio.ts";
 import {
   productionOrigin,
   productionStudio,
@@ -16,6 +22,7 @@ import {
   ogsdOrigin,
   overlayOrigin,
 } from "../../../../registry/ogsd-game.ts";
+import { motionReturn } from "./mounted-session.ts";
 import { shellAssetBase } from "../registry.ts";
 import { changeKey, pending, optOut } from "./startup-session.ts";
 import { browserStorage } from "../storage/persistence.ts";
@@ -24,7 +31,10 @@ import type { createSession } from "./session.ts";
 
 function studioGameDocument() {
   return (
-    globalThis.location?.origin === studioOrigin && shellAssetBase === studioGame.shellAssetPrefix
+    shellAssetBase === studioGame.shellAssetPrefix &&
+    (globalThis.location?.origin === studioOrigin ||
+      studioTestOrigin(globalThis.location?.origin)) &&
+    within(location.pathname, studioGame.mountBase)
   );
 }
 
@@ -32,18 +42,13 @@ export function independentGame() {
   return (
     studioGameDocument() ||
     globalThis.location?.origin === productionOrigin ||
-    (globalThis.location?.origin === overlayOrigin && shellAssetBase === productionGameShell)
+    ([overlayOrigin, studioLegacyTestOrigin].includes(globalThis.location?.origin) &&
+      shellAssetBase === productionGameShell)
   );
 }
 
 export function gameReturn(destination: string) {
-  if (studioGameDocument()) {
-    const href = isInAppPath(destination) ? studioHref(destination) : studioGame.home;
-    const pathname = new URL(href, studioOrigin).pathname;
-    return within(pathname, studioGame.mountBase) && !/%(?:2e|2f|5c|25|00|0a|0d)/iu.test(pathname)
-      ? href
-      : studioGame.home;
-  }
+  if (studioGameDocument()) return motionReturn(destination, studioGame);
   if (!isInAppPath(destination)) return ogsdBase;
   const path = destination.split(/[?#]/u, 1)[0] ?? "";
   if (!independentGame()) return gameStudioPath(path) ? destination : ogsdBase;
@@ -117,7 +122,7 @@ export function bindGameDocument(
     const api = studio ? studioGame.serviceBase : ogsdApi;
     if (
       url.origin !==
-      (studio || [productionOrigin, overlayOrigin].includes(location.origin)
+      (studio || [productionOrigin, overlayOrigin, studioLegacyTestOrigin].includes(location.origin)
         ? location.origin
         : ogsdOrigin)
     )

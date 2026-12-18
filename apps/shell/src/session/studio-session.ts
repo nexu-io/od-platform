@@ -16,7 +16,7 @@ const cooldown = 10 * 60_000;
 type Reason = "login" | "logout" | "switch";
 
 export function studioSession(app: StudioApp, storage: ShellStorage) {
-  const binding = studioSettings(app);
+  const binding = studioSettings(app, globalThis.location?.origin);
   const auth = binding.services.auth;
   const loginKey = "auth.studio-login." + app;
   let channel: BroadcastChannel | undefined;
