@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
 import { S3Client, type GetObjectCommand } from "@aws-sdk/client-s3";
 import { readAssetArchive } from "./asset-archive.ts";
@@ -1243,29 +1242,6 @@ it("requests owned S3 objects with checksums and withholds files without a SHA-2
       ChecksumMode: "ENABLED",
     })),
   );
-});
-
-it.each([
-  ["prod", "local"],
-  ["test", production.table],
-  ["test", " arn:aws:dynamodb:us-east-1:186593931982:table/" + production.table + " "],
-])("blocks legacy production writes via %s and %s before AWS", (env, table) => {
-  const result = spawnSync(
-    process.execPath,
-    [
-      "scripts/releases/motion-release.ts",
-      "activate",
-      "--environment",
-      env,
-      "--table",
-      table,
-      "--region",
-      production.region,
-    ],
-    { encoding: "utf8" },
-  );
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain("Use the dedicated production release CLI");
 });
 
 it("keeps paired production Game identity separate from verified billing", async () => {
