@@ -22,18 +22,6 @@ const forwardingHeaders = new Set([
   "x-od-preview-scope-renewal",
 ]);
 
-export function designCatalogRead(path: string) {
-  if (path === "/api/design/api/design/design-systems") return "data";
-  const [, kind, id, suffix] =
-    /^\/api\/design\/api\/design\/(design-systems|templates)\/([a-zA-Z0-9][\w.-]{0,127})(.*)$/u.exec(
-      path,
-    ) ?? [];
-  if (!id || id.includes("..")) return;
-  if (kind === "templates") return suffix === "/preview" ? "preview" : undefined;
-  if (!suffix) return "data";
-  if (/^\/preview\/(?:colors|typography|spacing|components)\.html$/u.test(suffix)) return "preview";
-}
-
 export function isDesignTestPath(path: string) {
   return designPaths.some((prefix) => path === prefix || path.startsWith(prefix + "/"));
 }

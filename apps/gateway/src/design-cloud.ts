@@ -14,13 +14,7 @@ import {
 } from "../../../registry/motion-delivery.ts";
 import type { GatewayOptions } from "./app.ts";
 import { designBoundHeaders } from "./design-assertion.ts";
-import {
-  DESIGN_PRODUCT,
-  designCatalogRead,
-  designPaths,
-  isDesignTestHost,
-  isDesignTestPath,
-} from "./design-test.ts";
+import { DESIGN_PRODUCT, designPaths, isDesignTestHost, isDesignTestPath } from "./design-test.ts";
 import { readIdentity } from "./game-oidc.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import { trustedTransport } from "./game-session-request.ts";
@@ -40,7 +34,6 @@ const reads = new Set([
   "/api/workspace/members/console",
   "/api/workspace/billing/preflight",
   "/api/workspace/billing/request-concurrency",
-  "/api/analytics/config",
   "/api/design/templates",
   "/api/design/trash",
 ]);
@@ -51,12 +44,25 @@ const operations = [
   /^(?:GET|HEAD) \/api\/design\/projects\/[\w-]+\/comments\/[\w-]+\/preview$/u,
   /^(?:GET|POST) \/api\/design\/workspaces\/[\w-]+\/projects$/u,
   /^POST \/api\/design\/projects\/[\w-]+\/(?:snapshot|versions\/[\w-]+\/restore|fork|move|trash|restore|delete|comments|publication)$/u,
-  /^PATCH \/api\/design\/projects\/[\w-]+(?:\/visibility)?$/u,
+  /^PATCH \/api\/design\/projects\/[\w-]+\/visibility$/u,
   /^(?:PATCH|DELETE) \/api\/design\/projects\/[\w-]+\/comments\/[\w-]+$/u,
   /^POST \/api\/workspaces\/[\w-]+\/archives\/(?:tokens|tokens\/revoke|negotiate|finalize)$/u,
   /^PUT \/api\/workspaces\/[\w-]+\/archives\/blobs\/[a-f0-9]{64}$/u,
   /^DELETE \/api\/workspaces\/[\w-]+\/archives\/projects\/[\w-]+$/u,
 ];
+
+function localOperation(path: string, method: string) {
+  if (method === "PATCH" && /^\/api\/design\/projects\/[\w-]+$/u.test(path)) return "rename";
+  if (method !== "GET") return;
+  if (path === "/api/analytics/config") return "data";
+  if (path === "/api/design/design-systems") return "data";
+  const [, kind, id, suffix] =
+    /^\/api\/design\/(design-systems|templates)\/([a-zA-Z0-9][\w.-]{0,127})(.*)$/u.exec(path) ?? [];
+  if (!id || id.includes("..")) return;
+  if (kind === "templates") return suffix === "/preview" ? "preview" : undefined;
+  if (!suffix) return "data";
+  if (/^\/preview\/(?:colors|typography|spacing|components)\.html$/u.test(suffix)) return "preview";
+}
 
 function permitted(path: string, method: string) {
   return (
@@ -438,8 +444,8 @@ export function designCloud(options: GatewayOptions, service: string | undefined
     const version = asset && frames?.get(asset[1]!);
     if (asset && (!read || !isReleaseFile(asset[2]) || (local ? !fixture : !version)))
       return failure(404);
-    const catalog = method === "GET" && designCatalogRead(url.pathname);
-    if (!asset && !catalog && !permitted(path, method)) return failure(404);
+    const operation = local && localOperation(path, method);
+    if (!asset && !operation && !permitted(path, method)) return failure(404);
     if (!issuer || !authority) return failure(403);
     const binary = method === "PUT" && path.includes("/archives/blobs/");
     if (
@@ -491,7 +497,7 @@ export function designCloud(options: GatewayOptions, service: string | undefined
         if (!incoming.complete) c.env.outgoing.shouldKeepAlive = false;
         return outgoing;
       }
-      if (!asset) forwardTrace(incoming.headersDistinct, outgoing);
+      if (local && !asset) forwardTrace(incoming.headersDistinct, outgoing);
       timer = setTimeout(() => deadline.abort(), timeout);
       const signal = AbortSignal.any([request.signal, deadline.signal]);
       const upstream = new Request(asset ? fixture + api + target : service + target, {
@@ -508,7 +514,7 @@ export function designCloud(options: GatewayOptions, service: string | undefined
         result,
         asset?.[2],
         options.shellHeaders?.designPreviewOrigin,
-        catalog === "preview",
+        operation === "preview",
       );
     } catch {
       noteUpstreamResponse(c, null);

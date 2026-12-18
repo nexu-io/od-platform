@@ -25,10 +25,10 @@ The issuer takes Node's `IncomingMessage.headersDistinct` before header folding.
 
 ## Mounted routes
 
-On fixed-test, shared-test and local, prepend one `/api/design` to these upstream
+For local development only, prepend one `/api/design` to these upstream
 paths in the browser. For example, use `GET /api/design/api/analytics/config`
 for the browser-safe configuration. Every route requires a signed session.
-The Test sites also require site admission. No site is enabled by this table.
+Fixed and shared Test reject these method and path pairs before any upstream lookup.
 
 | Method | Upstream path                                  | Purpose                                                                |
 | ------ | ---------------------------------------------- | ---------------------------------------------------------------------- |
@@ -49,7 +49,7 @@ images. Pilot and private preview tickets stay off.
 
 ## Optional request tracing
 
-On fixed-test, shared-test and local, the gateway copies these optional fields
+Only the local gateway copies these optional fields
 to the configured Design cloud-api after signing an admitted `/api/design/`
 request. Each field must occur once if present. The gateway drops a repeated,
 comma-joined or malformed field independently and continues the request.
@@ -133,7 +133,7 @@ const plugin = odDevShell({
   exact gateway Host. Match the synthetic `appUserId` and external
   `workspaceId` to the seeded mapping and active membership.
 - Motion receives the service prefixes. The gateway signs explicit
-  `/api/design/*` requests after stripping one prefix.
+  `/api/design/*` requests after stripping one prefix. See the [local route table](#mounted-routes).
 
 ### Built shell and frame fixture
 
@@ -211,7 +211,7 @@ shell that can mount Design by SPA navigation also needs these directives on
 its initial document. This does not grant preview access.
 
 The shell serves /design and deep links. The gateway strips one /api/design
-prefix only for the signed API and forwards the bound headers and optional tracing fields above.
+prefix only for the signed API and forwards the bound header list above.
 For example, browser /api/design/api/workspace/context maps to
 /api/workspace/context. Only allowed method and route pairs are reachable.
 No standalone auth flows, dev routes, admin endpoints or agent-changes are

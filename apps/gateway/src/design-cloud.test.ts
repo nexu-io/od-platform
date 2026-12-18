@@ -242,7 +242,7 @@ it("binds raw PUT bytes, signed selectors and the once-stripped cloud path", asy
   expect(result.status).toBe(200);
   const upstream = sent[0]!;
   expect(send.mock.calls[0]?.[0].headers.get("cookie")).toBe("om_session=test");
-  expectTrace(upstream, true);
+  expectTrace(upstream, false);
   for (const [probe] of send.mock.calls.slice(0, 2)) expectTrace(probe, false);
   expect(upstream.url).toBe(site.service + target);
   expect(Buffer.from(await upstream.arrayBuffer())).toEqual(bytes);
@@ -273,10 +273,49 @@ function claims(req: Request) {
   return JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString());
 }
 
+const localHost = "127.0.0.1:9010";
+const localOrigin = "http://" + localHost;
+
+async function localFixture(root: string) {
+  const motion = "http://127.0.0.1:8002";
+  const sent: Request[] = [];
+  const send = vi.fn<(req: Request) => Promise<Response>>(async (req) => {
+    if (req.url === motion + "/auth/me") return Response.json(identity);
+    sent.push(req);
+    return new Response("<p>Catalog</p>", { headers: { "content-type": "text/html", ...trace } });
+  });
+  const server = await listen(
+    {
+      registry: {
+        products: [
+          { name: "motion", serviceUrl: motion },
+          { name: "design", serviceUrl: localService, features: { platformSession: true } },
+        ],
+      },
+      designIssuer: testIssuer(root, "local", localOrigin),
+      fetch: send,
+    },
+    "127.0.0.1",
+  );
+  return {
+    ...server,
+    sent,
+    send,
+    call(
+      path: string,
+      method = "GET",
+      headers: Record<string, string | string[]> = {},
+      bytes?: Buffer,
+    ) {
+      return server.call(path, method, { host: localHost, ...headers }, bytes);
+    },
+  };
+}
+
 it("forwards only valid correlation fields without changing the assertion digest", async () => {
   using root = tempDirectory("design-trace-");
-  const { options, sent } = await fixture(root.path);
-  using server = await listen(options);
+  using server = await localFixture(root.path);
+  const { sent } = server;
   const path = "/api/design/api/workspace/context";
   const headers = { "if-none-match": '"item"' };
   expect((await server.call(path, "GET", headers)).status).toBe(200);
@@ -301,8 +340,8 @@ it("forwards only valid correlation fields without changing the assertion digest
 
 it("discards malformed and repeated trace fields independently of the signed request", async () => {
   using root = tempDirectory("design-trace-");
-  const { options, sent } = await fixture(root.path);
-  using server = await listen(options);
+  using server = await localFixture(root.path);
+  const { sent } = server;
   async function forward(headers: Record<string, string | string[]>) {
     const result = await server.call("/api/design/auth/session", "GET", headers);
     expect(result.status).toBe(200);
@@ -535,7 +574,7 @@ it("dispatches the shared site before the Game fallback with an isolated shell a
       if (req.url === overlay.service + "/auth/me") return Response.json(identity);
       if (req.url === overlay.motion + "/auth/me")
         return Response.json({ ...identity, user: { appUserId: "another" } });
-      return new Response("answer", { headers: { "content-type": "text/html" } });
+      return Response.json({ ok: true });
     },
   };
   using server = await productionFixture({ game: true, motion: true, forward: true }, input);
@@ -550,7 +589,7 @@ it("dispatches the shared site before the Game fallback with an isolated shell a
   const path = "/api/design/api/workspace/context";
   expect((await server.read(path, { ...headers, ...trace })).status).toBe(200);
   expectTrace(upstream[0]!, false);
-  expectTrace(upstream[1]!, true);
+  expectTrace(upstream[1]!, false);
   expect(upstream.map((r) => r.url)).toEqual([
     overlay.service + "/auth/me",
     shared.service + "/api/workspace/context",
@@ -558,11 +597,9 @@ it("dispatches the shared site before the Game fallback with an isolated shell a
   expect(
     (await server.read(path, { ...headers, cookie: "om_session=test; omm_session=other" })).status,
   ).toBe(403);
-  await checkReads(
-    (route, method) => server.read(route, headers, method),
-    upstream,
-    shared.service,
-  );
+  const calls = upstream.length;
+  for (const route of [...catalogReads, analytics])
+    expect((await server.read(route, headers)).status).toBe(404);
   const patch = server.start(
     project,
     { ...headers, origin: authority.origin, "content-type": "application/json" },
@@ -572,12 +609,8 @@ it("dispatches the shared site before the Game fallback with an isolated shell a
   patch.end(rename);
   const [response] = (await received) as [IncomingMessage];
   await buffer(response);
-  expect(response.statusCode).toBe(200);
-  expect(claims(upstream.at(-1)!)).toMatchObject({
-    method: "PATCH",
-    target: "/api/design/projects/p-1",
-    origin: authority.origin,
-  });
+  expect(response.statusCode).toBe(404);
+  expect(upstream).toHaveLength(calls);
   expect((await server.read("/auth/me", headers)).headers["x-original"]).toBe("1");
   expect((await server.read("/assets/design/a%2Fb", headers)).headers["x-original"]).toBe("1");
   expect((await server.read("/design/a%2Fb", headers)).status).toBe(400);
@@ -778,53 +811,24 @@ it("sets both CSP directives on the home and SPA shell only after admission", as
   expect((await server.call("/motion-api/assets/design/a%2Fb")).status).toBe(200);
 });
 
-async function checkReads(
-  call: (
-    path: string,
-    method: string,
-  ) => Promise<{ headers: IncomingMessage["headers"]; status: number | undefined }>,
-  sent: Request[],
-  service: string,
-) {
-  for (const path of [...catalogReads, analytics]) {
-    const result = await call(path, "GET");
-    expect(result.status).toBe(200);
-    expect(sent.at(-1)?.url).toBe(service + path.slice("/api/design".length));
-    expect(claims(sent.at(-1)!)).toMatchObject({
-      method: "GET",
-      target: path.slice("/api/design".length),
-    });
-    const isPreview = path.includes("/preview");
-    expect(result.headers["x-frame-options"]).toBe(isPreview ? "SAMEORIGIN" : "DENY");
-    const policy = result.headers["content-security-policy"];
-    expect(policy).toBe(
-      isPreview
-        ? "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
-        : "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-    );
-    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD"])
-      expect((await call(path, method)).status).toBe(404);
-  }
-}
-
-it("signs catalog and analytics reads on the fixed site only after admission", async () => {
+it("blocks local-only reads and renames before any lookup on fixed Test", async () => {
   using root = tempDirectory("design-fixed-");
-  const { options, sent } = await fixture(root.path);
+  const { options, send } = await fixture(root.path);
   using server = await listen(options);
-  using denied = await listen({ ...options, designTest: async () => false });
-  for (const path of [...catalogReads, analytics]) {
-    expect((await denied.call(path)).status).toBe(403);
-    expect((await server.call(path, "GET", { cookie: "other=x" })).status).toBe(401);
-  }
-  expect(sent).toHaveLength(0);
-  await checkReads(server.call, sent, site.service);
+  for (const path of [...catalogReads, analytics])
+    expect((await server.call(path)).status).toBe(404);
+  const headers = { origin, "content-type": "application/json", ...trace };
+  expect((await server.call(project, "PATCH", headers, rename)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  expect((await server.call(project + "/visibility", "PATCH", headers, rename)).status).toBe(200);
+  for (const [req] of send.mock.calls) expectTrace(req, false);
 });
 
 it("applies project write authorization and rechecks it before signing a rename", async () => {
   using root = tempDirectory("design-rename-");
-  const { options, send, sent } = await fixture(root.path);
-  using server = await listen(options);
-  const headers = { origin, "content-type": "application/json" };
+  using server = await localFixture(root.path);
+  const { send, sent } = server;
+  const headers = { origin: localOrigin, "content-type": "application/json", ...trace };
   const patch = () => server.call(project, "PATCH", headers, rename);
   expect((await server.call(project, "PATCH")).status).toBe(403);
   expect((await server.call(project + "/rename", "PATCH", headers, rename)).status).toBe(404);
@@ -840,10 +844,12 @@ it("applies project write authorization and rechecks it before signing a rename"
   expect(sent).toHaveLength(0);
   expect((await patch()).status).toBe(200);
   const req = sent[0]!;
-  expect(req.url).toBe(site.service + "/api/design/projects/p-1");
+  expectTrace(req, true);
+  for (const [probe] of send.mock.calls.slice(-3, -1)) expectTrace(probe, false);
+  expect(req.url).toBe(localService + "/api/design/projects/p-1");
   expect(Buffer.from(await req.arrayBuffer())).toEqual(rename);
   expect(claims(req)).toMatchObject({
-    origin,
+    origin: localOrigin,
     method: "PATCH",
     target: "/api/design/projects/p-1",
     role: "editor",
@@ -854,44 +860,33 @@ it("applies project write authorization and rechecks it before signing a rename"
   ).toBe(200);
 });
 
-it("signs local reads and project renames and keeps unsafe paths closed", async () => {
+it("signs local reads and keeps unsafe paths closed", async () => {
   using root = tempDirectory("design-catalog-");
-  const motion = "http://127.0.0.1:8002";
-  const host = "127.0.0.1:9010";
-  const headers = { host, origin: "http://" + host };
-  const sent: Request[] = [];
-  using server = await listen(
-    {
-      registry: {
-        products: [
-          { name: "motion", serviceUrl: motion },
-          { name: "design", serviceUrl: localService, features: { platformSession: true } },
-        ],
-      },
-      designIssuer: testIssuer(root.path, "local", headers.origin),
-      fetch: async (req) => {
-        sent.push(req);
-        return req.url === motion + "/auth/me"
-          ? Response.json(identity)
-          : new Response("<p>Catalog</p>", { headers: { "content-type": "text/html" } });
-      },
-    },
-    "127.0.0.1",
-  );
-  await checkReads((path, method) => server.call(path, method, headers), sent, localService);
-  const patch = await server.call(
-    project,
-    "PATCH",
-    { ...headers, "content-type": "application/json" },
-    rename,
-  );
-  expect(patch.status).toBe(200);
-  expect(claims(sent.at(-1)!)).toMatchObject({
-    method: "PATCH",
-    origin: headers.origin,
-    target: "/api/design/projects/p-1",
-  });
-  const calls = sent.length;
+  using server = await localFixture(root.path);
+  const { sent, call, send } = server;
+  for (const path of [...catalogReads, analytics]) {
+    expect((await call(path, "GET", { cookie: "other=x" })).status).toBe(401);
+    const result = await call(path, "GET", trace);
+    expectTrace(sent.at(-1)!, true);
+    expect(result.status).toBe(200);
+    expect(sent.at(-1)?.url).toBe(localService + path.slice("/api/design".length));
+    expect(claims(sent.at(-1)!)).toMatchObject({
+      method: "GET",
+      target: path.slice("/api/design".length),
+    });
+    const isPreview = path.includes("/preview");
+    expect(result.headers["x-frame-options"]).toBe(isPreview ? "SAMEORIGIN" : "DENY");
+    const policy = result.headers["content-security-policy"];
+    expect(policy).toBe(
+      isPreview
+        ? "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+        : "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD"])
+      expect((await call(path, method)).status).toBe(404);
+  }
+
+  const calls = send.mock.calls.length;
   for (const tail of [
     "templates/a..b/preview",
     "templates/demo/preview/extra",
@@ -900,9 +895,7 @@ it("signs local reads and project renames and keeps unsafe paths closed", async 
     "projects/p/pilot/runs/r",
     "projects/p/mcp-tokens",
   ])
-    expect((await server.call("/api/design/api/design/" + tail, "GET", headers)).status).toBe(404);
-  expect(
-    (await server.call("/api/design/api/design/projects/p/preview-token", "POST", headers)).status,
-  ).toBe(404);
-  expect(sent).toHaveLength(calls);
+    expect((await call("/api/design/api/design/" + tail)).status).toBe(404);
+  expect((await call("/api/design/api/design/projects/p/preview-token", "POST")).status).toBe(404);
+  expect(send).toHaveBeenCalledTimes(calls);
 });
