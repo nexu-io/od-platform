@@ -14,16 +14,21 @@ export function withGameOrigins(
   model?: string,
   storage?: string,
   preview?: string,
+  design = false,
 ) {
   if (preview) policy = policy.replaceAll(mount.fixedPreviewOrigin, preview);
-  if (!model && !storage && !preview) return policy;
+  if (!model && !storage && !preview && !design) return policy;
+  if (design && !/(?:^|;)\s*frame-src(?:\s|;|$)/iu.test(policy)) policy += "; frame-src 'self'";
+  if (design && model && !/(?:^|;)\s*connect-src(?:\s|;|$)/iu.test(policy))
+    policy += "; connect-src 'self'";
   return policy
     .split(";")
     .map((directive) => {
       const sources = directive.trim().split(/\s+/u);
       const name = sources[0]?.toLowerCase();
       if (name !== "connect-src" && name !== "frame-src") return directive;
-      const origins = name === "connect-src" ? [model, storage] : [model, preview];
+      const origins =
+        name === "connect-src" ? [model, storage] : [design ? "'self'" : undefined, model, preview];
       const extra = [...new Set(origins)].filter((origin) => origin && !sources.includes(origin));
       if (!extra.length) return directive;
       return directive.replace(/\s+'none'/giu, "").trimEnd() + " " + extra.join(" ");

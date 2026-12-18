@@ -53,7 +53,11 @@ export type GatewayRegistry = ProductRegistry &
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
 export type PublishedRegistry = PublicRegistry &
   ShellSettings &
-  Partial<Omit<MotionMount, "gameService">> & { serviceBase?: string; gameTestOidc?: true };
+  Partial<Omit<MotionMount, "gameService" | "shellAssetPrefix">> & {
+    shellAssetPrefix?: string;
+    serviceBase?: string;
+    gameTestOidc?: true;
+  };
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
 const FEATURE_KEY = /^[A-Za-z][A-Za-z0-9._-]{0,63}$/;

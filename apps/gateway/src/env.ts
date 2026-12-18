@@ -181,7 +181,9 @@ const DOCUMENT_HEADERS = [
   ["X-Content-Type-Options", "OD_CONTENT_TYPE_OPTIONS", "nosniff"],
 ] as const;
 
-function readGameOrigin(name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_ORIGIN") {
+function readProductOrigin(
+  name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_ORIGIN" | "OD_DESIGN_PREVIEW_ORIGIN",
+) {
   const origin = process.env[name]?.trim();
   if (
     origin &&
@@ -193,13 +195,15 @@ function readGameOrigin(name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_
 }
 
 export function readShellHeaders() {
-  const gameModelOrigin = readGameOrigin("OD_GAME_MODEL_PREVIEW_ORIGIN");
-  const gameStorageOrigin = readGameOrigin("OD_GAME_STORAGE_ORIGIN");
+  const gameModelOrigin = readProductOrigin("OD_GAME_MODEL_PREVIEW_ORIGIN");
+  const designPreviewOrigin = readProductOrigin("OD_DESIGN_PREVIEW_ORIGIN");
+  const gameStorageOrigin = readProductOrigin("OD_GAME_STORAGE_ORIGIN");
   const report =
     process.env.OD_SHELL_CSP_REPORT_ONLY ??
     (process.env.OD_GAME_TEST_OVERLAY === "1" && !process.env.OD_CSP_REPORT_ONLY ? "1" : "0");
   if (report !== "0" && report !== "1") throw new Error("OD_SHELL_CSP_REPORT_ONLY must be 0 or 1");
   return {
+    ...(designPreviewOrigin && { designPreviewOrigin }),
     ...(gameModelOrigin && { gameModelOrigin }),
     ...(gameStorageOrigin && { gameStorageOrigin }),
     reportShellCsp: report === "1",
@@ -702,6 +706,7 @@ export function readProductionSite() {
   return {
     ...(test && { test: true as const }),
     ...(accountRollout && { accountRollout: true as const }),
+    ...(test && env.OD_DESIGN_SIGNING_SITE === "shared-test" && { design: true as const }),
     motion,
     game,
     forward,
@@ -730,4 +735,21 @@ export function readDesignIssuer() {
   if (game && signingKey(game, "fixed Test Game").fingerprint === issuer.fingerprint)
     throw new Error("Design signing requires an independent key");
   return issuer;
+}
+
+export const designLocalFrames = process.env.OD_DESIGN_LOCAL_FRAME_ORIGIN;
+
+export function readDesignFrames() {
+  const raw = process.env.OD_DESIGN_FRAME_REVISIONS;
+  if (raw === undefined) return;
+  const entries = raw.split(",");
+  const frames = new Map(entries.map((entry) => [entry.slice(0, 64), entry.slice(65)]));
+  if (
+    !entries.every((id) => /^[a-f0-9]{64}=[a-f0-9]{64}$/u.test(id)) ||
+    frames.size !== entries.length ||
+    entries.length > 128 ||
+    process.env.OD_DEPLOYMENT_ENV !== "test"
+  )
+    throw new Error("Invalid Design frame revisions");
+  return frames;
 }

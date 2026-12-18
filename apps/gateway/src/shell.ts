@@ -4,6 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
+import { DESIGN_PRODUCT } from "./design-test.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import mount from "../../../registry/game-mount.json" with { type: "json" };
 import { isProductRoute, isInAppPath, productBasePath } from "@opendesignai/contracts";
@@ -44,6 +45,7 @@ export interface ShellHeaders {
   preconnectOrigins: readonly string[];
   originAgentCluster: boolean;
   reportShellCsp?: boolean;
+  designPreviewOrigin?: string;
   gameModelOrigin?: string;
   gameStorageOrigin?: string;
   documentHeaders?: Readonly<Record<string, string>>;
@@ -150,6 +152,9 @@ export function serveShell<E extends Env>(
 ): MiddlewareHandler<E> {
   const editorBudget = registry.mountBase ? (headers?.motionEditorPreload ?? "core") : undefined;
   const products = new Set(registry.products.map(({ name }) => name));
+  const designSpa = registry.products.some(
+    (p) => p.name === DESIGN_PRODUCT && p.features?.platformSession === true,
+  );
   const redirects = compileRedirects(
     redirectTable as RedirectTable,
     (name) => products.has(name),
@@ -337,6 +342,24 @@ export function serveShell<E extends Env>(
             );
           } else if (csp) {
             response.headers.set(report, csp.policy);
+          }
+          const designHome =
+            documentPath === "/" &&
+            isProductRoute(DESIGN_PRODUCT, registry.home?.split(/[?#]/u, 1)[0] ?? "");
+          if (
+            !notFound &&
+            products.has(DESIGN_PRODUCT) &&
+            ((redirect?.product ?? direct) === DESIGN_PRODUCT || designHome || designSpa)
+          ) {
+            for (const name of [report, "Content-Security-Policy"]) {
+              const current = response.headers.get(name);
+              const frameOrigin = headers.designPreviewOrigin;
+              if (current)
+                response.headers.set(
+                  name,
+                  withGameOrigins(current, frameOrigin, undefined, undefined, true),
+                );
+            }
           }
           if (csp) {
             response.headers.set("Cache-Control", "private, no-store");

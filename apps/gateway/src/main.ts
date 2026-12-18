@@ -25,6 +25,8 @@ import {
   readGameCloudflare,
   readGameSigning,
   readDesignIssuer,
+  readDesignFrames,
+  designLocalFrames,
   readGameFullSite,
   readProductionSite,
   readMotionMount,
@@ -220,6 +222,8 @@ const options: GatewayOptions = {
   gameCloudflare: readGameCloudflare(),
   gameSigning: readGameSigning(),
   designIssuer: readDesignIssuer(),
+  designFrames: readDesignFrames(),
+  designLocalFrames,
   registry,
   ...(mount?.ogsdGame && fullSite && { ogsdTrusted: fullSite.trusted }),
   deployment,
@@ -326,6 +330,8 @@ process.on("SIGTERM", () => {
   });
 });
 
-server.listen(port, () => {
+const localDesign =
+  !deployment && registry.products.some((p) => p.name === "design" && p.serviceUrl);
+server.listen(port, localDesign ? "127.0.0.1" : undefined, () => {
   console.log(`od-platform gateway listening on http://localhost:${port}`);
 });

@@ -52,3 +52,22 @@ it("rejects non-staging metadata without falling back to the Test prefix", async
     `/app-releases/staging/game/${version}/release.json`,
   ]);
 });
+
+it("restricts frame reads to one Test Design version and immutable revision", () => {
+  const prefix = root.replace("/game/", "/design/") + "/frames/" + "f".repeat(64);
+  const path = prefix + "/assets/frame.js";
+  expect(isAppArchivePath(path, TEST_APP_ARCHIVE_PREFIX)).toBe(true);
+  for (const invalid of [
+    path.replace("/design/", "/game/"),
+    prefix + "/../index.html",
+    path + ".map",
+    path.replace("ff/", "/"),
+  ])
+    expect(isAppArchivePath(invalid, TEST_APP_ARCHIVE_PREFIX)).toBe(false);
+  expect(
+    isAppArchivePath(
+      path.replace(TEST_APP_ARCHIVE_PREFIX, STAGING_APP_ARCHIVE_PREFIX),
+      STAGING_APP_ARCHIVE_PREFIX,
+    ),
+  ).toBe(false);
+});

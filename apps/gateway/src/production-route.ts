@@ -1,3 +1,5 @@
+import { designShell } from "../../../registry/design-delivery.ts";
+import { designPaths, isDesignTestPath } from "./design-test.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import type { IncomingMessage } from "node:http";
@@ -29,6 +31,8 @@ export function siteMount(site: ProductionSite) {
 
 function owner(path: string, site: ProductionSite) {
   if (path === "/healthz" || path === "/readyz") return "probe";
+  if (site.test && site.design && isDesignTestPath(path))
+    return path.startsWith(designShell + "/") ? "design-shell" : "design";
   if (site.game) {
     if (path === productionGameShell || path.startsWith(productionGameShell + "/"))
       return "game-shell";
@@ -57,7 +61,12 @@ export function productionRoute(request: IncomingMessage, site: ProductionSite, 
     ...(site.motion ? [motionMount.mountBase] : []),
     ...(site.game ? [ogsdApi, ogsdBase] : []),
   ];
-  const route = checkedRoute(request.url ?? "", bases, (path) => owner(path, site));
+  const route = checkedRoute(
+    request.url ?? "",
+    bases,
+    (path) => owner(path, site),
+    site.test && site.design ? designPaths : [],
+  );
   if (route === "probe" || route === "invalid" || route === "too-long") return route;
   if (
     request.headers.host !== new URL(siteMount(site).exitOrigin).host ||

@@ -6,7 +6,7 @@ import { projectIdentity, sessionCookie } from "./game-session-motion.ts";
 import { failure } from "./game-session-response.ts";
 import { signingKey, inWindow, assertion } from "./product-assertion.ts";
 
-const bound = [
+export const designBoundHeaders = [
   "content-type",
   "x-od-workspace-id",
   "x-od-workspace-member-id",
@@ -81,7 +81,7 @@ export function designIssuer(
     )
       return failure(400);
     const headers = new Headers();
-    for (const name of bound) {
+    for (const name of designBoundHeaders) {
       const values = fields[name];
       if (!values) continue;
       const value = values[0];
@@ -139,7 +139,7 @@ export function designIssuer(
       target,
       origin: write ? origin : "",
       body: digest(bytes),
-      headers: digest(JSON.stringify(bound.map((name) => headers.get(name) ?? ""))),
+      headers: digest(JSON.stringify(designBoundHeaders.map((name) => headers.get(name) ?? ""))),
     });
     if (token.length > 4096) return failure(400);
     headers.set("x-od-design-assertion", token);

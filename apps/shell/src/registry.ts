@@ -1,3 +1,4 @@
+import { designShell } from "../../../registry/design-delivery.ts";
 import {
   productionGameShell,
   productionOrigin,
@@ -54,7 +55,7 @@ const REGISTRY_RETRY_DELAY_MS = 500;
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export const shellAssetBase =
-  [motionMount.shellAssetPrefix, productionGameShell].find((prefix) =>
+  [motionMount.shellAssetPrefix, productionGameShell, designShell].find((prefix) =>
     new URL(import.meta.url).pathname.startsWith(prefix + "/"),
   ) ?? "";
 

@@ -20,7 +20,7 @@ import {
 } from "../../../registry/staging-release.ts";
 import type { GatewayOptions } from "./app.ts";
 import type { AssetArchive } from "./asset-archive.ts";
-import { readMotionRelease, type MotionRelease } from "./motion-metadata.ts";
+import { digest, readMotionRelease, type MotionRelease } from "./motion-metadata.ts";
 import { releaseFileRequest } from "./motion-store.ts";
 
 const cacheLimit = 32;
@@ -60,7 +60,13 @@ export function isAppArchivePath(path: string, prefix: string) {
     (prefix !== production.prefix || isProductionApp(app ?? "")) &&
     /^[a-z0-9][a-z0-9-]{0,63}$/.test(app ?? "") &&
     isReleaseVersion(version) &&
-    (file === "release.json" || (file.startsWith("files/") && isReleaseFile(file.slice(6))))
+    ((prefix === TEST_APP_ARCHIVE_PREFIX &&
+      app === "design" &&
+      parts[0] === "frames" &&
+      isReleaseVersion(parts[1]) &&
+      isReleaseFile(parts.slice(2).join("/"))) ||
+      file === "release.json" ||
+      (file.startsWith("files/") && isReleaseFile(file.slice(6))))
   );
 }
 
@@ -77,6 +83,7 @@ export function appArtifactArchive(
   app: string,
   archivePrefix = TEST_APP_ARCHIVE_PREFIX,
   keys?: (app: string) => Promise<string>,
+  frames?: ReadonlyMap<string, string>,
 ) {
   const prod = archivePrefix === production.prefix;
   if (prod) productionApp(app);
@@ -101,6 +108,24 @@ export function appArtifactArchive(
       ? await signedRelease(metadata, app, keys)
       : readMotionRelease(metadata, app);
     if (release.version !== version) throw new MetadataUnavailable(503);
+    if (frames && app === "design") {
+      const file = "frame-release.json";
+      const expected = release.files[file];
+      if (!expected) throw new MetadataUnavailable(503);
+      const framePath = prefix + version + "/files/" + file;
+      const descriptor = await archive(
+        new Request("http://archive.invalid" + framePath, { signal: AbortSignal.timeout(4000) }),
+        framePath,
+      );
+      const size = Number(descriptor.headers.get("content-length"));
+      if (!descriptor.ok || !Number.isSafeInteger(size) || size <= 0 || size > 1024) {
+        await descriptor.body?.cancel();
+        throw new MetadataUnavailable(503);
+      }
+      const data = await descriptor.text();
+      if (digest(data) !== expected || !frames.has(JSON.parse(data).revision))
+        throw new MetadataUnavailable(503);
+    }
     return release;
   }
   function read(version: string): Promise<MotionRelease> {

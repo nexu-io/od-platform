@@ -388,8 +388,8 @@ Use the Game procedure above with these differences.
   installed version retains its own builder pin. Archive with that same builder,
   product --source and --design-test-partition. The dedicated archive role
   conditionally stores frames/REVISION/ beside files/ before release.json.
-  Stage both verified frame trees on the isolated workbench service and retain
-  historical digests. Verify them from both gateway replicas before activation.
+  Pin both verified frame revisions to their archive versions on the gateways
+  and retain historical digests. Verify both replicas before activation.
 - For status and every pointer operation, use --registry, --design-test-partition,
   --environment test, --table refly-test-od-release-pointers and --region us-east-1.
   The two new keys are test#design-mount-fixed-test and test#design-mount-shared-test.
