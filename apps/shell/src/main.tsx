@@ -119,7 +119,8 @@ if (storage.dualWrite && (registry?.mount || registry?.ogsdGame)) {
     if (event.persisted) shell.i18n.refreshLocale();
   });
 }
-if (registry?.ogsdGame) bindGameDocument(shell.session, document, registry.pairedGame);
+if (registry?.ogsdGame)
+  bindGameDocument(shell.session, document, registry.pairedGame, Boolean(registry.studio));
 markStartup("registry-ready");
 telemetry = installShellTelemetry(shell);
 const stopConsent = desktop && syncDesktopConsent(desktop, shell.tracking);

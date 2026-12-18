@@ -2,76 +2,32 @@ import {
   isInAppPath,
   type AuthFailure,
   type AuthFailureOutcome,
-  type BillingSummary,
   type SessionAccount,
   type SignInRequest,
-  type TrackEvent,
 } from "@opendesignai/contracts";
 import { flushSync } from "react-dom";
-import { openDesktopPricing, type DesktopHost } from "../desktop/host.ts";
+import { openDesktopPricing } from "../desktop/host.ts";
 import { desktopLogin } from "../desktop/login.ts";
-import type { createPersistence } from "../storage/persistence.ts";
-import type { createTracking } from "../tracking/tracking.ts";
-import { accountState, sessionApi, type AccountSummary } from "./api.ts";
-import { shellApi, motionMount, type MotionMount } from "../../../../registry/shell-mount.ts";
-import {
-  createMountedSession,
-  motionReturn,
-  type PairState,
-  type ProjectAccess,
-} from "./mounted-session.ts";
+import { accountState, sessionApi } from "./api.ts";
+import { shellApi, motionMount } from "../../../../registry/shell-mount.ts";
+import { createMountedSession, motionReturn, type ProjectAccess } from "./mounted-session.ts";
 import { oneTapAttribution } from "./attribution.ts";
 import { disableGoogleAutoSelect } from "./google.ts";
 import { hadSessionKey, pendingIntents } from "./intents.ts";
 import { oneTap } from "./one-tap.ts";
-import { campaignPricingHref, openPricing, type PricingAttribution } from "./pricing.ts";
+import { campaignPricingHref, openPricing } from "./pricing.ts";
 import { silentSignIn } from "./silent.ts";
 import { independentGame, gameReturn, notifyGameChange } from "./ogsd.ts";
 import { sessionStamp } from "./startup-session.ts";
 import { createMountedRecheck } from "./mounted-recheck.ts";
 import { createPreviewHandoff } from "./verified-preview.ts";
-import type { HistoryCoordinator } from "../routing/history.ts";
 import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
+import type { SessionOptions, SessionSummary, SessionView } from "./session-types.ts";
+import { studioSession } from "./studio-session.ts";
 
 const optOutKey = "auth.silent-opt-out";
 const suppressOnceKey = "auth.one-tap-suppress-once";
 const loginPendingKey = "auth.login-pending";
-type Storage = ReturnType<typeof createPersistence>["shell"];
-
-type SessionOptions = {
-  ogsdGame?: boolean | undefined;
-  mount?: MotionMount | undefined;
-  desktop?: DesktopHost | undefined;
-  onVisible?(): void;
-  onRevalidated?(): void;
-  product: string | undefined;
-  auth: string | undefined;
-  pricing: string | undefined;
-  locale: string;
-  storage: Storage;
-  tracking: ReturnType<typeof createTracking>;
-  trackingProduct(): string;
-  pricingAttribution?(at: Date): PricingAttribution | undefined;
-  track(event: TrackEvent, signal?: AbortSignal): Promise<unknown>;
-  history?: HistoryCoordinator;
-  href(): string;
-  accountChanged(account: SessionAccount): void;
-  billingChanged?(billing: BillingSummary): void;
-};
-
-type SessionSummary = AccountSummary & {
-  checked?: SessionAccount;
-  pair?: PairState | undefined;
-  generation?: string | undefined;
-};
-
-type SessionView = AccountSummary & {
-  pair?: PairState | undefined;
-  loading: boolean;
-  busy: boolean;
-  message: string;
-  hasDraft: boolean;
-};
 
 function optional<T>(operation: () => T): T | undefined {
   try {
@@ -87,6 +43,7 @@ export const sessionUnavailableMessage =
 
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
+  const studio = options.studio && studioSession(options.studio, storage);
   const mounted = options.mount && createMountedSession(options.mount, storage, options.product);
   const recheck = mounted && createMountedRecheck(revalidatePeer);
   let switchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -210,6 +167,7 @@ export function createSession(options: SessionOptions) {
       billingHandoff = dev || upgradeHandoff === false ? undefined : api.upgrade;
     if (
       mounted &&
+      !studio &&
       (summary.pair === "game_signed_out" ||
         summary.pair === "account_mismatch" ||
         summary.pair === "workspace_mismatch")
@@ -221,7 +179,7 @@ export function createSession(options: SessionOptions) {
       hadSession = true;
       optedOutInPage = false;
       optional(() => storage.set(hadSessionKey, "1", "session"));
-      if (!mounted && storageFlag(optOutKey)) optional(() => storage.remove(optOutKey));
+      if ((!mounted || studio) && storageFlag(optOutKey)) optional(() => storage.remove(optOutKey));
       recoveryReturnTo = undefined;
       tracking.setIdentity(appUserId ?? account.user?.id ?? null, fromPeer ? "peer" : "local");
     } else if (account.state === "signed-out" || account.state === "reauth-required") {
@@ -357,14 +315,20 @@ export function createSession(options: SessionOptions) {
       if (recheck?.retain(view, next, refresh === "revalidate")) return next.account;
       let localChange = change;
       if (
-        !mounted &&
-        initial &&
+        (studio
+          ? initial ||
+            (!fromPeer && refresh !== "revalidate" && view.account.state === "unavailable")
+          : !mounted && initial) &&
         next.account.state === "signed-out" &&
         read?.controller === controller
       ) {
         const generation = intentGeneration(storage)?.id;
-        const silent = trySilent(signal);
-        if (silent) {
+        const silent = studio
+          ? !optedOut() && !suppressOneTap && (optional(() => studio.begin(signal)) ?? "retry")
+          : trySilent(signal);
+        if (silent === "redirect") return view.account;
+        if (silent === "retry") next = accountState("unavailable");
+        else if (silent) {
           read.initialSilent = { generation };
           read.forced = true;
           await silent;
@@ -378,23 +342,35 @@ export function createSession(options: SessionOptions) {
               next = accountState("unavailable");
           }
           delete read.initialSilent;
+          if (studio && next.account.state === "signed-out" && !optedOut()) {
+            if (optional(studio.handoff)) return view.account;
+            next = accountState("unavailable");
+          }
           if (read.recovery) return publishRecovery(next);
           if (next.account.state === "signed-in") localChange = "login";
         }
       }
       if (signal.aborted) return view.account;
+      const completed =
+        studio &&
+        !fromPeer &&
+        next.account.state === "signed-in" &&
+        (view.account.user && view.account.user.id !== next.account.user?.id
+          ? "switch"
+          : optional(studio.completed));
       if (next.account.state === "signed-in") {
+        if (completed) localChange = "login";
         if (localChange !== "login" || fromPeer) google.cancel();
         if (initial && storageFlag(loginPendingKey, "session")) localChange = "login";
         optional(() => storage.remove(loginPendingKey, "session"));
       } else if (
-        !mounted &&
+        (!mounted || studio) &&
         next.account.state === "signed-out" &&
         !localChange &&
         (view.account.state === "reauth-required" ||
-          ((initial || refresh === "revalidate") && hadSession))
+          ((studio || initial || refresh === "revalidate") && hadSession))
       ) {
-        next = accountState("reauth-required", next.account.guestMode);
+        next = { ...accountState("reauth-required", next.account.guestMode), pair: next.pair };
       }
       const confirmedChange =
         next.account.state === "signed-in" || next.account.state === "signed-out"
@@ -403,7 +379,7 @@ export function createSession(options: SessionOptions) {
       publish(next, confirmedChange, fromPeer);
       if (refresh === "revalidate" && next.account.state === "signed-in") options.onRevalidated?.();
       if (!fromPeer && confirmedChange === "login" && next.account.state === "signed-in")
-        announce(confirmedChange);
+        announce(confirmedChange, completed === "switch");
       if (
         initial &&
         !options.ogsdGame &&
@@ -441,7 +417,9 @@ export function createSession(options: SessionOptions) {
     },
   );
 
-  function announce(change: SessionChange) {
+  function announce(change: SessionChange, switching = false) {
+    if (studio && change !== "workspace")
+      optional(() => studio.announce(switching ? "switch" : change));
     if (options.ogsdGame) optional(() => notifyGameChange(change));
     sync.publish(change);
   }
@@ -612,6 +590,7 @@ export function createSession(options: SessionOptions) {
     if (cancelled) {
       optional(() => storage.remove(loginPendingKey, "session"));
       if (mounted) optional(mounted.cancelLogin);
+      if (studio) optional(studio.cancel);
       optional(intents.cancel);
       suppressOneTap = true;
     }
@@ -623,6 +602,14 @@ export function createSession(options: SessionOptions) {
     attribution.capture();
     stopMounted = mounted?.listen(invalidateOnResume, revalidate);
     sync.start();
+    if (studio)
+      optional(() =>
+        studio.start((reason) => {
+          if (reason === "logout") optional(() => storage.set(optOutKey, "1"));
+          else optional(() => storage.remove(optOutKey));
+          invalidateOnResume();
+        }),
+      );
     void nativeLogin?.start();
     void load();
   }
@@ -640,7 +627,12 @@ export function createSession(options: SessionOptions) {
           : "/",
       hook_id: request.hookId || "header_signin",
     });
-    if (options.ogsdGame) params.set("returnTo", gameReturn(destination));
+    if (studio) {
+      params.set("returnTo", studio.returnTo(destination));
+      optional(() =>
+        studio.markLogin(view.account.state === "signed-in" || view.pair === "choose_account"),
+      );
+    } else if (options.ogsdGame) params.set("returnTo", gameReturn(destination));
     if (mounted && (view.pair === "game_signed_out" || view.pair === "choose_account")) {
       mounted.login(view.pair === "game_signed_out", destination, view.pair === "choose_account");
       return true;
@@ -676,7 +668,11 @@ export function createSession(options: SessionOptions) {
     recheck?.reset();
     const ticket = mounted?.beginLogout(view.pair === "logout_pending");
     if (mounted && !ticket) return invalidate();
-    update({ busy: true, message: "", ...(mounted && { pair: "logout_pending" as const }) });
+    update({
+      busy: true,
+      message: "",
+      ...((mounted || studio) && { pair: "logout_pending" as const }),
+    });
     cancelRead();
     google.cancel();
     try {
@@ -690,7 +686,7 @@ export function createSession(options: SessionOptions) {
             signal,
           ),
         );
-      const response = await api.logout();
+      const response = await (studio ? studio.logout() : api.logout());
       const outcome =
         mounted && ticket
           ? await mounted.finishLogout(ticket, response)
@@ -714,7 +710,9 @@ export function createSession(options: SessionOptions) {
       publish(
         {
           ...accountState("signed-out", view.account.guestMode),
-          ...(mounted && { pair: "game_signed_out" as const }),
+          ...(mounted && {
+            pair: studio ? ("motion_signed_out" as const) : ("game_signed_out" as const),
+          }),
         },
         "logout",
       );
@@ -766,7 +764,8 @@ export function createSession(options: SessionOptions) {
       stopMounted?.();
       preview?.dispose();
       recheck?.dispose();
-      if (mounted) {
+      studio?.dispose();
+      if (mounted || studio) {
         cancelRead();
         alignment?.abort();
       }
@@ -787,7 +786,10 @@ export function createSession(options: SessionOptions) {
     async switchHost() {
       if (!mounted || view.busy) return;
       await signOut();
-      if (view.pair === "game_signed_out") mounted.login(true, options.href(), true);
+      if (view.pair === "game_signed_out" || (studio && view.pair === "motion_signed_out")) {
+        if (studio) optional(() => studio.markLogin(true));
+        mounted.login(!studio, options.href(), true);
+      }
     },
     signOut,
     switchWorkspace,

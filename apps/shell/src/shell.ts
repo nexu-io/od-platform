@@ -222,6 +222,7 @@ export function createShell(options: ShellOptions): Shell {
     ...((desktop || registry.ogsdGame) && { onVisible: () => billing.focus() }),
     ...(registry.ogsdGame && { onRevalidated: () => billing.game?.revalidate() }),
     mount: registry.mount,
+    studio: registry.studio,
     ogsdGame: registry.ogsdGame,
     product: registry.services?.product,
     auth: registry.services?.auth,

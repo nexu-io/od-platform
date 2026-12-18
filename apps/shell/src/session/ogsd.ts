@@ -72,10 +72,11 @@ export function bindGameDocument(
   session: ReturnType<typeof createSession>,
   doc: Document & DocumentTransport,
   paired = true,
+  studio = false,
 ) {
   let scope: string | undefined;
   let blocked = false;
-  const lifetime = new AbortController();
+  let lifetime = new AbortController();
   function invalidate() {
     if (blocked) return;
     blocked = true;
@@ -83,7 +84,16 @@ export function bindGameDocument(
     location.reload();
   }
   session.subscribe(() => {
-    const { loading, account } = session.snapshot();
+    const { loading, account, pair } = session.snapshot();
+    if (studio) {
+      const next = loading || pair || account.state !== "signed-in" ? undefined : owner(account);
+      if (scope !== undefined && scope !== next) {
+        lifetime.abort();
+        lifetime = new AbortController();
+      }
+      scope = next;
+      return;
+    }
     if (loading || blocked || account.state === "unavailable") return;
     const next = owner(account);
     if (scope !== undefined && scope !== next) invalidate();
@@ -104,7 +114,6 @@ export function bindGameDocument(
   doc[prepareRequest] = (input, init) => {
     const source = input instanceof Request ? input : undefined;
     const url = new URL(source?.url ?? String(input), doc.baseURI);
-    const studio = studioGameDocument();
     const api = studio ? studioGame.serviceBase : ogsdApi;
     if (
       url.origin !==
@@ -131,21 +140,24 @@ export function bindGameDocument(
     const dual = dualGamePath(local);
     if (dual && !paired && (method !== "GET" || local !== gameBillingPath || !independentGame()))
       throw new DOMException("Paired session unavailable", "AbortError");
-    if (!dual && ["GET", "HEAD"].includes(method)) return;
+    const read = !dual && ["GET", "HEAD"].includes(method);
+    if (read && (!studio || local === ogsdApi + "/account/summary")) return;
     const { account, loading } = session.snapshot();
     if (blocked || loading || !account.user || !account.workspace || scope !== owner(account))
       throw new DOMException("Session changed", "AbortError");
+    const signal = init?.signal ?? source?.signal;
+    const active = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+    if (read) return [input, { ...init, signal: active }];
     const headers = new Headers(init?.headers ?? source?.headers);
     headers.set("x-od-game-user", encodeURIComponent(account.user.id));
     headers.set("x-od-game-workspace", encodeURIComponent(account.workspace.id));
     if (dual && paired) url.pathname = ogsdDual + url.pathname;
-    const signal = init?.signal ?? source?.signal;
     return [
       dual ? (source ? new Request(url, source) : url) : input,
       {
         ...init,
         headers,
-        signal: signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
+        signal: active,
         redirect: "error",
       },
     ];

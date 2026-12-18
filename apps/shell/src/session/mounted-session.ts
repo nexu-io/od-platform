@@ -1,4 +1,4 @@
-import { studioHref } from "../../../../registry/studio.ts";
+import { studioHref, studioGame, studioMotion } from "../../../../registry/studio.ts";
 import { isInAppPath, isPlainObject } from "@opendesignai/contracts";
 import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import { shellApi, type MotionMount } from "../../../../registry/shell-mount.ts";
@@ -89,7 +89,7 @@ export function createMountedSession(
   storage: ShellStorage,
   product: string | undefined,
 ) {
-  const auth = mount.servicePrefix + "/auth";
+  const auth = mount.studio ? studioMotion.services.auth : mount.servicePrefix + "/auth";
   const check = async (
     signal: AbortSignal,
     startup?: Promise<Response | null>,
@@ -314,12 +314,12 @@ export function createMountedSession(
   }
 
   function login(game: boolean, returnTo: string, choose = false) {
-    if (mount.studio) game = false;
+    const hostAuth = mount.studio ? studioGame.services.auth : mount.exitOrigin + "/auth";
     markLogin(game);
     const params = new URLSearchParams({ returnTo: motionReturn(returnTo, mount) });
     if (game || choose) params.set("prompt", "login");
     if (game && choose) params.set("switch", "1");
-    location.assign((game ? mount.exitOrigin + "/auth" : auth) + "/login?" + params);
+    location.assign((game ? hostAuth : auth) + "/login?" + params);
   }
 
   async function align(workspace: boolean, signal: AbortSignal) {

@@ -1,0 +1,368 @@
+// @vitest-environment happy-dom
+import { shellFetch } from "@opendesignai/shell-sdk";
+import { prepareRequest } from "../../../../registry/release.ts";
+import { createMountedSession } from "./mounted-session.ts";
+import { bindGameDocument } from "./ogsd.ts";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { studioGame, studioMotion, type StudioApp } from "../../../../registry/studio.ts";
+import { browserStorage } from "../storage/persistence.ts";
+import { createTracking } from "../tracking/tracking.ts";
+import { createSession } from "./session.ts";
+import { createMemoryStorage, signedInPayload, stubLocation } from "./session-browser.fixture.ts";
+
+const apps = [studioGame, studioMotion];
+const sessions = new Set<ReturnType<typeof createSession>>();
+const messages: unknown[] = [];
+const channels = new Map<string, Set<EventTarget>>();
+const event = (reason: string, source = "cloud") => ({
+  type: "od-session-changed",
+  source,
+  reason,
+});
+
+function receive(data: unknown) {
+  for (const channel of channels.get("od:session") ?? [])
+    channel.dispatchEvent(new MessageEvent("message", { data }));
+}
+
+beforeEach(() => {
+  browserStorage("local").clear();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class extends EventTarget {
+      readonly name: string;
+      constructor(name: string) {
+        super();
+        this.name = name;
+        const group = channels.get(name) ?? new Set();
+        group.add(this);
+        channels.set(name, group);
+      }
+      postMessage(data: unknown) {
+        if (this.name === "od:session") messages.push(data);
+      }
+      close() {
+        channels.get(this.name)?.delete(this);
+      }
+    },
+  );
+});
+
+afterEach(() => {
+  for (const session of sessions) session.dispose();
+  sessions.clear();
+  messages.length = 0;
+  channels.clear();
+});
+
+function fixture(app = studioGame, enabled = true) {
+  const path = app.home + "projects?tab=a%2Bb#files";
+  const { assigned } = stubLocation(path);
+  const { storage } = createMemoryStorage();
+  const calls: string[] = [];
+  let user = "";
+  let failure = "";
+  const send = vi.fn<typeof fetch>(async (input, init) => {
+    const url = String(input);
+    calls.push(url);
+    if (failure && url.includes(failure)) throw new TypeError("offline");
+    if (url.endsWith("/logout") && init?.method === "POST") return Response.json({ ok: true });
+    if (url.endsWith("/session"))
+      return Response.json({ state: user ? "matched" : "motion_signed_out" });
+    if (url.includes("/account/summary"))
+      return user
+        ? Response.json(signedInPayload({ user: { id: user } }))
+        : new Response(null, { status: 401 });
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", send);
+  const frames: HTMLIFrameElement[] = [];
+  vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
+    if (node instanceof HTMLIFrameElement) frames.push(node);
+    return node;
+  }) as typeof document.body.appendChild);
+  function open(studio: StudioApp | undefined = enabled ? app.studio : undefined) {
+    const session = createSession({
+      studio,
+      ogsdGame: app === studioGame,
+      mount: app === studioMotion ? app : undefined,
+      product: app.services.product,
+      auth: enabled ? app.services.auth : "/auth",
+      pricing: undefined,
+      locale: "en",
+      storage,
+      tracking: createTracking(undefined, storage),
+      trackingProduct: () => app.studio,
+      track: async () => undefined,
+      href: () => location.pathname + location.search + location.hash,
+      accountChanged() {},
+    });
+    sessions.add(session);
+    session.start();
+    return session;
+  }
+  return {
+    path,
+    assigned,
+    calls,
+    storage,
+    frames,
+    open,
+    send,
+    user(id: string) {
+      user = id;
+    },
+    fail(part: string) {
+      failure = part;
+    },
+  };
+}
+
+function land(frame: HTMLIFrameElement, path: string, origin = location.origin) {
+  Object.defineProperty(frame, "contentWindow", {
+    configurable: true,
+    value: { location: new URL(path, origin) },
+  });
+  frame.dispatchEvent(new Event("load"));
+}
+
+it.each(apps)("uses only the bound $studio login and exact same-origin completion", async (app) => {
+  const f = fixture(app);
+  const session = f.open();
+  await vi.waitFor(() => expect(f.frames).toHaveLength(1), { timeout: 500 });
+  const frame = f.frames[0]!;
+  const url = new URL(frame.src);
+  expect(url.pathname).toBe(app.services.auth + "/login");
+  expect(url.searchParams.get("prompt")).toBe("none");
+  const complete = app.services.auth + "/silent-complete";
+  expect(url.searchParams.get("returnTo")).toBe(complete);
+  const count = f.calls.length;
+  land(frame, complete, "https://external.example");
+  land(frame, "/auth/silent-complete");
+  land(frame, (app === studioGame ? studioMotion : studioGame).services.auth + "/silent-complete");
+  await Promise.resolve();
+  expect(f.calls).toHaveLength(count);
+  f.user("alice");
+  land(frame, complete);
+  expect((await session.getAccount()).state).toBe("signed-in");
+  expect(messages).toEqual([event("login", "studio")]);
+  expect(f.assigned).toEqual([]);
+  session.requestSignIn();
+  const login = new URL(f.assigned[0]!, location.origin);
+  expect(login.pathname).toBe(app.services.auth + "/login");
+  expect(login.searchParams.get("returnTo")).toBe(f.path);
+});
+
+it.each(apps)(
+  "limits $studio handoff to one per tab per ten minutes and consumes no_session once",
+  async (app) => {
+    vi.useFakeTimers();
+    const f = fixture(app);
+    async function visit() {
+      const session = f.open();
+      const first = session.getAccount();
+      await vi.advanceTimersByTimeAsync(5001);
+      await first;
+      session.dispose();
+    }
+    await visit();
+    const target =
+      app.services.auth + "/legacy-handoff/start?" + new URLSearchParams({ returnTo: f.path });
+    expect(f.assigned).toEqual([target]);
+    await visit();
+    expect(f.assigned).toHaveLength(1);
+    const back = f.path.replace("#", "&error=no_session#");
+    history.replaceState(null, "", back);
+    await visit();
+    expect(f.assigned).toHaveLength(2);
+    const login = new URL(f.assigned[1]!, location.origin);
+    expect(login.pathname).toBe(app.services.auth + "/login");
+    expect(login.searchParams.has("prompt")).toBe(false);
+    expect(login.searchParams.get("returnTo")).toBe(f.path);
+    history.replaceState(null, "", back);
+    await visit();
+    expect(f.assigned).toHaveLength(2);
+    history.replaceState(null, "", f.path);
+    vi.advanceTimersByTime(600000);
+    await visit();
+    expect(f.assigned.at(-1)).toBe(target);
+  },
+);
+
+it("does not navigate on a failed probe, storage failure or non-session handoff error", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const session = f.open();
+  await vi.advanceTimersByTimeAsync(1);
+  f.fail("summary");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(session.snapshot().account.state).toBe("unavailable");
+  expect(f.assigned).toEqual([]);
+  f.fail("");
+  f.user("recovered");
+  expect((await session.getAccount(true)).state).toBe("signed-in");
+  session.dispose();
+  f.user("");
+  history.replaceState(null, "", studioGame.home + "?error=network");
+  const retry = f.open();
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(retry.snapshot().account.state).toBe("unavailable");
+  retry.dispose();
+  history.replaceState(null, "", f.path);
+  vi.spyOn(f.storage, "set").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  f.open();
+  await vi.advanceTimersByTimeAsync(5001);
+  expect(f.assigned).toEqual([]);
+});
+
+it.each(apps)(
+  "locks $studio and rechecks cloud changes without echoing or disclosing drafts",
+  async (app) => {
+    const f = fixture(app);
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    const draft = { action: "create", returnTo: f.path, data: { instruction: "private" } };
+    session.intents.save(draft);
+    f.calls.length = 0;
+    receive(event("logout", "studio"));
+    receive(event("unknown"));
+    receive({ ...event("switch"), type: "unknown" });
+    expect(f.calls).toEqual([]);
+    f.user("");
+    receive(event("logout"));
+    expect(session.snapshot().loading).toBe(true);
+    await session.getAccount();
+    expect(session.snapshot()).toMatchObject({
+      account: { state: "reauth-required" },
+      hasDraft: true,
+    });
+    expect(session.intents.read()).toBeNull();
+    f.user("alice");
+    receive(event("login"));
+    await session.getAccount();
+    expect(session.intents.read()?.intent).toEqual(draft);
+    f.user("bob");
+    receive(event("switch"));
+    expect((await session.getAccount()).user?.id).toBe("bob");
+    expect(session.intents.read()).toBeNull();
+    expect(messages).toEqual([]);
+    session.dispose();
+    expect(channels.get("od:session")?.size).toBe(0);
+  },
+);
+
+const logout = [studioGame.services.auth + "/logout", studioMotion.serviceBase + "/logout"];
+it.each(apps)(
+  "logs both products out in order from $studio and reports partial failure",
+  async (app) => {
+    const f = fixture(app);
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    f.calls.length = 0;
+    f.fail(logout[0]!);
+    await session.signOut();
+    expect(f.calls).toEqual(logout);
+    expect(session.snapshot().message).toBe("Could not sign out. Please try again.");
+    expect(messages).toEqual([]);
+    f.fail("");
+    f.calls.length = 0;
+    await session.signOut();
+    expect(f.calls).toEqual(logout);
+    expect(session.snapshot().account.state).toBe("signed-out");
+    expect(messages).toEqual([event("logout", "studio")]);
+  },
+);
+
+it("announces a confirmed account switch without user identifiers", async () => {
+  const f = fixture();
+  f.user("alice");
+  const session = f.open();
+  await session.getAccount();
+  session.requestSignIn();
+  session.dispose();
+  f.user("bob");
+  await f.open().getAccount();
+  expect(messages).toEqual([event("switch", "studio")]);
+});
+
+it("keeps non-Studio Game on its existing explicit sign-in path without a channel or silent frame", async () => {
+  const f = fixture(studioGame, false);
+  const session = f.open();
+  await session.getAccount();
+  expect(f.frames).toEqual([]);
+  expect(f.assigned).toEqual([]);
+  expect(channels.has("od:session")).toBe(false);
+  session.requestSignIn();
+  expect(f.assigned).toEqual([
+    "/auth/login?returnTo=%2Fstudios%2Fgame&hook_id=header_signin&device_id=" +
+      f.storage.get("device-id"),
+  ]);
+});
+
+it("cancels Game reads and writes on cloud invalidation and gates new requests until verified", async () => {
+  const f = fixture();
+  f.user("alice");
+  const session = f.open();
+  bindGameDocument(session, document, false, true);
+  try {
+    await session.getAccount();
+    const url = studioGame.serviceBase + "/games/demo";
+    await shellFetch(url);
+    await shellFetch(url, { method: "PUT" });
+    const active = f.send.mock.calls.slice(-2).map(([, init]) => init?.signal);
+    f.user("");
+    receive(event("switch"));
+    expect(active.map((signal) => signal?.aborted)).toEqual([true, true]);
+    await session.getAccount();
+    for (const method of ["GET", "POST"])
+      await expect(shellFetch(url, { method })).rejects.toMatchObject({ name: "AbortError" });
+  } finally {
+    Reflect.deleteProperty(document, prepareRequest);
+  }
+});
+
+it("uses the Game and Motion auth bindings when the mounted login changes host", () => {
+  const f = fixture(studioMotion);
+  const mounted = createMountedSession(studioMotion, f.storage, studioMotion.services.product);
+  mounted.login(true, f.path);
+  mounted.login(false, f.path);
+  expect(f.assigned.map((href) => new URL(href, location.origin).pathname)).toEqual([
+    "/studio/_api/game/auth/login",
+    "/studio/_api/motion/auth/login",
+  ]);
+});
+
+it("rechecks before handoff on a silent miss and announces a successful return once", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const session = f.open();
+  const first = session.getAccount();
+  await vi.advanceTimersByTimeAsync(1);
+  land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
+  await first;
+  expect(f.calls.at(-1)).toBe(studioGame.serviceBase + "/account/summary?refresh=true");
+  expect(f.assigned).toHaveLength(1);
+  session.dispose();
+  f.user("alice");
+  const returned = f.open();
+  await returned.getAccount();
+  await returned.getAccount(true);
+  expect(messages).toEqual([event("login", "studio")]);
+});
+
+it("does not run a stale silent fallback after a cloud logout", async () => {
+  vi.useFakeTimers();
+  const f = fixture(studioMotion);
+  const session = f.open();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.frames).toHaveLength(1);
+  receive(event("logout"));
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(session.snapshot().account.state).toBe("signed-out");
+  expect(f.assigned).toEqual([]);
+  expect(messages).toEqual([]);
+});
