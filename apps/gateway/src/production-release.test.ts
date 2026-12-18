@@ -6,6 +6,7 @@ import { appArtifactArchive } from "./app-artifact-archive.ts";
 import { Hono } from "hono";
 import { checkedHost } from "../../../scripts/lib/motion-artifact.ts";
 import lane from "../../../registry/ogsd-game.json" with { type: "json" };
+import { overlayOrigin } from "../../../registry/ogsd-game.ts";
 import { GAME_FIXTURE_ORIGIN } from "../../../registry/game-fixture.ts";
 import { STAGING_GAME_SERVICE, STAGING_MOTION_SERVICE } from "../../../registry/staging-release.ts";
 import { fixedGame } from "./game-mount.ts";
@@ -300,6 +301,28 @@ it("serves only probes when production delivery is staged with all routes off an
   expect(upstream).not.toHaveBeenCalled();
   fixture.drain();
   expect((await fixture.read("/readyz")).status).toBe(503);
+});
+
+it("rejects the rehearsal host while serving both signed production mounts", async () => {
+  using temp = tempDirectory("od-production-host-");
+  const { mounted, motion, game } = await deliveryFixture(temp.path);
+  using gateway = await productionFixture(allRoutes, mounted);
+  for (const [path, version] of [
+    ["/motion", motion.version],
+    ["/studios/game", game.version],
+  ] as const) {
+    const page = await gateway.read(path);
+    expect(page.status).toBe(200);
+    expect(page.body).toContain(version);
+  }
+  const rehearsalHost = { host: new URL(overlayOrigin).host };
+  for (const path of ["/", "/motion", "/studios/game", "/api/game/games"]) {
+    expect((await gateway.read(path, rehearsalHost)).status).toBe(400);
+    expect(
+      (await gateway.read(path, { ...rehearsalHost, connection: "Upgrade", upgrade: "websocket" }))
+        .status,
+    ).toBe(400);
+  }
 });
 
 it("disables paired routes when Motion cannot start and keeps signed Game available", async () => {

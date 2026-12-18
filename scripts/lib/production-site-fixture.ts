@@ -24,36 +24,14 @@ async function listen(server: Server) {
 
 export const direct = "127.0.0.1/32";
 export const client = "192.0.2.18";
-export async function productionFixture(
-  flags: { forward: boolean; motion: boolean; game: boolean },
-  options: GatewayOptions = { deployment: "prod", registry: { products: [] } },
-  handler: RequestListener = (req, res) => res.writeHead(200, { "x-original": "1" }).end(req.url),
-  chain = direct,
-) {
-  vi.stubEnv("OD_DEPLOYMENT_ENV", options.deployment);
-  vi.stubEnv("OD_PROD_FULL_SITE", flags.forward ? "1" : "0");
-  vi.stubEnv("OD_PROD_MOTION_MOUNT", flags.motion ? "1" : "0");
-  vi.stubEnv("OD_PROD_GAME_MOUNT", flags.game ? "1" : "0");
-  vi.stubEnv("OD_PROD_PROXY_CHAIN", chain);
-  const production = readProductionSite()!;
-  const upstreamServer = createServer(handler);
-  const upstream = await listen(upstreamServer);
-  let draining = false;
-  const isDraining = () => draining;
-  const mount = siteMount(production);
-  const site = gameFullSite({ production, upstream, mount }, isDraining);
-  const dispatch = productionRequestListener({ ...options, isDraining }, production, false);
-  const gateway = createServer((req, res) => {
-    if (!site.handle(req, res)) return dispatch(req, res);
-  });
-  gateway.on("upgrade", site.upgrade);
-  const address = await listen(gateway);
+function siteClient(address: URL, host: string) {
   function start(path: string, headers: Record<string, string> = {}, method = "GET") {
     return request(address, {
       path,
       method,
+      ...(headers.connection === "close" && { agent: false as const }),
       headers: {
-        host: new URL(mount.exitOrigin).host,
+        host,
         accept: "text/html",
         "x-forwarded-for": client,
         ...headers,
@@ -68,19 +46,58 @@ export async function productionFixture(
     const data = await buffer(res);
     return { status: res.statusCode, headers: res.headers, data, body: data.toString() };
   }
+  return { read, start };
+}
+
+export async function siteUpstream(handler: RequestListener) {
+  const server = createServer(handler);
+  const address = await listen(server);
   return {
-    read,
-    start,
-    upstreamServer,
+    server,
+    address,
+    directRead: (host: string, path: string) => siteClient(address, host).read(path),
+    [Symbol.dispose]() {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+export async function productionFixture(
+  flags: { forward: boolean; motion: boolean; game: boolean },
+  options: GatewayOptions = { deployment: "prod", registry: { products: [] } },
+  handler: RequestListener | Awaited<ReturnType<typeof siteUpstream>> = (req, res) =>
+    res.writeHead(200, { "x-original": "1" }).end(req.url),
+  chain = direct,
+) {
+  vi.stubEnv("OD_DEPLOYMENT_ENV", options.deployment);
+  vi.stubEnv("OD_PROD_FULL_SITE", flags.forward ? "1" : "0");
+  vi.stubEnv("OD_PROD_MOTION_MOUNT", flags.motion ? "1" : "0");
+  vi.stubEnv("OD_PROD_GAME_MOUNT", flags.game ? "1" : "0");
+  vi.stubEnv("OD_PROD_PROXY_CHAIN", chain);
+  const production = readProductionSite()!;
+  const original = typeof handler === "function" ? await siteUpstream(handler) : handler;
+  let draining = false;
+  const isDraining = () => draining;
+  const mount = siteMount(production);
+  const site = gameFullSite({ production, upstream: original.address, mount }, isDraining);
+  const dispatch = productionRequestListener({ ...options, isDraining }, production, false);
+  const gateway = createServer((req, res) => {
+    if (!site.handle(req, res)) return dispatch(req, res);
+  });
+  gateway.on("upgrade", site.upgrade);
+  const address = await listen(gateway);
+  return {
+    ...siteClient(address, new URL(mount.exitOrigin).host),
+    upstreamServer: original.server,
     drain() {
       draining = true;
     },
     [Symbol.dispose]() {
       site.close();
-      for (const server of [gateway, upstreamServer]) {
-        server.closeAllConnections();
-        server.close();
-      }
+      gateway.closeAllConnections();
+      gateway.close();
+      if (typeof handler === "function") original[Symbol.dispose]();
     },
   };
 }

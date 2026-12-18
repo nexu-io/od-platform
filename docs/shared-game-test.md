@@ -2,29 +2,16 @@
 
 ## Contract for infra/apps
 
-### Choose one gateway mode
+### Common Test values
 
-For the [production-candidate rehearsal](production-site-routing.md#rehearsal-on-the-ordinary-test-host),
-use the private registry below with the two additional
-[Test Motion archive fields](test-app-release.md#test-motion-archive-rehearsal).
-Set `OD_TEST_SITE_HOST=apps.open-design.powerformer.net`, all three site switches
-and the verified Test proxy chain. Omit `OD_GAME_TEST_OVERLAY` and the legacy
-mount and full-site settings. Check the gateway archive reader and the
-isolated pointer grants before activating either package.
+Use a dedicated gateway for `https://apps.open-design.powerformer.net`.
+Apply these values to both replicas and choose exactly one mode below.
+Keep fixed Test, lane and production targets unchanged.
 
-### Legacy overlay only
-
-Use a dedicated gateway for `https://apps.open-design.powerformer.net`. Platform owns
-`OD_GAME_TEST_OVERLAY` under the [temporary Game mount](../registry/temporary.json).
-Absent or `0` leaves the existing deployments alone. Only `1` enables both stages.
-Remove this configuration at handback, by 2027-01-20 at the latest.
-A partial overlay fails startup.
-
-Use the following private `products.json` on both replicas. Only these two products,
-the one delivery entry, the service paths, the Motion session name and the isolated
-partition are accepted together. Keep Motion packaged and diskless. No fixture,
-`motionDelivery`, `motionTestPartition`, `gameCatalogueOwner` or isolated cookie override. Locale, links
-and telemetry follow the existing registry rules.
+Start with this private `products.json`. Keep the two service URLs, diskless
+Motion, the Game delivery entry and partition, service paths and session name.
+Omit fixtures, `gameCatalogueOwner` and isolated cookie overrides. Locale,
+links and telemetry follow the existing registry rules.
 
 ```json
 {
@@ -48,13 +35,6 @@ and telemetry follow the existing registry rules.
 
 ```ini
 OD_DEPLOYMENT_ENV=test
-OD_GAME_TEST_OVERLAY=1
-OD_EXIT_ORIGIN=https://apps.open-design.powerformer.net
-OD_MOUNT_BASE=/motion
-OD_SERVICE_PREFIX=/motion/_svc
-OD_SHELL_ASSET_PREFIX=/motion/_shell
-OD_GAME_SERVICE_URL=http://opengame-api.opengame.svc.cluster.local
-OD_GAME_FULL_SITE_URL=http://opengame-api.opengame.svc.cluster.local
 OD_GAME_STORAGE_ORIGIN=https://refly-test-opengame-cas-186593931982.s3.us-east-1.amazonaws.com
 OD_PRECONNECT_ORIGINS=https://cover-motion-preview.powerformer.net
 OD_POINTER_DDB_ENABLED=1
@@ -65,9 +45,58 @@ OD_ASSET_ARCHIVE_BUCKET=refly-test-od-gateway-assets-186593931982
 OD_ASSET_ARCHIVE_REGION=us-east-1
 ```
 
-- Supply the Test archive reader, separate pointer reader (`OD_POINTER_DDB_READ_ROLE_ARN`),
-  web identity, release digest and registry path as for the archived Test host.
-  Leave local stores, PR previews, `OD_OGSD_GAME_MOUNT`, Game signing and model origin unset.
+- Set `OD_REGISTRY_PATH` to the rendered registry, `OD_SHELL_DIR` to the
+  matching shell and `OD_RELEASE_DIGEST` to the pinned image digest.
+- Use the Test archive reader through web identity and a separate pointer
+  reader (`OD_POINTER_DDB_READ_ROLE_ARN`). Check the archive and isolated
+  pointer grants before activating either package.
+- Omit `OD_MOTION_STORE`, `OD_APP_STORE`, `OD_PR_PREVIEW_CONFIG`,
+  `OD_OGSD_GAME_MOUNT`, `OD_GAME_SIGNING_*`, `OD_GAME_MODEL_PREVIEW_ORIGIN`
+  and `OD_PROD_APP_DELIVERY`.
+
+### Seven-step rehearsal only
+
+Add `"motionDelivery": "import-map"` and
+`"motionTestPartition": "motion-mount-shared-test"` at the registry root.
+Verify [both Test readers](test-app-release.md#test-motion-archive-rehearsal)
+even for B and pass-through. Start with direct ingress and these gateway values.
+
+```ini
+OD_TEST_SITE_HOST=apps.open-design.powerformer.net
+OD_SHELL_CSP_REPORT_ONLY=1
+OD_PROD_FULL_SITE=0
+OD_PROD_MOTION_MOUNT=0
+OD_PROD_GAME_MOUNT=0
+```
+
+- Also set `OD_PROD_PROXY_CHAIN` to the verified socket-first Test CIDR
+  groups per the [proxy contract](production-site-routing.md#proxy-contract).
+  For Test ALB behind Cloudflare, use the verified ALB group first and the
+  Cloudflare group second, separated by a semicolon. Confirm XFF on both Pods.
+- Remove every variable in the legacy block below and all
+  `OD_GAME_FULL_SITE_*_CIDRS`. Set probes to `/healthz` and `/readyz`.
+- Retain the direct OpenGame ingress target independently of the gateway.
+  Follow the [switch matrix and external recovery steps](production-site-routing.md#rehearsal-on-the-ordinary-test-host).
+
+### Legacy overlay only
+
+Omit the rehearsal host, site switches, proxy chain and both Motion archive
+fields. Keep Motion packaged. Platform owns `OD_GAME_TEST_OVERLAY` under the
+[temporary Game mount](../registry/temporary.json). Absent or `0` leaves the
+existing deployments alone. Only `1` enables both stages. Remove this
+configuration at handback, by 2027-01-20 at the latest. A partial overlay
+fails startup.
+
+```ini
+OD_GAME_TEST_OVERLAY=1
+OD_EXIT_ORIGIN=https://apps.open-design.powerformer.net
+OD_MOUNT_BASE=/motion
+OD_SERVICE_PREFIX=/motion/_svc
+OD_SHELL_ASSET_PREFIX=/motion/_shell
+OD_GAME_SERVICE_URL=http://opengame-api.opengame.svc.cluster.local
+OD_GAME_FULL_SITE_URL=http://opengame-api.opengame.svc.cluster.local
+```
+
 - Supply reviewed, separate comma-separated IPv4/IPv6 CIDRs with nonzero prefixes for
   `OD_GAME_FULL_SITE_ALB_CIDRS` and `OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS`.
   Omit `OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS`. Restrict inbound access to the Test ALB and probes.
