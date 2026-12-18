@@ -14,13 +14,16 @@ const workspaces = [
   { id: "studio", name: "Studio", role: "editor" },
 ];
 
-async function configureRegistry(context: BrowserContext) {
+async function configureRegistry(context: BrowserContext, options: { sidebar: boolean }) {
   await context.route("**/__od/registry", async (route) => {
     const response = await route.fetch();
     const settings = (await response.json()) as typeof registry;
     await route.fulfill({
       json: {
         ...settings,
+        ...(options.sidebar && {
+          sidebar: { frames: ["alpha"], items: { designStudio: "/alpha" } },
+        }),
         links: { ...settings.links, pricing },
         services: { product: prefix, auth },
         products: settings.products.map((entry) =>
@@ -35,6 +38,7 @@ async function configureRegistry(context: BrowserContext) {
 
 const test = base.extend<{
   upstream: {
+    sidebar: boolean;
     signedIn: boolean;
     silentSucceeds: boolean;
     silentCalls: number;
@@ -46,6 +50,7 @@ const test = base.extend<{
 }>({
   upstream: async ({ context }, run) => {
     const upstream = {
+      sidebar: false,
       signedIn: false,
       silentSucceeds: false,
       silentCalls: 0,
@@ -54,7 +59,7 @@ const test = base.extend<{
       exchanged: [] as unknown[],
       refreshes: 0,
     };
-    await configureRegistry(context);
+    await configureRegistry(context, upstream);
     const server = createServer(async (request, response) => {
       const url = new URL(request.url ?? "/", service);
       const json = (status: number, body: unknown) => {
@@ -513,4 +518,20 @@ test("observes feature decisions and fails closed on transport and account chang
   await page.clock.fastForward(5_000);
   await expect(marker).toHaveCount(0);
   await expect(receipt).toContainText('"reason":"ERROR"');
+});
+
+test("sidebar guest signs in and signs out through the shell session", async ({
+  page,
+  upstream,
+}) => {
+  upstream.sidebar = true;
+  await page.goto("/alpha/explore");
+  const side = page.locator(".od-side");
+  await side.getByRole("button", { name: "Get started" }).click();
+  await expect(side.locator(".od-side-user")).toContainText("Alice");
+  await expect(account(page)).toContainText('"state":"signed-in"');
+  await side.getByRole("button", { name: "Account menu" }).click();
+  await side.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(side.getByRole("button", { name: "Get started" })).toBeVisible();
+  expect(upstream.signedIn).toBe(false);
 });

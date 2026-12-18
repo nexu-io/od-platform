@@ -163,7 +163,7 @@ export function createSession(options: SessionOptions) {
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
     if (summary.pair !== "previous_account_project") previousProject = undefined;
-    const { account: previous, billing: previousBilling } = view;
+    const { account: previous, billing: priorBill } = view;
     const { account: raw, billing, workspaces, appUserId, upgradeHandoff, dev } = summary;
     const account = studio?.isMotionGuest(summary) ? { ...raw, guestMode: true } : raw;
     if (dev !== undefined || upgradeHandoff !== undefined)
@@ -195,6 +195,7 @@ export function createSession(options: SessionOptions) {
       pair: summary.pair,
       account,
       billing,
+      billingInterval: summary.billingInterval,
       workspaces,
       appUserId,
       upgradeHandoff,
@@ -205,8 +206,7 @@ export function createSession(options: SessionOptions) {
     });
     if (JSON.stringify(previous) !== JSON.stringify(account) || change)
       options.accountChanged(account);
-    if (JSON.stringify(previousBilling) !== JSON.stringify(billing))
-      options.billingChanged?.(billing);
+    if (JSON.stringify(priorBill) !== JSON.stringify(billing)) options.billingChanged?.(billing);
   }
 
   function storageFlag(key: string, area: "local" | "session" = "local") {

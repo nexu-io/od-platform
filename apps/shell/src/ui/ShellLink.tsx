@@ -8,7 +8,7 @@ export function ShellLink(props: {
   to: string;
   className?: string;
   current?: boolean;
-  onNavigate?: () => void;
+  onNavigate?: (trigger: "keyboard" | "pointer") => void;
   "data-menu-row"?: boolean;
   children: ReactNode;
 }) {
@@ -19,7 +19,7 @@ export function ShellLink(props: {
       return;
     }
     event.preventDefault();
-    props.onNavigate?.();
+    props.onNavigate?.(event.detail === 0 ? "keyboard" : "pointer");
     navigation.navigate(props.to);
   };
   return (

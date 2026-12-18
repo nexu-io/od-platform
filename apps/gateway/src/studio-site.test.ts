@@ -1,3 +1,4 @@
+import { studioTasks, studioOwnerHeader, taskOwner } from "../../../registry/studio-sidebar.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { studioOrigin, studioGame, studioMotion } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
@@ -289,14 +290,14 @@ it("keeps the Motion backend path and drops credentials from public assets", asy
   expect(send.mock.lastCall?.[0].headers.has("cookie")).toBe(false);
 });
 
-function identity() {
+function identity(appUserId = "a", externalWorkspaceId = "shared") {
   return Response.json({
     authenticated: true,
     authMode: "oidc",
     authMethod: "session_cookie",
-    user: { id: "me", appUserId: "a" },
+    user: { id: "me", appUserId },
     activeWorkspaceId: "ws",
-    workspaces: [{ id: "ws", externalWorkspaceId: "shared" }],
+    workspaces: [{ id: "ws", externalWorkspaceId }],
   });
 }
 
@@ -980,6 +981,131 @@ it("permits anonymous Game trials and play counts only under Studio's guest poli
   expect((await post("demo/play", { "x-od-game-workspace": "ws" })).status).toBe(401);
   expect((await post("demo/play", { "sec-fetch-site": "cross-site" })).status).toBe(403);
   expect((await post("demo/reaction")).status).toBe(401);
+});
+
+it("checks both owners before and after reading private Studio tasks", async () => {
+  enable();
+  let account = "a",
+    workspace = "shared",
+    switched = false,
+    reads = 0;
+  using fixture = await productionFixture(flags, {
+    registry: { products: [] },
+    deployment: "prod",
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      const motion = url.origin === services.motion;
+      expect(request.headers.get("cookie")).toBe(motion ? "omm_session=motion" : "om_session=game");
+      expect(request.headers.has("authorization")).toBe(false);
+      expect(request.headers.has(studioOwnerHeader)).toBe(false);
+      if (url.pathname === "/auth/me") return motion ? identity() : identity(account, workspace);
+      expect(url.href).toBe(services.service + "/cloud-api/super-agent/chats");
+      reads++;
+      if (switched) workspace = "changed";
+      return Response.json({
+        conversations: [{ title: "private" }],
+        externalTasks: [{ title: "external" }],
+      });
+    },
+  });
+  const read = (jar = cookie, owner = taskOwner("a", "ws")) =>
+    fixture.read(studioTasks, {
+      ...headers(studioTasks),
+      cookie: jar,
+      [studioOwnerHeader]: owner,
+      authorization: "ignored",
+    });
+  for (const jar of ["", "om_session=game", "omm_session=motion"])
+    expect((await read(jar)).status).toBe(401);
+  expect((await read(cookie, taskOwner("other", "ws"))).status).toBe(403);
+  account = "other";
+  expect((await read()).status).toBe(403);
+  account = "a";
+  workspace = "other";
+  expect((await read()).status).toBe(403);
+  workspace = "";
+  expect((await read()).status).toBe(403);
+  expect(reads).toBe(0);
+  workspace = "shared";
+  const result = await read();
+  expect(result.headers["cache-control"]).toContain("no-store");
+  expect(JSON.parse(result.body)).toEqual({ conversations: [{ title: "private" }] });
+  switched = true;
+  const mismatch = await read();
+  expect(mismatch.status).toBe(403);
+  expect(mismatch.body).not.toContain("private");
+  expect(reads).toBe(2);
+});
+
+it.each([
+  ["disconnect", 502],
+  ["timeout", 502],
+  ["overload", 502],
+  ["expired", 403],
+  ["identity down", 503],
+  ["identity lost on retry", 503],
+  ["switched on retry", 403],
+] as const)("rechecks the task owner when the list fails (%s)", async (scenario, status) => {
+  enable();
+  let lists = 0,
+    checks = 0;
+  using fixture = await productionFixture(flags, {
+    registry: { products: [] },
+    deployment: "prod",
+    fetch: async (request) => {
+      if (new URL(request.url).pathname === "/auth/me") {
+        checks++;
+        if (scenario === "identity down" || (lists && scenario === "identity lost on retry"))
+          throw new Error("identity unavailable");
+        return lists && scenario === "switched on retry" ? identity("changed") : identity();
+      }
+      lists++;
+      if (scenario === "timeout") throw new DOMException("list timeout", "TimeoutError");
+      if (scenario === "overload") return new Response(null, { status: 503 });
+      if (scenario === "expired") return new Response(null, { status: 401 });
+      throw new Error("connection reset");
+    },
+  });
+  const result = await fixture.read(studioTasks, {
+    ...headers(studioTasks),
+    cookie,
+    [studioOwnerHeader]: taskOwner("a", "ws"),
+  });
+  expect(result.status).toBe(status);
+  expect(lists).toBe(scenario === "identity down" ? 0 : 1);
+  expect(checks).toBe(lists ? 4 : 2);
+  expect(result.headers["cache-control"]).toContain("no-store");
+});
+
+it("allows exact sidebar HTML pages and rejects task writes, queries and aliases", async () => {
+  enable();
+  using fixture = await productionFixture(flags, {
+    registry: { products: [] },
+    deployment: "prod",
+    fetch: async (request) => new Response(request.url),
+  });
+  const read = (path: string, method = "GET", accept = "text/html") =>
+    fixture.read(path, { ...headers(path), cookie, origin: studioOrigin, accept }, method);
+  for (const path of [
+    "/assets",
+    "/studios/3d",
+    "/studios/shorts",
+    "/studios/marketing",
+    "/studios/explainer",
+  ]) {
+    expect((await read("/studio" + path)).body).toBe(services.service + path);
+    expect((await read("/studio" + path, "GET", "image/png")).status).toBe(404);
+    expect((await read("/studio" + path + "/app.js")).status).toBe(404);
+  }
+  for (const target of [
+    studioTasks + "/abc",
+    studioTasks + "?id=one",
+    studioTasks + "/",
+    "/studio/_api/site/cloud-api/super-agent/chats",
+  ])
+    expect((await read(target)).status).toBe(404);
+  for (const method of ["POST", "DELETE", "PATCH", "HEAD"])
+    expect((await read(studioTasks, method)).status).toBe(404);
 });
 
 it("limits guest Motion reads to the runtime, catalog and public template artwork", async () => {

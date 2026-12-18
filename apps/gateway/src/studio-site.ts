@@ -1,4 +1,6 @@
 import { gameComplete, gameSync, studioRedirects } from "./studio-redirect.ts";
+import { studioTaskList } from "./studio-tasks.ts";
+import { studioDestinations, studioTasks } from "../../../registry/studio-sidebar.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { proxy } from "hono/proxy";
 import { HASHED_ASSET } from "../../../registry/shell-assets.ts";
@@ -127,6 +129,8 @@ function route(
   site: ProductionSite,
 ): Route | undefined {
   const read = method === "GET" || method === "HEAD";
+  if (path === studioTasks)
+    return site.motion && site.forward && method === "GET" ? { target: "site", path } : undefined;
   for (const app of [studioMotion, studioGame]) {
     const target = app.studio;
     const enabled = site[target];
@@ -189,6 +193,19 @@ function route(
   if (read && html && path.startsWith(studioRoot + "/") && editorId.test(editor) && site.game)
     return { target: "game", path: studioGame.mountBase + editor, alias: true };
   if (!site.forward) return;
+  if (
+    read &&
+    html &&
+    site.motion &&
+    [
+      studioDestinations.library,
+      studioDestinations.threeD,
+      studioDestinations.shorts,
+      studioDestinations.marketing,
+      studioDestinations.explainer,
+    ].includes(path)
+  )
+    return { target: "site", path: editor };
   if (within(path, siteApi)) {
     const local = path.slice(siteApi.length);
     if (
@@ -396,6 +413,7 @@ export function studioHandler(
     if (checked === "too-long") return failure(414);
     if (checked === "invalid") return failure(400);
     const path = raw.split("?", 1)[0] ?? "";
+    if (path === studioTasks && raw !== path) return failure(404);
     if (path !== new URL(c.req.url).pathname) return failure(400);
     const selected = route(path, c.req.method, html, site);
     if (!selected || checked !== selected.target) return failure(404);
@@ -463,6 +481,8 @@ export function studioHandler(
       request.headers.delete("cookie");
       request.headers.delete("authorization");
     }
+    if (path === studioTasks)
+      return client.run(ip, () => studioTaskList(request, services, scoped.fetch!));
     const jar = laneCookies(request.headers, target === MOTION_PRODUCT);
     if (!jar) return failure(400);
     const state =

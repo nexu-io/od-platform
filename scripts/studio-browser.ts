@@ -6,12 +6,24 @@ import { tempDirectory } from "./lib/temp-directory.ts";
 import { deliveryFixture } from "./lib/production-delivery-fixture.ts";
 import { readProductionSite, readPort } from "../apps/gateway/src/env.ts";
 import { productionRequestListener } from "../apps/gateway/src/production-site.ts";
+import studioMenu from "../registry/studio-sidebar.json" with { type: "json" };
 
 const module = `export function mount(element, context) {
  const title = document.createElement("h1");
  title.textContent = context.basePath.split("/").pop() + " · local fixture";
  const route = document.createElement("pre");
  const refresh = () => route.textContent = location.pathname + location.search + location.hash;
+ if (element.dataset.odSiteSidebar === "true") {
+   const link = document.createElement("a");
+   link.textContent = "Editor";
+   link.href = context.basePath + "/editor";
+   link.onclick = event => {
+     event.preventDefault();
+     history.pushState(null, "", link.href);
+     refresh();
+   };
+   element.append(link);
+ }
  element.dataset.service = context.apiPrefix ?? context.env.serviceBase;
  element.style.padding = "3rem";
  element.append(title, route);
@@ -32,6 +44,11 @@ for (const file of ["index.html", "assets"])
 const workspace = { id: "one", name: "Local", role: "owner", externalWorkspaceId: "local" };
 mounted.fetch = async (request) => {
   const url = new URL(request.url);
+  if (url.pathname === "/explore")
+    return new Response(
+      '<head><meta name="cloud-features" content="gameStudio,designStudio"></head>',
+      { headers: { "content-type": "text/html" } },
+    );
   if (url.pathname === "/api/templates/sample/poster")
     return new Response(
       '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="blue"/></svg>',
@@ -50,6 +67,15 @@ mounted.fetch = async (request) => {
       activeWorkspaceId: workspace.id,
       activeWorkspace: workspace,
       workspaces: [workspace],
+    });
+  if (url.pathname === "/cloud-api/super-agent/chats")
+    return Response.json({
+      conversations: [
+        { id: "demo-task", title: "Studio draft", updatedAt: 2, pinned: true },
+        { id: "recent", title: "Latest sketch", updatedAt: 3 },
+        { id: "internal", title: studioMenu.silentPublishTitle + "hidden", updatedAt: 4 },
+      ],
+      externalTasks: [{ studio: "game", projectId: "demo-game", title: "Playable", updatedAt: 3 }],
     });
   return Response.json({});
 };
