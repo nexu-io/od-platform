@@ -50,6 +50,24 @@ it("requires a proxy chain when forwarding even if the variable is present but e
   );
 });
 
+it("keeps full-site HTTP and upgrade traffic flowing while readiness is withdrawn", async () => {
+  using fixture = await productionFixture(onlySite, {
+    deployment: "prod",
+    registry: { products: [] },
+    isShuttingDown: () => true,
+  });
+  fixture.upstreamServer.on("upgrade", (_, socket) =>
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
+  );
+  expect((await fixture.read("/readyz")).status).toBe(503);
+  expect((await fixture.read("/healthz")).status).toBe(200);
+  expect((await fixture.read("/")).status).toBe(200);
+  expect((await fixture.read("/", upgrade)).status).toBe(403);
+  fixture.drain();
+  expect((await fixture.read("/")).status).toBe(503);
+  expect((await fixture.read("/", upgrade)).status).toBe(503);
+});
+
 const flags = [false, true];
 it.each(
   flags.flatMap((forward) =>

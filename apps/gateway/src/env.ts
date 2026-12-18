@@ -265,13 +265,25 @@ export function readPort(): number {
   throw new Error(`PORT must be an integer from 1 to 65535, got ${JSON.stringify(value)}`);
 }
 
-export function readShutdownTimeout(): number {
+function readShutdownTimeout(): number {
   const value = process.env.OD_SHUTDOWN_TIMEOUT_MS;
   if (value === undefined) return 25_000;
   if (/^[1-9][0-9]{0,9}$/.test(value) && Number(value) <= 2_147_483_647) return Number(value);
   throw new Error(
     `OD_SHUTDOWN_TIMEOUT_MS must be an integer from 1 to 2147483647, got ${JSON.stringify(value)}`,
   );
+}
+
+export function readShutdownSettings() {
+  const timeout = readShutdownTimeout();
+  const value = process.env.OD_SHUTDOWN_DELAY_MS ?? "0";
+  if (!/^(?:0|[1-9][0-9]{0,4})$/u.test(value))
+    throw new Error("OD_SHUTDOWN_DELAY_MS must be a non-negative decimal integer");
+  const delay = Number(value);
+  // The chart reserves 15 seconds for preStop and 5 for exit within a 105-second grace period.
+  if (delay > 0 && delay + timeout > 85_000)
+    throw new Error("OD_SHUTDOWN_DELAY_MS plus OD_SHUTDOWN_TIMEOUT_MS must not exceed 85000");
+  return { delay, timeout };
 }
 
 /** Optional archive bucket and its AWS region. EKS supplies the web identity settings. */
