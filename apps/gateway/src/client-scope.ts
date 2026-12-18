@@ -1,3 +1,4 @@
+import { testServices } from "./rehearsal.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { GatewayOptions } from "./app.ts";
@@ -17,7 +18,13 @@ export function clientScope(options: GatewayOptions, origin: URL) {
       for (const key of Array.from(headers.keys()))
         if (proxyHeader(key) || key.startsWith("cf-")) headers.delete(key);
       if (country && /^[A-Z]{2}$/u.test(country)) headers.set("cf-ipcountry", country);
-      if (options.studio && new URL(request.url).origin === services.service)
+      if (
+        options.studioOrigin &&
+        new URL(request.url).origin ===
+          (options.deployment === "test"
+            ? testServices(options.testTarget).service
+            : services.service)
+      )
         headers.set("x-od-public-origin", origin.origin);
       headers.set("host", origin.host);
       headers.set("x-forwarded-host", origin.host);

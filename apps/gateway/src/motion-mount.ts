@@ -1,4 +1,4 @@
-import { studioMotion } from "../../../registry/studio.ts";
+import { studioMotion, reservedMountPath } from "../../../registry/studio.ts";
 import { gameStudioPath, ogsdApi, ogsdDual } from "../../../registry/ogsd-game.ts";
 import { observeMount } from "./request-observation.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
@@ -9,7 +9,6 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { OFREP_BULK_PATH } from "../../../registry/feature-protocol.ts";
 import { STATISTICS_CONSENT_COOKIE } from "../../../registry/statistics-consent.ts";
 import { reservedVisitorCookie } from "./visitor-consent.ts";
-import type { PublishedRegistry } from "./registry.ts";
 import type { readMotionMount } from "./env.ts";
 
 export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>> & {
@@ -21,23 +20,6 @@ type Gateway = Hono<GatewayEnv>;
 
 function under(path: string, base: string) {
   return path === base || path.startsWith(base + "/");
-}
-
-export function mountRegistry(registry: PublishedRegistry, mount: MotionMount) {
-  const { servicePrefix, shellAssetPrefix, mountBase, exitOrigin } = mount;
-  registry.defaultLocale ??= "zh-CN";
-  Object.assign(registry, {
-    servicePrefix,
-    shellAssetPrefix,
-    mountBase,
-    exitOrigin,
-    serviceBase: servicePrefix,
-  });
-  registry.services = {
-    ...registry.services,
-    product: servicePrefix + "/motion-api",
-    auth: servicePrefix + "/auth",
-  };
 }
 
 export function motionServicePath(path: string, { servicePrefix }: MotionMount) {
@@ -112,10 +94,11 @@ function safeLogin(url: URL, mount: MotionMount) {
     !/[\\\p{Cc}]/u.test(value) &&
     !/%(?:25|2e|2f|5c|0a|0d)/iu.test(path) &&
     ((under(path, base) &&
+      !(mount.studio && reservedMountPath(path.slice(base.length))) &&
       !under(path, mount.shellAssetPrefix) &&
       !under(path, mount.servicePrefix)) ||
       value === mount.servicePrefix + "/auth/silent-complete" ||
-      path === mount.servicePrefix + "/oauth/authorize")
+      (!mount.studio && path === mount.servicePrefix + "/oauth/authorize"))
   )
     return;
   url.searchParams.set("returnTo", mount.studio ? studioMotion.home : base);

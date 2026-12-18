@@ -1,4 +1,4 @@
-import { overlay } from "../../../registry/game-test-overlay.ts";
+import { testServices } from "./rehearsal.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import type { IncomingMessage } from "node:http";
 import { ogsdApi, ogsdBase, ogsdDual } from "../../../registry/ogsd-game.ts";
@@ -21,10 +21,10 @@ const productionMount = {
   gameService: services.service,
 };
 
-const testMount = { ...productionMount, exitOrigin: overlay.origin, gameService: overlay.service };
-
 export function siteMount(site: ProductionSite) {
-  return site.test ? testMount : productionMount;
+  if (!site.test) return productionMount;
+  const target = testServices(site.testTarget);
+  return { ...productionMount, exitOrigin: target.origin, gameService: target.service };
 }
 
 function owner(path: string, site: ProductionSite) {

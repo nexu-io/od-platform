@@ -103,6 +103,7 @@ export default defineConfig({
         OD_PROD_PROXY_CHAIN: "127.0.0.1/32",
         OD_STUDIO_SITE: JSON.stringify({
           origin: "https://studio.invalid",
+          publicOrigin: "https://open-design.ai",
           proxyChain: "127.0.0.1/32",
         }),
       },

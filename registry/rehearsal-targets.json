@@ -1,0 +1,9 @@
+{
+  "sm": {
+    "orbitAppId": "app_c9df48f012a94294ae96abc09badf1c5",
+    "service": "http://opengame-0-28c51f5b.orbit-opengame-28c51f5b.svc.cluster.local:4173",
+    "motion": "http://openmotion-sm-api.openmotion.svc.cluster.local",
+    "partition": "game-mount-sm-28c51f5b",
+    "motionPartition": "motion-mount-sm-28c51f5b"
+  }
+}

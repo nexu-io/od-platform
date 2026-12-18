@@ -1,6 +1,13 @@
 import { isRecord } from "../../../registry/motion-delivery.ts";
 import { productionOrigin } from "../../../registry/production-site.ts";
-import { studioOrigin, studioApps, studioSettings } from "../../../registry/studio.ts";
+import {
+  studioOrigin,
+  studioApps,
+  studioSettings,
+  studioTestOrigin,
+  studioLegacyTestOrigin,
+  studioTestGateway,
+} from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
 import { BlockList, isIP } from "node:net";
@@ -650,7 +657,6 @@ function proxyRanges(name: string, value: string | undefined) {
 export function readProductionSite() {
   const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } =
     process.env;
-  const studio = readStudioSite();
   const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const env = process.env;
   const test = env.OD_TEST_SITE_HOST !== undefined;
@@ -661,10 +667,14 @@ export function readProductionSite() {
       (flags.every((flag) => flag === undefined) || (!test && env.OD_PROD_APP_DELIVERY !== "1")))
   )
     throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
+  const studio = readStudioSite(test);
+  const sm = studio && test && env.OD_TEST_SITE_HOST === new URL(studioTestGateway).host;
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
-      env.OD_TEST_SITE_HOST !== new URL(overlay.origin).host ||
+      (!sm && env.OD_TEST_SITE_HOST !== new URL(overlay.origin).host) ||
+      (sm && studio.publicOrigin === studioLegacyTestOrigin) ||
+      (studio && !sm && studio.publicOrigin !== studioLegacyTestOrigin) ||
       flags.includes(undefined) ||
       !OD_PROD_PROXY_CHAIN ||
       env.OD_GAME_TEST_OVERLAY === "1" ||
@@ -683,8 +693,7 @@ export function readProductionSite() {
       readGameSigning())
   )
     throw new Error("Invalid Test site settings");
-  if (studio && (test || !flags.includes("1")))
-    throw new Error("OD_STUDIO_SITE requires production site routing");
+  if (studio && !flags.includes("1")) throw new Error("OD_STUDIO_SITE requires site routing");
   if (flags.every((value) => value === undefined)) return;
   if (
     flags.every((value) => value === undefined || value === "0") &&
@@ -708,6 +717,7 @@ export function readProductionSite() {
     throw new Error("OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy");
   return {
     ...(studio && { studio }),
+    ...(sm && { testTarget: "sm" as const }),
     ...(test && { test: true as const }),
     ...(accountRollout && { accountRollout: true as const }),
     motion,
@@ -717,7 +727,7 @@ export function readProductionSite() {
   };
 }
 
-function readStudioSite(value = process.env.OD_STUDIO_SITE) {
+function readStudioSite(test: boolean, value = process.env.OD_STUDIO_SITE) {
   if (value === undefined || value === "0") return;
   const invalid = new Error("Invalid OD_STUDIO_SITE");
   let config: unknown;
@@ -727,16 +737,29 @@ function readStudioSite(value = process.env.OD_STUDIO_SITE) {
     throw invalid;
   }
   if (!isRecord(config)) throw invalid;
-  const { origin, proxyChain, callbacks = {} } = config;
+  const { origin, publicOrigin, proxyChain, callbacks = {} } = config;
+  if (
+    typeof publicOrigin !== "string" ||
+    (test ? !studioTestOrigin(publicOrigin) : publicOrigin !== studioOrigin)
+  )
+    throw invalid;
   if (
     typeof origin !== "string" ||
     !/^https:\/\/[a-z0-9.-]+$/u.test(origin) ||
     URL.parse(origin)?.origin !== origin ||
     !dnsHost(new URL(origin).hostname) ||
-    [productionOrigin, studioOrigin].includes(origin) ||
+    [productionOrigin, studioOrigin, overlay.origin, studioLegacyTestOrigin, publicOrigin].includes(
+      origin,
+    ) ||
+    (test &&
+      (origin !== studioTestGateway ||
+        publicOrigin === "https://" + process.env.OD_TEST_SITE_HOST)) ||
+    (!test && (origin.endsWith(".powerformer.net") || origin.endsWith(".pages.dev"))) ||
     typeof proxyChain !== "string" ||
     !isRecord(callbacks) ||
-    Object.keys(config).some((key) => !["origin", "proxyChain", "callbacks"].includes(key)) ||
+    Object.keys(config).some(
+      (key) => !["origin", "publicOrigin", "proxyChain", "callbacks"].includes(key),
+    ) ||
     Object.keys(callbacks).some((key) => !studioApps.some((app) => app === key))
   )
     throw invalid;
@@ -746,7 +769,7 @@ function readStudioSite(value = process.env.OD_STUDIO_SITE) {
   for (const app of studioApps) {
     const callback = callbacks[app];
     if (callback === undefined) continue;
-    const prefix = studioOrigin + studioSettings(app).services.auth + "/callback";
+    const prefix = publicOrigin + studioSettings(app, publicOrigin).services.auth + "/callback";
     if (
       typeof callback !== "string" ||
       !callback.startsWith(prefix) ||
@@ -756,6 +779,7 @@ function readStudioSite(value = process.env.OD_STUDIO_SITE) {
     redirects.set(app, callback);
   }
   return {
+    publicOrigin,
     host: new URL(origin).host,
     trusted: chain.map((ranges) => proxyRanges("OD_STUDIO_SITE", ranges)),
     redirects,

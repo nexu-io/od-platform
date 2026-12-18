@@ -107,6 +107,7 @@ const proxyHeaders = new Set([
   "cf-connecting-ipv6",
   "cf-pseudo-ipv4",
   "true-client-ip",
+  "x-od-public-origin",
   "x-original-host",
   "x-host",
   "x-client-ip",
@@ -217,12 +218,10 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       response.writeHead(400).end();
       return;
     }
-    const headers = gameHeaders(request, origin, !!head, ip);
-    if (production?.studio) delete headers["x-od-public-origin"];
     const outbound = send(upstream, {
       path: request.url,
       method: request.method,
-      headers,
+      headers: gameHeaders(request, origin, !!head, ip),
       ...(head && { agent: false }),
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     });

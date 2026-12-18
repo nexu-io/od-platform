@@ -26,14 +26,16 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
 
 ## Optional Studio origin
 
-The platform owns one additional startup setting, `OD_STUDIO_SITE`. Absence
-or `0` leaves the listener unchanged. It accepts a JSON object only on the
-production site listener with at least one of the controls above enabled.
-The following example uses a reserved hostname and illustrative proxy ranges.
+The gateway strips client-supplied `X-OD-Public-Origin` on every path, including
+legacy hosts and upgrades. Leaving `OD_STUDIO_SITE` absent or setting it to
+`0` keeps all Studio routes disabled. The JSON setting requires at least one
+of the three site controls above. Production accepts only the exact
+`publicOrigin` shown below. The gateway hostname and proxy ranges are examples.
 
 ```json
 {
   "origin": "https://studio-origin.example",
+  "publicOrigin": "https://open-design.ai",
   "proxyChain": "127.0.0.1/32;10.2.0.0/24;10.1.0.0/24",
   "callbacks": {
     "game": "https://open-design.ai/studio/_api/game/auth/callback",
@@ -43,14 +45,16 @@ The following example uses a reserved hostname and illustrative proxy ranges.
 ```
 
 The Router must use the dedicated HTTPS origin as Host, overwrite
-`X-Forwarded-Host` with `open-design.ai`, set `X-Forwarded-Proto` to `https`
+`X-Forwarded-Host` with the host of `publicOrigin`, set `X-Forwarded-Proto` to `https`
 and preserve the exact request target including query in `X-Original-URI`.
 The gateway verifies the socket peer first, then consumes `X-Forwarded-For`
 from right to left against the remaining trusted ranges. Exactly one client
 must remain. The Router must discard untrusted forwarding headers. Writes
-require the public Origin. The gateway rebuilds proxy headers and sets
-`X-OD-Public-Origin: https://open-design.ai` only on verified Studio requests
-to OpenGame. OpenGame must also verify its immediate proxy.
+require an Origin matching `publicOrigin`. The gateway rebuilds proxy headers
+and sets `X-OD-Public-Origin` to that origin only for verified Studio requests
+to OpenGame. OpenGame must also verify its immediate proxy. Only exact GET
+login and callback paths allow cross-site navigation to Studio APIs. Protocol
+endpoints for MCP, OAuth and discovery remain on the legacy host.
 
 - `/studio/motion/` and `/studio/game/` use the existing independent mount
   controls. A UUID under `/studio/editor/` goes to the Game editor by temporary
@@ -58,17 +62,48 @@ to OpenGame. OpenGame must also verify its immediate proxy.
   pages require full-site forwarding and stay under `/studio/`.
 - `/studio-assets/{product}/` serves hashed shell files and signed product
   releases. OpenGame site files use `/studio-assets/game/{build}/`, reserving
-  `assets` and `__od` for the platform. Asset requests carry no session cookies.
+  `assets` and `__od` for the platform. The gateway checks the public
+  directory, extension and response media type for each build file. It
+  strips credentials and refuses redirects on that route.
 - `/studio/_api/{product}/` carries the registry, auth and product requests.
   Motion retains the `/motion-api` suffix. Mounted Game reads `ctx.apiPrefix`
   and falls back to its existing API prefix when absent. Original site APIs
-  use `/studio/_api/site/`. The gateway removes that prefix for the upstream.
+  use `/studio/_api/site/`. This adapter accepts GET and HEAD only on the
+  routes in `siteReads` in `apps/gateway/src/studio-site.ts`. Send writes and
+  billing requests through the mounted Game API with its ownership checks.
+  The site adapter accepts session cookies from auth responses only.
 - Game cookies use Path `/studio` and Motion cookies use
   `/studio/_api/motion`. Each application receives only its own cookies.
   The optional callbacks select each public `auth/callback` URL with an
   optional single provider segment. The gateway supplies the configured URL
   as `X-OD-OIDC-Callback` on auth requests. Provider registration and the
   final login flow require separate integration validation.
+
+### Test rehearsal targets
+
+The Test site listener still requires the isolated Test archive, pointer table,
+storage and preview settings. `registry/studio-test.json` lists exact HTTPS
+origins. Suffix matches and wildcards are invalid. The gateway accepts an
+explicit Test origin only with `OD_DEPLOYMENT_ENV=test`. The public origin
+determines callback URLs, browser Origin checks, redirects, CSP and the
+published registry. Session cookies stay host-only.
+
+The `sm` target uses the following mapping.
+
+| Field                         | Value                                                  |
+| ----------------------------- | ------------------------------------------------------ |
+| `OD_TEST_SITE_HOST`           | `opengame-gw-sm.open-design.powerformer.net`           |
+| `OD_STUDIO_SITE.origin`       | `https://opengame-gw-sm.open-design.powerformer.net`   |
+| `OD_STUDIO_SITE.publicOrigin` | `https://pr-659.open-design-landing-staging.pages.dev` |
+| Legacy host                   | `opengame-sm.open-design.powerformer.net`              |
+| Game partition                | `game-mount-sm-28c51f5b`                               |
+| Motion partition              | `motion-mount-sm-28c51f5b`                             |
+
+The `sm` registration in `registry/rehearsal-targets.json` binds the two service
+URLs, both pointer partitions and the Test Orbit application ID. Both archive
+readers are required. The gateway refuses a mixed registry even with a mount
+disabled. The registration carries no authority to write pointers or register
+an image. The Cover listener keeps its existing registry and partitions.
 
 ## Request ownership
 

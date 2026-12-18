@@ -1,6 +1,7 @@
 import { isFixedCatalogueRead } from "./game-catalogue.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
-import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../../registry/motion-delivery.ts";
+import { motionPartition } from "./rehearsal.ts";
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 
 import mount from "../../../registry/game-mount.json" with { type: "json" };
@@ -16,7 +17,7 @@ export function motionTestKey(
   region: string | undefined,
 ) {
   if (
-    partition !== TEST_MOTION_PARTITION ||
+    !motionPartition(partition) ||
     environment !== "test" ||
     table !== "refly-test-od-release-pointers" ||
     region !== "us-east-1"
@@ -54,7 +55,7 @@ export function mountedReader(
     if (
       pointer.environment !== "test" ||
       pointer.app !== key ||
-      (app !== GAME_PRODUCT && !(app === MOTION_PRODUCT && key === TEST_MOTION_PARTITION)) ||
+      (app !== GAME_PRODUCT && !(app === MOTION_PRODUCT && motionPartition(key))) ||
       !pointer.generation
     )
       throw new Error(

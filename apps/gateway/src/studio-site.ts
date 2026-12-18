@@ -15,12 +15,14 @@ import {
   studioAssets,
   studioGame,
   studioMotion,
-  studioOrigin,
   studioRoot,
+  studioOrigin,
   studioHref,
+  reservedMountPath,
   within,
 } from "../../../registry/studio.ts";
-import services from "../../../registry/production-services.json" with { type: "json" };
+import { testServices } from "./rehearsal.ts";
+import productionServices from "../../../registry/production-services.json" with { type: "json" };
 import type { GatewayOptions, createGateway } from "./app.ts";
 import { clientScope } from "./client-scope.ts";
 import { productionIp } from "./game-full-site.ts";
@@ -29,29 +31,62 @@ import { failure } from "./game-session-response.ts";
 import { laneCookies, copyLaneCookies } from "./lane-cookies.ts";
 import { publicAsset } from "./lane-session.ts";
 import type { ProductionSite } from "./production-route.ts";
+import { assetMimeType } from "./asset-headers.ts";
 import { acceptsHtml } from "./shell.ts";
 
 type Studio = NonNullable<ProductionSite["studio"]>;
 type Gateway = ReturnType<typeof createGateway> | false | undefined;
 type Route = { target: "motion" | "game" | "site"; path: string; asset?: boolean; alias?: boolean };
-const origin = new URL(studioOrigin);
+type Services = Pick<typeof productionServices, "motion" | "service">;
 const registry = "/__od/registry";
 const shell = motionMount.shellAssetPrefix;
 const siteApi = studioApi + "/site";
-const siteEndpoint = /^\/(?:motion-api|cloud-api|api|connect|share|mcp|oauth)(?:\/|$)/u;
+const siteReads = [
+  /^\/motion-api\/(?:projects(?:\/[\w~-]+)?|template-catalog|models(?:\/(?:status|catalog))?)\/?$/u,
+  /^\/cloud-api\/games(?:\/(?:community-feed|external-feed|runtime-config))?\/?$/u,
+  /^\/api\/(?:runtime\.js|template-catalog|preview-bridge\.js)\/?$/u,
+  /^\/connect(?:\/(?:config|guide|integration))?\/?$/u,
+  /^\/share\/(?:motion|game|design)\/[\w~-]+\/?$/u,
+];
 const editorId = /^\/editor\/[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\/?$/iu;
+const forbiddenHeaders = [
+  "x-od-game-assertion",
+  "x-http-method-override",
+  "x-method-override",
+  "x-http-method",
+];
+
+function siteEndpoint(path: string) {
+  return siteReads.some((pattern) => pattern.test(path));
+}
 
 function siteAsset(path: string) {
   const [, build, file] = /^\/([\w-][\w.-]{0,127})(\/.+)$/u.exec(path) ?? [];
+  if (!build || !file || ["assets", "__od"].includes(build.toLowerCase())) return;
+  if (/^\/(?:favicon\.(?:ico|svg|png)|apple-touch-icon\.png)$/u.test(file)) return file;
   if (
-    !build ||
-    !file ||
-    ["assets", "__od"].includes(build.toLowerCase()) ||
-    siteEndpoint.test(file.toLowerCase()) ||
-    /^\/(?:auth|__od|healthz|readyz)(?:\/|$)/iu.test(file)
+    /^\/(?:assets|images|fonts|icons|static|media|design-system|editor-assets|guide-assets|web)\/(?:[\w~-][\w.~()-]*\/)*[\w~-][\w.~()-]*\.(?:m?js|css|woff2?|ttf|otf|png|jpe?g|svg|webp|gif|avif|ico|mp[34]|webm|wasm)$/u.test(
+      file,
+    )
   )
-    return;
-  return file;
+    return file;
+}
+
+function assetResponse(path: string, response: Response) {
+  if (response.status === 304) return true;
+  if (!response.ok) return false;
+  const mime = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (!mime) return false;
+  if (/\.m?js$/u.test(path)) return mime === "text/javascript" || mime === "application/javascript";
+  return mime === assetMimeType(path)?.split(";", 1)[0];
+}
+
+function gameAuth(path: string, method: string) {
+  return (
+    (method === "GET" &&
+      /^\/auth\/(?:login|callback(?:\/[\w-]+)?|silent-complete|me|session)$/u.test(path)) ||
+    (method === "POST" && path === "/auth/logout")
+  );
 }
 
 function route(
@@ -63,22 +98,34 @@ function route(
   const read = method === "GET" || method === "HEAD";
   for (const app of [studioMotion, studioGame]) {
     const target = app.studio;
+    const enabled = site[target];
     const prefix = target === MOTION_PRODUCT ? shell : "";
     if (within(path, app.shellAssetPrefix)) {
       const local = path.slice(app.shellAssetPrefix.length);
       if (!read) return;
-      if (HASHED_ASSET.test(local) || local.startsWith(appReleasePath(target)))
+      if (enabled && (HASHED_ASSET.test(local) || local.startsWith(appReleasePath(target))))
         return { target, path: prefix + local, asset: true };
       if (target === GAME_PRODUCT && site.forward) {
         const file = siteAsset(local);
         if (file) return { target: "site", path: file, asset: true };
       }
-      if (target === MOTION_PRODUCT && publicAsset(local, method))
+      if (
+        enabled &&
+        target === MOTION_PRODUCT &&
+        !within(local, "/mcp-ui") &&
+        local !== "/install.md" &&
+        publicAsset(local, method)
+      )
         return { target, path: studioMotion.serviceBase + local, asset: true };
       return;
     }
     if (within(path, app.serviceBase)) {
       const local = path.slice(app.serviceBase.length);
+      if (target === GAME_PRODUCT && within(local, "/auth"))
+        return (enabled || site.forward) && gameAuth(local, method)
+          ? { target: "site", path: local }
+          : undefined;
+      if (!enabled) return;
       if (local === registry || local === CAMPAIGNS_PATH || local === FEATURE_PROBE_PATH)
         return read ? { target, path: prefix + local } : undefined;
       if (local === OFREP_BULK_PATH || local === FEATURE_EVENTS_PATH)
@@ -88,19 +135,17 @@ function route(
       if (!local || within(local, "/__od")) return;
       if (target === MOTION_PRODUCT) {
         if (local === "/session" || local === "/logout") return { target, path: shell + local };
-        if (!/^\/(?:motion-api|auth|api|mcp|oauth|connect)(?:\/|$)/u.test(local)) return;
+        if (!/^\/(?:motion-api|auth|api|connect)(?:\/|$)/u.test(local)) return;
         return { target, path };
       }
-      if (within(local, "/auth"))
-        return site.game || site.forward ? { target: "site", path: local } : undefined;
       return { target, path: ogsdApi + local };
     }
     if (within(path, app.mountBase)) {
       const suffix = path.slice(app.mountBase.length);
-      if (/^\/_(?:svc|shell|api)(?:\/|$)/iu.test(suffix)) return;
+      if (reservedMountPath(suffix)) return;
       const game = target === GAME_PRODUCT;
       const local = (game ? ogsdBase : motionMount.mountBase) + suffix;
-      if (read && html && (!game || site.game)) return { target, path: local };
+      if (read && html && enabled) return { target, path: local };
       if (game && site.forward && read)
         return {
           target: "site",
@@ -115,7 +160,7 @@ function route(
   if (!site.forward) return;
   if (within(path, siteApi)) {
     const local = path.slice(siteApi.length);
-    if (siteEndpoint.test(local)) return { target: "site", path: local };
+    if (read && siteEndpoint(local)) return { target: "site", path: local };
     return;
   }
   if (!within(path, studioRoot) || within(path, studioApi)) return;
@@ -123,8 +168,7 @@ function route(
   if (
     !read ||
     !html ||
-    siteEndpoint.test(local) ||
-    /^\/(?:studio|studios|_api|api|auth|cloud-api|motion-api|assets|design-system|__od)(?:\/|$)/iu.test(
+    /^\/(?:studio|studios|_api|api|auth|cloud-api|motion-api|connect|share|mcp|mcp-ui|oauth|\.well-known|assets|design-system|__od)(?:\/|$)/iu.test(
       local,
     )
   )
@@ -132,7 +176,7 @@ function route(
   return { target: "site", path: local };
 }
 
-function validSource(c: Context<{ Bindings: HttpBindings }>, studio: Studio) {
+function validSource(c: Context<{ Bindings: HttpBindings }>, studio: Studio, origin: URL) {
   const request = c.env.incoming;
   const headers = request.headers;
   if (
@@ -164,8 +208,8 @@ function loginTarget(url: URL, base: string) {
   if (
     values.length !== 1 ||
     !isInAppPath(back) ||
-    !within(new URL(back, origin).pathname, studioRoot) ||
-    within(new URL(back, origin).pathname, studioApi) ||
+    !within(new URL(back, url).pathname, studioRoot) ||
+    within(new URL(back, url).pathname, studioApi) ||
     /%(?:25|2e|2f|5c|00|0a|0d)/iu.test(back.split(/[?#]/u, 1)[0] ?? "")
   )
     url.searchParams.set("returnTo", base + "/");
@@ -175,10 +219,14 @@ async function originalSite(
   request: Request,
   send: NonNullable<GatewayOptions["fetch"]>,
   asset: boolean,
+  services: Services,
 ) {
   const url = new URL(request.url);
   if (url.pathname === "/auth/login") loginTarget(url, studioGame.mountBase);
-  request.headers.delete("authorization");
+  for (const name of Array.from(request.headers.keys())) {
+    if (name.startsWith("x-od-") || name.endsWith("-workspace-id") || name === "authorization")
+      request.headers.delete(name);
+  }
   const upstream = new URL(services.service);
   upstream.pathname = url.pathname;
   upstream.search = url.search;
@@ -191,32 +239,68 @@ async function originalSite(
     });
     const original = new Headers(response.headers);
     response.headers.delete("set-cookie");
-    if (
-      asset &&
-      /^(?:text\/html|application\/(?:json|xhtml\+xml))\b/iu.test(
-        response.headers.get("content-type") ?? "",
-      )
-    ) {
+    if (asset && !assetResponse(url.pathname, response)) {
       await response.body?.cancel();
       return failure(404);
     }
-    if (!asset) copyLaneCookies(original, response.headers, studioRoot, false, false);
+    if (asset) {
+      response.headers.set("x-content-type-options", "nosniff");
+      if (url.pathname.endsWith(".svg"))
+        response.headers.set("content-security-policy", "sandbox; default-src 'none'");
+    }
+    if (original.has("set-cookie")) response.headers.set("cache-control", "private, no-store");
+    if (gameAuth(url.pathname, request.method))
+      copyLaneCookies(
+        original,
+        response.headers,
+        studioRoot,
+        url.pathname === "/auth/logout",
+        false,
+      );
     return response;
   } catch {
     return failure(502);
   }
 }
 
-function redirect(headers: Headers, motion: boolean, path: string) {
+function publicPolicy(headers: Headers, origin: URL, internal: Set<string>) {
+  for (const name of ["content-security-policy", "content-security-policy-report-only"]) {
+    const policy = headers.get(name);
+    if (!policy) continue;
+    const rewritten = policy.replace(/[^\s;,]+/gu, (token) =>
+      internal.has(token) ? origin.origin : token,
+    );
+    if (rewritten !== policy) headers.set(name, rewritten);
+  }
+}
+
+function redirect(
+  headers: Headers,
+  motion: boolean,
+  path: string,
+  origin: URL,
+  internal: Set<string>,
+) {
   const location = headers.get("location");
-  if (!location) return;
+  if (!location) return true;
   const url = URL.parse(location, new URL(path, origin));
-  if (!url || ![studioOrigin, services.motion, services.service].includes(url.origin)) return;
+  if (
+    !url ||
+    url.username ||
+    url.password ||
+    /^[/\\]{2}/u.test(location) ||
+    url.pathname.startsWith("//")
+  )
+    return false;
+  if (!internal.has(url.origin)) return url.protocol === "https:" && /^https:\/\//iu.test(location);
   if (within(url.pathname, "/auth"))
     url.pathname = (motion ? studioMotion : studioGame).serviceBase + url.pathname;
-  else if (!motion && siteEndpoint.test(url.pathname)) url.pathname = siteApi + url.pathname;
-  else if (!motion && editorId.test(url.pathname)) url.pathname = studioRoot + url.pathname;
-  headers.set("location", studioHref(url.pathname + url.search + url.hash));
+  else if (!motion && siteEndpoint(url.pathname)) url.pathname = siteApi + url.pathname;
+  headers.set(
+    "location",
+    studioHref(url.pathname + url.search + url.hash, motion ? MOTION_PRODUCT : GAME_PRODUCT),
+  );
+  return true;
 }
 
 export function studioHandler(
@@ -225,8 +309,17 @@ export function studioHandler(
   studio: Studio,
   create: (options: GatewayOptions, game: boolean) => Gateway,
 ) {
+  const services = site.test ? testServices(site.testTarget) : productionServices;
+  const origin = new URL(studio.publicOrigin);
+  const internal = new Set([
+    origin.origin,
+    "https://" + studio.host,
+    services.motion,
+    services.service,
+    ...(site.test ? [testServices(site.testTarget).origin, studioOrigin] : []),
+  ]);
   const { client, scoped } = clientScope(
-    { ...options, studio: true, responseHeaderHosts: new Set([origin.host]) },
+    { ...options, studioOrigin: studio.publicOrigin, responseHeaderHosts: new Set([origin.host]) },
     origin,
   );
   const send = scoped.fetch!;
@@ -241,7 +334,7 @@ export function studioHandler(
   const motion = site.motion && create(scoped, false);
   const game = site.game && create(scoped, true);
   return async (c: Context<{ Bindings: HttpBindings }>) => {
-    const ip = validSource(c, studio);
+    const ip = validSource(c, studio, origin);
     if (!ip) return failure(403);
     if (options.isDraining?.()) return failure(503);
     const raw = c.env.incoming.url ?? "";
@@ -258,15 +351,24 @@ export function studioHandler(
     const selected = route(path, c.req.method, html, site);
     if (!selected || checked !== selected.target) return failure(404);
     const { target, asset } = selected;
+    if (forbiddenHeaders.some((name) => c.req.raw.headers.has(name))) return failure(400);
+    const callback = studio.redirects.get(target === MOTION_PRODUCT ? target : "game");
+    const auth = target === MOTION_PRODUCT ? studioMotion.services.auth : studioGame.services.auth;
+    const callbackPath = within(path, auth + "/callback");
+    if (
+      callbackPath &&
+      studio.publicOrigin + path !== (callback ?? studio.publicOrigin + auth + "/callback")
+    )
+      return failure(404);
     const cross = c.req.header("origin");
     const source = c.req.header("sec-fetch-site");
     const write = !["GET", "HEAD"].includes(c.req.method);
     if (
-      ((write || cross !== undefined) && cross !== studioOrigin) ||
+      ((write || cross !== undefined) && cross !== studio.publicOrigin) ||
       ((write || within(path, studioApi)) &&
         source &&
         source !== "same-origin" &&
-        !(!write && /\/auth\/(?:login|callback|silent-complete)(?:\/[\w-]+)?$/u.test(path)))
+        !(c.req.method === "GET" && (callbackPath || path === auth + "/login")))
     )
       return failure(403);
     const url = new URL(raw, origin);
@@ -281,13 +383,7 @@ export function studioHandler(
       });
     }
     url.pathname = selected.path;
-    const callback = studio.redirects.get(target === MOTION_PRODUCT ? target : "game");
-    const auth = target === MOTION_PRODUCT ? studioMotion.services.auth : studioGame.services.auth;
-    if (within(path, auth + "/callback")) {
-      if (studioOrigin + path !== (callback ?? studioOrigin + auth + "/callback"))
-        return failure(404);
-      url.pathname = url.pathname.replace(/\/callback\/[^/]+$/u, "/callback");
-    }
+    if (callbackPath) url.pathname = url.pathname.replace(/\/callback\/[^/]+$/u, "/callback");
     const request = new Request(url, c.req.raw);
     request.headers.set("host", origin.host);
     request.headers.delete("x-original-uri");
@@ -305,7 +401,7 @@ export function studioHandler(
       const handler = target === MOTION_PRODUCT ? motion : game;
       const response =
         target === "site"
-          ? await originalSite(request, scoped.fetch!, !!asset)
+          ? await originalSite(request, scoped.fetch!, !!asset, services)
           : handler
             ? await handler.fetch(request, c.env)
             : failure(503);
@@ -314,7 +410,11 @@ export function studioHandler(
       if (asset) response.headers.delete("set-cookie");
       if (within(path, studioGame.mountBase)) response.headers.append("vary", "Accept");
       if (within(path, studioApi)) response.headers.set("referrer-policy", "no-referrer");
-      redirect(response.headers, target === MOTION_PRODUCT, selected.path);
+      publicPolicy(response.headers, origin, internal);
+      if (!redirect(response.headers, target === MOTION_PRODUCT, selected.path, origin, internal)) {
+        await response.body?.cancel();
+        return failure(502);
+      }
       return response;
     });
   };

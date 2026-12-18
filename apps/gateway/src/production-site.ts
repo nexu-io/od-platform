@@ -11,12 +11,15 @@ import services from "../../../registry/production-services.json" with { type: "
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { productionIp } from "./game-full-site.ts";
 import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
-import { overlay } from "../../../registry/game-test-overlay.ts";
+import { testServices } from "./rehearsal.ts";
 import { matchesSiteRegistry, matchesRehearsalRegistry } from "./ogsd.ts";
 
-function checkTestSite(options: GatewayOptions) {
+function checkTestSite(options: GatewayOptions, site: ProductionSite) {
+  const target = testServices(site.testTarget);
   if (
     options.deployment !== "test" ||
+    options.testTarget ||
+    options.studioOrigin ||
     options.productionKeys ||
     options.appStore ||
     options.motionStore ||
@@ -29,12 +32,12 @@ function checkTestSite(options: GatewayOptions) {
     !options.appArchive ||
     !options.appPointers?.has(GAME_PRODUCT) ||
     options.shellHeaders?.gameModelOrigin ||
-    options.shellHeaders?.gameStorageOrigin !== overlay.storage ||
+    options.shellHeaders?.gameStorageOrigin !== target.storage ||
     options.shellHeaders.preconnectOrigins.length !== 1 ||
-    options.shellHeaders.preconnectOrigins[0] !== overlay.motionPreview ||
+    options.shellHeaders.preconnectOrigins[0] !== target.motionPreview ||
     !(options.motionPointer
-      ? matchesRehearsalRegistry(options.registry)
-      : matchesSiteRegistry(options.registry, overlay))
+      ? matchesRehearsalRegistry(options.registry, site.testTarget)
+      : !site.testTarget && matchesSiteRegistry(options.registry, target))
   )
     throw new Error("Invalid Test site dependencies");
 }
@@ -76,11 +79,11 @@ function productGateway(
       delete isolated.gameCatalogueOwner;
       isolated.sharedSessionCookies = { motion: "omm_session" };
       isolated.isolatedSessionCookiePrefixes = { motion: "omm_" };
-      input.mount = options.studio
+      input.mount = options.studioOrigin
         ? {
             ...siteMount(site),
             studio: true,
-            exitOrigin: studioMotion.exitOrigin,
+            exitOrigin: options.studioOrigin,
             servicePrefix: studioMotion.servicePrefix,
           }
         : siteMount(site);
@@ -98,8 +101,16 @@ export function productionRequestListener(
   site: ProductionSite,
   overrideGlobalObjects = true,
 ) {
-  if (site.test) checkTestSite(options);
-  else if (options.mount || options.deployment !== "prod")
+  if (site.test) {
+    checkTestSite(options, site);
+    if (site.testTarget) options = { ...options, testTarget: site.testTarget };
+  } else if (
+    options.mount ||
+    options.studioOrigin ||
+    options.testTarget ||
+    site.testTarget ||
+    options.deployment !== "prod"
+  )
     throw new Error("Invalid production site");
   const origin = new URL(siteMount(site).exitOrigin);
   const { client, scoped } = clientScope(options, origin);
@@ -132,7 +143,6 @@ export function productionRequestListener(
     const url = new URL(c.req.url);
     if (url.pathname !== incoming.url?.split("?", 1)[0]) return c.body(null, 400);
     let request = c.req.raw;
-    if (studio) request.headers.delete("x-od-public-origin");
     if (route === "game-shell") {
       const local = url.pathname.slice(productionGameShell.length);
       if (

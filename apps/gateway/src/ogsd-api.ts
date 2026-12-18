@@ -1,5 +1,5 @@
-import { studioOrigin, studioGame } from "../../../registry/studio.ts";
-import { overlay } from "../../../registry/game-test-overlay.ts";
+import { studioGame } from "../../../registry/studio.ts";
+import { testServices } from "./rehearsal.ts";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
 import {
@@ -99,13 +99,13 @@ async function checkedResponse(
 export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
   const paired = options.productionGame !== "standalone";
   const test = options.productionGame && options.deployment === "test";
-  const origin = options.studio
-    ? studioOrigin
-    : options.productionGame
+  const origin =
+    options.studioOrigin ??
+    (options.productionGame
       ? test
-        ? overlay.origin
+        ? testServices(options.testTarget).origin
         : productionOrigin
-      : (options.mount?.exitOrigin ?? ogsdOrigin);
+      : (options.mount?.exitOrigin ?? ogsdOrigin));
   const host = new URL(origin).host;
   const settings =
     options.productionGame && !test
@@ -116,7 +116,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           bucket: "/",
         }
       : test || options.mount?.testOverlay
-        ? overlay
+        ? testServices(options.testTarget)
         : laneGame;
   const send = options.fetch ?? fetchWithHost;
   const lookup = (request: Request) => lookupIdentity(send, request);
@@ -125,13 +125,13 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     const request = c.req.raw;
     const { method, headers } = request;
     const url = new URL(request.url);
-    const originalPath = options.studio
+    const originalPath = options.studioOrigin
       ? studioGame.serviceBase + url.pathname.slice(ogsdApi.length)
       : url.pathname;
     if (
       url.host !== host ||
       (incoming &&
-        ((!options.studio && incoming.headersDistinct.host?.[0] !== host) ||
+        ((!options.studioOrigin && incoming.headersDistinct.host?.[0] !== host) ||
           incoming.url?.split("?", 1)[0] !== originalPath ||
           ["host", "origin", "cookie", "sec-fetch-site"].some(
             (key) => (incoming.headersDistinct[key]?.length ?? 0) > 1,

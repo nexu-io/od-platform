@@ -8,7 +8,8 @@ import { gameTestSite } from "./ogsd.ts";
 import type { MotionMount } from "./motion-mount.ts";
 import { fixedGame, GAME_PARTITION, GAME_TEST_SERVICE } from "./game-mount.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
-import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../../registry/motion-delivery.ts";
+import { motionPartition } from "./rehearsal.ts";
+import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import {
   isInAppPath,
   isProductName,
@@ -43,7 +44,7 @@ export type GatewayRegistry = ProductRegistry &
     sharedSessionCookies?: Readonly<Record<string, string>>;
     isolatedSessionCookiePrefixes?: Readonly<Record<string, string>>;
     motionDelivery?: "import-map";
-    motionTestPartition?: typeof TEST_MOTION_PARTITION;
+    motionTestPartition?: string;
     gameCatalogueOwner?: typeof GAME_PRODUCT;
     appDelivery?: string[];
     gameTestPartition?: string;
@@ -58,8 +59,34 @@ export type PublishedRegistry = PublicRegistry &
     studio?: StudioApp;
   };
 
-export function publishStudio(registry: PublishedRegistry, app: StudioApp) {
-  Object.assign(registry, studioSettings(app), { links: studioLinks(registry.links) });
+function mountRegistry(registry: PublishedRegistry, mount: MotionMount) {
+  const { servicePrefix, shellAssetPrefix, mountBase, exitOrigin } = mount;
+  registry.defaultLocale ??= "zh-CN";
+  Object.assign(registry, {
+    servicePrefix,
+    shellAssetPrefix,
+    mountBase,
+    exitOrigin,
+    serviceBase: servicePrefix,
+  });
+  registry.services = {
+    ...registry.services,
+    product: servicePrefix + "/motion-api",
+    auth: servicePrefix + "/auth",
+  };
+}
+
+export function publishMount(
+  registry: PublishedRegistry,
+  mount: MotionMount | undefined,
+  publicOrigin?: string,
+) {
+  if (mount) mountRegistry(registry, mount);
+  if (!publicOrigin) return;
+  const app = mount ? MOTION_PRODUCT : GAME_PRODUCT;
+  Object.assign(registry, studioSettings(app, publicOrigin), {
+    links: studioLinks(registry.links, app),
+  });
 }
 
 const LINK_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
@@ -161,7 +188,7 @@ export function validateRegistry(value: unknown): string[] {
   });
   if (
     "motionTestPartition" in value &&
-    (value.motionTestPartition !== TEST_MOTION_PARTITION || value.motionDelivery !== "import-map")
+    (!motionPartition(value.motionTestPartition) || value.motionDelivery !== "import-map")
   )
     problems.push("motionTestPartition requires the isolated Test Motion archive and import map");
   if ("motionDelivery" in value) {

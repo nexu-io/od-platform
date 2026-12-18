@@ -237,24 +237,47 @@ it("times out a silent SSE, expires the local lease and reuses a cleaned domain 
   await second.dispose();
 });
 
-it("keeps flag polling and the event stream under the configured shell prefix", async () => {
-  vi.stubGlobal(
-    "document",
-    Object.assign(new EventTarget(), {
-      visibilityState: "visible",
-      querySelector: (selector: string) =>
-        selector.includes("od-public-registry")
-          ? { textContent: JSON.stringify({ shellAssetPrefix: "/motion/_shell" }) }
-          : null,
-    }),
-  );
-  send.mockResolvedValueOnce(bulk(true));
-  const shell = await createShellFeatures();
-  try {
-    await tick();
-    expect(send.mock.calls[0]?.[0]).toBe("/motion/_shell/ofrep/v1/evaluate/flags");
-    expect(instances[0]?.path).toBe("/motion/_shell/__od/features/v1/events");
-  } finally {
-    await shell.dispose();
-  }
-});
+const production = "https://open-design.ai";
+const preview = "https://pr-659.open-design-landing-staging.pages.dev";
+const game = { studio: "game", serviceBase: "/studio/_api/game", exitOrigin: production };
+const motion = { studio: "motion", serviceBase: "/studio/_api/motion", exitOrigin: production };
+it.each([
+  [{ shellAssetPrefix: "/motion/_shell" }, production, "/motion", "/motion/_shell"],
+  [game, production, "/studio/game/", game.serviceBase],
+  [motion, production, "/studio/motion/editor/a", motion.serviceBase],
+  [{ ...game, exitOrigin: preview, testOverlay: true }, preview, "/studio/game", game.serviceBase],
+  [{ ...motion, exitOrigin: undefined }, preview, "/studio/motion", ""],
+  [motion, preview, "/studio/motion", ""],
+  [game, production, "/studio/motion", ""],
+  [{ ...game, serviceBase: motion.serviceBase }, production, "/studio/game", ""],
+  [
+    { ...game, exitOrigin: "http://bad.invalid", testOverlay: true },
+    "http://bad.invalid",
+    "/studio/game",
+    "",
+  ],
+] as const)(
+  "keeps flag polling and the event stream scoped to %j on %s%s",
+  async (registry, origin, pathname, prefix) => {
+    vi.stubGlobal(
+      "document",
+      Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+        location: { origin, pathname },
+        querySelector: (selector: string) =>
+          selector.includes("od-public-registry")
+            ? { textContent: JSON.stringify(registry) }
+            : null,
+      }),
+    );
+    send.mockResolvedValueOnce(bulk(true));
+    const shell = await createShellFeatures();
+    try {
+      await tick();
+      expect(send.mock.calls[0]?.[0]).toBe(prefix + "/ofrep/v1/evaluate/flags");
+      expect(instances[0]?.path).toBe(prefix + "/__od/features/v1/events");
+    } finally {
+      await shell.dispose();
+    }
+  },
+);

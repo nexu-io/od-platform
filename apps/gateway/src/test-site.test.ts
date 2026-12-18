@@ -1,10 +1,19 @@
 import { accountRollout } from "./account-rollout.ts";
+import { targets, type testServices } from "./rehearsal.ts";
+import { productionRegistry } from "./production-release.ts";
+import {
+  studioOrigin,
+  studioTestGateway,
+  studioLegacyTestOrigin,
+  studioGame,
+  studioMotion,
+} from "../../../registry/studio.ts";
 import { BlockList } from "node:net";
 import { motionMount } from "../../../registry/shell-mount.ts";
 import { ogsdOrigin } from "../../../registry/ogsd-game.ts";
 import { TEST_MOTION_PARTITION, motionReleaseBase } from "../../../registry/motion-delivery.ts";
-import { mountedReader } from "./game-mount.ts";
-import { laneGame } from "./ogsd.ts";
+import { mountedReader, motionTestKey, gamePointerApp } from "./game-mount.ts";
+import { laneGame, matchesRehearsalRegistry } from "./ogsd.ts";
 import { createSecretKey } from "node:crypto";
 import { Hono } from "hono";
 import { siteMount } from "./production-route.ts";
@@ -58,6 +67,32 @@ beforeEach(() => {
     vi.stubEnv(name, value);
 });
 afterEach(() => vi.unstubAllEnvs());
+
+const studioPreview = "https://pr-659.open-design-landing-staging.pages.dev";
+const config = { origin: studioTestGateway, publicOrigin: studioPreview, proxyChain: direct };
+it.each([
+  { publicOrigin: undefined },
+  { publicOrigin: studioOrigin },
+  { publicOrigin: studioPreview + ".invalid" },
+  { publicOrigin: studioPreview.replace("659", "660") },
+  { publicOrigin: "https://other.powerformer.net" },
+  { publicOrigin: "https://unlisted.invalid" },
+  { publicOrigin: overlay.origin },
+  { publicOrigin: studioTestGateway },
+  { origin: productionOrigin },
+  { origin: "https://other.powerformer.net" },
+  { callbacks: { game: studioOrigin + studioGame.services.auth + "/callback" } },
+])("rejects unlisted Test Studio settings %j", (override) => {
+  vi.stubEnv("OD_TEST_SITE_HOST", new URL(studioTestGateway).host);
+  vi.stubEnv("OD_STUDIO_SITE", JSON.stringify({ ...config, ...override }));
+  expect(readProductionSite).toThrow(/OD_STUDIO_SITE/);
+});
+
+it.each([undefined, "0"])("keeps the extra Test host disabled with %s", (value) => {
+  vi.stubEnv("OD_STUDIO_SITE", value);
+  vi.stubEnv("OD_TEST_SITE_HOST", new URL(studioTestGateway).host);
+  expect(readProductionSite).toThrow("Invalid Test site");
+});
 
 it.each([
   ["OD_TEST_SITE_HOST", undefined],
@@ -361,9 +396,25 @@ it.each([overlay, laneGame])(
   },
 );
 
-async function rehearsalOptions(shellDir: string) {
+function registryFor(target: ReturnType<typeof testServices>) {
+  return parseRegistry(
+    JSON.stringify({
+      ...rehearsal,
+      gameTestPartition: target.partition,
+      motionTestPartition: target.motionPartition,
+      products: rehearsal.products.map((product) => ({
+        ...product,
+        serviceUrl: product.name === studioMotion.studio ? target.motion : target.service,
+      })),
+    }),
+  );
+}
+async function rehearsalOptions(
+  directory: string,
+  target: ReturnType<typeof testServices> = targets.cover,
+) {
   const image = "sha256:" + "e".repeat(64);
-  const fingerprint = await documentHost(shellDir);
+  const fingerprint = await documentHost(directory);
   const objects = new Map<string, string>();
   function release(name: string, source: string) {
     const metadata = { ...body, source: source.repeat(40), manifest: { ...body.manifest, name } };
@@ -386,12 +437,12 @@ async function rehearsalOptions(shellDir: string) {
     const read = mountedReader(app, key, async () => current);
     return { previous, next, current, read };
   }
-  const motion = makeProduct("motion", TEST_MOTION_PARTITION);
-  const game = makeProduct("game", overlay.partition);
+  const motion = makeProduct("motion", target.motionPartition);
+  const game = makeProduct("game", target.partition);
   const input: GatewayOptions = {
-    ...options(shellDir, fingerprint),
+    ...options(directory, fingerprint),
     releaseId: image,
-    registry: rehearsal,
+    registry: registryFor(target),
     motionPointer: motion.read,
     appPointers: new Map([["game", game.read]]),
     appArchive: async (_, path) => {
@@ -479,6 +530,121 @@ it("rehearses all seven steps with direct recovery while the gateway is offline"
     });
   }
 });
+
+it.each([
+  [studioPreview, studioTestGateway, targets.sm],
+  [studioLegacyTestOrigin, overlay.origin, targets.cover],
+] as const)(
+  "isolates the Studio public origin %s from the old Test listener %s",
+  async (publicOrigin, listener, target) => {
+    const callbacks = {
+      game: publicOrigin + studioGame.services.auth + "/callback/id",
+      motion: publicOrigin + studioMotion.services.auth + "/callback/id",
+    };
+    vi.stubEnv("OD_TEST_SITE_HOST", new URL(listener).host);
+    vi.stubEnv("OD_STUDIO_SITE", JSON.stringify({ ...config, publicOrigin, callbacks }));
+    using dir = tempDirectory("studio-test-");
+    const { input, motion, game } = await rehearsalOptions(dir.path, target);
+    const send = vi.fn<(request: Request) => Promise<Response>>(async (request: Request) => {
+      if (new URL(request.url).pathname === "/auth/login")
+        return new Response(null, {
+          status: 302,
+          headers: [
+            ["location", publicOrigin + "/editor/demo"],
+            ["set-cookie", "om_session=a; Domain=.powerformer.net; Path=/"],
+            ["set-cookie", "omm_session=b; Domain=.open-design.ai; Path=/"],
+          ],
+        });
+      if (new URL(request.url).pathname === "/")
+        return new Response("test", {
+          headers: {
+            "content-security-policy":
+              "default-src 'self'; connect-src " +
+              studioTestGateway +
+              " " +
+              studioOrigin +
+              ".invalid",
+            "content-security-policy-report-only": "form-action " + studioOrigin,
+          },
+        });
+      return Response.json({ previewOrigin: target.preview });
+    });
+    using fixture = await productionFixture(
+      { motion: true, game: true, forward: true },
+      { ...input, fetch: send },
+      (req, res) => res.end(req.headers.host),
+    );
+    const publicHost = new URL(publicOrigin).host;
+    const read = (path: string, extra = {}) =>
+      fixture.read(path, {
+        host: new URL(studioTestGateway).host,
+        "x-forwarded-host": publicHost,
+        "x-forwarded-proto": "https",
+        "x-original-uri": path,
+        "x-od-public-origin": studioOrigin,
+        cookie: "om_session=a; omm_session=b",
+        ...extra,
+      });
+    expect((await fixture.read("/")).body).toBe(new URL(target.origin).host);
+    expect((await fixture.read("/motion")).body).toContain(motion.previous);
+    expect((await fixture.read("/studios/game")).body).toContain(game.previous);
+    expect((await read("/studio/", { origin: studioOrigin })).status).toBe(403);
+    expect(
+      (await read("/studio/", { "x-forwarded-host": new URL(studioOrigin).host })).status,
+    ).toBe(403);
+    const home = await read("/studio/");
+    expect(home.headers["content-security-policy"]).toBe(
+      "default-src 'self'; connect-src " + publicOrigin + " " + studioOrigin + ".invalid",
+    );
+    expect(home.headers["content-security-policy-report-only"]).toBe("form-action " + publicOrigin);
+    expect(send.mock.lastCall![0].url).toBe(target.service + "/");
+    for (const [app, release, service, storage, frame] of [
+      [studioGame, game.previous, target.service, target.storage, target.preview],
+      [studioMotion, motion.previous, target.motion, target.motionStorage, target.motionPreview],
+    ] as const) {
+      const page = await read(app.home);
+      expect(page.status).toBe(200);
+      expect(page.body).toContain(release);
+      const csp = page.headers["content-security-policy-report-only"];
+      expect(csp).toContain("frame-src " + frame);
+      expect(csp).toContain("connect-src 'self' " + storage);
+      const published = await read(app.serviceBase + "/__od/registry");
+      expect(JSON.parse(published.body)).toMatchObject({
+        testOverlay: true,
+        exitOrigin: publicOrigin,
+        studio: app.studio,
+      });
+      const login = await read(app.services.auth + "/login");
+      const isGame = app === studioGame;
+      expect(login.headers.location).toBe(
+        isGame ? "/studio/editor/demo" : "/studio/motion/editor/demo",
+      );
+      const name = isGame ? "om_session=a" : "omm_session=b";
+      expect(login.headers["set-cookie"]).toEqual([
+        name + "; Secure; HttpOnly; SameSite=Lax; Path=" + (isGame ? "/studio" : app.serviceBase),
+      ]);
+      const upstream = send.mock.lastCall![0];
+      expect(upstream.url).toContain(service + "/auth/login");
+      expect(upstream.headers.get("host")).toBe(publicHost);
+      expect(upstream.headers.get("x-od-public-origin")).toBe(isGame ? publicOrigin : null);
+      expect(upstream.headers.get("cookie")).toBe(name);
+      expect(upstream.headers.get("x-od-oidc-callback")).toBe(callbacks[app.studio]);
+      const callback = await read(app.services.auth + "/callback/id?state=test", {
+        "sec-fetch-site": "cross-site",
+      });
+      expect(callback.status).toBe(200);
+      expect(send.mock.lastCall![0].url).toBe(service + "/auth/callback?state=test");
+    }
+    for (const path of [
+      studioGame.serviceBase + "/games/runtime-config",
+      "/studio/_api/site/cloud-api/games/runtime-config",
+    ]) {
+      expect((await read(path, { origin: publicOrigin, cookie: "" })).status).toBe(200);
+      expect(send.mock.lastCall![0].url).toBe(target.service + "/cloud-api/games/runtime-config");
+      expect(send.mock.lastCall![0].headers.get("x-od-public-origin")).toBe(publicOrigin);
+    }
+  },
+);
 
 it("switches each Test package back and forth on the same gateway and retains old assets", async () => {
   using dir = tempDirectory("test-archive-switch-");
@@ -724,4 +890,58 @@ it("limits pending account checks per mount and recovers when the requests finis
   gate.resolve();
   await Promise.all(pending);
   expect(await check(request)).toEqual({ routingAccount: verified.user.appUserId });
+});
+
+it("pairs the sm listener with both registered Test services and pointer partitions", () => {
+  const sm = targets.sm;
+  const registered = registryFor(sm);
+  expect(matchesRehearsalRegistry(registered, "sm")).toBe(true);
+  expect(matchesRehearsalRegistry(registered, "cover")).toBe(false);
+  expect(matchesRehearsalRegistry(rehearsal, "sm")).toBe(false);
+  const base = { ...options("shell", "fingerprint"), registry: registered, motionPointer };
+  const cover = readProductionSite()!;
+  expect(() => productionRequestListener(base, cover, false)).toThrow("Invalid Test site");
+  vi.stubEnv("OD_TEST_SITE_HOST", new URL(studioTestGateway).host);
+  vi.stubEnv("OD_STUDIO_SITE", JSON.stringify(config));
+  const site = readProductionSite()!;
+  expect(site.testTarget).toBe("sm");
+  expect(siteMount(site)).toMatchObject({
+    exitOrigin: studioLegacyTestOrigin,
+    gameService: sm.service,
+  });
+  expect(() => productionRequestListener(base, site, false)).not.toThrow();
+  const incomplete: GatewayOptions = { ...base };
+  delete incomplete.motionPointer;
+  expect(() => productionRequestListener(incomplete, { ...site, motion: false }, false)).toThrow(
+    "Invalid Test site",
+  );
+  for (const invalid of [
+    rehearsal,
+    { ...registered, motionTestPartition: TEST_MOTION_PARTITION },
+    { ...registered, gameTestPartition: overlay.partition },
+    ...rehearsal.products.map((product) => ({
+      ...registered,
+      products: registered.products.map((p) => (p.name === product.name ? product : p)),
+    })),
+  ])
+    expect(() => productionRequestListener({ ...base, registry: invalid }, site, false)).toThrow(
+      "Invalid Test site",
+    );
+  expect(() => productionRequestListener({ ...base, deployment: "prod" }, site, false)).toThrow(
+    "Invalid Test site",
+  );
+  expect(() => productionRegistry(registered)).toThrow("Invalid production product registry");
+  const unpartitioned = { ...registered };
+  delete unpartitioned.motionTestPartition;
+  delete unpartitioned.gameTestPartition;
+  expect(() => productionRegistry(unpartitioned)).toThrow("Invalid production product registry");
+  const table = "refly-test-od-release-pointers";
+  const motion = (env: string) => motionTestKey(sm.motionPartition, env, table, "us-east-1");
+  const game = (env: string) => gamePointerApp("game", sm.partition, env, table, "us-east-1");
+  expect(motion("test")).toBe("motion-mount-sm-28c51f5b");
+  expect(game("test")).toBe("game-mount-sm-28c51f5b");
+  expect(() => motion("prod")).toThrow("Invalid Test Motion pointer");
+  expect(() => game("prod")).toThrow("Invalid fixed Test Game pointer");
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
+  expect(readProductionSite).toThrow("Invalid Test site");
 });

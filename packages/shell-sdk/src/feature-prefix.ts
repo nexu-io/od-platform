@@ -12,7 +12,12 @@ export function shellAssetPrefix(doc: Document = globalThis.document): string {
       typeof value.serviceBase === "string" &&
       /^\/studio\/_api\/(?:game|motion)$/u.test(value.serviceBase) &&
       value.serviceBase === "/studio/_api/" + value.studio &&
-      doc.location?.origin === "https://open-design.ai"
+      "exitOrigin" in value &&
+      typeof value.exitOrigin === "string" &&
+      value.exitOrigin.startsWith("https://") &&
+      doc.location?.origin === value.exitOrigin &&
+      (doc.location.pathname === "/studio/" + value.studio ||
+        doc.location.pathname.startsWith("/studio/" + value.studio + "/"))
     )
       return value.serviceBase;
     if (

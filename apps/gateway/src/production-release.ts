@@ -1,3 +1,4 @@
+import { targets } from "./rehearsal.ts";
 import lane from "../../../registry/ogsd-game.json" with { type: "json" };
 import { createPublicKey, verify } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -37,6 +38,8 @@ export function productionRegistry(registry: GatewayRegistry) {
         (serviceUrl &&
           (!apps.includes(name) ||
             [
+              targets.sm.service,
+              targets.sm.motion,
               lane.service,
               lane.motion,
               fixedGame,

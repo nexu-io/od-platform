@@ -1,3 +1,4 @@
+import { studioLegacyTestOrigin } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { productionGameShell, productionPreview } from "../../../registry/production-site.ts";
 import { realpathSync, statSync } from "node:fs";
@@ -226,7 +227,10 @@ export function serveShell<E extends Env>(
       !notFound &&
       (registry.ogsdGame || registry.gameTestOidc) &&
       (redirect?.product ?? direct) === GAME_PRODUCT;
-    const cover = registry.testOverlay || registry.exitOrigin === overlay.origin;
+    const cover =
+      registry.testOverlay ||
+      registry.exitOrigin === overlay.origin ||
+      registry.exitOrigin === studioLegacyTestOrigin;
     const gamePreview =
       independentGame && !cover
         ? productionPreview
@@ -261,7 +265,10 @@ export function serveShell<E extends Env>(
         headers?.releaseAudience && c.req.method === "GET" && !notFound
           ? () => (audience ??= headers.releaseAudience!(c.req.raw))
           : undefined,
-        editorBudget && laneCookies(c.req.raw.headers, true)?.present ? editorBudget : undefined,
+        registry.studio === MOTION_PRODUCT ||
+          (editorBudget && laneCookies(c.req.raw.headers, true)?.present)
+          ? editorBudget
+          : undefined,
       );
       if (!rendered && (headers?.requirePointer || headers?.releaseId))
         rendered = {
