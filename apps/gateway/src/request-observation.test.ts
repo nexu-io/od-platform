@@ -13,6 +13,7 @@ import {
   type GrantStore,
 } from "../../../registry/visitor-consent.ts";
 import { appReleasePath } from "../../../registry/motion-delivery.ts";
+import { laneGame } from "./ogsd.ts";
 import { laneOptions } from "../../../scripts/lib/ogsd-fixture.ts";
 import { ogsdOrigin } from "../../../registry/ogsd-game.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
@@ -863,7 +864,7 @@ const laneIdentity = (account: string) =>
     authenticated: true,
     authMode: "oidc",
     authMethod: "session_cookie",
-    user: { appUserId: account },
+    user: { id: account, appUserId: account },
     activeWorkspaceId: "local",
     workspaces: [{ id: "local", externalWorkspaceId: "team" }],
   });
@@ -1050,18 +1051,47 @@ it.each([
   },
 );
 
-it("omits mounted Game object paths and query values from completion events", async () => {
+it.each(["", "~t/private-token.private-signature/"])(
+  "omits mounted Game play paths and queries from completion events (%s)",
+  async (prefix) => {
+    await observed(
+      {
+        ...laneOptions,
+        fetch: async () => new Response("cover", { headers: { "content-type": "image/png" } }),
+      },
+      async (base, events) => {
+        await request(
+          base + "/api/game/games/g/play/" + prefix + "private-object.png?title=private-query",
+          {
+            host: new URL(ogsdOrigin).host,
+          },
+        );
+        await vi.waitFor(() => expect(events()).toMatchObject([{ status: 200 }]));
+        expect(JSON.stringify(events())).not.toContain("private-");
+      },
+    );
+  },
+);
+
+it("omits export identifiers and signed storage locations from mounted Game events", async () => {
+  const location =
+    laneGame.storage + laneGame.bucket + "private-object.mp4?X-Amz-Signature=private-signature";
   await observed(
     {
       ...laneOptions,
-      fetch: async () => new Response("cover", { headers: { "content-type": "image/png" } }),
+      fetch: async (req) =>
+        req.url.endsWith("/auth/me") ? laneIdentity("owner") : Response.redirect(location, 302),
     },
     async (base, events) => {
-      await request(base + "/api/game/games/g/play/private-object.png?title=private-query", {
+      const response = await request(base + "/api/game/exports/private-job/view?frame=1", {
         host: new URL(ogsdOrigin).host,
+        cookie: "om_session=private-session",
       });
-      await vi.waitFor(() => expect(events()).toMatchObject([{ status: 200 }]));
-      expect(JSON.stringify(events())).not.toMatch(/private-object|private-query/u);
+      expect(response.location).toBe(location);
+      await vi.waitFor(() => expect(events()).toMatchObject([{ status: 302 }]));
+      const logged = JSON.stringify(events());
+      expect(logged).not.toMatch(/private-|X-Amz-Signature|frame=1/u);
+      expect(logged).not.toContain(laneGame.storage);
     },
   );
 });

@@ -127,7 +127,7 @@
         "apps/gateway/src/fetch-with-host.ts": "74f2dca5af0fbfff9a46cd6e444f45b76e6835278d4a21ec163c7cb3fff06ca6",
         "apps/gateway/src/game-catalogue.ts": "a6cca112ca643c38801199f690dbb8a05e80b33434ca27100afe9a606fd3a851",
         "apps/gateway/src/game-document.ts": "0e278711f0d5c9b4a6ca054f8e85144655b03adec98cdb9a9df49ec96e480a88",
-        "apps/gateway/src/game-files.ts": "c49e780413ddb87802727a1c2c2489d01fd87641f24115f1e6febf61fb82b764",
+        "apps/gateway/src/game-files.ts": "738a57ec04f56401a7a379a7d90d9c047bf20826aad2ad84cd24c4bdf890519e",
         "apps/gateway/src/game-fixture.ts": "7afe952b673385d37ce59987440061625c9647e6e81210da0b6946b7b8e87e2f",
         "apps/gateway/src/game-forward-observation.ts": "7c9355be46dbd2ce47f0017231197798a4d443646bef5dba20c66a45c0065e3b",
         "apps/gateway/src/game-full-site-route.ts": "32f17b00868fa7cb14ddadf17203fa9a13083aaf5d04cbcda6ac68ef5b934c8f",

@@ -124,6 +124,15 @@ export function gameFileHeaders(input: Headers, forwarded: Headers) {
   }
 }
 
+function validPartialRange(range: string | null, length: string | null) {
+  const [, first, last, total] = /^bytes (\d+)-(\d+)\/(\d+|\*)$/u.exec(range ?? "") ?? [];
+  if (!first || !last || !total) return false;
+  const start = BigInt(first);
+  const end = BigInt(last);
+  if (start > end || (total !== "*" && end >= BigInt(total))) return false;
+  return length === null || (/^\d+$/u.test(length) && BigInt(length) === end - start + 1n);
+}
+
 export async function gameFileResponse(
   response: Response,
   type: string,
@@ -167,7 +176,7 @@ export async function gameFileResponse(
   }
   if (
     (status !== 200 && status !== 206) ||
-    (status === 206 && !/^bytes \d+-\d+\/(?:\d+|\*)$/u.test(range ?? "")) ||
+    (status === 206 && !validPartialRange(range, source.get("content-length"))) ||
     !media ||
     !matches(type, media)
   ) {
