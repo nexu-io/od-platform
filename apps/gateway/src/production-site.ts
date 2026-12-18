@@ -1,4 +1,6 @@
+import studioMenu from "../../../registry/studio-sidebar.json" with { type: "json" };
 import { accountRollout } from "./account-rollout.ts";
+import { studioSidebar } from "../../../registry/studio-sidebar.ts";
 import { studioHandler } from "./studio-site.ts";
 import { studioMotion } from "../../../registry/studio.ts";
 import { clientScope } from "./client-scope.ts";
@@ -75,6 +77,10 @@ function productGateway(
       delete input.motionPointer;
       input.productionGame = paired ? "paired" : "standalone";
     } else {
+      if (options.studioOrigin) {
+        isolated.sidebar = studioSidebar(site);
+        isolated.links = { ...studioMenu.links, ...isolated.links };
+      }
       delete isolated.appDelivery;
       delete isolated.gameCatalogueOwner;
       isolated.sharedSessionCookies = { motion: "omm_session" };

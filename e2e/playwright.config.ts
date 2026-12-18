@@ -98,6 +98,7 @@ export default defineConfig({
       env: {
         PORT: new URL(studioAddress).port,
         OD_DEPLOYMENT_ENV: "prod",
+        OD_PROD_FULL_SITE: "1",
         OD_PROD_MOTION_MOUNT: "1",
         OD_PROD_GAME_MOUNT: "1",
         OD_PROD_PROXY_CHAIN: "127.0.0.1/32",

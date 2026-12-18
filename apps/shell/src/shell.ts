@@ -58,6 +58,7 @@ export interface Shell {
   readonly locale: string;
   i18n: ReturnType<typeof createI18n>;
   products: ShellProduct[];
+  sidebar?: ShellRegistry["sidebar"];
   /** Where `/` leads, or null when no product is enabled. */
   home: string | null;
   /** Named destinations from the registry (`mcpSetup`, …), for B2c's pages. */
@@ -306,6 +307,7 @@ export function createShell(options: ShellOptions): Shell {
     },
     i18n,
     products,
+    sidebar: registry.ogsdGame ? undefined : registry.sidebar,
     home,
     ...(options.productLoadFailed && { productLoadFailed: options.productLoadFailed }),
     ...(options.retryProductLoad && { retryProductLoad: options.retryProductLoad }),

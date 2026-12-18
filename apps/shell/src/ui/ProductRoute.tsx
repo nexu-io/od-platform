@@ -159,7 +159,8 @@ function ProductHost({
   const hasPresented = useRef(false);
   const [startup] = useState(() => usesProductStartup(product));
   const [warmRestore] = useState(restoring);
-  const requireHeader = providesHeader(product);
+  const siteSidebar = shell.sidebar?.frames.includes(product.name) === true;
+  const requireHeader = !siteSidebar && providesHeader(product);
   const activeRoute = within(useBrowserPathname(), product.basePath);
   useLayoutEffect(() => {
     hasPresented.current = presented;
@@ -261,6 +262,7 @@ function ProductHost({
       module,
       bridge,
       boundMount: startup,
+      siteSidebar,
       context: {
         ...preview?.context,
         ...recheck?.context,
@@ -350,6 +352,7 @@ function ProductHost({
     scrollPositions,
     presentedEntries,
     startup,
+    siteSidebar,
     requireHeader,
     activeRoute,
     failure,

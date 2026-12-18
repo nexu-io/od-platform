@@ -1,4 +1,5 @@
 import { gameComplete, gameSync, studioRedirects } from "./studio-redirect.ts";
+import { studioDestinations, studioTasks } from "../../../registry/studio-sidebar.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { proxy } from "hono/proxy";
 import { HASHED_ASSET } from "../../../registry/shell-assets.ts";
@@ -189,6 +190,17 @@ function route(
   if (read && html && path.startsWith(studioRoot + "/") && editorId.test(editor) && site.game)
     return { target: "game", path: studioGame.mountBase + editor, alias: true };
   if (!site.forward) return;
+  if (path === studioTasks)
+    return site.motion && method === "GET"
+      ? { target: "site", path: path.slice(siteApi.length) }
+      : undefined;
+  if (
+    read &&
+    html &&
+    site.motion &&
+    (path === studioDestinations.library || path === studioDestinations.threeD)
+  )
+    return { target: "site", path: editor };
   if (within(path, siteApi)) {
     const local = path.slice(siteApi.length);
     if (
@@ -391,6 +403,7 @@ export function studioHandler(
     if (checked === "too-long") return failure(414);
     if (checked === "invalid") return failure(400);
     const path = raw.split("?", 1)[0] ?? "";
+    if (path === studioTasks && raw !== path) return failure(404);
     if (path !== new URL(c.req.url).pathname) return failure(400);
     const selected = route(path, c.req.method, html, site);
     if (!selected || checked !== selected.target) return failure(404);

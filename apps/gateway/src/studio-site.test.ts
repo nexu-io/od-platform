@@ -976,3 +976,32 @@ it("permits anonymous Game trials and play counts only under Studio's guest poli
   expect((await post("demo/play", { "sec-fetch-site": "cross-site" })).status).toBe(403);
   expect((await post("demo/reaction")).status).toBe(401);
 });
+
+it("exposes only the Studio Motion task list and exact Library and 3D pages", async () => {
+  enable();
+  const send = vi.fn<(request: Request) => Promise<Response>>(
+    async (request: Request) => new Response(request.url),
+  );
+  using fixture = await productionFixture(flags, {
+    registry: { products: [] },
+    deployment: "prod",
+    fetch: send,
+  });
+  const list = "/studio/_api/site/cloud-api/super-agent/chats";
+  const read = (path: string, method = "GET", accept = "text/html") =>
+    fixture.read(path, { ...headers(path), cookie, origin: studioOrigin, accept }, method);
+  const tasks = await read(list);
+  expect(tasks.body).toBe(services.service + "/cloud-api/super-agent/chats");
+  expect(tasks.headers["cache-control"]).toContain("no-store");
+  expect(send.mock.calls[0]![0].headers.get("cookie")).toBe("om_session=game");
+  for (const path of ["/assets", "/studios/3d"]) {
+    expect((await read("/studio" + path)).body).toBe(services.service + path);
+    expect((await read("/studio" + path, "GET", "image/png")).status).toBe(404);
+    expect((await read("/studio" + path + "/app.js")).status).toBe(404);
+  }
+  for (const target of [list + "/abc", list + "?id=one", list + "/"])
+    expect((await read(target)).status).toBe(404);
+  for (const method of ["POST", "DELETE", "PATCH"])
+    expect((await read(list, method)).status).toBe(404);
+  expect(send).toHaveBeenCalledTimes(3);
+});

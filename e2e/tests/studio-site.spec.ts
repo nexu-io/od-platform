@@ -10,6 +10,7 @@ for (const app of [studioMotion, studioGame]) {
   test("mounts " + app.studio + " on the public studio path", async ({ page, baseURL }, info) => {
     const requests: string[] = [];
     let omitInline = false;
+    let listUnavailable = app === studioMotion;
     await page.context().addCookies([
       {
         name: app === studioGame ? "om_session" : "omm_session",
@@ -23,6 +24,10 @@ for (const app of [studioMotion, studioGame]) {
       const url = new URL(route.request().url());
       if (url.origin !== studioOrigin) return route.abort();
       requests.push(url.pathname);
+      if (listUnavailable && url.pathname === "/studio/_api/site/cloud-api/super-agent/chats") {
+        listUnavailable = false;
+        return route.fulfill({ status: 503 });
+      }
       const reply = await localResponse(route, url, baseURL!);
       if (omitInline && route.request().resourceType() === "document") {
         const body = (await reply.text()).replace('id="od-public-registry"', 'id="omitted"');
@@ -36,6 +41,27 @@ for (const app of [studioMotion, studioGame]) {
     await expect(fixture).toHaveAttribute("data-service", app.serviceBase);
     await expect(fixture.locator("pre")).toHaveText(app.home);
     await page.screenshot({ path: info.outputPath(app.studio + ".png") });
+    const motion = app === studioMotion;
+    const side = page.locator(".od-side");
+    if (motion) {
+      await expect(fixture).toHaveAttribute("data-od-site-sidebar", "true");
+      await expect(side.locator(".od-side-motionStudio")).toHaveAttribute("aria-current", "page");
+      await side.getByRole("button", { name: /Retry|重试/ }).click();
+      await expect(side.getByText("Studio draft")).toBeVisible();
+      await expect(side.getByText(/__opengame_publish_bg__/)).toHaveCount(0);
+      await expect(side.getByText("Studio draft").locator("..")).toHaveAttribute(
+        "href",
+        /\/studio\/agent\/demo-task\?returnTo=/,
+      );
+      await expect(side.locator(".od-side-offer a")).toHaveAttribute(
+        "href",
+        /\/studio\/settings\/subscription\?returnTo=/,
+      );
+      await side.locator(".od-side-user").click();
+      await expect(side.locator(".od-side-panel .od-account-name")).toHaveText("Local");
+      await page.keyboard.press("Escape");
+      await expect(side.getByText("Playable")).toBeVisible();
+    } else await expect(side).toHaveCount(0);
     const link = page.getByRole("link", { name: "Editor", exact: true });
     await expect(link).toHaveAttribute("href", app.mountBase + "/editor");
     await link.click();
@@ -48,6 +74,29 @@ for (const app of [studioMotion, studioGame]) {
     omitInline = true;
     await page.goto(studioOrigin + deep);
     await expect(fixture.locator("pre")).toHaveText(deep);
+    if (motion) {
+      for (const [item, path] of Object.entries({
+        create: "/studio/agent",
+        explore: "/studio/explore",
+        library: "/studio/assets",
+        gameStudio: "/studio/game/",
+        designStudio: "/studio/design",
+        image: "/studio/create/text-to-image",
+        video: "/studio/create/text-to-video",
+      })) {
+        const target = new URL((await side.locator(".od-side-" + item).getAttribute("href"))!);
+        expect(target.origin + target.pathname).toBe(studioOrigin + path);
+        expect(target.searchParams.getAll("returnTo")).toEqual([deep]);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".od-side-bar button").first().click();
+      const drawer = page.locator(".od-side-drawer");
+      await drawer.locator("button[aria-expanded]").first().click();
+      await expect(drawer.locator(".od-side-motionStudio")).toHaveAttribute("aria-current", "page");
+      await drawer.locator(".od-side-motionStudio").click();
+      await expect(drawer).toBeHidden();
+      await expect(fixture.locator("pre")).toHaveText(app.home);
+    }
     expect(requests).toContain(app.serviceBase + "/__od/registry");
     expect(
       JSON.parse((await page.locator("#od-public-registry").textContent()) ?? "null"),
@@ -60,6 +109,7 @@ for (const app of [studioMotion, studioGame]) {
     expect(
       requests.filter(
         (path) =>
+          !(motion && path === "/studio/_api/site/cloud-api/super-agent/chats") &&
           !path.startsWith(app.mountBase + "/") &&
           !path.startsWith(app.shellAssetPrefix + "/") &&
           !path.startsWith(app.serviceBase + "/"),

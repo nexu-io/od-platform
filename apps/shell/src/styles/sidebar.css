@@ -1,0 +1,28 @@
+@import "@opendesignai/sidebar/sidebar.css";
+
+@layer od.components {
+  .od-frame:has(> .od-side) {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    > .od-campaign-banner {
+      grid-column: 1/-1;
+    }
+    > .od-side {
+      grid-column: 1;
+      grid-row: 2;
+    }
+    > .od-frame__main {
+      grid-column: 2;
+      grid-row: 2;
+      min-width: 0;
+    }
+  }
+  .od-side-panel .od-motion-account-submenu {
+    inset: auto auto 52px min(282px, calc(100vw - 174px));
+    margin: 0;
+  }
+  .od-side-bar .od-motion-account-submenu {
+    inset: 80px 8px auto auto;
+  }
+}
