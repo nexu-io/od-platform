@@ -88,7 +88,10 @@ function fixture(app = studioGame, enabled = true, storage = createMemoryStorage
   vi.stubGlobal("fetch", send);
   const frames: HTMLIFrameElement[] = [];
   vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
-    if (node instanceof HTMLIFrameElement) frames.push(node);
+    if (node instanceof HTMLIFrameElement) {
+      vi.spyOn(node, "remove");
+      frames.push(node);
+    }
     return node;
   }) as typeof document.body.appendChild);
   function open(studio: StudioApp | undefined = enabled ? app.studio : undefined) {
@@ -957,10 +960,11 @@ const amr = studioGame.services.auth + "/amr-session";
 const gameMe = studioGame.services.auth + "/me";
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
-async function startAmr() {
+async function startAmr(manual = false) {
   vi.useFakeTimers();
   const f = fixture(studioMotion);
   f.peer("alice", "app-alice");
+  if (manual) f.storage.set("auth.motion-login", "product", "session");
   const session = f.open();
   const checking = session.getAccount();
   await tick();
@@ -976,6 +980,82 @@ async function startAmr() {
   expect(f.frames[1]?.hidden).toBe(true);
   return { ...f, checking, session };
 }
+
+async function retryManual() {
+  const f = await startAmr(true);
+  land(f.frames[1]!, amr + "/complete?result=ok");
+  await tick();
+  expect(f.storage.get("auth.motion-login", "session")).toBe("product");
+  f.user("alice");
+  return f;
+}
+
+it("accepts its own confirmation of a leftover product login after AMR recovery", async () => {
+  const f = await retryManual();
+  land(f.frames[2]!, studioMotion.services.auth + "/silent-complete");
+  expect((await f.checking).state).toBe("signed-in");
+  expect(f.session.snapshot().pair).toBe("matched");
+  expect(f.storage.get("auth.motion-login", "session")).toBeNull();
+  expect(browserStorage("local").getItem(changeKey)).toContain('"signedOut":false');
+  expect(messages).toEqual([event("login", "studio")]);
+  expect(f.assigned).toEqual([]);
+});
+
+it.each(["account", "logout", "notice"])(
+  "rejects an external %s change during the final summary despite a local confirmation",
+  async (change) => {
+    const f = await retryManual();
+    const send = f.send.getMockImplementation()!;
+    f.send.mockImplementation(async (input, init) => {
+      if (String(input).includes("/account/summary")) {
+        const local = browserStorage("local");
+        if (change === "account")
+          local.setItem(changeKey, JSON.stringify({ revision: "peer", signedOut: false }));
+        if (change === "logout") local.setItem(optOut, "1");
+        if (change === "notice")
+          f.storage.set("auth.sync", JSON.stringify({ type: "login", revision: "peer", at: 1 }));
+      }
+      return send(input, init);
+    });
+    land(f.frames[2]!, studioMotion.services.auth + "/silent-complete");
+    expect((await f.checking).state).toBe("unavailable");
+    expect(f.calls.at(-1)).toContain("/account/summary");
+    expect(messages).toEqual([]);
+  },
+);
+
+it("treats a readable same-origin sync 404 as skipped and removes both frames", async () => {
+  const f = await startAmr();
+  land(f.frames[1]!, amr + "/sync");
+  expect((await f.checking).state).toBe("signed-out");
+  expect(f.frames).toHaveLength(2);
+  for (const frame of f.frames) expect(frame.remove).toHaveBeenCalledOnce();
+  expect(f.assigned).toEqual([]);
+});
+
+it("retries once after a cross-origin SecurityError and removes the retry at ten seconds", async () => {
+  const f = await startAmr();
+  Object.defineProperty(f.frames[1]!, "contentWindow", {
+    configurable: true,
+    value: {
+      get location() {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    },
+  });
+  f.frames[1]!.dispatchEvent(new Event("load"));
+  await tick();
+  expect(f.frames[1]!.remove).toHaveBeenCalledOnce();
+  const retry = f.frames[2]!;
+  expect(retry.src).toBe(f.frames[0]!.src);
+  await tick(9999);
+  expect(retry.remove).not.toHaveBeenCalled();
+  await tick(1);
+  expect((await f.checking).state).toBe("signed-out");
+  expect(retry.remove).toHaveBeenCalledOnce();
+  expect(f.frames).toHaveLength(3);
+  expect(f.assigned).toEqual([]);
+});
 
 it.each([amr + "/complete?result=ok", "https://amr.example/console"])(
   "retries Motion once after the Game sync lands at %s and confirms the account",

@@ -8,11 +8,11 @@ import {
 import { readResponse, requestService } from "../service.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { reviewStudioLogout } from "./studio-logout.ts";
-import type { SessionSummary } from "./session-types.ts";
+import type { ReadSummary, SessionSummary } from "./session-types.ts";
 import { motionReturn } from "./mounted-session.ts";
 import { accountState } from "./api.ts";
 import { browserStorage } from "../storage/persistence.ts";
-import { changeKey, optOut, sessionStamp } from "./startup-session.ts";
+import { changeKey, type LoginChange, optOut, sessionStamp } from "./startup-session.ts";
 import { silentStudioSignIn, syncAmrSession } from "./silent.ts";
 
 const logoutOwnerKey = "auth.studio-game-logout";
@@ -147,7 +147,7 @@ export function studioSession(
     }: { loginRequired: boolean; stamp: string | undefined; signal: AbortSignal },
     summary: SessionSummary,
     optedOut: () => boolean,
-    readSummary: (force: boolean, signal: AbortSignal) => Promise<SessionSummary>,
+    readSummary: ReadSummary,
   ) {
     if (summary.account.state !== "signed-out") return summary;
     const action =
@@ -157,8 +157,11 @@ export function studioSession(
     if (action === "redirect") return action;
     if (action === "manual") return summary;
     if (action === "recheck" && !signal.aborted) {
-      const next = await readSummary(true, signal);
-      if (stamp === sessionStamp(storage) && !optedOut()) return next;
+      let login: LoginChange | undefined;
+      const next = await readSummary(true, signal, (change) => {
+        login = change;
+      });
+      if (stamp && stamp === sessionStamp(storage, login) && !optedOut()) return next;
     }
     return accountState("unavailable");
   }

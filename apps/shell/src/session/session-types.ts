@@ -7,6 +7,7 @@ import type { createPersistence } from "../storage/persistence.ts";
 import type { createTracking } from "../tracking/tracking.ts";
 import type { AccountSummary } from "./api.ts";
 import type { PairState } from "./mounted-session.ts";
+import type { LoginChange } from "./startup-session.ts";
 import type { PricingAttribution } from "./pricing.ts";
 
 type Storage = ReturnType<typeof createPersistence>["shell"];
@@ -39,6 +40,12 @@ export type SessionSummary = AccountSummary & {
   pair?: PairState | undefined;
   generation?: string | undefined;
 };
+
+export type ReadSummary = (
+  force: boolean,
+  signal: AbortSignal,
+  confirmed?: (change: LoginChange) => void,
+) => Promise<SessionSummary>;
 
 export type SessionView = AccountSummary & {
   pair?: PairState | undefined;

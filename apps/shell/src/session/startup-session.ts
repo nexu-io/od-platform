@@ -43,13 +43,17 @@ type StartupDocument = Document & {
   [startup]?: (signal?: AbortSignal) => Promise<Response | null> | undefined;
 };
 
-export function sessionStamp(storage: ShellStorage) {
+export type LoginChange = { before: string | null; after: string };
+
+export function sessionStamp(storage: ShellStorage, login?: LoginChange) {
   try {
     const local = browserStorage("local");
     const generation = intentGeneration(storage);
     if (!generation || local.getItem(pending) || switchRemaining(local)) return;
+    const revision = local.getItem(changeKey);
+    if (login && revision !== login.after) return;
     return JSON.stringify([
-      local.getItem(changeKey),
+      login ? login.before : revision,
       local.getItem(optOut),
       storage.get("auth.sync"),
       generation.id,

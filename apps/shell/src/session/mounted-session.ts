@@ -13,6 +13,7 @@ import { intentGeneration } from "./sync.ts";
 import { silentSignIn, silentTimeout } from "./silent.ts";
 import {
   changeKey,
+  type LoginChange,
   switchRemaining,
   optOut,
   pending,
@@ -120,10 +121,11 @@ export function createMountedSession(
   let aligned = false;
 
   function notify(signedOut: boolean) {
-    shared((store) => {
+    return shared((store) => {
       if (signedOut) store.removeItem("om:swr:v1:private-scope");
       last = JSON.stringify({ revision: crypto.randomUUID(), signedOut });
       store.setItem(changeKey, last);
+      return last;
     });
   }
 
@@ -233,7 +235,11 @@ export function createMountedSession(
     );
   }
 
-  async function verify(signal: AbortSignal, live: boolean): Promise<PairState> {
+  async function verify(
+    signal: AbortSignal,
+    live: boolean,
+    confirmed?: (change: LoginChange) => void,
+  ): Promise<PairState> {
     if (!live) ownerGeneration = intentGeneration(storage);
     const nextOptOut = optedOut();
     if (!live || !nextOptOut) previousOptOut = nextOptOut;
@@ -279,7 +285,9 @@ export function createMountedSession(
     const permitted = shared((store) => {
       const intent = storage.get(explicit, "session");
       if (intent === "host" || (intent === "product" && state === "matched")) {
-        notify(false);
+        const before = confirmed ? store.getItem(changeKey) : null;
+        const after = notify(false);
+        if (intent === "product" && after) confirmed?.({ before, after });
         generation = revision();
         storage.remove(explicit, "session");
         storage.remove(shellOptOut);

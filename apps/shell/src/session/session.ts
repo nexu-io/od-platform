@@ -20,7 +20,7 @@ import { sessionStamp } from "./startup-session.ts";
 import { createMountedRecheck } from "./mounted-recheck.ts";
 import { createPreviewHandoff } from "./verified-preview.ts";
 import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
-import type { SessionOptions, SessionSummary, SessionView } from "./session-types.ts";
+import type { ReadSummary, SessionOptions, SessionSummary, SessionView } from "./session-types.ts";
 import { trackSignIn, trackSignOut } from "./account-events.ts";
 import { logoutOwner } from "./studio-logout.ts";
 import { studioSession } from "./studio-session.ts";
@@ -111,9 +111,9 @@ export function createSession(options: SessionOptions) {
     optional(() => storage.remove(loginPendingKey, "session"));
   }
 
-  async function readSummary(force: boolean, signal: AbortSignal): Promise<SessionSummary> {
+  const readSummary: ReadSummary = async (force, signal, confirmed) => {
     const generation = intentGeneration(storage)?.id;
-    const pair = mounted ? await mounted.verify(signal, view.pair === "matched") : undefined;
+    const pair = mounted && (await mounted.verify(signal, view.pair === "matched", confirmed));
     if (pair && pair !== "matched") {
       const state = ["game_signed_out", "motion_signed_out", "continue", "retry"].includes(pair)
         ? "signed-out"
@@ -159,7 +159,7 @@ export function createSession(options: SessionOptions) {
     if (access === "project_unavailable" && current && current === previousProject)
       return { ...summary, generation, pair: "previous_account_project" };
     return { ...summary, generation, pair: access };
-  }
+  };
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
     if (summary.pair !== "previous_account_project") previousProject = undefined;
