@@ -448,6 +448,9 @@ page makes these calls directly through `services.product`.
 | Sign out                                                                 | UI control | `POST <services.auth>/logout`. Confirmed logout rotates the tracking device ID and opts this browser out of automatic sign-in until the next sign-in.                                           |
 | Switch workspace                                                         | UI control | `POST <services.product>/account/workspaces/switch`, using the browser session.                                                                                                                 |
 
+Mounted Game refreshes the account in place after One Tap for every plan. Only an explicit
+checkout request can open the registered Game subscription page.
+
 #### Pending intent ownership
 
 The tab stores its last confirmed owner and its pending intent in session storage, keeping

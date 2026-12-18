@@ -507,11 +507,25 @@ the slots and the container, and the shell owns the styling of the inserted cont
 | `navigate`                | `{ to, replace? }` → `null`. `to` is an absolute in-app path: another product or a shell page.                         |
 | `back`                    | `{ fallback? }` → `null`                                                                                               |
 | `openSettings`            | `{ section?, provider?, source? }` → `null` (`account`, `subscription`, `models`, `providers`, `mcp`, `appearance`, …) |
-| `requestSignIn`           | `{ mode?: "account" \| "guest", returnTo?, intent?, hookId?, entryId? }` → `{ started }`                               |
+| `requestSignIn`           | `{ mode?: "account" \| "guest", returnTo?, intent?, hookId?, entryId?, popup?: boolean }` → `{ started }`              |
 | `setTitle`                | `{ title \| null }` → `null`. The only way to change `document.title`.                                                 |
 | `setLeaveGuard`           | `{ guard: { message } \| null, id? }` → `null`                                                                         |
 | `confirmLeave` (optional) | `{ requestId }` → `null`                                                                                               |
 | event `leaveRequested`    | `{ reason: "navigate" \| "unmount" \| "close", requestId? }`                                                           |
+
+Mounted Game advertises `chrome` version `1.1.0` for popup sign-in. Check the descriptor
+before using `popup: true` because older shells can ignore the field and navigate. Call
+`requestSignIn` directly from the click handler. Without the option, the existing login
+flow returns when started. With it, the opener stays in place and `started: true` means
+the shell verified the new account and workspace. Resume the pending action once, either
+from memory or by reading and clearing the optional intent saved on successful login.
+A browser can report a live popup as closed when the identity provider isolates its window.
+The shell keeps listening for that attempt until a result, cancellation, retry or timeout.
+A new popup request can replace a disconnected attempt before verification starts.
+The bridge resolves failures with `USER_DENIED` for explicit cancellation or retry, `POLICY_DENIED`
+for a blocked popup, `TIMEOUT` after five minutes, `VERIFICATION_FAILED` for an unverified
+login, `BUSY` for an unavailable guest or concurrent attempt, or `ABORTED` on disposal.
+Hosts without popup support can return `UNSUPPORTED`.
 
 Settings sections belong to the shell. During the pilot the `mcp` section only holds a link to
 Motion's MCP setup page, `/motion/mcp-setup`; who owns MCP setup in the end is decided with C6.

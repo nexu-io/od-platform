@@ -320,6 +320,7 @@ function chromeProvider(
     back: (params) => invalidPath({ fallback: params.fallback }) ?? record("back", params),
     openSettings: (params) => record("openSettings", params),
     requestSignIn: (params) => {
+      if (params.popup) return hostErr("UNSUPPORTED", "popup sign-in is unavailable");
       const bad =
         invalidPath({ returnTo: params.returnTo }) ??
         (params.intent === undefined ? null : invalidIntent(params.intent));

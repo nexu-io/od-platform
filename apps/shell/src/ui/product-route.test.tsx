@@ -2,6 +2,10 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import type { MountContext } from "@opendesignai/contracts";
+import * as productLoader from "../products/load.ts";
+import { signedInPayload, stubLocation } from "../session/session-browser.fixture.ts";
+import { ogsdApi, ogsdBase } from "../../../../registry/ogsd-game.ts";
 import { loadDevProducts } from "../products/dev-loader.ts";
 import { installHistoryCoordinator } from "../routing/history.ts";
 import { createShell } from "../shell.ts";
@@ -107,4 +111,80 @@ it("keeps the existing refusal notice when development negotiation is disabled",
   const { panel, warn } = await refuseProduct("beta", "1.0.0", false);
   expect(panel).toBeNull();
   expect(warn).not.toHaveBeenCalled();
+});
+
+it("aborts the Game popup before a slow product unmount finishes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubLocation(ogsdBase);
+  const send = vi.fn<typeof fetch>(async () => Response.json({}, { status: 401 }));
+  vi.stubGlobal("fetch", send);
+  const history = installHistoryCoordinator();
+  const shell = createShell({
+    registry: {
+      products: [{ name: "game" }],
+      ogsdGame: true,
+      services: { product: ogsdApi, auth: "/auth" },
+    },
+    loaders: [],
+    history,
+    ask: () => false,
+    setDocumentTitle() {},
+    defaultTitle: "OpenDesign",
+  });
+  const mounted = Promise.withResolvers<MountContext>();
+  const slow = Promise.withResolvers<void>();
+  const unmount = vi.fn<() => Promise<void>>(() => slow.promise);
+  vi.spyOn(productLoader, "loadProductModule").mockResolvedValue({
+    status: "ready",
+    module: {
+      mount(_, context) {
+        mounted.resolve(context);
+        return { unmount };
+      },
+    },
+  });
+  const root = createRoot(document.createElement("div"));
+  shell.storage.set("auth.silent-opt-out", "1");
+  try {
+    await shell.session.getAccount();
+    await act(async () =>
+      root.render(
+        <ShellContext value={shell}>
+          <ProductRoute product={shell.products[0]!} />
+        </ShellContext>,
+      ),
+    );
+    const { bridge } = await mounted.promise;
+    const child = { closed: false, close: vi.fn<() => void>() } as unknown as Window;
+    const open = vi.spyOn(window, "open").mockReturnValue(child);
+    const listen = vi.spyOn(window, "addEventListener");
+    const result = bridge.invoke("chrome@1", "requestSignIn", {
+      popup: true,
+      intent: { action: "like", returnTo: ogsdBase, idempotencyKey: "pending" },
+    });
+    const id = new URL(String(open.mock.calls[0]?.[0]), location.origin).searchParams.get(
+      "popup_id",
+    );
+    const handler = listen.mock.calls.find(([name]) => name === "message")?.[1];
+    if (typeof handler !== "function") throw new Error("Missing popup listener");
+    await act(() => root.unmount());
+    expect(unmount).toHaveBeenCalledOnce();
+    send.mockResolvedValueOnce(Response.json(signedInPayload()));
+    handler(
+      new MessageEvent("message", {
+        origin: location.origin,
+        source: child,
+        data: { type: "om:auth-popup-result", status: "success", attemptId: id, ts: Date.now() },
+      }),
+    );
+    expect(await result).toMatchObject({ ok: false, error: { code: "ABORTED" } });
+    expect(child.close).toHaveBeenCalledOnce();
+    expect(shell.session.snapshot().account.state).toBe("signed-out");
+    expect(shell.session.intents.read()).toBeNull();
+  } finally {
+    slow.resolve();
+    shell.storage.remove("auth.silent-opt-out");
+    shell.session.dispose();
+    history.dispose();
+  }
 });
