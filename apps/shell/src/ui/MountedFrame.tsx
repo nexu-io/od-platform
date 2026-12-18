@@ -17,7 +17,7 @@ export function MountedFrame() {
   const current = useLocation();
   const href = current.pathname + current.search + current.hash;
   const alias = mount && motionExit(mount, href, href);
-  const ready = !loading && pair === "matched" && account.state === "signed-in";
+  const ready = !loading && (mount ? pair === "matched" : !pair) && account.state === "signed-in";
   const authorize = ready && mount && authorizationReturn(mount, current.search);
   useEffect(() => {
     if (alias) navigation.navigate(href, { replace: true });
@@ -43,7 +43,10 @@ export function MountedFrame() {
   const mismatch = workspace || pair === "account_mismatch" || pair === "choose_account";
   const pending = pair === "logout_pending" || pair === "game_logout_pending";
   const projectError = pair === "project_unavailable";
-  const unavailable = !pair || pair === "unavailable" || projectError;
+  const unavailable =
+    (!pair && (!!mount || account.state === "unavailable")) ||
+    pair === "unavailable" ||
+    projectError;
   return (
     <main className="od-frame od-route-notice od:content-center">
       <p role="status">

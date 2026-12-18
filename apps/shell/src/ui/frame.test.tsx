@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { studioGame } from "../../../../registry/studio.ts";
 import { ogsdApi } from "../../../../registry/ogsd-game.ts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -347,6 +348,63 @@ it("revalidates Game on focus without forcing billing, preserves transient failu
     expect(header.textContent).not.toContain("$5.00");
     expect(header.textContent).toContain("Your session has expired.");
   } finally {
+    await dispose();
+  }
+});
+
+it("unmounts Studio Game on cloud logout and retries a partial logout with the existing notice", async () => {
+  const bus = new EventTarget();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class extends EventTarget {
+      constructor(name: string) {
+        super();
+        if (name === "od:session")
+          bus.addEventListener("message", () =>
+            this.dispatchEvent(
+              new MessageEvent("message", {
+                data: { type: "od-session-changed", source: "cloud", reason: "logout" },
+              }),
+            ),
+          );
+      }
+      close() {}
+    },
+  );
+  let active = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith("/logout")) return Response.json({ ok: false });
+      return active ? Response.json(signedInPayload()) : new Response(null, { status: 401 });
+    }),
+  );
+  const { shell, render, container, dispose } = setup(studioGame.home, {
+    products: [{ name: studioGame.studio }],
+    studio: studioGame.studio,
+    services: studioGame.services,
+    ogsdGame: true,
+    pairedGame: false,
+  });
+  try {
+    shell.session.start();
+    await shell.session.getAccount();
+    await render();
+    expect(container.querySelector("h1")?.textContent).toBe("Product");
+    await act(() => shell.session.signOut());
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not sign out. Please try again.",
+    );
+    active = false;
+    await act(async () => {
+      bus.dispatchEvent(new Event("message"));
+      await shell.session.getAccount();
+    });
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector("button")?.textContent).toBe("Sign in");
+  } finally {
+    shell.session.dispose();
     await dispose();
   }
 });

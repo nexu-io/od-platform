@@ -29,7 +29,7 @@ export function createShellRouter(shell: Shell, registryAvailable = true) {
 }
 
 export function shellRoutes(
-  shell: Pick<Shell, "products" | "mount">,
+  shell: Pick<Shell, "products" | "mount" | "studio">,
   registryAvailable: boolean,
 ): RouteObject[] {
   const errorElement = <RouteError />;
@@ -58,7 +58,7 @@ export function shellRoutes(
   }
   return [
     {
-      element: <Frame />,
+      element: shell.studio ? <MountedFrame /> : <Frame />,
       errorElement,
       children: [
         { index: true, element: <HomeRoute registryAvailable={registryAvailable} />, errorElement },
