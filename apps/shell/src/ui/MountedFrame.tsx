@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
-import { motionExit } from "../routing/motion.ts";
+import { motionExit, motionGuestPage } from "../routing/motion.ts";
 import { authorizationReturn } from "../session/mounted-session.ts";
 import { sessionUnavailableMessage } from "../session/session.ts";
 import { useShell, useShellLanguage } from "./context.ts";
@@ -30,6 +30,12 @@ export function MountedFrame() {
       </div>
     );
   if (ready) return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
+  if (
+    pair === "game_signed_out" &&
+    account.state === "signed-out" &&
+    motionGuestPage(current.pathname, current.search, current.hash)
+  )
+    return <Frame key="guest" />;
   if (pair === "previous_account_project" && mount)
     return (
       <main className="od-frame od-route-notice od:content-center">

@@ -885,7 +885,7 @@ it("pins every silent login to exactly one completion URL", async () => {
   }
 });
 
-it("forwards only public catalog and health reads without a session or credentials", async () => {
+it("forwards only public runtime, catalog and health reads without a session or credentials", async () => {
   const send = vi.fn<(request: Request) => Promise<Response>>(
     async (request: Request) =>
       new Response(null, {
@@ -895,6 +895,9 @@ it("forwards only public catalog and health reads without a session or credentia
   );
   const app = createGateway({ ...options, fetch: send });
   for (const path of [
+    "/api/motion/runtime-config",
+    "/api/templates/builtin_1/poster",
+    "/api/templates/Clip-9/preview",
     "/motion-api/template-catalog?covered=true&limit=6",
     "/api/template-catalog",
     "/api/health",
@@ -916,13 +919,33 @@ it("forwards only public catalog and health reads without a session or credentia
         expect(forwarded?.headers.has(name)).toBe(false);
     }
   }
-  expect(send).toHaveBeenCalledTimes(8);
+  expect(send).toHaveBeenCalledTimes(14);
 });
 
 it("keeps catalog writes, private reads and lookalike paths behind the session check", async () => {
   const send = vi.fn<(request: Request) => Promise<Response>>(async () => new Response());
   const app = createGateway({ ...options, fetch: send });
   for (const [method, path] of [
+    ["POST", "/api/templates/demo/poster"],
+    ["PATCH", "/api/templates/demo/preview"],
+    ["GET", "/api/templates/demo/poster/"],
+    ["GET", "/api/templates/demo/source/preview"],
+    ["GET", "/api/templates/demo/preview/extra"],
+    ["GET", "/api/templates/%64emo/preview"],
+    ["GET", "/api/templates/" + "x".repeat(129) + "/poster"],
+    ["GET", "/api/templates/demo"],
+    ["GET", "/api/projects/demo/preview"],
+    ["GET", "/motion-api/templates/demo/preview"],
+    ["POST", "/motion-api/phase1/call"],
+    ["POST", "/api/motion/runtime-config"],
+    ["PUT", "/api/motion/runtime-config"],
+    ["DELETE", "/api/motion/runtime-config"],
+    ["GET", "/api/motion/runtime-config/"],
+    ["GET", "/api/motion/runtime-config/private"],
+    ["GET", "/api/motion/%72untime-config"],
+    ["GET", "/motion-api/project/status?view=summary"],
+    ["GET", "/motion-api/assets"],
+    ["GET", "/motion-api/account/summary"],
     ["POST", "/motion-api/template-catalog"],
     ["PUT", "/api/health"],
     ["DELETE", "/api/template-catalog"],

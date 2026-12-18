@@ -206,9 +206,9 @@ export function createSession(options: SessionOptions) {
 
   function publish(summary: SessionSummary, change?: SessionChange, fromPeer = false) {
     if (summary.pair !== "previous_account_project") previousProject = undefined;
-    const previous = view.account;
-    const previousBilling = view.billing;
-    const { account, billing, workspaces, appUserId, upgradeHandoff, dev } = summary;
+    const { account: previous, billing: previousBilling } = view;
+    const { account: raw, billing, workspaces, appUserId, upgradeHandoff, dev } = summary;
+    const account = summary.pair === "game_signed_out" ? { ...raw, guestMode: true } : raw;
     if (dev !== undefined || upgradeHandoff !== undefined)
       billingHandoff = dev || upgradeHandoff === false ? undefined : api.upgrade;
     if (
@@ -524,6 +524,8 @@ export function createSession(options: SessionOptions) {
   }
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
+    if (failure.status === 401 && view.pair === "game_signed_out" && failure.code === view.pair)
+      return Promise.resolve({ handled: true, kind: "auth_required", sessionExpired: false });
     const mismatch =
       failure.status === 403 &&
       (failure.code === "account_mismatch" || failure.code === "workspace_mismatch");

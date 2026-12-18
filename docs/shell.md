@@ -222,7 +222,16 @@ lookups. The gateway forwards a business request at most once.
 The shared `om:account-change` key also changes when a settings tab hydrates an existing
 account. A revision with `signedOut: false` triggers a background check, as do peer login and
 workspace notices. Theme and locale writes leave the editor alone. The shell still locks on
-explicit logout, pending host switches, HTTP 401 and HTTP 403 owner mismatches.
+explicit logout, pending host switches, HTTP 401 in a signed-in frame and HTTP 403 owner mismatches.
+
+When the gateway confirms `game_signed_out`, the shell can mount Motion with
+`guestMode: true` at `/motion` and `/motion/assets`. Editor links, legacy route selectors
+and authorization returns still require sign-in. The gateway allows credential-free GET
+and HEAD requests to `/motion/_svc/api/motion/runtime-config` and the public catalog's
+`/motion/_svc/api/templates/:id/poster` and `/motion/_svc/api/templates/:id/preview`.
+Template source, project previews and other private reads still require matching sessions.
+A repeated `401 game_signed_out` leaves the guest frame in place.
+Signing in replaces it with a frame scoped to the verified account and workspace.
 
 For [opted-in products](contract.md#12-mount-entry), a reported 503 starts the same background
 check. If verification is temporarily unavailable, the shell keeps local work mounted and
