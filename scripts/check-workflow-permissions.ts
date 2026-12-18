@@ -23,6 +23,7 @@ const writes = new Map<string, string[]>([
   ["publish-design-test.yml/attest-build", attest],
   ["publish-design-test.yml/publish", attest],
   ["production-gateway.yml/publish", publish],
+  ["site-merge-gateway.yml/publish", publish],
   ["publish-gateway-image.yml/production", publish],
   ["ogsd-gateway.yml/publish", publish],
   ["ogsd-gateway.yml/archive", oidc],
@@ -36,6 +37,9 @@ const writes = new Map<string, string[]>([
   ["release.yml/publish", oidc],
 ]);
 const reads = new Map<string, string[]>([
+  ["site-merge-gateway.yml/build", ["pull-requests"]],
+  ["site-merge-gateway.yml/publish", ["pull-requests"]],
+  ["site-merge-gateway.yml/register", ["pull-requests", "packages", "attestations"]],
   ["ci.yml/harness-history", ["actions"]],
   ["contract-candidate.yml/candidate", ["actions", "checks", "pull-requests"]],
   ["pr-preview-build.yml/build", ["actions", "pull-requests"]],
@@ -47,6 +51,7 @@ const reads = new Map<string, string[]>([
 ]);
 const environments = new Map([
   ["release.yml/publish", "npm"],
+  ["site-merge-gateway.yml/register", "orbit-test"],
   ["release-dev-runtime.yml/publish", "npm"],
   ["gateway-release.yml/register", "orbit-test"],
   ["gateway-release.yml/register-fixed-test", "orbit-test"],
@@ -95,6 +100,7 @@ const temporary = "ORBIT_OD_GRA_BUILD_TOKEN";
 const secretNames = new Map([
   ["gateway-release.yml/publish", ["GITHUB_TOKEN", ...sentry]],
   ["gateway-release.yml/register", [temporary]],
+  ["site-merge-gateway.yml/register", ["ORBIT_SITE_MERGE_BUILD_TOKEN"]],
   ["gateway-release.yml/register-fixed-test", [fixed]],
   ["publish-design-test-artifacts.yml/publish", [design]],
   ["publish-design-test.yml/publish", [design]],
@@ -184,6 +190,7 @@ function trustedEvents(name: string, events: string[], on: unknown) {
   const eventsByWorkflow = new Map([
     ["build-game-test.yml", ["workflow_dispatch"]],
     ["build-test-app.yml", ["workflow_dispatch"]],
+    ["site-merge-gateway.yml", ["workflow_dispatch"]],
     ["ci.yml", ["push", "pull_request", "merge_group"]],
     ["pr-preview-build.yml", ["workflow_dispatch"]],
     ["pr-preview-revoke.yml", ["workflow_dispatch", "schedule"]],

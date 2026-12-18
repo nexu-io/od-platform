@@ -66,6 +66,9 @@ const stageConfig: Environment = {
 type Options = {
   observedAt?: string;
   gatewayDigest?: string;
+  gatewayRef?: string;
+  gatewayBuild?: string;
+  gatewayArtifact?: { tag?: string; uri?: string; scope?: string };
   drift?: boolean;
   rolling?: boolean;
   unavailable?: boolean;
@@ -173,9 +176,14 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
             digest,
             available: 1,
             test_verified: 1,
+            source_ref: isBackend ? undefined : options.gatewayRef,
+            build_id: isBackend ? undefined : options.gatewayBuild,
             artifact_json: options.malformedArtifact
               ? ""
-              : { images: { api: { digest: backendImage } } },
+              : {
+                  images: { api: { digest: backendImage } },
+                  ...(!isBackend && options.gatewayArtifact),
+                },
           },
         ],
       };
@@ -294,6 +302,43 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
 const scope = (environment = "test"): Scope => ({ environment, app: MOTION_PRODUCT });
 
 describe("environment status", () => {
+  it.each([
+    ["test", "rehearsal/latest-only"],
+    ["prod", "hotfix/contest-only"],
+    ["prod", "nested/feat/site-merge-shell"],
+  ])("keeps ordinary %s branch %s matched", async (env, ref) => {
+    const readers = fakeReaders(env, {
+      gatewayRef: "refs/heads/" + ref,
+      gatewayBuild: "nexu-io/od-platform:74.1",
+    });
+    const result = await collect(readers, scope(env), env === "test" ? config : prodConfig);
+    expect(result.state).toBe("matched");
+  });
+
+  it.each([
+    [{ gatewayBuild: "repo:42.2:test-only:other" }, "matched"],
+    [
+      {
+        gatewayArtifact: {
+          scope: "test-only-extra",
+          tag: "latest-only",
+          uri: "registry:5000/test-only-app/gateway:contest-only",
+        },
+      },
+      "matched",
+    ],
+    [{ gatewayArtifact: { scope: "test-only" } }, "drift"],
+    [{ gatewayArtifact: { tag: "test-only-branch-abc" } }, "drift"],
+    [
+      { gatewayArtifact: { uri: "registry:5000/org/gateway:test-only-branch-abc@" + image } },
+      "drift",
+    ],
+  ] as const)("recognizes scoped Test-only evidence in %j", async (options, state) => {
+    expect((await collect(fakeReaders("prod", options), scope("prod"), prodConfig)).state).toBe(
+      state,
+    );
+  });
+
   it("matches independently observed versions and records pairwise differences", async () => {
     const a = await collect(fakeReaders("test"), scope(), config);
     const b = await collect(
@@ -602,6 +647,24 @@ describe("gateway promotion", () => {
       (await promote(readers, scope("prod"), source, target, stageConfig, prodConfig, image))
         .canPromote,
     ).toBe(true);
+    const candidateFor = async (options: Options) => {
+      const candidate = await collect(
+        fakeReaders("staging", options),
+        scope("staging"),
+        stageConfig,
+      );
+      return promote(readers, scope("prod"), candidate, target, stageConfig, prodConfig, image);
+    };
+    for (const gatewayRef of ["refs/heads/main", "refs/heads/rehearsal/other"])
+      expect((await candidateFor({ gatewayRef })).canPromote).toBe(true);
+    for (const options of [
+      { gatewayRef: "refs/heads/feat/site-merge-shell" },
+      { gatewayRef: "refs/heads/integration/next", gatewayBuild: "repo:42.2:test-only" },
+    ])
+      expect(await candidateFor(options)).toMatchObject({
+        sourceState: "drift",
+        canPromote: false,
+      });
     const aliased = await promote(
       readers,
       scope("prod"),

@@ -3,7 +3,13 @@ const productionHost =
 const ogsd =
   "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.ogsd_game_host == 'true' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'";
 
+const siteMerge =
+  "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/main'";
+
 export const workflowGuards = new Map([
+  ["site-merge-gateway.yml/build", siteMerge],
+  ["site-merge-gateway.yml/publish", siteMerge],
+  ["site-merge-gateway.yml/register", siteMerge + " && inputs.register_orbit"],
   [
     "archive-contract-index.yml/archive",
     "github.repository == 'nexu-io/od-platform' && github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && github.workflow_ref == format('nexu-io/od-platform/.github/workflows/release.yml@{0}', github.ref)) || (startsWith(github.ref, 'refs/tags/dev-runtime-v') && github.workflow_ref == format('nexu-io/od-platform/.github/workflows/release-dev-runtime.yml@{0}', github.ref)))",

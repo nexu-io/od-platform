@@ -70,6 +70,14 @@ const entries = [
     "orbit-test-design",
     "register",
   ),
+  binding(
+    "ORBIT_SITE_MERGE_BUILD_TOKEN",
+    "Orbit",
+    "site-merge-gateway.yml",
+    "register",
+    "orbit-test",
+    "register",
+  ),
   binding("SENTRY_AUTH_TOKEN", "Sentry", gateway, "publish", "repository", "upload-symbols"),
 ];
 
