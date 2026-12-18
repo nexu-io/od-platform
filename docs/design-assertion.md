@@ -97,8 +97,8 @@ const plugin = odDevShell({
 
 ### Built shell and frame fixture
 
-Use the Design cloud/main instructions in docs/cloud-branch.md to build a shell
-with the local @opendesignai/design package and start serve-local.ts. Set
+Follow the [Design shell fixture instructions](https://github.com/nexu-io/open-design/blob/3952a26388fb072d1e40bcedec5f8d90030c44b5/apps/web/shell/README.md#local-integration-loopback-only)
+to build a shell with the local `@opendesignai/design` package and start `serve-local.ts`. Set
 OD_REGISTRY_PATH to a file containing the registry below, OD_SHELL_DIR to the
 composed shell dist directory and PORT to 8410. Start the gateway with
 `node apps/gateway/src/main.ts` and visit http://127.0.0.1:8410/design.

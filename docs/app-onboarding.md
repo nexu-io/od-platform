@@ -67,11 +67,12 @@ release-index integrity, version matrices, and Kase evidence remain separate).
 
 ## Develop Design with one Vite server
 
-Use the matching `open-design` checkout with the mounted cloud-api listener
-and the `tools-dev run platform` entry point. Until the matching dev-runtime
-is published, install dependencies in both checkouts and run `pnpm build` in
-`od-platform`. Follow the Design checkout's setup for its workspace packages
-and disposable database. From the Design root, run
+Follow the [Design launcher setup](https://github.com/nexu-io/open-design/blob/749e40570e095004ce59ad2bcaeb4c909b2679e9/docs/cloud-branch.md#在本地壳中加载)
+for the matching `open-design` checkout, mounted cloud-api listener and
+disposable database. Until the matching dev-runtime is published, install
+dependencies in both checkouts and run `pnpm build` in `od-platform`. If the
+launcher is missing its dist entry, run `pnpm --filter @open-design/tools-dev build`
+in `open-design`. From the Design root, run
 
 ```sh
 pnpm tools-dev run platform --platform-root ../od-platform
