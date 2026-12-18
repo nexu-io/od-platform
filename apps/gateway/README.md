@@ -16,6 +16,7 @@ from the same origin. Local development uses Vite's proxy with `OD_SHELL_DIR` un
 | `OD_SHELL_DIR`             | Unset, or `/app/shell` in the image                                                | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                                              |
 | `OD_PRECONNECT_ORIGINS`    | Unset                                                                              | Comma-separated HTTPS origins to advertise in `Link` preconnect headers.                                                                                             |
 | `OD_ORIGIN_AGENT_CLUSTER`  | Unset                                                                              | Set to `1` to send `Origin-Agent-Cluster: ?1`. All other values leave the header disabled.                                                                           |
+| `OD_SHUTDOWN_DELAY_MS`     | `0`                                                                                | Non-negative integer milliseconds to keep serving after readiness fails on SIGTERM. Zero closes the listener immediately.                                            |
 | `OD_SHUTDOWN_TIMEOUT_MS`   | `25000`                                                                            | Maximum drain duration in milliseconds. The default leaves five seconds within a 30-second container termination grace period. Set it below the actual grace period. |
 
 For example, set `OD_PRECONNECT_ORIGINS=https://assets.example.com,https://preview.example.com`.
@@ -84,10 +85,39 @@ public origin. With production API-direct routing, the Ingress sends `/mcp` stra
 bypassing the gateway's Host forwarding.
 
 `/healthz` is the liveness probe. `/readyz` returns 200 after the gateway validates the
-registry and begins listening. On SIGTERM the gateway marks itself unready before closing
-the listener. A readiness request that still reaches it returns 503. In-flight HTTP responses
-and SSE can finish during the drain. At the deadline the gateway closes remaining connections
-and exits.
+registry and begins listening. On SIGTERM readiness immediately returns 503. During
+`OD_SHUTDOWN_DELAY_MS` the gateway still serves business requests, upgrades and liveness
+probes while the load balancer removes the target. It then closes the listener and
+allows in-flight responses to finish for up to `OD_SHUTDOWN_TIMEOUT_MS`. Repeated
+signals leave both deadlines intact. At expiry it closes remaining connections,
+including SSE, downloads and upgraded sockets. Clients may need to reconnect.
+
+A positive delay requires delay plus timeout at most 85000 ms. The gateway chart
+allows 105 seconds including 15 seconds for preStop and at least 5 seconds for exit.
+For example, a 10-second delay and 60-second drain leave 20 seconds for exit.
+Check the actual termination grace period and load balancer deregistration settings
+before enabling the delay. With zero delay the existing timeout range is unchanged.
+The default 25-second drain fits a 30-second grace period without preStop.
+
+### Game full-site forwarding diagnostics
+
+On full-site forwards, `http_request_completed` and the fallback `game_forward` log
+the request start and end (`request_started_at`, `timestamp`) and these additional fields.
+
+- `termination_reason` records the first observed interruption. Values are
+  `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
+  or TLS establishment), `upstream_error` (after connection), `drain_timeout` (forced
+  shutdown) or null. A completed 502 can still indicate an upstream failure.
+  Forced shutdown also marks other unfinished HTTP completion events.
+- `upstream_phase` records `connecting`, `sending_request`, `waiting_headers` or
+  `headers_received` at interruption or completion. `upstream_socket` is `unassigned`,
+  `new` or `reused` according to the Node HTTP client.
+- `upstream_header_wait_ms` runs from connection and request flush (whichever is
+  later) until headers or interruption. It is null if this wait never began.
+
+Use these fields together. A null `upstream_status` and the legacy `error_origin`
+alone cannot identify which peer closed first. Upgrade logging covers the handshake
+only. No request data or error text is added to the events or metric labels.
 
 ### Game full-site forwarding diagnostics
 

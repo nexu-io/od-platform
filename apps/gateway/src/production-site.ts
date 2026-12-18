@@ -99,6 +99,7 @@ export function productionRequestListener(
   const probes = createGateway({
     registry: { products: [] },
     deployment: site.test ? "test" : "prod",
+    ...(options.isShuttingDown && { isShuttingDown: options.isShuttingDown }),
     ...(options.isDraining && { isDraining: options.isDraining }),
     ...(options.releaseId && { releaseId: options.releaseId }),
   });
