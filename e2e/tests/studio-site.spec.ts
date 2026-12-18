@@ -252,6 +252,7 @@ for (const forward of [true, false]) {
           secure: true,
         },
       ]);
+      if (forward) await page.clock.install();
       let reads = 0;
       await page.route("**/*", async (route) => {
         const url = new URL(route.request().url());
@@ -315,24 +316,26 @@ for (const forward of [true, false]) {
         return;
       }
       await expect(side.getByText("Active draft")).toBeVisible();
-      await expect(side.locator(".od-side-designStudio")).toHaveCount(0);
-      await page.keyboard.press("Control+k");
-      await page.getByRole("searchbox").fill("design");
-      await expect(page.getByRole("dialog").getByRole("link")).toHaveCount(0);
-      await page.getByRole("dialog").getByRole("button").click();
       await page.locator("body").dispatchEvent("focus", { bubbles: true });
       await expect.poll(() => reads).toBe(2);
       const retry = side.getByRole("button", { name: "Retry" });
       await expect(retry).toBeVisible();
       await expect(side.getByText("Active draft")).toBeVisible();
       await page.locator("body").dispatchEvent("visibilitychange", { bubbles: true });
+      await page.clock.fastForward(2100);
       await expect(side.getByText("Completed draft")).toBeVisible();
       expect(reads).toBe(3);
-      await page.clock.install();
       await page.clock.fastForward(6000);
       await page.locator("body").dispatchEvent("focus", { bubbles: true });
       await expect(side.getByText("Completed draft")).toHaveCount(0);
       expect(reads).toBe(4);
+      await expect(side.locator(".od-side-designStudio")).toHaveCount(0);
+      await page.keyboard.press("Control+k");
+      await page.getByRole("searchbox").fill("design");
+      await expect(page.getByRole("dialog").getByRole("link")).toHaveCount(0);
+      await page.getByRole("searchbox").fill("draft");
+      await expect(page.getByRole("dialog").getByRole("link")).toHaveCount(0);
+      await page.getByRole("dialog").getByRole("button").click();
       await retry.click();
       await expect(side.getByText("Reverified draft")).toBeVisible();
       await page.locator("body").dispatchEvent("focus", { bubbles: true });
