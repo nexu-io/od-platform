@@ -33,6 +33,7 @@ import {
   isReleaseVersion,
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
+  TEST_MOTION_PARTITION,
 } from "../../registry/motion-delivery.ts";
 import { GAME_FIXTURE_LINK } from "../../registry/game-fixture.ts";
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
@@ -96,10 +97,12 @@ const motionPartition = values["motion-test-partition"];
 const remoteMotion = motionPartition !== undefined;
 const immutable = app !== MOTION_PRODUCT || remoteMotion;
 if (
-  remoteMotion &&
-  (app !== MOTION_PRODUCT ||
-    values.environment !== "test" ||
-    values["game-test-partition"] !== undefined)
+  app === TEST_MOTION_PARTITION ||
+  (remoteMotion &&
+    (app !== MOTION_PRODUCT ||
+      motionPartition !== TEST_MOTION_PARTITION ||
+      values.environment !== "test" ||
+      values["game-test-partition"] !== undefined))
 )
   throw new Error("Motion partition requires Test Motion");
 if (
@@ -138,8 +141,27 @@ async function checkedRelease(artifact: string) {
   return release;
 }
 
+function verifyArtifact(
+  directory: string,
+  release: Awaited<ReturnType<typeof checkedRelease>>,
+  builder?: string,
+) {
+  return verifyReleaseAttestation(
+    directory,
+    app,
+    values.environment,
+    release,
+    builder,
+    motionPartition,
+  );
+}
+
 async function install(root: string, artifact: string) {
+  if (app === MOTION_PRODUCT && (remoteMotion || values.registry)) await registryForRelease();
   const release = await checkedRelease(artifact);
+  const builder = remoteMotion ? required("builder") : undefined;
+  if (builder && (!/^[a-f0-9]{40}$/.test(builder) || release.source !== required("source")))
+    throw new Error("Expected the Test Motion builder and product source");
   const parent = join(root, "releases");
   await mkdir(parent, { recursive: true });
   const staged = await mkdtemp(join(parent, ".install-"));
@@ -153,7 +175,7 @@ async function install(root: string, artifact: string) {
     await copyFile(join(artifact, "release.json"), join(staged, "release.json"));
     const stagedRelease = await checkedRelease(staged);
     if (stagedRelease.version !== release.version) throw new Error("Staged release changed");
-    await verifyReleaseAttestation(staged, app, values.environment, stagedRelease);
+    await verifyArtifact(staged, stagedRelease, builder);
     const installed = releaseDirectory(root, release.version);
     try {
       await rename(staged, installed);
@@ -162,7 +184,7 @@ async function install(root: string, artifact: string) {
       if (code !== "EEXIST" && code !== "ENOTEMPTY") throw error;
       const existing = await checkedRelease(installed);
       if (existing.version !== release.version) throw error;
-      await verifyReleaseAttestation(installed, app, values.environment, existing);
+      await verifyArtifact(installed, existing, builder);
     }
     return release.version;
   } finally {
@@ -266,8 +288,11 @@ async function registryForRelease() {
       (!rehearsal && !matchesSiteRegistry(registry, site))
     )
       throw new Error("OGSD or shared Game release requires the exact Test registry and partition");
-    if (values.table !== undefined || values.region !== undefined)
-      gamePointerApp(app, partition, values.environment, values.table, values.region);
+    if (values.table !== undefined || values.region !== undefined) {
+      if (remoteMotion)
+        motionTestKey(motionPartition, values.environment, values.table, values.region);
+      else gamePointerApp(app, partition, values.environment, values.table, values.region);
+    }
   }
   if (
     values.environment === STAGING_ENV &&
@@ -298,7 +323,7 @@ async function validatedRelease(
   const release = await checkedRelease(directory);
   if (release.version !== version)
     throw new Error("Motion release directory does not match version");
-  await verifyReleaseAttestation(directory, app, values.environment, release, builder);
+  await verifyArtifact(directory, release, builder);
   for (const host of hosts) {
     if (values.environment === STAGING_ENV && release.hostFingerprint !== host.fingerprint)
       throw new Error("Staging release host fingerprint mismatch");
@@ -522,7 +547,13 @@ try {
   switch (action) {
     case "pack":
       console.log(
-        await buildMotionArtifact(required("build"), required("artifact"), required("source"), app),
+        await buildMotionArtifact(
+          required("build"),
+          required("artifact"),
+          required("source"),
+          app,
+          values.environment,
+        ),
       );
       break;
     case "install":

@@ -23,8 +23,9 @@ and switching a deployed pointer each require separate Test rollout coordination
 
 Register the repository, branch and artifact publisher in
 [`test-app-builds.json`](../registry/test-app-builds.json) through review. Each
-additional App needs its own prefix grants and publisher. Keep the existing
-Motion, Design, staging and pinned Game rehearsal producers separate.
+additional App needs its own prefix grants and publisher. For Motion use the
+[Test Motion procedure](#test-motion-archive-rehearsal). Keep Design, staging,
+local Motion and pinned Game rehearsal producers separate.
 
 Dispatch **Build signed fixed Test App** from platform main with `app=game`
 and the reviewed 40-character product commit at the tip of `pilot/mfe`. The
@@ -293,25 +294,30 @@ local stores. Add both `"motionDelivery": "import-map"` and
 Both fields default to absent. The legacy overlay and lane reject the combined
 registry. Keep lane and fixed Test registries, keys and local stores unchanged.
 
-Check the grants in infra/cloud#430 against the actual Test gateway identity
-before use. Stop if any grant is missing.
+Verify the following grants in the Test account (186593931982, us-east-1)
+before use. Stop on missing access or shared write permissions.
 
-- Confirm the cover gateway's service account uses the archive reader covered
-  by `od_gateway_assets_fixed_reader` and can read `app-releases/test/motion/*`.
-  If the role differs, have infra verify its equivalent grant first.
-- Verify DynamoDB `LeadingKeys` includes `test#motion-mount-shared-test` for
-  the Test pointer reader and the separate pointer publisher. Confirm the
-  reader can get current state and the publisher can read state and audit
-  and transact both writes. Preserve the separate Game key and grants.
+- The cover gateway archive reader needs `s3:GetObject` on
+  `refly-test-od-gateway-assets-186593931982/app-releases/test/motion/*`.
+  The temporary `refly-test-od-motion-artifact-publisher` needs only
+  `s3:PutObject` with `If-None-Match: *` and `s3:GetObject` for read-back
+  on this same prefix. Exclude Game writes, overwrite and delete.
+- On `refly-test-od-release-pointers`, allow the gateway pointer reader
+  consistent `dynamodb:GetItem` for `test#motion-mount-shared-test` in
+  addition to its existing Game read. Grant the temporary
+  `refly-test-od-motion-pointer-publisher` only this Motion leading key
+  for `dynamodb:GetItem`, `dynamodb:Query` and transactional
+  `dynamodb:PutItem` on current and audit rows. Exclude this key from
+  the Game publisher's writes. Neither publisher needs the other's role.
 
-Retain two approved `motion-independent-release` artifacts attested by
-platform main `ci.yml`, each with its platform builder and pinned Motion SHA.
-Use their `motion-release` directories. The generic Test App builder does not
-produce these. Verify the remote-capable gateway digest, matching host
-descriptors and all serving shell files. The dedicated Test Motion publisher
-`refly-test-od-motion-artifact-publisher` needs conditional creation and
-read-back only under `app-releases/test/motion/`. Verify grants with infra
-before use. Stop if the identity or authorizations are missing.
+Dispatch **Build signed fixed Test App** on platform main with `app=motion`
+and the reviewed tip of `nexu-io/openmotion` branch `pilot/mfe`. The read-only
+job builds and tests the package and composes the ESM distribution. The signing
+job packs it, checks the startup graph and attests the descriptor. Retain
+`app-release` and both SHAs at each approved tip before advancing the branch.
+A historical SHA cannot be dispatched after the tip moves. The legacy
+`ci.yml` descriptor cannot be used for this partition. Verify the remote-capable
+gateway digest, matching host descriptors and all serving shell files.
 
 Run install and archive once per artifact in a private Motion store. Save
 the two returned digests as `PREVIOUS` and `NEXT`.
@@ -323,8 +329,9 @@ scope=(--app motion --environment test --store "$STORE")
 site=("${scope[@]}" --registry "$REGISTRY" --motion-test-partition motion-mount-shared-test)
 hosts=(--host "$SHELL_A" --host "$SHELL_B")
 ddb=(--table refly-test-od-release-pointers --region us-east-1)
-version=$(node "$cli" install "${scope[@]}" --artifact "$ARTIFACT")
-node "$cli" archive "${site[@]}" "${hosts[@]}" --source "$PRODUCT_SHA" --builder "$PLATFORM_SHA" --to "$version"
+build=(--source "$PRODUCT_SHA" --builder "$PLATFORM_SHA")
+version=$(node "$cli" install "${site[@]}" "${build[@]}" --artifact "$ARTIFACT")
+node "$cli" archive "${site[@]}" "${hosts[@]}" "${build[@]}" --to "$version"
 ```
 
 Verify read-back and receipts for both graphs. Switch to the separately

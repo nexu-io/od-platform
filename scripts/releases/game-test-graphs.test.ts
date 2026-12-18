@@ -1,3 +1,4 @@
+import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../registry/motion-delivery.ts";
 import { randomUUID } from "node:crypto";
 import { ogsdOrigin, ogsdBase } from "../../registry/ogsd-game.ts";
 import { mountedReader } from "../../apps/gateway/src/game-mount.ts";
@@ -478,7 +479,13 @@ function replaceOption(args: string[], flag: string, value?: string) {
   return args.toSpliced(index, 2, ...(value === undefined ? [] : [flag, value]));
 }
 
-async function rejectMutableTargets(run: (args: string[]) => Promise<unknown>, args: string[]) {
+async function rejectMotionTargets(
+  run: (args: string[], overrides?: object) => Promise<unknown>,
+  args: string[],
+) {
+  await expect(run(args, { FIXTURE_SIGNER: "ci" })).rejects.toMatchObject({
+    stderr: expect.stringContaining("provenance verification failed"),
+  });
   for (const invalid of [
     replaceOption(args, "--to", "b4"),
     replaceOption(args, "--fallback", "b4"),
@@ -489,7 +496,8 @@ async function rejectMutableTargets(run: (args: string[]) => Promise<unknown>, a
     });
 }
 
-async function pointerFixture(root: string, workflow: string) {
+async function pointerFixture(root: string, product = "game") {
+  let conflict = false;
   const operations: string[] = [];
   const transactions: string[] = [];
   let current: unknown;
@@ -504,6 +512,16 @@ async function pointerFixture(root: string, workflow: string) {
     });
     req.on("end", () => {
       if (operation === "TransactWriteItems") {
+        if (conflict) {
+          res.writeHead(400, { "Content-Type": "application/x-amz-json-1.0" });
+          res.end(
+            JSON.stringify({
+              __type: "TransactionCanceledException",
+              CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+            }),
+          );
+          return;
+        }
         transactions.push(payload);
         const [record, entry] = JSON.parse(payload).TransactItems;
         current = record.Put.Item;
@@ -526,16 +544,25 @@ async function pointerFixture(root: string, workflow: string) {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing local DynamoDB endpoint");
   const env = archiveEnvironment(root, {
-    FIXTURE_SIGNER: workflow,
-    FIXTURE_ROLE: publisher.replace("game-artifact", "release-pointers"),
+    FIXTURE_SIGNER: "build-test-app",
+    FIXTURE_ROLE: publisher.replace(
+      "game-artifact",
+      product === MOTION_PRODUCT ? "motion-pointer" : "release-pointers",
+    ),
     AWS_ENDPOINT_URL_DYNAMODB: "http://127.0.0.1:" + address.port,
   });
-  const run = (command: string[]) =>
-    promisify(execFile)(process.execPath, command, { env, timeout: 5000 });
+  const run = (command: string[], overrides = {}) =>
+    promisify(execFile)(process.execPath, command, {
+      env: { ...env, ...overrides },
+      timeout: 5000,
+    });
   return {
     run,
     operations,
     transactions,
+    conflict() {
+      conflict = true;
+    },
     [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
   };
 }
@@ -547,12 +574,10 @@ async function checkDynamoReceipts(
   recover: () => string,
   status: string[],
   expectedApp: string,
-  { product, workflow, next }: { product: string; workflow: string; next?: string } = {
-    product: "game",
-    workflow: "build-test-app",
-  },
+  next?: string,
 ) {
-  await using fixture = await pointerFixture(root, workflow);
+  const product = expectedApp === TEST_MOTION_PARTITION ? MOTION_PRODUCT : "game";
+  await using fixture = await pointerFixture(root, product);
   const { run, operations, transactions } = fixture;
   const activate = () => run(args);
   const { stdout } = await run(status);
@@ -571,16 +596,19 @@ async function checkDynamoReceipts(
   });
   expect(operations).toEqual(["GetItem", "GetItem"]);
   expect(recover()).toBe(previous.version);
-  if (next) await rejectMutableTargets(run, args);
+  if (next) await rejectMotionTargets(run, args);
   expect(transactions).toHaveLength(0);
   operations.length = 0;
   await activate();
   expect(operations).toEqual(["GetItem", "GetItem", "TransactWriteItems"]);
   expect(transactions).toHaveLength(1);
-  const keys = JSON.parse(transactions[0]!).TransactItems.map(
-    ({ Put }: { Put: { Item: { pk: { S: string } } } }) => Put.Item.pk.S,
-  );
-  expect(keys).toEqual(["test#" + expectedApp, "test#" + expectedApp]);
+  const assertKeys = (transaction: string) => {
+    const keys = JSON.parse(transaction).TransactItems.map(
+      ({ Put }: { Put: { Item: { pk: { S: string } } } }) => Put.Item.pk.S,
+    );
+    expect(keys).toEqual(["test#" + expectedApp, "test#" + expectedApp]);
+  };
+  assertKeys(transactions[0]!);
   if (!next) return;
   let stable = previous.version;
   for (const [generation, version] of [previous.version, next, previous.version].entries()) {
@@ -599,7 +627,18 @@ async function checkDynamoReceipts(
     expect(pointer.audit).toHaveLength(generation + 1);
     stable = version;
   }
+  const unchanged = (await run(status)).stdout;
+  const stale = { stderr: expect.stringContaining("Release pointer changed") };
+  await expect(activate()).rejects.toMatchObject(stale);
+  const update = replaceOption(args, "--expect-generation", "3");
+  await expect(run(replaceOption(update, "--expect", next))).rejects.toMatchObject(stale);
+  fixture.conflict();
+  await expect(
+    run(replaceOption(replaceOption(update, "--expect", stable), "--to", next)),
+  ).rejects.toMatchObject(stale);
+  expect((await run(status)).stdout).toBe(unchanged);
   expect(transactions).toHaveLength(3);
+  for (const transaction of transactions.slice(1)) assertKeys(transaction);
 }
 
 it.each(["index.html", "assets/app.d.ts", "assets/export.xml", "file.unknownextension"])(
@@ -659,7 +698,7 @@ async function motionCli(root: string) {
   const store = join(root, "motion");
   const shell = join(root, "shell");
   await documentHost(shell);
-  const graph = await writeArtifact(join(store, "releases"), body);
+  const graph = await writeArtifact(join(root, "input"), body);
   const registryFile = join(root, "registry.json");
   const key = "motion-mount-shared-test";
   const registry = {
@@ -703,8 +742,21 @@ async function motionCli(root: string) {
   const exec = fakeArchive(root);
   const role = {
     FIXTURE_ROLE: publisher.replace("game-artifact", "motion-artifact"),
-    FIXTURE_SIGNER: "ci",
+    FIXTURE_SIGNER: "build-test-app",
   };
+  const installMotion = (artifact = graph, revision = body.source, overrides = {}) =>
+    exec({ ...role, ...overrides }, [
+      cli,
+      "install",
+      ...scope,
+      ...partition,
+      "--artifact",
+      artifact.artifactDir,
+      "--builder",
+      source,
+      "--source",
+      revision,
+    ]);
   const publish = (overrides = {}) => exec({ ...role, ...overrides }, [...archive, ...partition]);
   const target = [
     ...scope,
@@ -741,6 +793,7 @@ async function motionCli(root: string) {
     role,
     archive,
     partition,
+    installMotion,
     publish,
     status,
     activate,
@@ -753,11 +806,33 @@ async function motionCli(root: string) {
 it("rejects Test Motion archive and pointer scope mismatches", async () => {
   using temp = tempDirectory("test-motion-scope-");
   const root = temp.path;
-  const { registryFile, registry, exec, role, archive, partition, publish, status, activate } =
-    await motionCli(root);
+  const {
+    registryFile,
+    registry,
+    exec,
+    role,
+    archive,
+    partition,
+    publish,
+    status,
+    activate,
+    installMotion,
+    graph,
+    store,
+  } = await motionCli(root);
+  for (const invalid of [
+    { FIXTURE_SIGNER: "ci" },
+    { FIXTURE_ATTESTATION: "unsigned" },
+    { FIXTURE_SOURCE: "b".repeat(40) },
+  ])
+    expect(installMotion(graph, body.source, invalid).stderr).toContain("provenance");
+  expect(installMotion(graph, "c".repeat(40)).stderr).toContain("product source");
+  expect(existsSync(join(store, "releases", graph.version))).toBe(false);
+  expect(installMotion().stdout.trim()).toBe(graph.version);
   expect(exec(role, archive).status).toBe(1);
   expect(publish({ FIXTURE_ROLE: publisher }).stderr).toContain("dedicated Test publisher");
-  expect(publish({ FIXTURE_SIGNER: "build-test-app" }).stderr).toContain("provenance");
+  expect(publish({ FIXTURE_SIGNER: "ci" }).stderr).toContain("provenance");
+  expect(publish({ FIXTURE_SOURCE: "b".repeat(40) }).stderr).toContain("provenance");
   await writeJson(registryFile, { ...registry, motionTestPartition: undefined });
   expect(publish().stderr).toContain("registry partition");
   expect(existsSync(join(root, "calls"))).toBe(false);
@@ -776,17 +851,28 @@ it("rejects Test Motion archive and pointer scope mismatches", async () => {
     expect(exec(isolated, invalid).stderr).toContain("Invalid Test Motion pointer");
   for (const invalid of [
     replaceOption(status, "--environment", "prod"),
+    replaceOption(status, "--motion-test-partition", overlay.partition),
+    replaceOption(
+      replaceOption(status, "--motion-test-partition"),
+      "--app",
+      registry.motionTestPartition,
+    ),
     [...status, "--game-test-partition", overlay.partition],
   ])
     expect(exec(isolated, invalid).stderr).toContain("Motion partition requires Test Motion");
   expect(exec(isolated, activate).stderr).toContain("dedicated Test publisher");
+  const gameWriter = publisher.replace("game-artifact", "release-pointers");
+  expect(exec({ ...isolated, FIXTURE_ROLE: gameWriter }, activate).stderr).toContain(
+    "motion-pointer-publisher",
+  );
 }, 30000);
 
-it("archives main CI Motion and checks hosts through the isolated pointer round trip", async () => {
+it("installs and archives two signed Test Motion builds, rolls back and rejects conflicts", async () => {
   using temp = tempDirectory("test-motion-publish-");
   const root = temp.path;
-  const { exec, role, archive, partition, publish, status, activate, graph, store, key } =
+  const { exec, role, archive, partition, publish, status, activate, graph, installMotion, key } =
     await motionCli(root);
+  expect(installMotion().stdout.trim()).toBe(graph.version);
   const recover = () => publish().stdout.trim();
   expect(recover()).toBe(graph.version);
   const prefix = join(root, "app-releases/test/motion", graph.version);
@@ -795,18 +881,15 @@ it("archives main CI Motion and checks hosts through the isolated pointer round 
   });
   expect(digest(readFileSync(join(prefix, "files/App.js")))).toBe(body.files["App.js"]);
   const revision = "b".repeat(40);
-  const next = await writeArtifact(join(store, "releases"), { ...body, source: revision });
+  const next = await writeArtifact(join(root, "input"), { ...body, source: revision });
+  expect(installMotion(next, revision).stdout.trim()).toBe(next.version);
   const secondArchive = replaceOption(
     replaceOption(archive, "--source", revision),
     "--to",
     next.version,
   );
   expect(exec(role, [...secondArchive, ...partition]).stdout.trim()).toBe(next.version);
-  await checkDynamoReceipts(root, activate, graph, recover, status, key, {
-    product: "motion",
-    workflow: "ci",
-    next: next.version,
-  });
+  await checkDynamoReceipts(root, activate, graph, recover, status, key, next.version);
 }, 30000);
 
 async function laneRotation(root: string) {
@@ -816,7 +899,7 @@ async function laneRotation(root: string) {
   await documentHost(join(root, "second"));
   const descriptor = readFileSync(join(store, "releases", version, "release.json"));
   writeFileSync(join(store, "test-" + version + ".sha256"), digest(descriptor));
-  const fixture = await pointerFixture(root, "build-test-app");
+  const fixture = await pointerFixture(root);
   const { transactions } = fixture;
   const lane = [
     ...scope,

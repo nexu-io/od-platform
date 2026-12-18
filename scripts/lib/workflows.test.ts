@@ -357,6 +357,14 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(build).toContain('node "packages/$APP/build/install-hosted.mjs"');
   expect(build).toContain('npm run "build:$APP:hosted"');
   expect(build).toContain("include-hidden-files: true");
+  const { motion } = JSON.parse(readFileSync("registry/test-app-builds.json", "utf8"));
+  expect(motion).toMatchObject({ repository: "nexu-io/openmotion", branch: "pilot/mfe" });
+  expect(build).toMatch(
+    /if \[\[ "\$APP" == motion \]\]; then[^]*npm ci[^]*npm run build:motion[^]*npm run test:motion[^]*pnpm install --frozen-lockfile[^]*compose:motion --motion-dir product --mode distribution --source "\$SOURCE"[^]*--artifact product\/packages\/motion\/out\/hosted\/dist/,
+  );
+  expect(attest).toMatch(
+    /--environment test[^]*check-motion-startup\.ts[^]*actions\/attest-build-provenance@/,
+  );
   expect(attest).toContain("needs: build");
   expect(attest).toContain("github.event_name == 'workflow_dispatch'");
   expect(attest).toContain("build-test-app.yml@refs/heads/main");

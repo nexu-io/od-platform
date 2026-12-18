@@ -14,6 +14,7 @@ import {
   STAGING_SHELL_PUBLISHER,
   STAGING_REGION,
 } from "../registry/staging-release.ts";
+import { buildMotionArtifact } from "./lib/motion-artifact.ts";
 import { composeMotion } from "./compose-motion.ts";
 import { shellAssetHashes, fileSha256 } from "./lib/gateway-inventory.ts";
 import { sha256, readSymbolManifest } from "./lib/symbol-manifest.ts";
@@ -468,6 +469,37 @@ it("stages an artifact-only release explicitly without building a host", () => {
     version: string;
   };
   expect(readSymbolManifest(remoteSymbolsDir).release.digest).toBe(release.version);
+}, 30_000);
+
+it("hands off only public ESM and Vite metadata for Test Motion signing", async () => {
+  using dir = tempDirectory("compose-motion-test-");
+  const { tarball } = fixtureTarball(dir.path, true, true);
+  const dist = join(dir.path, "distribution");
+  const source = "a".repeat(40);
+  const outDir = join(dir.path, "shell");
+  composeMotion({
+    tarball,
+    outDir,
+    artifact: dist,
+    mode: "distribution",
+    source,
+    remoteSymbolsDir: join(dir.path, "symbols"),
+    buildDependencies: false,
+  });
+  expect(existsSync(outDir)).toBe(false);
+  expect(existsSync(join(dist, "release.json"))).toBe(false);
+  const release = join(dir.path, "release");
+  const version = await buildMotionArtifact(dist, release, source, "motion", "test");
+  expect(JSON.parse(readFileSync(join(release, "release.json"), "utf8"))).toMatchObject({
+    version,
+    source,
+    manifest: { name: "motion" },
+  });
+  expect(existsSync(join(release, "files", ".vite"))).toBe(false);
+  writeFileSync(join(dist, "index.html"), "unservable");
+  await expect(
+    buildMotionArtifact(dist, join(dir.path, "bad"), source, "motion", "test"),
+  ).rejects.toThrow("Unsupported Test App asset");
 }, 30_000);
 
 const assumed = (arn: string) =>

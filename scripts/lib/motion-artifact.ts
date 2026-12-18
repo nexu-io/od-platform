@@ -81,6 +81,7 @@ export async function buildMotionArtifact(
   target: string,
   source: string,
   app: string = MOTION_PRODUCT,
+  environment?: string,
 ) {
   const chunks = (await readJson(join(build, ".vite/manifest.json"))) as Record<string, Chunk>;
   const { shared, manifest } = (await readJson(join(build, ".vite", app + ".json"))) as {
@@ -129,7 +130,8 @@ export async function buildMotionArtifact(
   };
   const release = readMotionRelease({ ...body, version: digest(JSON.stringify(body)) }, app);
   const metadata = JSON.stringify(release, null, 2) + "\n";
-  if (Object.hasOwn(testApps, app)) validateArchiveBuild(release, Buffer.byteLength(metadata));
+  if (Object.hasOwn(testApps, app) && (app !== MOTION_PRODUCT || environment === "test"))
+    validateArchiveBuild(release, Buffer.byteLength(metadata));
   await mkdir(target);
   const files = join(target, "files");
   await mkdir(files);
