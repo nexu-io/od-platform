@@ -44,7 +44,11 @@ test("sidebar filters disabled products and restores desktop collapse", async ({
   await expect(side.getByText("HOT")).toBeVisible();
   await expect(side.getByText("Nano Banana 3")).toBeVisible();
   await expect(side.getByText("HappyWan")).toBeVisible();
+  const body = page.locator(".od-frame__main");
+  const full = page.viewportSize()!.width;
+  await expect(body).toHaveCSS("width", full - 232 + "px");
   await side.getByLabel("Collapse sidebar").click();
+  await expect(body).toHaveCSS("width", full + "px");
   await page.reload();
   await page.getByLabel("Open sidebar").click();
   await side.getByLabel("Search menus and tasks").click();
@@ -86,6 +90,7 @@ test("sidebar narrow drawer expands studios, closes on Escape and changes langua
   await expect(drawer.getByText("Game Studio")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
+  await expect(open).toBeFocused();
   await open.click();
   await drawer.getByRole("button", { name: "Account menu" }).click();
   await drawer.getByRole("button", { name: /Language/ }).click();
@@ -107,19 +112,54 @@ test("local Apps destinations run the leave guard and never accept an arbitrary 
         sidebar: {
           frames: ["alpha"],
           appsLinks: true,
-          items: { create: "/agent", library: "/untrusted" },
+          items: { create: "/agent", library: "/untrusted", image: "/create/text-to-image" },
         },
       },
     });
   });
-  await page.route("https://apps.open-design.ai/**", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<main>Apps fixture</main>" }),
-  );
   await page.goto("/alpha/editor");
   const side = page.locator(".od-side");
   await expect(side.locator(".od-side-library")).toHaveCount(0);
   await page.getByLabel("Draft").fill("kept");
   await expect(page.getByTestId("alpha-dirty")).toHaveText("unsaved · guarded");
-  await side.locator(".od-side-create").click();
+  await page.evaluate(() =>
+    history.pushState(history.state, "", "/alpha/create/image-edit?model=local-only"),
+  );
+  const image = side.locator(".od-side-image");
+  const destination = "https://apps.open-design.ai/create/image-edit?entry=workspace";
+  await expect(image).toHaveAttribute("href", destination);
+  await page
+    .context()
+    .route("https://apps.open-design.ai/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<main>Apps fixture</main>" }),
+    );
+  const popup = page.context().waitForEvent("page", { timeout: 5000 });
+  await image.click({ modifiers: ["ControlOrMeta"] });
+  const opened = await popup;
+  await expect(opened).toHaveURL(destination);
+  await opened.close();
+  await expect(page.getByLabel("Draft")).toHaveValue("kept");
+  await image.click();
+  await expect(page).toHaveURL(destination);
   await expect(page.getByRole("main")).toHaveText("Apps fixture");
+});
+
+test("sidebar restores focus after programmatic navigation, Back and Forward", async ({ page }) => {
+  await enable(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/alpha/explore");
+  const open = page.getByLabel("Open sidebar");
+  const drawer = page.locator(".od-side-drawer");
+  for (const navigate of [
+    () => page.evaluate(() => history.pushState(history.state, "", "?scene=image")),
+    () => page.goBack(),
+    () => page.goForward(),
+    () => page.evaluate(() => history.replaceState(history.state, "", "#details")),
+  ]) {
+    await open.click();
+    await expect(drawer).toBeVisible();
+    await navigate();
+    await expect(drawer).toBeHidden();
+    await expect(open).toBeFocused();
+  }
 });

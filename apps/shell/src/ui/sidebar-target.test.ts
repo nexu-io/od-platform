@@ -29,3 +29,54 @@ it("preserves matching media scenes and models without carrying arbitrary parame
     ),
   ).toBe("/audio/speech?model=sample");
 });
+
+it.each(["music", "speech", "sfx", "voice-clone", "voice-changer", "dubbing", "stems"])(
+  "keeps the Audio tab %s on a mounted route",
+  (tab) => {
+    const current = new URL(
+      "https://local.invalid/studio/motion/audio/" + tab + "?model=sound&draft=local",
+    );
+    expect(sidebarTarget("audio", "/studio/audio/music", "drawer", current)).toBe(
+      "/studio/audio/" + tab + "?model=sound",
+    );
+  },
+);
+
+import { appsHref, appsPages, isAppsExit } from "../../../../registry/local-sidebar.ts";
+import { scenes } from "../../../../registry/sidebar-media.ts";
+
+it("accepts exactly the media scene exits and strips local model IDs", () => {
+  for (const key of ["image", "video", "audio"] as const) {
+    for (const scene of scenes[key]) {
+      const path = (key === "audio" ? "/audio/" : "/create/") + scene;
+      const current = new URL("https://local.invalid/design" + path + "?model=internal/id");
+      for (const layout of ["desktop", "drawer"] as const) {
+        const target = sidebarTarget(key, appsHref(appsPages[key]!), layout, current);
+        expect(target).toBe(
+          appsHref(path + (key !== "audio" && layout === "desktop" ? "?entry=workspace" : "")),
+        );
+        expect(isAppsExit(target)).toBe(true);
+      }
+    }
+  }
+  const local = new URL("https://local.invalid/design/create/image-edit?model=nano-banana-3-lite");
+  const target = sidebarTarget("image", appsHref(appsPages.image!), "desktop", local);
+  expect(target).toBe(appsHref("/create/image-edit?entry=workspace&model=nano-banana-3-lite"));
+  expect(isAppsExit(target)).toBe(true);
+});
+it.each([
+  "/create/unknown",
+  "/audio/music?entry=workspace",
+  "/create/image-edit?model=private",
+  "/create/image-edit?entry=workspace&entry=workspace",
+  "/create/image-edit?returnTo=private",
+  "/explore#draft",
+  "/agent?mode=game",
+  "/agent?mode=motion&user=one",
+  "/assets?model=nano-banana-3-lite",
+  "/create/../agent",
+  "/audio/sfx?model=nano-banana-3-lite",
+  "/audio/voice-changer/extra",
+])("denies an unlisted Apps exit %s", (path) => {
+  expect(isAppsExit(appsHref(path))).toBe(false);
+});

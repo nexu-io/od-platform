@@ -10,6 +10,7 @@ import {
 import icons from "./icons.json" with { type: "json" };
 import messages from "./messages.json" with { type: "json" };
 
+const communityIcons: Record<string, string> = { "zh-CN": "od-side-Feishu" };
 const studios = ["gameStudio", "motionStudio", "designStudio"] as const;
 const drawerStudios = [
   "gameStudio",
@@ -42,6 +43,7 @@ type Props = {
   locale: string;
   items: Partial<Record<Item, string>>;
   current?: Item | undefined;
+  routeKey?: string;
   Link: ComponentType<LinkProps>;
   home: string;
   taskHome?: string | undefined;
@@ -208,6 +210,7 @@ export function Sidebar({
   Link,
   items,
   current,
+  routeKey,
   account,
   tasks,
   home,
@@ -238,6 +241,11 @@ export function Sidebar({
   const drawer = useRef<HTMLDialogElement>(null);
   const feedbackDialog = useRef<HTMLDialogElement>(null);
   const finder = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    finder.current?.close();
+    feedbackDialog.current?.close();
+    drawer.current?.close();
+  }, [routeKey]);
   function toggle(value: boolean) {
     if (narrow) {
       if (value) drawer.current?.showModal();
@@ -331,6 +339,14 @@ export function Sidebar({
       </>
     );
   const Tasks = typeof tasks === "function" ? tasks : null;
+  const pinned = results?.filter((task) => task.pinned);
+  const recent = results?.filter((task) => !task.pinned);
+  const taskRow = (task: NonNullable<Props["results"]>[number]) => (
+    <Link to={task.to} key={task.to} className="od-side-row" onNavigate={close}>
+      <span className="od-side-label">{task.title}</span>
+      {task.running && <span aria-hidden="true">●</span>}
+    </Link>
+  );
   const side = (
     <aside className="od-side" inert={!narrow && !open} aria-label={labels.navigation}>
       <div className="od-side-head">
@@ -407,29 +423,31 @@ export function Sidebar({
           <TaskGroups close={close} labels={labels} />
         ) : (
           tasks !== undefined && (
-            <section>
-              {taskHome ? (
-                <Link to={taskHome} className="od-side-row" onNavigate={close}>
-                  {labels.tasks}
-                  <Icon name="external" />
-                </Link>
-              ) : (
-                <h2>{labels.tasks}</h2>
+            <>
+              {!taskHome && !!pinned?.length && (
+                <section aria-label={labels.pinned}>
+                  <h2>{labels.pinned}</h2>
+                  {pinned.map(taskRow)}
+                </section>
               )}
-              {taskHome ? null : results?.length ? (
-                results.map((task) => (
-                  <Link to={task.to} key={task.to} className="od-side-row" onNavigate={close}>
-                    {task.pinned && <span aria-hidden="true">★</span>}
-                    <span className="od-side-label">{task.title}</span>
-                    {task.running && <span aria-hidden="true">●</span>}
+              <section aria-label={labels.tasks}>
+                {taskHome ? (
+                  <Link to={taskHome} className="od-side-row" onNavigate={close}>
+                    {labels.tasks}
+                    <Icon name="external" />
                   </Link>
-                ))
-              ) : Tasks ? (
-                <Tasks close={close} empty={labels.empty} />
-              ) : (
-                typeof tasks !== "function" && (tasks ?? <p>{labels.empty}</p>)
-              )}
-            </section>
+                ) : (
+                  <>
+                    <h2>{labels.tasks}</h2>
+                    {recent?.map(taskRow)}
+                    {Tasks
+                      ? !results?.length && <Tasks close={close} empty={labels.empty} />
+                      : typeof tasks !== "function" &&
+                        (tasks ?? (!results?.length && <p>{labels.empty}</p>))}
+                  </>
+                )}
+              </section>
+            </>
           )
         )}
       </div>
@@ -460,7 +478,7 @@ export function Sidebar({
                 aria-label={id === "github" ? "GitHub" : labels.community}
               >
                 {id === "community" ? (
-                  <span className={"od-side-" + labels.community} />
+                  <span className={communityIcons[locale] ?? "od-side-Discord"} />
                 ) : (
                   <Icon name={id} />
                 )}

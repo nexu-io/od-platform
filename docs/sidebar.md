@@ -20,11 +20,11 @@ Use canonical product paths without query strings, escapes or fragments. The she
 
 The shell sets `data-od-site-sidebar="true"` on the root passed to `mount(el, ctx)` **before** calling the product. With the marker, omit duplicate global navigation and header slots. The shell waits for content, without waiting for slots. The marker is absent otherwise. No SDK change is required. Keep product links and leave guards on the existing bridge. The shell uses ShellLink and its normal session, preferences, pricing and account actions.
 
-The brand returns to Explore when enabled. Explore, Image and Video add `entry=workspace` on desktop. The host resolver accepts a known media scene and a bounded model ID from the current URL. It discards unrelated parameters. The desktop Studios list contains Game, Motion and Design. The drawer replaces Design with `cinema`, `shorts`, `marketing` and `explainer`. Missing keys hide entries. Settings include Help and, when a model service is configured, Models. Ultra annual and unknown-cycle Ultra accounts hide the upgrade card. Monthly Ultra stays eligible.
+The brand returns to Explore when enabled. Explore, Image and Video add `entry=workspace` on desktop. The host resolver accepts a known media scene and a bounded model ID from the current URL. Audio accepts music, sfx, speech, voice-clone, voice-changer, dubbing and stems. Some tabs only show previews in Game. It discards unrelated parameters. The desktop Studios list contains Game, Motion and Design. The drawer replaces Design with `cinema`, `shorts`, `marketing` and `explainer`. Missing keys hide entries. Settings include Help and, when a model service is configured, Models. Ultra annual and unknown-cycle Ultra accounts hide the upgrade card. Monthly Ultra stays eligible.
 
 ## Local development
 
-With the localDesign composition from #373, rebuild dev-runtime and run the Design platform launcher. Open `/design`. Set the gateway option `sidebar: false` to opt out or supply a custom preset. The default preset in `registry/local-sidebar.ts` enables `appsLinks` for the exact Apps pages in that registry. Local Design stays on `/design?mode=design&scene=prototype`. The mounted app decides how to consume those hints. The session backend does not register a Motion UI. Motion opens Apps Agent in Motion mode. Other site destinations also leave for Apps through the shell leave guard. No local credentials or project query are copied. Local sessions and Apps sessions are independent. Signed-in Tasks links to Apps Agent for history. The local shell never reads private cloud history. A custom registry without `appsLinks` exposes only enabled local products.
+With the localDesign composition from #373, rebuild dev-runtime and run the Design platform launcher. Open `/design`. Set the gateway option `sidebar: false` to opt out or supply a custom preset. The default preset in `registry/local-sidebar.ts` enables `appsLinks` for the exact Apps pages in that registry. Local Design stays on `/design?mode=design&scene=prototype`. The mounted app decides how to consume those hints. The session backend does not register a Motion UI. Motion opens Apps Agent in Motion mode. Other site destinations also leave for Apps through the shell leave guard. The resolver and exit guard share the exact scene list in `registry/sidebar-media.ts`. Only the public `nano-banana-3-lite` model from Game shared/signup-grant.ts can cross origins for text-to-image and image-edit. Drop all other model identifiers. The guard rejects unlisted or repeated parameters and fragments. No local credentials or project query are copied. Local sessions and Apps sessions are independent. Signed-in Tasks links to Apps Agent for history. The local shell never reads private cloud history. A custom registry without `appsLinks` exposes only enabled local products.
 
 ## Game integration and release
 
@@ -43,6 +43,7 @@ import "@opendesignai/sidebar/sidebar.css";
   home="/explore"
   locale={locale}
   current={activeItem}
+  routeKey={currentPage.href}
   items={enabledPaths}
   directories={{
     desktop: ["gameStudio", "motionStudio", "designStudio"],
@@ -63,6 +64,41 @@ import "@opendesignai/sidebar/sidebar.css";
 ```
 
 Use workspacePageRouting for `/agent?mode=motion`, `/agent?mode=design&scene=prototype` and the current scene, audio tab and model. WorkspaceSearch receives `close`. AgentTaskGroups receives `close` and `labels` and owns both pinned and recent headings. Keep AgentTasksContext for status, mutations, diskless filtering and account isolation. The entire upgrade card replaces the default offer. The feedback callback opens Game's own modal. The shell's optional HTTPS feedback link opens a dialog with a link to the configured form. Inject a public Chinese community destination with `communityzhCN` and Discord with `community`. Keep invitation credentials out of source and public registries. Emit one navigation event per activation and preserve Game's Library events in the adapter. The shell uses the existing ui_click schema with creative_nav and nav_layout=sidebar.
+
+### Standalone layout
+
+Place the Sidebar fragment and a sibling `main` directly inside `.workspace`. Pass the committed pathname, search and hash as `routeKey` on every navigation, including Back and Forward. The dialog closes and native focus returns to its opener. The host owns the grid because an inert rail retains its width for animation.
+
+```css
+.workspace {
+  display: grid;
+  height: 100dvh;
+  overflow: hidden;
+  grid-template-columns: 0 minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.workspace:has(> .od-side:not([inert])) {
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+.workspace > .od-side {
+  grid-area: 1 / 1 / 3 / 2;
+}
+.workspace > .od-side-bar {
+  grid-area: 1 / 2;
+}
+.workspace > main {
+  grid-area: 2 / 2;
+  min-width: 0;
+  overflow: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace {
+    transition: grid-template-columns 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+```
+
+At 1440px, verify a 1208px main area when open and 1440px when collapsed. At 767px and below the drawer overlays the full-width main area. Check programmatic navigation, browser history and Escape with keyboard focus on the opener.
 
 | New preference  | Legacy same-origin key                  | Default   |
 | --------------- | --------------------------------------- | --------- |

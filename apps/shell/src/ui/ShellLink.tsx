@@ -27,6 +27,7 @@ export function ShellLink(props: {
   return (
     <a
       href={exit ?? props.to}
+      referrerPolicy={sidebar?.appsLinks && isAppsExit(props.to) ? "no-referrer" : undefined}
       className={props.className}
       aria-current={props.current ? "page" : undefined}
       data-menu-row={props["data-menu-row"]}

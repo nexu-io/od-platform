@@ -137,6 +137,7 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
       locale={locale}
       Link={ShellLink}
       current={active}
+      routeKey={current.href}
       home={items.explore ?? items.motionStudio ?? items.designStudio ?? "/"}
       resolve={(key, path, layout) => sidebarTarget(key, path, layout, current)}
       onSelect={({ key, trigger, nav_layout }) => {
