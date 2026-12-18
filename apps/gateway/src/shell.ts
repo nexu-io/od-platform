@@ -31,7 +31,7 @@ import { laneCookies } from "./lane-cookies.ts";
 import { renderDocument } from "./document-startup.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import { withImportMapHash, type MotionStartupReader } from "./motion-document.ts";
-import type { ReleaseAudience } from "./pointers/model.ts";
+import type { DocumentAudience } from "./pointers/model.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import type { PublishedRegistry } from "./registry.ts";
 import { withReleaseMeta } from "./release.ts";
@@ -55,7 +55,33 @@ interface ShellOptions extends Partial<ShellHeaders> {
   assetArchive?: AssetArchive | undefined;
   releaseId?: string | undefined;
   requirePointer?: boolean;
-  releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
+  releaseAudience?: (request: Request) => Promise<DocumentAudience | undefined>;
+}
+
+export function documentAudience(
+  releaseAudience: NonNullable<ShellOptions["releaseAudience"]>,
+  audienceRequests: WeakMap<Request, Request>,
+) {
+  return async (request: Request) => {
+    const original = audienceRequests.get(request);
+    if (!original) return;
+    const deadline = AbortSignal.timeout(1_500);
+    try {
+      return await Promise.race([
+        releaseAudience(
+          new Request(original, {
+            signal: AbortSignal.any([request.signal, deadline]),
+          }),
+        ),
+        new Promise<undefined>((resolve) =>
+          deadline.addEventListener("abort", () => resolve(undefined), { once: true }),
+        ),
+      ]);
+    } catch {
+      console.warn("od-platform gateway: release audience unavailable");
+      return undefined;
+    }
+  };
 }
 
 const RESERVED_PATH =
@@ -213,7 +239,7 @@ export function serveShell<E extends Env>(
         readFile(file.real, "utf8"),
         notFound ? undefined : campaigns(),
       ]);
-      let audience: Promise<ReleaseAudience | undefined> | undefined;
+      let audience: Promise<DocumentAudience | undefined> | undefined;
       rendered = await renderDocument(
         html,
         registry,

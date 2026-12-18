@@ -1293,23 +1293,19 @@ it.each([
     using temp = tempDirectory("od-weight-");
     const fixture = await deliveryFixture(temp.path);
     const fallback = await build(temp.path, app, fixture.fingerprint, "b".repeat(40));
-    fixture.objects.set(
-      "/" + production.prefix + app + "/" + fallback.version + "/release.json",
-      JSON.stringify(fallback.envelope),
-    );
+    const metadata = (version: string) => `/${production.prefix}${app}/${version}/release.json`;
+    fixture.objects.set(metadata(fallback.version), JSON.stringify(fallback.envelope));
     const { pointer } = fixture[app];
-    Object.assign(pointer, {
-      stable: fallback.version,
-      emergencyFallback: fallback.version,
-      kill: true,
-    });
-    const audience = vi.fn<NonNullable<GatewayOptions["productionAudience"]>>(async () => ({
-      statisticsConsent: true,
-      subject: { kind: "account", id: "2" },
-    }));
+    pointer.stable = fallback.version;
+    pointer.emergencyFallback = fallback.version;
+    pointer.kill = true;
+    const subject = { kind: "account", id: "2" } as const;
+    const member = { statisticsConsent: true, subject };
+    const audience = vi.fn<NonNullable<GatewayOptions["productionAudience"]>>(async () => member);
     const read = async (headers = {}, authority = true) => {
       using server = await productionFixture(allRoutes, {
         ...fixture.mounted,
+        fetch: async () => identity(subject.id),
         releaseAudience: audience,
         ...(authority && { productionAudience: audience }),
       });
@@ -1321,7 +1317,12 @@ it.each([
     pointer.kill = false;
     expect((await read()).body).toContain(fallback.version);
     pointer.weight = 25;
+    expect((await read(signedIn, false)).body).toContain(fallback.version);
+    vi.stubEnv("OD_PROD_APP_DELIVERY", "1");
+    vi.stubEnv("OD_ACCOUNT_ROLLOUT", "1");
+    expect((await read(signedIn, false)).body).toContain(pointer.candidate);
     expect((await read({}, false)).body).toContain(fallback.version);
+    vi.stubEnv("OD_ACCOUNT_ROLLOUT", "0");
     expect((await read({ DNT: "1" })).body).toContain(fallback.version);
     expect((await read({ "Sec-GPC": "1" })).body).toContain(fallback.version);
     expect(audience).not.toHaveBeenCalled();
@@ -1336,12 +1337,9 @@ it.each([
     pointer.weight = 50;
     audience.mockRejectedValueOnce(new Error("unavailable"));
     expect((await read()).body).toContain(fallback.version);
-    audience.mockResolvedValueOnce({
-      statisticsConsent: false,
-      subject: { kind: "account", id: "2" },
-    });
+    audience.mockResolvedValueOnce({ statisticsConsent: false, subject });
     expect((await read()).body).toContain(fallback.version);
-    const descriptor = "/" + production.prefix + app + "/" + pointer.candidate + "/release.json";
+    const descriptor = metadata(pointer.candidate);
     const signed = fixture.objects.get(descriptor)!;
     fixture.objects.set(
       descriptor,

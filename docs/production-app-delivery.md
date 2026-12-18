@@ -190,23 +190,71 @@ This path schedules no changes and does not enable [guard](release-guard.md) enf
 
 ### Audience and launch prerequisite
 
-At zero or on kill, serve stable. At 100 without kill, retain the existing
-unconditional full release. At intermediate weights, both signed graphs must
-validate. Use the [existing bucket](motion-release.md) for verified,
-consenting subjects on new document navigations. The SHA-256 input is
-`[rolloutId, subject.kind, subject.id]`. The image binds the rollout ID, so
-the same subject stays in the same bucket across generations and products
-on that image. Production requires empty rules. Targeting would override a
-zero percentage.
+At zero or on kill, serve stable. At 100 without kill, retain unconditional
+candidate delivery, including anonymous visitors and privacy opt-outs.
+These cases skip account lookup. At intermediate weights both signed graphs
+must validate. Production requires empty rules.
 
-The production gateway accepts a separate trusted `productionAudience`
-resolver. The shipping executable has **no production identity and consent
-authority wired**. Test resolvers, raw cookies and client assertions cannot
-authorize production cohorts. Missing authority, denied consent, DNT/GPC or
-lookup failure leaves the visitor on stable at intermediate weights.
-Do not advance a live rollout until an approved authority is connected and
-both populations are observed on both replicas. A move to 100 includes
-everyone outside the eligible population as well.
+The platform team owns `OD_ACCOUNT_ROLLOUT`, a persistent gateway startup
+setting. Leave it unset or set it to `0` to preserve the existing policy.
+The executable then has no production audience resolver, so all intermediate
+weights serve stable. The separately injected `productionAudience` interface
+still requires verified statistics consent. Set `OD_ACCOUNT_ROLLOUT=1` only on
+the configured production delivery site or its isolated Test rehearsal.
+It applies to each enabled mount, with independent product weights.
+
+**Privacy review for production is outstanding.** Account routing has a
+separate purpose from [statistics consent](statistics-consent.md). It grants
+no consent and enables no analytics, targeting rules or cohort reporting.
+Obtain privacy approval for this use of login data, measure both services'
+latency and capacity and complete the two-replica rehearsal before enabling
+it in production. Owner and company approvals are still required per action.
+
+For a new HTML GET with `Sec-Fetch-Dest: document`, the gateway checks the
+mounted product's session once against that product's fixed `/auth/me`.
+It forwards the corresponding session and optional OIDC intent only.
+It requires authenticated OIDC session-cookie identity, a unique active
+workspace with external ID and canonical `user.appUserId`. It ignores client
+identity claims. A pending sign-in transaction, competing sessions, repeated
+Cookie headers or session names, logout, missing identity, DNT/GPC, failed
+verification, saturation or timeout leaves the visitor on stable. The
+gateway allows up to 32 simultaneous lookups per product per replica with
+a 1.5 second deadline and no retry. Each new document checks the current
+account afresh, including after a switch. The gateway neither caches nor
+logs the account ID and sends no ID or bucket to the browser or telemetry.
+
+Use the [existing bucket](motion-release.md) over the UTF-8 JSON array
+`[rolloutId, "account", appUserId]`. The first four SHA-256 bytes as an
+unsigned big-endian integer must be below `weight / 100 * 2^32`. The same
+rollout ID and account give the same bucket across products, replicas,
+devices and generations. Percentages describe eligible accounts. Observed
+traffic can differ. A rollback to zero stops new lookups on each replica
+when it observes that generation. Disabling the resolver cannot undo 100%.
+
+### Two-replica Test rehearsal
+
+1. Use an approved, synthetic-only window on the [isolated Test mounts](test-app-release.md#test-motion-archive-rehearsal).
+   Keep both Pods on the same image digest, registry, proxy chain, startup
+   settings and host fingerprint. Start with empty rules and weight zero
+   on both dedicated Test partitions. Use two compatible archived versions
+   per product. Keep the other product fixed throughout each exercise.
+2. With `OD_ACCOUNT_ROLLOUT=1`, use a fixed Test rollout ID and synthetic
+   sessions whose verified IDs give known fractions below 5%, between 5%
+   and 25%, and above 50%. Compute them privately using the formula above.
+   Retain only sample labels. Keep IDs and cookies out of evidence.
+3. For each approved Test change use the Test publisher's `set-pointer` with
+   the latest generation, unchanged pair, rollout ID, empty rules and stable
+   as emergency fallback. Confirm the next generation and audit before
+   sampling. Step 0 → 1 → 5 → 25 → 50 → 25 → 5 → 0. Separately verify
+   100 and kill in isolation and finish at zero. Stop on conflict.
+4. Through the trusted Test ingress, alternate each session between Pods
+   A and B on fresh GETs for `/motion` or `/studios/game` with `Accept: text/html`
+   and `Sec-Fetch-Dest: document`. Check HTTP 200, `X-OD-Release`, no-store
+   and the expected `version` and `generation` in `od-motion-release` or
+   `od-game-release`. Wait for both Pods to converge before advancing.
+   Check anonymous, signed-out, switched, duplicate-cookie and DNT/GPC
+   requests. Verify that zero and kill stop extra lookups, that old module
+   URLs still work and that the other product's generation is unchanged.
 
 ## Shared gateway rotation and rollback
 

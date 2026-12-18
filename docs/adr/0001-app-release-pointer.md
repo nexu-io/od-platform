@@ -51,8 +51,11 @@ Use one schema-2 pointer per `(environment, app)`:
   rejected. No Orbit, Kubernetes or Helm writes.
 - The public document binds one graph per App. The gateway evaluates kill,
   consented verified targeting and deterministic rollout buckets over a
-  leased DynamoDB snapshot. Without a trusted audience resolver, the reader
-  selects stable (or emergency on kill); the legacy Motion file reader retains
+  leased DynamoDB snapshot. The [manual delivery policy](../production-app-delivery.md#audience-and-launch-prerequisite)
+  allows a distinct, default-off verified account routing purpose pending privacy
+  review. It requires empty rules and grants no statistics consent. Manual 100%
+  delivery is unconditional unless killed. At intermediate weights a missing
+  resolver selects stable (or emergency on kill). The legacy Motion file reader retains
   its packaged B4 fallback. See [independent releases](../motion-release.md)
   for the evaluation and Test authority boundary. Per-document OpenFeature
   evaluation and general feature projection remain separate work.

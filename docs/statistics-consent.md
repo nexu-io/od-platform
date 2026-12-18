@@ -1,9 +1,10 @@
 # Test statistics consent and release admission
 
-Release selection uses a current server-granted statistics preference, not a browser's legacy
-tracking preference. Without an enabled authority, the gateway's existing stable/kill behavior
-is unchanged. This implementation supports an explicitly approved synthetic cohort on the fixed
-Test host only. It does not enable production release cohorts.
+This Test protocol uses a current server-granted statistics preference for release admission.
+[Manual account routing](production-app-delivery.md#audience-and-launch-prerequisite) is a
+separate, default-off purpose pending privacy review. It neither reads nor grants this consent.
+The statistics protocol supports an explicitly approved synthetic cohort on the fixed Test host
+only. It does not enable production release cohorts.
 
 ## Identity and choice protocol
 

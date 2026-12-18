@@ -13,7 +13,7 @@ import {
 } from "../../../registry/shell-routes.ts";
 import type { campaignSource } from "./campaigns.ts";
 import { motionDocumentHead, type MotionStartupReader } from "./motion-document.ts";
-import type { ReleaseAudience } from "./pointers/model.ts";
+import type { DocumentAudience } from "./pointers/model.ts";
 import type { PublishedRegistry } from "./registry.ts";
 import { withDefaultLocale } from "./document-locale.ts";
 import { motionRouteLinks } from "./motion-route-startup.ts";
@@ -113,7 +113,7 @@ export async function renderDocument(
   nonceAttribute = "",
   campaigns?: Awaited<ReturnType<ReturnType<typeof campaignSource>>>,
   readers?: ReadonlyMap<string, MotionStartupReader>,
-  audience?: () => Promise<ReleaseAudience | undefined>,
+  audience?: () => Promise<DocumentAudience | undefined>,
   editorBudget?: "mount" | "core",
 ) {
   if (!html.includes(ROOT) || !html.includes("</head>")) return;

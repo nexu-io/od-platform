@@ -393,6 +393,8 @@ export type ReleaseAudience = {
   country?: string;
 };
 
+export type DocumentAudience = ReleaseAudience | { routingAccount: string };
+
 export function hasCandidate(pointer: ReleaseState) {
   return (
     !pointer.kill && pointer.candidate !== null && (pointer.weight > 0 || pointer.rules.length > 0)
@@ -420,9 +422,25 @@ export function selectedRelease(pointer: ReleaseState, audience?: ReleaseAudienc
     )
   )
     return pointer.candidate;
+  return inBucket(pointer, subject) ? pointer.candidate : pointer.stable;
+}
+
+export function selectedAccountRelease(pointer: ReleaseState, audience?: DocumentAudience) {
+  if (pointer.kill) return pointer.emergencyFallback;
+  if (!pointer.candidate || !pointer.rolloutId || pointer.rules.length || !pointer.weight)
+    return pointer.stable;
+  if (pointer.weight === 100) return pointer.candidate;
+  if (!audience || !("routingAccount" in audience) || !audience.routingAccount)
+    return pointer.stable;
+  return inBucket(pointer, { kind: "account", id: audience.routingAccount })
+    ? pointer.candidate
+    : pointer.stable;
+}
+
+function inBucket(pointer: ReleaseState, subject: ReleaseAudience["subject"]) {
   const bucket = createHash("sha256")
     .update(JSON.stringify([pointer.rolloutId, subject.kind, subject.id]))
     .digest()
     .readUInt32BE();
-  return bucket < (pointer.weight / 100) * 2 ** 32 ? pointer.candidate : pointer.stable;
+  return bucket < (pointer.weight / 100) * 2 ** 32;
 }
