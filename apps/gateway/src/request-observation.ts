@@ -1,3 +1,4 @@
+import type { GameForwardObservation } from "./game-forward-observation.ts";
 import { mountObservation, mountRoute } from "./mount-observation.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { randomUUID } from "node:crypto";
@@ -34,6 +35,8 @@ interface RequestFacts {
   route: ReturnType<typeof matchedRoute>;
   upstreamStatus: number | null;
   upstreamFailed: boolean;
+  gameForward?: GameForwardObservation;
+  drainTimeout?: boolean;
   observeIdentity?: SessionObserver;
   eventTimeMs: number;
   trafficEnabled: boolean;
@@ -132,9 +135,14 @@ export function noteProxyTarget(c: Context, product: string) {
 
 const eventStream = /^text\/event-stream(?:\s*;|$)/iu;
 
-export function noteGameForward(response: ServerResponse, upstream: IncomingMessage | null) {
+export function noteGameForward(
+  response: ServerResponse,
+  upstream: IncomingMessage | null,
+  observation: GameForwardObservation,
+) {
   const facts = pending.get(response);
   if (!facts) return false;
+  facts.gameForward = observation;
   facts.backend = proxyBackend(GAME_PRODUCT);
   facts.surface = GAME_PRODUCT;
   facts.intent.product = GAME_PRODUCT;
@@ -202,8 +210,13 @@ function closeOutcome(response: ServerResponse): Outcome {
   return response.errored ? "stream_error" : response.writableFinished ? "completed" : "aborted";
 }
 
-export function finishPendingRequests() {
-  for (const [response, facts] of pending) facts.complete(closeOutcome(response), false);
+export function finishPendingRequests(reason?: "drain_timeout") {
+  for (const [response, facts] of pending) {
+    const outcome = closeOutcome(response);
+    if (reason && outcome === "aborted" && !response.destroyed && !response.req.socket.destroyed)
+      facts.drainTimeout = true;
+    facts.complete(outcome, false);
+  }
   for (const flush of pendingPublications) flush();
 }
 
@@ -255,6 +268,8 @@ export function observeRequest(
     detachSocket();
     const status = response.headersSent ? response.statusCode : null;
     const completedAt = Date.now();
+    if (outcome !== "completed")
+      facts.gameForward?.fail(facts.drainTimeout ? "drain_timeout" : "downstream_closed");
     const event = {
       schema_version: 1,
       event: "http_request_completed",
@@ -275,6 +290,8 @@ export function observeRequest(
       status,
       status_bucket: statusBucket(status),
       upstream_status: facts.upstreamStatus,
+      ...(facts.drainTimeout && { termination_reason: "drain_timeout" }),
+      ...facts.gameForward?.fields(),
       outcome,
       duration_ms: performance.now() - started,
       error_origin: facts.upstreamFailed

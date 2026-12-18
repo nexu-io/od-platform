@@ -419,6 +419,7 @@ it.each([
               route_id: "proxy.mcp",
               route_matched: true,
               outcome: "aborted",
+              termination_reason: "drain_timeout",
               status: 200,
             },
           ]

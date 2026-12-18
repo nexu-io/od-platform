@@ -27,7 +27,7 @@ import { readGameFullSite, readMotionMount, readShellHeaders } from "./env.ts";
 import { gameFullSite } from "./game-full-site.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import { motionServicePath } from "./motion-mount.ts";
-import { observeRequest } from "./request-observation.ts";
+import { finishPendingRequests, observeRequest } from "./request-observation.ts";
 
 const mount = {
   exitOrigin: "https://opengame-ogsd.powerformer.net",
@@ -918,6 +918,130 @@ it("observes upstream status and duration and returns a short 502 on connection 
   const failed = await read("/fail");
   expect(failed.status).toBe(502);
   expect(failed.data.toString()).toBe("Bad Gateway");
+});
+
+function forwardEvents() {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  return () => log.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+}
+
+it.each([true, false])(
+  "reports new and reused Game sockets once (observation %s)",
+  async (observe) => {
+    const events = forwardEvents();
+    const ports = new Set<number | undefined>();
+    const { read } = await fixture(
+      (req, res) => {
+        ports.add(req.socket.remotePort);
+        res.end("ok");
+      },
+      true,
+      observe,
+    );
+    await read("/");
+    await read("/next");
+    expect(ports.size).toBe(1);
+    expect(events()).toMatchObject(
+      ["new", "reused"].map((socket) => ({
+        event: observe ? "http_request_completed" : "game_forward",
+        upstream_socket: socket,
+        termination_reason: null,
+        upstream_phase: "headers_received",
+        upstream_header_wait_ms: expect.any(Number),
+        request_started_at: expect.any(String),
+        timestamp: expect.any(String),
+      })),
+    );
+  },
+);
+
+it("distinguishes a refused Game connection from a reset while waiting for headers", async () => {
+  const events = forwardEvents();
+  const { read, game } = await fixture((req) => req.socket.destroy(), true, true);
+  await read("/reset");
+  await new Promise<void>((resolve) => game.close(() => resolve()));
+  await read("/refused");
+  expect(events()).toMatchObject([
+    {
+      status: 502,
+      termination_reason: "upstream_error",
+      upstream_phase: "waiting_headers",
+      upstream_header_wait_ms: expect.any(Number),
+    },
+    {
+      status: 502,
+      termination_reason: "upstream_connect_error",
+      upstream_phase: "connecting",
+      upstream_header_wait_ms: null,
+    },
+  ]);
+});
+
+it.each(["disconnect", "deadline"])(
+  "records the first interruption during header wait (%s)",
+  async (cause) => {
+    const events = forwardEvents();
+    const received = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const { start } = await fixture(
+      (req, res) => {
+        req.resume();
+        req.once("end", received.resolve);
+        res.once("close", closed.resolve);
+      },
+      true,
+      true,
+    );
+    const req = start("/slow?query=PRIVATE_VALUE", "POST", {
+      cookie: "key=PRIVATE_VALUE",
+      authorization: "Bearer PRIVATE_VALUE",
+    });
+    const disconnected = once(req, "error");
+    req.end("PRIVATE_VALUE");
+    await received.promise;
+    if (cause === "deadline") finishPendingRequests("drain_timeout");
+    req.destroy();
+    await Promise.all([disconnected, closed.promise]);
+    expect(events()).toMatchObject([
+      {
+        outcome: "aborted",
+        upstream_status: null,
+        upstream_phase: "waiting_headers",
+        termination_reason: cause === "deadline" ? "drain_timeout" : "downstream_closed",
+        upstream_header_wait_ms: expect.any(Number),
+      },
+    ]);
+    expect(JSON.stringify(events())).not.toContain("PRIVATE_VALUE");
+  },
+);
+
+it("preserves an upstream body failure when the gateway destroys the downstream response", async () => {
+  const events = forwardEvents();
+  const pending = Promise.withResolvers<ServerResponse>();
+  const { start } = await fixture(
+    (_req, res) => {
+      res.write("partial");
+      pending.resolve(res);
+    },
+    true,
+    true,
+  );
+  const req = start("/download");
+  const received = once(req, "response");
+  req.end();
+  const [response] = (await received) as [IncomingMessage];
+  const body = text(response);
+  (await pending.promise).destroy();
+  await expect(body).rejects.toMatchObject({ code: "ECONNRESET" });
+  await vi.waitFor(() =>
+    expect(events()).toMatchObject([
+      {
+        upstream_status: 200,
+        upstream_phase: "headers_received",
+        termination_reason: "upstream_error",
+      },
+    ]),
+  );
 });
 
 const reflect: RequestListener = (req, res) => {
