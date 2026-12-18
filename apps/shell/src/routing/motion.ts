@@ -1,4 +1,10 @@
-import { studioHref, studioRoot, within, studioApi } from "../../../../registry/studio.ts";
+import {
+  studioMotion,
+  studioHref,
+  studioRoot,
+  within,
+  studioApi,
+} from "../../../../registry/studio.ts";
 import { isInAppPath } from "@opendesignai/contracts";
 import {
   motionExitAliases,
@@ -17,6 +23,31 @@ function aliasPath(pathname: string) {
 
 export function motionPath(pathname: string, mount: Pick<MotionMount, "mountBase"> = motionMount) {
   return within(pathname, mount.mountBase);
+}
+
+export function motionGuestPage({
+  pathname,
+  search,
+  hash,
+}: Pick<URL, "pathname" | "search" | "hash">) {
+  const path = pathname.replace(/\/$/u, "");
+  const { mountBase } = studioMotion;
+  if (path !== mountBase && path !== mountBase + "/assets") return false;
+  const query = new URLSearchParams(search);
+  return (
+    !hash.startsWith("#project/") &&
+    ![
+      "page",
+      "project",
+      "session",
+      "editor",
+      "template",
+      "templates",
+      "embed",
+      "hostChrome",
+      "authorizeReturnTo",
+    ].some((key) => query.has(key))
+  );
 }
 
 export function motionExit(mount: MotionMount, to: string, current: string) {

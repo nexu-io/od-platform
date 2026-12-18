@@ -976,3 +976,89 @@ it("permits anonymous Game trials and play counts only under Studio's guest poli
   expect((await post("demo/play", { "sec-fetch-site": "cross-site" })).status).toBe(403);
   expect((await post("demo/reaction")).status).toBe(401);
 });
+
+it("limits guest Motion reads to the runtime, catalog and public template artwork", async () => {
+  enable();
+  using temp = tempDirectory("studio-motion-guest-");
+  const { mounted } = await deliveryFixture(temp.path);
+  const send = vi.fn<(request: Request) => Promise<Response>>(async (request) =>
+    new URL(request.url).pathname === "/auth/me"
+      ? new Response(null, { status: 401 })
+      : new Response("public", { headers: { "set-cookie": "omm_session=unexpected; Path=/" } }),
+  );
+  using fixture = await productionFixture(flags, { ...mounted, fetch: send });
+  const read = (local: string, method = "GET") => {
+    const path = studioMotion.serviceBase + local;
+    return fixture.read(
+      path,
+      {
+        ...headers(path),
+        cookie,
+        origin: studioOrigin,
+        authorization: "Bearer ignored",
+        "x-om-workspace-id": "other",
+      },
+      method,
+    );
+  };
+  const runtime = "/api/motion/runtime-config";
+  const poster = "/api/templates/public_1-a/poster";
+  for (const path of [
+    runtime,
+    "/motion-api/template-catalog?limit=2",
+    poster,
+    "/api/templates/t/preview",
+  ]) {
+    for (const method of ["GET", "HEAD"]) {
+      const result = await read(path, method);
+      expect(result.status).toBe(200);
+      expect(result.headers["set-cookie"]).toBeUndefined();
+      const request = send.mock.lastCall![0];
+      expect(request.url).toBe(services.motion + path);
+      for (const header of ["authorization", "cookie", "x-om-workspace-id"])
+        expect(request.headers.has(header)).toBe(false);
+    }
+    expect((await read(path, "POST")).status).toBe(401);
+  }
+  for (const path of [
+    runtime + "/",
+    poster + "/file",
+    "/api/templates/-invalid/preview",
+    "/api/templates/t/source/a",
+    "/motion-api/projects",
+    "/api/projects/private/preview",
+    "/motion-api/account/summary",
+  ])
+    expect((await read(path)).status).toBe(401);
+  for (const method of ["POST", "PUT", "DELETE"])
+    expect((await read("/motion-api/projects/private", method)).status).toBe(401);
+  expect(send.mock.calls.filter(([request]) => !request.url.endsWith("/auth/me"))).toHaveLength(8);
+});
+
+it("restricts anonymous template redirects to Studio storage and preserves signed-in reads", async () => {
+  enable();
+  using temp = tempDirectory("studio-motion-media-");
+  const { mounted } = await deliveryFixture(temp.path);
+  const object = services.motionStorage + "/public/cover.webp";
+  const redirect = (location = object) =>
+    new Response(null, { status: 302, headers: { location } });
+  const send = vi.fn<(request: Request) => Promise<Response>>(async () => redirect());
+  using fixture = await productionFixture(flags, { ...mounted, fetch: send });
+  const poster = studioMotion.serviceBase + "/api/templates/t/poster";
+  const runtime = studioMotion.serviceBase + "/api/motion/runtime-config";
+  const allowed = await fixture.read(poster, headers(poster));
+  expect(allowed.status).toBe(302);
+  expect(allowed.headers.location).toBe(object);
+  expect(allowed.headers["cache-control"]).toContain("no-store");
+  for (const location of ["/auth/login", "https://other.invalid/t", object + "#fragment"]) {
+    send.mockResolvedValueOnce(redirect(location));
+    expect((await fixture.read(poster, headers(poster))).status).toBe(502);
+  }
+  send.mockResolvedValueOnce(redirect("/studio/motion/"));
+  expect((await fixture.read(runtime, headers(runtime))).status).toBe(502);
+  send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  expect((await fixture.read(poster, { ...headers(poster), cookie })).status).toBe(503);
+  send.mockResolvedValueOnce(identity());
+  expect((await fixture.read(poster, { ...headers(poster), cookie })).status).toBe(302);
+  expect(send.mock.lastCall![0].headers.get("cookie")).toBe("omm_session=motion");
+});

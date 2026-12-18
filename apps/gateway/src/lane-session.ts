@@ -6,6 +6,7 @@ import { clearsMotionSession, copyLaneCookies, laneCookies, scopedCookie } from 
 import type { MotionMount } from "./motion-mount.ts";
 
 const privateHeaders = { "Cache-Control": "private, no-store", Vary: "Cookie" };
+const templateMedia = /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u;
 const switchPath = "/motion-api/account/workspaces/switch";
 type Send = (request: Request) => Promise<Response>;
 type Jar = NonNullable<ReturnType<typeof laneCookies>>;
@@ -260,8 +261,14 @@ export function laneSession(mount: MotionMount, motionService: string) {
         const owner =
           motion.present &&
           (await readSession(send, endpoint(motionService, "/auth/me", motion.session)));
-        if (service) return owner ? undefined : rejected("motion_signed_out");
-        return rejected(owner ? "matched" : "motion_signed_out", true);
+        if (!service) return rejected(owner ? "matched" : "motion_signed_out", true);
+        if (owner) return;
+        if (method === "GET" || method === "HEAD") {
+          request.headers.delete("cookie");
+          if (service === "/api/motion/runtime-config") return "runtime" as const;
+          if (templateMedia.test(service)) return "guest-media" as const;
+        }
+        return rejected("motion_signed_out");
       } catch {
         return rejected("unavailable");
       }

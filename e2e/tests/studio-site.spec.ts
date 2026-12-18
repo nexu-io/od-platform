@@ -141,3 +141,50 @@ for (const scenario of ["guest", "cooldown", "silent login"]) {
     await expect(page.locator(".od-account-name")).toHaveText("Local");
   });
 }
+
+test("guests open Studio Motion and sign in only when they open the editor", async ({
+  page,
+  baseURL,
+}) => {
+  const auth = studioMotion.services.auth;
+  const logins: URL[] = [];
+  const documents: string[] = [];
+  await page.context().route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== studioOrigin) return route.abort();
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+      documents.push(url.pathname);
+    if (url.pathname === auth + "/login") {
+      logins.push(url);
+      if (url.searchParams.get("prompt") !== "none")
+        return route.fulfill({ contentType: "text/html", body: "<h1>Account login</h1>" });
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<script>location.replace(new URLSearchParams(location.search).get("returnTo") + "?od_sso=login_required")</script>',
+      });
+    }
+    if (url.pathname === studioGame.services.auth + "/me") return route.fulfill({ status: 401 });
+    return route.fulfill({ response: await localResponse(route, url, baseURL!) });
+  });
+  await page.goto(studioOrigin + studioMotion.mountBase);
+  await expect(page.locator("[data-service]")).toHaveAttribute(
+    "data-service",
+    studioMotion.serviceBase,
+  );
+  await expect(page.getByRole("img", { name: "Studio template" })).toHaveJSProperty(
+    "naturalWidth",
+    120,
+  );
+  expect(documents).toEqual([studioMotion.mountBase]);
+  expect(logins).toHaveLength(1);
+  expect(logins[0]!.searchParams.get("prompt")).toBe("none");
+  await page.getByRole("link", { name: "Editor", exact: true }).click();
+  await expect(page.locator("[data-service]")).toHaveCount(0);
+  await expect(page.getByText("Sign in to continue")).toBeVisible();
+  await page.getByRole("button", { name: "Continue signing in to Motion" }).click();
+  await expect(page.getByRole("heading", { name: "Account login" })).toBeVisible();
+  expect(logins).toHaveLength(2);
+  expect(logins[1]!.searchParams.has("prompt")).toBe(false);
+  expect(logins[1]!.searchParams.get("returnTo")).toBe(studioMotion.mountBase + "/editor");
+});

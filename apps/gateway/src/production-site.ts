@@ -83,6 +83,7 @@ function productGateway(
         ? {
             ...siteMount(site),
             studio: true,
+            studioStorage: (site.test ? testServices(site.testTarget) : services).motionStorage,
             exitOrigin: options.studioOrigin,
             servicePrefix: studioMotion.servicePrefix,
           }

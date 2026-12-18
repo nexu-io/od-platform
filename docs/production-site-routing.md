@@ -75,6 +75,12 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
   and delete under `/motion-api/products`). Send other writes and billing
   requests through the mounted Game API with its ownership checks.
   The site adapter accepts session cookies from auth responses only.
+- Studio Motion allows confirmed signed-out visitors on the home page and
+  the assets sign-in page after silent sign-in. These pages skip the automatic
+  legacy hand-off. Project links, editor and authorization returns still require
+  sign-in. Guest GET and HEAD requests for the runtime descriptor, catalog,
+  template posters and previews reach Motion without credentials. Of these
+  requests, only template media may redirect to the environment's Motion storage.
 - Studio Game mounts for confirmed guests after silent sign-in. A miss keeps
   the current Game URL. Only an explicit sign-in starts interactive login.
   Guest catalog and template preview requests omit credentials. Studio also
