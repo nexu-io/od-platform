@@ -47,18 +47,25 @@ function externalProtocol(path: string, method: string) {
   );
 }
 
+export function publicStudioRead(path: string, method: string) {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    (path === "/api/motion/runtime-config" ||
+      /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u.test(path))
+  );
+}
+
 export function publicService(path: string, method: string) {
   if (externalProtocol(path, method)) return true;
   if (method === "OPTIONS") return path === "/mcp" || oauth.has(path) || discovery.has(path);
   return (
     publicAsset(path, method) ||
+    publicStudioRead(path, method) ||
     ((method === "GET" || method === "HEAD") &&
       (discovery.has(path) ||
-        /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u.test(path) ||
         [
           "/api/health",
           "/motion-api/health",
-          "/api/motion/runtime-config",
           "/api/template-catalog",
           "/motion-api/template-catalog",
           "/connect/integration",

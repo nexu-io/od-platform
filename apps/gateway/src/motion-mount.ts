@@ -3,7 +3,14 @@ import { observeMount } from "./request-observation.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
-import { invalidServicePath, laneSession, publicAsset, publicService } from "./lane-session.ts";
+import { failure } from "./game-session-response.ts";
+import {
+  invalidServicePath,
+  laneSession,
+  publicAsset,
+  publicService,
+  publicStudioRead,
+} from "./lane-session.ts";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { OFREP_BULK_PATH } from "../../../registry/feature-protocol.ts";
 import { STATISTICS_CONSENT_COOKIE } from "../../../registry/statistics-consent.ts";
@@ -149,6 +156,14 @@ export function mountedService(
       return result;
     }
     const response = await (trace ? trace.forward(c.req.raw, () => forward(c)) : forward(c));
+    if (
+      service &&
+      publicStudioRead(service, c.req.method) &&
+      ((response.status >= 300 && response.status < 400) || response.headers.has("location"))
+    ) {
+      await response.body?.cancel();
+      return failure(502);
+    }
     if (
       mount.production &&
       (!service ||

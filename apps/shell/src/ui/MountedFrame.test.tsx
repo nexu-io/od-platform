@@ -64,7 +64,19 @@ async function openMotion(path: string, state = "game_signed_out") {
       </ShellContext.Provider>,
     ),
   );
-  return { session: shell.session, host, account, assigned, send };
+  async function signIn(payload = signedInPayload()) {
+    const previous = host.querySelector("[data-motion]");
+    send
+      .mockResolvedValueOnce(Response.json({ state: "matched" }))
+      .mockResolvedValueOnce(Response.json(payload));
+    expect((await shell.session.getAccount(true)).state).toBe("signed-in");
+    await vi.waitFor(() => {
+      const product = host.querySelector("[data-motion]");
+      expect(product).not.toBeNull();
+      expect(product).not.toBe(previous);
+    });
+  }
+  return { session: shell.session, host, account, assigned, send, signIn };
 }
 
 it.each(["/motion", "/motion/", "/motion/assets", "/motion/assets/?returnTo=%2Fgame"])(
@@ -95,15 +107,10 @@ it("keeps the guest mount through rejected private startup reads and locks it on
 });
 
 it("replaces guest and private frames across login and session expiry", async () => {
-  const { session, host, send } = await openMotion("/motion/assets");
+  const { session, host, signIn } = await openMotion("/motion/assets");
   const product = () => host.querySelector("[data-motion]");
-  const guest = product();
-  expect(guest).not.toBeNull();
-  send
-    .mockResolvedValueOnce(Response.json({ state: "matched" }))
-    .mockResolvedValueOnce(Response.json(signedInPayload()));
-  expect((await session.getAccount(true)).state).toBe("signed-in");
-  await vi.waitFor(() => expect(product()).not.toBe(guest));
+  expect(product()).not.toBeNull();
+  await signIn();
   const signedIn = product();
   expect(signedIn).not.toBeNull();
   await session.reportAuthFailure({ status: 401, code: "game_signed_out" });
@@ -121,6 +128,12 @@ it.each([
   "/motion?session=draft",
   "/motion#project/42",
   "/motion?page=editor",
+  "/motion?editor=",
+  "/motion?template=42",
+  "/motion?embed=1",
+  "/motion/assets?embed=",
+  "/motion/assets?template=42",
+  "/motion/assets?editor=1",
   "/motion?templates=1",
   "/motion?hostChrome=1",
   "/motion?authorizeReturnTo=%2Fmotion%2F_svc%2Foauth%2Fauthorize",
@@ -140,3 +153,61 @@ it.each(["motion_signed_out", "workspace_mismatch", "account_mismatch", "unavail
     expect(host.querySelector("[data-motion]")).toBeNull();
   },
 );
+
+it.each([
+  "/motion/editor",
+  "/motion/editor/42",
+  "/motion/templates",
+  "/motion?project=42",
+  "/motion#project/42",
+])("locks a guest on a product push to %s and reopens on replace", async (path) => {
+  const { host, session, assigned } = await openMotion("/motion");
+  window.history.pushState(null, "", path);
+  await vi.waitFor(() => expect(host.textContent).toContain("Sign in to continue"));
+  expect(host.querySelector("[data-motion]")).toBeNull();
+  expect(session.requestSignIn()).toBe(true);
+  expect(new URL(assigned[0]!).searchParams.get("returnTo")).toBe(path);
+  window.history.replaceState(null, "", "/motion/assets");
+  await vi.waitFor(() => expect(host.querySelector("[data-motion]")).not.toBeNull());
+});
+
+it.each([
+  ["/motion", "/motion/editor/42", false],
+  ["/motion/editor", "/motion", true],
+] as const)("uses the product address after expiry from %s to %s", async (from, to, guest) => {
+  const { host, session, signIn } = await openMotion(from);
+  await signIn();
+  const privateFrame = host.querySelector("[data-motion]");
+  window.history.pushState(null, "", to);
+  await session.reportAuthFailure({ status: 401, code: "game_signed_out" });
+  expect(await session.getAccount()).toEqual({ state: "signed-out", guestMode: true });
+  await vi.waitFor(() => {
+    const frame = host.querySelector("[data-motion]");
+    expect(frame).not.toBe(privateFrame);
+    expect(!!frame).toBe(guest);
+    expect(host.textContent?.includes("Sign in to continue")).toBe(!guest);
+  });
+});
+
+it.each(["motion_signed_out", undefined])(
+  "rechecks the guest session on 401 with code %s",
+  async (code) => {
+    const { session, send } = await openMotion("/motion");
+    await session.reportAuthFailure({ status: 401, ...(code && { code }) });
+    await session.getAccount();
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      "/motion/_shell/session",
+      "/motion/_shell/session",
+    ]);
+  },
+);
+
+it("replaces the private frame when a different account signs in", async () => {
+  const { session, signIn } = await openMotion("/motion");
+  await signIn();
+  expect(session.snapshot().account.user?.id).toBe("user-1");
+  await signIn(
+    signedInPayload({ user: { id: "user-2", appUserId: "app-user-2", displayName: "Bob" } }),
+  );
+  expect(session.snapshot().account.user?.id).toBe("user-2");
+});

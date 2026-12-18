@@ -25,9 +25,17 @@ export function motionGuestPage(pathname: string, search: string, hash: string) 
   const query = new URLSearchParams(search);
   return (
     !hash.startsWith("#project/") &&
-    !["page", "project", "session", "templates", "hostChrome", "authorizeReturnTo"].some((key) =>
-      query.has(key),
-    )
+    ![
+      "page",
+      "project",
+      "session",
+      "editor",
+      "template",
+      "templates",
+      "embed",
+      "hostChrome",
+      "authorizeReturnTo",
+    ].some((key) => query.has(key))
   );
 }
 

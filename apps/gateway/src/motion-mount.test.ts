@@ -904,22 +904,60 @@ it("forwards only public runtime, catalog and health reads without a session or 
     "/motion-api/health",
   ]) {
     for (const method of ["GET", "HEAD"]) {
-      const response = await app.request(svc + path, {
-        method,
-        ...(method === "HEAD" && {
-          headers: { ...headers, authorization: "Bearer ignored", "x-workspace-id": "other" },
-        }),
-      });
-      expect(response.status).toBe(path === "/motion-api/health" ? 503 : 200);
-      expect(response.headers.has("set-cookie")).toBe(false);
-      const forwarded = send.mock.lastCall?.[0];
-      expect(forwarded?.url).toBe(motion + path);
-      expect(forwarded?.method).toBe(method);
-      for (const name of ["cookie", "authorization", "x-workspace-id"])
-        expect(forwarded?.headers.has(name)).toBe(false);
+      for (const credentials of [
+        undefined,
+        { ...headers, authorization: "Bearer ignored", "x-workspace-id": "other" },
+      ]) {
+        const response = await app.request(svc + path, {
+          method,
+          ...(credentials && { headers: credentials }),
+        });
+        expect(response.status).toBe(path === "/motion-api/health" ? 503 : 200);
+        expect(response.headers.has("set-cookie")).toBe(false);
+        const forwarded = send.mock.lastCall?.[0];
+        expect(forwarded?.url).toBe(motion + path);
+        expect(forwarded?.method).toBe(method);
+        for (const name of ["cookie", "authorization", "x-workspace-id"])
+          expect(forwarded?.headers.has(name)).toBe(false);
+      }
     }
   }
-  expect(send).toHaveBeenCalledTimes(14);
+  expect(send).toHaveBeenCalledTimes(28);
+});
+
+it.each([
+  "/api/motion/runtime-config",
+  "/api/templates/demo/poster",
+  "/api/templates/demo/preview",
+])("rejects redirects and Location headers on public reads of %s", async (path) => {
+  for (const method of ["GET", "HEAD"]) {
+    for (const [status, location] of [
+      [302, "https://storage.example/object"],
+      [307, "/api/templates/other/poster"],
+      [300, undefined],
+      [304, undefined],
+      [399, undefined],
+      [200, "https://storage.example/object"],
+      [200, ""],
+    ] as const) {
+      const send = vi.fn<() => Promise<Response>>(async () => {
+        const responseHeaders = new Headers({ "set-cookie": "omm_session=unexpected" });
+        if (location !== undefined) responseHeaders.set("location", location);
+        return new Response(status === 304 ? null : "private upstream response", {
+          status,
+          headers: responseHeaders,
+        });
+      });
+      const app = createGateway({ ...options, fetch: send });
+      const response = await app.request(svc + path, { method });
+      expect(send).toHaveBeenCalledOnce();
+      expect(response.status).toBe(502);
+      expect(response.headers.has("location")).toBe(false);
+      expect(response.headers.has("set-cookie")).toBe(false);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(await response.text()).not.toContain("private upstream response");
+    }
+  }
 });
 
 it("keeps catalog writes, private reads and lookalike paths behind the session check", async () => {
@@ -928,6 +966,11 @@ it("keeps catalog writes, private reads and lookalike paths behind the session c
   for (const [method, path] of [
     ["POST", "/api/templates/demo/poster"],
     ["PATCH", "/api/templates/demo/preview"],
+    ["GET", "/api/Motion/runtime-config"],
+    ["GET", "/api/motion/Runtime-Config"],
+    ["GET", "/api/Templates/demo/poster"],
+    ["GET", "/api/templates/demo/Poster"],
+    ["HEAD", "/api/templates/demo/PREVIEW"],
     ["GET", "/api/templates/demo/poster/"],
     ["GET", "/api/templates/demo/source/preview"],
     ["GET", "/api/templates/demo/preview/extra"],

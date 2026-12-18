@@ -225,10 +225,14 @@ workspace notices. Theme and locale writes leave the editor alone. The shell sti
 explicit logout, pending host switches, HTTP 401 in a signed-in frame and HTTP 403 owner mismatches.
 
 When the gateway confirms `game_signed_out`, the shell can mount Motion with
-`guestMode: true` at `/motion` and `/motion/assets`. Editor links, legacy route selectors
-and authorization returns still require sign-in. The gateway allows credential-free GET
+`guestMode: true` at `/motion` and `/motion/assets`. The shell checks the current browser
+address even after Motion pushes or replaces a history entry. Editor links, legacy route
+selectors (including `editor`, `template` and `embed`) and authorization returns still
+require sign-in. The gateway allows credential-free GET
 and HEAD requests to `/motion/_svc/api/motion/runtime-config` and the public catalog's
 `/motion/_svc/api/templates/:id/poster` and `/motion/_svc/api/templates/:id/preview`.
+These three routes must serve content directly. To keep storage links private, the gateway
+returns 502 if the upstream sends a 3xx status or a `Location` header.
 Template source, project previews and other private reads still require matching sessions.
 A repeated `401 game_signed_out` leaves the guest frame in place.
 Signing in replaces it with a frame scoped to the verified account and workspace.
