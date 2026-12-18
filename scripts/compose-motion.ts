@@ -51,8 +51,13 @@ if (import.meta.main) {
     });
     const motionDir = values["motion-dir"] ? resolve(values["motion-dir"]) : undefined;
     const tarball = values.tarball ? resolve(values.tarball) : undefined;
-    if (values.mode !== "b4" && values.mode !== "remote" && values.mode !== "artifact") {
-      throw new Error("Expected --mode b4, remote, or artifact.");
+    if (
+      values.mode !== "b4" &&
+      values.mode !== "remote" &&
+      values.mode !== "artifact" &&
+      values.mode !== "distribution"
+    ) {
+      throw new Error("Expected --mode b4, remote, artifact, or distribution.");
     }
     const artifact = values.artifact ? resolve(values.artifact) : undefined;
     composeMotion({
@@ -95,7 +100,7 @@ export function composeMotion({
   outDir: string;
   requireCapability?: string | undefined;
   buildDependencies?: boolean;
-  mode?: "b4" | "remote" | "artifact";
+  mode?: "b4" | "remote" | "artifact" | "distribution";
   artifact?: string | undefined;
   source?: string | undefined;
   packageMaps?: string | undefined;
@@ -153,7 +158,8 @@ export function composeMotion({
     legacyPackageMaps,
     source,
   });
-  if ((symbolsDir && mode === "artifact") || (remoteSymbolsDir && mode === "b4")) {
+  const shellBuild = mode === "b4" || mode === "remote";
+  if ((symbolsDir && !shellBuild) || (remoteSymbolsDir && mode === "b4")) {
     throw new Error(
       "Use --symbols-dir for a shell build and --remote-symbols-dir for an independent release",
     );
@@ -164,10 +170,9 @@ export function composeMotion({
     lock,
     ...[artifact, maps, dir, tarball].filter((path): path is string => Boolean(path)),
   ];
-  const shellSymbols =
-    mode !== "artifact"
-      ? checkedSymbolStage(protectedPaths, symbolsDir ?? newSymbolStage(outDir))
-      : undefined;
+  const shellSymbols = shellBuild
+    ? checkedSymbolStage(protectedPaths, symbolsDir ?? newSymbolStage(outDir))
+    : undefined;
   const remoteSymbols = artifact
     ? checkedSymbolStage(
         [...protectedPaths, ...(shellSymbols ? [shellSymbols] : [])],
@@ -204,6 +209,10 @@ export function composeMotion({
     if (artifact && source && remoteSymbols) {
       const build = join(lock, "remote");
       buildMotionVite("remote-motion.config.ts", build, maps, remoteSymbols);
+      if (mode === "distribution") {
+        cpSync(build, artifact, { recursive: true, force: false, errorOnExist: true });
+        return;
+      }
       execFileSync(
         process.execPath,
         [

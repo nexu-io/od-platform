@@ -11,9 +11,9 @@ certificate, tampered bytes or unavailable verification services.
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Main gateway GHCR digest                                            | `gateway-release.yml` (reusable)                                       |
 | Staging gateway digest, graph descriptors, receipt                  | `publish-staging-release.yml`                                          |
-| Registered fixed Test App descriptor                                | [`build-test-app.yml`](test-app-release.md) on platform main           |
+| Registered fixed Test App descriptor (including remote Motion)      | [`build-test-app.yml`](test-app-release.md) on platform main           |
 | Pinned Test Game fixture descriptors                                | `build-game-test.yml` on platform main                                 |
-| Independent Motion graph descriptor                                 | `ci.yml` (main push only)                                              |
+| Local and legacy Motion graph descriptor                            | `ci.yml` (main push only)                                              |
 | Fixed Test Design image archive, build record and graph descriptors | `publish-design-test.yml`                                              |
 | Fixed Test Design ECR digest                                        | `publish-design-test-artifacts.yml` (reusable)                         |
 | Pilot PR preview ZIP                                                | `pr-preview-build.yml`                                                 |

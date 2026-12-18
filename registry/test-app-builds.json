@@ -1,4 +1,10 @@
 {
+  "motion": {
+    "repository": "nexu-io/openmotion",
+    "branch": "pilot/mfe",
+    "publisher": "refly-test-od-motion-artifact-publisher",
+    "pointerPublisher": "refly-test-od-motion-pointer-publisher"
+  },
   "game": {
     "repository": "nexu-io/opengame",
     "branch": "pilot/mfe",

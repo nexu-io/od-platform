@@ -19,7 +19,6 @@ const { authorize: checkTestPublisher, object: publishTestObject } = archiveClie
 export { checkTestPublisher, publishTestObject };
 
 const apps = new Map<string, { publisher: string }>(Object.entries(testApps));
-apps.set(MOTION_PRODUCT, { publisher: "refly-test-od-motion-artifact-publisher" });
 const pointerTable = "refly-test-od-release-pointers";
 
 export async function checkTestPointerPublisher(
@@ -31,7 +30,9 @@ export async function checkTestPointerPublisher(
   if (!apps.has(app)) return;
   if (environment !== "test" || table !== pointerTable || region !== "us-east-1")
     throw new Error("Expected the fixed Test pointer table and region");
-  await checkTestPublisher(pointerTable + "-publisher");
+  await checkTestPublisher(
+    app === MOTION_PRODUCT ? testApps.motion.pointerPublisher : pointerTable + "-publisher",
+  );
 }
 
 function receipt(root: string, release: MotionRelease) {
