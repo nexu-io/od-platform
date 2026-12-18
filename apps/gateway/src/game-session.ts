@@ -1,6 +1,5 @@
-import { createHash, createPrivateKey, randomUUID, sign } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { signingKey, inWindow, assertion } from "./product-assertion.ts";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
 import { getPath } from "hono/utils/url";
@@ -15,20 +14,8 @@ import { failure, gameResult } from "./game-session-response.ts";
 import { noteProxyTarget, noteUpstreamResponse } from "./request-observation.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 
-function invalid(): never {
-  throw new Error("Invalid fixed Test Game signing configuration");
-}
-
-function seconds(value: string | undefined) {
-  if (!value || !/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(Number(value))) invalid();
-  return Number(value);
-}
-
-function signer({ gameSigning, registry, deployment }: GatewayOptions) {
+function signer({ gameSigning, designIssuer, registry, deployment }: GatewayOptions) {
   if (!gameSigning) return;
-  const { kid, path } = gameSigning;
-  const start = seconds(gameSigning.start);
-  const end = seconds(gameSigning.end);
   const service = (name: string) => registry.products.find((p) => p.name === name)?.serviceUrl;
   if (
     deployment !== "test" ||
@@ -36,42 +23,13 @@ function signer({ gameSigning, registry, deployment }: GatewayOptions) {
     !registry.appDelivery?.includes(GAME_PRODUCT) ||
     service(GAME_PRODUCT) !== GAME_TEST_SERVICE ||
     service(MOTION_PRODUCT) !== session.motionService ||
-    registry.sharedSessionCookies?.[MOTION_PRODUCT] !== sessionName ||
-    !kid ||
-    !/^[\w-]{1,64}$/u.test(kid) ||
-    end <= start ||
-    end - start > 86400 ||
-    !path ||
-    !isAbsolute(path)
+    registry.sharedSessionCookies?.[MOTION_PRODUCT] !== sessionName
   )
-    invalid();
-  try {
-    const pem = readFileSync(path, "utf8").trim().replaceAll("\r\n", "\n");
-    if (!/^-----BEGIN PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+\n-----END PRIVATE KEY-----$/u.test(pem))
-      invalid();
-    const key = createPrivateKey(pem);
-    if (
-      key.asymmetricKeyType !== "ed25519" ||
-      key.export({ format: "pem", type: "pkcs8" }).toString().trim() !== pem
-    )
-      invalid();
-    return { key, kid, start, end };
-  } catch {
-    invalid();
-  }
-}
-
-type Signer = NonNullable<ReturnType<typeof signer>>;
-function inWindow({ start, end }: Signer, now: number) {
-  return now >= start && now + 30 <= end;
-}
-
-const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-
-function assertion(config: Signer, claims: object) {
-  const input =
-    encode({ alg: "EdDSA", typ: "od-game-test+jwt", kid: config.kid }) + "." + encode(claims);
-  return input + "." + sign(null, Buffer.from(input), config.key).toString("base64url");
+    throw new Error("Invalid fixed Test Game signing configuration");
+  const config = signingKey(gameSigning, "fixed Test Game");
+  if (designIssuer?.fingerprint === config.fingerprint)
+    throw new Error("Design signing requires an independent key");
+  return config;
 }
 
 export function gamePath(request: Request, options?: { env?: HttpBindings }) {
@@ -112,7 +70,7 @@ export function mountedGame(options: GatewayOptions, timeout: number) {
     const iat = now();
     if (!inWindow(config, iat)) return failure(401);
     const origin = write ? gameOrigin : "";
-    const token = assertion(config, {
+    const token = assertion(config, "od-game-test+jwt", {
       iss: session.issuer,
       aud: session.audience,
       ...identity,

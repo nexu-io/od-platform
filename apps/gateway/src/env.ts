@@ -1,3 +1,5 @@
+import { signingKey } from "./product-assertion.ts";
+import { designIssuer } from "./design-assertion.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
 import { BlockList, isIP } from "node:net";
@@ -705,4 +707,27 @@ export function readProductionSite() {
     forward,
     trusted: chain.map((ranges) => proxyRanges("OD_PROD_PROXY_CHAIN", ranges)),
   };
+}
+
+export function readDesignIssuer() {
+  const env = process.env;
+  const keys = Object.keys(env).filter((key) => key.startsWith("OD_DESIGN_SIGNING_"));
+  if (!keys.length && env.OD_DESIGN_LOCAL_ORIGIN === undefined) return;
+  if (keys.length !== 5 || env.OD_DESIGN_SIGNING_KEY_PATH === env.OD_GAME_SIGNING_KEY_PATH)
+    throw new Error("Invalid Design signing settings");
+  const issuer = designIssuer(
+    {
+      path: env.OD_DESIGN_SIGNING_KEY_PATH,
+      kid: env.OD_DESIGN_SIGNING_KID,
+      start: env.OD_DESIGN_SIGNING_START,
+      end: env.OD_DESIGN_SIGNING_END,
+    },
+    env.OD_DESIGN_SIGNING_SITE,
+    env.OD_DEPLOYMENT_ENV ?? "",
+    env.OD_DESIGN_LOCAL_ORIGIN,
+  );
+  const game = readGameSigning();
+  if (game && signingKey(game, "fixed Test Game").fingerprint === issuer.fingerprint)
+    throw new Error("Design signing requires an independent key");
+  return issuer;
 }

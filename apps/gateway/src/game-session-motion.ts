@@ -25,7 +25,7 @@ export function sessionCookie(values: string[] | undefined) {
   return cookie;
 }
 
-function identity(data: unknown, write: boolean) {
+export function projectIdentity(data: unknown, write: boolean) {
   if (!isRecord(data)) return failure(503);
   if (data.authenticated === false) return failure(401);
   if (
@@ -87,7 +87,7 @@ export async function validateMotion(
       return failure([401, 403].includes(response.status) ? 401 : 503);
     }
     const data = await boundedJson(response, 65536);
-    return deadline.aborted ? failure(503) : identity(data, write);
+    return deadline.aborted ? failure(503) : projectIdentity(data, write);
   } catch {
     return failure(503);
   }

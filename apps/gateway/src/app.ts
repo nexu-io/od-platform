@@ -115,6 +115,7 @@ export interface GatewayOptions {
   deployment?: string;
   gameCloudflare?: ReturnType<typeof readGameCloudflare>;
   gameSigning?: ReturnType<typeof readGameSigning>;
+  designIssuer?: ReturnType<typeof import("./env.ts").readDesignIssuer>;
   designTest?: DesignTestAccess;
   designMachine?: DesignMachineVerifier;
   prPreview?: PreviewRoutes<GatewayEnv>;
@@ -205,6 +206,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   )
     throw new Error("Motion mount requires Motion as the only enabled service");
   const designEnabled = Boolean(services.get(DESIGN_PRODUCT));
+  if (options.designIssuer) throw new Error("Design assertions require the mounted cloud router");
   if (
     designEnabled &&
     (options.deployment !== "test" ||
