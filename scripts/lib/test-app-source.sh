@@ -13,6 +13,11 @@ case "$GITHUB_REF" in
     ;;
   *) exit 1 ;;
 esac
-tip=$(git ls-remote --exit-code "https://github.com/$repo.git" "refs/heads/$branch" | cut -f1)
+ref="refs/heads/$branch"
+tip=$(git ls-remote --exit-code "https://github.com/$repo.git" "$ref" |
+  awk -F '\t' -v ref="$ref" '
+    $2 == ref { if (NF != 2) exit 1; count++; sha = $1 }
+    END { if (count != 1) exit 1; print sha }
+  ')
 [[ "$SOURCE" == "$tip" ]]
 echo "repo=$repo" >> "$GITHUB_OUTPUT"

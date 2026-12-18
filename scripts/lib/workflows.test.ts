@@ -408,12 +408,13 @@ it.each([
 ])("restricts %s to its exact Test branch tip on both runners", (app, repository, branch) => {
   using tmp = tempDirectory("test-app-admission-");
   const source = "b".repeat(40);
-  const run = (ref: string, tip: string, expected: string) => {
+  const record = (name: string, sha = source) => `${sha}\trefs/heads/${name}\n`;
+  const run = (ref: string, expected: string, records = record(expected)) => {
     writeFileSync(
       join(tmp.path, "git"),
       `#!/bin/bash
 [[ "$*" == "ls-remote --exit-code https://github.com/nexu-io/${repository}.git refs/heads/${expected}" ]] || exit 1
-echo ${tip}
+printf '%s' "$RECORDS"
 `,
       { mode: 0o755 },
     );
@@ -421,18 +422,30 @@ echo ${tip}
       env: {
         PATH: tmp.path + ":/usr/bin:/bin",
         GITHUB_REF: "refs/heads/" + ref,
+        RECORDS: records,
         APP: app,
         SOURCE: source,
         GITHUB_OUTPUT: join(tmp.path, "output"),
       },
     }).status;
   };
-  expect(run("main", source, "pilot/mfe")).toBe(0);
-  expect(run("main", source, branch)).not.toBe(0);
-  expect(run("feat/site-merge-1222", source, branch)).toBe(0);
-  expect(run("feat/site-merge-1222", source, "pilot/mfe")).not.toBe(0);
-  expect(run("feat/site-merge-1222", "a".repeat(40), branch)).not.toBe(0);
-  expect(run("feat/site-merge-other", source, branch)).not.toBe(0);
+  const sm = "feat/site-merge-1222";
+  expect(run("main", branch)).not.toBe(0);
+  expect(run(sm, "pilot/mfe")).not.toBe(0);
+  expect(run("feat/site-merge-other", branch)).not.toBe(0);
+  for (const [ref, expected] of [
+    ["main", "pilot/mfe"],
+    [sm, branch],
+  ] as const) {
+    const exact = record(expected);
+    const suffix = record("other/refs/heads/" + expected);
+    expect(run(ref, expected, exact)).toBe(0);
+    expect(run(ref, expected, suffix)).not.toBe(0);
+    expect(run(ref, expected, "")).not.toBe(0);
+    expect(run(ref, expected, suffix + exact)).toBe(0);
+    expect(run(ref, expected, exact + exact)).not.toBe(0);
+    expect(run(ref, expected, record(expected, "a".repeat(40)))).not.toBe(0);
+  }
   const workflow = readFileSync(join(WORKFLOWS, "build-test-app.yml"), "utf8");
   expect(workflow.match(/run: bash scripts\/lib\/test-app-source\.sh/g)).toHaveLength(2);
 });
