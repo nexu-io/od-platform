@@ -1,3 +1,4 @@
+import { studioRedirects } from "./studio-redirect.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { proxy } from "hono/proxy";
 import { HASHED_ASSET } from "../../../registry/shell-assets.ts";
@@ -241,7 +242,7 @@ async function originalSite(
     response.headers.delete("set-cookie");
     if (asset && !assetResponse(url.pathname, response)) {
       await response.body?.cancel();
-      return failure(404);
+      return failure(response.status === 502 ? 502 : 404);
     }
     if (asset) {
       response.headers.set("x-content-type-options", "nosniff");
@@ -274,25 +275,7 @@ function publicPolicy(headers: Headers, origin: URL, internal: Set<string>) {
   }
 }
 
-function redirect(
-  headers: Headers,
-  motion: boolean,
-  path: string,
-  origin: URL,
-  internal: Set<string>,
-) {
-  const location = headers.get("location");
-  if (!location) return true;
-  const url = URL.parse(location, new URL(path, origin));
-  if (
-    !url ||
-    url.username ||
-    url.password ||
-    /^[/\\]{2}/u.test(location) ||
-    url.pathname.startsWith("//")
-  )
-    return false;
-  if (!internal.has(url.origin)) return url.protocol === "https:" && /^https:\/\//iu.test(location);
+function rewriteInternal(headers: Headers, motion: boolean, url: URL) {
   if (within(url.pathname, "/auth"))
     url.pathname = (motion ? studioMotion : studioGame).serviceBase + url.pathname;
   else if (!motion && siteEndpoint(url.pathname)) url.pathname = siteApi + url.pathname;
@@ -300,7 +283,6 @@ function redirect(
     "location",
     studioHref(url.pathname + url.search + url.hash, motion ? MOTION_PRODUCT : GAME_PRODUCT),
   );
-  return true;
 }
 
 export function studioHandler(
@@ -316,20 +298,28 @@ export function studioHandler(
     "https://" + studio.host,
     services.motion,
     services.service,
-    ...(site.test ? [testServices(site.testTarget).origin, studioOrigin] : []),
+    ...(site.test ? [testServices(site.testTarget).origin] : []),
   ]);
+  const policyOrigins = site.test ? new Set([...internal, studioOrigin]) : internal;
   const { client, scoped } = clientScope(
     { ...options, studioOrigin: studio.publicOrigin, responseHeaderHosts: new Set([origin.host]) },
     origin,
   );
+  const redirect = studioRedirects(site, origin, internal);
   const send = scoped.fetch!;
-  scoped.fetch = (request, stream) => {
+  scoped.fetch = async (request, stream) => {
     const url = new URL(request.url);
-    const callback = studio.redirects.get(url.origin === services.motion ? "motion" : "game");
+    const isMotion = url.origin === services.motion;
+    const callback = studio.redirects.get(isMotion ? "motion" : "game");
     request.headers.delete("x-od-oidc-callback");
     if (callback && within(url.pathname, "/auth"))
       request.headers.set("x-od-oidc-callback", callback);
-    return send(request, stream);
+    const response = await send(request, stream);
+    if (!redirect(response, request.method, url.pathname, isMotion)) {
+      await response.body?.cancel();
+      return failure(502);
+    }
+    return response;
   };
   const motion = site.motion && create(scoped, false);
   const game = site.game && create(scoped, true);
@@ -410,11 +400,14 @@ export function studioHandler(
       if (asset) response.headers.delete("set-cookie");
       if (within(path, studioGame.mountBase)) response.headers.append("vary", "Accept");
       if (within(path, studioApi)) response.headers.set("referrer-policy", "no-referrer");
-      publicPolicy(response.headers, origin, internal);
-      if (!redirect(response.headers, target === MOTION_PRODUCT, selected.path, origin, internal)) {
+      publicPolicy(response.headers, origin, policyOrigins);
+      const isMotion = target === MOTION_PRODUCT;
+      const destination = redirect(response, c.req.method, selected.path, isMotion);
+      if (!destination) {
         await response.body?.cancel();
         return failure(502);
       }
+      if (destination instanceof URL) rewriteInternal(response.headers, isMotion, destination);
       return response;
     });
   };

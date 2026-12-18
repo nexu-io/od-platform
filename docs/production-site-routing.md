@@ -79,6 +79,20 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
   as `X-OD-OIDC-Callback` on auth requests. Provider registration and the
   final login flow require separate integration validation.
 
+### Studio redirects
+
+Only GET requests can receive an external 302. The route and environment
+rules live in `apps/gateway/src/studio-redirect.ts`. Both login routes accept
+only the registered authorization endpoints on `https://amr-api.open-design.ai`
+in production or `https://vela-api.powerformer.net` in Test. Only Motion's
+upgrade handoff may redirect to the provider's one-tap handoff endpoint.
+Motion preview documents must retain their path on the registered preview
+origin. Signed file redirects require a listed Motion media route and the
+registered Test storage origin. Production Motion storage remains unregistered.
+Ordinary pages and callbacks can only redirect internally. The gateway returns
+502 without Location for a rejected redirect and logs `studio_redirect_rejected`
+without the requested or destination URL.
+
 ### Test rehearsal targets
 
 The Test site listener still requires the isolated Test archive, pointer table,

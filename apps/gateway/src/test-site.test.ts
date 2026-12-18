@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import type { IncomingMessage } from "node:http";
 import { accountRollout } from "./account-rollout.ts";
 import { targets, type testServices } from "./rehearsal.ts";
 import { productionRegistry } from "./production-release.ts";
@@ -531,6 +533,36 @@ it("rehearses all seven steps with direct recovery while the gateway is offline"
   }
 });
 
+it("serves only exact gateway probes on the sm Host without forwarded headers", async () => {
+  const gateway = new URL(studioTestGateway).host;
+  vi.stubEnv("OD_TEST_SITE_HOST", gateway);
+  vi.stubEnv("OD_STUDIO_SITE", JSON.stringify(config));
+  using dir = tempDirectory("sm-probes-");
+  const { input } = await rehearsalOptions(dir.path, targets.sm);
+  const send = vi.fn<() => Promise<Response>>(async () => new Response("unexpected"));
+  using fixture = await productionFixture(
+    { motion: true, game: true, forward: true },
+    { ...input, fetch: send },
+  );
+  async function probe(path: string) {
+    const req = fixture.start(path, { host: gateway });
+    req.removeHeader("x-forwarded-for");
+    const received = once(req, "response");
+    req.end();
+    const [res] = (await received) as [IncomingMessage];
+    res.resume();
+    return res.statusCode;
+  }
+  expect(await probe("/healthz")).toBe(200);
+  expect(await probe("/readyz")).toBe(200);
+  for (const path of ["/healthz/", "/READYZ", "/studio/", "/studio/../readyz", "/%68ealthz"])
+    expect(await probe(path)).toBe(403);
+  fixture.drain();
+  expect(await probe("/readyz")).toBe(503);
+  expect(await probe("/healthz")).toBe(200);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it.each([
   [studioPreview, studioTestGateway, targets.sm],
   [studioLegacyTestOrigin, overlay.origin, targets.cover],
@@ -635,6 +667,39 @@ it.each([
       expect(callback.status).toBe(200);
       expect(send.mock.lastCall![0].url).toBe(service + "/auth/callback?state=test");
     }
+    const authorize = "https://vela-api.powerformer.net/api/auth/oauth2/authorize?state=test";
+    const file = studioMotion.serviceBase + "/api/projects/demo/thumbnail";
+    const object = target.motionStorage + "/object?signature=test";
+    const redirect = async (path: string, location: string) => {
+      send.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }));
+      return read(path);
+    };
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const app of [studioGame, studioMotion]) {
+      const path = app.services.auth + "/login";
+      expect((await redirect(path, authorize)).headers.location).toBe(authorize);
+      for (const to of [
+        "https://amr-api.open-design.ai/oauth/authorize",
+        "https://unlisted.invalid/",
+        object,
+      ]) {
+        const blocked = await redirect(path, to);
+        expect(blocked.status).toBe(502);
+        expect(blocked.headers.location).toBeUndefined();
+      }
+    }
+    expect((await redirect("/studio/", authorize)).status).toBe(502);
+    expect((await redirect("/studio/", publicOrigin + "/editor/demo")).headers.location).toBe(
+      "/studio/editor/demo",
+    );
+    expect((await redirect("/studio/", studioOrigin + "/editor/demo")).status).toBe(502);
+    expect(warn).toHaveBeenCalledTimes(8);
+    const media = (location: string) => {
+      send.mockResolvedValueOnce(Response.json(verified));
+      return redirect(file, location);
+    };
+    expect((await media(object)).headers.location).toBe(object);
+    expect((await media(target.storage + "/object")).status).toBe(502);
     for (const path of [
       studioGame.serviceBase + "/games/runtime-config",
       "/studio/_api/site/cloud-api/games/runtime-config",

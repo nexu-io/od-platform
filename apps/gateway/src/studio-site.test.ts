@@ -403,9 +403,82 @@ it("rejects network-path redirects and rewrites only the intended destinations",
       "/editor/12345678-abcd-4321-89ab-123456789abc",
       "/studio/editor/12345678-abcd-4321-89ab-123456789abc",
     ],
-    ["https://id.example/authorize?client=a", "https://id.example/authorize?client=a"],
   ] as const)
     expect((await follow(raw)).headers.location).toBe(expected);
+});
+
+it("binds production Studio redirects to the initiating route and logs no secrets", async () => {
+  enable();
+  using temp = tempDirectory("studio-redirect-");
+  const { mounted } = await deliveryFixture(temp.path);
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const idp = "https://amr-api.open-design.ai";
+  const authorize = idp + "/oauth/authorize?state=private";
+  const handoff = idp + "/api/auth/one-tap/handoff?ticket=private";
+  const preview = "/api/projects/p/preview";
+  const viewer = "https://preview.open-design.ai" + preview + "?token=private";
+  const login = studioGame.services.auth + "/login";
+  const service = studioMotion.serviceBase;
+  let location = "";
+  const send = async (request: Request) =>
+    new URL(request.url).pathname === "/auth/me"
+      ? identity()
+      : new Response("private", {
+          status: 302,
+          headers: { location, "set-cookie": "om_session=private" },
+        });
+  using fixture = await productionFixture(flags, { ...mounted, fetch: send });
+  const read = (path: string, to: string) => {
+    location = to;
+    return fixture.read(path, { ...headers(path), cookie });
+  };
+  expect((await read("/studio/", "/editor/hello")).headers.location).toBe("/studio/editor/hello");
+  for (const app of [studioGame, studioMotion]) {
+    const reply = await read(app.services.auth + "/login?returnTo=/studio/", authorize);
+    expect(reply.status).toBe(302);
+    expect(reply.headers.location).toBe(authorize);
+  }
+  expect((await read(service + "/auth/login", "callback?state=abc")).headers.location).toBe(
+    service + "/auth/callback?state=abc",
+  );
+  const compatible = idp + "/api/auth/oauth2/authorize?state=abc";
+  expect((await read(login, compatible)).headers.location).toBe(compatible);
+  expect((await read(service + preview, viewer)).headers.location).toBe(viewer);
+  expect((await read(service + "/auth/upgrade-handoff", handoff)).headers.location).toBe(handoff);
+  for (const [path, to] of [
+    ["/studio/", "https://unlisted.invalid/next?code=private"],
+    ["/studio/", authorize],
+    ["/studio/path/auth/login", authorize],
+    [login, "https://unlisted.invalid/next"],
+    [login, "https://vela-api.powerformer.net/api/auth/oauth2/authorize"],
+    [login, "https://amr-api.open-design.ai.invalid/oauth/authorize"],
+    [login, "https://user@amr-api.open-design.ai/oauth/authorize"],
+    [login, "https://amr-api.open-design.ai:444/oauth/authorize"],
+    [login, "http://amr-api.open-design.ai/oauth/authorize"],
+    [login, "//amr-api.open-design.ai/oauth/authorize"],
+    [login, "blob:" + studioOrigin + "/unexpected"],
+    [login, idp + "/other"],
+    [login, handoff],
+    [login, viewer],
+    [studioMotion.services.auth + "/login", "https://checkout.stripe.com/checkout"],
+    [studioMotion.services.auth + "/callback", authorize],
+    [service + "/auth/upgrade-handoff", authorize],
+    [service + preview, viewer.replace("/p/", "/q/")],
+    [service + "/motion-api/projects", viewer],
+    [studioGame.shellAssetPrefix + "/v1/assets/site.js", authorize],
+    [studioGame.serviceBase + "/games/runtime-config", authorize],
+  ] as const) {
+    warn.mockClear();
+    const reply = await read(path, to);
+    expect(reply.status).toBe(502);
+    expect(reply.headers.location).toBeUndefined();
+    expect(reply.headers["set-cookie"]).toBeUndefined();
+    expect(reply.headers["cache-control"]).toContain("no-store");
+    expect(reply.body).not.toContain("private");
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]?.[0]).toContain("studio_redirect_rejected");
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private|https:|state|ticket|token/u);
+  }
 });
 
 it("allows only public build files and their matching media types", async () => {

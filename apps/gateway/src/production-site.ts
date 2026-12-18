@@ -130,9 +130,9 @@ export function productionRequestListener(
   const app = new Hono<{ Bindings: HttpBindings }>();
   app.all("*", (c) => {
     const incoming = c.env.incoming;
-    if (studio && incoming.headers.host === site.studio?.host) return studio(c);
     const route = productionRoute(incoming, site, false);
     if (route === "probe") return probes.fetch(c.req.raw, c.env);
+    if (studio && incoming.headers.host === site.studio?.host) return studio(c);
     if (options.isDraining?.()) return c.body(null, 503, { Connection: "close" });
     const ip = productionIp(incoming, site.trusted);
     if (!ip) return c.body(null, 400);
