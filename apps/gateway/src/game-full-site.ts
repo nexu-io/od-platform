@@ -58,7 +58,11 @@ function canonicalIp(ip: string | undefined) {
   }
 }
 
-export function productionIp(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
+export function productionIp(
+  request: IncomingMessage,
+  trusted: ProductionSite["trusted"],
+  studioTarget?: ProductionSite["testTarget"],
+) {
   const forwarded = request.headers["x-forwarded-for"];
   if (!trusted.length || typeof forwarded !== "string") return;
   const chain = forwarded.split(",").map((value) => value.trim());
@@ -68,9 +72,19 @@ export function productionIp(request: IncomingMessage, trusted: ProductionSite["
     hop = chain.pop();
   }
   const ip = canonicalIp(hop);
-  if (!ip || ip === "0.0.0.0" || ip === "::" || trusted.some((ranges) => inRange(ip, ranges)))
-    return;
+  if (!ip || ip === "0.0.0.0" || ip === "::") return;
   const reported = request.headers["cf-connecting-ip"];
+  // Cloudflare replaces the visitor IP on cross-zone Worker fetches with a shared address.
+  if (
+    studioTarget === "sm" &&
+    trusted.length === 3 &&
+    ip === "2a06:98c0:3600::103" &&
+    reported === ip &&
+    request.headers["x-od-studio-hop"] === "1" &&
+    trusted[2]?.check(ip, "ipv6")
+  )
+    return ip;
+  if (trusted.some((ranges) => inRange(ip, ranges))) return;
   if (
     reported !== undefined &&
     (typeof reported !== "string" || canonicalIp(reported.trim()) !== ip)

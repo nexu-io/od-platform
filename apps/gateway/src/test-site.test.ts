@@ -613,6 +613,53 @@ it("serves only exact gateway probes on the sm Host without forwarded headers", 
   expect(send).not.toHaveBeenCalled();
 });
 
+it("accepts the shared cross-zone Worker address only on the verified sm Studio chain", async () => {
+  const gateway = new URL(studioTestGateway).host;
+  const proxyChain = direct + ";10.10.0.0/24;172.64.0.0/13,2a06:98c0::/29";
+  vi.stubEnv("OD_TEST_SITE_HOST", gateway);
+  vi.stubEnv("OD_STUDIO_SITE", JSON.stringify({ ...config, proxyChain }));
+  using dir = tempDirectory("studio-worker-");
+  const { input, motion, game } = await rehearsalOptions(dir.path, targets.sm);
+  const send = vi.fn<(request: Request) => Promise<Response>>(async () => new Response("site"));
+  using fixture = await productionFixture(
+    { motion: true, game: true, forward: true },
+    { ...input, fetch: send },
+    undefined,
+    proxyChain,
+  );
+  const worker = "2a06:98c0:3600::103";
+  const hops = ", 172.64.32.10, 10.10.0.2";
+  const read = (path: string, extra = {}) =>
+    fixture.read(path, {
+      host: gateway,
+      "x-forwarded-host": new URL(studioPreview).host,
+      "x-forwarded-proto": "https",
+      "x-original-uri": path,
+      "x-od-studio-hop": "1",
+      "cf-connecting-ip": worker,
+      "x-forwarded-for": worker + hops,
+      ...extra,
+    });
+  expect((await read("/studio")).status).toBe(200);
+  expect(send.mock.lastCall![0].headers.get("x-forwarded-for")).toBe(worker);
+  expect((await read("/studio/motion")).body).toContain(motion.previous);
+  expect((await read("/studio/game?tag=a%20b&tag=%2B")).body).toContain(game.previous);
+  for (const extra of [
+    { "cf-connecting-ip": "192.0.2.18" },
+    { "x-forwarded-for": "192.0.2.18" + hops },
+    { "x-forwarded-for": "192.0.2.18, " + worker + hops },
+    { "x-forwarded-for": worker + ", 192.0.2.18, 10.10.0.2" },
+    { "x-forwarded-for": worker + ", 172.64.32.10, 192.0.2.18" },
+    { "x-forwarded-for": "172.64.32.11" + hops, "cf-connecting-ip": "172.64.32.11" },
+    { "x-od-studio-hop": "0" },
+    { "x-forwarded-host": gateway },
+    { "x-original-uri": "/studio/" },
+  ])
+    expect((await read("/studio", extra)).status).toBe(403);
+  expect((await fixture.read("/studio", { host: gateway })).status).toBe(403);
+  expect((await read("/motion", { host: new URL(studioLegacyTestOrigin).host })).status).toBe(400);
+});
+
 it.each([
   [studioPreview, studioTestGateway, targets.sm],
   [studioLegacyTestOrigin, overlay.origin, targets.cover],

@@ -211,7 +211,12 @@ function route(
   return { target: "site", path: local };
 }
 
-function validSource(c: Context<{ Bindings: HttpBindings }>, studio: Studio, origin: URL) {
+function validSource(
+  c: Context<{ Bindings: HttpBindings }>,
+  studio: Studio,
+  origin: URL,
+  site: ProductionSite,
+) {
   const request = c.env.incoming;
   const headers = request.headers;
   if (
@@ -234,7 +239,7 @@ function validSource(c: Context<{ Bindings: HttpBindings }>, studio: Studio, ori
     ].some((key) => (request.headersDistinct[key]?.length ?? 0) > 1)
   )
     return;
-  return productionIp(request, studio.trusted);
+  return productionIp(request, studio.trusted, site.test ? site.testTarget : undefined);
 }
 
 function loginTarget(url: URL, base: string) {
@@ -378,7 +383,7 @@ export function studioHandler(
   const motion = site.motion && create(scoped, false);
   const game = site.game && create(scoped, true);
   return async (c: Context<{ Bindings: HttpBindings }>) => {
-    const ip = validSource(c, studio, origin);
+    const ip = validSource(c, studio, origin, site);
     if (!ip) return failure(403);
     if (options.isDraining?.()) return failure(503);
     const raw = c.env.incoming.url ?? "";

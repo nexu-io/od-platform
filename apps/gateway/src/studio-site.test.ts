@@ -71,7 +71,7 @@ it("keeps all Studio routes disabled when no site control is enabled", () => {
 });
 
 it("requires a single origin Host, exact proxy order, original target and same-origin writes", async () => {
-  enable();
+  enable({ proxyChain: config.proxyChain + ",2a06:98c0::/29" });
   const send = vi.fn<(request: Request) => Promise<Response>>(
     async (request: Request) => new Response(request.url),
   );
@@ -92,6 +92,11 @@ it("requires a single origin Host, exact proxy order, original target and same-o
     { "x-forwarded-for": client },
     { "x-original-uri": "/studio/" },
     { "cf-connecting-ip": "192.0.2.2" },
+    {
+      "cf-connecting-ip": "2a06:98c0:3600::103",
+      "x-forwarded-for": "2a06:98c0:3600::103, 10.1.0.2, 10.2.0.1",
+      "x-od-studio-hop": "1",
+    },
     { forwarded: "host=open-design.ai" },
     { origin: "https://foreign.example" },
     { connection: "upgrade", upgrade: "websocket" },
