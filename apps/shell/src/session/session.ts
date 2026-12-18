@@ -22,6 +22,7 @@ import { createPreviewHandoff } from "./verified-preview.ts";
 import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
 import type { SessionOptions, SessionSummary, SessionView } from "./session-types.ts";
 import { trackSignIn, trackSignOut } from "./account-events.ts";
+import { logoutOwner } from "./studio-logout.ts";
 import { studioSession } from "./studio-session.ts";
 
 const optOutKey = "auth.silent-opt-out";
@@ -42,8 +43,8 @@ export const sessionUnavailableMessage =
 
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
-  const studio = options.studio && studioSession(options.studio, storage);
   const mounted = options.mount && createMountedSession(options.mount, storage, options.product);
+  const studio = options.studio && studioSession(options.studio, storage, mounted?.logoutPending);
   const recheck = mounted && createMountedRecheck(revalidatePeer);
   let switchTimer: ReturnType<typeof setTimeout> | undefined;
   let stopMounted: (() => void) | undefined;
@@ -283,7 +284,8 @@ export function createSession(options: SessionOptions) {
     const promise = (async () => {
       let next = await readSummary(force, signal);
       if (signal.aborted) return view.account;
-      const pending = studio?.reviewLogout(next.account);
+      const pending = studio?.logoutPending() && (await studio.reviewLogout(next, signal));
+      if (signal.aborted) return view.account;
       if (pending) {
         update(pending);
         return accountState("unavailable").account;
@@ -429,7 +431,10 @@ export function createSession(options: SessionOptions) {
     recheck?.reset();
     if (studio?.logoutPending()) {
       if (view.busy) studio.interruptLogout();
-      else void load(true, undefined, true);
+      else {
+        lock();
+        void load(true, undefined, true);
+      }
       return;
     }
     if (view.busy && !alignment) {
@@ -597,14 +602,7 @@ export function createSession(options: SessionOptions) {
     attribution.capture();
     stopMounted = mounted?.listen(invalidateOnResume, revalidate);
     sync.start();
-    if (studio)
-      optional(() =>
-        studio.start((reason) => {
-          if (reason === "logout") optional(() => storage.set(optOutKey, "1"));
-          else optional(() => storage.remove(optOutKey));
-          invalidateOnResume();
-        }),
-      );
+    if (studio) optional(() => studio.start(invalidateOnResume, optOutKey));
     void nativeLogin?.start();
     void load();
   }
@@ -661,9 +659,11 @@ export function createSession(options: SessionOptions) {
     )
       return;
     recheck?.reset();
-    const ticket = mounted?.beginLogout(view.pair === "logout_pending");
+    const owner = studio && logoutOwner(view);
+    if (studio && !owner && view.pair !== "logout_pending") return;
+    const ticket = mounted?.beginLogout(view.pair === "logout_pending", owner);
     if (mounted && !ticket) return invalidate();
-    studio?.beginLogout(view.account.user?.id);
+    studio?.beginLogout(owner);
     update({
       busy: true,
       message: "",
@@ -707,7 +707,7 @@ export function createSession(options: SessionOptions) {
       );
       announce("logout");
     } finally {
-      const recheckLogout = studio?.logoutInterrupted();
+      const recheckLogout = studio?.endLogout();
       update({ busy: false, ...(recheckLogout && { loading: true }) });
       if (recheckLogout) await load(true, undefined, true);
     }

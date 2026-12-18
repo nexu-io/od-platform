@@ -18,8 +18,7 @@ export function studioHomeDraft(storage: ShellStorage) {
 
   function restore(id: string, snapshot: string) {
     if (storage.get(homeDraftKey)) return;
-    storage.set(ownerKey, id);
-    storage.set(homeDraftKey, snapshot);
+    storage.setOwned(homeDraftKey, snapshot, ownerKey, id);
     save(id, snapshot);
   }
 

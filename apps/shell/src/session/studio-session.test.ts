@@ -685,3 +685,188 @@ it("clears the Game logout lock after both products confirm a retry", async () =
   expect((await reload.getAccount()).user?.id).toBe("alice");
   expect(reload.snapshot().pair).toBeUndefined();
 });
+
+async function partialMotionLogout() {
+  const f = fixture(studioMotion);
+  f.user("alice");
+  const session = f.open();
+  await session.getAccount();
+  f.fail(logout[0]!);
+  await session.signOut();
+  f.fail("");
+  expect(session.snapshot().pair).toBe("logout_pending");
+  f.calls.length = 0;
+  return { f, session };
+}
+
+it("freezes the Motion retry during a cloud switch and discards Alice's ticket for Bob", async () => {
+  const { f, session } = await partialMotionLogout();
+  const gate = Promise.withResolvers<Response>();
+  f.user("bob");
+  f.send.mockImplementationOnce(() => gate.promise);
+  receive(event("switch"));
+  const checking = session.getAccount();
+  await session.signOut();
+  expect(session.snapshot().loading).toBe(true);
+  gate.resolve(Response.json(signedInPayload({ user: { id: "bob" } })));
+  expect((await checking).user?.id).toBe("bob");
+  expect(session.snapshot().pair).toBe("matched");
+  expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+  expect(messages).toEqual([]);
+});
+
+it.each([0, 1])(
+  "interrupts Motion logout at POST %i when cloud changes identity",
+  async (index) => {
+    const f = fixture(studioMotion);
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    const gate = Promise.withResolvers<Response>();
+    if (index === 1) f.send.mockResolvedValueOnce(Response.json({ ok: true }));
+    const started = Promise.withResolvers<void>();
+    f.send.mockImplementationOnce(() => {
+      started.resolve();
+      return gate.promise;
+    });
+    const leaving = session.signOut();
+    await started.promise;
+    const active = f.send.mock.lastCall;
+    expect(active?.[0]).toBe(logout[index]);
+    f.user("bob");
+    receive(event("switch"));
+    gate.resolve(Response.json({ ok: true }));
+    await leaving;
+    expect(active?.[1]?.signal?.aborted).toBe(true);
+    expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+    expect(session.snapshot()).toMatchObject({ pair: "matched", account: { user: { id: "bob" } } });
+    expect(messages).toEqual([]);
+  },
+);
+
+it.each(apps)("retires the $studio retry when only the other product has Bob", async (app) => {
+  const { f, session } =
+    app === studioMotion ? await partialMotionLogout() : await partialGameLogout();
+  const peer = app === studioMotion ? studioGame : studioMotion;
+  f.user("");
+  const send = f.send.getMockImplementation()!;
+  f.send.mockImplementation((input, init) =>
+    String(input).startsWith(peer.services.product + "/account/summary")
+      ? Promise.resolve(Response.json(signedInPayload({ user: { id: "bob" } })))
+      : send(input, init),
+  );
+  receive(event("switch"));
+  await session.getAccount();
+  expect(session.snapshot().account.state).toBe("reauth-required");
+  expect(session.snapshot().pair).not.toBe("logout_pending");
+  await session.signOut();
+  expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+  expect(messages).toEqual([]);
+});
+
+it("keeps Motion locked across reload and unavailable probes until a safe retry", async () => {
+  const { f, session } = await partialMotionLogout();
+  session.dispose();
+  f.fail(studioGame.services.product + "/account/summary");
+  const reload = f.open();
+  await reload.getAccount();
+  await reload.signOut();
+  expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+  expect(reload.snapshot().pair).toBe("unavailable");
+  f.fail("");
+  await reload.getAccount(true);
+  expect(reload.snapshot().pair).toBe("logout_pending");
+  await reload.signOut();
+  expect(f.calls.slice(-2)).toEqual(logout);
+  expect(messages).toEqual([event("logout", "studio")]);
+});
+
+it.each(apps)(
+  "restores the $studio archive after quota recovers and the owner switches twice",
+  async (app) => {
+    const local = memoryStore();
+    const storage = persistence(local);
+    const home = "auth.home-draft";
+    const legacy = "motion.home.draft.v1";
+    const archive = home + ".alice";
+    storage.set(archive, "important");
+    const set = local.setItem;
+    const block = vi.spyOn(local, "setItem").mockImplementation((key, value) => {
+      if (key === legacy) throw new DOMException("full", "QuotaExceededError");
+      set(key, value);
+    });
+    const f = fixture(app, true, storage);
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    block.mockRestore();
+    expect(storage.get(home)).toBeNull();
+    expect(storage.get(home + "-owner")).toBeNull();
+    expect(storage.get(archive)).toBe("important");
+    await session.getAccount(true);
+    expect(storage.get(home)).toBe("important");
+    f.user("bob");
+    receive(event("switch"));
+    await session.getAccount();
+    expect(storage.get(archive)).toBe("important");
+    expect(local.getItem(legacy)).toBeNull();
+    f.user("alice");
+    receive(event("switch"));
+    await session.getAccount();
+    expect(local.getItem(legacy)).toBe("important");
+    expect(storage.get(home)).toBe("important");
+  },
+);
+
+it.each(apps)(
+  "uses the common account when $studio and its peer have different local IDs",
+  async (app) => {
+    const f = fixture(app);
+    f.user("alice");
+    const peer = app === studioMotion ? studioGame : studioMotion;
+    const send = f.send.getMockImplementation()!;
+    let peerOwner = "common";
+    f.send.mockImplementation((input, init) => {
+      const path = String(input);
+      if (!path.includes("/account/summary")) return send(input, init);
+      const other = path.startsWith(peer.services.product + "/");
+      return Promise.resolve(
+        Response.json(
+          signedInPayload({
+            user: { id: other ? "peer" : "alice", appUserId: other ? peerOwner : "common" },
+          }),
+        ),
+      );
+    });
+    const session = f.open();
+    await session.getAccount();
+    f.fail(logout[1]!);
+    await session.signOut();
+    receive(event("switch"));
+    await session.getAccount();
+    expect(session.snapshot().pair).toBe("logout_pending");
+    peerOwner = "different";
+    receive(event("switch"));
+    await session.getAccount();
+    expect(session.snapshot().pair).not.toBe("logout_pending");
+    expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual(logout);
+    expect(messages).toEqual([]);
+  },
+);
+
+it("blocks a Game retry if Motion's summary and session disagree about sign-out", async () => {
+  const { f, session } = await partialGameLogout();
+  f.user("");
+  const send = f.send.getMockImplementation()!;
+  f.send.mockImplementation((input, init) =>
+    String(input).endsWith("/session")
+      ? Promise.resolve(Response.json({ state: "matched" }))
+      : send(input, init),
+  );
+  receive(event("switch"));
+  await session.getAccount();
+  await session.signOut();
+  expect(session.snapshot().pair).toBe("unavailable");
+  expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+  expect(messages).toEqual([]);
+});

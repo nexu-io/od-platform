@@ -1,4 +1,4 @@
-import { isPlainObject, type SessionAccount } from "@opendesignai/contracts";
+import { isPlainObject } from "@opendesignai/contracts";
 import {
   studioGame,
   studioMotion,
@@ -7,6 +7,8 @@ import {
 } from "../../../../registry/studio.ts";
 import { readResponse, requestService } from "../service.ts";
 import type { ShellStorage } from "../storage/preference.ts";
+import { reviewStudioLogout } from "./studio-logout.ts";
+import type { SessionSummary } from "./session-types.ts";
 import { motionReturn } from "./mounted-session.ts";
 import { silentStudioSignIn } from "./silent.ts";
 
@@ -16,7 +18,11 @@ const pending = "auth.studio-handoff";
 const cooldown = 10 * 60_000;
 type Reason = "login" | "logout" | "switch";
 
-export function studioSession(app: StudioApp, storage: ShellStorage) {
+export function studioSession(
+  app: StudioApp,
+  storage: ShellStorage,
+  motionPending?: () => boolean,
+) {
   const binding = studioSettings(app, globalThis.location?.origin);
   const auth = binding.services.auth;
   const loginKey = "auth.studio-login." + app;
@@ -33,13 +39,17 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
     }
   }
 
-  function reviewLogout(account: SessionAccount) {
-    if (!logoutOwner) return;
-    if (account.user && account.user.id !== logoutOwner) {
+  async function reviewLogout(summary: SessionSummary, signal: AbortSignal) {
+    const status = logoutOwner
+      ? await reviewStudioLogout(logoutOwner, signal, summary)
+      : summary.pair;
+    if (signal.aborted) return;
+    if (status === "changed") {
       setLogoutOwner(null);
       return;
     }
-    const unavailable = account.state === "unavailable";
+    if (status !== "unavailable" && status !== "logout_pending") return;
+    const unavailable = status === "unavailable";
     return {
       loading: false,
       pair: unavailable ? ("unavailable" as const) : ("logout_pending" as const),
@@ -49,7 +59,7 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
 
   let channel: BroadcastChannel | undefined;
 
-  function start(recheck: (reason: Reason) => void) {
+  function start(recheck: () => void, optOutKey: string) {
     channel = new BroadcastChannel("od:session");
     channel.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
       if (
@@ -60,7 +70,14 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
       )
         return;
       const { reason } = data;
-      if (reason === "login" || reason === "logout" || reason === "switch") recheck(reason);
+      if (reason !== "login" && reason !== "logout" && reason !== "switch") return;
+      try {
+        if (reason === "logout") storage.set(optOutKey, "1");
+        else storage.remove(optOutKey);
+      } catch {
+        // fail-open: storage restrictions must not prevent a session check.
+      }
+      recheck();
     });
   }
 
@@ -133,12 +150,16 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
     begin,
     handoff,
     beginLogout(owner?: string) {
-      if (app !== studioGame.studio) return;
       operation = new AbortController();
-      if (!logoutOwner && owner) setLogoutOwner(owner);
+      if (app === studioGame.studio && !logoutOwner && owner) setLogoutOwner(owner);
     },
     logout: () => logoutProducts(operation?.signal),
-    logoutPending: () => Boolean(logoutOwner),
+    logoutPending: () => Boolean(operation || logoutOwner || motionPending?.()),
+    endLogout() {
+      const interrupted = operation?.signal.aborted;
+      operation = undefined;
+      return interrupted;
+    },
     interruptLogout: () => operation?.abort(),
     logoutInterrupted: () => operation?.signal.aborted,
     confirmLogout() {

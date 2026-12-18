@@ -124,3 +124,28 @@ it("keeps an updated scoped draft instead of replacing it with the previous lega
   expect(first.storage.get(home)).toBe("revision-2");
   expect(local.getItem(legacy)).toBe("revision-2");
 });
+
+it.each([storageKey("shell", home), legacy, storageKey("shell", home + "-owner")])(
+  "retains the only archive if writing %s fails until another tab changes accounts",
+  (key) => {
+    const local = memoryStore();
+    const first = tab(local);
+    first.restore("alice", "important");
+    first.login("bob");
+    const set = local.setItem;
+    const blocked = vi.spyOn(local, "setItem").mockImplementation((k, v) => {
+      if (k === key) throw new DOMException("full", "QuotaExceededError");
+      set(k, v);
+    });
+    expect(() => first.login("alice")).toThrow("full");
+    const other = tab(local);
+    other.login("bob");
+    expect(first.storage.get(home + ".alice")).toBe("important");
+    expect(first.storage.get(home)).toBeNull();
+    expect(local.getItem(legacy)).toBeNull();
+    blocked.mockRestore();
+    other.login("alice");
+    expect(first.storage.get(home)).toBe("important");
+    expect(local.getItem(legacy)).toBe("important");
+  },
+);
