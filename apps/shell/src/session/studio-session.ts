@@ -1,4 +1,4 @@
-import { isPlainObject } from "@opendesignai/contracts";
+import { isPlainObject, type SessionAccount } from "@opendesignai/contracts";
 import {
   studioGame,
   studioMotion,
@@ -10,6 +10,7 @@ import type { ShellStorage } from "../storage/preference.ts";
 import { motionReturn } from "./mounted-session.ts";
 import { silentStudioSignIn } from "./silent.ts";
 
+const logoutOwnerKey = "auth.studio-game-logout";
 const handoffAt = "auth.studio-handoff-at";
 const pending = "auth.studio-handoff";
 const cooldown = 10 * 60_000;
@@ -19,7 +20,33 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
   const binding = studioSettings(app, globalThis.location?.origin);
   const auth = binding.services.auth;
   const loginKey = "auth.studio-login." + app;
-  let logoutPending = false;
+  let logoutOwner = app === studioGame.studio ? readOwner(storage) : null;
+  let operation: AbortController | undefined;
+
+  function setLogoutOwner(id: string | null) {
+    logoutOwner = id;
+    try {
+      if (id) storage.set(logoutOwnerKey, id, "session");
+      else storage.remove(logoutOwnerKey, "session");
+    } catch {
+      // fail-open: the current document still enforces the lock when tab storage is blocked.
+    }
+  }
+
+  function reviewLogout(account: SessionAccount) {
+    if (!logoutOwner) return;
+    if (account.user && account.user.id !== logoutOwner) {
+      setLogoutOwner(null);
+      return;
+    }
+    const unavailable = account.state === "unavailable";
+    return {
+      loading: false,
+      pair: unavailable ? ("unavailable" as const) : ("logout_pending" as const),
+      message: unavailable ? "" : "Could not sign out. Please try again.",
+    };
+  }
+
   let channel: BroadcastChannel | undefined;
 
   function start(recheck: (reason: Reason) => void) {
@@ -105,18 +132,19 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
     announce,
     begin,
     handoff,
-    beginLogout() {
-      logoutPending = app === studioGame.studio;
+    beginLogout(owner?: string) {
+      if (app !== studioGame.studio) return;
+      operation = new AbortController();
+      if (!logoutOwner && owner) setLogoutOwner(owner);
     },
-    async logout() {
-      const result = await logoutProducts();
-      if (result) logoutPending = false;
-      return result;
+    logout: () => logoutProducts(operation?.signal),
+    logoutPending: () => Boolean(logoutOwner),
+    interruptLogout: () => operation?.abort(),
+    logoutInterrupted: () => operation?.signal.aborted,
+    confirmLogout() {
+      if (logoutOwner) setLogoutOwner(null);
     },
-    logoutPending: () => logoutPending,
-    accountReplaced() {
-      logoutPending = false;
-    },
+    reviewLogout,
     returnTo,
     markLogin,
     completed,
@@ -125,10 +153,20 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
   };
 }
 
-async function logoutProducts() {
+function readOwner(storage: ShellStorage) {
+  try {
+    return storage.get(logoutOwnerKey, "session");
+  } catch {
+    // fail-open: storage restrictions must not prevent session verification.
+    return null;
+  }
+}
+
+async function logoutProducts(signal?: AbortSignal) {
   let failed = false;
   for (const url of [studioGame.services.auth + "/logout", studioMotion.serviceBase + "/logout"]) {
-    const response = await requestService(url, { method: "POST" });
+    if (signal?.aborted) return null;
+    const response = await requestService(url, { method: "POST", ...(signal && { signal }) });
     const body = await readResponse(response);
     if (response?.status !== 200 || !isPlainObject(body) || body.ok !== true) failed = true;
   }

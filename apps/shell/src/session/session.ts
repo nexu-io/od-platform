@@ -21,6 +21,7 @@ import { createMountedRecheck } from "./mounted-recheck.ts";
 import { createPreviewHandoff } from "./verified-preview.ts";
 import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
 import type { SessionOptions, SessionSummary, SessionView } from "./session-types.ts";
+import { trackSignIn, trackSignOut } from "./account-events.ts";
 import { studioSession } from "./studio-session.ts";
 
 const optOutKey = "auth.silent-opt-out";
@@ -254,7 +255,7 @@ export function createSession(options: SessionOptions) {
   ): Promise<SessionAccount> {
     if (
       workspaceChange?.invalidated ||
-      (studio?.logoutPending() && (view.busy || (!refresh && !read)))
+      (studio?.logoutPending() && (view.busy || (!refresh && !read && !view.loading)))
     )
       return Promise.resolve(accountState("unavailable").account);
     const held = holdSwitch();
@@ -264,7 +265,9 @@ export function createSession(options: SessionOptions) {
       return read?.promise ?? Promise.resolve(accountState("unavailable").account);
     }
     const force =
-      refresh === true || (refresh === "revalidate" && (fromPeer || !!recheck?.pending()));
+      !!studio?.logoutPending() ||
+      refresh === true ||
+      (refresh === "revalidate" && (fromPeer || !!recheck?.pending()));
     if (!change && read) {
       if (!force || read.forced) return read.promise;
       return read.promise.then(() => load(true));
@@ -274,15 +277,16 @@ export function createSession(options: SessionOptions) {
     cancelRead();
     const controller = new AbortController();
     const { signal } = controller;
+    if (studio?.logoutPending() && !view.loading) update({ loading: true });
     const initial = !attemptedInitial && change === undefined && !fromPeer;
     attemptedInitial = true;
     const promise = (async () => {
       let next = await readSummary(force, signal);
       if (signal.aborted) return view.account;
-      if (studio?.logoutPending()) {
-        if (!next.account.user || next.account.user.id === view.account.user?.id)
-          return accountState("unavailable").account;
-        studio.accountReplaced();
+      const pending = studio?.reviewLogout(next.account);
+      if (pending) {
+        update(pending);
+        return accountState("unavailable").account;
       }
       const blocked = holdSwitch();
       if (blocked) return blocked;
@@ -388,6 +392,7 @@ export function createSession(options: SessionOptions) {
         optedOutInPage = true;
         tracking.setIdentity(null, "peer");
       }
+      if (studio?.logoutPending()) return invalidateOnResume();
       if (mounted) return type === "logout" ? invalidate() : revalidatePeer();
       void load(true, type, true);
     },
@@ -423,7 +428,8 @@ export function createSession(options: SessionOptions) {
     cancelRead();
     recheck?.reset();
     if (studio?.logoutPending()) {
-      if (!view.busy) void load(true, undefined, true);
+      if (view.busy) studio.interruptLogout();
+      else void load(true, undefined, true);
       return;
     }
     if (view.busy && !alignment) {
@@ -637,15 +643,7 @@ export function createSession(options: SessionOptions) {
     optional(() => storage.set(loginPendingKey, "1", "session"));
     cancelRead();
     google.cancel();
-    void options.track({
-      event: "ui_click",
-      properties: {
-        page_name: "settings",
-        area: "account",
-        element: "sign_in",
-        hook_id: "header_signin",
-      },
-    });
+    trackSignIn(options);
     if (nativeLogin) void nativeLogin.signIn(params.get("returnTo") ?? "/");
     else {
       mounted?.markLogin(false);
@@ -655,11 +653,17 @@ export function createSession(options: SessionOptions) {
   }
 
   async function signOut() {
-    if (!api.canSignIn || view.busy) return;
+    if (
+      !api.canSignIn ||
+      view.busy ||
+      (studio && view.loading) ||
+      (studio?.logoutPending() && view.pair !== "logout_pending")
+    )
+      return;
     recheck?.reset();
     const ticket = mounted?.beginLogout(view.pair === "logout_pending");
     if (mounted && !ticket) return invalidate();
-    studio?.beginLogout();
+    studio?.beginLogout(view.account.user?.id);
     update({
       busy: true,
       message: "",
@@ -668,17 +672,9 @@ export function createSession(options: SessionOptions) {
     cancelRead();
     google.cancel();
     try {
-      if (!mounted)
-        await tracking.flushBeforeLeaving((signal) =>
-          options.track(
-            {
-              event: "ui_click",
-              properties: { page_name: "settings", area: "account", element: "sign_out" },
-            },
-            signal,
-          ),
-        );
+      if (!mounted) await trackSignOut(options);
       const response = await (studio ? studio.logout() : api.logout());
+      if (studio?.logoutInterrupted()) return;
       const outcome =
         mounted && ticket
           ? await mounted.finishLogout(ticket, response)
@@ -693,6 +689,7 @@ export function createSession(options: SessionOptions) {
         update({ message: "Could not sign out. Please try again." });
         return;
       }
+      studio?.confirmLogout();
       cancelRead();
       clearSignOutState();
       optedOutInPage = true;
@@ -710,7 +707,9 @@ export function createSession(options: SessionOptions) {
       );
       announce("logout");
     } finally {
-      update({ busy: false });
+      const recheckLogout = studio?.logoutInterrupted();
+      update({ busy: false, ...(recheckLogout && { loading: true }) });
+      if (recheckLogout) await load(true, undefined, true);
     }
   }
 
@@ -749,6 +748,11 @@ export function createSession(options: SessionOptions) {
   }
 
   return {
+    recheckPendingLogout() {
+      if (!studio?.logoutPending()) return false;
+      invalidateOnResume();
+      return true;
+    },
     studioLegacyTest: options.studioLegacyTest,
     bindPreview: preview?.bind,
     bindRecheck: recheck?.bind,

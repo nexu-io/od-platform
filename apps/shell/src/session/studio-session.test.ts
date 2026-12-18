@@ -540,3 +540,148 @@ it.each(apps)(
     expect(messages).toEqual([]);
   },
 );
+
+async function partialGameLogout() {
+  const f = fixture();
+  f.user("alice");
+  const session = f.open();
+  await session.getAccount();
+  f.send.mockResolvedValueOnce(Response.json({ ok: false }));
+  await session.signOut();
+  expect(session.snapshot().pair).toBe("logout_pending");
+  f.calls.length = 0;
+  return { f, session };
+}
+
+it("freezes the old Game logout retry until a cloud switch is verified", async () => {
+  const { f, session } = await partialGameLogout();
+  const gate = Promise.withResolvers<Response>();
+  f.send.mockImplementationOnce(() => gate.promise);
+  receive(event("switch"));
+  const probe = f.send.mock.lastCall?.[1]?.signal;
+  const checking = session.getAccount();
+  await session.signOut();
+  expect(session.snapshot().loading).toBe(true);
+  expect(probe?.aborted).toBe(false);
+  expect(f.calls).toEqual([]);
+  gate.resolve(Response.json(signedInPayload({ user: { id: "bob" } })));
+  expect((await checking).user?.id).toBe("bob");
+  expect(session.snapshot().pair).toBeUndefined();
+  expect(messages).toEqual([]);
+});
+
+it.each([0, 1])(
+  "rechecks a switch during Game logout POST %i without sending another logout",
+  async (index) => {
+    const f = fixture();
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<Response>();
+    if (index === 1) f.send.mockResolvedValueOnce(Response.json({ ok: true }));
+    f.send.mockImplementationOnce(() => {
+      started.resolve();
+      return gate.promise;
+    });
+    const leaving = session.signOut();
+    await started.promise;
+    expect(f.send.mock.lastCall?.[0]).toBe(logout[index]);
+    f.user("bob");
+    receive(event("switch"));
+    receive(event("login"));
+    gate.resolve(Response.json({ ok: index === 0 }));
+    await leaving;
+    expect(session.snapshot()).toMatchObject({
+      account: { user: { id: "bob" } },
+      busy: false,
+      loading: false,
+      pair: undefined,
+    });
+    expect(f.calls.filter((url) => url.includes("summary"))).toHaveLength(2);
+    expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+    expect(messages).toEqual([]);
+  },
+);
+
+it("keeps stale logout attempts blocked after an unavailable switch probe", async () => {
+  const { f, session } = await partialGameLogout();
+  f.fail("summary");
+  receive(event("switch"));
+  await session.getAccount();
+  await session.signOut();
+  expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+  expect(session.snapshot()).toMatchObject({ loading: false, pair: "unavailable" });
+  f.fail("");
+  await session.getAccount(true);
+  expect(session.snapshot().pair).toBe("logout_pending");
+  await session.signOut();
+  expect(f.calls.slice(-2)).toEqual(logout);
+});
+
+it("keeps the Game logout lock on a peer workspace storage event", async () => {
+  const listen = vi.spyOn(window, "addEventListener");
+  const reload = vi.spyOn(location, "reload").mockImplementation(() => {});
+  const { f, session } = await partialGameLogout();
+  bindGameDocument(session, document, false, true);
+  try {
+    const handler = listen.mock.calls.findLast(([type]) => type === "storage")?.[1];
+    if (typeof handler !== "function") throw new Error("Missing storage listener");
+    f.send.mockResolvedValueOnce(
+      Response.json(
+        signedInPayload({
+          user: { id: "alice" },
+          activeWorkspace: { id: "other", name: "Other", role: "owner" },
+        }),
+      ),
+    );
+    handler(new StorageEvent("storage", { key: "om:account-change" }));
+    expect(reload).not.toHaveBeenCalled();
+    expect(session.snapshot().loading).toBe(true);
+    await session.getAccount();
+    expect(session.snapshot().pair).toBe("logout_pending");
+    expect(messages).toEqual([]);
+  } finally {
+    Reflect.deleteProperty(document, prepareRequest);
+  }
+});
+
+it.each(["alice", ""])(
+  "preserves a Game logout retry on reload for %s until the account changes",
+  async (id) => {
+    const { f, session } = await partialGameLogout();
+    session.dispose();
+    f.user(id);
+    vi.useFakeTimers();
+    const reload = f.open();
+    const checking = reload.getAccount();
+    await vi.advanceTimersByTimeAsync(5001);
+    await checking;
+    expect(reload.snapshot()).toMatchObject({
+      loading: false,
+      pair: "logout_pending",
+      message: "Could not sign out. Please try again.",
+    });
+    expect(f.frames).toEqual([]);
+    expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+    reload.dispose();
+    f.user("bob");
+    const changed = f.open();
+    expect((await changed.getAccount()).user?.id).toBe("bob");
+    expect(changed.snapshot().pair).toBeUndefined();
+    changed.dispose();
+    f.user("alice");
+    expect((await f.open().getAccount()).user?.id).toBe("alice");
+    expect(messages).toEqual([]);
+  },
+);
+
+it("clears the Game logout lock after both products confirm a retry", async () => {
+  const { f, session } = await partialGameLogout();
+  await session.signOut();
+  expect(f.calls).toEqual(logout);
+  session.dispose();
+  const reload = f.open();
+  expect((await reload.getAccount()).user?.id).toBe("alice");
+  expect(reload.snapshot().pair).toBeUndefined();
+});

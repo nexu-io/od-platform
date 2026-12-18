@@ -85,7 +85,7 @@ export function bindGameDocument(
   let blocked = false;
   let lifetime = new AbortController();
   function invalidate() {
-    if (blocked) return;
+    if (blocked || (studio && session.recheckPendingLogout())) return;
     blocked = true;
     lifetime.abort();
     location.reload();

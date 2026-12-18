@@ -6,6 +6,7 @@ import {
   type SessionAccount,
 } from "@opendesignai/contracts";
 import type { createPersistence } from "../storage/persistence.ts";
+import { homeDraftKey, studioHomeDraft } from "./studio-home-draft.ts";
 import { intentGeneration } from "./sync.ts";
 
 type Storage = ReturnType<typeof createPersistence>["shell"];
@@ -15,8 +16,6 @@ const guest: Owner = { accountId: null };
 export const hadSessionKey = "auth.had-session";
 const ownerKey = "auth.intent-owner";
 const pendingKey = "auth.pending-intent";
-const homeDraftKey = "auth.home-draft";
-const homeOwnerKey = "auth.home-draft-owner";
 const studioDraftsKey = "auth.studio-drafts";
 const bindingPrefix = "auth.intent-binding.";
 const lifetime = 30 * 60_000;
@@ -60,7 +59,7 @@ function decodeOwner(value: Record<string, unknown>, current: Generation): Owner
 export function pendingIntents(storage: Storage, studio = false) {
   let confirmed: Owner | undefined;
   let interruptedBinding: string | undefined;
-  const heldHomeDrafts = new Map<string, string>();
+  const home = studio ? studioHomeDraft(storage) : undefined;
 
   function storedOwner(forLegacyIntent = false) {
     const raw = storage.get(ownerKey, "session");
@@ -107,7 +106,7 @@ export function pendingIntents(storage: Storage, studio = false) {
     if (account.state === "signed-in" && account.user?.id)
       confirmed = { accountId: account.user.id, generation: generation ?? null };
     const owner = confirmed;
-    if (studio && account.state !== "unavailable") reconcileHomeDraft(owner?.accountId);
+    if (account.state !== "unavailable") home?.reconcile(owner?.accountId);
     if (!owner) return;
     const current = intentGeneration(storage);
     if (owner.accountId !== null && (!current || owner.generation !== current.id)) {
@@ -326,39 +325,11 @@ export function pendingIntents(storage: Storage, studio = false) {
     }
   }
 
-  function reconcileHomeDraft(accountId?: string | null) {
-    const previous = storage.get(homeOwnerKey);
-    if (previous === accountId) return;
-    const key = (id: string) => homeDraftKey + "." + id;
-    if (previous) {
-      const snapshot = storage.get(homeDraftKey);
-      if (snapshot) {
-        try {
-          storage.set(key(previous), snapshot, "session");
-          heldHomeDrafts.delete(previous);
-        } catch {
-          heldHomeDrafts.set(previous, snapshot);
-        }
-        storage.discard(homeDraftKey, "local");
-      }
-      storage.remove(homeOwnerKey);
-    }
-    if (!accountId || storage.get(homeDraftKey)) return;
-    const saved = heldHomeDrafts.get(accountId) ?? storage.get(key(accountId), "session");
-    if (saved) {
-      storage.set(homeOwnerKey, accountId);
-      storage.set(homeDraftKey, saved);
-      heldHomeDrafts.delete(accountId);
-      storage.remove(key(accountId), "session");
-    }
-  }
-
   function restore(pending = read()) {
     const snapshot = pending?.intent.data?.homeDraftSnapshot;
-    if (typeof snapshot === "string" && snapshot && !storage.get(homeDraftKey)) {
-      if (studio && confirmed?.accountId) storage.set(homeOwnerKey, confirmed.accountId);
-      storage.set(homeDraftKey, snapshot);
-    }
+    if (typeof snapshot !== "string" || !snapshot) return;
+    if (home && confirmed?.accountId) home.restore(confirmed.accountId, snapshot);
+    else if (!storage.get(homeDraftKey)) storage.set(homeDraftKey, snapshot);
   }
 
   function cancel() {

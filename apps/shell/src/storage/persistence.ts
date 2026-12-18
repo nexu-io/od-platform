@@ -107,6 +107,15 @@ export function createPersistence({
   return {
     shell: {
       ...scoped("shell"),
+      localCopies(key: string) {
+        const store = open("local");
+        const mapped = resolveLegacy("shell", key, "local");
+        const raw = mapped && store.getItem(mapped.key);
+        return {
+          current: store.getItem(storageKey("shell", key)),
+          legacy: mapped && raw != null ? mapped.read(raw) : null,
+        };
+      },
       removeExpired(prefix: string, now: number) {
         const store = open("local");
         const keys = storageKey("shell", prefix);
