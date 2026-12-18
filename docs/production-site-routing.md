@@ -88,7 +88,10 @@ in production or `https://vela-api.powerformer.net` in Test. Only Motion's
 upgrade handoff may redirect to the provider's one-tap handoff endpoint.
 Motion preview documents must retain their path on the registered preview
 origin. Signed file redirects require a listed Motion media route and the
-registered Test storage origin. Production Motion storage remains unregistered.
+exact regional S3 origin for the current environment. Production uses
+`motionStorage` in [production services](../registry/production-services.json).
+Test uses [its own bucket](../registry/game-test-overlay.json). Neither accepts
+the other bucket or the global `s3.amazonaws.com` endpoint.
 Ordinary pages and callbacks can only redirect internally. The gateway returns
 502 without Location for a rejected redirect and logs `studio_redirect_rejected`
 without the requested or destination URL.

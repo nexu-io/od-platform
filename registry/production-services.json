@@ -1,4 +1,5 @@
 {
   "service": "http://opengame-api.opengame.svc.cluster.local",
-  "motion": "http://openmotion-api.openmotion.svc.cluster.local"
+  "motion": "http://openmotion-api.openmotion.svc.cluster.local",
+  "motionStorage": "https://refly-prod-openmotion-cas-186593931982.s3.us-east-1.amazonaws.com"
 }

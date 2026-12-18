@@ -1,3 +1,4 @@
+import productionServices from "../../../registry/production-services.json" with { type: "json" };
 import { studioMotion, within } from "../../../registry/studio.ts";
 import { productionPreview } from "../../../registry/production-site.ts";
 import type { ProductionSite } from "./production-route.ts";
@@ -22,6 +23,7 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
   const test = site.test ? testServices(site.testTarget) : undefined;
   const provider = identity[test ? "test" : "prod"];
   const viewer = test?.motionPreview ?? productionPreview;
+  const storage = (test ?? productionServices).motionStorage;
   function approved(url: URL, path: string, motion: boolean) {
     if (motion && within(path, studioMotion.serviceBase))
       path = path.slice(studioMotion.serviceBase.length);
@@ -30,7 +32,7 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
     if (path === "/auth/upgrade-handoff")
       return url.origin === provider && url.pathname === "/api/auth/one-tap/handoff";
     if (url.origin === viewer) return preview.test(path) && url.pathname === path;
-    return url.origin === test?.motionStorage && media.some((pattern) => pattern.test(path));
+    return url.origin === storage && media.some((pattern) => pattern.test(path));
   }
 
   return (response: Response, method: string, path: string, motion: boolean) => {

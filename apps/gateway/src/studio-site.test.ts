@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { studioOrigin, studioGame, studioMotion } from "../../../registry/studio.ts";
+import { overlay } from "../../../registry/game-test-overlay.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import { productionOrigin } from "../../../registry/production-site.ts";
 import { motionReleaseBase } from "../../../registry/motion-delivery.ts";
@@ -445,7 +446,36 @@ it("binds production Studio redirects to the initiating route and logs no secret
   expect((await read(login, compatible)).headers.location).toBe(compatible);
   expect((await read(service + preview, viewer)).headers.location).toBe(viewer);
   expect((await read(service + "/auth/upgrade-handoff", handoff)).headers.location).toBe(handoff);
+  const object =
+    "https://refly-prod-openmotion-cas-186593931982.s3.us-east-1.amazonaws.com/media/a%20b?signature=private&part=1";
+  const file = service + "/api/projects/p/thumbnail";
+  for (const path of [
+    "/motion-api/project-archives/archive/file",
+    "/motion-api/assets/a/versions/v/file",
+    "/motion-api/templates/t/poster",
+    "/api/template-source/t/preview.png",
+    "/api/projects/p/renders/file/movie.mp4",
+    "/motion-api/exports/job/download",
+    "/api/render/job/view",
+    "/api/projects/p/thumbnail",
+    "/api/projects/p/preview/clip.mp4",
+  ]) {
+    const reply = await read(service + path, object);
+    expect(reply.status).toBe(302);
+    expect(reply.headers.location).toBe(object);
+    expect(reply.headers["cache-control"]).toContain("no-store");
+  }
   for (const [path, to] of [
+    [file, overlay.motionStorage + "/media/a"],
+    [file, object.replace(".us-east-1", "")],
+    [file, object.replace(".us-east-1", ".us-west-2")],
+    [file, object.replace(".amazonaws.com", ".amazonaws.com.invalid")],
+    [file, object.replace("https:", "http:")],
+    [file, object.replace("-cas-", "-other-")],
+    [service + "/motion-api/projects", object],
+    [studioMotion.services.auth + "/login", object],
+    [login, object],
+    ["/studio/", object],
     ["/studio/", "https://unlisted.invalid/next?code=private"],
     ["/studio/", authorize],
     ["/studio/path/auth/login", authorize],

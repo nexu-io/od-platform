@@ -699,7 +699,15 @@ it.each([
       return redirect(file, location);
     };
     expect((await media(object)).headers.location).toBe(object);
-    expect((await media(target.storage + "/object")).status).toBe(502);
+    for (const other of [
+      target.storage + "/object",
+      object.replace("-test-", "-prod-"),
+      object.replace(".us-east-1", ""),
+    ]) {
+      const rejected = await media(other);
+      expect(rejected.status).toBe(502);
+      expect(rejected.headers.location).toBeUndefined();
+    }
     for (const path of [
       studioGame.serviceBase + "/games/runtime-config",
       "/studio/_api/site/cloud-api/games/runtime-config",
