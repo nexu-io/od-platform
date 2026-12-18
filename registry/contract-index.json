@@ -118,7 +118,7 @@
         "apps/gateway/src/campaigns.ts": "110661b8befcbfa68265b5801588ae0ac427816ccedcc95bb3ec23b3aa74a0e2",
         "apps/gateway/src/client-classifier.ts": "2d4d4cb413ace43b37d20273aa878540a77e380f94a4efc4ae3cfcd354075d78",
         "apps/gateway/src/design-assertion.ts": "58578be8d5cef95e92af06749d303e29b87a1ded2222738be8b4ee0c482d652e",
-        "apps/gateway/src/design-cloud.ts": "e9d9550f3688c973a632e06d1d6116bd57abb204edacb7d7acc5369b1add413f",
+        "apps/gateway/src/design-cloud.ts": "4bd92040d6e3d433e7864553698d1cb2605a1ca91ecf5e434d05e206b618e4f1",
         "apps/gateway/src/design-test-machine.ts": "65aafd0d550c107db813b75e5c2644b07bedbb7fe954a4fbf23b6c74b88fc3f4",
         "apps/gateway/src/design-test.ts": "b9bafc59e422801300fb0812511d30049e3175cce1d04ce71f45466cde7b75c0",
         "apps/gateway/src/document-locale.ts": "f25607e5546d9bb624887d81148f9f8ba05ba58de0f06c24ca1ea7fcfd16a60c",

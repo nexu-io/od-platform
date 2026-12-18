@@ -23,6 +23,51 @@ Only accept the configured row, scalar strings. All payload fields below are req
 
 The issuer takes Node's `IncomingMessage.headersDistinct` before header folding. Each bound name may occur at most once. Preserve commas within a single value, including entity-tag lists.
 
+## Mounted routes
+
+For local development only, prepend one `/api/design` to these upstream
+paths in the browser. For example, use `GET /api/design/api/analytics/config`
+for the browser-safe configuration. Every route requires a signed session.
+Fixed and shared Test reject these method and path pairs before any upstream lookup.
+
+| Method | Upstream path                                  | Purpose                                                                |
+| ------ | ---------------------------------------------- | ---------------------------------------------------------------------- |
+| PATCH  | `/api/design/projects/:id`                     | Rename a project with a JSON body containing `workspaceId` and `title` |
+| GET    | `/api/analytics/config`                        | Read public browser settings without granting tracking consent         |
+| GET    | `/api/design/design-systems`                   | List design systems                                                    |
+| GET    | `/api/design/design-systems/:id`               | Read one design system                                                 |
+| GET    | `/api/design/design-systems/:id/preview/:page` | Preview a design system page                                           |
+| GET    | `/api/design/templates/:id/preview`            | Preview a template                                                     |
+
+Rename uses the same exact Origin, project write scopes, non-viewer role
+and post-body authorization check as `PATCH /api/design/projects/:id/visibility`.
+Design validates the title and project access. Catalog pages are limited to
+`colors.html`, `typography.html`, `spacing.html` and `components.html`.
+Only successful HTML responses from the two catalog preview routes allow
+same-origin embedding in a script-free sandbox with inline styles and data
+images. Pilot and private preview tickets stay off.
+
+## Optional request tracing
+
+Only the local gateway copies these optional fields
+to the configured Design cloud-api after signing an admitted `/api/design/`
+request. Each field must occur once if present. The gateway drops a repeated,
+comma-joined or malformed field independently and continues the request.
+
+| Header                                           | Accepted value                                                                                                                        |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `traceparent`                                    | W3C version `00`, 55 lowercase characters, nonzero 32-digit trace ID, nonzero 16-digit parent ID and two flag digits, all hexadecimal |
+| `x-request-id`                                   | 1–128 ASCII letters, digits, dots, underscores or hyphens                                                                             |
+| `x-tracert-session-id`, `x-tracert-anonymous-id` | Each accepts the same characters as `x-request-id`, up to 256 characters, nonempty                                                    |
+
+These untrusted values are for correlation only. Exclude them from the v1
+`headers` digest, authorization, consent decisions and metric labels. The
+gateway keeps its own request ID. It neither echoes these fields nor copies
+them to session probes, frame assets or archive reads. It rejects upstream
+redirects. Browser clients must attach the fields only to same-origin Design
+API calls and omit them on direct requests to presigned storage or preview
+origins, which bypass the gateway. Send Tracert IDs only when tracking is allowed.
+
 ## Replay, authorization and revocation
 
 Authorize before requesting body bytes. After an asynchronous body read, look up the same source cookie again and repeat the permission and workspace checks. Reject a changed subject or active workspace even without an explicit selector. Sign with the refreshed role and scopes only if the request is still authorized and the signing window remains valid.
@@ -88,12 +133,7 @@ const plugin = odDevShell({
   exact gateway Host. Match the synthetic `appUserId` and external
   `workspaceId` to the seeded mapping and active membership.
 - Motion receives the service prefixes. The gateway signs explicit
-  `/api/design/*` requests after stripping one prefix. In local only, GET
-  also covers `/api/design/design-systems`, its `/:id` detail and
-  `/:id/preview/:page`, plus `/api/design/templates/:id/preview` upstream.
-  Pages are `colors.html`, `typography.html`, `spacing.html` or
-  `components.html`. Catalog HTML runs in a script-free sandbox with
-  inline styles and data images. Pilot and private preview tickets stay off.
+  `/api/design/*` requests after stripping one prefix. See the [local route table](#mounted-routes).
 
 ### Built shell and frame fixture
 
