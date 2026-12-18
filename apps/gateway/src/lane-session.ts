@@ -47,25 +47,20 @@ function externalProtocol(path: string, method: string) {
   );
 }
 
-export function publicStudioRead(path: string, method: string) {
-  return (
-    (method === "GET" || method === "HEAD") &&
-    (path === "/api/motion/runtime-config" ||
-      /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u.test(path))
-  );
-}
+const runtimeConfig = "/api/motion/runtime-config";
+const templateMedia = /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u;
 
 export function publicService(path: string, method: string) {
   if (externalProtocol(path, method)) return true;
   if (method === "OPTIONS") return path === "/mcp" || oauth.has(path) || discovery.has(path);
   return (
     publicAsset(path, method) ||
-    publicStudioRead(path, method) ||
     ((method === "GET" || method === "HEAD") &&
       (discovery.has(path) ||
         [
           "/api/health",
           "/motion-api/health",
+          runtimeConfig,
           "/api/template-catalog",
           "/motion-api/template-catalog",
           "/connect/integration",
@@ -218,6 +213,7 @@ export function laneSession(mount: MotionMount, motionService: string) {
     if (service && publicService(service, method)) {
       request.headers.delete("cookie");
       if (!externalProtocol(service, method)) request.headers.delete("authorization");
+      if (service === runtimeConfig) return "runtime" as const;
       return;
     }
     const login =
@@ -287,6 +283,14 @@ export function laneSession(mount: MotionMount, motionService: string) {
     }
     const { state } = await check();
     if (!service) return rejected(state, true);
+    if (
+      state === "game_signed_out" &&
+      (method === "GET" || method === "HEAD") &&
+      templateMedia.test(service)
+    ) {
+      request.headers.delete("cookie");
+      return "guest-media" as const;
+    }
     if (service === "/auth/logout") {
       if (
         method !== "POST" ||

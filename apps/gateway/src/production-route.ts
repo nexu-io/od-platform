@@ -21,10 +21,20 @@ const productionMount = {
   gameService: services.service,
 };
 
-const testMount = { ...productionMount, exitOrigin: overlay.origin, gameService: overlay.service };
+const testMount = {
+  ...productionMount,
+  exitOrigin: overlay.origin,
+  gameService: overlay.service,
+  motionMediaOrigins: [overlay.motionStorage],
+};
 
 export function siteMount(site: ProductionSite) {
-  return site.test ? testMount : productionMount;
+  return site.test
+    ? testMount
+    : {
+        ...productionMount,
+        ...(site.motionMediaOrigins && { motionMediaOrigins: site.motionMediaOrigins }),
+      };
 }
 
 function owner(path: string, site: ProductionSite) {

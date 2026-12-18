@@ -228,11 +228,22 @@ When the gateway confirms `game_signed_out`, the shell can mount Motion with
 `guestMode: true` at `/motion` and `/motion/assets`. The shell checks the current browser
 address even after Motion pushes or replaces a history entry. Editor links, legacy route
 selectors (including `editor`, `template` and `embed`) and authorization returns still
-require sign-in. The gateway allows credential-free GET
-and HEAD requests to `/motion/_svc/api/motion/runtime-config` and the public catalog's
-`/motion/_svc/api/templates/:id/poster` and `/motion/_svc/api/templates/:id/preview`.
-These three routes must serve content directly. To keep storage links private, the gateway
-returns 502 if the upstream sends a 3xx status or a `Location` header.
+require sign-in. Public GET and HEAD requests to `/motion/_svc/api/motion/runtime-config`
+carry no credentials. The gateway returns 502 for any 3xx status or `Location` header there.
+
+The catalog's `/motion/_svc/api/templates/:id/poster` and `/motion/_svc/api/templates/:id/preview`
+preserve normal paired-session forwarding for signed-in users. Only `game_signed_out`
+permits credential-free GET and HEAD. For those requests the gateway accepts a redirect
+only as a 302 to an exact configured HTTPS origin. It strips response cookies and prevents
+caching of the redirect. Other 3xx responses and unexpected `Location` headers return 502.
+Never log the redirect destination or its query.
+
+The shared Test site uses `motionStorage` from `registry/game-test-overlay.json`.
+For production set `OD_MOTION_MEDIA_ORIGINS` to a comma-separated list of the Motion
+storage or CDN origins for that environment. Use canonical HTTPS DNS origins without
+paths, wildcards or trailing slashes. A missing or invalid list disables guest redirects.
+The Test storage origin is never valid in the production list.
+
 Template source, project previews and other private reads still require matching sessions.
 A repeated `401 game_signed_out` leaves the guest frame in place.
 Signing in replaces it with a frame scoped to the verified account and workspace.

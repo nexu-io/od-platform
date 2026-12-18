@@ -179,13 +179,16 @@ const DOCUMENT_HEADERS = [
   ["X-Content-Type-Options", "OD_CONTENT_TYPE_OPTIONS", "nosniff"],
 ] as const;
 
+function canonicalOrigin(origin: string) {
+  return (
+    /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin) &&
+    URL.parse(origin)?.origin === origin
+  );
+}
+
 function readGameOrigin(name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_ORIGIN") {
   const origin = process.env[name]?.trim();
-  if (
-    origin &&
-    (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin) ||
-      URL.parse(origin)?.origin !== origin)
-  )
+  if (origin && !canonicalOrigin(origin))
     throw new Error(name + " requires one canonical HTTPS DNS origin");
   return origin;
 }
@@ -592,7 +595,7 @@ export function readMotionMount() {
     exitOrigin,
     gameService,
     ...((enabled === "1" || cover === "1") && { ogsdGame: true }),
-    ...(cover === "1" && { testOverlay: true }),
+    ...(cover === "1" && { testOverlay: true, motionMediaOrigins: [overlay.motionStorage] }),
   };
 }
 
@@ -709,7 +712,13 @@ export function readProductionSite() {
   const chain = OD_PROD_PROXY_CHAIN ? OD_PROD_PROXY_CHAIN.split(";") : [];
   if ((test || motion || game || forward) && (!chain.length || chain.length > 8))
     throw new Error("OD_PROD_PROXY_CHAIN requires one CIDR list per trusted proxy");
+  const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
+    ...(!test &&
+      motion &&
+      media?.every((value) => canonicalOrigin(value) && value !== overlay.motionStorage) && {
+        motionMediaOrigins: media,
+      }),
     ...(test && { test: true as const }),
     ...(accountRollout && { accountRollout: true as const }),
     motion,
