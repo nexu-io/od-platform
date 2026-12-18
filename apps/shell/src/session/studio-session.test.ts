@@ -61,7 +61,9 @@ function fixture(app = studioGame, enabled = true, storage = createMemoryStorage
   const path = app.home + "projects?tab=a%2Bb#files";
   const { assigned } = stubLocation(path);
   const calls: string[] = [];
-  let user = "";
+  type Identity = { id: string; appUserId: string | null };
+  let user: Identity | undefined;
+  let peer: Identity | undefined;
   let failure = "";
   const send = vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input);
@@ -70,10 +72,12 @@ function fixture(app = studioGame, enabled = true, storage = createMemoryStorage
     if (url.endsWith("/logout") && init?.method === "POST") return Response.json({ ok: true });
     if (url.endsWith("/session"))
       return Response.json({ state: user ? "matched" : "motion_signed_out" });
-    if (url.includes("/account/summary"))
-      return user
-        ? Response.json(signedInPayload({ user: { id: user } }))
+    if (url.includes("/account/summary")) {
+      const identity = url.startsWith(app.services.product + "/") ? user : (peer ?? user);
+      return identity
+        ? Response.json(signedInPayload({ user: identity }))
         : new Response(null, { status: 401 });
+    }
     return new Response(null, { status: 404 });
   });
   vi.stubGlobal("fetch", send);
@@ -110,8 +114,11 @@ function fixture(app = studioGame, enabled = true, storage = createMemoryStorage
     frames,
     open,
     send,
-    user(id: string) {
-      user = id;
+    user(id: string, appUserId: string | null = "app-" + id) {
+      user = id ? { id, appUserId } : undefined;
+    },
+    peer(id: string, appUserId: string | null) {
+      peer = { id, appUserId };
     },
     fail(part: string) {
       failure = part;
@@ -747,14 +754,8 @@ it.each([0, 1])(
 it.each(apps)("retires the $studio retry when only the other product has Bob", async (app) => {
   const { f, session } =
     app === studioMotion ? await partialMotionLogout() : await partialGameLogout();
-  const peer = app === studioMotion ? studioGame : studioMotion;
   f.user("");
-  const send = f.send.getMockImplementation()!;
-  f.send.mockImplementation((input, init) =>
-    String(input).startsWith(peer.services.product + "/account/summary")
-      ? Promise.resolve(Response.json(signedInPayload({ user: { id: "bob" } })))
-      : send(input, init),
-  );
+  f.peer("bob", "app-bob");
   receive(event("switch"));
   await session.getAccount();
   expect(session.snapshot().account.state).toBe("reauth-required");
@@ -868,5 +869,80 @@ it("blocks a Game retry if Motion's summary and session disagree about sign-out"
   await session.signOut();
   expect(session.snapshot().pair).toBe("unavailable");
   expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+  expect(messages).toEqual([]);
+});
+
+it.each(apps)(
+  "keeps an incomplete $studio logout read-only across focus and reload until the peer supplies its common ID",
+  async (app) => {
+    const f = fixture(app);
+    f.user("alice");
+    f.peer("peer-alice", null);
+    const listen = vi.spyOn(window, "addEventListener");
+    const session = f.open();
+    await session.getAccount();
+    f.fail(app === studioMotion ? logout[0]! : logout[1]!);
+    await session.signOut();
+    f.user("");
+    f.fail("");
+    f.calls.length = 0;
+    const focus = listen.mock.calls.find(([name]) => name === "focus")?.[1];
+    if (typeof focus !== "function") throw new Error("Missing focus listener");
+    focus(new Event("focus"));
+    await session.getAccount();
+    expect(session.snapshot().pair).toBe("unavailable");
+    await session.signOut();
+    session.dispose();
+    const reload = f.open();
+    await reload.getAccount();
+    expect(reload.snapshot().pair).toBe("unavailable");
+    expect(reload.requestSignIn()).toBe(false);
+    f.peer("peer-alice", "app-alice");
+    await reload.getAccount(true);
+    expect(reload.snapshot().pair).toBe("logout_pending");
+    expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+    expect(messages).toEqual([]);
+    await reload.signOut();
+    expect(f.calls.slice(-2)).toEqual(logout);
+    expect(messages).toEqual([event("logout", "studio")]);
+  },
+);
+
+it.each(apps)(
+  "blocks $studio logout when only the peer has a common ID despite matching local IDs",
+  async (app) => {
+    const f = fixture(app);
+    f.user("alice", null);
+    f.peer("alice", "app-bob");
+    const session = f.open();
+    await session.getAccount();
+    f.fail("/logout");
+    await session.signOut();
+    f.fail("");
+    f.user("");
+    f.calls.length = 0;
+    receive(event("switch"));
+    await session.getAccount();
+    await session.signOut();
+    expect(session.snapshot().pair).toBe("unavailable");
+    expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+    expect(messages).toEqual([]);
+  },
+);
+
+it("retains a legacy Game logout record while Game is signed out and Motion alone has a common ID", async () => {
+  const f = fixture();
+  const key = "auth.studio-game-logout";
+  f.storage.set(key, "game-alice", "session");
+  f.storage.set("auth.silent-opt-out", "1");
+  f.peer("motion-alice", "app-alice");
+  const session = f.open();
+  await session.getAccount();
+  expect(f.storage.get(key, "session")).toBe("game-alice");
+  expect(session.snapshot().pair).toBe("unavailable");
+  f.user("game-bob");
+  receive(event("switch"));
+  expect((await session.getAccount()).user?.id).toBe("game-bob");
+  expect(f.storage.get(key, "session")).toBeNull();
   expect(messages).toEqual([]);
 });

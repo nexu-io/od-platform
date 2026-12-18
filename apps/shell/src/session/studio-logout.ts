@@ -37,12 +37,11 @@ export async function reviewStudioLogout(raw: string, signal: AbortSignal, game?
     return "changed";
   const other = await probe(game ? studioMotion : studioGame, signal);
   if (signal.aborted || other.account.state === "unavailable") return "unavailable";
-  const common = owner.appUserId ?? current.appUserId;
-  if (
-    other.account.user &&
-    (common && other.appUserId ? common !== other.appUserId : owner.id !== other.account.user.id)
-  )
-    return "changed";
+  if (other.account.user) {
+    const common = owner.appUserId ?? current.appUserId;
+    if (!common || !other.appUserId) return "unavailable";
+    if (common !== other.appUserId) return "changed";
+  }
   const motion = game ? other : current;
   if (motion.account.state === "signed-out") {
     const response = await requestService(studioMotion.serviceBase + "/session", { signal });
