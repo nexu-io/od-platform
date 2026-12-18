@@ -127,7 +127,7 @@ artifact directories. Repeat for each app and archive both versions on first use
 ```sh
 cli=scripts/releases/production-release.ts
 node "$cli" archive --environment prod --app "$app" --artifact "$candidate" --dry-run
-node "$cli" activate --environment prod --app "$app" --dry-run \
+node "$cli" activate --environment prod --app "$app" --dry-run --weight 0 --snapshot "$snapshot" \
   --previous "$previous" --candidate "$candidate" --expect-generation "$generation" \
   --host "$shell" --registry "$registry" --x-od-release "$image_digest" \
   --actor "$actor" --reason "$reason"
@@ -144,10 +144,69 @@ to match the signed inventory. Activation reads back
 both complete archives before CAS. Use generation 0 only for an empty partition.
 On conflict inspect status and review the new state before retrying.
 
-The previous release becomes both stable and emergency fallback. The candidate
-is current for all visitors. For a product-only rollback on the same image,
-obtain separate approval and activate the retained previous graph with the
-current graph as previous and the latest generation.
+## Manual percentage rollout
+
+Save a fresh status JSON as `$snapshot` for every dry run against a populated
+partition. For generation zero only, the dry run can omit the snapshot.
+Remove the snapshot argument for a write. The publisher rereads the live
+pointer and its audit, verifies both signed archives and performs a single
+generation-conditional transaction. Use a separate approval for each action.
+Never retry on a conflict or an uncertain result without new status and review.
+
+- `activate --weight 0` stages a **new** signed pair. The previously active
+  graph remains stable and emergency fallback. Change pairs only at 0 or 100.
+  The first pair needs explicit approval for **both** graphs, since stable
+  serves all visitors immediately. Product activation without a weight fails.
+- `step --weight N` retains the exact stable and candidate, host, image and
+  kill state. The proposed ladder in `registry/production-release.ts` is
+  0, 1, 5, 25, 50, 100. Move one position up or down, or use `step --weight 0`
+  from any positive weight for a one-write rollback, including from 100.
+  Keep the original artifact order for rollback. Both signed archives must
+  still pass readback before a rollback can commit. No repeated weights, jumps,
+  rule overrides or host transitions are allowed. A killed pair cannot ramp.
+- Use a reviewed code change to configure the ladder. Keep 0 and 100 as
+  endpoints and agree on every intermediate percentage across readers and
+  writers. Keep every current weight valid during a configuration change. Replace all old publishers before staging. Older publishers can
+  still attempt direct full activation and older gateways reject partial or
+  zero weights. Verify both launch and rollback images first.
+
+For example, dry-run the first step from zero with a fresh status snapshot
+and the same signed artifact directories as activation.
+
+```sh
+node "$cli" step --environment prod --app "$app" --dry-run --snapshot "$snapshot" \
+  --previous "$previous" --candidate "$candidate" --expect-generation "$generation" \
+  --host "$shell" --registry "$registry" --x-od-release "$image_digest" \
+  --actor "$actor" --reason "$reason" --weight 1
+```
+
+After each approved change, check status for generation G+1, `weight`, the
+expected pair, kill and image. Match the last audit row's generation,
+`state.weight`, approval, source, actor and reason. Verify fresh documents
+on both Ready Pods and confirm the expected stable and candidate versions
+before another promotion. Existing documents keep their immutable URLs.
+A reduction takes effect as each gateway refreshes its leased pointer.
+This path schedules no changes and does not enable [guard](release-guard.md) enforcement.
+
+### Audience and launch prerequisite
+
+At zero or on kill, serve stable. At 100 without kill, retain the existing
+unconditional full release. At intermediate weights, both signed graphs must
+validate. Use the [existing bucket](motion-release.md) for verified,
+consenting subjects on new document navigations. The SHA-256 input is
+`[rolloutId, subject.kind, subject.id]`. The image binds the rollout ID, so
+the same subject stays in the same bucket across generations and products
+on that image. Production requires empty rules. Targeting would override a
+zero percentage.
+
+The production gateway accepts a separate trusted `productionAudience`
+resolver. The shipping executable has **no production identity and consent
+authority wired**. Test resolvers, raw cookies and client assertions cannot
+authorize production cohorts. Missing authority, denied consent, DNT/GPC or
+lookup failure leaves the visitor on stable at intermediate weights.
+Do not advance a live rollout until an approved authority is connected and
+both populations are observed on both replicas. A move to 100 includes
+everyone outside the eligible population as well.
 
 ## Shared gateway rotation and rollback
 
@@ -174,7 +233,7 @@ enforce the ordering across products.
 1. Freeze concurrent changes. Save both status snapshots, image receipts,
    signed artifacts and direct Pod reads. Require a singleton binding per
    product, matching audit and two Ready Pods serving the same current image
-   and the expected versions. Production requires weight 100 throughout.
+   and the expected versions. Host rotation requires weight 100 throughout.
    Stop before prepare if either product has kill set. Verify both images
    can serve both generations of immutable assets for open tabs.
    For each product, rebind stable and candidate to the target fingerprint,

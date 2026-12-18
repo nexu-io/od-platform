@@ -1,3 +1,4 @@
+import { isProductionApp, productionWeights } from "../../../../registry/production-release.ts";
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -263,6 +264,47 @@ function checkTransition(current: ReleaseState, next: ReleaseState, source: Audi
     throw new Error("Release pointer requires a host fingerprint");
 }
 
+function checkProductionChange(current: ReleaseState, next: ReleaseState) {
+  const from = productionWeights.indexOf(current.weight);
+  const to = productionWeights.indexOf(next.weight);
+  if (
+    from < 0 ||
+    to < 0 ||
+    next.rules.length ||
+    !next.candidate ||
+    next.stable === "b4" ||
+    next.candidate === "b4" ||
+    next.emergencyFallback !== next.stable
+  )
+    throw new Error("Invalid production rollout state");
+  if (current.gameHost || current.motionHost || next.gameHost || next.motionHost) {
+    if (next.weight !== 100 || current.weight !== 100 || next.kill !== current.kill)
+      throw new Error("Host transitions require unchanged full rollout");
+    return;
+  }
+  if (
+    current.candidate &&
+    (current.rolloutId !== next.rolloutId ||
+      !isDeepStrictEqual(current.hostFingerprint, next.hostFingerprint))
+  )
+    throw new Error("Image changes require a host transition");
+  if (next.stable !== current.stable || next.candidate !== current.candidate) {
+    if (next.weight !== 0 || (current.weight !== 0 && current.weight !== 100))
+      throw new Error("Stage new production graphs at zero after completing or rolling back");
+    const active = current.kill || current.weight === 0 ? current.stable : current.candidate;
+    if (current.candidate && next.stable !== active)
+      throw new Error("Previous graph must be the active production release");
+    return;
+  }
+  if (
+    current.kill !== next.kill ||
+    (current.kill && next.weight !== 0) ||
+    from === to ||
+    (next.weight !== 0 && Math.abs(from - to) !== 1)
+  )
+    throw new Error("Expected one production weight step or rollback to zero");
+}
+
 export function readPointer(value: unknown, key: PointerKey): Pointer {
   checkKey(key);
   if (
@@ -319,7 +361,10 @@ export function advancePointer(
     throw new Error("Invalid release pointer writer");
   checkChange(change);
   const next = readState(state, change.source === "guard", current);
-  checkTransition(readState(current, true), next, change.source);
+  const previous = readState(current, true);
+  checkTransition(previous, next, change.source);
+  if (current.environment === "prod" && isProductionApp(current.app) && change.source === "release")
+    checkProductionChange(previous, next);
   const generation = current.generation + 1;
   const { gameHost: _, motionHost: _motion, ...base } = current;
   return {

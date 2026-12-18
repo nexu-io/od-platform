@@ -2,6 +2,8 @@ import { GAME_PRODUCT } from "./game-routing.ts";
 import { MOTION_PRODUCT } from "./motion-delivery.ts";
 import { RELEASE_DIGEST } from "./release.ts";
 
+export const productionWeights: readonly number[] = Object.freeze([0, 1, 5, 25, 50, 100]);
+
 export const production = {
   region: "us-east-1",
   account: "186593931982",

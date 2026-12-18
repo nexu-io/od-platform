@@ -66,8 +66,19 @@ export function motionStartupReader(
         };
         if (expectedEnvironment === "prod") {
           const target = productionTarget(current, image ?? "");
-          const baseline = await load(target.version, [target.fingerprint]);
-          return { current, baseline, candidate: undefined, fallback: undefined };
+          const fingerprints = [target.fingerprint];
+          const [baseline, candidate] = await Promise.all([
+            load(target.version, fingerprints),
+            !current.kill && current.weight > 0 && current.weight < 100
+              ? load(target.candidate, fingerprints)
+              : undefined,
+          ]);
+          return {
+            current,
+            baseline,
+            candidate: candidate && { graph: candidate },
+            fallback: undefined,
+          };
         }
         const baseline = await load(selectedRelease(current));
         const optionalGraph = async (version: string) => {

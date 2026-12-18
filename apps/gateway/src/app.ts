@@ -116,6 +116,7 @@ export interface GatewayOptions {
   shellDir?: string;
   motionStore?: string;
   motionPointer?: CurrentPointerReader;
+  productionAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
   releaseAudience?: (request: Request) => Promise<ReleaseAudience | undefined>;
   statisticsConsent?: ReturnType<typeof createStatisticsConsent>;
   appStore?: string;
@@ -246,7 +247,9 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   const releaseAudience =
     options.deployment === "test"
       ? (statisticsConsent?.audience ?? options.releaseAudience)
-      : undefined;
+      : prod
+        ? options.productionAudience
+        : undefined;
   const audienceRequests = new WeakMap<Request, Request>();
   let visitorGate: ReturnType<typeof registerVisitorConsent>;
   if (options.designMachine) {

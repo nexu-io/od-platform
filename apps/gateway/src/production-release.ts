@@ -8,7 +8,11 @@ import {
 } from "../../../registry/game-fixture.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { isRecord, isReleaseVersion, MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
-import { imageRollout, productionApp } from "../../../registry/production-release.ts";
+import {
+  imageRollout,
+  productionApp,
+  productionWeights,
+} from "../../../registry/production-release.ts";
 import { STAGING_GAME_SERVICE, STAGING_MOTION_SERVICE } from "../../../registry/staging-release.ts";
 import type { GatewayOptions } from "./app.ts";
 import { fixedGame } from "./game-mount.ts";
@@ -137,7 +141,8 @@ export function productionTarget(pointer: CurrentPointer, image: string) {
         !/^prod-sha256-[0-9a-f]{64}$/.test(rolloutId))) ||
     !(hostFingerprint.length === 1 || (binding && hostFingerprint.length === 2)) ||
     (!next && rolloutId !== requested) ||
-    pointer.weight !== 100 ||
+    !productionWeights.includes(pointer.weight) ||
+    (binding && pointer.weight !== 100) ||
     pointer.rules.length ||
     !isReleaseVersion(pointer.stable) ||
     pointer.stable !== pointer.emergencyFallback ||
@@ -154,6 +159,6 @@ export function productionTarget(pointer: CurrentPointer, image: string) {
       hostFingerprint[0]!,
     stable,
     candidate,
-    version: pointer.kill ? stable : candidate,
+    version: pointer.kill || pointer.weight < 100 ? stable : candidate,
   };
 }
