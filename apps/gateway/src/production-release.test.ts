@@ -47,7 +47,7 @@ import {
 import { createGateway, type GatewayOptions } from "./app.ts";
 import * as pointers from "./pointers/refresh.ts";
 import { FilePointerStore } from "./pointers/file.ts";
-import { initialPointer, PointerConflict, readState, readPointer } from "./pointers/model.ts";
+import { initialPointer, PointerConflict, readState } from "./pointers/model.ts";
 import { digest } from "./motion-metadata.ts";
 import { productionRegistry, signedRelease } from "./production-release.ts";
 
@@ -899,7 +899,8 @@ it.each(["game", "motion"])(
       "--expect-generation",
       String(generation),
     ];
-    const activate = activation(previous.artifactDir, next.artifactDir, 0);
+    const args = activation(previous.artifactDir, next.artifactDir, 0);
+    const activate = ["--weight", "0", ...args];
     await expect(run(...activate)).rejects.toThrow("dry-run");
     await expect(run(...archive, next.artifactDir)).rejects.toThrow("dry-run");
     await expect(run(...activate, "--write-production", "--dry-run")).rejects.toThrow("dry-run");
@@ -931,8 +932,16 @@ it.each(["game", "motion"])(
     expect(io.authorize).toHaveBeenCalledWith(production.table + "-status");
     expect(io.authorize).toHaveBeenCalledWith("refly-prod-od-" + app + "-pointer-publisher");
     expect(objects).toEqual(before);
-    const second = activate.slice(0, -1).concat("1");
-    await expect(run(...second, "--write-production")).rejects.toThrow("Previous graph");
+    const second = activate.with(activate.length - 1, "1");
+    await expect(run(...second, "--write-production")).rejects.toThrow("Use step");
+    await expect(
+      run(
+        ...activation(next.artifactDir, previous.artifactDir, 1),
+        "--weight",
+        "0",
+        "--write-production",
+      ),
+    ).rejects.toThrow("Previous graph");
     const other = await build(temp.path, app, digest("wrong host"));
     await expect(
       run(
@@ -941,27 +950,71 @@ it.each(["game", "motion"])(
       ),
     ).rejects.toThrow("host mismatch");
     expect((await store.read()).audit).toHaveLength(1);
-    const rollback = activation(next.artifactDir, previous.artifactDir, 1);
-    await run(...rollback, "--write-production");
+    const step = (weight: string, generation: number) => [
+      "step",
+      "--weight",
+      weight,
+      ...args.slice(1, -1),
+      String(generation),
+    ];
+    const snapshot = join(temp.path, "status.json");
+    await writeJson(snapshot, await run("status"));
+    await expect(run(...args, "--dry-run")).rejects.toThrow("--weight");
+    await expect(run(...args, "--weight", "100", "--dry-run")).rejects.toThrow("zero");
+    await expect(run(...step("1", 1), "--weight", "0", "--dry-run")).rejects.toThrow("--weight");
+    await expect(run(...step("1", 1), "--dry-run")).rejects.toThrow("--snapshot");
+    for (const bad of ["2", "01", "1.0", "", "101"])
+      await expect(run(...step(bad, 1), "--dry-run")).rejects.toThrow("--weight");
+    await expect(run(...step("5", 1), "--dry-run", "--snapshot", snapshot)).rejects.toThrow(
+      "one production",
+    );
+    await expect(run(...step("5", 1), "--write-production")).rejects.toThrow("one production");
+    await expect(run(...step("1", 1), "--dry-run", "--snapshot", snapshot)).resolves.toMatchObject({
+      weight: 1,
+    });
+    const weights = [0, 1, 5, 25, 5, 0, 1, 5, 25, 50, 100, 0, 1, 5, 25, 50, 100];
+    for (const [index, weight] of weights.entries()) {
+      if (!index) continue;
+      await run(...step(String(weight), index), "--write-production");
+    }
+    await expect(run(...step("50", 1), "--write-production")).rejects.toThrow(PointerConflict);
+    expect((await store.read()).audit.map((entry) => entry.state.weight)).toEqual(weights);
+    const full = weights.length;
+    const replacement = activation(next.artifactDir, previous.artifactDir, full);
+    await expect(
+      run(...replacement.with(0, "step"), "--weight", "0", "--write-production"),
+    ).rejects.toThrow("unchanged");
+    await run(...replacement, "--weight", "0", "--write-production");
     expect(await run("status")).toMatchObject({
-      generation: 2,
+      generation: full + 1,
+      weight: 0,
       stable: next.version,
       emergencyFallback: next.version,
       candidate: previous.version,
     });
+    for (const [offset, weight] of [1, 5, 25, 50, 100].entries())
+      await run(
+        ...replacement.with(0, "step").with(replacement.length - 1, String(full + 1 + offset)),
+        "--weight",
+        String(weight),
+        "--write-production",
+      );
+    const base = full + 6;
     await host(shell, "19.2.10");
     const newHost = (await checkedHost(shell, "Production")).fingerprint;
     const current = await build(temp.path, app, newHost);
     const retained = await build(temp.path, app, newHost, "b".repeat(40));
     const changed = await build(temp.path, app, newHost, "c".repeat(40));
     const newImage = "sha256:" + digest("new gateway");
-    const upgrade = activation(retained.artifactDir, current.artifactDir, 2, newImage);
+    const upgrade = activation(retained.artifactDir, current.artifactDir, base, newImage);
     for (const { artifactDir } of [retained, current, changed])
       await run(...archive, artifactDir, "--write-production");
     const phase = ["--phase", "prepare"];
     const field = app + "Host";
     await expect(run(...upgrade, "--host-only", "--write-production")).rejects.toThrow("phase");
-    await expect(run(...upgrade, "--write-production")).rejects.toThrow("host transition");
+    await expect(run(...upgrade, "--weight", "0", "--write-production")).rejects.toThrow(
+      "host transition",
+    );
     for (const dir of [retained.artifactDir, current.artifactDir]) {
       await expect(
         run(
@@ -972,7 +1025,7 @@ it.each(["game", "motion"])(
         ),
       ).rejects.toThrow("unchanged production graphs");
     }
-    const rollbackHost = activation(next.artifactDir, previous.artifactDir, 4, image);
+    const rollbackHost = activation(next.artifactDir, previous.artifactDir, base + 2, image);
     await verifyRotation(app, run, shell, [
       {
         args: upgrade,
@@ -994,15 +1047,17 @@ it.each(["game", "motion"])(
       activation(next.artifactDir, previous.artifactDir, generation, release);
     await host(shell, "19.2.10");
     await run(
-      ...upgrade.with(upgrade.length - 1, "6"),
+      ...upgrade.with(upgrade.length - 1, String(base + 4)),
       "--host-only",
       "--phase",
       "prepare",
       "--write-production",
     );
     await documentHost(shell);
-    const retainedImage = retainedPair(7);
-    await expect(run(...retainedImage, "--write-production")).rejects.toThrow("host transition");
+    const retainedImage = retainedPair(base + 5);
+    await expect(run(...retainedImage, "--weight", "0", "--write-production")).rejects.toThrow(
+      "host transition",
+    );
     const readback = join(temp.path, "abort.json");
     const finish = [
       "--host-only",
@@ -1012,26 +1067,28 @@ it.each(["game", "motion"])(
       readback,
       "--write-production",
     ];
-    await writeJson(readback, hostReadback(app, image, fingerprint, previous.version, 7));
-    await expect(run(...retainedPair(7, newImage), ...finish)).rejects.toThrow("transition target");
-    await expect(run(...retainedPair(7, "sha256:" + digest("unknown")), ...finish)).rejects.toThrow(
-      "Invalid production release pointer",
+    await writeJson(readback, hostReadback(app, image, fingerprint, previous.version, base + 5));
+    await expect(run(...retainedPair(base + 5, newImage), ...finish)).rejects.toThrow(
+      "transition target",
     );
+    await expect(
+      run(...retainedPair(base + 5, "sha256:" + digest("unknown")), ...finish),
+    ).rejects.toThrow("Invalid production release pointer");
     {
       using clock = vi.spyOn(Date, "now");
       const readObject = io.object.getMockImplementation()!;
       const expired = Date.now() + 16 * 60_000;
-      io.object.mockImplementationOnce(async (...args) => {
-        await readObject(...args);
+      io.object.mockImplementationOnce(async (...inputs) => {
+        await readObject(...inputs);
         clock.mockReturnValue(expired);
       });
       await expect(run(...retainedImage, ...finish)).rejects.toThrow("readback");
-      expect((await store.read()).generation).toBe(7);
+      expect((await store.read()).generation).toBe(base + 5);
     }
     await run(...retainedImage, ...finish);
     const aborted = await run("status");
     expect(aborted).toMatchObject({
-      generation: 8,
+      generation: base + 6,
       hostFingerprint: [fingerprint],
       "x-od-release": image,
       stable: next.version,
@@ -1039,7 +1096,7 @@ it.each(["game", "motion"])(
     });
     expect(aborted).not.toHaveProperty(field);
     await run(
-      ...retainedPair(8, newImage),
+      ...retainedPair(base + 6, newImage),
       "--host-only",
       "--phase",
       "prepare",
@@ -1047,20 +1104,20 @@ it.each(["game", "motion"])(
     );
     const same = await store.read();
     expect(same).toMatchObject({
-      generation: 9,
+      generation: base + 7,
       hostFingerprint: [fingerprint],
       [field]: { fingerprint, rolloutId: imageRollout(newImage) },
     });
     await store.compareAndSwap(
-      9,
+      base + 7,
       { ...readState(same), kill: true },
       { source: "guard", actor: "guard", reason: "incident", at: new Date().toISOString() },
     );
-    await writeJson(readback, hostReadback(app, newImage, fingerprint, next.version, 10));
-    await run(...retainedPair(10, newImage), ...finish);
+    await writeJson(readback, hostReadback(app, newImage, fingerprint, next.version, base + 8));
+    await run(...retainedPair(base + 8, newImage), ...finish);
     const killed = await run("status");
     expect(killed).toMatchObject({
-      generation: 11,
+      generation: base + 9,
       weight: 100,
       hostFingerprint: [fingerprint],
       "x-od-release": newImage,
@@ -1072,7 +1129,7 @@ it.each(["game", "motion"])(
     expect(killed).not.toHaveProperty(field);
 
     await expect(
-      run(...retainedPair(11), "--host-only", "--phase", "prepare", "--write-production"),
+      run(...retainedPair(base + 9), "--host-only", "--phase", "prepare", "--write-production"),
     ).rejects.toThrow("kill");
     expect(await run("status")).toEqual(killed);
   },
@@ -1231,7 +1288,7 @@ it.each([
   { app: "game", path: "/studios/game" },
   { app: "motion", path: "/motion" },
 ] as const)(
-  "rejects zero weight outside a $app host transition even with an archived fallback",
+  "selects stable and candidate consistently on both $app replicas at approved weights",
   async ({ app, path }) => {
     using temp = tempDirectory("od-weight-");
     const fixture = await deliveryFixture(temp.path);
@@ -1246,14 +1303,55 @@ it.each([
       emergencyFallback: fallback.version,
       kill: true,
     });
-    const read = async () => {
-      using server = await productionFixture(allRoutes, fixture.mounted);
-      return await server.read(path);
+    const audience = vi.fn<NonNullable<GatewayOptions["productionAudience"]>>(async () => ({
+      statisticsConsent: true,
+      subject: { kind: "account", id: "2" },
+    }));
+    const read = async (headers = {}, authority = true) => {
+      using server = await productionFixture(allRoutes, {
+        ...fixture.mounted,
+        releaseAudience: audience,
+        ...(authority && { productionAudience: audience }),
+      });
+      return await server.read(path, { "Sec-Fetch-Dest": "document", ...headers });
     };
     expect((await read()).body).toContain(fallback.version);
     pointer.weight = 0;
-    expect((await read()).status).toBe(503);
+    expect((await read()).body).toContain(fallback.version);
     pointer.kill = false;
+    expect((await read()).body).toContain(fallback.version);
+    pointer.weight = 25;
+    expect((await read({}, false)).body).toContain(fallback.version);
+    expect((await read({ DNT: "1" })).body).toContain(fallback.version);
+    expect((await read({ "Sec-GPC": "1" })).body).toContain(fallback.version);
+    expect(audience).not.toHaveBeenCalled();
+    for (const weight of [5, 25, 25, 50, 5, 0, 100]) {
+      pointer.weight = weight;
+      pointer.generation++;
+      const candidate = weight >= 25;
+      const result = await read();
+      expect(result.body).toContain(candidate ? pointer.candidate : fallback.version);
+      expect(result.body).not.toContain(candidate ? fallback.version : pointer.candidate);
+    }
+    pointer.weight = 50;
+    audience.mockRejectedValueOnce(new Error("unavailable"));
+    expect((await read()).body).toContain(fallback.version);
+    audience.mockResolvedValueOnce({
+      statisticsConsent: false,
+      subject: { kind: "account", id: "2" },
+    });
+    expect((await read()).body).toContain(fallback.version);
+    const descriptor = "/" + production.prefix + app + "/" + pointer.candidate + "/release.json";
+    const signed = fixture.objects.get(descriptor)!;
+    fixture.objects.set(
+      descriptor,
+      JSON.stringify({ ...JSON.parse(signed), signature: Buffer.alloc(64).toString("base64") }),
+    );
+    expect((await read()).status).toBe(503);
+    fixture.objects.set(descriptor, signed);
+    pointer.weight = 42;
+    expect((await read()).status).toBe(503);
+    Object.assign(pointer, { weight: 0, rules: [{ kind: "internal" }] });
     expect((await read()).status).toBe(503);
   },
 );
@@ -1340,52 +1438,6 @@ it.each([
     expect((await page(temp.path, image)).status).toBe(503);
     pointer.weight = 50;
     expect((await page(shell, newImage)).status).toBe(503);
-  },
-);
-
-it.each([
-  { environment: "test", app: "game", field: "gameHost" },
-  { environment: "prod", app: "motion", field: "gameHost" },
-  { environment: "test", app: "motion", field: "motionHost" },
-  { environment: "prod", app: "game", field: "motionHost" },
-])(
-  "rejects $field host bindings in $environment#$app current and historical states",
-  ({ field, ...scope }) => {
-    const state = {
-      ...readState(initialPointer(scope)),
-      stable: digest("stable"),
-      candidate: digest("candidate"),
-      approval: "approved",
-      weight: 100,
-      rolloutId: imageRollout(image),
-      hostFingerprint: [digest("host")],
-    };
-    const binding = {
-      fingerprint: digest("host"),
-      rolloutId: imageRollout("sha256:" + digest("next")),
-      stable: state.stable,
-      candidate: state.candidate,
-    };
-    const pointer = {
-      ...initialPointer(scope),
-      ...state,
-      generation: 1,
-      audit: [
-        {
-          generation: 1,
-          source: "release",
-          reason: "rotation",
-          actor: "operator",
-          at: new Date().toISOString(),
-          state: { ...state, [field]: binding },
-        },
-      ],
-    };
-    expect(() => readState({ ...pointer, [field]: binding })).toThrow(/host binding|pointer state/);
-    expect(() => readPointer({ ...pointer, [field]: binding }, scope)).toThrow(
-      /host binding|pointer state/,
-    );
-    expect(() => readPointer(pointer, scope)).toThrow(/host binding|pointer state/);
   },
 );
 

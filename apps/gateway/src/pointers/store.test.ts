@@ -10,6 +10,7 @@ import {
 } from "@aws-sdk/client-dynamodb";
 
 import { tempDirectory } from "../../../../scripts/lib/temp-directory.ts";
+import { imageRollout } from "../../../../registry/production-release.ts";
 import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import { dynamoPointerStore } from "./dynamo.ts";
 import { FilePointerStore } from "./file.ts";
@@ -181,6 +182,37 @@ it.each([undefined, [b]])(
     await expect(store.migrate(2, true)).rejects.toThrow("after a v2 write");
   },
 );
+
+it("commits only one concurrent production step and journals a direct rollback", async () => {
+  const db = mockDynamo();
+  const store = dynamoPointerStore(
+    "local",
+    "local-table",
+    { ...key, environment: "prod" },
+    db.client,
+  );
+  const state = {
+    ...rollout,
+    emergencyFallback: a,
+    rules: [],
+    rolloutId: imageRollout("sha256:" + a),
+    weight: 0,
+  };
+  await store.compareAndSwap(0, state, change);
+  const step = (expected: number, weight: number) =>
+    store.compareAndSwap(expected, { ...state, weight }, change);
+  const results = await Promise.allSettled([step(1, 1), step(1, 1)]);
+  expect(results.filter((result) => result.status === "rejected")).toEqual([
+    { status: "rejected", reason: expect.any(PointerConflict) },
+  ]);
+  await expect(step(2, 25)).rejects.toThrow("one production weight step");
+  await step(2, 5);
+  await step(3, 0);
+  await expect(step(3, 25)).rejects.toThrow(PointerConflict);
+  const current = await store.read();
+  expect(current).toMatchObject({ generation: 4, weight: 0, stable: a, candidate: b });
+  expect(current.audit.map((entry) => entry.state.weight)).toEqual([0, 1, 5, 0]);
+});
 
 it("maps DynamoDB transaction contention to a CAS conflict", async () => {
   const db = mockDynamo();
