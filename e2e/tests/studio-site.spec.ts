@@ -299,6 +299,7 @@ for (const forward of [true, false]) {
       await page.locator("body").dispatchEvent("focus", { bubbles: true });
       await expect(side.getByText("Completed draft")).toHaveCount(0);
       expect(reads).toBe(4);
+      await page.unrouteAll({ behavior: "wait" });
     },
   );
 }
