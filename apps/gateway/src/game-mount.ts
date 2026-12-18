@@ -1,3 +1,4 @@
+import { designSite } from "../../../registry/design-delivery.ts";
 import { isFixedCatalogueRead } from "./game-catalogue.ts";
 import type { CurrentPointerReader } from "./pointers/dynamo.ts";
 import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../../registry/motion-delivery.ts";
@@ -54,13 +55,17 @@ export function mountedReader(
     if (
       pointer.environment !== "test" ||
       pointer.app !== key ||
-      (app !== GAME_PRODUCT && !(app === MOTION_PRODUCT && key === TEST_MOTION_PARTITION)) ||
+      (!(app === GAME_PRODUCT && GAME_PARTITION.test(key)) &&
+        !(app === "design" && designSite(key)) &&
+        !(app === MOTION_PRODUCT && key === TEST_MOTION_PARTITION)) ||
       !pointer.generation
     )
       throw new Error(
         app === MOTION_PRODUCT
           ? "Missing isolated Motion pointer"
-          : "Missing isolated Game pointer",
+          : app === "design"
+            ? "Missing isolated Design pointer"
+            : "Missing isolated Game pointer",
       );
     return { ...pointer, app };
   };

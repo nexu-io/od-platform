@@ -1,7 +1,19 @@
+import { designPointer, designSite } from "../../registry/design-delivery.ts";
+import { designFrame, packDesign } from "./design-frame.ts";
 import { checkHostReadback } from "./host-readback.ts";
 import { overlay } from "../../registry/game-test-overlay.ts";
 import { production } from "../../registry/production-release.ts";
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
+import {
+  cp,
+  writeFile,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -67,6 +79,7 @@ const {
     builder: { type: "string" },
     registry: { type: "string" },
     "motion-test-partition": { type: "string" },
+    "design-test-partition": { type: "string" },
     "game-test-partition": { type: "string" },
     host: { type: "string", multiple: true },
     "retained-host": { type: "string", multiple: true },
@@ -89,7 +102,19 @@ const {
 });
 
 const app = values.app ?? MOTION_PRODUCT;
-const lane = app === GAME_PRODUCT && values["game-test-partition"] === laneGame.partition;
+const design = app === "design";
+const designPartition = values["design-test-partition"];
+const designTarget = designSite(designPartition);
+if (
+  designSite(app) ||
+  (!design && designPartition !== undefined) ||
+  (design &&
+    (values["game-test-partition"] !== undefined ||
+      (action !== "pack" && values.environment !== "test")))
+)
+  throw new Error("Invalid Design release scope");
+const lane =
+  design || (app === GAME_PRODUCT && values["game-test-partition"] === laneGame.partition);
 const prepare = action === "prepare-hosts";
 const finish = action === "finish-hosts";
 const rotate = prepare || finish;
@@ -159,8 +184,12 @@ function verifyArtifact(
 async function install(root: string, artifact: string) {
   if (app === MOTION_PRODUCT && (remoteMotion || values.registry)) await registryForRelease();
   const release = await checkedRelease(artifact);
-  const builder = remoteMotion ? required("builder") : undefined;
-  if (builder && (!/^[a-f0-9]{40}$/.test(builder) || release.source !== required("source")))
+  const builder = design || remoteMotion ? required("builder") : undefined;
+  if (
+    remoteMotion &&
+    builder &&
+    (!/^[a-f0-9]{40}$/.test(builder) || release.source !== required("source"))
+  )
     throw new Error("Expected the Test Motion builder and product source");
   const parent = join(root, "releases");
   await mkdir(parent, { recursive: true });
@@ -173,6 +202,12 @@ async function install(root: string, artifact: string) {
       await copyFile(join(artifact, "files", file), destination);
     }
     await copyFile(join(artifact, "release.json"), join(staged, "release.json"));
+    if (design) {
+      const { directory, revision } = await designFrame(artifact, join(staged, "files"));
+      await cp(directory, join(staged, "frames", revision), { recursive: true });
+      await designFrame(staged, join(staged, "files"));
+      await writeFile(join(staged, "builder"), required("builder"));
+    }
     const stagedRelease = await checkedRelease(staged);
     if (stagedRelease.version !== release.version) throw new Error("Staged release changed");
     await verifyArtifact(staged, stagedRelease, builder);
@@ -184,6 +219,11 @@ async function install(root: string, artifact: string) {
       if (code !== "EEXIST" && code !== "ENOTEMPTY") throw error;
       const existing = await checkedRelease(installed);
       if (existing.version !== release.version) throw error;
+      if (design) {
+        if ((await readFile(join(installed, "builder"), "utf8")) !== builder)
+          throw new Error("Unexpected Design builder", { cause: error });
+        await designFrame(installed, join(installed, "files"));
+      }
       await verifyArtifact(installed, existing, builder);
     }
     return release.version;
@@ -195,7 +235,7 @@ async function install(root: string, artifact: string) {
 async function readHostCohort(dirs: string[]) {
   const descriptors = await Promise.all(dirs.map(readHostDirectory));
   if (
-    (remoteMotion || gameTestSite(values["game-test-partition"])) &&
+    (design || remoteMotion || gameTestSite(values["game-test-partition"])) &&
     new Set(descriptors.map(({ sha }) => sha)).size > 1
   )
     throw new Error("Mounted Test serving shells must share a host fingerprint and descriptor SHA");
@@ -207,7 +247,7 @@ async function readHostCohort(dirs: string[]) {
     const serving = descriptors[0]!;
     if (
       receipt.length !== 5 ||
-      receipt[0] !== "OGSD gateway " + required("image") ||
+      receipt[0] !== (design ? "Design gateway " : "OGSD gateway ") + required("image") ||
       !/^Platform [0-9a-f]{40}$/.test(receipt[1]!) ||
       !/^Motion [0-9a-f]{40}$/.test(receipt[2]!) ||
       receipt[3] !== "Host SHA-256 " + serving.sha ||
@@ -271,21 +311,37 @@ async function registryForRelease() {
   const partition = values["game-test-partition"];
   if (app === MOTION_PRODUCT && registry.motionTestPartition !== motionPartition)
     throw new Error("Motion pointer does not match the registry partition");
+  if (design && (!designTarget || registry.designTestPartition !== designPartition))
+    throw new Error("Design pointer does not match the registry partition");
   const site =
     gameTestSite(partition) ??
     gameTestSite(registry.gameTestPartition) ??
     (registry.products.some((p) => p.serviceUrl === laneGame.service) ? laneGame : undefined) ??
     (registry.products.some((p) => p.serviceUrl === overlay.motion) ? overlay : undefined);
   if (remoteMotion && !site) throw new Error("Test Motion requires the shared Test site registry");
+  if (design && (designTarget?.site === "shared-test") !== (site === overlay))
+    throw new Error("Design partition does not match site");
   if (site) {
-    const rehearsal = site === overlay && matchesRehearsalRegistry(registry);
+    const paired =
+      registry.designTestPartition &&
+      designSite(registry.designTestPartition)?.site === "shared-test" &&
+      site === overlay
+        ? {
+            ...registry,
+            products: registry.products.filter((p) => p.name !== "design"),
+            appDelivery: registry.appDelivery?.filter((name) => name !== "design") ?? [],
+          }
+        : registry;
+    const rehearsal = site === overlay && matchesRehearsalRegistry(paired);
     const validTarget = remoteMotion
       ? rehearsal
-      : app === GAME_PRODUCT && partition === site.partition;
+      : design
+        ? site === overlay
+        : app === GAME_PRODUCT && partition === site.partition;
     if (
       !validTarget ||
       values.environment !== "test" ||
-      (!rehearsal && !matchesSiteRegistry(registry, site))
+      (!rehearsal && !matchesSiteRegistry(paired, site))
     )
       throw new Error("OGSD or shared Game release requires the exact Test registry and partition");
     if (values.table !== undefined || values.region !== undefined) {
@@ -323,6 +379,12 @@ async function validatedRelease(
   const release = await checkedRelease(directory);
   if (release.version !== version)
     throw new Error("Motion release directory does not match version");
+  if (design) {
+    const pinned = await readFile(join(directory, "builder"), "utf8");
+    if (builder !== undefined && builder !== pinned) throw new Error("Unexpected Design builder");
+    builder = pinned;
+    await designFrame(directory, join(directory, "files"));
+  }
   await verifyArtifact(directory, release, builder);
   for (const host of hosts) {
     if (values.environment === STAGING_ENV && release.hostFingerprint !== host.fingerprint)
@@ -396,15 +458,17 @@ function pointerStore(): PointerStore {
   const environment = required("environment");
   const key = {
     environment,
-    app: remoteMotion
-      ? motionTestKey(motionPartition, environment, values.table, values.region)
-      : gamePointerApp(
-          app,
-          values["game-test-partition"],
-          environment,
-          values.table,
-          values.region,
-        ),
+    app: design
+      ? designPointer(designPartition, environment, values.table, values.region)
+      : remoteMotion
+        ? motionTestKey(motionPartition, environment, values.table, values.region)
+        : gamePointerApp(
+            app,
+            values["game-test-partition"],
+            environment,
+            values.table,
+            values.region,
+          ),
   };
   if (key.environment === STAGING_ENV) {
     if (
@@ -450,7 +514,13 @@ async function pointerRegistry() {
 async function commitPointer(root: string, store: PointerStore, setState: boolean) {
   const registry = await pointerRegistry();
   if (values.table && values.environment !== STAGING_ENV && immutable)
-    await checkTestPointerPublisher(app, required("environment"), values.table, required("region"));
+    await checkTestPointerPublisher(
+      app,
+      required("environment"),
+      values.table,
+      required("region"),
+      designPartition,
+    );
   const expected = expectedGeneration();
   const current = await store.read();
   if (current.generation !== expected) throw new PointerConflict();
@@ -458,13 +528,17 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
     rotate &&
     (!lane ||
       !expected ||
-      values.host?.length !== 2 ||
-      new Set(await Promise.all(values.host.map((dir) => realpath(dir)))).size !== 2 ||
       values.to !== undefined ||
       values.fallback !== undefined ||
       values.pointer !== undefined)
   )
     throw new Error("OGSD host transition requires two serving shells and an existing pointer");
+  if (
+    (design || rotate) &&
+    (values.host?.length !== 2 ||
+      new Set(await Promise.all(values.host.map((dir) => realpath(dir)))).size !== 2)
+  )
+    throw new Error("Host transition requires two serving shells");
   const state = rotate
     ? readState(current)
     : setState
@@ -490,6 +564,8 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
         ? "Test Motion requires an immutable fallback"
         : "Non-Motion releases require an immutable fallback",
     );
+  if (design && state.stable === state.emergencyFallback)
+    throw new Error("Design requires a distinct immutable fallback");
   const targets = [
     state.stable,
     state.emergencyFallback,
@@ -547,13 +623,15 @@ try {
   switch (action) {
     case "pack":
       console.log(
-        await buildMotionArtifact(
-          required("build"),
-          required("artifact"),
-          required("source"),
-          app,
-          values.environment,
-        ),
+        design && values.environment === "test"
+          ? await packDesign(required("build"), required("artifact"), required("source"))
+          : await buildMotionArtifact(
+              required("build"),
+              required("artifact"),
+              required("source"),
+              app,
+              values.environment,
+            ),
       );
       break;
     case "install":
@@ -589,6 +667,7 @@ try {
     }
     case "status":
       if (
+        design ||
         (app === MOTION_PRODUCT && (remoteMotion || values.registry)) ||
         (app === GAME_PRODUCT && (values.registry || gameTestSite(values["game-test-partition"])))
       )

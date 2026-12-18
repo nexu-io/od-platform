@@ -1,3 +1,4 @@
+import { designSite } from "../../../registry/design-delivery.ts";
 import {
   GAME_FIXTURE_LINK,
   GAME_FIXTURE_FEATURE,
@@ -46,6 +47,7 @@ export type GatewayRegistry = ProductRegistry &
     gameCatalogueOwner?: typeof GAME_PRODUCT;
     appDelivery?: string[];
     gameTestPartition?: string;
+    designTestPartition?: string;
   };
 
 /** What `/__od/registry` returns: the contract's public registry and the shell's settings. */
@@ -198,6 +200,19 @@ export function validateRegistry(value: unknown): string[] {
       if (fixture || (isObject(value.links) && GAME_FIXTURE_LINK in value.links))
         problems.push("Game appDelivery requires removal of the Game fixture settings");
     }
+  }
+  if ("designTestPartition" in value) {
+    const design = designSite(value.designTestPartition);
+    if (
+      !design ||
+      !Array.isArray(value.appDelivery) ||
+      !value.appDelivery.includes("design") ||
+      !value.products.some(
+        (entry: unknown) =>
+          isObject(entry) && entry.name === "design" && entry.serviceUrl === design.service,
+      )
+    )
+      problems.push("designTestPartition requires isolated Test Design delivery");
   }
   const site = gameTestSite(value.gameTestPartition);
   if (

@@ -1,4 +1,6 @@
 import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../registry/motion-delivery.ts";
+import { designSites } from "../../registry/design-delivery.ts";
+import builds from "../../registry/test-app-builds.json" with { type: "json" };
 import { randomUUID } from "node:crypto";
 import { ogsdOrigin, ogsdBase } from "../../registry/ogsd-game.ts";
 import { mountedReader } from "../../apps/gateway/src/game-mount.ts";
@@ -496,7 +498,7 @@ async function rejectMotionTargets(
     });
 }
 
-async function pointerFixture(root: string, product = "game") {
+async function pointerFixture(root: string, product = "game", role?: string) {
   let conflict = false;
   const operations: string[] = [];
   const transactions: string[] = [];
@@ -545,10 +547,12 @@ async function pointerFixture(root: string, product = "game") {
   if (!address || typeof address === "string") throw new Error("Missing local DynamoDB endpoint");
   const env = archiveEnvironment(root, {
     FIXTURE_SIGNER: "build-test-app",
-    FIXTURE_ROLE: publisher.replace(
-      "game-artifact",
-      product === MOTION_PRODUCT ? "motion-pointer" : "release-pointers",
-    ),
+    FIXTURE_ROLE:
+      role ??
+      publisher.replace(
+        "game-artifact",
+        product === MOTION_PRODUCT ? "motion-pointer" : "release-pointers",
+      ),
     AWS_ENDPOINT_URL_DYNAMODB: "http://127.0.0.1:" + address.port,
   });
   const run = (command: string[], overrides = {}) =>
@@ -1190,3 +1194,273 @@ it.each([
   });
   await expect(check()).rejects.toThrow("readback");
 });
+
+const designRole = (name: string) =>
+  publisher.replace("refly-test-od-game-artifact-publisher", name);
+it.each(designSites)(
+  "binds signed Design frames and transitions to $partition only",
+  async (site) => {
+    using tmp = tempDirectory("design-delivery-");
+    const root = tmp.path;
+    const exec = fakeArchive(root);
+    const store = join(root, "design");
+    const registry = join(root, "registry.json");
+    const first = join(root, "first");
+    const second = join(root, "second");
+    const old = await documentHost(first);
+    await documentHost(second);
+    const design = { name: "design", serviceUrl: site.service };
+    const shared = site.site === "shared-test";
+    const products = shared
+      ? [
+          { name: "game", serviceUrl: overlay.service },
+          { name: "motion", serviceUrl: overlay.motion },
+          design,
+        ]
+      : [design];
+    await writeJson(registry, {
+      products,
+      appDelivery: shared ? ["game", "design"] : ["design"],
+      designTestPartition: site.partition,
+      ...(shared && {
+        services: motionRegistry.services,
+        gameTestPartition: overlay.partition,
+        sharedSessionCookies: { motion: "omm_session" },
+      }),
+    });
+
+    const command = (action: string, ...args: string[]) => [
+      "scripts/releases/motion-release.ts",
+      action,
+      "--app",
+      "design",
+      "--store",
+      store,
+      "--environment",
+      "test",
+      ...args,
+    ];
+    const run = (cmd: string[], override = {}) =>
+      exec(
+        {
+          FIXTURE_SIGNER: "build-test-app",
+          FIXTURE_ROLE: designRole(builds.design.publisher),
+          ...override,
+        },
+        cmd,
+      );
+    const ok = (cmd: string[]) => {
+      const result = run(cmd);
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      return result.stdout.trim();
+    };
+    const scope = [
+      "--design-test-partition",
+      site.partition,
+      "--registry",
+      registry,
+      "--host",
+      first,
+      "--host",
+      second,
+    ];
+    const prepare = async (label: string) => {
+      const dist = join(root, label);
+      const product = join(dist, "product");
+      const artifact = join(root, label + "-signed");
+      const revision = digest("index.html\0" + digest(label) + "\0");
+      const frame = join(dist, "frames", revision);
+      mkdirSync(frame, { recursive: true });
+      mkdirSync(join(product, ".vite"), { recursive: true });
+      await writeJson(join(product, ".vite/design.json"), {
+        manifest: { ...body.manifest, name: "design" },
+        shared: body.shared,
+      });
+      const entry = label === "b" ? "App.js" : "mounted.js";
+      await writeJson(join(product, ".vite/manifest.json"), {
+        app: { file: entry, isEntry: true, imports: ["frame"] },
+        frame: { file: "chunk.js" },
+      });
+      await writeJson(join(product, "frame-release.json"), { revision });
+      writeFileSync(join(product, entry), 'export { frame } from "./chunk.js";');
+      writeFileSync(join(frame, "index.html"), label);
+      const sha = label.repeat(40);
+      const pack = command("pack", "--source", sha, "--build", dist, "--artifact", artifact);
+      writeFileSync(join(product, "chunk.js"), 'export const frame="unknown";');
+      expect(run(pack).stderr).toContain("bind its frame revision");
+      writeFileSync(join(product, "chunk.js"), 'export const frame="' + revision + '";');
+      const version = ok(pack);
+      const installCommand = command("install", "--artifact", artifact, "--builder", source);
+      expect(run(installCommand, { FIXTURE_SIGNER: "publish-design-test" }).stderr).toContain(
+        "provenance",
+      );
+      expect(run(replaceOption(installCommand, "--builder")).stderr).toContain("builder");
+      expect(run(installCommand, { FIXTURE_SOURCE: sha }).stderr).toContain("provenance");
+      const html = join(artifact, "frames", revision, "index.html");
+      appendFileSync(html, "!");
+      expect(run(installCommand).stderr).toContain("frame inventory");
+      writeFileSync(html, label);
+      expect(ok(installCommand)).toBe(version);
+      const archive = command(
+        "archive",
+        ...scope,
+        "--source",
+        sha,
+        "--builder",
+        source,
+        "--to",
+        version,
+      );
+      expect(run(archive, { FIXTURE_ROLE: publisher }).stderr).toContain(
+        "dedicated Test publisher",
+      );
+      expect(ok(archive)).toBe(version);
+      expect(
+        readFileSync(
+          join(root, "app-releases/test/design", version, "frames", revision, "index.html"),
+          "utf8",
+        ),
+      ).toBe(label);
+      return version;
+    };
+    const stable = await prepare("b");
+    const fallback = await prepare("c");
+    const args = [...scope, "--table", "refly-test-od-release-pointers", "--region", "us-east-1"];
+    const status = command("status", ...args);
+    expect(run(replaceOption(status, "--design-test-partition", "design")).status).toBe(1);
+    expect(
+      run(
+        replaceOption(
+          status,
+          "--design-test-partition",
+          designSites.find((other) => other.site !== site.site)?.partition,
+        ),
+      ).status,
+    ).toBe(1);
+    expect(run(replaceOption(status, "--region", "us-west-2")).status).toBe(1);
+    await using db = await pointerFixture(root, "design", designRole(site.publisher));
+    expect(JSON.parse((await db.run(status)).stdout)).toMatchObject({
+      app: site.partition,
+      generation: 0,
+    });
+    const change = [...args, "--actor", "operator", "--approval", "review", "--reason", "rotation"];
+    const activate = command(
+      "activate",
+      ...change,
+      "--expect-generation",
+      "0",
+      "--expect",
+      "b4",
+      "--to",
+      stable,
+      "--fallback",
+      fallback,
+    );
+    await expect(db.run(replaceOption(activate, "--fallback", stable))).rejects.toMatchObject({
+      stderr: expect.stringContaining("distinct"),
+    });
+    await db.run(activate);
+    const pointer = () =>
+      JSON.parse(JSON.parse(db.transactions.at(-1)!).TransactItems[0].Put.Item.payload.S);
+    expect(pointer()).toMatchObject({
+      app: site.partition,
+      stable,
+      emergencyFallback: fallback,
+      hostFingerprint: [old],
+    });
+    const reader = mountedReader("design", site.partition, async () => pointer());
+    expect(await reader()).toMatchObject({ app: "design", stable });
+    const wrong = mountedReader("design", site.partition, async () => ({
+      ...pointer(),
+      app: "design",
+    }));
+    await expect(wrong()).rejects.toThrow("Missing isolated Design pointer");
+    const next = join(root, "next");
+    await host(next, "19.2.10");
+    const metadata = ".od-motion-host.json";
+    const fresh = JSON.parse(readFileSync(join(next, metadata), "utf8")).fingerprint;
+    await db.run(
+      command(
+        "prepare-hosts",
+        ...change,
+        "--expect-generation",
+        "1",
+        "--expect",
+        stable,
+        "--next-host",
+        next,
+      ),
+    );
+    expect(pointer().hostFingerprint).toEqual([old, fresh]);
+    await host(first, "19.2.10");
+    await host(second, "19.2.10");
+    const image = "sha256:" + digest("new");
+    const receipt = join(root, "image.txt");
+    const readback = join(root, "pods.json");
+    writeFileSync(
+      receipt,
+      [
+        "Design gateway " + image,
+        "Platform " + source,
+        "Motion " + source,
+        "Host SHA-256 " + digest(readFileSync(join(first, metadata))),
+        "Host fingerprint " + fresh,
+      ].join("\n"),
+    );
+    const finish = command(
+      "finish-hosts",
+      ...change,
+      "--expect-generation",
+      "2",
+      "--expect",
+      stable,
+      "--image",
+      image,
+      "--image-receipt",
+      receipt,
+      "--readback",
+      readback,
+    );
+    const proof = {
+      partition: "test#" + site.partition,
+      observedAt: new Date().toISOString(),
+      drained: true,
+      pods: [1, 2].map(() => ({
+        uid: randomUUID(),
+        ready: true,
+        version: stable,
+        generation: 2,
+        image,
+        fingerprint: fresh,
+      })),
+    };
+    await writeJson(readback, { ...proof, partition: "test#design" });
+    await expect(db.run(finish)).rejects.toMatchObject({
+      stderr: expect.stringContaining("readback"),
+    });
+    await writeJson(readback, proof);
+    await db.run(finish);
+    expect(pointer()).toMatchObject({ generation: 3, hostFingerprint: [fresh] });
+    await expect(db.run(activate)).rejects.toMatchObject({
+      stderr: expect.stringContaining("changed"),
+    });
+    await db.run(
+      command(
+        "activate",
+        ...change,
+        "--expect-generation",
+        "3",
+        "--expect",
+        stable,
+        "--to",
+        fallback,
+        "--fallback",
+        stable,
+      ),
+    );
+    expect(pointer()).toMatchObject({ generation: 4, stable: fallback, emergencyFallback: stable });
+    expect(db.transactions).toHaveLength(4);
+  },
+  30000,
+);

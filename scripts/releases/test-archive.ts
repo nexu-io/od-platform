@@ -1,3 +1,5 @@
+import { designSite } from "../../registry/design-delivery.ts";
+import { designFrame } from "./design-frame.ts";
 import { archiveClient } from "../lib/archive-client.ts";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,10 +28,16 @@ export async function checkTestPointerPublisher(
   environment: string,
   table: string,
   region: string,
+  partition?: string,
 ) {
   if (!apps.has(app)) return;
   if (environment !== "test" || table !== pointerTable || region !== "us-east-1")
     throw new Error("Expected the fixed Test pointer table and region");
+  if (app === "design") {
+    const site = designSite(partition);
+    if (!site) throw new Error("Missing Design partition");
+    return checkTestPublisher(site.publisher);
+  }
   await checkTestPublisher(
     app === MOTION_PRODUCT ? testApps.motion.pointerPublisher : pointerTable + "-publisher",
   );
@@ -67,6 +75,15 @@ export async function archiveTestApp(root: string, release: MotionRelease) {
   const hash = fileSha256(metadata);
   await checkTestPublisher(policy.publisher);
   const prefix = `${TEST_APP_ARCHIVE_PREFIX}${name}/${version}/`;
+  if (name === "design") {
+    const frame = await designFrame(directory, join(directory, "files"));
+    await archiveFiles(
+      frame.directory,
+      prefix + "frames/" + frame.revision + "/",
+      frame.files,
+      publishTestObject,
+    );
+  }
   await archiveFiles(join(directory, "files"), prefix + "files/", release.files, publishTestObject);
   await publishTestObject(prefix + "release.json", metadata, hash);
   await writeFile(receipt(root, release), hash);

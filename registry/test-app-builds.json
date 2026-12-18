@@ -9,5 +9,10 @@
     "repository": "nexu-io/opengame",
     "branch": "pilot/mfe",
     "publisher": "refly-test-od-game-artifact-publisher"
+  },
+  "design": {
+    "repository": "nexu-io/open-design",
+    "branch": "cloud/main",
+    "publisher": "refly-test-od-design-shell-test-archive-publisher"
   }
 }
