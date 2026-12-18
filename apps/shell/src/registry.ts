@@ -5,8 +5,6 @@ import {
   studioOrigin,
   studioTestOrigin,
   studioLegacyTestOrigin,
-  reservedMountPath,
-  within,
   studioLinks,
   type StudioApp,
 } from "../../../registry/studio.ts";
@@ -32,6 +30,7 @@ import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
 import migration from "../../../registry/migration.json" with { type: "json" };
 import { motionMount, type MotionMount } from "../../../registry/shell-mount.ts";
+import { studioDocumentPath } from "./routing/studio-path.ts";
 import { shellFetch } from "@opendesignai/shell-sdk";
 import {
   readShellRuntimeSettings,
@@ -47,6 +46,7 @@ import {
 export interface ShellRegistry extends PublicRegistry, ShellRuntimeSettings {
   mount?: MotionMount;
   studio?: StudioApp;
+  studioLegacyTest?: true;
   exitOrigin?: string;
   testOverlay?: true;
   gameTestOidc?: true;
@@ -96,6 +96,7 @@ export async function loadRegistry(
   fetchImpl: Fetch = shellFetch,
   timeoutMs: number = REGISTRY_TIMEOUT_MS,
 ): Promise<ShellRegistry | undefined> {
+  if (studioDocument && !studioDocumentPath(location.pathname, studioDocument.mountBase)) return;
   let registry = await readWithDeadline(fetchImpl, timeoutMs);
   if (!registry) {
     await new Promise((resolve) => setTimeout(resolve, REGISTRY_RETRY_DELAY_MS));
@@ -186,8 +187,7 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
     const binding = studioSettings(app.studio, origin);
     if (
       (studioDocument && studioDocument !== app) ||
-      !within(location.pathname, app.mountBase) ||
-      reservedMountPath(location.pathname.slice(app.mountBase.length)) ||
+      !studioDocumentPath(location.pathname, app.mountBase) ||
       entries.length !== 1 ||
       registry.products[0]?.name !== app.studio ||
       value.mountBase !== app.mountBase ||
@@ -223,7 +223,10 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
     const independent =
       prod || (value.testOverlay === true && value.shellAssetPrefix === productionGameShell);
     const legacyTest =
-      independent && origin === studioLegacyTestOrigin && value.exitOrigin === origin;
+      value.studioLegacyTest === true &&
+      independent &&
+      origin === studioLegacyTestOrigin &&
+      value.exitOrigin === origin;
     if (
       (value.testOverlay === true
         ? origin !== overlayOrigin && !legacyTest
@@ -240,6 +243,7 @@ export function parsePublicRegistry(value: unknown): ShellRegistry | undefined {
     )
       return;
     registry.ogsdGame = true;
+    if (legacyTest) registry.studioLegacyTest = true;
     if (independent) registry.pairedGame = value.pairedGame === true;
     registry.home = ogsdBase;
   }

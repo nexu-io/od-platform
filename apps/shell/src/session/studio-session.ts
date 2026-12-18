@@ -19,12 +19,18 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
   const binding = studioSettings(app, globalThis.location?.origin);
   const auth = binding.services.auth;
   const loginKey = "auth.studio-login." + app;
+  let logoutPending = false;
   let channel: BroadcastChannel | undefined;
 
   function start(recheck: (reason: Reason) => void) {
     channel = new BroadcastChannel("od:session");
     channel.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
-      if (!isPlainObject(data) || data.type !== "od-session-changed" || data.source !== "cloud")
+      if (
+        !isPlainObject(data) ||
+        Object.keys(data).length !== 3 ||
+        data.type !== "od-session-changed" ||
+        data.source !== "cloud"
+      )
         return;
       const { reason } = data;
       if (reason === "login" || reason === "logout" || reason === "switch") recheck(reason);
@@ -81,12 +87,17 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
   }
 
   function handoff() {
-    if (recent() || !navigator.onLine) return false;
+    if (!navigator.onLine) return "retry";
     const path = returnTo(location.pathname + location.search + location.hash);
-    storage.set(handoffAt, String(Date.now()), "session");
-    storage.set(pending, app, "session");
+    try {
+      if (recent()) return storage.get(pending, "session") ? "retry" : "manual";
+      storage.set(handoffAt, String(Date.now()), "session");
+      storage.set(pending, app, "session");
+    } catch {
+      return "manual";
+    }
     location.assign(auth + "/legacy-handoff/start?" + new URLSearchParams({ returnTo: path }));
-    return true;
+    return "redirect";
   }
 
   return {
@@ -94,7 +105,18 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
     announce,
     begin,
     handoff,
-    logout,
+    beginLogout() {
+      logoutPending = app === studioGame.studio;
+    },
+    async logout() {
+      const result = await logoutProducts();
+      if (result) logoutPending = false;
+      return result;
+    },
+    logoutPending: () => logoutPending,
+    accountReplaced() {
+      logoutPending = false;
+    },
     returnTo,
     markLogin,
     completed,
@@ -103,7 +125,7 @@ export function studioSession(app: StudioApp, storage: ShellStorage) {
   };
 }
 
-async function logout() {
+async function logoutProducts() {
   let failed = false;
   for (const url of [studioGame.services.auth + "/logout", studioMotion.serviceBase + "/logout"]) {
     const response = await requestService(url, { method: "POST" });

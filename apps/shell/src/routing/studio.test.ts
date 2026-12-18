@@ -158,3 +158,47 @@ it("ignores Studio OAuth return parameters and rejects reserved Motion login pat
 it("keeps the shell frame parameterless", () => {
   expectTypeOf<typeof Frame>().parameters.toEqualTypeOf<[]>();
 });
+
+it.each([studioGame, studioMotion])(
+  "rejects encoded reserved $studio documents, registry fallback and returns",
+  async (app) => {
+    vi.useFakeTimers();
+    const data = {
+      ...app,
+      products: [{ name: app.studio }],
+      ...(app === studioGame && { ogsdGame: true, pairedGame: false }),
+    };
+    const node = document.createElement("script");
+    node.id = "od-public-registry";
+    node.type = "application/json";
+    node.textContent = JSON.stringify(data);
+    document.head.append(node);
+    try {
+      for (const suffix of [
+        "%5Fapi/x",
+        "_s%68ell/x",
+        "%5Fsvc/x",
+        "%255Fapi",
+        "bad%2fpath",
+        "bad%5cpath",
+        "%zz",
+        "%E0%A4",
+      ]) {
+        const path = app.home + suffix;
+        vi.stubGlobal("location", new URL(path, studioOrigin));
+        expect(readInlineRegistry(document)).toBeUndefined();
+        const fallback = loadRegistry(async () => Response.json(data));
+        await vi.advanceTimersByTimeAsync(501);
+        expect(await fallback).toBeUndefined();
+        expect(motionReturn(path, app)).toBe(app === studioGame ? app.home : app.mountBase);
+      }
+      const path = app.home + "%5fapiary/%E5%89%AA%E8%BE%91";
+      vi.stubGlobal("location", new URL(path, studioOrigin));
+      expect(readInlineRegistry(document)?.studio).toBe(app.studio);
+      expect(motionReturn(path, app)).toBe(path);
+    } finally {
+      document.querySelector("#od-public-registry")?.remove();
+      vi.useRealTimers();
+    }
+  },
+);

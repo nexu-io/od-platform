@@ -22,6 +22,7 @@ import {
   ogsdOrigin,
   overlayOrigin,
 } from "../../../../registry/ogsd-game.ts";
+import { studioDocumentPath } from "../routing/studio-path.ts";
 import { motionReturn } from "./mounted-session.ts";
 import { shellAssetBase } from "../registry.ts";
 import { changeKey, pending, optOut } from "./startup-session.ts";
@@ -34,24 +35,25 @@ function studioGameDocument() {
     shellAssetBase === studioGame.shellAssetPrefix &&
     (globalThis.location?.origin === studioOrigin ||
       studioTestOrigin(globalThis.location?.origin)) &&
-    within(location.pathname, studioGame.mountBase)
+    studioDocumentPath(location.pathname, studioGame.mountBase)
   );
 }
 
-export function independentGame() {
+export function independentGame(legacyTest = false) {
   return (
     studioGameDocument() ||
     globalThis.location?.origin === productionOrigin ||
-    ([overlayOrigin, studioLegacyTestOrigin].includes(globalThis.location?.origin) &&
+    ((globalThis.location?.origin === overlayOrigin ||
+      (legacyTest && globalThis.location?.origin === studioLegacyTestOrigin)) &&
       shellAssetBase === productionGameShell)
   );
 }
 
-export function gameReturn(destination: string) {
+export function gameReturn(destination: string, legacyTest = false) {
   if (studioGameDocument()) return motionReturn(destination, studioGame);
   if (!isInAppPath(destination)) return ogsdBase;
   const path = destination.split(/[?#]/u, 1)[0] ?? "";
-  if (!independentGame()) return gameStudioPath(path) ? destination : ogsdBase;
+  if (!independentGame(legacyTest)) return gameStudioPath(path) ? destination : ogsdBase;
   if (
     !productionStudio(path) ||
     path === productionGameShell ||
@@ -122,7 +124,9 @@ export function bindGameDocument(
     const api = studio ? studioGame.serviceBase : ogsdApi;
     if (
       url.origin !==
-      (studio || [productionOrigin, overlayOrigin, studioLegacyTestOrigin].includes(location.origin)
+      (studio ||
+      [productionOrigin, overlayOrigin].includes(location.origin) ||
+      (session.studioLegacyTest && location.origin === studioLegacyTestOrigin)
         ? location.origin
         : ogsdOrigin)
     )
@@ -143,7 +147,11 @@ export function bindGameDocument(
       return;
     const local = ogsdApi + url.pathname.slice(api.length);
     const dual = dualGamePath(local);
-    if (dual && !paired && (method !== "GET" || local !== gameBillingPath || !independentGame()))
+    if (
+      dual &&
+      !paired &&
+      (method !== "GET" || local !== gameBillingPath || !independentGame(session.studioLegacyTest))
+    )
       throw new DOMException("Paired session unavailable", "AbortError");
     const read = !dual && ["GET", "HEAD"].includes(method);
     if (read && (!studio || local === ogsdApi + "/account/summary")) return;

@@ -223,6 +223,7 @@ export function createShell(options: ShellOptions): Shell {
     ...(registry.ogsdGame && { onRevalidated: () => billing.game?.revalidate() }),
     mount: registry.mount,
     studio: registry.studio,
+    studioLegacyTest: registry.studioLegacyTest,
     ogsdGame: registry.ogsdGame,
     product: registry.services?.product,
     auth: registry.services?.auth,

@@ -1,12 +1,8 @@
-import {
-  reservedMountPath,
-  studioHref,
-  studioGame,
-  studioMotion,
-} from "../../../../registry/studio.ts";
+import { studioHref, studioGame, studioMotion } from "../../../../registry/studio.ts";
 import { isInAppPath, isPlainObject } from "@opendesignai/contracts";
 import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
 import { shellApi, type MotionMount } from "../../../../registry/shell-mount.ts";
+import { studioDocumentPath } from "../routing/studio-path.ts";
 import { editorProject, motionPath } from "../routing/motion.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 import { browserStorage } from "../storage/persistence.ts";
@@ -53,11 +49,11 @@ export function motionReturn(path: string, mount: MotionMount) {
   if (mount.studio) path = studioHref(path, game ? studioGame.studio : studioMotion.studio);
   const url = new URL(path, mount.exitOrigin);
   if (
-    !motionPath(url.pathname, mount) ||
-    /%(?:2e|2f|5c|25|0[ad]|00)/iu.test(url.pathname) ||
     (mount.studio
-      ? reservedMountPath(url.pathname.slice(mount.mountBase.length))
-      : /^\/motion\/_(?:svc|shell)(?:\/|$)/u.test(url.pathname)) ||
+      ? !studioDocumentPath(url.pathname, mount.mountBase)
+      : !motionPath(url.pathname, mount) ||
+        /%(?:2e|2f|5c|25|0[ad]|00)/iu.test(url.pathname) ||
+        /^\/motion\/_(?:svc|shell)(?:\/|$)/u.test(url.pathname)) ||
     url.searchParams.getAll("returnTo").length > 1
   )
     return fallback;

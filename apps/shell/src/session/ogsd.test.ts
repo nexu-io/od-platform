@@ -46,10 +46,11 @@ it("recognizes only an isolated Game document on the lane", () => {
   expect(parsePublicRegistry(settings)).toBeUndefined();
 });
 
-function gameSession(studio = false) {
+function gameSession(studio = false, studioLegacyTest?: true) {
   const { storage } = createMemoryStorage();
   return createSession({
     ogsdGame: true,
+    studioLegacyTest,
     ...(studio && { studio: studioGame.studio }),
     product: studio ? studioGame.services.product : ogsdApi,
     auth: studio ? studioGame.services.auth : "/auth",
@@ -163,7 +164,7 @@ it("keeps production Game assets independent from the Motion mount and Test orig
   expect(parsePublicRegistry(settings)).toBeUndefined();
 });
 
-it("isolates the sm legacy document on the previous Game paths", async () => {
+it("requires an explicit sm legacy binding outside Studio", async () => {
   const data = {
     products: [{ name: "game" }],
     shellAssetPrefix: productionGameShell,
@@ -176,7 +177,14 @@ it("isolates the sm legacy document on the previous Game paths", async () => {
   vi.spyOn(registry, "shellAssetBase", "get").mockReturnValue(productionGameShell);
   const reload = vi.fn<() => void>();
   vi.stubGlobal("location", Object.assign(new URL(deepLink, studioLegacyTestOrigin), { reload }));
-  expect(parsePublicRegistry(data)).toMatchObject({ ogsdGame: true, pairedGame: false });
+  expect(parsePublicRegistry(data)).toBeUndefined();
+  expect(independentGame()).toBe(false);
+  Object.assign(data, { studioLegacyTest: true });
+  expect(parsePublicRegistry(data)).toMatchObject({
+    ogsdGame: true,
+    pairedGame: false,
+    studioLegacyTest: true,
+  });
   for (const invalid of [
     { testOverlay: undefined },
     { exitOrigin: undefined },
@@ -184,11 +192,12 @@ it("isolates the sm legacy document on the previous Game paths", async () => {
     { shellAssetPrefix: "/motion/_shell" },
   ])
     expect(parsePublicRegistry({ ...data, ...invalid })).toBeUndefined();
-  expect(independentGame()).toBe(true);
-  expect(gameReturn(deepLink)).toBe(deepLink);
+  const legacy = parsePublicRegistry(data)?.studioLegacyTest;
+  expect(independentGame(legacy)).toBe(true);
+  expect(gameReturn(deepLink, legacy)).toBe(deepLink);
   const send = vi.fn<typeof fetch>(async () => Response.json(signedInPayload()));
   vi.stubGlobal("fetch", send);
-  const session = gameSession();
+  const session = gameSession(false, legacy);
   bindGameDocument(session, document, false);
   await session.getAccount();
   await shellFetch(studioLegacyTestOrigin + ogsdApi + "/account/billing");

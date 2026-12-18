@@ -13,6 +13,7 @@ type Storage = ReturnType<typeof createPersistence>["shell"];
 
 export type SessionOptions = {
   studio?: StudioApp | undefined;
+  studioLegacyTest?: true | undefined;
   ogsdGame?: boolean | undefined;
   mount?: MotionMount | undefined;
   desktop?: DesktopHost | undefined;

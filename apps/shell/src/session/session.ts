@@ -6,7 +6,6 @@ import {
   type SignInRequest,
 } from "@opendesignai/contracts";
 import { flushSync } from "react-dom";
-import { openDesktopPricing } from "../desktop/host.ts";
 import { desktopLogin } from "../desktop/login.ts";
 import { accountState, sessionApi } from "./api.ts";
 import { shellApi, motionMount } from "../../../../registry/shell-mount.ts";
@@ -14,8 +13,7 @@ import { createMountedSession, motionReturn, type ProjectAccess } from "./mounte
 import { oneTapAttribution } from "./attribution.ts";
 import { disableGoogleAutoSelect } from "./google.ts";
 import { hadSessionKey, pendingIntents } from "./intents.ts";
-import { oneTap } from "./one-tap.ts";
-import { campaignPricingHref, openPricing } from "./pricing.ts";
+import { oneTap, openOneTapPricing } from "./one-tap.ts";
 import { silentSignIn } from "./silent.ts";
 import { independentGame, gameReturn, notifyGameChange } from "./ogsd.ts";
 import { sessionStamp } from "./startup-session.ts";
@@ -54,10 +52,13 @@ export function createSession(options: SessionOptions) {
     options.product,
     options.auth,
     undefined,
-    options.ogsdGame && !independentGame() ? motionMount.shellAssetPrefix : shellApi(options.mount),
+    options.ogsdGame && !independentGame(options.studioLegacyTest)
+      ? motionMount.shellAssetPrefix
+      : shellApi(options.mount),
   );
   let billingHandoff = api.upgrade;
-  const intents = pendingIntents(storage);
+  const intents = pendingIntents(storage, Boolean(studio));
+  let workspaceChange: { invalidated: boolean } | undefined;
   const attribution = oneTapAttribution(storage);
   const listeners = new Set<() => void>();
   let view: SessionView = {
@@ -225,23 +226,9 @@ export function createSession(options: SessionOptions) {
   }
 
   function trySilent(signal: AbortSignal) {
-    if (
-      nativeLogin ||
-      options.ogsdGame ||
-      !api.silentComplete ||
-      optedOut() ||
-      typeof document === "undefined" ||
-      window.parent !== window ||
-      view.dev
-    )
-      return;
-    const url = api.loginUrl(
-      new URLSearchParams({
-        returnTo: api.silentComplete,
-        prompt: "none",
-        hook_id: "silent_sync",
-      }),
-    );
+    if (nativeLogin || options.ogsdGame || optedOut() || view.dev) return;
+    if (typeof document === "undefined" || window.parent !== window) return;
+    const url = api.silentLoginUrl();
     if (url) return silentSignIn(url, signal);
   }
 
@@ -255,24 +242,7 @@ export function createSession(options: SessionOptions) {
     },
     pricing(appUserId) {
       if (view.account.state !== "signed-in" || optedOut() || view.busy) return;
-      const expectedAppUserId = appUserId ?? view.appUserId;
-      const at = new Date();
-      const url = campaignPricingHref({
-        desktop: Boolean(options.desktop),
-        pricing: options.pricing,
-        authHandoff: !view.dev && view.upgradeHandoff !== false ? api.upgrade : undefined,
-        locale: options.locale,
-        trackingProduct: options.trackingProduct(),
-        source: "onetap",
-        at,
-        attribution: options.pricingAttribution?.(at),
-        requireAuth: true,
-        ...(expectedAppUserId && { expectedAppUserId }),
-      });
-      if (!url) return;
-      if (options.desktop?.hasMethod("window", "openExternal")) {
-        void openDesktopPricing(options.desktop, url);
-      } else openPricing(url, Boolean(options.desktop));
+      openOneTapPricing(options, view, api.upgrade, appUserId);
     },
     failed: () => update({ message: "One Tap sign-in failed. Please try again." }),
   });
@@ -282,6 +252,11 @@ export function createSession(options: SessionOptions) {
     change?: SessionChange,
     fromPeer = false,
   ): Promise<SessionAccount> {
+    if (
+      workspaceChange?.invalidated ||
+      (studio?.logoutPending() && (view.busy || (!refresh && !read)))
+    )
+      return Promise.resolve(accountState("unavailable").account);
     const held = holdSwitch();
     if (held) return Promise.resolve(held);
     if (view.pair === "matched" && mounted?.needsLock()) {
@@ -304,6 +279,11 @@ export function createSession(options: SessionOptions) {
     const promise = (async () => {
       let next = await readSummary(force, signal);
       if (signal.aborted) return view.account;
+      if (studio?.logoutPending()) {
+        if (!next.account.user || next.account.user.id === view.account.user?.id)
+          return accountState("unavailable").account;
+        studio.accountReplaced();
+      }
       const blocked = holdSwitch();
       if (blocked) return blocked;
       if (!mounted && refresh === "revalidate" && next.account.state === "unavailable")
@@ -343,8 +323,9 @@ export function createSession(options: SessionOptions) {
           }
           delete read.initialSilent;
           if (studio && next.account.state === "signed-out" && !optedOut()) {
-            if (optional(studio.handoff)) return view.account;
-            next = accountState("unavailable");
+            const handoff = optional(studio.handoff);
+            if (handoff === "redirect") return view.account;
+            if (handoff !== "manual") next = accountState("unavailable");
           }
           if (read.recovery) return publishRecovery(next);
           if (next.account.state === "signed-in") localChange = "login";
@@ -441,7 +422,14 @@ export function createSession(options: SessionOptions) {
   function invalidate(immediate = false) {
     cancelRead();
     recheck?.reset();
-    if (view.busy && !alignment) return;
+    if (studio?.logoutPending()) {
+      if (!view.busy) void load(true, undefined, true);
+      return;
+    }
+    if (view.busy && !alignment) {
+      if (!workspaceChange) return;
+      workspaceChange.invalidated = true;
+    }
     alignment?.abort();
     if (immediate) flushSync(lock);
     else lock();
@@ -499,6 +487,7 @@ export function createSession(options: SessionOptions) {
   }
 
   function reportAuthFailure(failure: AuthFailure): Promise<AuthFailureOutcome> {
+    if (studio?.logoutPending()) return Promise.resolve({ handled: false });
     const mismatch =
       failure.status === 403 &&
       (failure.code === "account_mismatch" || failure.code === "workspace_mismatch");
@@ -615,24 +604,26 @@ export function createSession(options: SessionOptions) {
   }
 
   function requestSignIn(request: SignInRequest = {}) {
-    if (!api.canSignIn || view.busy) return false;
+    if (!api.canSignIn || view.busy || studio?.logoutPending()) return false;
     if (mounted && !mounted.canLogin(view.pair)) return false;
     const destination =
       request.returnTo ?? request.intent?.returnTo ?? recoveryReturnTo ?? options.href();
     const params = new URLSearchParams({
-      returnTo: options.mount
-        ? motionReturn(destination, options.mount)
-        : isInAppPath(destination)
-          ? destination
-          : "/",
+      returnTo: studio
+        ? studio.returnTo(destination)
+        : options.mount
+          ? motionReturn(destination, options.mount)
+          : options.ogsdGame
+            ? gameReturn(destination, options.studioLegacyTest)
+            : isInAppPath(destination)
+              ? destination
+              : "/",
       hook_id: request.hookId || "header_signin",
     });
-    if (studio) {
-      params.set("returnTo", studio.returnTo(destination));
+    if (studio)
       optional(() =>
         studio.markLogin(view.account.state === "signed-in" || view.pair === "choose_account"),
       );
-    } else if (options.ogsdGame) params.set("returnTo", gameReturn(destination));
     if (mounted && (view.pair === "game_signed_out" || view.pair === "choose_account")) {
       mounted.login(view.pair === "game_signed_out", destination, view.pair === "choose_account");
       return true;
@@ -668,6 +659,7 @@ export function createSession(options: SessionOptions) {
     recheck?.reset();
     const ticket = mounted?.beginLogout(view.pair === "logout_pending");
     if (mounted && !ticket) return invalidate();
+    studio?.beginLogout();
     update({
       busy: true,
       message: "",
@@ -723,7 +715,7 @@ export function createSession(options: SessionOptions) {
   }
 
   async function switchWorkspace(id: string) {
-    if (mounted) return;
+    if (mounted || studio?.logoutPending()) return;
     if (
       view.busy ||
       view.account.state !== "signed-in" ||
@@ -731,10 +723,12 @@ export function createSession(options: SessionOptions) {
       !view.workspaces.some((workspace) => workspace.id === id)
     )
       return;
+    if (studio) workspaceChange = { invalidated: false };
     update({ busy: true, message: "" });
     cancelRead();
     try {
       const response = await api.switchWorkspace(id);
+      if (workspaceChange?.invalidated) return;
       if (response?.status === 401) {
         update({ busy: false });
         await reportAuthFailure({ status: 401 });
@@ -747,11 +741,15 @@ export function createSession(options: SessionOptions) {
       announce("workspace");
       await load(true, "workspace");
     } finally {
+      const invalidated = workspaceChange?.invalidated;
+      workspaceChange = undefined;
       update({ busy: false });
+      if (invalidated) await load(true, undefined, true);
     }
   }
 
   return {
+    studioLegacyTest: options.studioLegacyTest,
     bindPreview: preview?.bind,
     bindRecheck: recheck?.bind,
     configured: api.configured,

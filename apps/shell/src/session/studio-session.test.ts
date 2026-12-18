@@ -10,6 +10,8 @@ import { createTracking } from "../tracking/tracking.ts";
 import { createSession } from "./session.ts";
 import { createMemoryStorage, signedInPayload, stubLocation } from "./session-browser.fixture.ts";
 
+import { memoryStore, persistence } from "./session.fixture.ts";
+
 const apps = [studioGame, studioMotion];
 const sessions = new Set<ReturnType<typeof createSession>>();
 const messages: unknown[] = [];
@@ -55,10 +57,9 @@ afterEach(() => {
   channels.clear();
 });
 
-function fixture(app = studioGame, enabled = true) {
+function fixture(app = studioGame, enabled = true, storage = createMemoryStorage().storage) {
   const path = app.home + "projects?tab=a%2Bb#files";
   const { assigned } = stubLocation(path);
-  const { storage } = createMemoryStorage();
   const calls: string[] = [];
   let user = "";
   let failure = "";
@@ -366,3 +367,176 @@ it("does not run a stale silent fallback after a cloud logout", async () => {
   expect(f.assigned).toEqual([]);
   expect(messages).toEqual([]);
 });
+
+it.each([
+  { outcome: 500, reason: "switch" },
+  { outcome: 200, reason: "logout" },
+  { outcome: 401, reason: "switch" },
+  { outcome: 0, reason: "logout" },
+])(
+  "locks Game during a workspace POST and rechecks $reason after $outcome",
+  async ({ outcome, reason }) => {
+    const f = fixture();
+    f.user("alice");
+    const session = f.open();
+    bindGameDocument(session, document, false, true);
+    try {
+      await session.getAccount();
+      const url = studioGame.serviceBase + "/games/demo";
+      await shellFetch(url);
+      const active = f.send.mock.lastCall?.[1]?.signal;
+      const post = Promise.withResolvers<Response>();
+      f.send.mockImplementationOnce(() => post.promise);
+      const switching = session.switchWorkspace("studio");
+      expect(f.send.mock.lastCall?.[0]).toContain("/workspaces/switch");
+      f.user(reason === "switch" ? "bob" : "");
+      receive(event("login"));
+      receive(event(reason));
+      expect(active?.aborted).toBe(true);
+      expect(session.snapshot()).toMatchObject({ loading: true, busy: true });
+      await expect(shellFetch(url)).rejects.toMatchObject({ name: "AbortError" });
+      await session.getAccount(true);
+      expect(f.calls.filter((path) => path.includes("/summary"))).toHaveLength(1);
+      if (outcome) post.resolve(new Response(null, { status: outcome }));
+      else post.reject(new DOMException("deadline", "TimeoutError"));
+      await switching;
+      expect(f.calls.filter((path) => path.includes("/summary"))).toHaveLength(2);
+      expect(session.snapshot()).toMatchObject({
+        loading: false,
+        busy: false,
+        message: "",
+        account: reason === "switch" ? { user: { id: "bob" } } : { state: "reauth-required" },
+      });
+      expect(messages).toEqual([]);
+    } finally {
+      Reflect.deleteProperty(document, prepareRequest);
+    }
+  },
+);
+
+it.each([0, 1])(
+  "retains the Game logout retry across focus and visibility after failure %i",
+  async (failed) => {
+    const f = fixture();
+    const focus = vi.spyOn(window, "addEventListener");
+    const visible = vi.spyOn(document, "addEventListener");
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    for (const index of [0, 1])
+      f.send.mockResolvedValueOnce(Response.json({ ok: index !== failed }));
+    await session.signOut();
+    if (failed === 1) f.user("");
+    const pending = {
+      pair: "logout_pending",
+      message: "Could not sign out. Please try again.",
+      busy: false,
+      loading: false,
+    };
+    expect(session.snapshot()).toMatchObject(pending);
+    for (const [listener, type] of [
+      [focus, "focus"],
+      [visible, "visibilitychange"],
+    ] as const) {
+      const handler = listener.mock.calls.find(([name]) => name === type)?.[1];
+      if (typeof handler !== "function") throw new Error("Missing resume listener");
+      handler(new Event(type));
+      await session.getAccount(true);
+      expect(session.snapshot()).toMatchObject(pending);
+    }
+    expect(session.requestSignIn()).toBe(false);
+    expect(messages).toEqual([]);
+    f.calls.length = 0;
+    await session.signOut();
+    expect(f.calls).toEqual(logout);
+    expect(messages).toEqual([event("logout", "studio")]);
+  },
+);
+
+it("releases an incomplete Game logout only after verifying a different account", async () => {
+  const f = fixture();
+  f.user("alice");
+  const session = f.open();
+  await session.getAccount();
+  f.fail(logout[1]!);
+  await session.signOut();
+  receive(event("switch"));
+  await session.getAccount();
+  expect(session.snapshot().pair).toBe("logout_pending");
+  f.user("bob");
+  receive(event("switch"));
+  expect((await session.getAccount()).user?.id).toBe("bob");
+  expect(session.snapshot().pair).toBeUndefined();
+  expect(messages).toEqual([]);
+});
+
+it.each(apps)("isolates restored $studio home drafts across account switches", async (app) => {
+  const local = memoryStore();
+  const storage = persistence(local);
+  const f = fixture(app, true, storage);
+  f.user("alice");
+  const session = f.open();
+  await session.getAccount();
+  const legacy = "motion.home.draft.v1";
+  async function restore(id: string) {
+    session.intents.save({ action: "create", returnTo: f.path, data: { homeDraftSnapshot: id } });
+    f.user("");
+    receive(event("logout"));
+    await session.getAccount();
+    f.user(id);
+    receive(event("login"));
+    await session.getAccount();
+    expect(storage.get("auth.home-draft")).toBe(id);
+    expect(local.getItem(legacy)).toBe(id);
+  }
+  await restore("alice");
+  f.user("bob");
+  receive(event("switch"));
+  await session.getAccount();
+  expect(session.intents.read()).toBeNull();
+  expect(storage.get("auth.home-draft")).toBeNull();
+  expect(local.getItem(legacy)).toBeNull();
+  await restore("bob");
+  f.user("alice");
+  receive(event("switch"));
+  await session.getAccount();
+  expect(storage.get("auth.home-draft")).toBe("alice");
+  expect(local.getItem(legacy)).toBe("alice");
+});
+
+it.each(apps)("offers explicit $studio login when the tab cannot record a handoff", async (app) => {
+  vi.useFakeTimers();
+  const f = fixture(app);
+  const write = f.storage.set;
+  vi.spyOn(f.storage, "set").mockImplementation((key, ...args) => {
+    if (key.includes("studio-handoff")) throw new DOMException("blocked", "QuotaExceededError");
+    return write(key, ...args);
+  });
+  const session = f.open();
+  const first = session.getAccount();
+  await vi.advanceTimersByTimeAsync(1);
+  land(f.frames[0]!, app.services.auth + "/silent-complete?od_sso=miss");
+  expect((await first).state).toBe("signed-out");
+  expect(f.assigned).toEqual([]);
+  expect(session.requestSignIn()).toBe(true);
+  expect(f.assigned[0]).toContain(app.services.auth + "/login?");
+  expect(f.assigned[0]).not.toContain("prompt=");
+});
+
+it.each(apps)(
+  "ignores extra fields on $studio cloud notices before touching session state",
+  async (app) => {
+    const f = fixture(app);
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    f.calls.length = 0;
+    receive({ ...event("logout"), token: "unexpected" });
+    expect(f.storage.get("auth.silent-opt-out")).toBeNull();
+    receive({ ...event("switch"), extra: true });
+    expect(session.snapshot().loading).toBe(false);
+    expect(f.calls).toEqual([]);
+    expect(messages).toEqual([]);
+  },
+);

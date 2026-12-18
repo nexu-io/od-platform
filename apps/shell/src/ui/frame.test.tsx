@@ -377,7 +377,7 @@ it("unmounts Studio Game on cloud logout and retries a partial logout with the e
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>(async (input) => {
-      if (String(input).endsWith("/logout")) return Response.json({ ok: false });
+      if (String(input).endsWith("/logout")) return Response.json({ ok: !active });
       return active ? Response.json(signedInPayload()) : new Response(null, { status: 401 });
     }),
   );
@@ -404,6 +404,8 @@ it("unmounts Studio Game on cloud logout and retries a partial logout with the e
       await shell.session.getAccount();
     });
     expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector("button")?.textContent).toBe("Sign out");
+    await act(() => shell.session.signOut());
     expect(container.querySelector("button")?.textContent).toBe("Sign in");
   } finally {
     shell.session.dispose();
