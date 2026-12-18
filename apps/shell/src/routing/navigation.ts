@@ -113,7 +113,7 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
   const navigate: ShellNavigation["navigate"] = (to, { replace = false, onNavigated } = {}) => {
     if (busy) return;
     if ((studio || options.ogsdGame) && !isInAppPath(to)) return;
-    if (studio) to = studioHref(to);
+    if (studio) to = studioHref(to, studio.studio);
     const outside =
       options.ogsdGame &&
       (studio ? !productOf(to) : !gameStudioPath(new URL(to, "https://shell.invalid").pathname));

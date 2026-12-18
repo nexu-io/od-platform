@@ -1,3 +1,16 @@
+import { studioSettings, type StudioApp } from "../../../../registry/studio.ts";
+
+export function silentStudioSignIn(app: StudioApp, signal: AbortSignal, timeoutMs?: number) {
+  const auth = studioSettings(app).services.auth;
+  const complete = auth + "/silent-complete";
+  const params = new URLSearchParams({
+    returnTo: complete,
+    prompt: "none",
+    hook_id: "silent_sync",
+  });
+  return silentSignIn(auth + "/login?" + params, signal, complete, timeoutMs);
+}
+
 export const silentTimeout = Symbol("silentTimeout");
 
 export function silentSignIn(
@@ -5,6 +18,31 @@ export function silentSignIn(
   signal: AbortSignal,
   complete?: string,
   timeoutMs = 5000,
+): Promise<string | undefined | typeof silentTimeout> {
+  if (!complete) return navigateFrame(url, signal, timeoutMs);
+  return navigateFrame(url, signal, timeoutMs, (landing, finish) => {
+    if (landing?.origin === location.origin && landing.pathname === complete)
+      finish(new URLSearchParams(landing.search).get("od_sso") ?? undefined);
+  });
+}
+
+export async function syncAmrSession(base: string, signal: AbortSignal) {
+  const result = await navigateFrame(base + "/sync", signal, 5000, (landing, finish) => {
+    if (!landing || landing.origin !== location.origin) return finish("retry");
+    // Game returns only result on the ticket-free completion page. Ignore every other parameter.
+    const ok =
+      landing.pathname === base + "/complete" &&
+      new URLSearchParams(landing.search).get("result") === "ok";
+    finish(ok ? "retry" : "skipped");
+  });
+  return result === "retry" || result === silentTimeout;
+}
+
+function navigateFrame(
+  url: string,
+  signal: AbortSignal,
+  timeoutMs: number,
+  loaded?: (landing: Location | null, finish: (result?: string) => void) => void,
 ): Promise<string | undefined | typeof silentTimeout> {
   if (signal.aborted) return Promise.resolve(undefined);
   return new Promise((resolve) => {
@@ -23,14 +61,17 @@ export function silentSignIn(
     const timer = setTimeout(() => finish(silentTimeout), timeoutMs);
     signal.addEventListener("abort", cancel, { once: true });
     frame.addEventListener("load", () => {
-      if (!complete) return finish();
+      if (!loaded) return finish();
+      const target = frame.contentWindow;
+      if (!target) return;
+      let landing: Location;
       try {
-        const landing = frame.contentWindow?.location;
-        if (landing?.origin === location.origin && landing.pathname === complete)
-          finish(new URLSearchParams(landing.search).get("od_sso") ?? undefined);
+        landing = target.location;
+        if (landing.protocol === "about:") return;
       } catch {
-        // fail-open: A cross-origin redirect is not completion. The deadline triggers a fresh probe.
+        return loaded(null, finish);
       }
+      loaded(landing, finish);
     });
     frame.src = url;
     document.body.appendChild(frame);

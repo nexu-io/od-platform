@@ -1,5 +1,5 @@
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
-import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
@@ -12,7 +12,7 @@ import { UpgradeDialog } from "./UpgradeDialog.tsx";
 import { MotionHeaderControls } from "./MotionHeaderControls.tsx";
 import type { ProductHeaderContext } from "./product-header.ts";
 
-export function Frame({ siteActions }: { siteActions?: ReactNode } = {}) {
+export function Frame() {
   const { products, links, navigation, session, campaigns, billing, gameSession } = useShell();
   const [header, setHeader] = useState<ProductHeaderContext["header"]>(null);
   const [productMain, setMain] = useState<ProductHeaderContext["main"]>(null);
@@ -73,7 +73,6 @@ export function Frame({ siteActions }: { siteActions?: ReactNode } = {}) {
   );
   const actions = (
     <div className="od-frame__actions">
-      {siteActions}
       <ShellLink to="/settings" current={includesPath("/settings", pathname)}>
         {t("Settings")}
       </ShellLink>
@@ -110,10 +109,7 @@ export function Frame({ siteActions }: { siteActions?: ReactNode } = {}) {
       </div>
     ),
     actions: accountMenu ? (
-      <>
-        {siteActions}
-        <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
-      </>
+      <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
     ) : (
       actions
     ),

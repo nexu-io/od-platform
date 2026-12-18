@@ -38,12 +38,19 @@ export function createPersistence({
         store: open(area),
       };
     };
-    const write = (key: string, value: string | null, area: StorageArea, signal?: AbortSignal) => {
+    const write = (
+      key: string,
+      value: string | null,
+      area: StorageArea,
+      signal?: AbortSignal,
+      companion?: Change,
+    ) => {
       const { store, current, marker, legacy } = target(key, area);
       const changes: PendingChange[] = [{ key: current, value }];
       if (legacy && !legacy.readOnly && dualWrite) {
         changes.push({ key: legacy.key, value: (previous) => legacy.merge(value, previous) });
       }
+      if (companion) changes.push(companion);
       if (legacy && value === null) changes.push({ key: marker, value: "1" });
       if (
         dualWrite &&
@@ -90,6 +97,12 @@ export function createPersistence({
         }
         return old;
       },
+      setOwned(key: string, value: string, ownerKey: string, id: string) {
+        return write(key, value, "local", undefined, {
+          key: storageKey(owner, ownerKey, version),
+          value: id,
+        });
+      },
       set: (key: string, value: string, area: StorageArea = "local", signal?: AbortSignal) =>
         write(key, value, area, signal),
       remove: (key: string, area: StorageArea = "local", signal?: AbortSignal) =>
@@ -107,6 +120,15 @@ export function createPersistence({
   return {
     shell: {
       ...scoped("shell"),
+      localCopies(key: string) {
+        const store = open("local");
+        const mapped = resolveLegacy("shell", key, "local");
+        const raw = mapped && store.getItem(mapped.key);
+        return {
+          current: store.getItem(storageKey("shell", key)),
+          legacy: mapped && raw != null ? mapped.read(raw) : null,
+        };
+      },
       removeExpired(prefix: string, now: number) {
         const store = open("local");
         const keys = storageKey("shell", prefix);

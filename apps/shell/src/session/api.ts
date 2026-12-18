@@ -122,7 +122,15 @@ export function sessionApi(
     configured: summary !== undefined,
     canSignIn: login !== undefined,
     loginUrl: (params: URLSearchParams) => login && `${login}?${params}`,
-    silentComplete,
+    silentLoginUrl() {
+      if (!login || !silentComplete) return;
+      const params = new URLSearchParams({
+        returnTo: silentComplete,
+        prompt: "none",
+        hook_id: "silent_sync",
+      });
+      return login + "?" + params;
+    },
     upgrade,
     async summary(refresh: boolean, signal: AbortSignal): Promise<AccountSummary> {
       const url = summary && (refresh ? `${summary}?refresh=true` : summary);

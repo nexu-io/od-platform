@@ -1,0 +1,5 @@
+{
+  "prod": { "amrApiOrigin": "https://amr-api.open-design.ai" },
+  "cover": { "amrApiOrigin": "https://vela-api.powerformer.net" },
+  "sm": { "amrApiOrigin": "https://vela-api.powerformer.net" }
+}

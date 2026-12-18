@@ -24,7 +24,7 @@ export function ShellLink(props: {
   };
   return (
     <a
-      href={exit ?? (studio ? studioHref(props.to) : props.to)}
+      href={exit ?? (studio ? studioHref(props.to, studio) : props.to)}
       className={props.className}
       aria-current={props.current ? "page" : undefined}
       data-menu-row={props["data-menu-row"]}

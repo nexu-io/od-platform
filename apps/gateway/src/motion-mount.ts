@@ -4,6 +4,7 @@ import { observeMount } from "./request-observation.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
+import { failure } from "./game-session-response.ts";
 import { invalidServicePath, laneSession, publicAsset, publicService } from "./lane-session.ts";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { OFREP_BULK_PATH } from "../../../registry/feature-protocol.ts";
@@ -14,6 +15,7 @@ import type { readMotionMount } from "./env.ts";
 export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>> & {
   production?: true;
   studio?: true;
+  studioStorage?: string;
 };
 type GatewayEnv = { Bindings: HttpBindings };
 type Gateway = Hono<GatewayEnv>;
@@ -130,13 +132,30 @@ export function mountedService(
       trace ? (request) => trace.probe(request, mount.gameService, upstream) : upstream,
     );
     trace?.finishGate();
-    if (result) {
+    if (result && typeof result !== "string") {
       result.headers.set("X-Content-Type-Options", "nosniff");
       result.headers.set("X-Frame-Options", "DENY");
       result.headers.set("Referrer-Policy", "no-referrer");
       return result;
     }
     const response = await (trace ? trace.forward(c.req.raw, () => forward(c)) : forward(c));
+    if (result) {
+      response.headers.delete("set-cookie");
+      const location = response.headers.get("location");
+      if (
+        ((response.status >= 300 && response.status < 400) || location !== null) &&
+        !(
+          result === "guest-media" &&
+          response.status === 302 &&
+          mount.studioStorage &&
+          location?.startsWith(mount.studioStorage + "/") &&
+          !/[\\,\s#]/u.test(location)
+        )
+      ) {
+        await response.body?.cancel();
+        return failure(502);
+      }
+    }
     if (
       mount.production &&
       (!service ||

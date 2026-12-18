@@ -1,3 +1,4 @@
+import { studioMotion } from "../registry/studio.ts";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { cp } from "node:fs/promises";
@@ -14,6 +15,12 @@ const module = `export function mount(element, context) {
  element.dataset.service = context.apiPrefix ?? context.env.serviceBase;
  element.style.padding = "3rem";
  element.append(title, route);
+ if (context.basePath === "${studioMotion.mountBase}") {
+   const poster = document.createElement("img");
+   poster.alt = "Studio template";
+   poster.src = context.env.serviceBase + "/api/templates/sample/poster";
+   element.append(poster);
+ }
  refresh();
  window.addEventListener("popstate",refresh);
  return {unmount(){window.removeEventListener("popstate",refresh)}};
@@ -25,6 +32,13 @@ for (const file of ["index.html", "assets"])
 const workspace = { id: "one", name: "Local", role: "owner", externalWorkspaceId: "local" };
 mounted.fetch = async (request) => {
   const url = new URL(request.url);
+  if (url.pathname === "/api/templates/sample/poster")
+    return new Response(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="blue"/></svg>',
+      {
+        headers: { "content-type": "image/svg+xml" },
+      },
+    );
   if (url.pathname.endsWith("/preview/open"))
     return Response.json({ ok: true, projectId: url.searchParams.get("projectId") });
   if (url.pathname === "/auth/me" || url.pathname.endsWith("/account/summary"))
