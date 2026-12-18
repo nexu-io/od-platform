@@ -12,7 +12,7 @@ git clone --branch feat/design-dev-platform --single-branch https://github.com/n
 ```
 
 - 平台 [#377](https://github.com/nexu-io/od-platform/pull/377) 包含 [#373](https://github.com/nexu-io/od-platform/pull/373) 的本地运行时，并支持改名和请求追踪。
-- 产品 [#10027](https://github.com/nexu-io/open-design/pull/10027) 包含 [#9994](https://github.com/nexu-io/open-design/pull/9994) 的挂载验签和本地启动器。单独检出 `cloud/main` 可能缺少启动命令。
+- 产品 [#10027](https://github.com/nexu-io/open-design/pull/10027) 包含 [#9994](https://github.com/nexu-io/open-design/pull/9994) 的挂载验签和本地启动器。单独检出 `cloud/main` 可能缺少启动命令。产品分支组合、画布调试和快速回归见 [open-design 上云指南](https://github.com/nexu-io/open-design/blob/feat/design-dev-platform/docs/cloud-branch.md)。
 
 在 `od-platform` 用 Node.js 26 和 pnpm 12.26.0 构建壳与运行时。Node.js 26 没有内置 Corepack，可用 `npm install --global pnpm@12.26.0` 安装。
 
