@@ -21,7 +21,11 @@ Only accept the configured row, scalar strings. All payload fields below are req
 - `method` uppercase GET, HEAD, POST, PUT, PATCH or DELETE. `target` is the exact raw upstream origin-form path and query, after stripping one outer /api/design. Preserve query order and encoding. For example /api/design/api/design/projects/p?x=1 signs /api/design/projects/p?x=1. Reject ambiguous paths, fragments, overrides and duplicate parameters. `origin` is "" on GET/HEAD (omit upstream Origin), otherwise the exact approved browser Origin above.
 - `body` = unpadded base64url SHA-256 over raw transferred body bytes, including empty input for GET/HEAD. No content encoding. `headers` = unpadded base64url SHA-256 over UTF-8 JSON.stringify of an array of header **values** in this exact order, absent values represented by "": content-type, x-od-workspace-id, x-od-workspace-member-id, x-archive-upload-token, x-od-console-intent, range, if-match, if-none-match, idempotency-key. Use trimmed single ASCII values as sent. Reject duplicates. Only allow the archive token on archive routes, verify it separately. Recompute both digests before side effects.
 
+The issuer takes Node's `IncomingMessage.headersDistinct` before header folding. Each bound name may occur at most once. Preserve commas within a single value, including entity-tag lists.
+
 ## Replay, authorization and revocation
+
+Authorize before requesting body bytes. After an asynchronous body read, look up the same source cookie again and repeat the permission and workspace checks. Reject a changed subject or active workspace even without an explicit selector. Sign with the refreshed role and scopes only if the request is still authorized and the signing window remains valid.
 
 After verification and before dispatch, atomically consume (iss,kid,jti) across replicas with Redis SET NX EX ceil(exp-now)+5. Replay or invalid assertion returns 401, store failure returns 503. Every retry requires a newly signed request. Keep application idempotency checks.
 

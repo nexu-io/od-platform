@@ -23,19 +23,20 @@ const user = {
   workspaces: [{ id: "one", externalWorkspaceId: "team", role: "editor" }],
   scopes: ["projects:read", "projects:write"],
 };
+const session = { cookie: ["om_session=sample; other=ignored"] };
+const browser = { ...session, origin: [fixed.origin] };
 const data = {
-  cookie: ["om_session=sample; other=ignored"],
   lookup: async () => user,
   method: "PUT",
   target: "/api/workspaces/team/archives/blobs/example?workspaceId=team",
   bytes: Buffer.from([0, 255, 64]),
-  incoming: new Headers({
-    origin: fixed.origin,
-    "content-type": "application/octet-stream",
-    "x-od-workspace-member-id": "member",
-    "x-archive-upload-token": "upload",
-    authorization: "drop",
-  }),
+  headersDistinct: {
+    ...browser,
+    "content-type": ["application/octet-stream"],
+    "x-od-workspace-member-id": ["member"],
+    "x-archive-upload-token": ["upload"],
+    authorization: ["drop"],
+  },
 };
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 afterEach(() => {
@@ -62,6 +63,7 @@ function decode(result: Headers | Response) {
 it("binds binary requests, session, membership and fresh nonces to the product", async () => {
   const lookup = vi.fn<() => Promise<typeof user>>(data.lookup);
   const claims = decode(await fixed.issue({ ...data, lookup }));
+  expect(lookup).toHaveBeenCalledOnce();
   expect(lookup).toHaveBeenCalledWith("om_session=sample");
   const iss = "od-platform:fixed-test:design";
   expect(claims).toEqual({
@@ -98,7 +100,7 @@ it.each(["local", "shared-test"])("isolates %s reads", async (site) => {
     decode(
       await signer.issue({
         ...data,
-        incoming: new Headers(),
+        headersDistinct: session,
         target: "/auth/session",
         method: "GET",
         bytes: Buffer.alloc(0),
@@ -112,16 +114,16 @@ it.each(["local", "shared-test"])("isolates %s reads", async (site) => {
   });
 });
 it.each([
-  { cookie: undefined },
-  { cookie: ["om_session=x; om_session=y"] },
-  { incoming: new Headers() },
+  { headersDistinct: { origin: browser.origin } },
+  { headersDistinct: { ...browser, cookie: ["om_session=x; om_session=y"] } },
+  { headersDistinct: session },
   { target: data.target + "&workspaceId=team" },
   { target: data.target + "&workspaceMemberId=other" },
   { target: data.target.replace("team", "other") },
   { lookup: async () => ({ ...user, role: "viewer" }) },
   { lookup: async () => ({ ...user, workspaces: [...user.workspaces, ...user.workspaces] }) },
   { lookup: async () => ({ ...user, authMethod: "token" }) },
-  { incoming: new Headers({ origin: fixed.origin, "x-od-design-assertion": "client" }) },
+  { headersDistinct: { ...browser, "x-od-design-assertion": ["client"] } },
   { method: "HEAD" },
   { target: data.target + "&x=" + "a".repeat(4096) },
 ])("rejects invalid request %#", async (change) => {
@@ -206,7 +208,7 @@ it.each([
     method,
     target,
     bytes: Buffer.from("{}"),
-    incoming: new Headers({ origin: fixed.origin }),
+    headersDistinct: browser,
     lookup: async () => ({ ...user, role: "viewer", scopes: ["projects:read"] }),
   };
   expect(decode(await fixed.issue(request))).toMatchObject({
@@ -216,8 +218,8 @@ it.each([
     target,
     origin: fixed.origin,
   });
-  for (const incoming of [new Headers(), new Headers({ origin: "https://other.invalid" })])
-    expect(await fixed.issue({ ...request, incoming })).toMatchObject({ status: 403 });
+  for (const headersDistinct of [session, { ...session, origin: ["https://other.invalid"] }])
+    expect(await fixed.issue({ ...request, headersDistinct })).toMatchObject({ status: 403 });
   expect(await fixed.issue({ ...request, target: target + "/other" })).toMatchObject({
     status: 403,
   });
@@ -233,4 +235,96 @@ it("checks live permissions before requesting bytes and expiry after reading", a
   expect(bytes).not.toHaveBeenCalled();
   expect(await fixed.issue({ ...data, bytes })).toMatchObject({ status: 401 });
   expect(bytes).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["revoked session", { authenticated: false }, 401],
+  ["changed subject", { ...user, user: { appUserId: "bob" } }, 403],
+  [
+    "changed workspace",
+    {
+      ...user,
+      activeWorkspaceId: "two",
+      workspaces: [{ id: "two", externalWorkspaceId: "other", role: "editor" }],
+    },
+    403,
+  ],
+  ["lost write role", { ...user, role: "viewer" }, 403],
+  ["lost write scope", { ...user, scopes: ["projects:read"] }, 403],
+  ["unavailable session", new Response(null, { status: 503 }), 503],
+] as const)("rejects %s during a slow body read", async (_, changed, status) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start * 1000);
+  const lookup = vi.fn<(cookie: string) => Promise<unknown>>(async (cookie) => {
+    expect(cookie).toBe("om_session=sample");
+    return Date.now() === start * 1000 ? user : changed;
+  });
+  const result = await fixed.issue({
+    ...data,
+    target: "/api/design/projects/p/snapshot",
+    method: "POST",
+    headersDistinct: browser,
+    lookup,
+    bytes: async () => {
+      clock.mockReturnValue((start + 60) * 1000);
+      return Buffer.from("{}");
+    },
+  });
+  expect(result instanceof Response ? result.status : "signed").toBe(status);
+  expect(lookup).toHaveBeenCalledTimes(2);
+});
+
+it("signs only the refreshed permissions when the session remains authorized", async () => {
+  const lookup = vi
+    .fn<typeof data.lookup>()
+    .mockResolvedValueOnce(user)
+    .mockResolvedValueOnce({
+      ...user,
+      role: "viewer",
+      scopes: ["projects:read"],
+    });
+  expect(
+    decode(
+      await fixed.issue({
+        ...data,
+        method: "POST",
+        target: "/auth/logout",
+        headersDistinct: browser,
+        lookup,
+        bytes: async () => Buffer.alloc(0),
+      }),
+    ),
+  ).toMatchObject({ role: "viewer", scopes: ["projects:read"] });
+});
+
+it.each([
+  "content-type",
+  "x-od-workspace-id",
+  "x-od-workspace-member-id",
+  "x-archive-upload-token",
+  "x-od-console-intent",
+  "range",
+  "if-match",
+  "if-none-match",
+  "idempotency-key",
+])("rejects duplicate %s fields before session lookup", async (name) => {
+  const lookup = vi.fn<typeof data.lookup>(data.lookup);
+  const result = await fixed.issue({
+    ...data,
+    headersDistinct: { ...browser, [name]: ["team", "two"] },
+    lookup,
+  });
+  expect(result instanceof Response ? result.status : "signed").toBe(400);
+  expect(lookup).not.toHaveBeenCalled();
+});
+
+it("preserves commas in a single signed field", async () => {
+  const value = '"one", "two"';
+  const result = await fixed.issue({
+    ...data,
+    headersDistinct: { ...browser, "if-match": [value] },
+  });
+  expect(decode(result).headers).toBe(
+    digest(JSON.stringify(["", "", "", "", "", "", value, "", ""])),
+  );
+  expect(result instanceof Headers && result.get("if-match")).toBe(value);
 });

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import { overlayOrigin } from "../../../registry/ogsd-game.ts";
 import { gameOrigin } from "./game-session-request.ts";
 import { projectIdentity, sessionCookie } from "./game-session-motion.ts";
@@ -28,12 +29,11 @@ function selected(query: URLSearchParams, name: string, field: string | null) {
 }
 
 type Input = {
-  cookie: string[] | undefined;
+  headersDistinct: IncomingMessage["headersDistinct"];
   lookup: (cookie: string) => Promise<unknown>;
   method: string;
   target: string;
   bytes: Buffer | (() => Promise<Buffer | Response>);
-  incoming: Headers;
 };
 
 export function designIssuer(
@@ -60,12 +60,13 @@ export function designIssuer(
   const config = signingKey(settings, "Design");
   const iss = "od-platform:" + site + ":design";
   const aud = "open-design:" + site + ":cloud-api";
-  async function issue({ cookie: values, lookup, method, target, bytes: input, incoming }: Input) {
-    const cookie = sessionCookie(values);
+  async function issue({ headersDistinct: fields, lookup, method, target, bytes: input }: Input) {
+    const cookie = sessionCookie(fields.cookie);
     if (cookie instanceof Response) return cookie;
     if (!cookie || !inWindow(config, now())) return failure(401);
     const write = method !== "GET" && method !== "HEAD";
-    if ((write || incoming.has("origin")) && incoming.get("origin") !== origin) return failure(403);
+    if (fields.origin && fields.origin.length !== 1) return failure(400);
+    if ((write || fields.origin) && fields.origin?.[0] !== origin) return failure(403);
     if (!target.startsWith("/") || target.startsWith("//")) return failure(400);
     const url = URL.parse(target, origin);
     if (!url || url.pathname.includes("//")) return failure(400);
@@ -75,19 +76,18 @@ export function designIssuer(
       url.origin !== origin ||
       target !== url.pathname + url.search ||
       query.size !== new Set(query.keys()).size ||
-      incoming.has("x-od-design-assertion") ||
-      incoming.has("content-encoding")
+      fields["x-od-design-assertion"] ||
+      fields["content-encoding"]
     )
       return failure(400);
-    const wid = selected(query, "workspaceId", incoming.get("x-od-workspace-id"));
-    const mid = selected(query, "workspaceMemberId", incoming.get("x-od-workspace-member-id"));
-    if (wid === undefined || mid === undefined) return failure(400);
     const headers = new Headers();
     for (const name of bound) {
-      const value = incoming.get(name);
-      if (value === null) continue;
+      const values = fields[name];
+      if (!values) continue;
+      const value = values[0];
       if (
-        !value ||
+        values.length !== 1 ||
+        !value?.trim() ||
         /[^ -~]/u.test(value) ||
         (name === "x-archive-upload-token" &&
           !/^\/api\/workspaces\/[\w-]+\/archives\//u.test(url.pathname))
@@ -95,21 +95,34 @@ export function designIssuer(
         return failure(400);
       headers.set(name, value);
     }
+    const wid = selected(query, "workspaceId", headers.get("x-od-workspace-id"));
+    const mid = selected(query, "workspaceMemberId", headers.get("x-od-workspace-member-id"));
+    if (wid === undefined || mid === undefined) return failure(400);
     if (write) headers.set("origin", origin);
-    const data = await lookup(cookie);
-    if (data instanceof Response) return data;
     const readOnlyAction =
       (method === "POST" && url.pathname === "/auth/logout") ||
       (method === "PUT" && url.pathname === "/api/workspace/active");
-    const identity = projectIdentity(data, write && !readOnlyAction);
-    if (identity instanceof Response) return identity;
-    if (wid && wid !== identity.wid) return failure(403);
     const workspace = /^\/api\/(?:design\/)?workspaces\/([^/]+)(?:\/|$)/u.exec(url.pathname);
-    if (workspace && workspace[1] !== identity.wid) return failure(403);
+    function authorize(data: unknown) {
+      if (data instanceof Response) return data;
+      const identity = projectIdentity(data, write && !readOnlyAction);
+      if (identity instanceof Response) return identity;
+      if (wid && wid !== identity.wid) return failure(403);
+      if (workspace && workspace[1] !== identity.wid) return failure(403);
+      return identity;
+    }
+    let identity = authorize(await lookup(cookie));
+    if (identity instanceof Response) return identity;
     if (!inWindow(config, now())) return failure(401);
     const bytes = typeof input === "function" ? await input() : input;
     if (bytes instanceof Response) return bytes;
     if (!write && bytes.length) return failure(400);
+    if (typeof input === "function") {
+      const refreshed = authorize(await lookup(cookie));
+      if (refreshed instanceof Response) return refreshed;
+      if (refreshed.sub !== identity.sub || refreshed.wid !== identity.wid) return failure(403);
+      identity = refreshed;
+    }
     const iat = now();
     if (!inWindow(config, iat)) return failure(401);
     const token = assertion(config, "od-design-test+jwt", {
