@@ -14,7 +14,13 @@ import {
 } from "../../../registry/motion-delivery.ts";
 import type { GatewayOptions } from "./app.ts";
 import { designBoundHeaders } from "./design-assertion.ts";
-import { DESIGN_PRODUCT, designPaths, isDesignTestHost, isDesignTestPath } from "./design-test.ts";
+import {
+  DESIGN_PRODUCT,
+  designCatalogRead,
+  designPaths,
+  isDesignTestHost,
+  isDesignTestPath,
+} from "./design-test.ts";
 import { readIdentity } from "./game-oidc.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
 import { trustedTransport } from "./game-session-request.ts";
@@ -34,6 +40,7 @@ const reads = new Set([
   "/api/workspace/members/console",
   "/api/workspace/billing/preflight",
   "/api/workspace/billing/request-concurrency",
+  "/api/analytics/config",
   "/api/design/templates",
   "/api/design/trash",
 ]);
@@ -44,22 +51,12 @@ const operations = [
   /^(?:GET|HEAD) \/api\/design\/projects\/[\w-]+\/comments\/[\w-]+\/preview$/u,
   /^(?:GET|POST) \/api\/design\/workspaces\/[\w-]+\/projects$/u,
   /^POST \/api\/design\/projects\/[\w-]+\/(?:snapshot|versions\/[\w-]+\/restore|fork|move|trash|restore|delete|comments|publication)$/u,
-  /^PATCH \/api\/design\/projects\/[\w-]+\/visibility$/u,
+  /^PATCH \/api\/design\/projects\/[\w-]+(?:\/visibility)?$/u,
   /^(?:PATCH|DELETE) \/api\/design\/projects\/[\w-]+\/comments\/[\w-]+$/u,
   /^POST \/api\/workspaces\/[\w-]+\/archives\/(?:tokens|tokens\/revoke|negotiate|finalize)$/u,
   /^PUT \/api\/workspaces\/[\w-]+\/archives\/blobs\/[a-f0-9]{64}$/u,
   /^DELETE \/api\/workspaces\/[\w-]+\/archives\/projects\/[\w-]+$/u,
 ];
-
-function localCatalog(path: string) {
-  if (path === "/api/design/design-systems") return "data";
-  const [, kind, id, suffix] =
-    /^\/api\/design\/(design-systems|templates)\/([a-zA-Z0-9][\w.-]{0,127})(.*)$/u.exec(path) ?? [];
-  if (!id || id.includes("..")) return;
-  if (kind === "templates") return suffix === "/preview" ? "preview" : undefined;
-  if (!suffix) return "data";
-  if (/^\/preview\/(?:colors|typography|spacing|components)\.html$/u.test(suffix)) return "preview";
-}
 
 function permitted(path: string, method: string) {
   return (
@@ -196,6 +193,21 @@ function safeResponse(
       : "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
   );
   return new Response(response.body, { status: response.status, headers });
+}
+
+const tracertId = /^[A-Za-z0-9._-]{1,256}$/u;
+const traceHeaders = Object.entries({
+  traceparent: /^00-(?!0{32})[a-f0-9]{32}-(?!0{16})[a-f0-9]{16}-[a-f0-9]{2}$/u,
+  "x-request-id": /^[A-Za-z0-9._-]{1,128}$/u,
+  "x-tracert-session-id": tracertId,
+  "x-tracert-anonymous-id": tracertId,
+});
+
+function forwardTrace(fields: IncomingMessage["headersDistinct"], headers: Headers) {
+  for (const [name, pattern] of traceHeaders) {
+    const values = fields[name];
+    if (values?.length === 1 && values[0] && pattern.test(values[0])) headers.set(name, values[0]);
+  }
 }
 
 const singleHeaders = [
@@ -426,7 +438,7 @@ export function designCloud(options: GatewayOptions, service: string | undefined
     const version = asset && frames?.get(asset[1]!);
     if (asset && (!read || !isReleaseFile(asset[2]) || (local ? !fixture : !version)))
       return failure(404);
-    const catalog = local && method === "GET" && localCatalog(path);
+    const catalog = method === "GET" && designCatalogRead(url.pathname);
     if (!asset && !catalog && !permitted(path, method)) return failure(404);
     if (!issuer || !authority) return failure(403);
     const binary = method === "PUT" && path.includes("/archives/blobs/");
@@ -479,6 +491,7 @@ export function designCloud(options: GatewayOptions, service: string | undefined
         if (!incoming.complete) c.env.outgoing.shouldKeepAlive = false;
         return outgoing;
       }
+      if (!asset) forwardTrace(incoming.headersDistinct, outgoing);
       timer = setTimeout(() => deadline.abort(), timeout);
       const signal = AbortSignal.any([request.signal, deadline.signal]);
       const upstream = new Request(asset ? fixture + api + target : service + target, {

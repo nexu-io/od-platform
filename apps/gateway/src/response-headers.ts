@@ -13,7 +13,7 @@ import { serviceEndpoint } from "../../../registry/service-endpoint.ts";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
 import { isGameLocale } from "./game-oidc-routes.ts";
 import { isFixedCatalogueRead, isGameCatalogueRead } from "./game-catalogue.ts";
-import { isDesignTestHost } from "./design-test.ts";
+import { designCatalogRead, isDesignTestHost } from "./design-test.ts";
 
 const HSTS = "Strict-Transport-Security";
 const REPORT = "Content-Security-Policy-Report-Only";
@@ -130,8 +130,11 @@ function responsePolicy(
       headers.get("X-Frame-Options")?.toUpperCase() !== "DENY" &&
       (url.pathname === silent ||
         (design
-          ? /^\/api\/design\/__od_frame\/[a-f0-9]{64}\/index\.html$/u.test(url.pathname) &&
-            headers.get("X-Frame-Options") === "SAMEORIGIN"
+          ? headers.get("X-Frame-Options") === "SAMEORIGIN" &&
+            (/^\/api\/design\/__od_frame\/[a-f0-9]{64}\/index\.html$/u.test(url.pathname) ||
+              (method === "GET" &&
+                mime === "text/html" &&
+                designCatalogRead(url.pathname) === "preview"))
           : designFrame(request)));
     headers.set("X-Frame-Options", embedded ? "SAMEORIGIN" : "DENY");
     const policy = embedded ? "frame-ancestors 'self'" : document ? ANCESTORS : RESTRICTED;
