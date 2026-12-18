@@ -57,6 +57,7 @@ export type PublishedRegistry = PublicRegistry &
     serviceBase?: string;
     gameTestOidc?: true;
     studio?: StudioApp;
+    studioLegacyTest?: true;
   };
 
 function mountRegistry(registry: PublishedRegistry, mount: MotionMount) {

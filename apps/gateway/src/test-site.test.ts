@@ -533,6 +533,52 @@ it("rehearses all seven steps with direct recovery while the gateway is offline"
   }
 });
 
+it.each([
+  { name: "sm Game only", sm: true, motion: false, studio: JSON.stringify(config) },
+  { name: "sm with Motion", sm: true, motion: true, studio: JSON.stringify(config) },
+  {
+    name: "Cover with the sm public origin",
+    sm: false,
+    motion: true,
+    studio: JSON.stringify({ ...config, publicOrigin: studioLegacyTestOrigin }),
+  },
+  { name: "Cover with Studio unset", sm: false, motion: false, studio: undefined },
+  { name: "Cover with Studio off", sm: false, motion: true, studio: "0" },
+])(
+  "publishes the legacy Game binding only on the enabled sm listener ($name)",
+  async ({ sm, motion, studio }) => {
+    vi.stubEnv("OD_TEST_SITE_HOST", new URL(sm ? studioTestGateway : overlay.origin).host);
+    vi.stubEnv("OD_STUDIO_SITE", studio);
+    using dir = tempDirectory("legacy-game-registry-");
+    const { input } = await rehearsalOptions(dir.path, sm ? targets.sm : targets.cover);
+    using fixture = await productionFixture({ forward: true, motion, game: true }, input);
+    const path = productionGameShell + "/__od/registry";
+    const response = await fixture.read(path);
+    expect(response.status).toBe(200);
+    const published = JSON.parse(response.body);
+    const page = await fixture.read("/studios/game/editor/project");
+    expect(page.status).toBe(200);
+    const inline = /id="od-public-registry">([^<]+)</u.exec(page.body);
+    expect(JSON.parse(inline![1]!)).toEqual(published);
+    expect(published).toMatchObject({
+      products: [{ name: "game" }],
+      testOverlay: true,
+      ogsdGame: true,
+      pairedGame: motion,
+      shellAssetPrefix: productionGameShell,
+      services: { product: "/api/game", auth: "/auth" },
+    });
+    expect(published).not.toHaveProperty("studio");
+    expect(Object.hasOwn(published, "studioLegacyTest")).toBe(sm);
+    expect(published.studioLegacyTest).toBe(sm ? true : undefined);
+    expect(published.exitOrigin).toBe(sm ? studioLegacyTestOrigin : undefined);
+    const otherHost = sm ? host : new URL(studioLegacyTestOrigin).host;
+    expect((await fixture.read(path, { host: otherHost })).status).toBe(400);
+    const motionResponse = await fixture.read("/motion/_shell/__od/registry");
+    expect(motionResponse.body).not.toContain('"studioLegacyTest"');
+  },
+);
+
 it("serves only exact gateway probes on the sm Host without forwarded headers", async () => {
   const gateway = new URL(studioTestGateway).host;
   vi.stubEnv("OD_TEST_SITE_HOST", gateway);
@@ -641,6 +687,8 @@ it.each([
       expect(csp).toContain("frame-src " + frame);
       expect(csp).toContain("connect-src 'self' " + storage);
       const published = await read(app.serviceBase + "/__od/registry");
+      expect(page.body).not.toContain('"studioLegacyTest"');
+      expect(JSON.parse(published.body)).not.toHaveProperty("studioLegacyTest");
       expect(JSON.parse(published.body)).toMatchObject({
         testOverlay: true,
         exitOrigin: publicOrigin,

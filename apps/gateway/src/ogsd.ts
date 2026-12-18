@@ -1,5 +1,5 @@
 import { targets, testServices, type TestTarget } from "./rehearsal.ts";
-import { studioTestOrigin } from "../../../registry/studio.ts";
+import { studioLegacyTestOrigin, studioTestOrigin } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { productionGameShell } from "../../../registry/production-site.ts";
 import { ogsdOrigin, ogsdBase, ogsdApi, gameSubscription } from "../../../registry/ogsd-game.ts";
@@ -149,15 +149,26 @@ export function separateGame(
 export function productionGameRegistry(
   registry: PublishedRegistry,
   mode: GatewayOptions["productionGame"],
-  { deployment, testTarget }: Pick<GatewayOptions, "deployment" | "testTarget"> = {},
+  {
+    deployment,
+    testTarget,
+    studioOrigin,
+  }: Pick<GatewayOptions, "deployment" | "testTarget" | "studioOrigin"> = {},
 ) {
   if (!mode) return registry;
+  const exitOrigin = testTarget && testServices(testTarget).origin;
+  const legacyTest =
+    deployment === "test" &&
+    testTarget === "sm" &&
+    studioOrigin === undefined &&
+    exitOrigin === studioLegacyTestOrigin;
   return {
     ...separateGame(registry, {
       shellAssetPrefix: productionGameShell,
       testOverlay: deployment === "test",
     }),
-    ...(testTarget && { exitOrigin: testServices(testTarget).origin }),
+    ...(exitOrigin && { exitOrigin }),
+    ...(legacyTest && { studioLegacyTest: true as const }),
     pairedGame: mode === "paired",
   };
 }

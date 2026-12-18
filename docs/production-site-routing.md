@@ -135,6 +135,13 @@ readers are required. The gateway refuses a mixed registry even with a mount
 disabled. The registration carries no authority to write pointers or register
 an image. The Cover listener keeps its existing registry and partitions.
 
+When Studio is enabled for sm, only the legacy Game mount at
+`https://opengame-sm.open-design.powerformer.net/studios/game` publishes
+`studioLegacyTest: true` at the top level of its inline and fetched registries.
+The shell checks this flag together with the Test overlay, exit origin and
+Game shell prefix. The flag is absent from Studio mounts, Motion, Cover,
+production and sites with Studio disabled.
+
 ## Request ownership
 
 - `/healthz` and `/readyz` are gateway endpoints, including for probes with an

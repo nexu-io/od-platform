@@ -237,6 +237,9 @@ it.each([studioMotion, studioGame])(
     const registry = await read(app.serviceBase + "/__od/registry");
     expect(registry.headers["cache-control"]).toContain("no-store");
     expect(JSON.parse(registry.body)).toMatchObject({ ...app, products: [{ name: app.studio }] });
+    expect(JSON.parse(registry.body)).not.toHaveProperty("studioLegacyTest");
+    const original = await fixture.read(legacy + "/_shell/__od/registry");
+    expect(JSON.parse(original.body)).not.toHaveProperty("studioLegacyTest");
     expect(send).not.toHaveBeenCalled();
     const session = await read(app.serviceBase + (motion ? "/session" : "/account/summary"));
     expect(session.status).toBe(200);
