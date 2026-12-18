@@ -9,6 +9,7 @@ import { readResponse, requestService } from "../service.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { reviewStudioLogout } from "./studio-logout.ts";
 import type { ReadSummary, SessionSummary } from "./session-types.ts";
+import { motionGuestPage } from "../routing/motion.ts";
 import { motionReturn } from "./mounted-session.ts";
 import { accountState } from "./api.ts";
 import { browserStorage } from "../storage/persistence.ts";
@@ -124,7 +125,7 @@ export function studioSession(
       url.searchParams.delete("error");
       window.history.replaceState(window.history.state, "", url);
       if (errors.length !== 1 || errors[0] !== "no_session") return "retry";
-      if (app === studioMotion.studio) {
+      if (app === studioMotion.studio && !motionGuestPage(url)) {
         if (!returned) return "retry";
         markLogin();
         const params = new URLSearchParams({
@@ -222,6 +223,7 @@ export function studioSession(
   }
 
   function handoff() {
+    if (app === studioMotion.studio && motionGuestPage(location)) return "manual";
     if (!navigator.onLine) return "retry";
     const path = returnTo(location.pathname + location.search + location.hash);
     try {
@@ -240,6 +242,13 @@ export function studioSession(
     announce,
     begin,
     finish,
+    isMotionGuest({ account, pair }: SessionSummary) {
+      return (
+        app === studioMotion.studio &&
+        account.state === "signed-out" &&
+        pair === "motion_signed_out"
+      );
+    },
     beginLogout(owner?: string) {
       operation = new AbortController();
       if (app === studioGame.studio && !logoutOwner && owner) setLogoutOwner(owner);

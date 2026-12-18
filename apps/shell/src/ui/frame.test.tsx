@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { studioGame } from "../../../../registry/studio.ts";
+import { studioGame, studioMotion } from "../../../../registry/studio.ts";
 import { ogsdApi } from "../../../../registry/ogsd-game.ts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -9,6 +9,7 @@ import { RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRef } from "@opendesignai/contracts";
 import { installHistoryCoordinator } from "../routing/history.ts";
+import { browserStorage } from "../storage/persistence.ts";
 import { signedInPayload } from "../session/session-browser.fixture.ts";
 import type { ShellRegistry } from "../registry.ts";
 import { createShell } from "../shell.ts";
@@ -431,6 +432,76 @@ it("uses the shared editor dispatcher for a Game link opened in a new tab", asyn
     );
     expect(link).toContain('href="/studio' + href + '"');
   } finally {
+    await dispose();
+  }
+});
+
+it.each([
+  "motion_signed_out",
+  "game_signed_out",
+  "unavailable",
+  "account_mismatch",
+  "workspace_mismatch",
+])("checks Studio Motion guest access on product navigation with %s", async (state) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async () => Response.json({ state })),
+  );
+  const { shell, render, container, dispose } = setup(studioMotion.home, {
+    products: [{ name: studioMotion.studio }],
+    studio: studioMotion.studio,
+    services: studioMotion.services,
+    mount: studioMotion,
+  });
+  try {
+    browserStorage("local").setItem("od.shell.v1.auth.silent-opt-out", "1");
+    await shell.session.getAccount();
+    await render();
+    const product = () => container.querySelector("h1");
+    expect(product()?.textContent).toBe(state === "motion_signed_out" ? "Product" : undefined);
+    if (state !== "motion_signed_out") return;
+    const home = product();
+    for (const suffix of [
+      "?templates=1",
+      "/?templates=1&collection=popular",
+      "?templates=1&view=creators",
+      "?templates=1&template=motion-storyboard",
+    ]) {
+      await act(() => history.pushState(null, "", studioMotion.mountBase + suffix));
+      expect(product()).toBe(home);
+    }
+    for (const suffix of [
+      "/editor/p1",
+      "/assets/private",
+      "?project=42",
+      "#project/42",
+      "?session=42",
+      "?template=t",
+      "?page=editor",
+      "?templates=0",
+      "?templates=1&templates=1",
+      "/assets?templates=1",
+      "?templates=1&template=t&template=u",
+      "?templates=1&template=x%2Fy",
+      "?templates=1&template=t&project=p1",
+      "?templates=1&project=p1",
+      "?templates=1#project/p1",
+      "?templates=1&session=s1",
+      "?templates=1&page=editor",
+      "?templates=1&authorizeReturnTo=x",
+      "?embed=1",
+      "?hostChrome=1",
+      "?authorizeReturnTo=x",
+    ]) {
+      await act(() => history.pushState(null, "", studioMotion.mountBase + suffix));
+      expect(product()).toBeNull();
+      expect(container.textContent).toContain("Sign in to continue");
+      await act(() => history.replaceState(null, "", studioMotion.mountBase + "/assets/"));
+      expect(product()?.textContent).toBe("Product");
+    }
+  } finally {
+    browserStorage("local").removeItem("od.shell.v1.auth.silent-opt-out");
+    shell.session.dispose();
     await dispose();
   }
 });

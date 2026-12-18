@@ -1245,3 +1245,60 @@ it("limits Studio guests to anonymous Game discovery and play until the account 
     Reflect.deleteProperty(document, prepareRequest);
   }
 });
+
+it.each(["timeout", "login_required", "no_session"])(
+  "keeps a confirmed Motion guest on the public page after %s",
+  async (result) => {
+    vi.useFakeTimers();
+    const f = fixture(studioMotion);
+    const search = result === "login_required" ? "?templates=1" : "?from=studio";
+    const path = studioMotion.home + search + "#templates";
+    history.replaceState(
+      null,
+      "",
+      path.replace("#", result === "no_session" ? "&error=no_session#" : "#"),
+    );
+    const session = f.open();
+    const checking = session.getAccount();
+    await tick();
+    if (result === "login_required") land(f.frames[0]!, required);
+    else await tick(5001);
+    expect(await checking).toEqual({ state: "signed-out", guestMode: true });
+    expect(f.assigned).toEqual([]);
+    expect(location.search).toBe(search);
+    const changed = vi.fn<() => void>();
+    session.subscribe(changed);
+    expect(await session.reportAuthFailure({ status: 401, code: "motion_signed_out" })).toEqual({
+      handled: true,
+      kind: "auth_required",
+      sessionExpired: false,
+    });
+    expect(changed).not.toHaveBeenCalled();
+    expect(session.requestSignIn()).toBe(true);
+    const login = new URL(f.assigned[0]!, location.origin);
+    expect(login.pathname).toBe(studioMotion.services.auth + "/login");
+    expect(login.searchParams.get("returnTo")).toBe(path);
+    expect(login.searchParams.has("prompt")).toBe(false);
+  },
+);
+
+it("replaces a Motion guest on sign-in and restores guest mode only after confirmed logout", async () => {
+  const f = fixture(studioMotion);
+  history.replaceState(null, "", studioMotion.mountBase);
+  f.storage.set("auth.silent-opt-out", "1");
+  const session = f.open();
+  expect(await session.getAccount()).toEqual({ state: "signed-out", guestMode: true });
+  f.user("alice");
+  const account = await session.getAccount(true);
+  expect(account.state).toBe("signed-in");
+  expect(account.guestMode).not.toBe(true);
+  f.fail(logout[0]!);
+  await session.signOut();
+  expect(session.snapshot().pair).toBe("logout_pending");
+  f.fail("");
+  await session.signOut();
+  expect(session.snapshot()).toMatchObject({
+    pair: "motion_signed_out",
+    account: { state: "signed-out", guestMode: true },
+  });
+});
