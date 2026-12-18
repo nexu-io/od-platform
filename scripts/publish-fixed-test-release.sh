@@ -32,6 +32,10 @@ status=$(printf 'header = "Authorization: Bearer %s"\n' "$ORBIT_BUILD_TOKEN" |
   --header "Idempotency-Key: $build_id:$ORBIT_APP_ID" \
   --header 'Content-Type: application/json' --output "$response" --write-out '%{http_code}' \
   --data-binary "@$payload" "${ORBIT_PUBLICATION_URL:-https://orbit.powerformer.com/api/automation/v1/publications}")
+if [[ "$status" == 409 ]]; then
+  echo "Orbit fixed Test publication returned HTTP 409. Check that Test autoDeploy is on_release and no active operation holds the target lock." >&2
+  exit 1
+fi
 [[ "$status" == 2?? ]] || { echo "Orbit fixed Test publication returned HTTP $status" >&2; exit 1; }
 
 if ! receipt=$(jq -ers 'select(length == 1) | .[0] |
