@@ -87,7 +87,8 @@ export const sessionUnavailableMessage =
 
 export function createSession(options: SessionOptions) {
   const { storage, tracking } = options;
-  const mounted = options.mount && createMountedSession(options.mount, storage, options.product);
+  const mounted =
+    options.mount && createMountedSession(options.mount, storage, options.product, options.auth);
   const recheck = mounted && createMountedRecheck(revalidatePeer);
   let switchTimer: ReturnType<typeof setTimeout> | undefined;
   let stopMounted: (() => void) | undefined;
