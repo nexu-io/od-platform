@@ -159,6 +159,15 @@ The `sm` target uses the following mapping.
 | Game partition                | `game-mount-sm-28c51f5b`                               |
 | Motion partition              | `motion-mount-sm-28c51f5b`                             |
 
+The Pages preview makes a [cross-zone Worker subrequest](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip-in-worker-subrequests).
+For this pair of origins the Router must remove visitor IP headers and let
+Cloudflare populate them. Only the sm Studio listener accepts the shared
+Worker address `2a06:98c0:3600::103` as the client when both `CF-Connecting-IP`
+and the sole client in `X-Forwarded-For` agree, `X-OD-Studio-Hop` is `1`, and
+the ingress, ALB and Cloudflare hops validate. All such requests share one IP
+for downstream rate limits. This address cannot identify a particular Worker
+or visitor. The regular source, origin and session checks still apply.
+
 The `sm` registration in `registry/rehearsal-targets.json` binds the two service
 URLs, the Game storage and Motion preview origins, both pointer partitions and
 the Test Orbit application ID. Both archive readers are required. The gateway
