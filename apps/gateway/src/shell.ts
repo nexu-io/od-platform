@@ -1,5 +1,4 @@
-import { studioLegacyTestOrigin } from "../../../registry/studio.ts";
-import { overlay } from "../../../registry/game-test-overlay.ts";
+import { targets, testServices, type TestTarget } from "./rehearsal.ts";
 import { productionGameShell, productionPreview } from "../../../registry/production-site.ts";
 import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -51,6 +50,7 @@ export interface ShellHeaders {
 }
 
 interface ShellOptions extends Partial<ShellHeaders> {
+  testTarget?: TestTarget | undefined;
   motionEditorPreload?: ReturnType<typeof readMotionEditorPreload> | undefined;
   testGamePreview?: boolean;
   assetArchive?: AssetArchive | undefined;
@@ -227,17 +227,17 @@ export function serveShell<E extends Env>(
       !notFound &&
       (registry.ogsdGame || registry.gameTestOidc) &&
       (redirect?.product ?? direct) === GAME_PRODUCT;
-    const cover =
+    const testSite =
       registry.testOverlay ||
-      registry.exitOrigin === overlay.origin ||
-      registry.exitOrigin === studioLegacyTestOrigin;
+      registry.exitOrigin === targets.cover.origin ||
+      registry.exitOrigin === targets.sm.origin
+        ? testServices(headers?.testTarget)
+        : undefined;
     const gamePreview =
-      independentGame && !cover
+      independentGame && !testSite
         ? productionPreview
         : registry.ogsdGame
-          ? cover
-            ? overlay.preview
-            : laneGame.preview
+          ? (testSite ?? laneGame).preview
           : undefined;
     const csp = isIndex && headers?.reportShellCsp ? shellCsp(gameDocument) : undefined;
     let rendered;
@@ -325,14 +325,14 @@ export function serveShell<E extends Env>(
           }
           const report = "Content-Security-Policy-Report-Only";
           const policy = csp?.policy ?? response.headers.get(report);
-          if (cover && policy) {
+          if (testSite && policy) {
             response.headers.set(
               report,
               withGameOrigins(
                 policy,
                 undefined,
-                gameDocument ? overlay.storage : overlay.motionStorage,
-                gameDocument ? overlay.preview : overlay.motionPreview,
+                gameDocument ? testSite.storage : testSite.motionStorage,
+                gameDocument ? testSite.preview : testSite.motionPreview,
               ),
             );
           } else if (gameDocument && policy) {

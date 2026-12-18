@@ -50,7 +50,12 @@ const registry = parseRegistry(
     gameTestPartition: overlay.partition,
   }),
 );
+function stubOrigins(target: ReturnType<typeof testServices>) {
+  vi.stubEnv("OD_GAME_STORAGE_ORIGIN", target.storage);
+  vi.stubEnv("OD_PRECONNECT_ORIGINS", target.motionPreview);
+}
 beforeEach(() => {
+  stubOrigins(targets.cover);
   for (const [name, value] of Object.entries({
     OD_DEPLOYMENT_ENV: "test",
     OD_TEST_SITE_HOST: host,
@@ -62,8 +67,6 @@ beforeEach(() => {
     OD_POINTER_DDB_ENABLED: "1",
     OD_POINTER_DDB_TABLE: "refly-test-od-release-pointers",
     OD_POINTER_DDB_REGION: "us-east-1",
-    OD_GAME_STORAGE_ORIGIN: overlay.storage,
-    OD_PRECONNECT_ORIGINS: overlay.motionPreview,
     OD_SHELL_CSP_REPORT_ONLY: "1",
   }))
     vi.stubEnv(name, value);
@@ -441,6 +444,7 @@ async function rehearsalOptions(
   }
   const motion = makeProduct("motion", target.motionPartition);
   const game = makeProduct("game", target.partition);
+  stubOrigins(target);
   const input: GatewayOptions = {
     ...options(directory, fingerprint),
     releaseId: image,
@@ -750,7 +754,10 @@ it.each([
     const preview = "/api/projects/demo/preview";
     const composition = preview + "/comp/scene.html";
     const clip = preview + "/assets/clip.mp4";
-    const previewOrigin = "https://cover-motion-preview.powerformer.net";
+    const previewOrigin = target.motionPreview;
+    const otherPreview =
+      target === targets.sm ? targets.cover.motionPreview : targets.sm.motionPreview;
+    expect((await media(preview, otherPreview + preview)).status).toBe(502);
     for (const path of [preview, preview + "/", composition]) {
       const destination = previewOrigin + path + "?pt=private";
       expect((await media(path, destination)).headers.location).toBe(destination);
@@ -1036,9 +1043,12 @@ it("pairs the sm listener with both registered Test services and pointer partiti
   expect(matchesRehearsalRegistry(registered, "sm")).toBe(true);
   expect(matchesRehearsalRegistry(registered, "cover")).toBe(false);
   expect(matchesRehearsalRegistry(rehearsal, "sm")).toBe(false);
-  const base = { ...options("shell", "fingerprint"), registry: registered, motionPointer };
+  const mixed = { ...options("shell", "fingerprint"), registry: registered, motionPointer };
   const cover = readProductionSite()!;
-  expect(() => productionRequestListener(base, cover, false)).toThrow("Invalid Test site");
+  expect(() => productionRequestListener(mixed, cover, false)).toThrow("Invalid Test site");
+  stubOrigins(sm);
+  const headers = readShellHeaders();
+  const base = { ...mixed, shellHeaders: headers };
   vi.stubEnv("OD_TEST_SITE_HOST", new URL(studioTestGateway).host);
   vi.stubEnv("OD_STUDIO_SITE", JSON.stringify(config));
   const site = readProductionSite()!;
@@ -1048,6 +1058,13 @@ it("pairs the sm listener with both registered Test services and pointer partiti
     gameService: sm.service,
   });
   expect(() => productionRequestListener(base, site, false)).not.toThrow();
+  for (const shellHeaders of [
+    { ...headers, gameStorageOrigin: overlay.storage },
+    { ...headers, preconnectOrigins: [overlay.motionPreview] },
+  ])
+    expect(() => productionRequestListener({ ...base, shellHeaders }, site, false)).toThrow(
+      "Invalid Test site dependencies",
+    );
   const incomplete: GatewayOptions = { ...base };
   delete incomplete.motionPointer;
   expect(() => productionRequestListener(incomplete, { ...site, motion: false }, false)).toThrow(

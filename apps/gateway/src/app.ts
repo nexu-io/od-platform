@@ -743,6 +743,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   if (options.shellDir) {
     const headers = {
       ...options.shellHeaders,
+      testTarget: options.testTarget,
       motionEditorPreload: options.motionEditorPreload,
       testGamePreview: Boolean(registry.gameTestPartition && !options.gameSigning),
       assetArchive: options.assetArchive,

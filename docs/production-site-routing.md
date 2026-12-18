@@ -90,7 +90,8 @@ upgrade handoff may redirect to the provider's one-tap handoff endpoint.
 Motion preview documents have a separate exception. OpenMotion signs a short-lived
 token and redirects the browser to an isolated origin so project HTML runs
 outside the authenticated Studio origin. Production uses `https://preview.open-design.ai`.
-Both Cover and sm use `https://cover-motion-preview.powerformer.net`. Only
+Cover uses `https://cover-motion-preview.powerformer.net` and sm uses
+`https://sm-motion-preview.open-design.powerformer.net`. Only
 `/api/projects/:id/preview`, its trailing-slash form and
 `/api/projects/:id/preview/comp/*` under `/studio/_api/motion` can redirect
 there. The destination must retain the exact upstream path, including the
@@ -130,10 +131,11 @@ The `sm` target uses the following mapping.
 | Motion partition              | `motion-mount-sm-28c51f5b`                             |
 
 The `sm` registration in `registry/rehearsal-targets.json` binds the two service
-URLs, both pointer partitions and the Test Orbit application ID. Both archive
-readers are required. The gateway refuses a mixed registry even with a mount
-disabled. The registration carries no authority to write pointers or register
-an image. The Cover listener keeps its existing registry and partitions.
+URLs, the Game storage and Motion preview origins, both pointer partitions and
+the Test Orbit application ID. Both archive readers are required. The gateway
+refuses a mixed registry even with a mount disabled. The registration carries
+no authority to write pointers or register an image. The Cover listener keeps
+its existing registry and partitions.
 
 When Studio is enabled for sm, only the legacy Game mount at
 `https://opengame-sm.open-design.powerformer.net/studios/game` publishes
