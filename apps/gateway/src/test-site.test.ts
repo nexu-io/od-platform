@@ -10,7 +10,11 @@ import { siteMount } from "./production-route.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { productionGameShell, productionOrigin } from "../../../registry/production-site.ts";
-import { direct, productionFixture } from "../../../scripts/lib/production-site-fixture.ts";
+import {
+  direct,
+  productionFixture,
+  siteUpstream,
+} from "../../../scripts/lib/production-site-fixture.ts";
 import { body, documentHost, payload } from "../../../scripts/lib/motion-release-fixture.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { readProductionSite, readShellHeaders } from "./env.ts";
@@ -355,10 +359,9 @@ it.each([overlay, laneGame])(
   },
 );
 
-it("switches each Test package back and forth on the same gateway and retains old assets", async () => {
-  using dir = tempDirectory("test-archive-switch-");
+async function rehearsalOptions(shellDir: string) {
   const image = "sha256:" + "e".repeat(64);
-  const fingerprint = await documentHost(dir.path);
+  const fingerprint = await documentHost(shellDir);
   const objects = new Map<string, string>();
   function release(name: string, source: string) {
     const metadata = { ...body, source: source.repeat(40), manifest: { ...body.manifest, name } };
@@ -384,7 +387,7 @@ it("switches each Test package back and forth on the same gateway and retains ol
   const motion = makeProduct("motion", TEST_MOTION_PARTITION);
   const game = makeProduct("game", overlay.partition);
   const input: GatewayOptions = {
-    ...options(dir.path, fingerprint),
+    ...options(shellDir, fingerprint),
     releaseId: image,
     registry: rehearsal,
     motionPointer: motion.read,
@@ -396,6 +399,88 @@ it("switches each Test package back and forth on the same gateway and retains ol
         : new Response(null, { status: 404 });
     },
   };
+  return { input, image, motion, game };
+}
+
+const steps = [
+  { name: "initial B", forward: false, motion: false, game: false },
+  { name: "pass through", forward: true, motion: false, game: false },
+  { name: "Motion only", forward: true, motion: true, game: false },
+  { name: "both", forward: true, motion: true, game: true },
+  { name: "Game only", forward: true, motion: false, game: true },
+  { name: "restore B", forward: false, motion: false, game: false },
+  { name: "restore both", forward: true, motion: true, game: true },
+];
+
+it.each(steps)("isolates the $name configuration from production", ({ forward, motion, game }) => {
+  vi.stubEnv("OD_PROD_FULL_SITE", forward ? "1" : "0");
+  vi.stubEnv("OD_PROD_MOTION_MOUNT", motion ? "1" : "0");
+  vi.stubEnv("OD_PROD_GAME_MOUNT", game ? "1" : "0");
+  const site = readProductionSite()!;
+  expect(site).toMatchObject({ test: true, forward, motion, game });
+  expect(siteMount(site)).toMatchObject({
+    exitOrigin: overlay.origin,
+    gameService: overlay.service,
+  });
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
+  expect(readProductionSite).toThrow("Invalid Test site settings");
+});
+
+it("rehearses all seven steps with direct recovery while the gateway is offline", async () => {
+  using dir = tempDirectory("test-site-recovery-");
+  const { input, image, motion, game } = await rehearsalOptions(dir.path);
+  using original = await siteUpstream((req, res) => {
+    const via = req.headers["x-forwarded-host"] ?? "direct";
+    res.end([via, req.headers.host, req.url].join(" "));
+  });
+  const products = [
+    { path: "/motion", key: "motion", prefix: "/motion/_shell", version: motion.previous },
+    {
+      path: "/studios/game/editor/project",
+      key: "game",
+      prefix: productionGameShell,
+      version: game.previous,
+    },
+  ] as const;
+  async function verifyDirect() {
+    for (const path of ["/", "/auth/callback?state=a+b", ...products.map((item) => item.path)]) {
+      const response = await original.directRead(host, path);
+      expect(response.status).toBe(200);
+      expect(response.body).toBe("direct " + host + " " + path);
+    }
+  }
+  async function stage(step: (typeof steps)[number]) {
+    using gateway = await productionFixture(step, input, original);
+    expect((await gateway.read("/readyz")).status).toBe(200);
+    const legacy = (path: string) => (step.forward ? [host, host, path].join(" ") : "");
+    const root = await gateway.read("/");
+    expect(root.status).toBe(step.forward ? 200 : 404);
+    expect(root.body).toBe(legacy("/"));
+    for (const { path, key, prefix, version: id } of products) {
+      const page = await gateway.read(path);
+      const modulePath = prefix + motionReleaseBase(id, key) + "App.js";
+      const asset = await gateway.read(modulePath);
+      expect(page.status).toBe(step[key] ? 200 : root.status);
+      expect(page.headers["x-od-release"]).toBe(step[key] ? image : undefined);
+      const mounted = expect.stringContaining(id);
+      expect(page.body).toEqual(step[key] ? mounted : legacy(path));
+      expect(asset.status).toBe(step[key] ? 200 : root.status);
+      expect(asset.body).toBe(step[key] ? payload : legacy(modulePath));
+    }
+    return gateway.read;
+  }
+  for (const step of steps) {
+    if (!step.forward) await verifyDirect();
+    const offline = await stage(step);
+    await expect(offline("/readyz", { connection: "close" })).rejects.toMatchObject({
+      code: "ECONNREFUSED",
+    });
+  }
+});
+
+it("switches each Test package back and forth on the same gateway and retains old assets", async () => {
+  using dir = tempDirectory("test-archive-switch-");
+  const { input, image, motion, game } = await rehearsalOptions(dir.path);
   vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
   try {
     expect(() => createGateway(input)).toThrow("OGSD Game mount disabled");

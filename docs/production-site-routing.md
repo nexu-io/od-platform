@@ -90,7 +90,10 @@ traffic use the existing streaming listener and shutdown deadline.
 
 Run `pnpm test apps/gateway/src/production-site.test.ts apps/gateway/src/production-release.test.ts apps/gateway/src/game-full-site.test.ts apps/gateway/src/test-site.test.ts apps/shell/src/session/ogsd.test.ts apps/shell/src/session/test-site.test.ts`.
 These use local listeners, simulated services and temporary signing keys.
-The matrix covers all eight control combinations. Live ingress verification,
+The matrix covers all eight control combinations. The ordered Test run
+keeps one local OpenGame listener alive across gateway restarts, checks
+both versioned modules and verifies direct access with the gateway offline.
+Live ingress verification,
 the original SPA transition and any rollout remain separate work.
 
 ## Rehearsal on the ordinary Test host
@@ -98,7 +101,7 @@ the original SPA transition and any rollout remain separate work.
 Platform owns the temporary `OD_TEST_SITE_HOST` string. It defaults to absent.
 Remove it at handback by 2027-01-20. Only the literal hostname
 `apps.open-design.powerformer.net` with `OD_DEPLOYMENT_ENV=test` opts in.
-Use the [shared Test registry, readers and dependencies](shared-game-test.md)
+Use the [common Test values and rehearsal settings](shared-game-test.md#common-test-values)
 on a dedicated gateway. Keep the Test service pair, Game partition, storage
 and Motion preview. Set `OD_SHELL_CSP_REPORT_ONLY=1`. Omit the overlay, OGSD,
 mount path, exit, Game service, full-site URL and full-site CIDR settings.
@@ -128,3 +131,21 @@ fresh documents and versioned modules under each enabled shell, including
 `/studios/game/_shell` with Motion off. Check login, paired and standalone
 billing, previews, cookies, client IP and WebSocket traffic. Keep direct
 rollback available and verify unrelated Test targets at handback.
+
+### S5 recovery with the gateway offline
+
+1. At step 1, save the host-specific Test ingress rule, direct OpenGame
+   target, health check and baseline responses. Confirm the operator can
+   restore that rule through an independent control plane. Stop if the
+   change could touch a shared production ALB or another host.
+2. For the approved outage at step 5, capture the failed gateway probe and
+   time. Restore only this Test host's saved direct rule from outside the
+   gateway. Keep the gateway offline until direct service is verified.
+3. Compare fresh requests to `/`, a Game editor link and the login flow
+   with the step 1 baseline. Confirm the direct target is healthy at
+   `/api/health/ready`. Record the rule and target, recovery time and
+   OpenGame request evidence. A gateway probe alone cannot establish B.
+4. With ingress still direct, stage step 6 and verify that each gateway
+   answers probes and returns 404 for business paths. Stage step 7 on
+   both replicas and verify both documents and their versioned modules
+   before switching back. Keep ingress direct on any failed check.
