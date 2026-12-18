@@ -2,6 +2,7 @@ import productionServices from "../../../registry/production-services.json" with
 import { studioMotion, within } from "../../../registry/studio.ts";
 import { productionOrigin, productionPreview } from "../../../registry/production-site.ts";
 import type { ProductionSite } from "./production-route.ts";
+import { templateMedia } from "./lane-session.ts";
 import { testServices } from "./rehearsal.ts";
 import redirects from "./studio-redirect.json" with { type: "json" };
 
@@ -25,9 +26,11 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
   const viewer = test?.motionPreview ?? productionPreview;
   const storage = (test ?? productionServices).motionStorage;
   const legacy = test?.origin ?? productionOrigin;
-  function approved(url: URL, path: string, motion: boolean) {
+  function approved(url: URL, path: string, motion: boolean, method: string) {
     if (motion && within(path, studioMotion.serviceBase))
       path = path.slice(studioMotion.serviceBase.length);
+    if (method === "HEAD") return motion && templateMedia.test(path) && url.origin === storage;
+    if (method !== "GET") return false;
     if (path === "/auth/login") return url.origin === provider && authorization.has(url.pathname);
     if (!motion) return false;
     if (path === "/auth/upgrade-handoff")
@@ -82,7 +85,11 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
           return true;
       } else if (motion || (path !== gameSync && path !== gameComplete)) {
         if (internal.has(url.origin)) return url;
-        if (found && location.startsWith(url.origin + "/") && approved(url, path, motion))
+        if (
+          response.status === 302 &&
+          location.startsWith(url.origin + "/") &&
+          approved(url, path, motion, method)
+        )
           return true;
       }
     }

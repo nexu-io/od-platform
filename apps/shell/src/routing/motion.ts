@@ -34,19 +34,20 @@ export function motionGuestPage({
   const { mountBase } = studioMotion;
   if (path !== mountBase && path !== mountBase + "/assets") return false;
   const query = new URLSearchParams(search);
+  const templates = query.getAll("templates");
+  const library = path === mountBase && templates.length === 1 && templates[0] === "1";
+  if (!library && templates.length) return false;
+  const cards = query.getAll("template");
+  if (
+    cards.length &&
+    (!library || cards.length !== 1 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(cards[0]!))
+  )
+    return false;
   return (
     !hash.startsWith("#project/") &&
-    ![
-      "page",
-      "project",
-      "session",
-      "editor",
-      "template",
-      "templates",
-      "embed",
-      "hostChrome",
-      "authorizeReturnTo",
-    ].some((key) => query.has(key))
+    !["page", "project", "session", "editor", "embed", "hostChrome", "authorizeReturnTo"].some(
+      (key) => query.has(key),
+    )
   );
 }
 

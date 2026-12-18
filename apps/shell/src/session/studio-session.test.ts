@@ -1251,7 +1251,8 @@ it.each(["timeout", "login_required", "no_session"])(
   async (result) => {
     vi.useFakeTimers();
     const f = fixture(studioMotion);
-    const path = studioMotion.home + "?from=studio#templates";
+    const search = result === "login_required" ? "?templates=1" : "?from=studio";
+    const path = studioMotion.home + search + "#templates";
     history.replaceState(
       null,
       "",
@@ -1264,7 +1265,7 @@ it.each(["timeout", "login_required", "no_session"])(
     else await tick(5001);
     expect(await checking).toEqual({ state: "signed-out", guestMode: true });
     expect(f.assigned).toEqual([]);
-    expect(location.search).toBe("?from=studio");
+    expect(location.search).toBe(search);
     const changed = vi.fn<() => void>();
     session.subscribe(changed);
     expect(await session.reportAuthFailure({ status: 401, code: "motion_signed_out" })).toEqual({

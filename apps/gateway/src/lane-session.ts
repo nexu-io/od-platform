@@ -6,7 +6,8 @@ import { clearsMotionSession, copyLaneCookies, laneCookies, scopedCookie } from 
 import type { MotionMount } from "./motion-mount.ts";
 
 const privateHeaders = { "Cache-Control": "private, no-store", Vary: "Cookie" };
-const templateMedia = /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u;
+export const templateMedia =
+  /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u;
 const switchPath = "/motion-api/account/workspaces/switch";
 type Send = (request: Request) => Promise<Response>;
 type Jar = NonNullable<ReturnType<typeof laneCookies>>;

@@ -176,6 +176,8 @@ test("guests open Studio Motion and sign in only when they open the editor", asy
     "naturalWidth",
     120,
   );
+  await page.evaluate(() => history.pushState(null, "", "?templates=1"));
+  await expect(page.getByRole("img", { name: "Studio template" })).toBeVisible();
   expect(documents).toEqual([studioMotion.mountBase]);
   expect(logins).toHaveLength(1);
   expect(logins[0]!.searchParams.get("prompt")).toBe("none");

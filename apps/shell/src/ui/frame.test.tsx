@@ -460,6 +460,16 @@ it.each([
     const product = () => container.querySelector("h1");
     expect(product()?.textContent).toBe(state === "motion_signed_out" ? "Product" : undefined);
     if (state !== "motion_signed_out") return;
+    const home = product();
+    for (const suffix of [
+      "?templates=1",
+      "/?templates=1&collection=popular",
+      "?templates=1&view=creators",
+      "?templates=1&template=motion-storyboard",
+    ]) {
+      await act(() => history.pushState(null, "", studioMotion.mountBase + suffix));
+      expect(product()).toBe(home);
+    }
     for (const suffix of [
       "/editor/p1",
       "/assets/private",
@@ -468,7 +478,17 @@ it.each([
       "?session=42",
       "?template=t",
       "?page=editor",
-      "?templates=1",
+      "?templates=0",
+      "?templates=1&templates=1",
+      "/assets?templates=1",
+      "?templates=1&template=t&template=u",
+      "?templates=1&template=x%2Fy",
+      "?templates=1&template=t&project=p1",
+      "?templates=1&project=p1",
+      "?templates=1#project/p1",
+      "?templates=1&session=s1",
+      "?templates=1&page=editor",
+      "?templates=1&authorizeReturnTo=x",
       "?embed=1",
       "?hostChrome=1",
       "?authorizeReturnTo=x",
