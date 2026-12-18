@@ -169,7 +169,7 @@ it.each(apps)("uses only the bound $studio login and exact same-origin completio
   expect(login.searchParams.get("returnTo")).toBe(f.path);
 });
 
-it.each(apps)(
+it.each([studioMotion])(
   "limits $studio handoff to one per tab per ten minutes and consumes no_session once",
   async (app) => {
     vi.useFakeTimers();
@@ -352,7 +352,7 @@ it("uses the Game and Motion auth bindings when the mounted login changes host",
   ]);
 });
 
-it("rechecks before handoff on a silent miss and announces a successful return once", async () => {
+it("rechecks on a silent miss, waits for explicit Game login and announces a successful return once", async () => {
   vi.useFakeTimers();
   const f = fixture();
   const session = f.open();
@@ -361,7 +361,11 @@ it("rechecks before handoff on a silent miss and announces a successful return o
   land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
   await first;
   expect(f.calls.at(-1)).toBe(studioGame.serviceBase + "/account/summary?refresh=true");
-  expect(f.assigned).toHaveLength(1);
+  expect(f.assigned).toEqual([]);
+  expect(session.requestSignIn({ mode: "guest", returnTo: f.path })).toBe(true);
+  const login = new URL(f.assigned[0]!, location.origin);
+  expect(login.pathname).toBe(studioGame.services.auth + "/login");
+  expect(login.searchParams.get("returnTo")).toBe(f.path);
   session.dispose();
   f.user("alice");
   const returned = f.open();
@@ -1163,16 +1167,31 @@ it.each(["logout", "change", "dispose", "opt-out"])("stops a pending sync on %s"
   expect(f.assigned).toEqual([]);
 });
 
-it("leaves Game login_required on its own legacy handoff", async () => {
-  vi.useFakeTimers();
-  const f = fixture();
-  const session = f.open();
-  await tick();
-  land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=login_required");
-  await session.getAccount();
-  expect(f.calls).not.toContain(gameMe);
-  expect(f.assigned[0]).toContain(studioGame.services.auth + "/legacy-handoff/start?");
-});
+it.each(["login_required", "timeout", "cooldown", "no_session"])(
+  "keeps Game guests on their deep link after %s",
+  async (result) => {
+    vi.useFakeTimers();
+    const f = fixture();
+    if (result === "cooldown" || result === "no_session")
+      f.storage.set("auth.studio-handoff-at", String(Date.now()), "session");
+    if (result === "no_session") {
+      f.storage.set("auth.studio-handoff", studioGame.studio, "session");
+      history.replaceState(null, "", f.path.replace("#", "&error=no_session#"));
+    }
+    const session = f.open();
+    await tick();
+    expect(f.assigned).toEqual([]);
+    expect(f.frames).toHaveLength(1);
+    if (result === "timeout") await tick(5001);
+    else land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=login_required");
+    expect((await session.getAccount()).state).toBe("signed-out");
+    expect(f.calls).not.toContain(gameMe);
+    expect(f.assigned).toEqual([]);
+    expect(location.pathname + location.search + location.hash).toBe(f.path);
+    expect(f.storage.get("auth.studio-handoff", "session")).toBeNull();
+    expect(messages).toEqual([]);
+  },
+);
 
 it("does not recover Motion in a nested window", async () => {
   vi.useFakeTimers();
@@ -1183,4 +1202,46 @@ it("does not recover Motion in a nested window", async () => {
   await session.getAccount();
   expect(f.frames).toHaveLength(0);
   expect(f.calls).not.toContain(gameMe);
+});
+
+it("limits Studio guests to anonymous Game discovery and play until the account changes", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const session = f.open();
+  bindGameDocument(session, document, false, true);
+  try {
+    await tick(5001);
+    const api = studioGame.serviceBase;
+    const locale = "/games/locales/" + "a".repeat(64) + ".json";
+    for (const [method, path] of [
+      ["GET", "/games"],
+      ["GET", "/games/community-feed"],
+      ["GET", locale],
+      ["GET", "/games/demo/card?details=play"],
+      ["GET", "/games/demo/preview-url?kind=template"],
+      ["POST", "/games/random-trial"],
+      ["POST", "/games/demo/play"],
+    ] as const) {
+      await shellFetch(api + path, { method, credentials: "include" });
+      expect(f.send.mock.lastCall?.[1]).toMatchObject({ credentials: "omit", redirect: "error" });
+    }
+    const active = f.send.mock.lastCall?.[1]?.signal;
+    for (const [method, path] of [
+      ["GET", "/games/demo"],
+      ["GET", locale + "?wrong"],
+      ["GET", "/account/billing"],
+      ["GET", "/games/demo/preview-url?kind=project"],
+      ["POST", "/games/demo/reaction"],
+      ["POST", "/games"],
+    ] as const)
+      await expect(shellFetch(api + path, { method })).rejects.toMatchObject({
+        name: "AbortError",
+      });
+    f.user("alice");
+    receive(event("login"));
+    expect(active?.aborted).toBe(true);
+    expect((await session.getAccount()).state).toBe("signed-in");
+  } finally {
+    Reflect.deleteProperty(document, prepareRequest);
+  }
 });

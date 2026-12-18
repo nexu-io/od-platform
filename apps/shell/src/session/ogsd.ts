@@ -1,3 +1,5 @@
+import { publicGameRequest } from "../../../../registry/game-guest.ts";
+import type { SessionView } from "./session-types.ts";
 import {
   studioOrigin,
   studioTestOrigin,
@@ -75,6 +77,10 @@ export function notifyGameChange(change: SessionChange) {
   );
 }
 
+export function gameGuest(account: SessionAccount, pair: SessionView["pair"]) {
+  return account.state === "signed-out" && (!pair || pair === "game_signed_out");
+}
+
 export function bindGameDocument(
   session: ReturnType<typeof createSession>,
   doc: Document & DocumentTransport,
@@ -93,7 +99,10 @@ export function bindGameDocument(
   session.subscribe(() => {
     const { loading, account, pair } = session.snapshot();
     if (studio) {
-      const next = loading || pair || account.state !== "signed-in" ? undefined : owner(account);
+      const next =
+        !loading && (gameGuest(account, pair) || (!pair && account.state === "signed-in"))
+          ? owner(account)
+          : undefined;
       if (scope !== undefined && scope !== next) {
         lifetime.abort();
         lifetime = new AbortController();
@@ -155,11 +164,21 @@ export function bindGameDocument(
       throw new DOMException("Paired session unavailable", "AbortError");
     const read = !dual && ["GET", "HEAD"].includes(method);
     if (read && (!studio || local === ogsdApi + "/account/summary")) return;
-    const { account, loading } = session.snapshot();
-    if (blocked || loading || !account.user || !account.workspace || scope !== owner(account))
+    const { account, loading, pair } = session.snapshot();
+    if (blocked || loading || scope !== owner(account))
       throw new DOMException("Session changed", "AbortError");
     const signal = init?.signal ?? source?.signal;
     const active = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+    if (studio && gameGuest(account, pair)) {
+      const path = url.pathname.slice(api.length);
+      const locale =
+        method === "GET" && !url.search && /^\/games\/locales\/[a-f0-9]{64}\.json$/u.test(path);
+      if (!locale && !publicGameRequest(method, "/cloud-api" + path, url.searchParams))
+        throw new DOMException("Game account required", "AbortError");
+      return [input, { ...init, signal: active, credentials: "omit", redirect: "error" }];
+    }
+    if (!account.user || !account.workspace)
+      throw new DOMException("Session changed", "AbortError");
     if (read) return [input, { ...init, signal: active }];
     const headers = new Headers(init?.headers ?? source?.headers);
     headers.set("x-od-game-user", encodeURIComponent(account.user.id));

@@ -1,3 +1,5 @@
+import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
+import { gameGuest } from "../session/ogsd.ts";
 import { useEffect, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { motionExit } from "../routing/motion.ts";
@@ -8,7 +10,7 @@ import { Frame } from "./Frame.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function MountedFrame() {
-  const { session, mount, navigation } = useShell();
+  const { session, mount, navigation, studio } = useShell();
   const { pair, loading, busy, account, message } = useSyncExternalStore(
     session.subscribe,
     session.snapshot,
@@ -29,7 +31,8 @@ export function MountedFrame() {
         {t("Loading…")}
       </div>
     );
-  if (ready) return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
+  if (ready || (studio === GAME_PRODUCT && !mount && gameGuest(account, pair)))
+    return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
   if (pair === "previous_account_project" && mount)
     return (
       <main className="od-frame od-route-notice od:content-center">

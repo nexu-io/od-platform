@@ -1,3 +1,4 @@
+import { publicGameRequest } from "../../../registry/game-guest.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { isIP } from "node:net";
 import { fixedGame, readTestGame } from "./game-mount.ts";
@@ -16,18 +17,6 @@ import { gameOrigin, trustedTransport } from "./game-session-request.ts";
 import { boundedJson, failure, ownerMismatch } from "./game-session-response.ts";
 import { noteProxyTarget, noteUpstreamResponse } from "./request-observation.ts";
 import { isDesignTestHost } from "./design-test.ts";
-
-const publicReads = new Set([
-  "/cloud-api/games",
-  "/cloud-api/games/external-feed",
-  "/cloud-api/games/runtime-config",
-  "/cloud-api/games/market-trends",
-  "/cloud-api/games/trend-board",
-  "/cloud-api/games/community-feed",
-  "/cloud-api/games/search",
-  "/cloud-api/games/interactions",
-  "/cloud-api/agent-runtimes",
-]);
 
 export function oidcIdentity(value: unknown) {
   if (!isRecord(value) || typeof value.authenticated !== "boolean") return failure(503);
@@ -127,21 +116,6 @@ async function verifyOwner(
   return game.value;
 }
 
-function publicTemplate(target: string, query: URLSearchParams) {
-  if (!/^\/cloud-api\/games\/[\w~-]+\/(?:card|preview-url)$/u.test(target)) return false;
-  const pin = query.get("templatePublicationId");
-  if (pin !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(pin)) return false;
-  const card = target.endsWith("/card");
-  const allowed = card
-    ? ["templatePublicationId", "details"]
-    : ["templatePublicationId", "kind", "warm", "rev", "revision"];
-  for (const key of query.keys()) {
-    if (!allowed.includes(key) || query.getAll(key).length !== 1) return false;
-  }
-  if (card) return !query.has("details") || query.get("details") === "play";
-  return query.get("kind") === "template" || (pin !== null && !query.has("kind"));
-}
-
 export function allowsGuest(
   method: string,
   target: string,
@@ -150,11 +124,7 @@ export function allowsGuest(
 ) {
   if (method === "GET" && target === "/api/health/ready") return true;
   if (cookies.hasGame || cookies.hasMotion) return false;
-  return method === "GET"
-    ? publicReads.has(target) || publicTemplate(target, query)
-    : method === "POST" &&
-        (target === "/cloud-api/games/random-trial" ||
-          /^\/cloud-api\/games\/[\w~-]+\/play$/u.test(target));
+  return publicGameRequest(method, target, query);
 }
 
 function gameCountry(

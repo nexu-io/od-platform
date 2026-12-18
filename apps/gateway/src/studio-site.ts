@@ -241,6 +241,15 @@ function loginTarget(url: URL, base: string) {
   const values = url.searchParams.getAll("returnTo");
   const back = values[0];
   if (
+    values.length === 1 &&
+    back === studioGame.services.auth + "/silent-complete" &&
+    url.searchParams.getAll("prompt").length === 1 &&
+    url.searchParams.get("prompt") === "none" &&
+    !url.searchParams.has("popup") &&
+    !url.searchParams.has("switch")
+  )
+    return;
+  if (
     values.length !== 1 ||
     !isInAppPath(back) ||
     !within(new URL(back, url).pathname, studioRoot) ||
@@ -399,7 +408,7 @@ export function studioHandler(
     const source = c.req.header("sec-fetch-site");
     // Chromium retains the IdP's fetch site through the callback. End the frame without forwarding credentials.
     if (
-      path === studioMotion.services.auth + "/silent-complete" &&
+      path === auth + "/silent-complete" &&
       c.req.method === "GET" &&
       cross === undefined &&
       (source === "same-site" || source === "cross-site") &&

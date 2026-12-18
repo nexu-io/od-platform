@@ -75,6 +75,11 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
   and delete under `/motion-api/products`). Send other writes and billing
   requests through the mounted Game API with its ownership checks.
   The site adapter accepts session cookies from auth responses only.
+- Studio Game mounts for confirmed guests after silent sign-in. A miss keeps
+  the current Game URL. Only an explicit sign-in starts interactive login.
+  Guest catalog and template preview requests omit credentials. Studio also
+  accepts anonymous POSTs for random trials and play counts under the Game
+  guest policy. Reactions, generation and billing still require a session.
 - Game's sign-in hand-off from the legacy host uses GET
   `/studio/_api/game/auth/legacy-handoff/start` and `/complete`, forwarded
   to `/auth/legacy-handoff/*` with `X-OD-Public-Origin`. Its

@@ -885,13 +885,17 @@ it.each([undefined, "sm"] as const)("uses only the configured Test AMR origin fo
   expect(warn).toHaveBeenCalledOnce();
 });
 
-it.each(["same-site", "cross-site"])(
-  "ends a redirected %s Motion iframe without forwarding credentials",
-  async (source) => {
+it.each(
+  [studioMotion, studioGame].flatMap((app) =>
+    ["same-site", "cross-site"].map((source) => ({ app, source })),
+  ),
+)(
+  "ends a redirected $source $app.studio iframe without forwarding credentials",
+  async ({ app, source }) => {
     enable();
     const send = vi.fn<(request: Request) => Promise<Response>>();
     using fixture = await productionFixture(flags, siteOptions(send));
-    const path = studioMotion.services.auth + "/silent-complete?od_sso=login_required";
+    const path = app.services.auth + "/silent-complete?od_sso=login_required";
     const frame = {
       ...headers(path),
       cookie,
@@ -922,4 +926,53 @@ it("keeps a stricter upstream frame denial on Game completion", async () => {
   const reply = await fixture.read(complete, headers(complete));
   expect(reply.headers["x-frame-options"]).toBe("DENY");
   expect(reply.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+});
+
+it("keeps Game silent completion separate from interactive and popup login returns", async () => {
+  enable();
+  const send = vi.fn<(request: Request) => Promise<Response>>(async (request: Request) =>
+    Response.json({ path: new URL(request.url).pathname }),
+  );
+  using fixture = await productionFixture(flags, siteOptions(send));
+  const auth = studioGame.services.auth;
+  const silentReturn = auth + "/silent-complete";
+  const deep = studioGame.home + "?game=community-demo#play";
+  for (const [target, params, expected] of [
+    [silentReturn, "prompt=none", silentReturn],
+    [silentReturn, "prompt=login", studioGame.home],
+    [silentReturn, "prompt=none&popup=1", studioGame.home],
+    [silentReturn + "/other", "prompt=none", studioGame.home],
+    [deep, "popup=1&popup_id=demo", deep],
+    [deep, "hook_id=header_signin", deep],
+  ] as const) {
+    const path = auth + "/login?" + new URLSearchParams({ returnTo: target }) + "&" + params;
+    expect((await fixture.read(path, headers(path))).status).toBe(200);
+    const upstream = new URL(send.mock.lastCall![0].url);
+    expect(upstream.pathname).toBe("/auth/login");
+    expect(upstream.searchParams.get("returnTo")).toBe(expected);
+    for (const [key, value] of new URLSearchParams(params))
+      expect(upstream.searchParams.get(key)).toBe(value);
+  }
+});
+
+it("permits anonymous Game trials and play counts only under Studio's guest policy", async () => {
+  enable();
+  using temp = tempDirectory("studio-guest-");
+  const { mounted } = await deliveryFixture(temp.path);
+  const send = vi.fn<(request: Request) => Promise<Response>>(async (request: Request) =>
+    request.url.endsWith("/auth/me") ? identity() : Response.json({ ok: true }),
+  );
+  using fixture = await productionFixture(flags, { ...mounted, fetch: send });
+  const post = (suffix: string, extra = {}) => {
+    const path = studioGame.serviceBase + "/games/" + suffix;
+    return fixture.read(path, { ...headers(path), origin: studioOrigin, ...extra }, "POST");
+  };
+  expect((await post("demo/play")).status).toBe(200);
+  expect(send.mock.lastCall![0].headers.has("cookie")).toBe(false);
+  expect((await post("random-trial")).status).toBe(400);
+  expect((await post("demo/play", { cookie })).status).toBe(403);
+  expect((await post("demo/play", { "x-od-game-user": "me" })).status).toBe(401);
+  expect((await post("demo/play", { "x-od-game-workspace": "ws" })).status).toBe(401);
+  expect((await post("demo/play", { "sec-fetch-site": "cross-site" })).status).toBe(403);
+  expect((await post("demo/reaction")).status).toBe(401);
 });

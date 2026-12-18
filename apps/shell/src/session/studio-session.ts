@@ -123,13 +123,16 @@ export function studioSession(
       if (returned) storage.remove(pending, "session");
       url.searchParams.delete("error");
       window.history.replaceState(window.history.state, "", url);
-      if (!returned || errors.length !== 1 || errors[0] !== "no_session") return "retry";
-      markLogin();
-      const params = new URLSearchParams({
-        returnTo: returnTo(url.pathname + url.search + url.hash),
-      });
-      location.assign(auth + "/login?" + params);
-      return "redirect";
+      if (errors.length !== 1 || errors[0] !== "no_session") return "retry";
+      if (app === studioMotion.studio) {
+        if (!returned) return "retry";
+        markLogin();
+        const params = new URLSearchParams({
+          returnTo: returnTo(url.pathname + url.search + url.hash),
+        });
+        location.assign(auth + "/login?" + params);
+        return "redirect";
+      }
     }
     const stamp = app === studioMotion.studio ? sessionStamp(storage) : undefined;
     return silentStudioSignIn(app, signal).then((result) => ({
@@ -149,9 +152,9 @@ export function studioSession(
     optedOut: () => boolean,
     readSummary: ReadSummary,
   ) {
-    if (summary.account.state !== "signed-out") return summary;
+    if (app === studioGame.studio || summary.account.state !== "signed-out") return summary;
     const action =
-      app === studioMotion.studio && summary.pair === "motion_signed_out" && loginRequired
+      summary.pair === "motion_signed_out" && loginRequired
         ? await recover(stamp, summary.generation, signal, optedOut)
         : handoff();
     if (action === "redirect") return action;
