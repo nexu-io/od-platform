@@ -1,3 +1,5 @@
+import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
+import { gameGuest } from "../session/ogsd.ts";
 import { useEffect, useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { motionExit } from "../routing/motion.ts";
@@ -8,7 +10,7 @@ import { Frame } from "./Frame.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
 export function MountedFrame() {
-  const { session, mount, navigation } = useShell();
+  const { session, mount, navigation, studio } = useShell();
   const { pair, loading, busy, account, message } = useSyncExternalStore(
     session.subscribe,
     session.snapshot,
@@ -17,7 +19,7 @@ export function MountedFrame() {
   const current = useLocation();
   const href = current.pathname + current.search + current.hash;
   const alias = mount && motionExit(mount, href, href);
-  const ready = !loading && pair === "matched" && account.state === "signed-in";
+  const ready = !loading && (mount ? pair === "matched" : !pair) && account.state === "signed-in";
   const authorize = ready && mount && authorizationReturn(mount, current.search);
   useEffect(() => {
     if (alias) navigation.navigate(href, { replace: true });
@@ -29,7 +31,8 @@ export function MountedFrame() {
         {t("Loading…")}
       </div>
     );
-  if (ready) return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
+  if (ready || (studio === GAME_PRODUCT && !mount && gameGuest(account, pair)))
+    return <Frame key={JSON.stringify([account.user?.id, account.workspace?.id])} />;
   if (pair === "previous_account_project" && mount)
     return (
       <main className="od-frame od-route-notice od:content-center">
@@ -43,7 +46,10 @@ export function MountedFrame() {
   const mismatch = workspace || pair === "account_mismatch" || pair === "choose_account";
   const pending = pair === "logout_pending" || pair === "game_logout_pending";
   const projectError = pair === "project_unavailable";
-  const unavailable = !pair || pair === "unavailable" || projectError;
+  const unavailable =
+    (!pair && (!!mount || account.state === "unavailable")) ||
+    pair === "unavailable" ||
+    projectError;
   return (
     <main className="od-frame od-route-notice od:content-center">
       <p role="status">

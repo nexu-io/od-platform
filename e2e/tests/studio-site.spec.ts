@@ -1,6 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import { studioOrigin, studioGame, studioMotion } from "../../registry/studio.ts";
 
+import { storeValues } from "./helpers.ts";
 import { studioAddress } from "../env.ts";
 
 test.use({ baseURL: studioAddress, serviceWorkers: "block" });
@@ -11,10 +12,10 @@ for (const app of [studioMotion, studioGame]) {
     let omitInline = false;
     await page.context().addCookies([
       {
-        name: "omm_session",
+        name: app === studioGame ? "om_session" : "omm_session",
         value: "local",
         domain: "open-design.ai",
-        path: studioMotion.serviceBase,
+        path: app.serviceBase,
         secure: true,
       },
     ]);
@@ -22,14 +23,7 @@ for (const app of [studioMotion, studioGame]) {
       const url = new URL(route.request().url());
       if (url.origin !== studioOrigin) return route.abort();
       requests.push(url.pathname);
-      const local = new URL(baseURL!);
-      local.pathname = url.pathname;
-      local.search = url.search;
-      const reply = await route.fetch({
-        url: local.href,
-        maxRedirects: 0,
-        headers: await route.request().allHeaders(),
-      });
+      const reply = await localResponse(route, url, baseURL!);
       if (omitInline && route.request().resourceType() === "document") {
         const body = (await reply.text()).replace('id="od-public-registry"', 'id="omitted"');
         return route.fulfill({ response: reply, body });
@@ -71,5 +65,79 @@ for (const app of [studioMotion, studioGame]) {
           !path.startsWith(app.serviceBase + "/"),
       ),
     ).toEqual([]);
+  });
+}
+
+async function localResponse(route: Route, url: URL, baseURL: string) {
+  const local = new URL(baseURL);
+  local.pathname = url.pathname;
+  local.search = url.search;
+  return route.fetch({
+    url: local.href,
+    maxRedirects: 0,
+    headers: await route.request().allHeaders(),
+  });
+}
+
+for (const scenario of ["guest", "cooldown", "silent login"]) {
+  test("mounts Studio Game after " + scenario, async ({ page, baseURL }) => {
+    const auth = studioGame.services.auth;
+    const deep =
+      scenario === "guest" ? studioGame.home : studioGame.home + "?game=community-demo#play";
+    const documents: string[] = [];
+    const logins: URL[] = [];
+    await page.context().route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== studioOrigin) return route.abort();
+      if (url.pathname === "/")
+        return route.fulfill({ contentType: "text/html", body: "<!doctype html>" });
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+        documents.push(url.pathname);
+      if (url.pathname === auth + "/login") {
+        logins.push(url);
+        const silent = url.searchParams.get("prompt") === "none";
+        if (!silent || scenario === "silent login")
+          await page.context().addCookies([
+            {
+              name: "om_session",
+              value: "local",
+              domain: url.hostname,
+              path: "/studio",
+              secure: true,
+            },
+          ]);
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<script>location.replace(new URLSearchParams(location.search).get("returnTo"))</script>',
+        });
+      }
+      return route.fulfill({ response: await localResponse(route, url, baseURL!) });
+    });
+    if (scenario === "cooldown") {
+      await page.goto(studioOrigin);
+      await storeValues(page, "session", {
+        "od.shell.v1.auth.studio-handoff-at": String(Date.now()),
+      });
+    }
+    await page.goto(studioOrigin + deep);
+    const fixture = page.locator("[data-service] pre");
+    await expect(fixture).toHaveText(deep);
+    expect(documents).toEqual([studioGame.home]);
+    expect(logins).toHaveLength(1);
+    expect(logins[0]!.searchParams.get("prompt")).toBe("none");
+    expect(logins[0]!.searchParams.get("returnTo")).toBe(auth + "/silent-complete");
+    if (scenario !== "silent login") {
+      const login = page.getByRole("button", { name: "Sign in", exact: true });
+      await expect(login).toBeVisible();
+      if (scenario === "guest") return;
+      await login.click();
+      await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+      expect(logins).toHaveLength(2);
+      expect(logins[1]!.searchParams.get("returnTo")).toBe(deep);
+      expect(logins[1]!.searchParams.has("prompt")).toBe(false);
+      await expect(fixture).toHaveText(deep);
+    }
+    await expect(page.locator(".od-account-name")).toHaveText("Local");
   });
 }

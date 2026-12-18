@@ -155,10 +155,12 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     const game = laneCookies(locale ? new Headers() : headers, false);
     const motion = dual ? laneCookies(headers, true) : undefined;
     if (!game || (dual && !motion)) return failure(400);
+    const guestPlay =
+      options.studioOrigin && !headers.has("x-od-game-user") && !headers.has("x-od-game-workspace");
     const anonymous =
       locale ||
       (type && !game.present) ||
-      (!write &&
+      ((!write || guestPlay) &&
         allowsGuest(method, target, { hasGame: game.present, hasMotion: false }, url.searchParams));
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), timeout);

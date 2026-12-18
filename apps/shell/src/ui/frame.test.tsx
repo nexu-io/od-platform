@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
+import { studioGame } from "../../../../registry/studio.ts";
 import { ogsdApi } from "../../../../registry/ogsd-game.ts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ShellLink } from "./ShellLink.tsx";
 import { RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRef } from "@opendesignai/contracts";
@@ -346,6 +349,87 @@ it("revalidates Game on focus without forcing billing, preserves transient failu
     expect(shell.session.snapshot().account.state).toBe("reauth-required");
     expect(header.textContent).not.toContain("$5.00");
     expect(header.textContent).toContain("Your session has expired.");
+  } finally {
+    await dispose();
+  }
+});
+
+it("unmounts Studio Game on cloud logout and retries a partial logout with the existing notice", async () => {
+  const bus = new EventTarget();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class extends EventTarget {
+      constructor(name: string) {
+        super();
+        if (name === "od:session")
+          bus.addEventListener("message", () =>
+            this.dispatchEvent(
+              new MessageEvent("message", {
+                data: { type: "od-session-changed", source: "cloud", reason: "logout" },
+              }),
+            ),
+          );
+      }
+      close() {}
+    },
+  );
+  let active = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async (input) => {
+      if (String(input).endsWith("/session"))
+        return Response.json({ state: active ? "matched" : "motion_signed_out" });
+      if (String(input).endsWith("/logout")) return Response.json({ ok: !active });
+      return active ? Response.json(signedInPayload()) : new Response(null, { status: 401 });
+    }),
+  );
+  const { shell, render, container, dispose } = setup(studioGame.home, {
+    products: [{ name: studioGame.studio }],
+    studio: studioGame.studio,
+    services: studioGame.services,
+    ogsdGame: true,
+    pairedGame: false,
+  });
+  try {
+    shell.session.start();
+    await shell.session.getAccount();
+    await render();
+    expect(container.querySelector("h1")?.textContent).toBe("Product");
+    await act(() => shell.session.signOut());
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not sign out. Please try again.",
+    );
+    active = false;
+    await act(async () => {
+      bus.dispatchEvent(new Event("message"));
+      await shell.session.getAccount();
+    });
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector("button")?.textContent).toBe("Sign out");
+    await act(() => shell.session.signOut());
+    expect(container.querySelector("button")?.textContent).toBe("Sign in");
+  } finally {
+    shell.session.dispose();
+    await dispose();
+  }
+});
+
+it("uses the shared editor dispatcher for a Game link opened in a new tab", async () => {
+  const { shell, dispose } = setup(studioGame.home, {
+    studio: studioGame.studio,
+    products: [{ name: studioGame.studio }],
+    ogsdGame: true,
+    pairedGame: false,
+  });
+  try {
+    const href = "/editor/12345678-abcd-4321-89ab-123456789abc?clip=2#scene";
+    const link = renderToStaticMarkup(
+      <ShellContext value={shell}>
+        <ShellLink to={href}>Editor</ShellLink>
+      </ShellContext>,
+    );
+    expect(link).toContain('href="/studio' + href + '"');
   } finally {
     await dispose();
   }
