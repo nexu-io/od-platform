@@ -15,6 +15,7 @@ Any other value fails startup. The removal target is 2027-01-20.
   GETs under `games/:id/play/` can read raster images, including nested `~t/:token/` paths.
   A `.publication/:publicationId/` prefix can follow `play/` or the token. It requires a lowercase
   hexadecimal UUID and also permits HEAD for the pinned image.
+  Other [file reads](game-mounted-api.md#mounted-file-reads) include fetch-only source files and exports under the configured storage bucket.
   Game verifies access. The gateway requires a matching image type and keeps executable previews on the isolated origin.
   Game uses the original login, a Game return path, the existing joint logout and only the original Game session upstream.
   The shell pins writes to its current Game user and workspace. The gateway verifies them against a fresh session on each write.

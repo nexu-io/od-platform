@@ -37,7 +37,7 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
   segment. Its independent asset prefix is `/studios/game/_shell`. Its API
   uses the [method and resource table](../apps/gateway/src/game-oidc-routes.ts)
   with the [mounted restrictions](../apps/gateway/src/ogsd-api.ts).
-  The mount also allows GETs for raster images under `games/:id/play/`, including
+  The [file routes](game-mounted-api.md#mounted-file-reads) include GETs for raster images under `games/:id/play/`, including
   signed `~t/:token/` paths. As in [OGSD](ogsd-game-mount.md), images pinned
   with `.publication/:publicationId/` accept GET and HEAD.
   The upstream verifies play access. Unlisted
@@ -62,7 +62,7 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
   registry and release reader. A missing reader, bad service or bad signed
   graph makes that product unavailable. The forwarder needs no product keys.
   Game validates the preview origin against `https://preview.open-design.ai`.
-  Upload tickets require the exact HTTPS origin in `OD_GAME_STORAGE_ORIGIN`.
+  Upload tickets and export redirects require the exact HTTPS origin in `OD_GAME_STORAGE_ORIGIN`.
 
 ## Proxy contract
 

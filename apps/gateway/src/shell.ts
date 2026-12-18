@@ -323,6 +323,7 @@ export function serveShell<E extends Env>(
                 undefined,
                 gameDocument ? overlay.storage : overlay.motionStorage,
                 gameDocument ? overlay.preview : overlay.motionPreview,
+                Boolean(gameDocument),
               ),
             );
           } else if (gameDocument && policy) {

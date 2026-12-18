@@ -1007,8 +1007,8 @@ it("only dispatches the mounted asset tool and its supported GUI actions", async
 });
 
 it.each([
-  ["GET", "games/g1/play/cover.webp"],
-  ["GET", "super-agent/uploads/u1"],
+  ["GET", "games/g1/play/index.html"],
+  ["GET", "super-agent/uploads/u1?format=raw"],
   ["GET", "super-agent/uploads/u1?format=json&download=1"],
   ["GET", "super-agent/file-content?raw=0&raw=1"],
   ["GET", "games/g1/export?report=1&report=0"],
@@ -1020,7 +1020,7 @@ it.each([
   ["POST", "games/g1/tuning/draft"],
   ["POST", "games/g1/tuning/presets"],
   ["GET", "assets/a/versions/v/file"],
-  ["GET", "exports/e/download"],
+  ["GET", "exports/e/file"],
   ["GET", "model-catalog/kit-preview/a/b.png"],
   ["POST", "super-agent/chats/c1/browser/a/input"],
   ["PATCH", "super-agent/chats/a%2Fb"],
@@ -1308,4 +1308,35 @@ it("cancels the ticket request when the client disconnects", async () => {
   client.abort();
   expect((await pending).status).toBe(502);
   expect(send.mock.calls[2]![0].signal.aborted).toBe(true);
+});
+
+it("relays mounted files on fixed Test with its paired owner check and the Game cookie alone", async () => {
+  const { request, send } = fixture(
+    () => new Response("file", { headers: { "content-type": "image/webp" } }),
+  );
+  const id = "ebefbc63-f55e-4d9f-95b7-202570c11aef";
+  const asset = `/api/game/assets/${id}/versions/${id}/file`;
+  const file = "/api/game/super-agent/uploads/u1";
+  expect((await request(file, "GET", { cookie: "og_session=game-fixture" })).status).toBe(401);
+  expect(send).not.toHaveBeenCalled();
+  const result = await request(file, "GET", { ...access, range: "bytes=0-" });
+  expect(await result.text()).toBe("file");
+  expect(send).toHaveBeenCalledTimes(3);
+  const input = send.mock.lastCall?.[0];
+  expect(input?.url).toBe(fixedGame + "/cloud-api/super-agent/uploads/u1");
+  expect(input?.headers.get("cookie")).toBe("om_session=game-fixture");
+  expect(input?.headers.get("range")).toBe("bytes=0-");
+  expect((await request(asset, "HEAD", { cookie })).status).toBe(200);
+  expect(send.mock.lastCall?.[0].method).toBe("HEAD");
+  const play = "/api/game/games/g1/play/";
+  expect((await request(play + "cover.webp", "GET", {})).status).toBe(200);
+  expect(send.mock.lastCall?.[0].headers.has("cookie")).toBe(false);
+  expect(
+    (await request(play + "game.js", "GET", { ...access, "sec-fetch-dest": "script" })).status,
+  ).toBe(404);
+});
+
+it("rejects export redirects without a configured storage origin on fixed Test", async () => {
+  const { request } = fixture(() => Response.redirect("https://objects.example/video.mp4"));
+  expect((await request("/api/game/exports/e/download")).status).toBe(502);
 });
