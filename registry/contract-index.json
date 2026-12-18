@@ -252,7 +252,7 @@
         "registry/shell-mount.ts": "e625fc939050377715debc1d556a3518c3f7076a1c6a3f79277756d52ebcbda0",
         "registry/shell-routes.ts": "6e293503761e41a8e85a8b0a78c009128b886d276e1cbbca69266cc53b6d74e7",
         "registry/shell-settings.ts": "f2fe774d5609d74f1448a15bf80bf8cc36cb2c2f3c191f1a51861c6af06ef601",
-        "registry/sidebar.ts": "86765e8abf2c8592787a27c8c8d8f74e0ef88e86612cd388c98904b0c01d6ad9",
+        "registry/sidebar.ts": "d2c4dad267addd4da2de3c6c63518feee322cbea0560f9cecfd983e5f65c35bd",
         "registry/source-maps.ts": "38cb3766ea108c6b6119381f24c1a38d7201c866809d2a8f43eba86a08c8b9af",
         "registry/staging-release.ts": "fac3cfdf34701bfa380eeb5317ba9a7496fde2f68af1640dfcf6dde7b17cf6c4",
         "registry/statistics-consent.ts": "b84d9f869ce5c405aba6b850aff6d81696844f45720585d37bbe620193dd2075",

@@ -1,11 +1,12 @@
 import { studioMotion } from "../../../../registry/studio.ts";
-import { studioDestinations } from "../../../../registry/studio-sidebar.ts";
-import { StudioTasks } from "./StudioTasks.tsx";
+import { studioDestinations, taskOwner } from "../../../../registry/studio-sidebar.ts";
+import { useStudioTasks } from "./StudioTasks.tsx";
 import { useSyncExternalStore } from "react";
 import { Sidebar } from "@opendesignai/sidebar";
 import type { SidebarSettings } from "../../../../registry/sidebar.ts";
 import { readPreference } from "../storage/preference.ts";
-import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
+import { sidebarTarget, showUpgrade } from "./sidebar-target.ts";
+import { useShell, useShellLanguage } from "./context.ts";
 import { CampaignText, PricingEntry } from "./Campaigns.tsx";
 import { MotionAccountPreferences } from "./MotionAccountPreferences.tsx";
 import { ShellLink } from "./ShellLink.tsx";
@@ -13,17 +14,31 @@ import { SessionControls } from "./SessionControls.tsx";
 
 function AccountMenu({ close }: { close: () => void }) {
   const { t } = useShellLanguage();
+  const { studio, sidebar, models } = useShell();
+  const site = !studio || !!sidebar?.items.explore;
   return (
     <>
-      <ShellLink to="/settings/account" onNavigate={close}>
-        {t("Account")}
-      </ShellLink>
-      <ShellLink to="/settings/subscription" onNavigate={close}>
-        {t("Subscription & usage")}
-      </ShellLink>
-      <ShellLink to="/settings" onNavigate={close}>
-        {t("Settings")}
-      </ShellLink>
+      {site && (
+        <>
+          <ShellLink to="/settings/account" onNavigate={close}>
+            {t("Account")}
+          </ShellLink>
+          <ShellLink to="/settings/subscription" onNavigate={close}>
+            {t("Subscription & usage")}
+          </ShellLink>
+          <ShellLink to="/settings" onNavigate={close}>
+            {t("Settings")}
+          </ShellLink>
+          {models.configured && (
+            <ShellLink to={studio ? "/settings/providers" : "/settings/models"} onNavigate={close}>
+              {t("Models")}
+            </ShellLink>
+          )}
+          <ShellLink to="/settings/help" onNavigate={close}>
+            {t("Help")}
+          </ShellLink>
+        </>
+      )}
       <MotionAccountPreferences onDone={close} />
       <SessionControls />
     </>
@@ -35,11 +50,25 @@ function includes(base: string, path: string) {
 }
 
 export default function SidebarFrame({ settings }: { settings: SidebarSettings }) {
-  const { studio, products, session, storage, links, campaigns, navigation, openCampaignCheckout } =
-    useShell();
+  const {
+    history,
+    trackShell,
+    studio,
+    products,
+    session,
+    storage,
+    links,
+    campaigns,
+    navigation,
+    openCampaignCheckout,
+  } = useShell();
   const { locale, t } = useShellLanguage();
-  const pathname = useBrowserPathname();
-  const { account, busy, loading } = useSyncExternalStore(session.subscribe, session.snapshot);
+  const current = new URL(useSyncExternalStore(history.subscribe, history.href), location.origin);
+  const { pathname } = current;
+  const { account, busy, loading, billing, billingInterval, appUserId } = useSyncExternalStore(
+    session.subscribe,
+    session.snapshot,
+  );
   const badge = useSyncExternalStore(campaigns.subscribe, campaigns.snapshot)["shell.pricingBadge"];
   const entries = Object.entries(settings.items).filter(([key, to]) =>
     studio === studioMotion.studio
@@ -54,11 +83,17 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
     | undefined;
   const external = Object.fromEntries(
     ["github", "feedback", "community", "nano", "wan"].flatMap((key) => {
-      const url = links[key + locale.replace("-", "")] ?? links[key];
+      const url =
+        links[key + locale.replace("-", "")] ??
+        (key === "community" && locale === "zh-CN" ? undefined : links[key]);
       return url?.startsWith("https://") ? [[key, url]] : [];
     }),
   );
-  const pricing = links.pricing;
+  const pricing =
+    (!studio || items.explore) &&
+    showUpgrade(billing.available ? billing.plan : undefined, billingInterval)
+      ? links.pricing
+      : undefined;
   const cta = badge?.copy["sidebar.cta"];
   const action =
     pricing &&
@@ -94,6 +129,11 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
       <PricingEntry pricing={pricing} badge={badge} />
     ));
   const signedIn = account.state === "signed-in";
+  const owner =
+    settings.tasks && signedIn && studio === studioMotion.studio && appUserId && account.workspace
+      ? taskOwner(appUserId, account.workspace.id)
+      : undefined;
+  const tasks = useStudioTasks(owner, settings.externalTasks === true, !!items.gameStudio);
   const perks = badge
     ? ["sidebar.first", "sidebar.second", "sidebar.third"].flatMap((key) => {
         const text = badge.copy[key];
@@ -105,7 +145,32 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
       locale={locale}
       Link={ShellLink}
       current={active}
-      home={studio ? "/" : (items.explore ?? "/")}
+      home={items.explore ?? items.motionStudio ?? items.designStudio ?? "/"}
+      resolve={(key, path, layout) => sidebarTarget(key, path, layout, current)}
+      onSelect={({ key, trigger, nav_layout }) => {
+        const element =
+          key === "explore"
+            ? "nav_explore"
+            : ["image", "video", "audio", "threeD"].includes(key)
+              ? "nav_media"
+              : key === "mcp"
+                ? "nav_mcp"
+                : key.endsWith("Studio") ||
+                    ["cinema", "shorts", "marketing", "explainer"].includes(key)
+                  ? "nav_studio"
+                  : "nav_menu";
+        void trackShell({
+          event: "ui_click",
+          properties: {
+            page_name: "studio",
+            area: "creative_nav",
+            element,
+            nav_layout,
+            nav_target: key.replace(/Studio$/u, "").toLowerCase(),
+            interaction_method: trigger,
+          },
+        });
+      }}
       items={items}
       links={external}
       preferences={{
@@ -119,12 +184,16 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
             .catch(() => console.warn("[od-shell] Could not save sidebar preference"));
         },
       }}
+      results={tasks.rows}
       tasks={
-        settings.tasks && signedIn && studio === studioMotion.studio
-          ? StudioTasks
-          : settings.tasks && !signedIn
-            ? null
-            : undefined
+        !settings.tasks || tasks.denied || (signedIn && !owner) ? undefined : !signedIn ||
+          tasks.rows ? null : tasks.loaded ? (
+          <button type="button" className="od-side-row" onClick={tasks.retry}>
+            {t("Retry")}
+          </button>
+        ) : (
+          <p role="status">{t("Loading…")}</p>
+        )
       }
       account={{
         menu: AccountMenu,

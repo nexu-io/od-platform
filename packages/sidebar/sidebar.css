@@ -491,6 +491,14 @@
     }
   }
 
+  .od-side-hot[data-tag="Top"] {
+    color: #9f89ff;
+    background: #9470ff20;
+  }
+  .od-side[inert] {
+    transform: translateX(-100%);
+    visibility: hidden;
+  }
   @media (prefers-reduced-motion: no-preference) {
     .od-side-drawer[open] {
       animation: od-side-enter 240ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -499,7 +507,9 @@
       animation: od-side-bar-enter 220ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     .od-frame:has(> .od-side) > .od-side {
-      animation: od-side-enter 260ms cubic-bezier(0.22, 1, 0.36, 1);
+      transition:
+        transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        visibility 260ms;
     }
   }
   @keyframes od-side-enter {

@@ -21,7 +21,7 @@
     "start": "Get started",
     "account": "Account menu",
     "feedback": "Share feedback",
-    "search": "Search workspace",
+    "search": "Search menus and tasks",
     "open": "Open sidebar",
     "close": "Collapse sidebar",
     "navigation": "Application navigation",
@@ -29,7 +29,11 @@
     "collapse": "Collapse",
     "expand": "Expand",
     "plan": "Upgrade Plan",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "Cinema Studio",
+    "shorts": "Shorts Studio",
+    "marketing": "Marketing Studio",
+    "explainer": "Explainer Studio"
   },
   "zh-CN": {
     "create": "创作",
@@ -53,7 +57,7 @@
     "start": "开始使用",
     "account": "账户菜单",
     "feedback": "反馈与建议",
-    "search": "搜索工作区",
+    "search": "搜索菜单和任务",
     "open": "展开侧栏",
     "close": "收起侧边栏",
     "navigation": "应用导航",
@@ -61,7 +65,11 @@
     "collapse": "收起",
     "expand": "展开",
     "plan": "升级会员",
-    "community": "Feishu"
+    "community": "Feishu",
+    "cinema": "影视工作室",
+    "shorts": "短视频工作室",
+    "marketing": "营销工作室",
+    "explainer": "讲解视频工作室"
   },
   "ja": {
     "create": "作成",
@@ -85,7 +93,7 @@
     "start": "はじめる",
     "account": "アカウントメニュー",
     "feedback": "フィードバック",
-    "search": "ワークスペースを検索",
+    "search": "メニューとタスクを検索",
     "open": "サイドバーを開く",
     "close": "サイドバーを閉じる",
     "navigation": "アプリのナビゲーション",
@@ -93,7 +101,11 @@
     "collapse": "折りたたむ",
     "expand": "展開",
     "plan": "プランをアップグレード",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "シネマスタジオ",
+    "shorts": "ショート動画スタジオ",
+    "marketing": "マーケティングスタジオ",
+    "explainer": "解説動画スタジオ"
   },
   "ko": {
     "create": "제작",
@@ -117,7 +129,7 @@
     "start": "시작하기",
     "account": "계정 메뉴",
     "feedback": "피드백 보내기",
-    "search": "작업 공간 검색",
+    "search": "메뉴와 작업 검색",
     "open": "사이드바 열기",
     "close": "사이드바 접기",
     "navigation": "앱 탐색",
@@ -125,7 +137,11 @@
     "collapse": "접기",
     "expand": "펼치기",
     "plan": "멤버십 업그레이드",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "시네마 스튜디오",
+    "shorts": "숏폼 동영상 스튜디오",
+    "marketing": "마케팅 스튜디오",
+    "explainer": "설명 영상 스튜디오"
   },
   "de": {
     "create": "Erstellen",
@@ -149,7 +165,7 @@
     "start": "Loslegen",
     "account": "Kontomenü",
     "feedback": "Feedback geben",
-    "search": "Arbeitsbereich durchsuchen",
+    "search": "Menüs und Aufgaben durchsuchen",
     "open": "Seitenleiste öffnen",
     "close": "Seitenleiste einklappen",
     "navigation": "App-Navigation",
@@ -157,7 +173,11 @@
     "collapse": "Einklappen",
     "expand": "Erweitern",
     "plan": "Abo upgraden",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "Filmstudio",
+    "shorts": "Studio für Kurzvideos",
+    "marketing": "Marketingstudio",
+    "explainer": "Studio für Erklärvideos"
   },
   "fr": {
     "create": "Créer",
@@ -181,7 +201,7 @@
     "start": "Commencer",
     "account": "Menu du compte",
     "feedback": "Envoyer des commentaires",
-    "search": "Rechercher dans l’espace de travail",
+    "search": "Rechercher des menus et des tâches",
     "open": "Ouvrir la barre latérale",
     "close": "Réduire la barre latérale",
     "navigation": "Navigation",
@@ -189,7 +209,11 @@
     "collapse": "Réduire",
     "expand": "Développer",
     "plan": "Passer au forfait supérieur",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "Studio cinéma",
+    "shorts": "Studio de vidéos courtes",
+    "marketing": "Studio marketing",
+    "explainer": "Studio de vidéos explicatives"
   },
   "ru": {
     "create": "Создать",
@@ -213,7 +237,7 @@
     "start": "Начать",
     "account": "Меню аккаунта",
     "feedback": "Оставить отзыв",
-    "search": "Поиск по рабочей области",
+    "search": "Поиск меню и задач",
     "open": "Открыть боковую панель",
     "close": "Свернуть боковую панель",
     "navigation": "Навигация",
@@ -221,7 +245,11 @@
     "collapse": "Свернуть",
     "expand": "Развернуть",
     "plan": "Улучшить тариф",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "Киностудия",
+    "shorts": "Студия коротких видео",
+    "marketing": "Студия маркетинга",
+    "explainer": "Студия объясняющих видео"
   },
   "es": {
     "create": "Crear",
@@ -245,7 +273,7 @@
     "start": "Empezar",
     "account": "Menú de cuenta",
     "feedback": "Enviar comentarios",
-    "search": "Buscar en el espacio de trabajo",
+    "search": "Buscar menús y tareas",
     "open": "Abrir barra lateral",
     "close": "Contraer barra lateral",
     "navigation": "Navegación",
@@ -253,7 +281,11 @@
     "collapse": "Contraer",
     "expand": "Expandir",
     "plan": "Mejorar plan",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "Estudio de cine",
+    "shorts": "Estudio de vídeos cortos",
+    "marketing": "Estudio de marketing",
+    "explainer": "Estudio de vídeos explicativos"
   },
   "pt-BR": {
     "create": "Criar",
@@ -277,7 +309,7 @@
     "start": "Começar",
     "account": "Menu da conta",
     "feedback": "Enviar feedback",
-    "search": "Pesquisar no espaço de trabalho",
+    "search": "Buscar menus e tarefas",
     "open": "Abrir barra lateral",
     "close": "Recolher barra lateral",
     "navigation": "Navegação",
@@ -285,7 +317,11 @@
     "collapse": "Recolher",
     "expand": "Expandir",
     "plan": "Fazer upgrade",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "Estúdio de cinema",
+    "shorts": "Estúdio de vídeos curtos",
+    "marketing": "Estúdio de marketing",
+    "explainer": "Estúdio de vídeos explicativos"
   },
   "it": {
     "create": "Crea",
@@ -309,7 +345,7 @@
     "start": "Inizia",
     "account": "Menu account",
     "feedback": "Invia feedback",
-    "search": "Cerca nello spazio di lavoro",
+    "search": "Cerca menu e attività",
     "open": "Apri barra laterale",
     "close": "Comprimi barra laterale",
     "navigation": "Navigazione",
@@ -317,7 +353,11 @@
     "collapse": "Comprimi",
     "expand": "Espandi",
     "plan": "Aggiorna piano",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "Studio cinematografico",
+    "shorts": "Studio per video brevi",
+    "marketing": "Studio di marketing",
+    "explainer": "Studio per video esplicativi"
   },
   "tr": {
     "create": "Oluştur",
@@ -341,7 +381,7 @@
     "start": "Başla",
     "account": "Hesap menüsü",
     "feedback": "Geri bildirim gönder",
-    "search": "Çalışma alanında ara",
+    "search": "Menü ve görevlerde ara",
     "open": "Kenar çubuğunu aç",
     "close": "Kenar çubuğunu daralt",
     "navigation": "Uygulama gezintisi",
@@ -349,6 +389,10 @@
     "collapse": "Daralt",
     "expand": "Genişlet",
     "plan": "Planı Yükselt",
-    "community": "Discord"
+    "community": "Discord",
+    "cinema": "Sinema Stüdyosu",
+    "shorts": "Kısa Video Stüdyosu",
+    "marketing": "Pazarlama Stüdyosu",
+    "explainer": "Açıklayıcı Video Stüdyosu"
   }
 }

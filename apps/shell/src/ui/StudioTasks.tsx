@@ -1,98 +1,73 @@
-import { requestService } from "../service.ts";
+import { requestService, readResponse } from "../service.ts";
 import { useEffect, useState } from "react";
-import { studioGame, studioRoot } from "../../../../registry/studio.ts";
-import studioMenu from "../../../../registry/studio-sidebar.json" with { type: "json" };
-import { studioTasks } from "../../../../registry/studio-sidebar.ts";
-import { ShellLink } from "./ShellLink.tsx";
-import { useShellLanguage } from "./context.ts";
-
-type Task = { to: string; title: string; updatedAt: number; pinned: boolean };
-
-function task(entry: unknown, game: boolean): Task[] {
-  if (!entry || typeof entry !== "object") return [];
-  const row = entry as Record<string, unknown>;
-  const id = game ? row.projectId : row.id;
-  if (
-    (game && row.studio !== studioGame.studio) ||
-    typeof id !== "string" ||
-    !/^[\w~-]+$/u.test(id) ||
-    typeof row.title !== "string" ||
-    (!game && row.title.startsWith(studioMenu.silentPublishTitle)) ||
-    typeof row.updatedAt !== "number"
-  )
-    return [];
-  return [
-    {
-      to: game ? studioGame.home + "?game=" + id : studioRoot + "/agent/" + id,
-      title: row.title || id,
-      updatedAt: row.updatedAt,
-      pinned: !game && row.pinned === true,
-    },
-  ];
-}
-
-async function loadTasks(signal: AbortSignal) {
-  const response = await requestService(studioTasks, { signal });
-  if (!response?.ok) throw new Error("Task list unavailable");
-  const data: unknown = await response.json();
-  if (
-    !data ||
-    typeof data !== "object" ||
-    !("conversations" in data) ||
-    !Array.isArray(data.conversations)
-  )
-    throw new Error("Invalid task list");
-  const external =
-    "externalTasks" in data && Array.isArray(data.externalTasks) ? data.externalTasks : [];
-  return [
-    ...data.conversations.flatMap((entry: unknown) => task(entry, false)),
-    ...external.flatMap((entry: unknown) => task(entry, true)),
-  ].toSorted((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
-}
-
-export function StudioTasks({ close, empty }: { close: () => void; empty: string }) {
-  const { t } = useShellLanguage();
-  const [rows, setRows] = useState<Task[] | null>();
+import { studioTasks, studioOwnerHeader } from "../../../../registry/studio-sidebar.ts";
+import { taskRows, type Task } from "./task-rows.ts";
+type Result = { owner: string; rows?: Task[] | undefined; denied?: boolean };
+export function useStudioTasks(owner: string | undefined, externalTasks: boolean, game: boolean) {
+  const [result, setResult] = useState<Result>();
   const [attempt, retry] = useState(0);
   useEffect(() => {
+    if (!owner) return;
     const controller = new AbortController();
-    const refresh = () => {
-      if (document.visibilityState !== "visible") return;
-      void loadTasks(controller.signal).then(
-        (tasks) => {
-          if (!controller.signal.aborted) setRows(tasks);
-        },
-        () => {
-          if (!controller.signal.aborted) setRows(null);
-        },
-      );
+    let timer: number | undefined;
+    let lastFocus = -Infinity;
+    let busy = false;
+    let polling = false;
+    const refresh = async () => {
+      if (busy) return;
+      if (document.visibilityState !== "visible") {
+        timer = undefined;
+        return;
+      }
+      busy = true;
+      window.clearTimeout(timer);
+      const response = await requestService(studioTasks, {
+        signal: controller.signal,
+        headers: { [studioOwnerHeader]: owner },
+      });
+      const rows = response?.ok
+        ? taskRows(await readResponse(response), externalTasks, game)
+        : undefined;
+      if (controller.signal.aborted) return;
+      busy = false;
+      if (response && [400, 401, 403, 404, 503].includes(response.status)) {
+        polling = false;
+        setResult({ owner, denied: true });
+      } else if (rows) {
+        polling = rows.some((row) => row.running);
+        setResult({ owner, rows });
+      } else {
+        setResult((previous) =>
+          previous?.owner === owner && previous.rows ? previous : { owner },
+        );
+      }
+      timer = window.setTimeout(() => void refresh(), polling ? 2000 : 60000);
     };
-    refresh();
-    const interval = window.setInterval(refresh, 60000);
+    const focus = () => {
+      if (document.visibilityState !== "visible" || busy) return;
+      const remaining = 5000 - (performance.now() - lastFocus);
+      if (remaining > 0) {
+        if (timer === undefined) timer = window.setTimeout(() => void refresh(), remaining);
+        return;
+      }
+      lastFocus = performance.now();
+      void refresh();
+    };
+    void refresh();
+    window.addEventListener("focus", focus);
+    document.addEventListener("visibilitychange", focus);
     return () => {
       controller.abort();
-      window.clearInterval(interval);
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", focus);
+      document.removeEventListener("visibilitychange", focus);
     };
-  }, [attempt]);
-  if (rows === undefined) return <p role="status">{t("Loading…")}</p>;
-  if (!rows)
-    return (
-      <button
-        type="button"
-        className="od-side-row"
-        onClick={() => {
-          setRows(undefined);
-          retry(attempt + 1);
-        }}
-      >
-        {t("Retry")}
-      </button>
-    );
-  if (!rows.length) return <p>{empty}</p>;
-  return rows.map((row) => (
-    <ShellLink to={row.to} key={row.to} className="od-side-row" onNavigate={close}>
-      {row.pinned && <span aria-hidden="true">★</span>}
-      <span className="od-side-label">{row.title}</span>
-    </ShellLink>
-  ));
+  }, [owner, externalTasks, game, attempt]);
+  const visible = owner && result?.owner === owner ? result : undefined;
+  return {
+    rows: visible?.rows,
+    denied: visible?.denied,
+    loaded: !!visible,
+    retry: () => retry(attempt + 1),
+  };
 }

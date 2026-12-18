@@ -1,3 +1,4 @@
+import { studioTasks, studioOwnerHeader, taskOwner } from "../../../registry/studio-sidebar.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { studioOrigin, studioGame, studioMotion } from "../../../registry/studio.ts";
 import { overlay } from "../../../registry/game-test-overlay.ts";
@@ -284,14 +285,14 @@ it("keeps the Motion backend path and drops credentials from public assets", asy
   expect(send.mock.lastCall?.[0].headers.has("cookie")).toBe(false);
 });
 
-function identity() {
+function identity(appUserId = "a", externalWorkspaceId = "shared") {
   return Response.json({
     authenticated: true,
     authMode: "oidc",
     authMethod: "session_cookie",
-    user: { id: "me", appUserId: "a" },
+    user: { id: "me", appUserId },
     activeWorkspaceId: "ws",
-    workspaces: [{ id: "ws", externalWorkspaceId: "shared" }],
+    workspaces: [{ id: "ws", externalWorkspaceId }],
   });
 }
 
@@ -977,31 +978,87 @@ it("permits anonymous Game trials and play counts only under Studio's guest poli
   expect((await post("demo/reaction")).status).toBe(401);
 });
 
-it("exposes only the Studio Motion task list and exact Library and 3D pages", async () => {
+it("checks both owners before and after reading private Studio tasks", async () => {
   enable();
-  const send = vi.fn<(request: Request) => Promise<Response>>(
-    async (request: Request) => new Response(request.url),
-  );
+  let account = "a",
+    workspace = "shared",
+    switched = false,
+    reads = 0;
   using fixture = await productionFixture(flags, {
     registry: { products: [] },
     deployment: "prod",
-    fetch: send,
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      const motion = url.origin === services.motion;
+      expect(request.headers.get("cookie")).toBe(motion ? "omm_session=motion" : "om_session=game");
+      expect(request.headers.has("authorization")).toBe(false);
+      expect(request.headers.has(studioOwnerHeader)).toBe(false);
+      if (url.pathname === "/auth/me") return motion ? identity() : identity(account, workspace);
+      expect(url.href).toBe(services.service + "/cloud-api/super-agent/chats");
+      reads++;
+      if (switched) workspace = "changed";
+      return Response.json({
+        conversations: [{ title: "private" }],
+        externalTasks: [{ title: "external" }],
+      });
+    },
   });
-  const list = "/studio/_api/site/cloud-api/super-agent/chats";
+  const read = (jar = cookie, owner = taskOwner("a", "ws")) =>
+    fixture.read(studioTasks, {
+      ...headers(studioTasks),
+      cookie: jar,
+      [studioOwnerHeader]: owner,
+      authorization: "ignored",
+    });
+  for (const jar of ["", "om_session=game", "omm_session=motion"])
+    expect((await read(jar)).status).toBe(401);
+  expect((await read(cookie, taskOwner("other", "ws"))).status).toBe(403);
+  account = "other";
+  expect((await read()).status).toBe(403);
+  account = "a";
+  workspace = "other";
+  expect((await read()).status).toBe(403);
+  workspace = "";
+  expect((await read()).status).toBe(403);
+  expect(reads).toBe(0);
+  workspace = "shared";
+  const result = await read();
+  expect(result.headers["cache-control"]).toContain("no-store");
+  expect(JSON.parse(result.body)).toEqual({ conversations: [{ title: "private" }] });
+  switched = true;
+  const mismatch = await read();
+  expect(mismatch.status).toBe(403);
+  expect(mismatch.body).not.toContain("private");
+  expect(reads).toBe(2);
+});
+
+it("allows exact sidebar HTML pages and rejects task writes, queries and aliases", async () => {
+  enable();
+  using fixture = await productionFixture(flags, {
+    registry: { products: [] },
+    deployment: "prod",
+    fetch: async (request) => new Response(request.url),
+  });
   const read = (path: string, method = "GET", accept = "text/html") =>
     fixture.read(path, { ...headers(path), cookie, origin: studioOrigin, accept }, method);
-  const tasks = await read(list);
-  expect(tasks.body).toBe(services.service + "/cloud-api/super-agent/chats");
-  expect(tasks.headers["cache-control"]).toContain("no-store");
-  expect(send.mock.calls[0]![0].headers.get("cookie")).toBe("om_session=game");
-  for (const path of ["/assets", "/studios/3d"]) {
+  for (const path of [
+    "/assets",
+    "/studios/3d",
+    "/studios/shorts",
+    "/studios/marketing",
+    "/studios/explainer",
+  ]) {
     expect((await read("/studio" + path)).body).toBe(services.service + path);
     expect((await read("/studio" + path, "GET", "image/png")).status).toBe(404);
     expect((await read("/studio" + path + "/app.js")).status).toBe(404);
   }
-  for (const target of [list + "/abc", list + "?id=one", list + "/"])
+  for (const target of [
+    studioTasks + "/abc",
+    studioTasks + "?id=one",
+    studioTasks + "/",
+    "/studio/_api/site/cloud-api/super-agent/chats",
+  ])
     expect((await read(target)).status).toBe(404);
-  for (const method of ["POST", "DELETE", "PATCH"])
-    expect((await read(list, method)).status).toBe(404);
-  expect(send).toHaveBeenCalledTimes(3);
+  for (const method of ["POST", "DELETE", "PATCH", "HEAD"])
+    expect((await read(studioTasks, method)).status).toBe(404);
 });

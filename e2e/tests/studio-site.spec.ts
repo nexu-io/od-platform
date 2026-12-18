@@ -1,4 +1,5 @@
 import { expect, test, type Route } from "@playwright/test";
+import { studioTasks } from "../../registry/studio-sidebar.ts";
 import { studioOrigin, studioGame, studioMotion } from "../../registry/studio.ts";
 
 import { storeValues } from "./helpers.ts";
@@ -12,6 +13,17 @@ for (const app of [studioMotion, studioGame]) {
     let omitInline = false;
     let listUnavailable = app === studioMotion;
     await page.context().addCookies([
+      ...(app === studioMotion
+        ? [
+            {
+              name: "om_session",
+              value: "local",
+              domain: "open-design.ai",
+              path: "/studio",
+              secure: true,
+            },
+          ]
+        : []),
       {
         name: app === studioGame ? "om_session" : "omm_session",
         value: "local",
@@ -24,9 +36,9 @@ for (const app of [studioMotion, studioGame]) {
       const url = new URL(route.request().url());
       if (url.origin !== studioOrigin) return route.abort();
       requests.push(url.pathname);
-      if (listUnavailable && url.pathname === "/studio/_api/site/cloud-api/super-agent/chats") {
+      if (listUnavailable && url.pathname === studioTasks) {
         listUnavailable = false;
-        return route.fulfill({ status: 503 });
+        return route.fulfill({ status: 502 });
       }
       const reply = await localResponse(route, url, baseURL!);
       if (omitInline && route.request().resourceType() === "document") {
@@ -60,7 +72,11 @@ for (const app of [studioMotion, studioGame]) {
       await side.locator(".od-side-user").click();
       await expect(side.locator(".od-side-panel .od-account-name")).toHaveText("Local");
       await page.keyboard.press("Escape");
-      await expect(side.getByText("Playable")).toBeVisible();
+      await expect(side.getByText("Playable")).toHaveCount(0);
+      await side.locator(".od-side-head button").first().click();
+      await page.getByRole("searchbox").fill("draft");
+      await expect(page.getByRole("dialog").getByText("Studio draft")).toBeVisible();
+      await page.getByRole("dialog").getByRole("button").click();
     } else await expect(side).toHaveCount(0);
     const link = page.getByRole("link", { name: "Editor", exact: true });
     await expect(link).toHaveAttribute("href", app.mountBase + "/editor");
@@ -80,12 +96,18 @@ for (const app of [studioMotion, studioGame]) {
         explore: "/studio/explore",
         library: "/studio/assets",
         gameStudio: "/studio/game/",
-        designStudio: "/studio/design",
+        designStudio: "/studio/agent",
         image: "/studio/create/text-to-image",
         video: "/studio/create/text-to-video",
       })) {
         const target = new URL((await side.locator(".od-side-" + item).getAttribute("href"))!);
         expect(target.origin + target.pathname).toBe(studioOrigin + path);
+        if (["explore", "image", "video"].includes(item))
+          expect(target.searchParams.get("entry")).toBe("workspace");
+        if (item === "designStudio") {
+          expect(target.searchParams.get("mode")).toBe("design");
+          expect(target.searchParams.get("scene")).toBe("prototype");
+        }
         expect(target.searchParams.getAll("returnTo")).toEqual([deep]);
       }
       await page.setViewportSize({ width: 390, height: 844 });
@@ -93,9 +115,12 @@ for (const app of [studioMotion, studioGame]) {
       const drawer = page.locator(".od-side-drawer");
       await drawer.locator("button[aria-expanded]").first().click();
       await expect(drawer.locator(".od-side-motionStudio")).toHaveAttribute("aria-current", "page");
+      await expect(drawer.locator(".od-side-designStudio")).toHaveCount(0);
+      await expect(drawer.locator(".od-side-studios .od-side-row")).toHaveCount(6);
+      await expect(drawer.locator(".od-side-motionStudio")).toContainText("Top");
       await drawer.locator(".od-side-motionStudio").click();
       await expect(drawer).toBeHidden();
-      await expect(fixture.locator("pre")).toHaveText(app.home);
+      await expect(fixture.locator("pre")).toHaveText(app.home + "?mode=motion");
     }
     expect(requests).toContain(app.serviceBase + "/__od/registry");
     expect(
@@ -109,7 +134,7 @@ for (const app of [studioMotion, studioGame]) {
     expect(
       requests.filter(
         (path) =>
-          !(motion && path === "/studio/_api/site/cloud-api/super-agent/chats") &&
+          !(motion && path === studioTasks) &&
           !path.startsWith(app.mountBase + "/") &&
           !path.startsWith(app.shellAssetPrefix + "/") &&
           !path.startsWith(app.serviceBase + "/"),
@@ -190,4 +215,90 @@ for (const scenario of ["guest", "cooldown", "silent login"]) {
     }
     await expect(page.locator(".od-account-name")).toHaveText("Local");
   });
+}
+
+for (const forward of [true, false]) {
+  test(
+    "protects private history and available exits with forwarding " + forward,
+    async ({ page, baseURL }) => {
+      await page.context().addCookies([
+        {
+          name: "om_session",
+          value: "local",
+          domain: "open-design.ai",
+          path: "/studio",
+          secure: true,
+        },
+        {
+          name: "omm_session",
+          value: "local",
+          domain: "open-design.ai",
+          path: studioMotion.serviceBase,
+          secure: true,
+        },
+      ]);
+      let reads = 0;
+      await page.route("**/*", async (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== studioOrigin) return route.abort();
+        if (url.pathname === studioTasks) {
+          reads++;
+          if (reads === 1)
+            return route.fulfill({
+              json: {
+                conversations: [
+                  { id: "active", title: "Active draft", state: "running", updatedAt: 1 },
+                ],
+              },
+            });
+          if (reads === 2) return route.fulfill({ status: 502 });
+          if (reads === 3)
+            return route.fulfill({
+              json: { conversations: [{ id: "active", title: "Completed draft", updatedAt: 2 }] },
+            });
+          return route.fulfill({ status: 403 });
+        }
+        const response = await localResponse(route, url, baseURL!);
+        if (!forward && route.request().resourceType() === "document") {
+          const body = (await response.text()).replace('id="od-public-registry"', 'id="omitted"');
+          return route.fulfill({ response, body });
+        }
+        if (!forward && url.pathname.endsWith("/__od/registry")) {
+          const config = await response.json();
+          config.sidebar = {
+            frames: [studioMotion.studio],
+            items: { motionStudio: studioMotion.mountBase },
+          };
+          return route.fulfill({ json: config });
+        }
+        return route.fulfill({ response });
+      });
+      await page.goto(studioOrigin + studioMotion.home + "editor");
+      const side = page.locator(".od-side");
+      await expect(side).toBeVisible();
+      if (!forward) {
+        await expect(side.locator(".od-side-offer")).toHaveCount(0);
+        await side.locator(".od-side-user").click();
+        await expect(side.locator(".od-side-panel a")).toHaveCount(0);
+        await expect(side.locator(".od-account-name")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await side.locator(".od-side-home").click();
+        await expect(page).toHaveURL(studioOrigin + studioMotion.home);
+        expect(reads).toBe(0);
+        return;
+      }
+      await expect(side.getByText("Active draft")).toBeVisible();
+      await page.locator("body").dispatchEvent("focus", { bubbles: true });
+      await expect.poll(() => reads).toBe(2);
+      await expect(side.getByText("Active draft")).toBeVisible();
+      await page.locator("body").dispatchEvent("visibilitychange", { bubbles: true });
+      await expect(side.getByText("Completed draft")).toBeVisible();
+      expect(reads).toBe(3);
+      await page.clock.install();
+      await page.clock.fastForward(6000);
+      await page.locator("body").dispatchEvent("focus", { bubbles: true });
+      await expect(side.getByText("Completed draft")).toHaveCount(0);
+      expect(reads).toBe(4);
+    },
+  );
 }

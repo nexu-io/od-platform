@@ -1,4 +1,5 @@
 import { gameComplete, gameSync, studioRedirects } from "./studio-redirect.ts";
+import { studioTaskList } from "./studio-tasks.ts";
 import { studioDestinations, studioTasks } from "../../../registry/studio-sidebar.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { proxy } from "hono/proxy";
@@ -128,6 +129,8 @@ function route(
   site: ProductionSite,
 ): Route | undefined {
   const read = method === "GET" || method === "HEAD";
+  if (path === studioTasks)
+    return site.motion && site.forward && method === "GET" ? { target: "site", path } : undefined;
   for (const app of [studioMotion, studioGame]) {
     const target = app.studio;
     const enabled = site[target];
@@ -190,15 +193,17 @@ function route(
   if (read && html && path.startsWith(studioRoot + "/") && editorId.test(editor) && site.game)
     return { target: "game", path: studioGame.mountBase + editor, alias: true };
   if (!site.forward) return;
-  if (path === studioTasks)
-    return site.motion && method === "GET"
-      ? { target: "site", path: path.slice(siteApi.length) }
-      : undefined;
   if (
     read &&
     html &&
     site.motion &&
-    (path === studioDestinations.library || path === studioDestinations.threeD)
+    [
+      studioDestinations.library,
+      studioDestinations.threeD,
+      studioDestinations.shorts,
+      studioDestinations.marketing,
+      studioDestinations.explainer,
+    ].includes(path)
   )
     return { target: "site", path: editor };
   if (within(path, siteApi)) {
@@ -471,6 +476,8 @@ export function studioHandler(
       request.headers.delete("cookie");
       request.headers.delete("authorization");
     }
+    if (path === studioTasks)
+      return client.run(ip, () => studioTaskList(request, services, scoped.fetch!));
     const jar = laneCookies(request.headers, target === MOTION_PRODUCT);
     if (!jar) return failure(400);
     const state =

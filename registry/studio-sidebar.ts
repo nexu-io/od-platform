@@ -1,9 +1,13 @@
 import { GAME_PRODUCT } from "./game-routing.ts";
 import { MOTION_PRODUCT } from "./motion-delivery.ts";
 import type { SidebarSettings } from "./sidebar.ts";
-import { studioApi, studioGame, studioHref, studioMotion } from "./studio.ts";
+import { studioGame, studioHref, studioMotion } from "./studio.ts";
 
-export const studioTasks = studioApi + "/site/cloud-api/super-agent/chats";
+export const studioTasks = studioMotion.serviceBase + "/sidebar/tasks";
+export const taskPath = "/cloud-api/super-agent/chats";
+export const studioOwnerHeader = "x-od-sidebar-owner";
+export const taskOwner = (account: string, workspace: string) =>
+  encodeURIComponent(JSON.stringify([account, workspace]));
 const sitePage = (path: string) => studioHref(path, GAME_PRODUCT);
 export const studioDestinations = {
   create: sitePage("/agent"),
@@ -11,7 +15,11 @@ export const studioDestinations = {
   library: sitePage("/assets"),
   gameStudio: studioGame.mountBase,
   motionStudio: studioMotion.mountBase,
-  designStudio: sitePage("/design"),
+  designStudio: sitePage("/agent"),
+  cinema: sitePage("/cinema"),
+  shorts: sitePage("/studios/shorts"),
+  marketing: sitePage("/studios/marketing"),
+  explainer: sitePage("/studios/explainer"),
   image: sitePage("/create/text-to-image"),
   video: sitePage("/create/text-to-video"),
   audio: sitePage("/audio/music"),
@@ -21,10 +29,14 @@ export const studioDestinations = {
 };
 
 export function studioSidebar(site: { game: boolean; forward: boolean }): SidebarSettings {
-  const { gameStudio, motionStudio } = studioDestinations;
+  const { gameStudio, ...pages } = studioDestinations;
   return {
     frames: [MOTION_PRODUCT],
-    items: site.forward ? studioDestinations : { motionStudio, ...(site.game && { gameStudio }) },
+    items: {
+      ...(site.forward ? pages : { motionStudio: pages.motionStudio }),
+      ...(site.game && { gameStudio }),
+    },
+    externalTasks: false,
     tasks: site.forward,
   };
 }
