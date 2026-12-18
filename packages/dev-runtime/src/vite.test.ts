@@ -1,9 +1,12 @@
 import { realpathSync, writeFileSync } from "node:fs";
+import { get } from "node:http";
+import { text } from "node:stream/consumers";
 import { join } from "node:path";
 import { createLogger, createServer } from "vite";
 import { expect, test, vi } from "vitest";
 import manifest from "../../../fixtures/product-alpha/open-design.json" with { type: "json" };
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
+import { createLocalDesignKey } from "./index.ts";
 import { odDevShell } from "./vite.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => ({
@@ -12,14 +15,14 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   readFile: () => Promise.resolve("<!doctype html>"),
 }));
 
-vi.mock("./shell-meta.ts", () => {
-  const offer = { specVersion: "1", capabilities: [] };
+vi.mock("./shell-meta.ts", async () => {
+  const { shellOffer } = await import("../../../apps/shell/src/shell-offer.ts");
   return {
     readShellMeta: () => ({
       devRuntimeVersion: "0.1.0-alpha.0",
       contractsVersion: "0.1.0-alpha.1",
-      offer,
-      offerWithProductService: offer,
+      offer: shellOffer(),
+      offerWithProductService: shellOffer("/service"),
     }),
   };
 });
@@ -70,6 +73,94 @@ test("strict negotiation logs a failed manifest edit and closes the server", asy
     expect(server.httpServer?.listening).toBe(false);
   } finally {
     process.exitCode = exitCode;
+    await server.close();
+  }
+});
+
+test.each([
+  { host: "0.0.0.0" },
+  { host: true },
+  { port: 5174 },
+  { strictPort: false },
+  { middlewareMode: true },
+])("refuses a local Design listener with %j", async (change) => {
+  using dir = tempDirectory("od-design-listener-");
+  using key = createLocalDesignKey();
+  await expect(
+    createServer({
+      root: dir.path,
+      configFile: false,
+      logLevel: "silent",
+      server: {
+        host: "127.0.0.1",
+        port: 5173,
+        strictPort: true,
+        watch: null,
+        ws: false,
+        ...change,
+      },
+      plugins: [
+        odDevShell({
+          entry: "/shell/App.ts",
+          localDesign: {
+            origin: "http://127.0.0.1:5173",
+            motionUrl: "http://127.0.0.1:8402",
+            signing: key.signing,
+          },
+        }),
+      ],
+    }),
+  ).rejects.toThrow(/Set Vite server.host/);
+});
+
+test("Game loads in the strict Vite shell without a service or synthetic session", async () => {
+  using dir = tempDirectory("od-game-");
+  const manifestPath = "open-design.json";
+  const game = {
+    ...manifest,
+    name: "game",
+    od: {
+      ...manifest.od,
+      capabilities: ["session@1", "storage@1", "chrome@1", "i18n@1"],
+      optionalCapabilities: ["projects@1", "billing@1", "tracking@1", "models@1"],
+    },
+  };
+  writeFileSync(join(dir.path, manifestPath), JSON.stringify(game));
+  const server = await createServer({
+    root: dir.path,
+    configFile: false,
+    logLevel: "silent",
+    server: { host: "127.0.0.1", port: 0, strictPort: true, watch: null, ws: false },
+    plugins: [
+      odDevShell({ manifestPath, entry: "/src/App.tsx", home: "/game", strictNegotiation: true }),
+    ],
+  });
+  try {
+    await server.listen();
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string") throw new Error("Missing Vite port");
+    const origin = "http://127.0.0.1:" + address.port;
+    function read(path: string) {
+      return new Promise<unknown>((resolve, reject) => {
+        get(origin + path, (res) => text(res).then(JSON.parse).then(resolve, reject)).on(
+          "error",
+          reject,
+        );
+      });
+    }
+    expect(await read("/__od/dev/status")).toMatchObject({
+      negotiation: {
+        load: true,
+        degraded: ["session@1", "billing@1"],
+        missingOptional: ["models@1"],
+      },
+    });
+    expect(await read("/__od/registry")).toEqual({ products: [{ name: "game" }], home: "/game" });
+    expect(await read("/__od/dev/products.json")).toMatchObject({
+      products: [{ entryUrl: "/src/App.tsx", manifest: { name: "game" } }],
+    });
+    expect(await read("/auth/me")).toEqual({ error: "product_disabled", product: "game" });
+  } finally {
     await server.close();
   }
 });

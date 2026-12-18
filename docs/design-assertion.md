@@ -39,6 +39,64 @@ All are optional as a group and unset by default. Set OD_DESIGN_SIGNING_SITE to 
 
 ## Local composition
 
+### One Vite server for the cloud workbench
+
+Use [the Design development command](app-onboarding.md#develop-design-with-one-vite-server)
+with a matching product checkout. Its launcher starts two separate loopback
+listeners for mounted cloud-api and a synthetic Motion session. The product
+serves its development frame through Vite and owns the disposable database,
+OIDC mapping, AMR membership and replay store.
+
+The following shows the launcher inputs. Pass `verifier` to the mounted
+listener and use its HTTP origin as `serviceUrl`. Keep the key and session
+alive through Vite shutdown, including manifest refreshes.
+
+```ts
+import { createLocalDesignKey, startLocalMotionSession } from "@opendesignai/dev-runtime";
+import { odDevShell } from "@opendesignai/dev-runtime/vite";
+
+const origin = "http://127.0.0.1:5173";
+using key = createLocalDesignKey();
+await using motion = await startLocalMotionSession({ origin, appUserId, workspaceId });
+const verifier = { partition: "local", localOrigin: origin, keys: [key.verificationKey] };
+const plugin = odDevShell({
+  manifestPath: "shell/open-design.json",
+  entry: "/shell/App.ts",
+  home: "/design",
+  strictNegotiation: true,
+  serviceUrl,
+  features: { platformSession: true },
+  services: { product: "/motion-api", auth: "/auth" },
+  sharedSessionCookies: { motion: "om_session" },
+  localDesign: { origin, motionUrl: motion.motionUrl, signing: key.signing },
+});
+```
+
+- Set Vite to HTTP, `host: "127.0.0.1"`, `port: 5173`, `strictPort: true` and
+  `cors: false` for this example. Each origin must include its port and omit
+  the trailing slash. Match the browser host exactly, including when using
+  `localhost`. Never expose these listeners through a tunnel.
+- The local issuer takes only the supplied signing fields. It ignores
+  deployment signing variables. The helper creates a fresh Ed25519 pair
+  with a four-hour window, a private temporary PKCS#8 file and an SPKI
+  verifier key. Restart before fewer than 30 seconds remain. Without
+  explicit resource management, call `await motion.close()` and `key.dispose()`
+  in shutdown and startup error handlers.
+- Use an isolated HttpOnly, SameSite=Strict browser cookie. Strip existing
+  cookies before forwarding and map only this run's browser session to
+  `motion.cookie` on the server. The double accepts its own Host and the
+  exact gateway Host. Match the synthetic `appUserId` and external
+  `workspaceId` to the seeded mapping and active membership.
+- Motion receives the service prefixes. The gateway signs explicit
+  `/api/design/*` requests after stripping one prefix. In local only, GET
+  also covers `/api/design/design-systems`, its `/:id` detail and
+  `/:id/preview/:page`, plus `/api/design/templates/:id/preview` upstream.
+  Pages are `colors.html`, `typography.html`, `spacing.html` or
+  `components.html`. Catalog HTML runs in a script-free sandbox with
+  inline styles and data images. Pilot and private preview tickets stay off.
+
+### Built shell and frame fixture
+
 Use the Design cloud/main instructions in docs/cloud-branch.md to build a shell
 with the local @opendesignai/design package and start serve-local.ts. Set
 OD_REGISTRY_PATH to a file containing the registry below, OD_SHELL_DIR to the
@@ -53,8 +111,11 @@ Leave deployment, Access, signing and archive variables unset. This mode binds
 only to loopback and requires a loopback peer and Host. The fixture receives
 the full /api/design prefix and a reconstructed forwarded host and protocol.
 Cookies, bearer tokens and platform identity headers are stripped. This
-validates the fixture path. The current cloud build intentionally shows
-session unavailable without a signed-in platform account and workspace.
+checks only shell and frame delivery. The product may show its welcome
+page or stop before creating a frame if it requires a session. Neither
+outcome verifies the mounted session or cloud data.
+
+### Signed local gateway with a built shell
 
 For a signed local API test, use the mounted cloud-api listener as Design's
 serviceUrl, add `"features":{"platformSession":true}` to that product and

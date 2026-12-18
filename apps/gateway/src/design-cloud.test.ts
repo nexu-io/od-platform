@@ -26,6 +26,14 @@ const local = { products: [{ name: "design", serviceUrl: localService }], home: 
 const revision = "a".repeat(64);
 const frame = "/api/design/__od_frame/" + revision + "/index.html";
 const preview = "https://preview.example.org";
+const catalogReads = [
+  "design-systems",
+  "design-systems/blue.v2",
+  ...["colors", "typography", "spacing", "components"].map(
+    (page) => "design-systems/blue/preview/" + page + ".html",
+  ),
+  "templates/portfolio/preview",
+].map((tail) => "/api/design/api/design/" + tail);
 const identity = {
   authenticated: true,
   authMode: "oidc",
@@ -461,6 +469,7 @@ it("dispatches the shared site before the Game fallback with an isolated shell a
   expect(
     (await server.read(path, { ...headers, cookie: "om_session=test; omm_session=other" })).status,
   ).toBe(403);
+  for (const route of catalogReads) expect((await server.read(route, headers)).status).toBe(404);
   expect((await server.read("/auth/me", headers)).headers["x-original"]).toBe("1");
   expect((await server.read("/assets/design/a%2Fb", headers)).headers["x-original"]).toBe("1");
   expect((await server.read("/design/a%2Fb", headers)).status).toBe(400);
@@ -648,4 +657,64 @@ it("sets both CSP directives on the home and SPA shell only after admission", as
   const ordinary = await denied.call("/motion/explore", "GET", { accept: "text/html" });
   expect(ordinary.headers["content-security-policy"]).not.toContain(preview);
   expect((await server.call("/motion-api/assets/design/a%2Fb")).status).toBe(200);
+});
+
+it("keeps local catalog reads off the fixed site", async () => {
+  using root = tempDirectory("design-fixed-");
+  const { options, send } = await fixture(root.path);
+  using server = await listen(options);
+  for (const path of catalogReads) expect((await server.call(path)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("signs exactly the local catalog GETs and sandboxes embedded HTML", async () => {
+  using root = tempDirectory("design-catalog-");
+  const motion = "http://127.0.0.1:8002";
+  const host = "127.0.0.1:9010";
+  const headers = { host, origin: "http://" + host };
+  const sent: Request[] = [];
+  using server = await listen(
+    {
+      registry: {
+        products: [
+          { name: "motion", serviceUrl: motion },
+          { name: "design", serviceUrl: localService, features: { platformSession: true } },
+        ],
+      },
+      designIssuer: testIssuer(root.path, "local", headers.origin),
+      fetch: async (req) => {
+        sent.push(req);
+        return req.url === motion + "/auth/me"
+          ? Response.json(identity)
+          : new Response("<p>Catalog</p>", { headers: { "content-type": "text/html" } });
+      },
+    },
+    "127.0.0.1",
+  );
+  for (const path of catalogReads) {
+    const result = await server.call(path, "GET", headers);
+    expect(result.status).toBe(200);
+    expect(sent.at(-1)?.url).toBe(localService + path.slice("/api/design".length));
+    expect(sent.at(-1)?.headers.has("x-od-design-assertion")).toBe(true);
+    const isPreview = path.includes("/preview");
+    expect(result.headers["x-frame-options"]).toBe(isPreview ? "SAMEORIGIN" : "DENY");
+    const policy = result.headers["content-security-policy"];
+    expect(policy).toContain(isPreview ? "frame-ancestors 'self'" : "frame-ancestors 'none'");
+    expect(policy).toContain("sandbox; default-src 'none'");
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD"])
+      expect((await server.call(path, method, headers)).status).toBe(404);
+  }
+  for (const tail of [
+    "templates/a..b/preview",
+    "templates/demo/preview/extra",
+    "design-systems/id/preview/other.html",
+    "design-systems/id/files",
+    "projects/p/pilot/runs/r",
+    "projects/p/mcp-tokens",
+  ])
+    expect((await server.call("/api/design/api/design/" + tail, "GET", headers)).status).toBe(404);
+  expect(
+    (await server.call("/api/design/api/design/projects/p/preview-token", "POST", headers)).status,
+  ).toBe(404);
+  expect(sent).toHaveLength(catalogReads.length * 2);
 });

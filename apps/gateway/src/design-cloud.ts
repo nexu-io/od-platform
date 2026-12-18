@@ -51,6 +51,16 @@ const operations = [
   /^DELETE \/api\/workspaces\/[\w-]+\/archives\/projects\/[\w-]+$/u,
 ];
 
+function localCatalog(path: string) {
+  if (path === "/api/design/design-systems") return "data";
+  const [, kind, id, suffix] =
+    /^\/api\/design\/(design-systems|templates)\/([a-zA-Z0-9][\w.-]{0,127})(.*)$/u.exec(path) ?? [];
+  if (!id || id.includes("..")) return;
+  if (kind === "templates") return suffix === "/preview" ? "preview" : undefined;
+  if (!suffix) return "data";
+  if (/^\/preview\/(?:colors|typography|spacing|components)\.html$/u.test(suffix)) return "preview";
+}
+
 function permitted(path: string, method: string) {
   return (
     (method === "GET" && reads.has(path)) || operations.some((op) => op.test(method + " " + path))
@@ -127,7 +137,12 @@ function body(req: IncomingMessage, binary: boolean, timeout: number) {
   });
 }
 
-function safeResponse(response: Response, asset: string | undefined, preview?: string) {
+function safeResponse(
+  response: Response,
+  asset: string | undefined,
+  preview?: string,
+  catalogPreview = false,
+) {
   if (
     (response.status >= 300 && response.status < 400 && response.status !== 304) ||
     response.headers.has("content-encoding")
@@ -158,10 +173,16 @@ function safeResponse(response: Response, asset: string | undefined, preview?: s
     headers.set("content-type", "application/octet-stream");
     headers.set("content-disposition", "attachment");
   }
-  const trusted =
-    asset === "index.html" &&
-    response.ok &&
-    /^text\/html(?:;|$)/iu.test(headers.get("content-type") ?? "");
+  const html = response.ok && /^text\/html(?:;|$)/iu.test(headers.get("content-type") ?? "");
+  if (catalogPreview && html) {
+    headers.set("x-frame-options", "SAMEORIGIN");
+    headers.set(
+      "content-security-policy",
+      "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+    );
+    return new Response(response.body, { status: response.status, headers });
+  }
+  const trusted = asset === "index.html" && html;
   headers.set("x-frame-options", trusted ? "SAMEORIGIN" : "DENY");
   const extra = preview ? " " + preview : "";
   headers.set(
@@ -405,7 +426,8 @@ export function designCloud(options: GatewayOptions, service: string | undefined
     const version = asset && frames?.get(asset[1]!);
     if (asset && (!read || !isReleaseFile(asset[2]) || (local ? !fixture : !version)))
       return failure(404);
-    if (!asset && !permitted(path, method)) return failure(404);
+    const catalog = local && method === "GET" && localCatalog(path);
+    if (!asset && !catalog && !permitted(path, method)) return failure(404);
     if (!issuer || !authority) return failure(403);
     const binary = method === "PUT" && path.includes("/archives/blobs/");
     if (
@@ -469,7 +491,12 @@ export function designCloud(options: GatewayOptions, service: string | undefined
       noteProxyTarget(c, DESIGN_PRODUCT);
       const result = await (options.fetch ?? fetchWithHost)(upstream);
       noteUpstreamResponse(c, result);
-      return safeResponse(result, asset?.[2], options.shellHeaders?.designPreviewOrigin);
+      return safeResponse(
+        result,
+        asset?.[2],
+        options.shellHeaders?.designPreviewOrigin,
+        catalog === "preview",
+      );
     } catch {
       noteUpstreamResponse(c, null);
       return failure(deadline.signal.aborted ? 504 : 502);

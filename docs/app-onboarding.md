@@ -65,6 +65,30 @@ does not replace the future K10 TCK changes. Neither this CLI nor a passing
 report authorizes an environment promotion (G2–G8, actual browser/API,
 release-index integrity, version matrices, and Kase evidence remain separate).
 
+## Develop Design with one Vite server
+
+Use the matching `open-design` checkout with the mounted cloud-api listener
+and the `tools-dev run platform` entry point. Until the matching dev-runtime
+is published, install dependencies in both checkouts and run `pnpm build` in
+`od-platform`. Follow the Design checkout's setup for its workspace packages
+and disposable database. From the Design root, run
+
+```sh
+pnpm tools-dev run platform --platform-root ../od-platform
+```
+
+Open the printed loopback URL ending in `/design` in a fresh browser context.
+The same Vite server serves the built shell, transforms the product entry and
+workbench frame, and runs the dev gateway. Product components support hot
+updates. Rebuild the platform after shell changes and reload the top-level
+page when the frame handshake needs to run again.
+
+Check `/__od/dev/status` for a successful negotiation, then verify the account
+summary, mounted session and project list. The [signed local setup](design-assertion.md#local-composition)
+uses disposable identities and keys. Fixture mode checks only shell and frame
+delivery. Products such as Game can continue to omit the service and
+`localDesign` for a frontend-only session with degraded capabilities.
+
 ## Register (draft only)
 
 When the product has a real build, add a sibling **product.json** (K1 draft;

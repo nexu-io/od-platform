@@ -36,6 +36,21 @@ type Input = {
   bytes: Buffer | (() => Promise<Buffer | Response>);
 };
 
+export function localDesignIssuer(settings: Parameters<typeof signingKey>[0], origin: string) {
+  let issuer;
+  try {
+    issuer = designIssuer(settings, "local", "", origin);
+  } catch (cause) {
+    throw new Error(
+      "Use createLocalDesignKey().signing or supply a valid kid, absolute Ed25519 PKCS#8 path and Unix-second window of at most 24 hours",
+      { cause },
+    );
+  }
+  if (!inWindow({ start: Number(settings.start), end: Number(settings.end) }, now()))
+    throw new Error("Restart with a current local Design key covering the next 30 seconds");
+  return issuer;
+}
+
 export function designIssuer(
   settings: Parameters<typeof signingKey>[0],
   site: string | undefined,
