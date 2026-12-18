@@ -82,9 +82,11 @@ The manual **Build Test-only site merge gateway** workflow runs on main.
 Supply the full lowercase `source` SHA and optionally the exact `branch` name
 without `refs/heads/`. Omitting the name restricts discovery to `feat/site-merge-*`.
 An explicit name selects a non-main branch in this repository, including a
-stacked PR. Exactly one open, non-draft PR must match. A writer must have
-approved that exact tip. Where GitHub supplies a review decision, it must
-also be approved. The workflow rechecks before publication and registration.
+stacked PR. Exactly one open, non-draft PR must match the branch and tip
+before reviews are checked. Two matching PRs block the build even if only one
+is approved. A writer must have approved that exact tip. Where GitHub supplies
+a review decision, it must also be approved. The workflow rechecks before
+publication and registration.
 Use letters, digits, dots, underscores, slashes and hyphens within the
 128-character image tag limit.
 

@@ -79,6 +79,22 @@ it("admits only a unique reviewed same-repo integration tip", () => {
   expect(resolve([]).status).not.toBe(0);
 });
 
+it.each(["REVIEW_REQUIRED", "CHANGES_REQUESTED", null])(
+  "rejects an approved tip with another open PR awaiting or missing approval (%s)",
+  (reviewDecision) => {
+    const other = {
+      ...pr,
+      baseRefName: "release",
+      reviewDecision,
+      latestOpinionatedReviews: reviews([]),
+    };
+    expect(resolve([pr, other]).status).not.toBe(0);
+    expect(resolve([other, pr], source, branch).status).not.toBe(0);
+    expect(resolve([pr, { ...other, isDraft: true }]).status).toBe(0);
+    expect(resolve([pr, { ...other, state: "CLOSED" }]).status).toBe(0);
+  },
+);
+
 it.each([null, "APPROVED"])(
   "requires a complete writer review page with decision %s",
   (reviewDecision) => {
@@ -137,6 +153,15 @@ it("checks both exact refs without credentials or checkout before the build", ()
     expect(admit(mainRef, workflow)).not.toBe(0);
   }
   expect(admit(mainRef, workflowRef.replace("site-merge", "Site-merge"))).not.toBe(0);
+});
+
+it("loads and saves the tagged image without a Docker file exporter", () => {
+  const { jobs } = parse(readFileSync(".github/workflows/" + name, "utf8"));
+  const build = jobs.build.steps.find((step: { id?: string }) => step.id === "build").run;
+  expect(build).not.toContain("type=docker,dest=");
+  expect(build).toContain('--load --tag "test-only:$SOURCE" -');
+  expect(build).toContain('docker save "test-only:$SOURCE" -o "$RUNNER_TEMP/runtime.tar"');
+  expect(build).toContain('sha256sum "$RUNNER_TEMP/runtime.tar"');
 });
 
 it("isolates the branch build from both signing and Orbit credentials", () => {

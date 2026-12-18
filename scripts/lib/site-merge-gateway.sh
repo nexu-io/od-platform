@@ -28,15 +28,16 @@ GRAPHQL
       select(.errors == null) | .data.repository.object.associatedPullRequests |
       select(.totalCount == (.nodes | length)) | [.nodes[] |
         select(.state == "OPEN" and .isDraft == false and
-          .headRepository.nameWithOwner == "nexu-io/od-platform" and .headRef.target.oid == $sha and
-          .latestOpinionatedReviews.pageInfo.hasNextPage == false and
-          (.reviewDecision == "APPROVED" or
-            (has("reviewDecision") and .reviewDecision == null and
-             all(.latestOpinionatedReviews.nodes[]; .state != "CHANGES_REQUESTED"))) and
-          any(.latestOpinionatedReviews.nodes[]; .state == "APPROVED" and .commit.oid == $sha)) |
-        .headRef.name | select(if $branch == "" then test("\\Afeat/site-merge-[A-Za-z0-9._-]+\\z")
-                               else . == $branch end)] |
-      select(length == 1) | "refs/heads/" + .[0]' <<< "$response") || return 1
+          .headRepository.nameWithOwner == "nexu-io/od-platform" and .headRef.target.oid == $sha) |
+        select(.headRef.name | if $branch == "" then test("\\Afeat/site-merge-[A-Za-z0-9._-]+\\z")
+                                else . == $branch end)] |
+      select(length == 1) | .[0] |
+      select(.latestOpinionatedReviews.pageInfo.hasNextPage == false and
+        (.reviewDecision == "APPROVED" or
+          (has("reviewDecision") and .reviewDecision == null and
+           all(.latestOpinionatedReviews.nodes[]; .state != "CHANGES_REQUESTED"))) and
+        any(.latestOpinionatedReviews.nodes[]; .state == "APPROVED" and .commit.oid == $sha)) |
+      "refs/heads/" + .headRef.name' <<< "$response") || return 1
   site_merge_tag "$ref" "$sha" >/dev/null || return 1
   printf '%s\n' "$ref"
 }
