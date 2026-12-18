@@ -5,7 +5,6 @@ import {
   type MotionMount,
 } from "../../../../registry/shell-mount.ts";
 
-// The mounted host has no /pricing page, so Pricing lands on the subscription page like Billing.
 function aliasPath(pathname: string) {
   if (!motionExitAliases.test(pathname)) return;
   return pathname
@@ -22,6 +21,10 @@ export function motionPath(pathname: string) {
 export function motionExit(mount: MotionMount, to: string, current: string) {
   if (!isInAppPath(to)) return;
   const target = new URL(to, mount.exitOrigin);
+  if (target.pathname === "/motion/pricing" || target.pathname === "/motion/billing") {
+    target.pathname = mount.mountBase;
+    return target.href;
+  }
   const alias = aliasPath(target.pathname);
   if (alias) target.pathname = alias;
   else if (motionPath(target.pathname)) return;
