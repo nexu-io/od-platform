@@ -47,8 +47,8 @@ test("sidebar filters disabled products and restores desktop collapse", async ({
   await side.getByLabel("Collapse sidebar").click();
   await page.reload();
   await page.getByLabel("Open sidebar").click();
-  await side.getByLabel("Search workspace").click();
-  const search = page.getByRole("dialog", { name: "Search workspace" });
+  await side.getByLabel("Search menus and tasks").click();
+  const search = page.getByRole("dialog", { name: "Search menus and tasks" });
   await search.getByRole("searchbox").fill("game");
   await search.getByRole("link").click();
   await expect(page.getByTestId("beta-title")).toBeVisible();
@@ -90,9 +90,36 @@ test("sidebar narrow drawer expands studios, closes on Escape and changes langua
   await drawer.getByRole("button", { name: "Account menu" }).click();
   await drawer.getByRole("button", { name: /Language/ }).click();
   await drawer.locator('button[lang="zh-CN"]').click();
-  await expect(page.locator(".od-side-drawer .od-side-designStudio").first()).toHaveText(
-    "设计工作室",
-  );
+  await expect(drawer.locator(".od-side-designStudio")).toHaveCount(0);
+  await expect(page.locator(".od-side-drawer .od-side-gameStudio")).toContainText("游戏工作室");
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator(".od-side-explore").first()).toHaveText("灵感探索");
+});
+
+test("local Apps destinations run the leave guard and never accept an arbitrary site path", async ({
+  page,
+}) => {
+  await page.route("**/__od/registry", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({
+      json: {
+        ...(await res.json()),
+        sidebar: {
+          frames: ["alpha"],
+          appsLinks: true,
+          items: { create: "/agent", library: "/untrusted" },
+        },
+      },
+    });
+  });
+  await page.route("https://apps.open-design.ai/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<main>Apps fixture</main>" }),
+  );
+  await page.goto("/alpha/editor");
+  const side = page.locator(".od-side");
+  await expect(side.locator(".od-side-library")).toHaveCount(0);
+  await page.getByLabel("Draft").fill("kept");
+  await expect(page.getByTestId("alpha-dirty")).toHaveText("unsaved · guarded");
+  await side.locator(".od-side-create").click();
+  await expect(page.getByRole("main")).toHaveText("Apps fixture");
 });

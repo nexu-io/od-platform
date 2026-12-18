@@ -1,3 +1,4 @@
+import { localSidebar } from "../../../registry/local-sidebar.ts";
 import { readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -87,7 +88,7 @@ export function odDevShell({
             "localDesign" in gatewayOptions &&
             gatewayOptions.localDesign &&
             gatewayOptions.sidebar === undefined
-              ? { sidebar: { frames: [product], items: { designStudio: "/design" }, tasks: true } }
+              ? { sidebar: localSidebar }
               : {}),
           }),
         };

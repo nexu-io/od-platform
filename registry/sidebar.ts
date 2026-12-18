@@ -5,6 +5,10 @@ const itemNames = [
   "gameStudio",
   "motionStudio",
   "designStudio",
+  "cinema",
+  "shorts",
+  "marketing",
+  "explainer",
   "image",
   "video",
   "audio",
@@ -17,6 +21,7 @@ export interface SidebarSettings {
   frames: string[];
   items: Partial<Record<(typeof itemNames)[number], string>>;
   tasks?: boolean;
+  appsLinks?: boolean;
 }
 
 export function readSidebar(
@@ -44,7 +49,9 @@ export function readSidebar(
   )
     return;
   if ("tasks" in value && typeof value.tasks !== "boolean") return;
+  if ("appsLinks" in value && typeof value.appsLinks !== "boolean") return;
   return {
+    ...("appsLinks" in value && { appsLinks: value.appsLinks === true }),
     frames,
     items: Object.fromEntries(entries),
     ...("tasks" in value && value.tasks === true && { tasks: true }),

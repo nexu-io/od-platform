@@ -1,3 +1,4 @@
+import { isAppsExit } from "../../../../registry/local-sidebar.ts";
 import type { MouseEvent, ReactNode } from "react";
 import { motionExit } from "../routing/motion.ts";
 import { useShell } from "./context.ts";
@@ -7,19 +8,21 @@ export function ShellLink(props: {
   to: string;
   className?: string;
   current?: boolean;
-  onNavigate?: () => void;
+  onNavigate?: (trigger: "keyboard" | "pointer") => void;
   "data-menu-row"?: boolean;
   children: ReactNode;
 }) {
-  const { navigation, mount, history } = useShell();
+  const { navigation, mount, history, sidebar } = useShell();
   const exit = mount && motionExit(mount, props.to, history.href());
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;
     }
     event.preventDefault();
-    props.onNavigate?.();
-    navigation.navigate(props.to);
+    props.onNavigate?.(event.detail === 0 ? "keyboard" : "pointer");
+    if (sidebar?.appsLinks && isAppsExit(props.to))
+      navigation.navigate(props.to, { appsExit: true });
+    else navigation.navigate(props.to);
   };
   return (
     <a

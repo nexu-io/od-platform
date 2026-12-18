@@ -1,3 +1,4 @@
+import { localSidebar, appsHref } from "../../registry/local-sidebar.ts";
 import { createServer } from "node:http";
 import { productApiPrefix, storageKey } from "@opendesignai/contracts";
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
@@ -22,7 +23,11 @@ async function configureRegistry(context: BrowserContext, options: { sidebar: bo
       json: {
         ...settings,
         ...(options.sidebar && {
-          sidebar: { frames: ["alpha"], items: { designStudio: "/alpha" } },
+          sidebar: {
+            ...localSidebar,
+            frames: ["alpha"],
+            items: { ...localSidebar.items, designStudio: "/alpha" },
+          },
         }),
         links: { ...settings.links, pricing },
         services: { product: prefix, auth },
@@ -529,6 +534,22 @@ test("sidebar guest signs in and signs out through the shell session", async ({
   const side = page.locator(".od-side");
   await side.getByRole("button", { name: "Get started" }).click();
   await expect(side.locator(".od-side-user")).toContainText("Alice");
+  await expect(side.getByRole("link", { name: "Tasks" })).toHaveAttribute(
+    "href",
+    appsHref("/agent"),
+  );
+  await expect(side.locator(".od-side-explore")).toHaveAttribute(
+    "href",
+    appsHref("/explore?entry=workspace"),
+  );
+  await expect(side.locator(".od-side-motionStudio")).toHaveAttribute(
+    "href",
+    appsHref("/agent?mode=motion"),
+  );
+  await expect(side.locator(".od-side-designStudio")).toHaveAttribute(
+    "href",
+    "/alpha?mode=design&scene=prototype",
+  );
   await expect(account(page)).toContainText('"state":"signed-in"');
   await side.getByRole("button", { name: "Account menu" }).click();
   await side.getByRole("button", { name: "Sign out", exact: true }).click();
