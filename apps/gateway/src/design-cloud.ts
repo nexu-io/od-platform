@@ -51,6 +51,19 @@ const operations = [
   /^DELETE \/api\/workspaces\/[\w-]+\/archives\/projects\/[\w-]+$/u,
 ];
 
+function localOperation(path: string, method: string) {
+  if (method === "PATCH" && /^\/api\/design\/projects\/[\w-]+$/u.test(path)) return "rename";
+  if (method !== "GET") return;
+  if (path === "/api/analytics/config") return "data";
+  if (path === "/api/design/design-systems") return "data";
+  const [, kind, id, suffix] =
+    /^\/api\/design\/(design-systems|templates)\/([a-zA-Z0-9][\w.-]{0,127})(.*)$/u.exec(path) ?? [];
+  if (!id || id.includes("..")) return;
+  if (kind === "templates") return suffix === "/preview" ? "preview" : undefined;
+  if (!suffix) return "data";
+  if (/^\/preview\/(?:colors|typography|spacing|components)\.html$/u.test(suffix)) return "preview";
+}
+
 function permitted(path: string, method: string) {
   return (
     (method === "GET" && reads.has(path)) || operations.some((op) => op.test(method + " " + path))
@@ -127,7 +140,12 @@ function body(req: IncomingMessage, binary: boolean, timeout: number) {
   });
 }
 
-function safeResponse(response: Response, asset: string | undefined, preview?: string) {
+function safeResponse(
+  response: Response,
+  asset: string | undefined,
+  preview?: string,
+  catalogPreview = false,
+) {
   if (
     (response.status >= 300 && response.status < 400 && response.status !== 304) ||
     response.headers.has("content-encoding")
@@ -158,10 +176,16 @@ function safeResponse(response: Response, asset: string | undefined, preview?: s
     headers.set("content-type", "application/octet-stream");
     headers.set("content-disposition", "attachment");
   }
-  const trusted =
-    asset === "index.html" &&
-    response.ok &&
-    /^text\/html(?:;|$)/iu.test(headers.get("content-type") ?? "");
+  const html = response.ok && /^text\/html(?:;|$)/iu.test(headers.get("content-type") ?? "");
+  if (catalogPreview && html) {
+    headers.set("x-frame-options", "SAMEORIGIN");
+    headers.set(
+      "content-security-policy",
+      "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+    );
+    return new Response(response.body, { status: response.status, headers });
+  }
+  const trusted = asset === "index.html" && html;
   headers.set("x-frame-options", trusted ? "SAMEORIGIN" : "DENY");
   const extra = preview ? " " + preview : "";
   headers.set(
@@ -175,6 +199,21 @@ function safeResponse(response: Response, asset: string | undefined, preview?: s
       : "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
   );
   return new Response(response.body, { status: response.status, headers });
+}
+
+const tracertId = /^[A-Za-z0-9._-]{1,256}$/u;
+const traceHeaders = Object.entries({
+  traceparent: /^00-(?!0{32})[a-f0-9]{32}-(?!0{16})[a-f0-9]{16}-[a-f0-9]{2}$/u,
+  "x-request-id": /^[A-Za-z0-9._-]{1,128}$/u,
+  "x-tracert-session-id": tracertId,
+  "x-tracert-anonymous-id": tracertId,
+});
+
+function forwardTrace(fields: IncomingMessage["headersDistinct"], headers: Headers) {
+  for (const [name, pattern] of traceHeaders) {
+    const values = fields[name];
+    if (values?.length === 1 && values[0] && pattern.test(values[0])) headers.set(name, values[0]);
+  }
 }
 
 const singleHeaders = [
@@ -405,7 +444,8 @@ export function designCloud(options: GatewayOptions, service: string | undefined
     const version = asset && frames?.get(asset[1]!);
     if (asset && (!read || !isReleaseFile(asset[2]) || (local ? !fixture : !version)))
       return failure(404);
-    if (!asset && !permitted(path, method)) return failure(404);
+    const operation = local && localOperation(path, method);
+    if (!asset && !operation && !permitted(path, method)) return failure(404);
     if (!issuer || !authority) return failure(403);
     const binary = method === "PUT" && path.includes("/archives/blobs/");
     if (
@@ -457,6 +497,7 @@ export function designCloud(options: GatewayOptions, service: string | undefined
         if (!incoming.complete) c.env.outgoing.shouldKeepAlive = false;
         return outgoing;
       }
+      if (local && !asset) forwardTrace(incoming.headersDistinct, outgoing);
       timer = setTimeout(() => deadline.abort(), timeout);
       const signal = AbortSignal.any([request.signal, deadline.signal]);
       const upstream = new Request(asset ? fixture + api + target : service + target, {
@@ -469,7 +510,12 @@ export function designCloud(options: GatewayOptions, service: string | undefined
       noteProxyTarget(c, DESIGN_PRODUCT);
       const result = await (options.fetch ?? fetchWithHost)(upstream);
       noteUpstreamResponse(c, result);
-      return safeResponse(result, asset?.[2], options.shellHeaders?.designPreviewOrigin);
+      return safeResponse(
+        result,
+        asset?.[2],
+        options.shellHeaders?.designPreviewOrigin,
+        operation === "preview",
+      );
     } catch {
       noteUpstreamResponse(c, null);
       return failure(deadline.signal.aborted ? 504 : 502);

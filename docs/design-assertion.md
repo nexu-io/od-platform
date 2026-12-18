@@ -23,6 +23,51 @@ Only accept the configured row, scalar strings. All payload fields below are req
 
 The issuer takes Node's `IncomingMessage.headersDistinct` before header folding. Each bound name may occur at most once. Preserve commas within a single value, including entity-tag lists.
 
+## Mounted routes
+
+For local development only, prepend one `/api/design` to these upstream
+paths in the browser. For example, use `GET /api/design/api/analytics/config`
+for the browser-safe configuration. Every route requires a signed session.
+Fixed and shared Test reject these method and path pairs before any upstream lookup.
+
+| Method | Upstream path                                  | Purpose                                                                |
+| ------ | ---------------------------------------------- | ---------------------------------------------------------------------- |
+| PATCH  | `/api/design/projects/:id`                     | Rename a project with a JSON body containing `workspaceId` and `title` |
+| GET    | `/api/analytics/config`                        | Read public browser settings without granting tracking consent         |
+| GET    | `/api/design/design-systems`                   | List design systems                                                    |
+| GET    | `/api/design/design-systems/:id`               | Read one design system                                                 |
+| GET    | `/api/design/design-systems/:id/preview/:page` | Preview a design system page                                           |
+| GET    | `/api/design/templates/:id/preview`            | Preview a template                                                     |
+
+Rename uses the same exact Origin, project write scopes, non-viewer role
+and post-body authorization check as `PATCH /api/design/projects/:id/visibility`.
+Design validates the title and project access. Catalog pages are limited to
+`colors.html`, `typography.html`, `spacing.html` and `components.html`.
+Only successful HTML responses from the two catalog preview routes allow
+same-origin embedding in a script-free sandbox with inline styles and data
+images. Pilot and private preview tickets stay off.
+
+## Optional request tracing
+
+Only the local gateway copies these optional fields
+to the configured Design cloud-api after signing an admitted `/api/design/`
+request. Each field must occur once if present. The gateway drops a repeated,
+comma-joined or malformed field independently and continues the request.
+
+| Header                                           | Accepted value                                                                                                                        |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `traceparent`                                    | W3C version `00`, 55 lowercase characters, nonzero 32-digit trace ID, nonzero 16-digit parent ID and two flag digits, all hexadecimal |
+| `x-request-id`                                   | 1–128 ASCII letters, digits, dots, underscores or hyphens                                                                             |
+| `x-tracert-session-id`, `x-tracert-anonymous-id` | Each accepts the same characters as `x-request-id`, up to 256 characters, nonempty                                                    |
+
+These untrusted values are for correlation only. Exclude them from the v1
+`headers` digest, authorization, consent decisions and metric labels. The
+gateway keeps its own request ID. It neither echoes these fields nor copies
+them to session probes, frame assets or archive reads. It rejects upstream
+redirects. Browser clients must attach the fields only to same-origin Design
+API calls and omit them on direct requests to presigned storage or preview
+origins, which bypass the gateway. Send Tracert IDs only when tracking is allowed.
+
 ## Replay, authorization and revocation
 
 Authorize before requesting body bytes. After an asynchronous body read, look up the same source cookie again and repeat the permission and workspace checks. Reject a changed subject or active workspace even without an explicit selector. Sign with the refreshed role and scopes only if the request is still authorized and the signing window remains valid.
@@ -39,8 +84,61 @@ All are optional as a group and unset by default. Set OD_DESIGN_SIGNING_SITE to 
 
 ## Local composition
 
-Use the Design cloud/main instructions in docs/cloud-branch.md to build a shell
-with the local @opendesignai/design package and start serve-local.ts. Set
+### One Vite server for the cloud workbench
+
+Use [the Design development command](app-onboarding.md#develop-design-with-one-vite-server)
+with a matching product checkout. Its launcher starts two separate loopback
+listeners for mounted cloud-api and a synthetic Motion session. The product
+serves its development frame through Vite and owns the disposable database,
+OIDC mapping, AMR membership and replay store.
+
+The following shows the launcher inputs. Pass `verifier` to the mounted
+listener and use its HTTP origin as `serviceUrl`. Keep the key and session
+alive through Vite shutdown, including manifest refreshes.
+
+```ts
+import { createLocalDesignKey, startLocalMotionSession } from "@opendesignai/dev-runtime";
+import { odDevShell } from "@opendesignai/dev-runtime/vite";
+
+const origin = "http://127.0.0.1:5173";
+using key = createLocalDesignKey();
+await using motion = await startLocalMotionSession({ origin, appUserId, workspaceId });
+const verifier = { partition: "local", localOrigin: origin, keys: [key.verificationKey] };
+const plugin = odDevShell({
+  manifestPath: "shell/open-design.json",
+  entry: "/shell/App.ts",
+  home: "/design",
+  strictNegotiation: true,
+  serviceUrl,
+  features: { platformSession: true },
+  services: { product: "/motion-api", auth: "/auth" },
+  sharedSessionCookies: { motion: "om_session" },
+  localDesign: { origin, motionUrl: motion.motionUrl, signing: key.signing },
+});
+```
+
+- Set Vite to HTTP, `host: "127.0.0.1"`, `port: 5173`, `strictPort: true` and
+  `cors: false` for this example. Each origin must include its port and omit
+  the trailing slash. Match the browser host exactly, including when using
+  `localhost`. Never expose these listeners through a tunnel.
+- The local issuer takes only the supplied signing fields. It ignores
+  deployment signing variables. The helper creates a fresh Ed25519 pair
+  with a four-hour window, a private temporary PKCS#8 file and an SPKI
+  verifier key. Restart before fewer than 30 seconds remain. Without
+  explicit resource management, call `await motion.close()` and `key.dispose()`
+  in shutdown and startup error handlers.
+- Use an isolated HttpOnly, SameSite=Strict browser cookie. Strip existing
+  cookies before forwarding and map only this run's browser session to
+  `motion.cookie` on the server. The double accepts its own Host and the
+  exact gateway Host. Match the synthetic `appUserId` and external
+  `workspaceId` to the seeded mapping and active membership.
+- Motion receives the service prefixes. The gateway signs explicit
+  `/api/design/*` requests after stripping one prefix. See the [local route table](#mounted-routes).
+
+### Built shell and frame fixture
+
+Follow the [Design shell fixture instructions](https://github.com/nexu-io/open-design/blob/3952a26388fb072d1e40bcedec5f8d90030c44b5/apps/web/shell/README.md#local-integration-loopback-only)
+to build a shell with the local `@opendesignai/design` package and start `serve-local.ts`. Set
 OD_REGISTRY_PATH to a file containing the registry below, OD_SHELL_DIR to the
 composed shell dist directory and PORT to 8410. Start the gateway with
 `node apps/gateway/src/main.ts` and visit http://127.0.0.1:8410/design.
@@ -53,8 +151,11 @@ Leave deployment, Access, signing and archive variables unset. This mode binds
 only to loopback and requires a loopback peer and Host. The fixture receives
 the full /api/design prefix and a reconstructed forwarded host and protocol.
 Cookies, bearer tokens and platform identity headers are stripped. This
-validates the fixture path. The current cloud build intentionally shows
-session unavailable without a signed-in platform account and workspace.
+checks only shell and frame delivery. The product may show its welcome
+page or stop before creating a frame if it requires a session. Neither
+outcome verifies the mounted session or cloud data.
+
+### Signed local gateway with a built shell
 
 For a signed local API test, use the mounted cloud-api listener as Design's
 serviceUrl, add `"features":{"platformSession":true}` to that product and

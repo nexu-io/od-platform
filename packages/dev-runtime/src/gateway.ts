@@ -1,10 +1,23 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { getRequestListener } from "@hono/node-server";
-import { createGateway, gatewayOwnsPath } from "../../../apps/gateway/src/app.ts";
+import {
+  createGateway,
+  gatewayOwnsPath,
+  localDesignIssuer,
+  motionApiPrefix,
+} from "../../../apps/gateway/src/app.ts";
 import { validateRegistry, type GatewayRegistry } from "../../../apps/gateway/src/registry.ts";
 import { isShellLocale } from "../../../registry/shell-locales.ts";
+import { type createLocalDesignKey, localOrigin } from "./local-design.ts";
 
 export interface DevGatewayOptions {
+  localDesign?: {
+    motionUrl: string;
+    origin: string;
+    signing: ReturnType<typeof createLocalDesignKey>["signing"];
+  };
   product?: string;
   serviceUrl?: string;
   features?: Record<string, boolean>;
@@ -15,6 +28,7 @@ export interface DevGatewayOptions {
 }
 
 export function createDevGatewayMiddleware({
+  localDesign,
   product,
   serviceUrl,
   features,
@@ -43,6 +57,26 @@ export function createDevGatewayMiddleware({
     ...(home !== undefined && { home }),
     ...(isShellLocale(defaultLocale) && { defaultLocale }),
   };
+  const origin = localDesign && localOrigin(localDesign.origin, "localDesign.origin");
+  if (localDesign) {
+    if (product !== "design" || !serviceUrl || features?.platformSession !== true)
+      throw new Error(
+        "Set the manifest name to design, serviceUrl to mounted cloud-api and features.platformSession to true",
+      );
+    if (
+      services?.product !== motionApiPrefix ||
+      services.auth !== "/auth" ||
+      sharedSessionCookies?.motion !== "om_session"
+    )
+      throw new Error(
+        "Set services.product to /motion-api, services.auth to /auth and sharedSessionCookies.motion to om_session",
+      );
+    localOrigin(localDesign.motionUrl, "localDesign.motionUrl");
+    localOrigin(serviceUrl, "serviceUrl");
+    if (new Set([localDesign.origin, localDesign.motionUrl, serviceUrl]).size !== 3)
+      throw new Error("Run Vite, Motion and Design on separate loopback origins");
+    registry.products.push({ name: "motion", serviceUrl: localDesign.motionUrl });
+  }
   const problems = validateRegistry(registry);
   if (defaultLocale !== undefined && !registry.defaultLocale)
     problems.push("defaultLocale must be a supported shell locale");
@@ -65,12 +99,96 @@ export function createDevGatewayMiddleware({
   if (!serviceUrl) delete registry.services;
   const app = createGateway({
     registry,
-    localRouting: { ...(product && { product }), prefixes },
+    ...(localDesign && {
+      designIssuer: localDesignIssuer(localDesign.signing, localDesign.origin),
+    }),
+    localRouting: { ...(product && { product: localDesign ? "motion" : product }), prefixes },
   });
   const listen = getRequestListener(app.fetch);
   return (req, res, next) => {
     const path = req.url?.split("?", 1)[0] ?? "";
-    if (gatewayOwnsPath(path, prefixes)) void listen(req, res);
-    else next();
+    if (!gatewayOwnsPath(path, prefixes)) return next();
+    if (
+      origin &&
+      (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "") ||
+        req.headersDistinct.host?.length !== 1 ||
+        req.headers.host !== origin.host ||
+        (req.headers.origin !== undefined && req.headers.origin !== origin.origin))
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    void listen(req, res);
+  };
+}
+
+export async function startLocalMotionSession({
+  origin,
+  appUserId,
+  workspaceId,
+  displayName = appUserId,
+  workspaceName = workspaceId,
+}: {
+  origin: string;
+  appUserId: string;
+  workspaceId: string;
+  displayName?: string;
+  workspaceName?: string;
+}): Promise<{
+  motionUrl: string;
+  cookie: string;
+  close(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}> {
+  const { host } = localOrigin(origin, "origin");
+  if (![appUserId, workspaceId].every((id) => typeof id === "string" && /^[\w-]{1,128}$/u.test(id)))
+    throw new Error(
+      "Set appUserId and workspaceId to 1–128 letters, digits, underscores or hyphens",
+    );
+  const cookie = "om_session=" + randomUUID();
+  const activeWorkspace = {
+    id: workspaceId,
+    externalWorkspaceId: workspaceId,
+    name: workspaceName,
+    role: "owner",
+  };
+  const summary = JSON.stringify({
+    authenticated: true,
+    authMode: "oidc",
+    authMethod: "session_cookie",
+    user: { id: appUserId, appUserId, displayName },
+    role: "owner",
+    scopes: ["projects:read", "projects:write"],
+    activeWorkspaceId: workspaceId,
+    activeWorkspace,
+    workspaces: [activeWorkspace],
+  });
+  const server = createServer((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (
+      req.headersDistinct.host?.length !== 1 ||
+      (req.headers.host !== host && req.headers.host !== "127.0.0.1:" + req.socket.localPort) ||
+      (req.headers.origin !== undefined && req.headers.origin !== origin)
+    )
+      return res.writeHead(403).end();
+    const path = req.url?.split("?", 1)[0];
+    if (
+      req.method !== "GET" ||
+      (path !== "/auth/me" && path !== motionApiPrefix + "/account/summary")
+    )
+      return res.writeHead(404).end();
+    if (req.headers.cookie !== cookie) return res.writeHead(401).end();
+    res.writeHead(200, { "Content-Type": "application/json" }).end(summary);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected a loopback TCP listener");
+  const close = () => server[Symbol.asyncDispose]();
+  return {
+    motionUrl: "http://127.0.0.1:" + address.port,
+    cookie,
+    close,
+    [Symbol.asyncDispose]: close,
   };
 }

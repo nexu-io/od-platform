@@ -109,6 +109,9 @@ import {
   type ShellHeaders,
 } from "./shell.ts";
 
+export { localDesignIssuer } from "./design-assertion.ts";
+export const motionApiPrefix = "/motion-api";
+
 export interface GatewayOptions {
   registry: GatewayRegistry;
   mount?: MotionMount;

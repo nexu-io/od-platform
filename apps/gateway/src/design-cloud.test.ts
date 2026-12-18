@@ -26,6 +26,30 @@ const local = { products: [{ name: "design", serviceUrl: localService }], home: 
 const revision = "a".repeat(64);
 const frame = "/api/design/__od_frame/" + revision + "/index.html";
 const preview = "https://preview.example.org";
+const trace = {
+  traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "x-request-id": "req_client_001",
+  "x-tracert-session-id": "sess_browser_1",
+  "x-tracert-anonymous-id": "anon.123-456",
+};
+
+function expectTrace(req: Request, forwarded: boolean) {
+  for (const [name, value] of Object.entries(trace))
+    expect(req.headers.get(name)).toBe(forwarded ? value : null);
+}
+
+const catalogReads = [
+  "design-systems",
+  "design-systems/blue.v2",
+  ...["colors", "typography", "spacing", "components"].map(
+    (page) => "design-systems/blue/preview/" + page + ".html",
+  ),
+  "templates/portfolio/preview",
+].map((tail) => "/api/design/api/design/" + tail);
+const analytics = "/api/design/api/analytics/config";
+const project = "/api/design/api/design/projects/p-1";
+const rename = Buffer.from(JSON.stringify({ workspaceId: "team", title: "Renamed" }));
+
 const identity = {
   authenticated: true,
   authMode: "oidc",
@@ -134,6 +158,7 @@ async function fixture(root: string) {
         "content-type": "text/html",
         "set-cookie": "leak=x",
         "x-od-design-assertion": "leak",
+        ...trace,
         "access-control-allow-origin": "*",
       },
     });
@@ -204,6 +229,7 @@ it("binds raw PUT bytes, signed selectors and the once-stripped cloud path", asy
   const target = "/api/workspaces/team/archives/blobs/" + revision + "?workspaceId=team";
   const bytes = Buffer.from([0, 255, 11]);
   const headers = {
+    ...trace,
     "x-od-workspace-id": "team",
     "x-od-workspace-member-id": "member",
     "x-archive-upload-token": "upload",
@@ -216,6 +242,8 @@ it("binds raw PUT bytes, signed selectors and the once-stripped cloud path", asy
   expect(result.status).toBe(200);
   const upstream = sent[0]!;
   expect(send.mock.calls[0]?.[0].headers.get("cookie")).toBe("om_session=test");
+  expectTrace(upstream, false);
+  for (const [probe] of send.mock.calls.slice(0, 2)) expectTrace(probe, false);
   expect(upstream.url).toBe(site.service + target);
   expect(Buffer.from(await upstream.arrayBuffer())).toEqual(bytes);
   for (const name of [
@@ -227,8 +255,7 @@ it("binds raw PUT bytes, signed selectors and the once-stripped cloud path", asy
     expect(upstream.headers.get(name)).toBe(headers[name as keyof typeof headers]);
   for (const name of ["authorization", "cookie", "cf-access-jwt-assertion"])
     expect(upstream.headers.has(name)).toBe(false);
-  const token = upstream.headers.get("x-od-design-assertion")!;
-  expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString())).toMatchObject({
+  expect(claims(upstream)).toMatchObject({
     target,
     method: "PUT",
     mid: "member",
@@ -240,6 +267,110 @@ it("binds raw PUT bytes, signed selectors and the once-stripped cloud path", asy
   expect(result.headers["content-security-policy"]).toContain("sandbox");
   expect(result.headers["x-frame-options"]).toBe("DENY");
 });
+
+function claims(req: Request) {
+  const token = req.headers.get("x-od-design-assertion")!;
+  return JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString());
+}
+
+const localHost = "127.0.0.1:9010";
+const localOrigin = "http://" + localHost;
+
+async function localFixture(root: string) {
+  const motion = "http://127.0.0.1:8002";
+  const sent: Request[] = [];
+  const send = vi.fn<(req: Request) => Promise<Response>>(async (req) => {
+    if (req.url === motion + "/auth/me") return Response.json(identity);
+    sent.push(req);
+    return new Response("<p>Catalog</p>", { headers: { "content-type": "text/html", ...trace } });
+  });
+  const server = await listen(
+    {
+      registry: {
+        products: [
+          { name: "motion", serviceUrl: motion },
+          { name: "design", serviceUrl: localService, features: { platformSession: true } },
+        ],
+      },
+      designIssuer: testIssuer(root, "local", localOrigin),
+      fetch: send,
+    },
+    "127.0.0.1",
+  );
+  return {
+    ...server,
+    sent,
+    send,
+    call(
+      path: string,
+      method = "GET",
+      headers: Record<string, string | string[]> = {},
+      bytes?: Buffer,
+    ) {
+      return server.call(path, method, { host: localHost, ...headers }, bytes);
+    },
+  };
+}
+
+it("forwards only valid correlation fields without changing the assertion digest", async () => {
+  using root = tempDirectory("design-trace-");
+  using server = await localFixture(root.path);
+  const { sent } = server;
+  const path = "/api/design/api/workspace/context";
+  const headers = { "if-none-match": '"item"' };
+  expect((await server.call(path, "GET", headers)).status).toBe(200);
+  expectTrace(sent[0]!, false);
+  const result = await server.call(path, "GET", {
+    ...headers,
+    ...trace,
+    tracestate: "vendor=value",
+    baggage: "private=value",
+    "x-tracert-user-id": "untrusted",
+    "x-od-request-id": "untrusted",
+  });
+  expect(result.status).toBe(200);
+  const req = sent[1]!;
+  expectTrace(req, true);
+  expect(claims(req).headers).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+  expect(claims(req).headers).toBe(claims(sent[0]!).headers);
+  for (const name of ["tracestate", "baggage", "x-tracert-user-id", "x-od-request-id"])
+    expect(req.headers.has(name)).toBe(false);
+  for (const name of Object.keys(trace)) expect(result.headers[name]).toBeUndefined();
+});
+
+it("discards malformed and repeated trace fields independently of the signed request", async () => {
+  using root = tempDirectory("design-trace-");
+  using server = await localFixture(root.path);
+  const { sent } = server;
+  async function forward(headers: Record<string, string | string[]>) {
+    const result = await server.call("/api/design/auth/session", "GET", headers);
+    expect(result.status).toBe(200);
+    return sent.at(-1)!.headers;
+  }
+  for (const [name, value] of Object.entries(trace)) {
+    for (const invalid of [[value, value], value + "," + value, "", "id with spaces", "a/b"]) {
+      const headers = await forward({ ...trace, [name]: invalid });
+      expect(headers.has(name)).toBe(false);
+      const other = name === "traceparent" ? "x-request-id" : "traceparent";
+      expect(headers.get(other)).toBe(trace[other]);
+    }
+    if (name === "traceparent") continue;
+    const limit = name === "x-request-id" ? 128 : 256;
+    const longest = "a".repeat(limit);
+    expect((await forward({ [name]: longest })).get(name)).toBe(longest);
+    expect((await forward({ [name]: longest + "b" })).has(name)).toBe(false);
+  }
+  for (const traceparent of [
+    trace.traceparent.replace(/^00/u, "ff"),
+    trace.traceparent.toUpperCase(),
+    trace.traceparent.replace(/[a-f0-9]{32}/u, "0".repeat(32)),
+    trace.traceparent.replace(/-[a-f0-9]{16}-/u, "-" + "0".repeat(16) + "-"),
+    trace.traceparent.slice(0, -1),
+    trace.traceparent + "-extra",
+  ])
+    expect((await forward({ traceparent })).has("traceparent")).toBe(false);
+});
+
 it("preserves overlapping prefixes, Range, workspace navigation, HEAD and PATCH", async () => {
   using root = tempDirectory("design-cloud-");
   const { options, sent } = await fixture(root.path);
@@ -293,14 +424,17 @@ it("preserves overlapping prefixes, Range, workspace navigation, HEAD and PATCH"
 it("gates cloud and deep links and confines trusted embedding to the pinned frame", async () => {
   using root = tempDirectory("design-frames-");
   const { options, sent, version } = await fixture(root.path);
+  const archive = vi.fn<NonNullable<GatewayOptions["appArchive"]>>(options.appArchive!);
+  options.appArchive = archive;
   using server = await listen(options);
   const doc = await server.call("/design/projects/p/page.html", "GET", { accept: "text/html" });
   expect(doc.status).toBe(200);
   expect(doc.text).toContain(version);
   for (const name of ["content-security-policy", "content-security-policy-report-only"])
     expect(doc.headers[name]).toContain("frame-src 'self' " + preview);
-  const result = await server.call(frame);
+  const result = await server.call(frame, "GET", trace);
   expect(result.status).toBe(200);
+  expectTrace(archive.mock.calls.at(-1)![0], false);
   expect(result.headers["x-frame-options"]).toBe("SAMEORIGIN");
   expect(result.headers["content-security-policy"]).toContain("frame-ancestors 'self'");
   expect(result.text).toBe(
@@ -453,7 +587,9 @@ it("dispatches the shared site before the Game fallback with an isolated shell a
     { name: "design", features: { platformSession: true } },
   ]);
   const path = "/api/design/api/workspace/context";
-  expect((await server.read(path, headers)).status).toBe(200);
+  expect((await server.read(path, { ...headers, ...trace })).status).toBe(200);
+  expectTrace(upstream[0]!, false);
+  expectTrace(upstream[1]!, false);
   expect(upstream.map((r) => r.url)).toEqual([
     overlay.service + "/auth/me",
     shared.service + "/api/workspace/context",
@@ -461,6 +597,20 @@ it("dispatches the shared site before the Game fallback with an isolated shell a
   expect(
     (await server.read(path, { ...headers, cookie: "om_session=test; omm_session=other" })).status,
   ).toBe(403);
+  const calls = upstream.length;
+  for (const route of [...catalogReads, analytics])
+    expect((await server.read(route, headers)).status).toBe(404);
+  const patch = server.start(
+    project,
+    { ...headers, origin: authority.origin, "content-type": "application/json" },
+    "PATCH",
+  );
+  const received = once(patch, "response");
+  patch.end(rename);
+  const [response] = (await received) as [IncomingMessage];
+  await buffer(response);
+  expect(response.statusCode).toBe(404);
+  expect(upstream).toHaveLength(calls);
   expect((await server.read("/auth/me", headers)).headers["x-original"]).toBe("1");
   expect((await server.read("/assets/design/a%2Fb", headers)).headers["x-original"]).toBe("1");
   expect((await server.read("/design/a%2Fb", headers)).status).toBe(400);
@@ -491,10 +641,14 @@ it("locally signs only for the configured loopback authority", async () => {
   );
   const path = "/api/design/auth/session";
   expect((await server.call(path)).status).toBe(404);
-  expect((await server.call(path, "GET", { host: new URL(target).host })).status).toBe(200);
+  const headers = { host: new URL(target).host, ...trace };
+  expect((await server.call(path, "GET", headers)).status).toBe(200);
+  expectTrace(sent[0]!, false);
+  expectTrace(sent[1]!, true);
   expect(sent.map((req) => req.url)).toEqual([motion + "/auth/me", localService + "/auth/session"]);
   expect(sent[1]?.headers.has("x-od-design-assertion")).toBe(true);
-  expect((await server.call(frame, "GET", { host: new URL(target).host })).status).toBe(200);
+  expect((await server.call(frame, "GET", headers)).status).toBe(200);
+  expectTrace(sent[2]!, false);
   expect(sent[2]?.url).toBe("http://127.0.0.1:8444" + frame);
   expect(sent[2]?.headers.get("x-forwarded-host")).toBe(new URL(target).host);
   expect(sent[2]?.headers.has("x-od-design-assertion")).toBe(false);
@@ -503,17 +657,24 @@ it("locally signs only for the configured loopback authority", async () => {
 
 it("blocks redirects and prevents downloaded scripts from executing as same-origin resources", async () => {
   using root = tempDirectory("design-executable-");
+  const sent: Request[] = [];
   const { options } = await fixture(root.path);
   using server = await listen({
     ...options,
     fetch: async (req) => {
       if (req.url === session.motionService + "/auth/me") return Response.json(identity);
-      if (req.url.endsWith("redirect")) return Response.redirect("https://invalid.example/");
+      sent.push(req);
+      if (req.url.endsWith("redirect")) return Response.redirect(preview);
+      if (req.url.endsWith("presigned")) return Response.redirect("https://s3.example.org/file");
       return new Response("user content", { headers: { "content-type": "text/javascript" } });
     },
   });
   const file = "/api/design/api/design/projects/p/file?path=";
-  expect((await server.call(file + "redirect")).status).toBe(502);
+  for (const target of ["redirect", "presigned"]) {
+    expect((await server.call(file + target, "GET", trace)).status).toBe(502);
+    expect(sent.at(-1)?.redirect).toBe("manual");
+  }
+  expect(sent.map((req) => new URL(req.url).origin)).toEqual([site.service, site.service]);
   const download = await server.call(file + "script.js");
   expect(download.headers["content-disposition"]).toBe("attachment");
   expect(download.headers["content-type"]).toBe("application/octet-stream");
@@ -648,4 +809,93 @@ it("sets both CSP directives on the home and SPA shell only after admission", as
   const ordinary = await denied.call("/motion/explore", "GET", { accept: "text/html" });
   expect(ordinary.headers["content-security-policy"]).not.toContain(preview);
   expect((await server.call("/motion-api/assets/design/a%2Fb")).status).toBe(200);
+});
+
+it("blocks local-only reads and renames before any lookup on fixed Test", async () => {
+  using root = tempDirectory("design-fixed-");
+  const { options, send } = await fixture(root.path);
+  using server = await listen(options);
+  for (const path of [...catalogReads, analytics])
+    expect((await server.call(path)).status).toBe(404);
+  const headers = { origin, "content-type": "application/json", ...trace };
+  expect((await server.call(project, "PATCH", headers, rename)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  expect((await server.call(project + "/visibility", "PATCH", headers, rename)).status).toBe(200);
+  for (const [req] of send.mock.calls) expectTrace(req, false);
+});
+
+it("applies project write authorization and rechecks it before signing a rename", async () => {
+  using root = tempDirectory("design-rename-");
+  using server = await localFixture(root.path);
+  const { send, sent } = server;
+  const headers = { origin: localOrigin, "content-type": "application/json", ...trace };
+  const patch = () => server.call(project, "PATCH", headers, rename);
+  expect((await server.call(project, "PATCH")).status).toBe(403);
+  expect((await server.call(project + "/rename", "PATCH", headers, rename)).status).toBe(404);
+  expect((await server.call(project, "PUT", headers, rename)).status).toBe(404);
+  for (const change of [{ role: "viewer" }, { scopes: ["projects:read"] }]) {
+    send.mockResolvedValueOnce(Response.json({ ...identity, ...change }));
+    expect((await patch()).status).toBe(403);
+  }
+  send
+    .mockResolvedValueOnce(Response.json(identity))
+    .mockResolvedValueOnce(Response.json({ ...identity, scopes: ["projects:read"] }));
+  expect((await patch()).status).toBe(403);
+  expect(sent).toHaveLength(0);
+  expect((await patch()).status).toBe(200);
+  const req = sent[0]!;
+  expectTrace(req, true);
+  for (const [probe] of send.mock.calls.slice(-3, -1)) expectTrace(probe, false);
+  expect(req.url).toBe(localService + "/api/design/projects/p-1");
+  expect(Buffer.from(await req.arrayBuffer())).toEqual(rename);
+  expect(claims(req)).toMatchObject({
+    origin: localOrigin,
+    method: "PATCH",
+    target: "/api/design/projects/p-1",
+    role: "editor",
+    scopes: identity.scopes,
+  });
+  expect(
+    (await server.call(project + "/visibility", "PATCH", headers, Buffer.from("{}"))).status,
+  ).toBe(200);
+});
+
+it("signs local reads and keeps unsafe paths closed", async () => {
+  using root = tempDirectory("design-catalog-");
+  using server = await localFixture(root.path);
+  const { sent, call, send } = server;
+  for (const path of [...catalogReads, analytics]) {
+    expect((await call(path, "GET", { cookie: "other=x" })).status).toBe(401);
+    const result = await call(path, "GET", trace);
+    expectTrace(sent.at(-1)!, true);
+    expect(result.status).toBe(200);
+    expect(sent.at(-1)?.url).toBe(localService + path.slice("/api/design".length));
+    expect(claims(sent.at(-1)!)).toMatchObject({
+      method: "GET",
+      target: path.slice("/api/design".length),
+    });
+    const isPreview = path.includes("/preview");
+    expect(result.headers["x-frame-options"]).toBe(isPreview ? "SAMEORIGIN" : "DENY");
+    const policy = result.headers["content-security-policy"];
+    expect(policy).toBe(
+      isPreview
+        ? "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+        : "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "HEAD"])
+      expect((await call(path, method)).status).toBe(404);
+  }
+
+  const calls = send.mock.calls.length;
+  for (const tail of [
+    "templates/a..b/preview",
+    "templates/demo/preview/extra",
+    "design-systems/id/preview/other.html",
+    "design-systems/id/files",
+    "projects/p/pilot/runs/r",
+    "projects/p/mcp-tokens",
+  ])
+    expect((await call("/api/design/api/design/" + tail)).status).toBe(404);
+  expect((await call("/api/design/api/design/projects/p/preview-token", "POST")).status).toBe(404);
+  expect(send).toHaveBeenCalledTimes(calls);
 });

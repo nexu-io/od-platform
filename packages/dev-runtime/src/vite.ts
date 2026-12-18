@@ -14,6 +14,7 @@ import { getMimeType } from "hono/utils/mime";
 import { searchForWorkspaceRoot, type Plugin } from "vite";
 import { acceptsHtml, isWithinRoot } from "../../../apps/gateway/src/shell.ts";
 import { createDevGatewayMiddleware, type DevGatewayOptions } from "./gateway.ts";
+import { localOrigin } from "./local-design.ts";
 import { checkDevNegotiation, formatNegotiationDiagnostics } from "./negotiation.ts";
 import { readShellMeta } from "./shell-meta.ts";
 
@@ -51,7 +52,20 @@ export function odDevShell({
       };
     },
     async configureServer(server) {
-      const { root, logger } = server.config;
+      const { root, logger, server: binding } = server.config;
+      if (gatewayOptions.localDesign) {
+        const origin = localOrigin(gatewayOptions.localDesign.origin, "localDesign.origin");
+        if (
+          binding.host !== origin.hostname ||
+          binding.port !== Number(origin.port) ||
+          !binding.strictPort ||
+          binding.https ||
+          binding.middlewareMode
+        )
+          throw new Error(
+            `Set Vite server.host to ${origin.hostname}, port to ${origin.port} and strictPort to true. Disable HTTPS and middlewareMode for local Design.`,
+          );
+      }
       const file = resolve(root, manifestPath);
       const displayPath = relative(root, file).split(sep).join("/");
       const shell = readShellMeta();

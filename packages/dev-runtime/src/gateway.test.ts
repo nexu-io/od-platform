@@ -1,8 +1,15 @@
+import { verify } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { motionApiPrefix } from "../../../apps/gateway/src/app.ts";
 import { once } from "node:events";
-import { createServer, type RequestListener } from "node:http";
+import { createServer, type IncomingMessage, type RequestListener } from "node:http";
 import { productApiPrefix } from "@opendesignai/contracts";
-import { expect, test } from "vitest";
-import { createDevGatewayMiddleware } from "./gateway.ts";
+import { expect, test, vi } from "vitest";
+import {
+  createDevGatewayMiddleware,
+  createLocalDesignKey,
+  startLocalMotionSession,
+} from "./index.ts";
 
 async function serve(listener: RequestListener) {
   const server = createServer(listener).listen(0, "127.0.0.1");
@@ -99,4 +106,127 @@ test("valid gateway options without a product leave the registry empty", async (
   );
   const registry = await fetch(`${server.origin}/__od/registry`);
   expect(await registry.json()).toEqual({ products: [] });
+});
+
+const designOptions = {
+  product: "design",
+  serviceUrl: "http://127.0.0.1:8401",
+  features: { platformSession: true },
+  services: { product: motionApiPrefix, auth: "/auth" },
+  sharedSessionCookies: { motion: "om_session" },
+  home: "/design",
+};
+
+test("routes Motion separately and signs only the mounted Design request with the local key", async () => {
+  using key = createLocalDesignKey();
+  let middleware: ReturnType<typeof createDevGatewayMiddleware>;
+  await using local = await serve((req, res) =>
+    middleware(req, res, () => res.writeHead(418).end()),
+  );
+  const { origin } = local;
+  await using motion = await startLocalMotionSession({
+    origin,
+    appUserId: "alice",
+    workspaceId: "team",
+  });
+  const forwarded: IncomingMessage[] = [];
+  await using cloud = await serve((req, res) => {
+    forwarded.push(req);
+    res.writeHead(200).end();
+  });
+  vi.stubEnv("OD_DESIGN_SIGNING_SITE", "fixed-test");
+  vi.stubEnv("OD_DESIGN_SIGNING_KEY_PATH", "unused");
+  try {
+    middleware = createDevGatewayMiddleware({
+      ...designOptions,
+      serviceUrl: cloud.origin,
+      localDesign: { origin, motionUrl: motion.motionUrl, signing: key.signing },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  const headers = { cookie: motion.cookie };
+  expect(await (await fetch(origin + "/__od/registry")).json()).toMatchObject({
+    products: [{ name: "design", features: designOptions.features }, { name: "motion" }],
+    services: designOptions.services,
+  });
+  for (const route of ["/auth/me", motionApiPrefix + "/account/summary?refresh=true"]) {
+    const response = await fetch(origin + route, { headers });
+    expect(await response.json()).toMatchObject({
+      user: { appUserId: "alice" },
+      activeWorkspace: { externalWorkspaceId: "team" },
+    });
+    expect((await fetch(origin + route)).status).toBe(401);
+    expect((await fetch(origin + route, { headers, method: "POST" })).status).toBe(404);
+  }
+  const target = "/auth/session";
+  const url = origin + productApiPrefix("design") + target;
+  expect((await fetch(url)).status).toBe(401);
+  expect((await fetch(url, { headers: { cookie: "om_session=unrelated" } })).status).toBe(401);
+  expect((await fetch(url, { headers: { ...headers, origin: cloud.origin } })).status).toBe(403);
+  expect((await fetch(url, { headers })).status).toBe(200);
+  expect(forwarded).toHaveLength(1);
+  const request = forwarded[0]!;
+  expect(request.url).toBe(target);
+  expect(request.headers.cookie).toBeUndefined();
+  const [header, payload, signature] = String(request.headers["x-od-design-assertion"]).split(".");
+  expect(
+    verify(
+      null,
+      Buffer.from(header + "." + payload),
+      key.verificationKey.spki,
+      Buffer.from(signature!, "base64url"),
+    ),
+  ).toBe(true);
+  expect(JSON.parse(Buffer.from(payload!, "base64url").toString())).toMatchObject({
+    iss: "od-platform:local:design",
+    aud: "open-design:local:cloud-api",
+    sub: "alice",
+    wid: "team",
+    target,
+  });
+});
+
+test("checks the local binding, mounted service, key and active signing window before serving", () => {
+  using key = createLocalDesignKey();
+  const { signing } = key;
+  expect(statSync(signing.path).mode & 0o777).toBe(0o600);
+  const localDesign = {
+    origin: "http://127.0.0.1:5173",
+    motionUrl: "http://127.0.0.1:8402",
+    signing,
+  };
+  const options = { ...designOptions, localDesign };
+  for (const change of [
+    { product: "game" },
+    { features: {} },
+    { services: {} },
+    { sharedSessionCookies: {} },
+    { serviceUrl: "https://remote.invalid" },
+  ])
+    expect(() => createDevGatewayMiddleware({ ...options, ...change })).toThrow(/Set /);
+  for (const change of [
+    { origin: localDesign.origin + "/" },
+    { origin: "http://0.0.0.0:5173" },
+    { motionUrl: "http://localhost.evil:1234" },
+    { motionUrl: designOptions.serviceUrl },
+  ])
+    expect(() =>
+      createDevGatewayMiddleware({ ...options, localDesign: { ...localDesign, ...change } }),
+    ).toThrow(/loopback/);
+  const now = Math.floor(Date.now() / 1000);
+  for (const window of [
+    { start: String(now + 30) },
+    { end: String(now + 10) },
+    { start: "1", end: "2" },
+  ])
+    expect(() =>
+      createDevGatewayMiddleware({
+        ...options,
+        localDesign: { ...localDesign, signing: { ...signing, ...window } },
+      }),
+    ).toThrow(/30 seconds/);
+  key.dispose();
+  expect(existsSync(signing.path)).toBe(false);
+  expect(() => createDevGatewayMiddleware(options)).toThrow(/createLocalDesignKey/);
 });
