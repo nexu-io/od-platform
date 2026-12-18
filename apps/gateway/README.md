@@ -89,6 +89,26 @@ the listener. A readiness request that still reaches it returns 503. In-flight H
 and SSE can finish during the drain. At the deadline the gateway closes remaining connections
 and exits.
 
+### Game full-site forwarding diagnostics
+
+On full-site forwards, `http_request_completed` and the fallback `game_forward` log
+the request start and end (`request_started_at`, `timestamp`) and these additional fields.
+
+- `termination_reason` records the first observed interruption. Values are
+  `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
+  or TLS establishment), `upstream_error` (after connection), `drain_timeout` (forced
+  shutdown) or null. A completed 502 can still indicate an upstream failure.
+  Forced shutdown also marks other unfinished HTTP completion events.
+- `upstream_phase` records `connecting`, `sending_request`, `waiting_headers` or
+  `headers_received` at interruption or completion. `upstream_socket` is `unassigned`,
+  `new` or `reused` according to the Node HTTP client.
+- `upstream_header_wait_ms` runs from connection and request flush (whichever is
+  later) until headers or interruption. It is null if this wait never began.
+
+Use these fields together. A null `upstream_status` and the legacy `error_origin`
+alone cannot identify which peer closed first. Upgrade logging covers the handshake
+only. No request data or error text is added to the events or metric labels.
+
 ### Legacy Motion API
 
 A registered product owns its `/api/<product>/*` paths. During the Motion migration, the gateway

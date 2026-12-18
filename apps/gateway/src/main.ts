@@ -296,7 +296,7 @@ process.on("SIGTERM", () => {
   if (draining) return;
   draining = true;
   const deadline = setTimeout(() => {
-    finishPendingRequests();
+    finishPendingRequests("drain_timeout");
     drill?.controller.close();
     void drill?.store.close();
     site?.close();

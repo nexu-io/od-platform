@@ -13,6 +13,7 @@ import type { readGameFullSite } from "./env.ts";
 import { acceptsHtml } from "./shell.ts";
 import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
+import { GameForwardObservation } from "./game-forward-observation.ts";
 import { noteGameForward } from "./request-observation.ts";
 
 type Site = NonNullable<ReturnType<typeof readGameFullSite>>;
@@ -197,10 +198,12 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   const send = secure ? httpsRequest : httpRequest;
   const hostname = upstream.hostname.replace(/^\[|\]$/gu, "");
   const sockets = new Set<Socket>();
+  let forced = false;
   let unknownIpTotal = 0;
 
   function forward(request: IncomingMessage, response: ServerResponse, head?: Buffer) {
     const started = performance.now();
+    const startedAt = Date.now();
     const client = request.socket;
     const ip =
       "production" in config
@@ -222,7 +225,8 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     });
     let reply: IncomingMessage | null = null;
-    const observed = noteGameForward(response, null);
+    const observation = new GameForwardObservation();
+    const observed = noteGameForward(response, null, observation);
     function record() {
       if (observed) return;
       console.log(
@@ -231,47 +235,72 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
           backend: GAME_PRODUCT,
           upstream_status: reply?.statusCode ?? null,
           duration_ms: performance.now() - started,
+          request_started_at: new Date(startedAt).toISOString(),
+          timestamp: new Date().toISOString(),
+          ...observation.fields(),
         }),
       );
     }
     let closed = false;
     let failed = false;
+    function downstreamClosed() {
+      observation.fail(forced ? "drain_timeout" : "downstream_closed");
+    }
     function cleanup() {
       if (closed) return;
       closed = true;
+      if (!response.writableFinished) downstreamClosed();
       if (!reply?.complete || !outbound.writableFinished) outbound.destroy();
       if (!reply?.complete) reply?.destroy();
       record();
     }
+    function upstreamError() {
+      if (client.destroyed || response.destroyed) downstreamClosed();
+      else observation.fail("upstream_error");
+    }
     function fail() {
+      upstreamError();
       if (closed || failed || response.destroyed || response.writableEnded) return;
       failed = true;
       if (response.headersSent) response.destroy();
       else response.writeHead(502).end("Bad Gateway");
     }
-    const connectTimer = setTimeout(
-      () => outbound.destroy(new Error("Game connect timeout")),
-      10_000,
-    );
+    function timeout(message: string) {
+      upstreamError();
+      outbound.destroy(new Error(message));
+    }
+    const connectTimer = setTimeout(() => timeout("Game connect timeout"), 10_000);
+    outbound.once("finish", () => observation.finishUpload());
     outbound.once("socket", (socket) => {
-      if (socket.connecting)
-        socket.once(secure ? "secureConnect" : "connect", () => clearTimeout(connectTimer));
-      else clearTimeout(connectTimer);
+      observation.assigned(outbound.reusedSocket);
+      const connected = () => {
+        clearTimeout(connectTimer);
+        observation.connect();
+      };
+      if (socket.connecting) socket.once(secure ? "secureConnect" : "connect", connected);
+      else connected();
     });
     outbound.once("close", () => clearTimeout(connectTimer));
-    outbound.setTimeout(idleMs, () => outbound.destroy(new Error("Game idle timeout")));
+    outbound.setTimeout(idleMs, () => timeout("Game idle timeout"));
     outbound.on("error", fail);
-    request.on("error", () => outbound.destroy());
+    request.on("error", () => {
+      downstreamClosed();
+      outbound.destroy();
+    });
     response.on("error", () => response.destroy());
     response.once("close", cleanup);
     outbound.once("response", (incoming) => {
-      incoming.on("error", () => response.destroy());
+      incoming.on("error", () => {
+        upstreamError();
+        response.destroy();
+      });
       if (closed || failed || client.destroyed || !client.writable) {
         incoming.destroy();
         return;
       }
       reply = incoming;
-      noteGameForward(response, reply);
+      observation.headers();
+      noteGameForward(response, reply, observation);
       response.sendDate = false;
       response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming, isolate));
       response.flushHeaders();
@@ -290,6 +319,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
         client.off("close", cleanup);
         response.off("close", cleanup);
         reply = incoming;
+        observation.headers();
         response.detachSocket(client);
         record();
         tunnel(client, head, peer, incoming, data, isolate);
@@ -352,6 +382,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       forward(request, response, head);
     },
     close() {
+      forced = true;
       for (const client of sockets) client.destroy();
     },
   };
