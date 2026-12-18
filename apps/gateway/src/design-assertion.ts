@@ -118,6 +118,7 @@ export function designIssuer(
     if (bytes instanceof Response) return bytes;
     if (!write && bytes.length) return failure(400);
     if (typeof input === "function") {
+      if (!inWindow(config, now())) return failure(401);
       const refreshed = authorize(await lookup(cookie));
       if (refreshed instanceof Response) return refreshed;
       if (refreshed.sub !== identity.sub || refreshed.wid !== identity.wid) return failure(403);

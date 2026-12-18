@@ -233,8 +233,27 @@ it("checks live permissions before requesting bytes and expiry after reading", a
     await fixed.issue({ ...data, bytes, lookup: async () => ({ ...user, role: "viewer" }) }),
   ).toMatchObject({ status: 403 });
   expect(bytes).not.toHaveBeenCalled();
-  expect(await fixed.issue({ ...data, bytes })).toMatchObject({ status: 401 });
+  const lookup = vi
+    .fn<() => Promise<unknown>>()
+    .mockResolvedValueOnce(user)
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  expect(await fixed.issue({ ...data, bytes, lookup })).toMatchObject({ status: 401 });
   expect(bytes).toHaveBeenCalledOnce();
+  expect(lookup).toHaveBeenCalledOnce();
+});
+
+it("rejects a signing window that closes during session revalidation", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue((start + 570) * 1000);
+  const lookup = vi
+    .fn<typeof data.lookup>()
+    .mockResolvedValueOnce(user)
+    .mockImplementationOnce(async () => {
+      clock.mockReturnValue((start + 571) * 1000);
+      return user;
+    });
+  const result = await fixed.issue({ ...data, lookup, bytes: async () => data.bytes });
+  expect(result).toMatchObject({ status: 401 });
+  expect(lookup).toHaveBeenCalledTimes(2);
 });
 
 it.each([
