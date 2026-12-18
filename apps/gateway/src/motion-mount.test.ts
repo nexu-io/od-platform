@@ -1021,14 +1021,19 @@ it("isolates Test media from production and fails closed without a valid product
     "https://*.example",
     mediaOrigin + "/path",
     mediaOrigin + ",invalid",
+    mediaOrigin + ",https://-cdn.example",
+    mediaOrigin + ",https://cdn-.example",
+    mediaOrigin + ",https://" + "a".repeat(64) + ".example",
+    mediaOrigin + ",https://" + ("a".repeat(63) + ".").repeat(3) + "b".repeat(62),
     overlay.motionStorage,
   ]) {
     vi.stubEnv("OD_MOTION_MEDIA_ORIGINS", setting);
     expect(siteMount(readProductionSite()!).motionMediaOrigins ?? []).toEqual([]);
   }
-  vi.stubEnv("OD_MOTION_MEDIA_ORIGINS", mediaOrigin + ",https://cdn.example");
+  const cdn = "https://" + "a".repeat(63) + ".cdn-edge.example:8443";
+  vi.stubEnv("OD_MOTION_MEDIA_ORIGINS", mediaOrigin + "," + cdn);
   const site = readProductionSite()!;
-  expect(siteMount(site).motionMediaOrigins).toEqual([mediaOrigin, "https://cdn.example"]);
+  expect(siteMount(site).motionMediaOrigins).toEqual([mediaOrigin, cdn]);
   expect(siteMount({ ...site, test: true }).motionMediaOrigins).toEqual([overlay.motionStorage]);
 });
 

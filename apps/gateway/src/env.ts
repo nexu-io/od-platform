@@ -134,19 +134,21 @@ export function readPreviewSettings() {
   };
 }
 
+function isDnsHostname(host: string) {
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+  return (
+    host.length <= 253 &&
+    /\.[a-z][a-z0-9-]*$/u.test(host) &&
+    host.split(".").every((part) => label.test(part))
+  );
+}
+
 export function readResponseHeaderHosts() {
   const value = process.env.OD_RESPONSE_HEADER_HOSTS?.trim();
   if (!value) return new Set<string>();
   const hosts = value.split(",").map((host) => host.trim().toLowerCase());
-  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-  for (const host of hosts) {
-    if (
-      host.length > 253 ||
-      !/\.[a-z][a-z0-9-]*$/u.test(host) ||
-      !host.split(".").every((part) => label.test(part))
-    )
-      throw new Error("OD_RESPONSE_HEADER_HOSTS requires exact DNS hostnames");
-  }
+  if (!hosts.every(isDnsHostname))
+    throw new Error("OD_RESPONSE_HEADER_HOSTS requires exact DNS hostnames");
   return new Set(hosts);
 }
 
@@ -179,16 +181,20 @@ const DOCUMENT_HEADERS = [
   ["X-Content-Type-Options", "OD_CONTENT_TYPE_OPTIONS", "nosniff"],
 ] as const;
 
-function canonicalOrigin(origin: string) {
-  return (
-    /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin) &&
-    URL.parse(origin)?.origin === origin
-  );
+function parseCanonicalOrigin(origin: string) {
+  if (!/^https:\/\/(?:[a-z0-9-]+\.)+[a-z]+(?::[0-9]+)?$/u.test(origin)) return;
+  const url = URL.parse(origin);
+  return url?.origin === origin ? url : undefined;
+}
+
+function isMotionMediaOrigin(origin: string) {
+  const url = parseCanonicalOrigin(origin);
+  return !!url && isDnsHostname(url.hostname) && origin !== overlay.motionStorage;
 }
 
 function readGameOrigin(name: "OD_GAME_MODEL_PREVIEW_ORIGIN" | "OD_GAME_STORAGE_ORIGIN") {
   const origin = process.env[name]?.trim();
-  if (origin && !canonicalOrigin(origin))
+  if (origin && !parseCanonicalOrigin(origin))
     throw new Error(name + " requires one canonical HTTPS DNS origin");
   return origin;
 }
@@ -716,7 +722,7 @@ export function readProductionSite() {
   return {
     ...(!test &&
       motion &&
-      media?.every((value) => canonicalOrigin(value) && value !== overlay.motionStorage) && {
+      media?.every(isMotionMediaOrigin) && {
         motionMediaOrigins: media,
       }),
     ...(test && { test: true as const }),
