@@ -98,7 +98,9 @@ only the registered authorization endpoints on `https://amr-api.open-design.ai`
 in production or `https://vela-api.powerformer.net` in Test. Only Motion's
 upgrade handoff may redirect to the provider's one-tap handoff endpoint.
 Game's `auth/legacy-handoff/start` may redirect only to `/auth/legacy-handoff`
-on the legacy host (`https://apps.open-design.ai`, or the Test target's host).
+on the legacy host (`https://apps.open-design.ai`, or the Test target's host),
+by GET 302 without a fragment. Every other destination, including Studio and
+other internal paths, is rejected.
 Rewritten internal redirects keep an explicitly empty fragment, so a hand-off
 that ends with a different account cannot inherit the carried fragment.
 

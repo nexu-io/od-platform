@@ -56,16 +56,16 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
       !url.pathname.startsWith("//")
     ) {
       const found = method === "GET" && response.status === 302;
-      if (
-        !motion &&
-        found &&
-        path === "/auth/legacy-handoff/start" &&
-        location.startsWith(legacy + "/auth/legacy-handoff?") &&
-        url.origin === legacy &&
-        url.pathname === "/auth/legacy-handoff"
-      )
-        return true;
-      if (!motion && path === gameSync && found) {
+      if (!motion && path === "/auth/legacy-handoff/start") {
+        if (
+          found &&
+          location.startsWith(legacy + "/auth/legacy-handoff?") &&
+          url.origin === legacy &&
+          url.pathname === "/auth/legacy-handoff" &&
+          !location.includes("#")
+        )
+          return true;
+      } else if (!motion && path === gameSync && found) {
         if (
           internal.has(url.origin) &&
           url.pathname === gameComplete &&

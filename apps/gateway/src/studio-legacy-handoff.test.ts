@@ -213,6 +213,14 @@ it("keeps the hand-off within its exact routes, methods and redirect targets", a
     "https://apps.open-design.ai.invalid/auth/legacy-handoff?code=" + code,
     "http://apps.open-design.ai/auth/legacy-handoff?code=" + code,
     studioLegacyTestOrigin + "/auth/legacy-handoff?code=" + code,
+    "/studio/x?code=" + code,
+    "/auth/legacy-handoff?code=" + code,
+    "/auth/login?code=" + code,
+    studioOrigin + "/studio/x?code=" + code,
+    studioOrigin + "/studio/_api/game/auth/legacy-handoff/complete?code=" + code,
+    services.service + "/studio/x?code=" + code,
+    "https://" + host + "/studio/x?code=" + code,
+    "https://amr-api.open-design.ai/oauth/authorize?code=" + code,
   ]) {
     warn.mockClear();
     send.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }));
@@ -554,6 +562,29 @@ it("sends the sm Test hand-off start to the sm application host, not back to the
     ),
   ).toBe(false);
   expect(warn).toHaveBeenCalledOnce();
+  const legacyPage = sm.origin + "/auth/legacy-handoff?sh=1";
+  for (const [location, status] of [
+    ["/studio/x", 302],
+    [publicOrigin.origin + "/studio/x", 302],
+    [sm.origin + "/studio/x", 302],
+    [sm.service + "/auth/legacy-handoff?sh=1", 302],
+    [legacyPage + "#x", 302],
+    [sm.origin + "/auth/legacy-handoff/complete?code=1", 302],
+    [legacyPage, 301],
+    [legacyPage, 303],
+    [legacyPage, 307],
+  ] as const) {
+    warn.mockClear();
+    const response = new Response(null, { status, headers: { location } });
+    expect([location, status, check(response, "GET", "/auth/legacy-handoff/start", false)]).toEqual(
+      [location, status, false],
+    );
+    expect(warn).toHaveBeenCalledOnce();
+  }
+  expect(check(redirect(page), "POST", "/auth/legacy-handoff/start", false)).toBe(false);
+  expect(
+    check(new Response("refused", { status: 403 }), "GET", "/auth/legacy-handoff/start", false),
+  ).toBe(true);
 });
 
 it("narrows the hand-off state cookie and keeps it off every other route", async () => {
