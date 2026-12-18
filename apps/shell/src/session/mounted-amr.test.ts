@@ -65,6 +65,7 @@ function scenario(auth = motionAuth) {
     change(next: string) {
       state = next;
     },
+    switchAccount: () => session.align(false, controller.signal),
     verify: () => session.verify(controller.signal, false),
   };
 }
@@ -89,6 +90,20 @@ it.each(["skipped", "unavailable", "rejected", "unknown", ""])(
     expect(await checking).toBe(signedOut);
     expect(frames).toHaveLength(2);
     expect(frames[1]?.remove).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  ["ok", "skipped", 3],
+  ["skipped", "ok", 2],
+] as const)(
+  "reads only result=%s and ignores other completion parameters",
+  async (result, other, count) => {
+    const { frames, load, checking } = await startSync();
+    await load(base + "/complete?od_sso=" + other + "&result=" + result + "&status=" + other);
+    expect(frames).toHaveLength(count);
+    if (result === "ok") await load(required);
+    expect(await checking).toBe(signedOut);
   },
 );
 
@@ -174,6 +189,35 @@ it.each(["matched", "game_signed_out", "account_mismatch", "workspace_mismatch",
 
 it("respects explicit sign-out before starting silent login", async () => {
   browserStorage("local").setItem(optOut, "1");
+  const { verify, frames } = scenario();
+  expect(await verify()).toBe(signedOut);
+  expect(frames).toHaveLength(0);
+});
+
+it("keeps the requested switch probe but skips AMR recovery after explicit sign-out", async () => {
+  const store = browserStorage("local");
+  store.setItem(optOut, "1");
+  const { change, verify, switchAccount, send, frames, load, storage } = scenario();
+  change("account_mismatch");
+  expect(await verify()).toBe("account_mismatch");
+  send.mockResolvedValueOnce(Response.json({ ok: true, state: signedOut }));
+  expect(await switchAccount()).toBe(true);
+  change(signedOut);
+  const checking = verify();
+  await tick();
+  const login = new URL(frames[0]!.src);
+  expect(login.pathname).toBe(motionAuth + "/login");
+  expect(login.searchParams.get("prompt")).toBe("none");
+  await load(required);
+  expect(frames).toHaveLength(1);
+  expect(await checking).toBe(signedOut);
+  expect(store.getItem(optOut)).toBe("1");
+  expect(storage.get("auth.motion-amr-attempt", "session")).toBeNull();
+});
+
+it("starts neither silent login nor AMR recovery inside a child frame", async () => {
+  vi.stubGlobal("parent", {});
+  expect(window.parent).not.toBe(window);
   const { verify, frames } = scenario();
   expect(await verify()).toBe(signedOut);
   expect(frames).toHaveLength(0);

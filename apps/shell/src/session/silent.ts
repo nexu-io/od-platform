@@ -16,6 +16,7 @@ export function silentSignIn(
 export async function syncAmrSession(base: string, signal: AbortSignal) {
   const result = await navigateFrame(base + "/sync", signal, 5000, (landing, finish) => {
     if (!landing || landing.origin !== location.origin) return finish("retry");
+    // Game returns only result on the ticket-free completion page. Ignore every other parameter.
     const ok =
       landing.pathname === base + "/complete" &&
       new URLSearchParams(landing.search).get("result") === "ok";

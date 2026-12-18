@@ -308,7 +308,7 @@ export function createMountedSession(
         if (state !== "motion_signed_out") break;
         if (result === "miss") return "continue";
         if (result === "login_required") {
-          if (attempt !== 0 || !amr || !claimSync(generation)) return state;
+          if (attempt !== 0 || !amr || optedOut() !== false || !claimSync(generation)) return state;
           const retry = await syncAmrSession(amr, signal);
           if (stale()) return "unavailable";
           if (!retry) return state;
