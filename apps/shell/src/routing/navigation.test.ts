@@ -262,6 +262,25 @@ describe("createNavigation", () => {
   });
 });
 
+it.each(["pricing", "billing"])("replaces the old %s bookmark with Motion home", async (alias) => {
+  const assign = vi.fn<Location["assign"]>();
+  const replace = vi.fn<Location["replace"]>();
+  vi.stubGlobal("location", { assign, replace });
+  try {
+    const mount = { ...motionMount, serviceBase: motionMount.servicePrefix, exitOrigin: ORIGIN };
+    const suffix = "?x=1&x=a%20b#y";
+    const bookmark = "/motion/" + alias + suffix;
+    const { navigation, router } = setup(bookmark, null, 1, undefined, mount);
+    navigation.navigate(bookmark, { replace: true });
+    await settled();
+    expect(replace).toHaveBeenCalledExactlyOnceWith(ORIGIN + "/motion" + suffix);
+    expect(assign).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("honors a veto before leaving Motion and replaces a legacy alias without pushing shell history", async () => {
   const assign = vi.fn<Location["assign"]>();
   const replace = vi.fn<Location["replace"]>();
