@@ -11,10 +11,10 @@ for (const app of [studioMotion, studioGame]) {
     let omitInline = false;
     await page.context().addCookies([
       {
-        name: "omm_session",
+        name: app === studioGame ? "om_session" : "omm_session",
         value: "local",
         domain: "open-design.ai",
-        path: studioMotion.serviceBase,
+        path: app.serviceBase,
         secure: true,
       },
     ]);
