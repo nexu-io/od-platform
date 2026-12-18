@@ -802,6 +802,47 @@ it.each([asset, trailer + "video?run=1", trailer + "clips/a", raw + "a.mp4"])(
     }
   },
 );
+
+function partialVideo(
+  range: string,
+  length: string | undefined,
+  body: typeof bytes | ReadableStream<Uint8Array>,
+) {
+  const headers = new Headers({ "content-type": "video/mp4", "content-range": range });
+  if (length !== undefined) headers.set("content-length", length);
+  const { request } = fixture(undefined, () => new Response(body, { status: 206, headers }));
+  return request(trailer + "video?run=r");
+}
+
+it.each([
+  ["bytes 3-2/4", undefined],
+  ["bytes 0-4/4", "5"],
+  ["bytes 0-0/0", "1"],
+  ["bytes 2-3/4", "1"],
+  ["bytes 0-1/*", "3"],
+  ["bytes 2-3/4", "2.0"],
+  ["bytes 2-3/4", "2, 2"],
+  ["bytes 9007199254740993-9007199254740992/*", undefined],
+] as const)("cancels invalid partial responses for %s with length %s", async (range, length) => {
+  const cancel = vi.fn<() => void>();
+  const result = await partialVideo(range, length, new ReadableStream({ cancel }));
+  expect(result.status).toBe(502);
+  expect(result.headers.has("content-range")).toBe(false);
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["bytes 0-1/*", undefined],
+  ["bytes 0-1/2", "2"],
+  ["bytes 9007199254740992-9007199254740993/9007199254740994", "2"],
+] as const)("streams valid partial responses for %s", async (range, length) => {
+  const result = await partialVideo(range, length, bytes);
+  expect(result.status).toBe(206);
+  expect(result.headers.get("content-range")).toBe(range);
+  expect(result.headers.get("content-length")).toBe(length ?? null);
+  expect(await result.bytes()).toEqual(bytes);
+});
+
 it.each([304, 416])("preserves bodyless %i with validators and no cache", async (status) => {
   const { request } = fixture(
     undefined,
@@ -844,6 +885,8 @@ it.each([
   location.replace("https:", "http:"),
   location.replace("://", "://user@"),
   location.replace(laneGame.storage, laneGame.storage + ".example"),
+  location.replace(laneGame.storage, laneGame.storage + ":8443"),
+  location.replace("video.mp4", "vid eo.mp4"),
   laneGame.storage + "/other/file",
   laneGame.storage + laneGame.bucket,
   location + "#part",
