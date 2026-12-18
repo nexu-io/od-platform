@@ -20,7 +20,7 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main'
+    if: github.repository == 'nexu-io/od-platform' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/site-merge-1222')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -31,13 +31,7 @@ jobs:
           persist-credentials: false
       - name: Require a registered repository and the exact integration tip
         id: product
-        run: |
-          [[ "$APP" =~ ^[a-z][a-z0-9-]{0,63}$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
-          repo=$(jq -er --arg app "$APP" '.[$app].repository' registry/test-app-builds.json)
-          branch=$(jq -er --arg app "$APP" '.[$app].branch' registry/test-app-builds.json)
-          tip=$(git ls-remote --exit-code "https://github.com/$repo.git" "refs/heads/$branch" | cut -f1)
-          [[ "$SOURCE" == "$tip" ]]
-          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+        run: bash scripts/lib/test-app-source.sh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.product.outputs.repo }}
@@ -75,7 +69,7 @@ jobs:
           retention-days: 1
 
   attest:
-    if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main'
+    if: github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && ((github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main') || (github.ref == 'refs/heads/feat/site-merge-1222' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/feat/site-merge-1222'))
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -100,6 +94,8 @@ jobs:
         with:
           name: app-dist
           path: ${{ runner.temp }}/app-dist
+      - name: Recheck the integration tip on the clean signer
+        run: bash scripts/lib/test-app-source.sh
       - name: Bind the product source and inventory without executing the distribution
         run: |
           node scripts/releases/motion-release.ts pack --app "$APP" --source "$SOURCE" \
@@ -115,8 +111,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          source scripts/lib/verify-attestation.sh
-          verify_attestation "$RUNNER_TEMP/app-release/release.json" build-test-app "$GITHUB_SHA"
+          gh attestation verify "$RUNNER_TEMP/app-release/release.json" --repo nexu-io/od-platform \
+            --cert-identity "https://github.com/$GITHUB_WORKFLOW_REF" --source-ref "$GITHUB_REF" \
+            --source-digest "$GITHUB_SHA" --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-release

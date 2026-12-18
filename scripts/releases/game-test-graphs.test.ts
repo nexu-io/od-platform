@@ -4,6 +4,7 @@ import { ogsdOrigin, ogsdBase } from "../../registry/ogsd-game.ts";
 import { mountedReader } from "../../apps/gateway/src/game-mount.ts";
 import { laneOptions, laneShell } from "../lib/ogsd-fixture.ts";
 import { checkHostReadback } from "./host-readback.ts";
+import { targets } from "../../apps/gateway/src/rehearsal.ts";
 import { overlay } from "../../registry/game-test-overlay.ts";
 import motionRegistry from "../../compose/registry.motion.json" with { type: "json" };
 import { laneGame } from "../../apps/gateway/src/ogsd.ts";
@@ -1190,3 +1191,102 @@ it.each([
   });
   await expect(check()).rejects.toThrow("readback");
 });
+
+it.each(["motion", "game"])(
+  "binds the sm %s release to its signer, registry and partition",
+  async (app) => {
+    using temp = tempDirectory("sm-app-");
+    const root = temp.path;
+    const { sm } = targets;
+    const graph = await writeArtifact(join(root, "product"), {
+      ...body,
+      manifest: { ...body.manifest, name: app },
+    });
+    const registry = join(root, "sm.json");
+    const site = {
+      products: [
+        { name: "motion", serviceUrl: sm.motion },
+        { name: "game", serviceUrl: sm.service },
+      ],
+      services: motionRegistry.services,
+      sharedSessionCookies: { motion: "omm_session" },
+      gameTestPartition: sm.partition,
+      motionTestPartition: sm.motionPartition,
+      appDelivery: ["game"],
+      motionDelivery: "import-map",
+    };
+    const shell = join(root, "host");
+    await documentHost(shell);
+    const key = app === MOTION_PRODUCT ? sm.motionPartition : sm.partition;
+    const scope = [
+      "--app",
+      app,
+      "--environment",
+      "test",
+      "--registry",
+      registry,
+      "--store",
+      join(root, app),
+      "--host",
+      shell,
+      "--builder",
+      source,
+      "--source",
+      body.source,
+      "--" + app + "-test-partition",
+      key,
+    ];
+    const command = ["install", "--artifact", graph.artifactDir, ...scope];
+    const exec = fakeArchive(root);
+    const run = (args: string[], overrides = {}) =>
+      exec(
+        {
+          FIXTURE_SIGNER: "build-test-app",
+          FIXTURE_BRANCH: "feat/site-merge-1222",
+          FIXTURE_ROLE: publisher.replace("game-artifact", app + "-artifact"),
+          ...overrides,
+        },
+        ["scripts/releases/motion-release.ts", ...args],
+      );
+    await writeJson(registry, { ...site, gameTestPartition: overlay.partition });
+    expect(run(command).status).toBe(1);
+    await writeJson(registry, site);
+    expect(run(command, { FIXTURE_BRANCH: "main" }).stderr).toContain("provenance");
+    expect(run(command, { FIXTURE_SOURCE: "b".repeat(40) }).stderr).toContain("provenance");
+    expect(run(replaceOption(command, "--environment", "prod")).status).toBe(1);
+    expect(run(command).stdout.trim()).toBe(graph.version);
+    expect(run(["archive", ...scope, "--to", graph.version]).stdout.trim()).toBe(graph.version);
+    await using fixture = await pointerFixture(root, app);
+    const args = [
+      "scripts/releases/motion-release.ts",
+      "activate",
+      ...scope,
+      "--table",
+      "refly-test-od-release-pointers",
+      "--region",
+      "us-east-1",
+      "--expect-generation",
+      "0",
+      "--expect",
+      "b4",
+      "--to",
+      graph.version,
+      "--fallback",
+      graph.version,
+      "--actor",
+      "operator",
+      "--reason",
+      "sm",
+      "--approval",
+      "approved",
+    ];
+    await fixture.run(args, { FIXTURE_BRANCH: "feat/site-merge-1222" });
+    expect(fixture.transactions).toHaveLength(1);
+    expect(
+      JSON.parse(fixture.transactions[0]!).TransactItems.map(
+        (item: { Put: { Item: { pk: { S: string } } } }) => item.Put.Item.pk.S,
+      ),
+    ).toEqual(["test#" + key, "test#" + key]);
+  },
+  20000,
+);
