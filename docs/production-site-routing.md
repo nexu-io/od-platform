@@ -53,7 +53,8 @@ must remain. The Router must discard untrusted forwarding headers. Writes
 require an Origin matching `publicOrigin`. The gateway rebuilds proxy headers
 and sets `X-OD-Public-Origin` to that origin only for verified Studio requests
 to OpenGame. OpenGame must also verify its immediate proxy. Only exact GET
-login and callback paths allow cross-site navigation to Studio APIs. Protocol
+login and callback paths and Game's `auth/legacy-handoff/complete` allow
+cross-site navigation to Studio APIs. Protocol
 endpoints for MCP, OAuth and discovery remain on the legacy host.
 
 - `/studio/motion/` and `/studio/game/` use the existing independent mount
@@ -69,9 +70,19 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
   Motion retains the `/motion-api` suffix. Mounted Game reads `ctx.apiPrefix`
   and falls back to its existing API prefix when absent. Original site APIs
   use `/studio/_api/site/`. This adapter accepts GET and HEAD only on the
-  routes in `siteReads` in `apps/gateway/src/studio-site.ts`. Send writes and
-  billing requests through the mounted Game API with its ownership checks.
+  routes in `siteReads` in `apps/gateway/src/studio-site.ts`, plus the
+  product library methods in `siteProducts` (list, create, import, update
+  and delete under `/motion-api/products`). Send other writes and billing
+  requests through the mounted Game API with its ownership checks.
   The site adapter accepts session cookies from auth responses only.
+- Game's sign-in hand-off from the legacy host uses GET
+  `/studio/_api/game/auth/legacy-handoff/start` and `/complete`, forwarded
+  to `/auth/legacy-handoff/*` with `X-OD-Public-Origin`. Its
+  `om_legacy_handoff` state cookie keeps the Path
+  `/studio/_api/game/auth/legacy-handoff` and reaches only those two routes.
+  OpenGame checks `Sec-Fetch-Mode` and `Sec-Fetch-Dest`, which the gateway
+  forwards unchanged. The legacy host's `/auth/legacy-handoff` page is ordinary
+  full-site forwarding. Request logs record neither query nor fragment.
 - Game cookies use Path `/studio` and Motion cookies use
   `/studio/_api/motion`. Each application receives only its own cookies.
   The optional callbacks select each public `auth/callback` URL with an
@@ -86,6 +97,10 @@ rules live in `apps/gateway/src/studio-redirect.ts`. Both login routes accept
 only the registered authorization endpoints on `https://amr-api.open-design.ai`
 in production or `https://vela-api.powerformer.net` in Test. Only Motion's
 upgrade handoff may redirect to the provider's one-tap handoff endpoint.
+Game's `auth/legacy-handoff/start` may redirect only to `/auth/legacy-handoff`
+on the legacy host (`https://apps.open-design.ai`, or the Test target's host).
+Rewritten internal redirects keep an explicitly empty fragment, so a hand-off
+that ends with a different account cannot inherit the carried fragment.
 
 Motion preview documents have a separate exception. OpenMotion signs a short-lived
 token and redirects the browser to an isolated origin so project HTML runs

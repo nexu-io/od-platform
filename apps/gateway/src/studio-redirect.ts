@@ -1,6 +1,6 @@
 import productionServices from "../../../registry/production-services.json" with { type: "json" };
 import { studioMotion, within } from "../../../registry/studio.ts";
-import { productionPreview } from "../../../registry/production-site.ts";
+import { productionOrigin, productionPreview } from "../../../registry/production-site.ts";
 import type { ProductionSite } from "./production-route.ts";
 import { testServices } from "./rehearsal.ts";
 import redirects from "./studio-redirect.json" with { type: "json" };
@@ -24,6 +24,7 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
   const provider = redirects[test ? (site.testTarget ?? "cover") : "prod"].amrApiOrigin;
   const viewer = test?.motionPreview ?? productionPreview;
   const storage = (test ?? productionServices).motionStorage;
+  const legacy = test?.origin ?? productionOrigin;
   function approved(url: URL, path: string, motion: boolean) {
     if (motion && within(path, studioMotion.serviceBase))
       path = path.slice(studioMotion.serviceBase.length);
@@ -55,6 +56,15 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
       !url.pathname.startsWith("//")
     ) {
       const found = method === "GET" && response.status === 302;
+      if (
+        !motion &&
+        found &&
+        path === "/auth/legacy-handoff/start" &&
+        location.startsWith(legacy + "/auth/legacy-handoff?") &&
+        url.origin === legacy &&
+        url.pathname === "/auth/legacy-handoff"
+      )
+        return true;
       if (!motion && path === gameSync && found) {
         if (
           internal.has(url.origin) &&

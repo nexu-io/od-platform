@@ -29,7 +29,8 @@ import { clientScope } from "./client-scope.ts";
 import { productionIp } from "./game-full-site.ts";
 import { checkedRoute } from "./game-full-site-route.ts";
 import { failure } from "./game-session-response.ts";
-import { laneCookies, copyLaneCookies } from "./lane-cookies.ts";
+import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
+import { cookieName } from "./proxy-response.ts";
 import { publicAsset } from "./lane-session.ts";
 import type { ProductionSite } from "./production-route.ts";
 import { assetMimeType } from "./asset-headers.ts";
@@ -50,6 +51,14 @@ const siteReads = [
   /^\/connect(?:\/(?:config|guide|integration))?\/?$/u,
   /^\/share\/(?:motion|game|design)\/[\w~-]+\/?$/u,
 ];
+const siteProducts = [
+  /^(?:GET|POST) \/motion-api\/products$/u,
+  /^POST \/motion-api\/products\/import$/u,
+  /^(?:PUT|DELETE) \/motion-api\/products\/[A-Za-z0-9](?:[\w.-]|%3[Aa])*$/u,
+];
+const handoff = "/auth/legacy-handoff";
+const handoffName = "om_legacy_handoff";
+const handoffComplete = studioGame.services.auth + "/legacy-handoff/complete";
 const editorId = /^\/editor\/[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\/?$/iu;
 const forbiddenHeaders = [
   "x-od-game-assertion",
@@ -88,9 +97,27 @@ function gameAuth(path: string, method: string) {
     (method === "GET" &&
       (path === gameSync ||
         path === gameComplete ||
-        /^\/auth\/(?:login|callback(?:\/[\w-]+)?|silent-complete|me|session)$/u.test(path))) ||
+        /^\/auth\/(?:login|callback(?:\/[\w-]+)?|silent-complete|me|session|legacy-handoff\/(?:start|complete))$/u.test(
+          path,
+        ))) ||
     (method === "POST" && path === "/auth/logout")
   );
+}
+
+function handoffCookie(headers: Headers) {
+  const pairs = (headers.get("cookie")?.split(";") ?? [])
+    .map((part) => part.trim())
+    .filter((pair) => cookieName(pair) === handoffName);
+  const [pair] = pairs;
+  return pairs.length === 1 && pair?.startsWith(handoffName + "=") && !/[\s,]/u.test(pair)
+    ? pair
+    : undefined;
+}
+
+function copyHandoffCookie(source: Headers, dest: Headers) {
+  for (const raw of source.getSetCookie())
+    if (raw.startsWith(handoffName + "="))
+      dest.append("set-cookie", scopedCookie(raw, studioGame.serviceBase + handoff));
 }
 
 function route(
@@ -164,7 +191,11 @@ function route(
   if (!site.forward) return;
   if (within(path, siteApi)) {
     const local = path.slice(siteApi.length);
-    if (read && siteEndpoint(local)) return { target: "site", path: local };
+    if (
+      (read && siteEndpoint(local)) ||
+      siteProducts.some((rule) => rule.test(method + " " + local))
+    )
+      return { target: "site", path: local };
     return;
   }
   if (!within(path, studioRoot) || within(path, studioApi)) return;
@@ -269,6 +300,7 @@ async function originalSite(
         url.pathname === "/auth/logout",
         false,
       );
+    if (within(url.pathname, handoff)) copyHandoffCookie(original, response.headers);
     return response;
   } catch {
     return failure(502);
@@ -290,9 +322,11 @@ function rewriteInternal(headers: Headers, motion: boolean, url: URL) {
   if (within(url.pathname, "/auth"))
     url.pathname = (motion ? studioMotion : studioGame).serviceBase + url.pathname;
   else if (!motion && siteEndpoint(url.pathname)) url.pathname = siteApi + url.pathname;
+  const fragment = !url.hash && url.href.endsWith("#") ? "#" : "";
   headers.set(
     "location",
-    studioHref(url.pathname + url.search + url.hash, motion ? MOTION_PRODUCT : GAME_PRODUCT),
+    studioHref(url.pathname + url.search + url.hash, motion ? MOTION_PRODUCT : GAME_PRODUCT) +
+      fragment,
   );
 }
 
@@ -387,7 +421,10 @@ export function studioHandler(
       ((write || within(path, studioApi)) &&
         source &&
         source !== "same-origin" &&
-        !(c.req.method === "GET" && (callbackPath || path === auth + "/login")))
+        !(
+          c.req.method === "GET" &&
+          (callbackPath || path === auth + "/login" || path === handoffComplete)
+        ))
     )
       return failure(403);
     const url = new URL(raw, origin);
@@ -414,7 +451,10 @@ export function studioHandler(
     }
     const jar = laneCookies(request.headers, target === MOTION_PRODUCT);
     if (!jar) return failure(400);
-    if (jar.all) request.headers.set("cookie", jar.all);
+    const state =
+      target === "site" && within(selected.path, handoff) && handoffCookie(request.headers);
+    const forwarded = [jar.all, state].filter(Boolean).join("; ");
+    if (forwarded) request.headers.set("cookie", forwarded);
     else request.headers.delete("cookie");
     return client.run(ip, async () => {
       const handler = target === MOTION_PRODUCT ? motion : game;
