@@ -18,6 +18,27 @@ export function motionPath(pathname: string) {
   return pathname === motionMount.mountBase || pathname.startsWith(motionMount.mountBase + "/");
 }
 
+export function motionGuestPage(pathname: string, search: string, hash: string) {
+  const path = pathname.replace(/\/$/u, "");
+  const { mountBase } = motionMount;
+  if (path !== mountBase && path !== mountBase + "/assets") return false;
+  const query = new URLSearchParams(search);
+  return (
+    !hash.startsWith("#project/") &&
+    ![
+      "page",
+      "project",
+      "session",
+      "editor",
+      "template",
+      "templates",
+      "embed",
+      "hostChrome",
+      "authorizeReturnTo",
+    ].some((key) => query.has(key))
+  );
+}
+
 export function motionExit(mount: MotionMount, to: string, current: string) {
   if (!isInAppPath(to)) return;
   const target = new URL(to, mount.exitOrigin);
