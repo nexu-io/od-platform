@@ -14,6 +14,8 @@ git clone --branch feat/design-dev-platform --single-branch https://github.com/n
 - 平台 [#377](https://github.com/nexu-io/od-platform/pull/377) 包含 [#373](https://github.com/nexu-io/od-platform/pull/373) 的本地运行时，并支持改名和请求追踪。
 - 产品 [#10027](https://github.com/nexu-io/open-design/pull/10027) 包含 [#9994](https://github.com/nexu-io/open-design/pull/9994) 的挂载验签和本地启动器。单独检出 `cloud/main` 可能缺少启动命令。产品分支组合、画布调试和快速回归见 [open-design 上云指南](https://github.com/nexu-io/open-design/blob/feat/design-dev-platform/docs/cloud-branch.md)。
 
+本机验证使用平台 [b6c259a](https://github.com/nexu-io/od-platform/commit/b6c259a5aecff8db8fa490fcdb34a88dc85392ab) 和产品 [ba5c8df](https://github.com/nexu-io/open-design/commit/ba5c8df0620a5c2d81eab8f85d5019c8efd1d2a1)。这组提交只在本地开放下列改名、目录、分析配置和追踪能力。
+
 在 `od-platform` 用 Node.js 26 和 pnpm 12.26.0 构建壳与运行时。Node.js 26 没有内置 Corepack，可用 `npm install --global pnpm@12.26.0` 安装。
 
 ```sh
@@ -52,6 +54,19 @@ pnpm tools-dev run platform
 | `GET /api/design/auth/session` 和 `GET /api/design/api/workspace/context` | 200，已登录且工作区与 Motion 一致                         |
 | `GET /api/design/api/design/workspaces/team/projects`                     | 200，列表含样例                                           |
 | `POST /api/design/api/design/projects/<id>/snapshot`                      | 保存时返回 200，刷新后内容不丢                            |
+
+### 核对改名、目录和追踪
+
+- 在样例项目菜单改名，确认 `PATCH /api/design/api/design/projects/<id>` 返回 200。刷新后重新打开「我的设计」核对标题，再改回原名。
+- 打开设计系统和模板，确认[目录列表、详情及预览](design-assertion.md#mounted-routes)的 GET 都返回 200。检查预览 HTML 的响应头，`X-Frame-Options` 为 `SAMEORIGIN`，CSP 含 `sandbox`、`default-src 'none'` 和 `frame-ancestors 'self'`。预览可展示样式和内嵌图片，脚本保持禁用。
+- 检查 `GET /api/design/api/analytics/config` 返回 200。若为 404，先核对平台包含 #377 且已重建，再检查产品包含 [#9994 的分析配置变更](https://github.com/nexu-io/open-design/commit/4cbfda889a4c23b9593ff5fb771a2609032044e2)。读取配置不代表已同意追踪。
+- 验证请求关联时，在下面提到的 `prepare` 内、调用 `verifier.authenticate(input)` 之前设置断点。在顶层 `/design` 页的开发者工具控制台执行以下请求，确认挂载监听器收到的 `input.headers["x-request-id"]` 为 `design-local-check`，继续执行后状态为 200。用合成值即可，勿记录真实会话标识或整组请求头。
+
+```js
+await fetch("/api/design/api/analytics/config", {
+  headers: { "x-request-id": "design-local-check" },
+}).then((response) => response.status);
+```
 
 ### 验证共享左侧栏和 Motion
 
