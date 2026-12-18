@@ -417,7 +417,9 @@ it("binds production Studio redirects to the initiating route and logs no secret
   const authorize = idp + "/oauth/authorize?state=private";
   const handoff = idp + "/api/auth/one-tap/handoff?ticket=private";
   const preview = "/api/projects/p/preview";
-  const viewer = "https://preview.open-design.ai" + preview + "?token=private";
+  const previewOrigin = "https://preview.open-design.ai";
+  const viewer = previewOrigin + preview + "?token=private";
+  const composition = preview + "/comp/scenes/intro.html";
   const login = studioGame.services.auth + "/login";
   const service = studioMotion.serviceBase;
   let location = "";
@@ -444,7 +446,12 @@ it("binds production Studio redirects to the initiating route and logs no secret
   );
   const compatible = idp + "/api/auth/oauth2/authorize?state=abc";
   expect((await read(login, compatible)).headers.location).toBe(compatible);
-  expect((await read(service + preview, viewer)).headers.location).toBe(viewer);
+  for (const path of [preview, preview + "/", preview + "/comp/", composition]) {
+    const destination = previewOrigin + path + "?capture=1&pt=private";
+    const reply = await read(service + path, destination);
+    expect(reply.status).toBe(302);
+    expect(reply.headers.location).toBe(destination);
+  }
   expect((await read(service + "/auth/upgrade-handoff", handoff)).headers.location).toBe(handoff);
   const object =
     "https://refly-prod-openmotion-cas-186593931982.s3.us-east-1.amazonaws.com/media/a%20b?signature=private&part=1";
@@ -459,6 +466,7 @@ it("binds production Studio redirects to the initiating route and logs no secret
     "/api/render/job/view",
     "/api/projects/p/thumbnail",
     "/api/projects/p/preview/clip.mp4",
+    "/api/projects/p/preview/companion/clip.mp4",
   ]) {
     const reply = await read(service + path, object);
     expect(reply.status).toBe(302);
@@ -466,6 +474,15 @@ it("binds production Studio redirects to the initiating route and logs no secret
     expect(reply.headers["cache-control"]).toContain("no-store");
   }
   for (const [path, to] of [
+    [service + composition, object],
+    [service + preview, object],
+    [service + preview + "/", object],
+    [service + preview + "/comp/", object],
+    [service + preview + "/comp", object],
+    [service + preview + "/comp", previewOrigin + preview + "/comp"],
+    [service + composition, overlay.motionPreview + composition],
+    [service + composition, previewOrigin + composition.replace("intro", "other")],
+    [service + preview + "/clip.mp4", previewOrigin + preview + "/clip.mp4"],
     [file, overlay.motionStorage + "/media/a"],
     [file, object.replace(".us-east-1", "")],
     [file, object.replace(".us-east-1", ".us-west-2")],

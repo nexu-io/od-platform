@@ -86,9 +86,22 @@ rules live in `apps/gateway/src/studio-redirect.ts`. Both login routes accept
 only the registered authorization endpoints on `https://amr-api.open-design.ai`
 in production or `https://vela-api.powerformer.net` in Test. Only Motion's
 upgrade handoff may redirect to the provider's one-tap handoff endpoint.
-Motion preview documents must retain their path on the registered preview
-origin. Signed file redirects require a listed Motion media route and the
-exact regional S3 origin for the current environment. Production uses
+
+Motion preview documents have a separate exception. OpenMotion signs a short-lived
+token and redirects the browser to an isolated origin so project HTML runs
+outside the authenticated Studio origin. Production uses `https://preview.open-design.ai`.
+Both Cover and sm use `https://cover-motion-preview.powerformer.net`. Only
+`/api/projects/:id/preview`, its trailing-slash form and
+`/api/projects/:id/preview/comp/*` under `/studio/_api/motion` can redirect
+there. The destination must retain the exact upstream path, including the
+project and composition. These documents cannot redirect to S3. Bare
+`/preview/comp` matches the document handler without triggering isolation,
+so it cannot redirect externally.
+
+Other preview files such as `/api/projects/:id/preview/assets/clip.mp4`
+can redirect to storage only. Signed file redirects require a listed Motion
+media route and the exact regional S3 origin for the current environment.
+Production uses
 `motionStorage` in [production services](../registry/production-services.json).
 Test uses [its own bucket](../registry/game-test-overlay.json). Neither accepts
 the other bucket or the global `s3.amazonaws.com` endpoint.

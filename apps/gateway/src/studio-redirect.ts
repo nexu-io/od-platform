@@ -9,14 +9,14 @@ const identity = {
   test: "https://vela-api.powerformer.net",
 };
 const authorization = new Set(["/oauth/authorize", "/api/auth/oauth2/authorize"]);
-const preview = /^\/api\/projects\/[^/]+\/preview(?:\/?|\/comp\/.*)$/u;
+const projectPreview = /^\/api\/projects\/[^/]+\/preview(?:\/(.*))?$/u;
 const media = [
   /^\/motion-api\/project-archives\/[^/]+\/file$/u,
   /^\/motion-api\/assets\/[^/]+\/versions\/[^/]+\/(?:file|thumbnail)$/u,
   /^\/(?:motion-)?api\/(?:templates\/[^/]+\/(?:poster|preview|source\/.+)|template-source\/[^/]+\/.+)$/u,
   /^\/(?:motion-)?api\/projects\/[^/]+\/renders\/file\/[^/]+$/u,
   /^\/(?:motion-api\/(?:exports|render)|api\/render)\/[^/]+\/(?:download|view)$/u,
-  /^\/api\/projects\/[^/]+\/(?:thumbnail|(?:sprite-sheet\/\d+|image-thumbnail|thumbnail|preview)\/.+)$/u,
+  /^\/api\/projects\/[^/]+\/(?:thumbnail|(?:sprite-sheet\/\d+|image-thumbnail|thumbnail)\/.+)$/u,
 ];
 
 export function studioRedirects(site: ProductionSite, origin: URL, internal: Set<string>) {
@@ -31,7 +31,13 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
     if (!motion) return false;
     if (path === "/auth/upgrade-handoff")
       return url.origin === provider && url.pathname === "/api/auth/one-tap/handoff";
-    if (url.origin === viewer) return preview.test(path) && url.pathname === path;
+    const preview = projectPreview.exec(path);
+    if (preview) {
+      const file = preview[1];
+      if (!file || file.startsWith("comp/")) return url.origin === viewer && url.pathname === path;
+      // Hono also routes bare "comp" to the document handler, but isolation requires "comp/".
+      return file !== "comp" && url.origin === storage;
+    }
     return url.origin === storage && media.some((pattern) => pattern.test(path));
   }
 

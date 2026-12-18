@@ -668,7 +668,7 @@ it.each([
       expect(send.mock.lastCall![0].url).toBe(service + "/auth/callback?state=test");
     }
     const authorize = "https://vela-api.powerformer.net/api/auth/oauth2/authorize?state=test";
-    const file = studioMotion.serviceBase + "/api/projects/demo/thumbnail";
+    const file = "/api/projects/demo/thumbnail";
     const object = target.motionStorage + "/object?signature=test";
     const redirect = async (path: string, location: string) => {
       send.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }));
@@ -694,17 +694,34 @@ it.each([
     );
     expect((await redirect("/studio/", studioOrigin + "/editor/demo")).status).toBe(502);
     expect(warn).toHaveBeenCalledTimes(8);
-    const media = (location: string) => {
+    const media = (path: string, location: string) => {
       send.mockResolvedValueOnce(Response.json(verified));
-      return redirect(file, location);
+      return redirect(studioMotion.serviceBase + path, location);
     };
-    expect((await media(object)).headers.location).toBe(object);
+    expect((await media(file, object)).headers.location).toBe(object);
+    const preview = "/api/projects/demo/preview";
+    const composition = preview + "/comp/scene.html";
+    const clip = preview + "/assets/clip.mp4";
+    const previewOrigin = "https://cover-motion-preview.powerformer.net";
+    for (const path of [preview, preview + "/", composition]) {
+      const destination = previewOrigin + path + "?pt=private";
+      expect((await media(path, destination)).headers.location).toBe(destination);
+      const rejected = await media(path, object);
+      expect(rejected.status).toBe(502);
+      expect(rejected.headers.location).toBeUndefined();
+    }
+    expect((await media(clip, object)).headers.location).toBe(object);
+    expect((await media(clip, previewOrigin + clip)).status).toBe(502);
+    expect((await media(composition, previewOrigin + preview)).status).toBe(502);
+    expect((await media(composition, "https://preview.open-design.ai" + composition)).status).toBe(
+      502,
+    );
     for (const other of [
       target.storage + "/object",
       object.replace("-test-", "-prod-"),
       object.replace(".us-east-1", ""),
     ]) {
-      const rejected = await media(other);
+      const rejected = await media(file, other);
       expect(rejected.status).toBe(502);
       expect(rejected.headers.location).toBeUndefined();
     }
