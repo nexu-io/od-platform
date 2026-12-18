@@ -357,6 +357,8 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(build).toContain('node "packages/$APP/build/install-hosted.mjs"');
   expect(build).toContain('npm run "build:$APP:hosted"');
   expect(build).toContain("include-hidden-files: true");
+  expect(build).toContain("options: [game, motion, design]");
+  expect(build).toContain('output="$GITHUB_WORKSPACE/product/packages/$APP/out/hosted"');
   const { motion } = JSON.parse(readFileSync("registry/test-app-builds.json", "utf8"));
   expect(motion).toMatchObject({ repository: "nexu-io/openmotion", branch: "pilot/mfe" });
   expect(build).toMatch(
@@ -365,6 +367,11 @@ it("isolates the registered product build from Test App signing and deployment",
   expect(attest).toMatch(
     /--environment test[^]*check-motion-startup\.ts[^]*actions\/attest-build-provenance@/,
   );
+  expect(build).toContain('node packages/design/build/verify.ts "$output" "$SOURCE"');
+  expect(build).toContain('cp -R "$output/frames"');
+  expect(build).toContain('rm -rf -- "${RUNNER_TEMP:?}/app-dist"');
+  expect(build).not.toContain('cp "$output/dist/frame-release.json"');
+  expect(attest).not.toMatch(/build:shell|packages\/design|install-hosted/u);
   expect(attest).toContain("needs: build");
   expect(attest).toContain("github.event_name == 'workflow_dispatch'");
   expect(attest).toContain("build-test-app.yml@refs/heads/main");

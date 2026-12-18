@@ -709,17 +709,9 @@ it("refreshes installed stable graphs, validates host approval, and retains only
   }
 });
 
-it("manages a Design release separately, rejecting cross-app artifacts and unverified fallback", async () => {
+it("rejects cross-app artifacts and retired Design rehearsal releases", async () => {
   using temp = tempDirectory("od-design-release-");
-  const shellDir = join(temp.path, "shell");
   const store = join(temp.path, "design");
-  const registryFile = join(temp.path, "registry.json");
-  await host(shellDir, "19.2.9");
-  await writeJson(registryFile, {
-    ...registry,
-    products: [...registry.products, { name: "design", serviceUrl: "http://design.example" }],
-    appDelivery: ["design"],
-  });
   const motion = await artifact(temp.path, body);
   const designBody = { ...body, manifest: { ...body.manifest, name: "design" } };
   const a = await artifact(temp.path, designBody);
@@ -730,7 +722,8 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
       ["scripts/releases/motion-release.ts", ...args, "--app", "design", "--store", store],
       { encoding: "utf8", env: { ...fixtureEnv, FIXTURE_SIGNER: "publish-design-test" } },
     );
-  const install = (artifactDir: string) => run("install", "--artifact", artifactDir);
+  const install = (artifactDir: string) =>
+    run("install", "--environment", "test", "--builder", body.source, "--artifact", artifactDir);
   expect(install(motion.artifactDir).status).toBe(1);
   const gameBody = { ...body, manifest: { ...body.manifest, name: "game" } };
   const game = await artifact(temp.path, gameBody);
@@ -771,44 +764,12 @@ it("manages a Design release separately, rejecting cross-app artifacts and unver
     "staging",
   );
   expect(wrongEnvironment.status).toBe(1);
-  expect(wrongEnvironment.stderr).toContain("No trusted build workflow");
-  expect(install(a.artifactDir).status).toBe(0);
-  expect(install(b.artifactDir).status).toBe(0);
-  const activate = (generation: number, from: string, to: string, ...extra: string[]) =>
-    run(
-      "activate",
-      "--environment",
-      "local",
-      "--expect-generation",
-      String(generation),
-      "--expect",
-      from,
-      "--to",
-      to,
-      "--host",
-      shellDir,
-      "--registry",
-      registryFile,
-      "--approval",
-      "test-approval",
-      "--actor",
-      "test",
-      "--reason",
-      "design rollback",
-      ...extra,
-    );
-  expect(activate(0, "b4", b.version).status).toBe(1);
-  expect(activate(0, "b4", b.version, "--fallback", a.version).status).toBe(0);
-  expect(activate(0, "b4", a.version, "--fallback", a.version).status).toBe(1);
-  expect(activate(1, b.version, a.version).status).toBe(0);
-  const status = JSON.parse(run("status", "--environment", "local").stdout);
-  expect(status).toMatchObject({
-    app: "design",
-    generation: 2,
-    stable: a.version,
-    emergencyFallback: a.version,
-  });
-  expect(await readFile(join(store, "releases", b.version, "files/App.js"), "utf8")).toBe(payload);
+  expect(wrongEnvironment.stderr).toContain("Invalid Design release scope");
+  for (const graph of [a, b])
+    expect(install(graph.artifactDir).stderr).toContain("frame-release.json");
+  expect(
+    run("activate", "--environment", "local", "--to", a.version, "--fallback", b.version).stderr,
+  ).toContain("Invalid Design release scope");
 }, 15_000);
 
 it("does not substitute a packaged Game graph on an unavailable pointer", async () => {

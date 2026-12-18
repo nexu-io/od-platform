@@ -1,3 +1,4 @@
+import { designPointer } from "../../../registry/design-delivery.ts";
 import { production } from "../../../registry/production-release.ts";
 import { productionKey } from "./production-release.ts";
 import { readFile } from "node:fs/promises";
@@ -143,9 +144,11 @@ function createPointerReader(settings: NonNullable<ReturnType<typeof readPointer
   });
   return (app: string) => {
     const key =
-      app === MOTION_PRODUCT && registry.motionTestPartition
-        ? motionTestKey(registry.motionTestPartition, deployment, table, region)
-        : gamePointerApp(app, registry.gameTestPartition, deployment, table, region);
+      app === "design" && registry.designTestPartition
+        ? designPointer(registry.designTestPartition, deployment, table, region)
+        : app === MOTION_PRODUCT && registry.motionTestPartition
+          ? motionTestKey(registry.motionTestPartition, deployment, table, region)
+          : gamePointerApp(app, registry.gameTestPartition, deployment, table, region);
     return mountedReader(
       app,
       key,

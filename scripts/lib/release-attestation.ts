@@ -27,7 +27,6 @@ function trustedSigner(
   if (environment === STAGING_ENV)
     return [MOTION_PRODUCT, GAME_PRODUCT].includes(app) ? "publish-staging-release" : undefined;
   if (app === MOTION_PRODUCT) return "ci";
-  if (app === "design") return "publish-design-test";
   if (app === GAME_PRODUCT && environment === "test") {
     const fixture = gameFixtures.find(({ graph }) => graph === release.version);
     if (fixture)
@@ -48,6 +47,8 @@ export async function verifyReleaseAttestation(
   const signer = trustedSigner(app, environment, descriptor, release, motionPartition);
   const source =
     environment === STAGING_ENV && app === GAME_PRODUCT ? release.source : platformSource;
+  if (app === "design" && (!source || !/^[0-9a-f]{40}$/u.test(source)))
+    throw new Error("Design requires a platform builder SHA");
   if (!signer) throw new Error("No trusted build workflow for this App release");
   // The descriptor binds the product source and all file hashes; the certificate identifies the platform builder.
   try {

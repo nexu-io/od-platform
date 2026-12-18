@@ -6,7 +6,8 @@ on:
       app:
         description: Registered Test App name
         required: true
-        type: string
+        type: choice
+        options: [game, motion, design]
       source:
         description: Reviewed product integration branch tip (40 hex characters)
         required: true
@@ -66,10 +67,20 @@ jobs:
             node "packages/$APP/build/install-hosted.mjs"
             npm run "build:$APP:hosted"
           fi
+          output="$GITHUB_WORKSPACE/product/packages/$APP/out/hosted"
+          rm -rf -- "${RUNNER_TEMP:?}/app-dist"
+          if [[ "$APP" == design ]]; then
+            node packages/design/build/verify.ts "$output" "$SOURCE"
+            mkdir "$RUNNER_TEMP/app-dist"
+            cp -R "$output/dist" "$RUNNER_TEMP/app-dist/product"
+            cp -R "$output/frames" "$RUNNER_TEMP/app-dist/"
+          else
+            cp -R "$output/dist" "$RUNNER_TEMP/app-dist"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-dist
-          path: product/packages/${{ inputs.app }}/out/hosted/dist
+          path: ${{ runner.temp }}/app-dist
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1

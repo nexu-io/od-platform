@@ -24,14 +24,15 @@ and switching a deployed pointer each require separate Test rollout coordination
 Register the repository, branch and artifact publisher in
 [`test-app-builds.json`](../registry/test-app-builds.json) through review. Each
 additional App needs its own prefix grants and publisher. For Motion use the
-[Test Motion procedure](#test-motion-archive-rehearsal). Keep Design, staging,
-local Motion and pinned Game rehearsal producers separate.
+[Test Motion procedure](#test-motion-archive-rehearsal). For Design use the
+[Design procedure](#design-test-delivery). Keep staging, local Motion and pinned
+Game rehearsal producers separate.
 
 Dispatch **Build signed fixed Test App** from platform main with `app=game`
 and the reviewed 40-character product commit at the tip of `pilot/mfe`. The
 workflow has no deployment or AWS step. It runs `node packages/game/build/install-hosted.mjs`
 and `npm run build:game:hosted` in the product checkout. The product must supply
-`packages/game/dist` with the following contents before the first dispatch.
+`packages/game/out/hosted/dist` with the following contents before the first dispatch.
 
 - A browser ESM entry exposing the mount, lazy chunks and public assets with
   release-relative URLs. Keep type declarations, source maps and standalone
@@ -364,3 +365,41 @@ Then repeat the [Game procedure](shared-game-test.md) with its own store,
 publisher and key while holding Motion fixed. Preserve both graph pairs and
 audit history through handback. Restore any prior rollout with reviewed
 `set-pointer` state, a fresh generation and separate approval.
+
+## Design Test delivery
+
+The platform main build accepts the reviewed tip of nexu-io/open-design cloud/main.
+Its unprivileged job runs the hosted installer, build:design:hosted and inventory
+verification against the reviewed SHA. It stages dist as product and includes the
+frame descriptor and separate frames tree. The signing job reads
+the resulting product and frame trees as data. Test pack recomputes the frame
+revision over sorted relative names and SHA-256 hex digests, each terminated by
+NUL. A distributed JS module must reference that revision and the signed inventory includes
+frame-release.json. Preserve the entire app-release artifact. The old
+publish-design-test rehearsal cannot supply any pointer target.
+
+Use the Game procedure above with these differences.
+
+- Prepare a prospective registry using the exact service and designTestPartition
+  pair in [design-delivery.ts](../registry/design-delivery.ts). Include design in
+  appDelivery. Shared Test uses the shared site registry with Design added.
+  Runtime routing requires the separately reviewed mounted cloud router.
+- Install with --environment test --app design --builder PLATFORM_SHA. Each
+  installed version retains its own builder pin. Archive with that same builder,
+  product --source and --design-test-partition. The dedicated archive role
+  conditionally stores frames/REVISION/ beside files/ before release.json.
+  Stage both verified frame trees on the isolated workbench service and retain
+  historical digests. Verify them from both gateway replicas before activation.
+- For status and every pointer operation, use --registry, --design-test-partition,
+  --environment test, --table refly-test-od-release-pointers and --region us-east-1.
+  The two new keys are test#design-mount-fixed-test and test#design-mount-shared-test.
+  Each requires its own pointer publisher. Never reuse test#design. Start a
+  new key at generation 0 with --expect b4. Supply different signed stable and
+  fallback releases, both archive receipts and two distinct live --host directories.
+  Reverse the pair and advance generation to roll back.
+- Follow the OGSD host rotation order. Run prepare-hosts with both live hosts and
+  --next-host. Roll only after both fingerprints are approved. After drain,
+  collect fresh readbacks from two distinct Ready pods for this exact key, image,
+  fingerprint, generation and selected version. Run finish-hosts with those hosts,
+  --readback, --image and --image-receipt. Use the five-line OGSD receipt format
+  with first line `Design gateway sha256:...`. Preserve old assets throughout.

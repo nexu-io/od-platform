@@ -206,7 +206,8 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   )
     throw new Error("Motion mount requires Motion as the only enabled service");
   const designEnabled = Boolean(services.get(DESIGN_PRODUCT));
-  if (options.designIssuer) throw new Error("Design assertions require the mounted cloud router");
+  if (options.designIssuer || registry.designTestPartition)
+    throw new Error("Design assertions require the mounted cloud router");
   if (
     designEnabled &&
     (options.deployment !== "test" ||
