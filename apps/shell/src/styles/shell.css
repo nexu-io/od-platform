@@ -16,6 +16,7 @@
 @import "tailwindcss/utilities.css" layer(od.utilities);
 @import "./campaigns.css";
 @import "./motion-header.css";
+@import "./sidebar.css";
 @source "../";
 
 @layer od.base {

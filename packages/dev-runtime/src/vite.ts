@@ -80,7 +80,16 @@ export function odDevShell({
         return {
           diagnostics,
           products: product ? [{ manifest, entryUrl: entry, manifestPath: displayPath }] : [],
-          gateway: createDevGatewayMiddleware({ ...gatewayOptions, ...(product && { product }) }),
+          gateway: createDevGatewayMiddleware({
+            ...gatewayOptions,
+            ...(product && { product }),
+            ...(product === "design" &&
+            "localDesign" in gatewayOptions &&
+            gatewayOptions.localDesign &&
+            gatewayOptions.sidebar === undefined
+              ? { sidebar: { frames: [product], items: { designStudio: "/design" }, tasks: true } }
+              : {}),
+          }),
         };
       }
 

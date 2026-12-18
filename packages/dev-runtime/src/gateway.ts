@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { getRequestListener } from "@hono/node-server";
 import { createGateway, gatewayOwnsPath } from "../../../apps/gateway/src/app.ts";
 import { validateRegistry, type GatewayRegistry } from "../../../apps/gateway/src/registry.ts";
+import type { SidebarSettings } from "../../../registry/sidebar.ts";
 import { isShellLocale } from "../../../registry/shell-locales.ts";
 
 export interface DevGatewayOptions {
@@ -12,6 +13,7 @@ export interface DevGatewayOptions {
   sharedSessionCookies?: Readonly<Record<string, string>>;
   home?: string;
   defaultLocale?: string;
+  sidebar?: SidebarSettings | false;
 }
 
 export function createDevGatewayMiddleware({
@@ -22,6 +24,7 @@ export function createDevGatewayMiddleware({
   sharedSessionCookies,
   home,
   defaultLocale,
+  sidebar,
 }: DevGatewayOptions): (req: IncomingMessage, res: ServerResponse, next: () => void) => void {
   const name =
     product === undefined && (serviceUrl !== undefined || features !== undefined)
@@ -38,6 +41,7 @@ export function createDevGatewayMiddleware({
               ...(features !== undefined && { features }),
             },
           ],
+    ...(sidebar && { sidebar }),
     ...(services && { services }),
     ...(sharedSessionCookies && { sharedSessionCookies }),
     ...(home !== undefined && { home }),

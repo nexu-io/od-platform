@@ -100,3 +100,13 @@ test("valid gateway options without a product leave the registry empty", async (
   const registry = await fetch(`${server.origin}/__od/registry`);
   expect(await registry.json()).toEqual({ products: [] });
 });
+
+test("the local Design gateway forwards an explicit sidebar preset", async () => {
+  const sidebar = { frames: ["design"], items: { designStudio: "/design" } };
+  const middleware = createDevGatewayMiddleware({ product: "design", sidebar });
+  await using server = await serve((req, res) =>
+    middleware(req, res, () => res.writeHead(418).end()),
+  );
+  const response = await fetch(server.origin + "/__od/registry");
+  expect(await response.json()).toMatchObject({ sidebar });
+});
