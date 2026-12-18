@@ -519,7 +519,10 @@ before using `popup: true` because older shells can ignore the field and navigat
 flow returns when started. With it, the opener stays in place and `started: true` means
 the shell verified the new account and workspace. Resume the pending action once, either
 from memory or by reading and clearing the optional intent saved on successful login.
-The bridge resolves failures with `USER_DENIED` for cancellation or closure, `POLICY_DENIED`
+A browser can report a live popup as closed when the identity provider isolates its window.
+The shell keeps listening for that attempt until a result, cancellation, retry or timeout.
+A new popup request can replace a disconnected attempt before verification starts.
+The bridge resolves failures with `USER_DENIED` for explicit cancellation or retry, `POLICY_DENIED`
 for a blocked popup, `TIMEOUT` after five minutes, `VERIFICATION_FAILED` for an unverified
 login, `BUSY` for an unavailable guest or concurrent attempt, or `ABORTED` on disposal.
 Hosts without popup support can return `UNSUPPORTED`.

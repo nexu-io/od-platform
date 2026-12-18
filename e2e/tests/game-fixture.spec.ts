@@ -340,7 +340,7 @@ for (const [action, entry, blocked] of [
   });
 }
 
-for (const flow of ["silent", "popup"] as const) {
+for (const flow of ["silent", "popup", "isolated popup"] as const) {
   test(`mounted Game signs in via ${flow} without replacing the guest document`, async ({
     context,
     page,
@@ -352,9 +352,22 @@ for (const flow of ["silent", "popup"] as const) {
     let attempts = 0;
     let documents = 0;
     let popups = 0;
+    let attemptId: string | null = null;
+    const isolated = flow === "isolated popup";
+    if (isolated) await page.clock.install();
     await context.route("**/*", async (route) => {
       const { origin, pathname, searchParams } = new URL(route.request().url());
+      if (isolated && origin === "https://identity.invalid")
+        return route.fulfill({
+          headers: { "Cross-Origin-Opener-Policy": "same-origin" },
+          contentType: "text/html",
+          body: "<title>Isolated login</title>",
+        });
       if (origin !== productionOrigin) return route.abort();
+      if (isolated && pathname === "/auth/callback") {
+        signedIn = true;
+        return route.fulfill({ contentType: "text/html", body: "<title>Callback</title>" });
+      }
       if (pathname === ogsdBase) {
         documents++;
         return route.fulfill({ contentType: "text/html", body: document!.html });
@@ -401,6 +414,13 @@ for (const flow of ["silent", "popup"] as const) {
         return route.fulfill({ contentType: "text/html", body: "Done" });
       if (pathname === "/auth/login" && searchParams.get("popup") === "1") {
         popups++;
+        if (isolated) {
+          attemptId = searchParams.get("popup_id");
+          return route.fulfill({
+            contentType: "text/html",
+            body: '<script>location.replace("https://identity.invalid/")</script>',
+          });
+        }
         signedIn = true;
         return route.fulfill({
           contentType: "text/html",
@@ -416,13 +436,32 @@ for (const flow of ["silent", "popup"] as const) {
     const url = productionOrigin + ogsdBase;
     await page.goto(url);
     const action = page.getByTestId("guest-action");
-    if (flow === "popup") {
+    if (flow !== "silent") {
       await expect(action).toHaveText("signed-out");
+      const child = isolated && context.waitForEvent("page");
       await action.click();
+      if (child) {
+        const popup = await child;
+        await expect(popup).toHaveTitle("Isolated login");
+        expect(await popup.evaluate(() => window.opener === null)).toBe(true);
+        await page.bringToFront();
+        expect(await page.evaluate(() => window.document.hasFocus())).toBe(true);
+        await page.clock.runFor(1200);
+        await popup.goto(productionOrigin + "/auth/callback");
+        await storeValues(popup, "local", {
+          om_auth_popup_signal_v1: JSON.stringify({
+            type: "om:auth-popup-result",
+            attemptId,
+            ts: Date.now(),
+            status: "success",
+          }),
+        });
+        await popup.close();
+      }
     }
     await expect(action).toHaveText("signed-in");
     await expect(page).toHaveURL(url);
-    expect(popups).toBe(flow === "popup" ? 1 : 0);
+    expect(popups).toBe(flow === "silent" ? 0 : 1);
     expect(documents).toBe(1);
     expect(attempts).toBe(1);
   });

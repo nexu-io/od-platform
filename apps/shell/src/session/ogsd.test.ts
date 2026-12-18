@@ -3,6 +3,8 @@ import { productionOrigin, productionGameShell } from "../../../../registry/prod
 import { expect, it, vi } from "vitest";
 import { shellFetch } from "@opendesignai/shell-sdk";
 import {
+  gameSubscription,
+  gameBillingPath,
   ogsdApi,
   ogsdBase,
   ogsdOrigin,
@@ -13,6 +15,8 @@ import { chromeProvider } from "../bridge/chrome.ts";
 import { createProductBridge } from "../bridge/product-bridge.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import { parsePublicRegistry } from "../registry.ts";
+import { installHistoryCoordinator } from "../routing/history.ts";
+import { createShell } from "../shell.ts";
 import { createTracking } from "../tracking/tracking.ts";
 import {
   autoLoadIframes,
@@ -52,7 +56,7 @@ function gameSession(storage = createMemoryStorage().storage, accountChanged = (
     ogsdGame: true,
     product: ogsdApi,
     auth: "/auth",
-    pricing: undefined,
+    pricing: gameSubscription,
     locale: "en",
     storage,
     tracking: createTracking(undefined, storage),
@@ -239,7 +243,14 @@ it.each(["signed in", "signed out explicitly", "legacy opt-out", "pending logout
 
 async function oneTapGuest(summary = Promise.resolve(Response.json(signedInPayload()))) {
   const fixture = guest();
-  const { session, send } = fixture;
+  return { ...fixture, ...(await promptGame(fixture, "pro", summary)) };
+}
+
+async function promptGame(
+  { session, send }: Pick<ReturnType<typeof guest>, "session" | "send">,
+  planTier: string,
+  summary: Promise<Response>,
+) {
   const frames = autoLoadIframes();
   const prompt = vi.fn<() => void>();
   const cancel = vi.fn<() => void>();
@@ -258,28 +269,83 @@ async function oneTapGuest(summary = Promise.resolve(Response.json(signedInPaylo
   await session.getAccount();
   send
     .mockResolvedValueOnce(Response.json({ challengeId: "ch", clientId: "client", nonce: "nonce" }))
-    .mockResolvedValueOnce(Response.json({ authenticated: true, planTier: "pro" }))
+    .mockResolvedValueOnce(Response.json({ authenticated: true, planTier }))
     .mockReturnValueOnce(summary);
   await vi.advanceTimersByTimeAsync(2100);
   expect(prompt).toHaveBeenCalledOnce();
   return {
-    ...fixture,
     frames,
     cancel,
     submit: () => credential?.({ credential: "fixture" }),
   };
 }
 
-it("finishes One Tap on the original guest Game document after a silent miss", async () => {
-  const { session, assigned, reload, frames, submit } = await oneTapGuest();
-  submit();
-  await vi.advanceTimersByTimeAsync(10);
-  expect(session.snapshot().account.state).toBe("signed-in");
-  expect(frames).toHaveLength(1);
-  expect(assigned).toEqual([]);
-  expect(reload).not.toHaveBeenCalled();
-  session.dispose();
-});
+for (const mode of ["standalone", "account_mismatch", "workspace_mismatch"]) {
+  it.each(["free", "go", "pro"])(`keeps %s Game One Tap in place with ${mode}`, async (tier) => {
+    vi.useFakeTimers();
+    const pairedGame = mode !== "standalone";
+    const url = new URL(ogsdBase, productionOrigin);
+    const assign = vi.fn<Location["assign"]>();
+    const reload = vi.fn<Location["reload"]>();
+    vi.stubGlobal("location", Object.assign(url, { assign, reload }));
+    vi.spyOn(document, "baseURI", "get").mockReturnValue(url.href);
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const send = vi.fn<typeof fetch>(async () => Response.json({}, { status: 401 }));
+    vi.stubGlobal("fetch", send);
+    const shell = createShell({
+      registry: {
+        products: [{ name: "game" }],
+        services: { product: ogsdApi, auth: "/auth" },
+        links: { pricing: gameSubscription, billingConsole: gameSubscription },
+        ogsdGame: true,
+        pairedGame,
+      },
+      loaders: [],
+      history: installHistoryCoordinator(),
+      languages: ["en"],
+      ask: () => true,
+      setDocumentTitle() {},
+      defaultTitle: "Game",
+    });
+    const { session, billing } = shell;
+    const track = vi.spyOn(shell, "trackShell");
+    const navigate = vi.spyOn(shell.navigation, "navigate");
+    bindGameDocument(session, document, pairedGame);
+    billing.game!.start();
+    try {
+      const summary = Response.json(signedInPayload({ upgradeHandoffEnabled: undefined }));
+      const { frames, submit } = await promptGame(
+        { session, send },
+        tier,
+        Promise.resolve(summary),
+      );
+      send.mockResolvedValueOnce(
+        pairedGame
+          ? Response.json({ code: mode }, { status: 403 })
+          : Response.json({ billing: { plan: tier }, upgradeHandoffEnabled: true }),
+      );
+      submit();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(session.snapshot().account.state).toBe("signed-in");
+      expect(frames).toHaveLength(1);
+      expect(new URL(String(send.mock.lastCall?.[0]), productionOrigin).pathname).toBe(
+        (pairedGame ? ogsdDual : "") + gameBillingPath,
+      );
+      expect(billing.game!.snapshot().upgradeHandoffEnabled).toBe(false);
+      expect(assign).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(track.mock.lastCall?.[0]).toMatchObject({
+        event: "onetap_login_success",
+        properties: { plan_tier: tier, post_login_action: "in_place" },
+      });
+    } finally {
+      session.dispose();
+      shell.history.dispose();
+    }
+  });
+}
 
 const like = { action: "like", returnTo: ogsdBase, idempotencyKey: "game-1" };
 
@@ -313,7 +379,7 @@ async function popupGuest(blocked = false, accountChanged?: () => void) {
       },
       caller ? { signal: caller } : undefined,
     );
-  const login = () => new URL(String(open.mock.calls[0]?.[0]), location.origin);
+  const login = () => new URL(String(open.mock.lastCall?.[0]), location.origin);
   const signal = (status = "success") => ({
     type: "om:auth-popup-result",
     status,
@@ -368,7 +434,7 @@ it("verifies the matching Game popup once and keeps the document and intent for 
 
 it.each([
   ["blocked", "POLICY_DENIED"],
-  ["closed", "USER_DENIED"],
+  ["disconnected", "TIMEOUT"],
   ["cancelled", "USER_DENIED"],
   ["timeout", "TIMEOUT"],
   ["unmount", "ABORTED"],
@@ -379,11 +445,9 @@ it.each([
   const result = f.start();
   if (outcome === "unmount") f.product.close();
   else if (outcome === "timeout") await vi.advanceTimersByTimeAsync(300_000);
-  else if (outcome === "closed") {
-    f.send.mockResolvedValueOnce(Response.json(signedInPayload()));
+  else if (outcome === "disconnected") {
     Object.defineProperty(f.child, "closed", { value: true });
-    vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(300_000);
   } else if (outcome !== "blocked") f.message(f.signal(outcome));
   expect(await result).toMatchObject({ ok: false, error: { code } });
   expect(f.send).toHaveBeenCalledTimes(outcome === "success" ? 2 : 1);
@@ -568,8 +632,7 @@ it("defers Game One Tap after an offline refresh until a confirmed guest read", 
   session.dispose();
 });
 
-it("waits for verification if a matching Game broadcast arrives during close grace", async () => {
-  const f = await popupGuest();
+function popupBus() {
   const bus = new EventTarget();
   vi.stubGlobal(
     "BroadcastChannel",
@@ -578,17 +641,60 @@ it("waits for verification if a matching Game broadcast arrives during close gra
       close() {}
     },
   );
+  return (data: unknown) => bus.dispatchEvent(new MessageEvent("message", { data }));
+}
+
+it("keeps a disconnected Game popup busy during account verification", async () => {
+  const f = await popupGuest();
+  const broadcast = popupBus();
   const result = f.start();
   Object.defineProperty(f.child, "closed", { value: true });
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   await vi.advanceTimersByTimeAsync(450);
-  bus.dispatchEvent(new MessageEvent("message", { data: { ...f.signal(), attemptId: "another" } }));
+  broadcast({ ...f.signal(), attemptId: "another" });
   expect(f.send).toHaveBeenCalledOnce();
   const summary = Promise.withResolvers<Response>();
   f.send.mockReturnValueOnce(summary.promise);
-  bus.dispatchEvent(new MessageEvent("message", { data: f.signal() }));
+  broadcast(f.signal());
+  expect(await f.start()).toMatchObject({ ok: false, error: { code: "BUSY" } });
   await vi.advanceTimersByTimeAsync(1000);
   summary.resolve(Response.json(signedInPayload()));
   expect(await result).toMatchObject({ ok: true, data: { started: true } });
   expect(f.session.intents.read()?.intent).toEqual(like);
+});
+
+it("accepts a late Game broadcast after a disconnected popup briefly returns focus", async () => {
+  const f = await popupGuest();
+  const broadcast = popupBus();
+  const pending = f.start();
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  Object.defineProperty(f.child, "closed", { value: true });
+  await vi.advanceTimersByTimeAsync(1200);
+  focus.mockReturnValue(true);
+  await vi.advanceTimersByTimeAsync(900);
+  focus.mockReturnValue(false);
+  await vi.advanceTimersByTimeAsync(3000);
+  f.send.mockResolvedValueOnce(Response.json(signedInPayload()));
+  broadcast(f.signal());
+  expect(await pending).toMatchObject({ ok: true, data: { started: true } });
+  expect(f.send).toHaveBeenCalledTimes(2);
+  expect(f.session.intents.read()?.intent).toEqual(like);
+});
+
+it("replaces a disconnected Game popup on retry and ignores the previous attempt", async () => {
+  const f = await popupGuest();
+  const broadcast = popupBus();
+  const first = f.start();
+  const stale = f.signal();
+  Object.defineProperty(f.child, "closed", { value: true });
+  f.open.mockReturnValue({ closed: false, close() {} } as Window);
+  const second = f.start();
+  expect(await first).toMatchObject({ ok: false, error: { code: "USER_DENIED" } });
+  expect(await f.start()).toMatchObject({ ok: false, error: { code: "BUSY" } });
+  broadcast(stale);
+  expect(f.send).toHaveBeenCalledOnce();
+  f.send.mockResolvedValueOnce(Response.json(signedInPayload()));
+  broadcast(f.signal());
+  expect(await second).toMatchObject({ ok: true, data: { started: true } });
+  expect(f.send).toHaveBeenCalledTimes(2);
 });

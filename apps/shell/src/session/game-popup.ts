@@ -10,6 +10,8 @@ import type { AccountSummary, sessionApi } from "./api.ts";
 import { sessionStamp } from "./startup-session.ts";
 import { intentGeneration } from "./sync.ts";
 
+type Attempt = { controller: AbortController; canRetry(): boolean };
+const retry = Symbol("retry");
 type Result = HostInvokeResult<{ started: boolean }>;
 const failed = () => hostErr("VERIFICATION_FAILED", "Game sign-in could not be verified");
 const interrupted = () => hostErr("ABORTED", "Game sign-in was interrupted");
@@ -27,14 +29,16 @@ export function createGamePopup(options: {
     signal: AbortSignal,
   ): void;
 }) {
-  let active: AbortController | undefined;
+  let active: Attempt | undefined;
 
   async function start(request: SignInRequest, caller?: AbortSignal): Promise<Result> {
     if (caller?.aborted) return interrupted();
-    if (active || !options.eligible()) return hostErr("BUSY", "Game sign-in is not ready");
+    if (!options.eligible() || (active && !active.canRetry()))
+      return hostErr("BUSY", "Game sign-in is not ready");
     const stamp = sessionStamp(options.storage);
     const generation = intentGeneration(options.storage)?.id;
     if (!stamp || !generation) return failed();
+    active?.controller.abort(retry);
     const params = options.prepare(request);
     const id = crypto.randomUUID();
     params.set("popup", "1");
@@ -42,10 +46,11 @@ export function createGamePopup(options: {
     const url = options.api.loginUrl(params);
     if (!url) return hostErr("UNSUPPORTED", "Game sign-in is unavailable");
     const controller = new AbortController();
-    active = controller;
+    const attempt: Attempt = { controller, canRetry: () => false };
+    active = attempt;
     const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal;
     try {
-      return await openPopup(url, id, signal, async () => {
+      return await openPopup(url, id, signal, attempt, async () => {
         const summary = await options.api.summary(true, signal);
         if (signal.aborted || stamp !== sessionStamp(options.storage) || !options.eligible())
           return failed();
@@ -54,28 +59,30 @@ export function createGamePopup(options: {
         return hostOk({ started: true });
       });
     } finally {
-      active = undefined;
+      if (active === attempt) active = undefined;
       controller.abort();
     }
   }
 
-  return { start, pending: () => !!active, cancel: () => active?.abort() };
+  return { start, pending: () => !!active, cancel: () => active?.controller.abort() };
 }
 
 async function openPopup(
   url: string,
   id: string,
   signal: AbortSignal,
+  attempt: Attempt,
   verify: () => Promise<Result>,
 ): Promise<Result> {
   const { promise, resolve } = Promise.withResolvers<Result>();
   const started = Date.now();
-  const abort = () => resolve(interrupted());
+  const abort = () => resolve(signal.reason === retry ? closed() : interrupted());
   if (signal.aborted) return interrupted();
   let child: Window | null = null;
   let channel: BroadcastChannel | undefined;
   let checking = false;
-  let grace: ReturnType<typeof setTimeout> | undefined;
+  // COOP can report a live popup as closed even while the opener has focus.
+  attempt.canRetry = () => !checking && child?.closed === true;
   function receive(data: unknown) {
     if (
       checking ||
@@ -90,7 +97,6 @@ async function openPopup(
       return;
     if (data.status === "success") {
       checking = true;
-      clearTimeout(grace);
       void verify().then(resolve, () => resolve(failed()));
     }
     if (data.status === "cancelled") resolve(closed());
@@ -108,23 +114,16 @@ async function openPopup(
   function onMessage(event: MessageEvent) {
     if (child && event.source === child && event.origin === location.origin) receive(event.data);
   }
-  function onClose() {
-    // An IdP COOP switch can sever the opener while the popup is still in use.
-    if (checking || !child?.closed || grace || !document.hasFocus()) return;
-    grace = setTimeout(() => resolve(closed()), 250);
-  }
   signal.addEventListener("abort", abort, { once: true });
   window.addEventListener("pagehide", abort);
   window.addEventListener("message", onMessage);
   window.addEventListener("storage", onStorage);
-  window.addEventListener("focus", onClose);
   try {
     channel = new BroadcastChannel("om_auth_popup_v1");
     channel.addEventListener("message", (event) => receive(event.data));
   } catch {
     channel = undefined;
   }
-  const poll = setInterval(onClose, 400);
   const timer = setTimeout(() => resolve(hostErr("TIMEOUT", "Game sign-in timed out")), 300_000);
   try {
     const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - 520) / 2));
@@ -141,14 +140,11 @@ async function openPopup(
     if (!child || child.closed) return hostErr("POLICY_DENIED", "Sign-in popup was blocked");
     return await promise;
   } finally {
-    clearInterval(poll);
-    clearTimeout(grace);
     clearTimeout(timer);
     signal.removeEventListener("abort", abort);
     window.removeEventListener("pagehide", abort);
     window.removeEventListener("message", onMessage);
     window.removeEventListener("storage", onStorage);
-    window.removeEventListener("focus", onClose);
     channel?.close();
     if (child && !child.closed) child.close();
   }

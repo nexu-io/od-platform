@@ -263,29 +263,31 @@ export function createSession(options: SessionOptions) {
       const account = await load(true, "login", false, current);
       return account.state === "signed-in" && !view.busy;
     },
-    pricing(appUserId) {
-      if (view.account.state !== "signed-in" || optedOut() || view.busy) return;
-      const expectedAppUserId = appUserId ?? view.appUserId;
-      const at = new Date();
-      const url = campaignPricingHref({
-        desktop: Boolean(options.desktop),
-        pricing: options.pricing,
-        authHandoff: !view.dev && view.upgradeHandoff !== false ? api.upgrade : undefined,
-        locale: options.locale,
-        trackingProduct: options.trackingProduct(),
-        source: "onetap",
-        at,
-        attribution: options.pricingAttribution?.(at),
-        requireAuth: true,
-        ...(expectedAppUserId && { expectedAppUserId }),
-      });
-      if (!url) return;
-      if (options.desktop?.hasMethod("window", "openExternal")) {
-        void openDesktopPricing(options.desktop, url);
-      } else openPricing(url, Boolean(options.desktop));
-    },
+    pricing: options.ogsdGame ? undefined : oneTapPricing,
     failed: () => update({ message: "One Tap sign-in failed. Please try again." }),
   });
+
+  function oneTapPricing(appUserId?: string) {
+    if (view.account.state !== "signed-in" || optedOut() || view.busy) return;
+    const expectedAppUserId = appUserId ?? view.appUserId;
+    const at = new Date();
+    const url = campaignPricingHref({
+      desktop: Boolean(options.desktop),
+      pricing: options.pricing,
+      authHandoff: !view.dev && view.upgradeHandoff !== false ? api.upgrade : undefined,
+      locale: options.locale,
+      trackingProduct: options.trackingProduct(),
+      source: "onetap",
+      at,
+      attribution: options.pricingAttribution?.(at),
+      requireAuth: true,
+      ...(expectedAppUserId && { expectedAppUserId }),
+    });
+    if (!url) return;
+    if (options.desktop?.hasMethod("window", "openExternal")) {
+      void openDesktopPricing(options.desktop, url);
+    } else openPricing(url, Boolean(options.desktop));
+  }
 
   function load(
     refresh: boolean | "revalidate" = false,
