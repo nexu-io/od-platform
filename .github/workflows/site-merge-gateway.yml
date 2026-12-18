@@ -1,0 +1,185 @@
+name: Build Test-only site merge gateway
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Reviewed branch tip (40 lowercase hex characters)
+        required: true
+        type: string
+      branch:
+        description: Exact branch name (omit to discover a unique feat/site-merge-* tip)
+        required: false
+        type: string
+      register_orbit:
+        description: Register only for opengame-gw-sm.open-design.powerformer.net
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  SOURCE: ${{ inputs.source }}
+  REQUESTED_BRANCH: ${{ inputs.branch }}
+  IMAGE: ghcr.io/nexu-io/od-platform-gateway
+  ORBIT_APP_ID: app_c9df48f012a94294ae96abc09badf1c5
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
+      github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      ref: ${{ steps.review.outputs.ref }}
+      archive: ${{ steps.build.outputs.archive }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source scripts/lib/site-merge-gateway.sh
+          ref=$(site_merge_ref "$SOURCE" "$REQUESTED_BRANCH")
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source }}
+          path: integration
+          persist-credentials: false
+      - id: build
+        env:
+          SOURCE_REF: ${{ steps.review.outputs.ref }}
+        run: |
+          set -euo pipefail
+          test "$(git -C integration rev-parse HEAD)" = "$SOURCE"
+          git -C integration archive "$SOURCE" | docker buildx build --platform linux/amd64 --target runtime \
+            --build-arg OD_PROD_REMOTE_HOST=1 --build-arg "OD_PLATFORM_SOURCE=$SOURCE" \
+            --label org.opencontainers.image.source=https://github.com/nexu-io/od-platform \
+            --label "org.opencontainers.image.revision=$SOURCE" --label ai.opendesign.scope=test-only \
+            --label "ai.opendesign.source-ref=$SOURCE_REF" --tag "test-only:$SOURCE" \
+            --output "type=docker,dest=$RUNNER_TEMP/runtime.tar" -
+          echo "archive=$(sha256sum "$RUNNER_TEMP/runtime.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: test-only-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runtime.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
+      github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: write
+      attestations: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      ref: ${{ needs.build.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/runtime
+      - id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ needs.build.outputs.ref }}
+          ARCHIVE_SHA: ${{ needs.build.outputs.archive }}
+        run: |
+          set -euo pipefail
+          source scripts/lib/site-merge-gateway.sh
+          archive="$RUNNER_TEMP/runtime/runtime.tar"
+          test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$ARCHIVE_SHA"
+          docker load -i "$archive"
+          tag="$IMAGE:$(site_merge_tag "$SOURCE_REF" "$SOURCE")"
+          runtime=$(docker image inspect "test-only:$SOURCE" --format '{{.Id}}')
+          docker tag "$runtime" "$tag"
+          current=$(site_merge_ref "$SOURCE" "$REQUESTED_BRANCH")
+          test "$current" = "$SOURCE_REF"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$tag" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '$2 == "digest:" {print $3}' "$RUNNER_TEMP/push.log")
+          site_merge_receipt "$SOURCE_REF" "$SOURCE" "$digest" "$ORBIT_APP_ID" > "$RUNNER_TEMP/test-only.json"
+          docker pull "$IMAGE@$digest"
+          test "$(docker image inspect "$IMAGE@$digest" --format '{{.Id}}')" = "$runtime"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Test-only %s from %s at %s\n' "$tag" "$SOURCE_REF" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-path: ${{ runner.temp }}/test-only.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-only-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-only.json
+          if-no-files-found: error
+
+  register:
+    needs: publish
+    if: >-
+      github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' &&
+      github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/main' &&
+      inputs.register_orbit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: orbit-test
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Recheck the approved tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ needs.publish.outputs.ref }}
+        run: |
+          set -euo pipefail
+          source scripts/lib/site-merge-gateway.sh
+          current=$(site_merge_ref "$SOURCE" "$REQUESTED_BRANCH")
+          test "$current" = "$SOURCE_REF"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Register the verified digest for the dedicated Test host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORBIT_BUILD_TOKEN: ${{ secrets.ORBIT_SITE_MERGE_BUILD_TOKEN }}
+          ORBIT_RELEASE_SOURCE_REF: ${{ needs.publish.outputs.ref }}
+          ORBIT_RELEASE_SOURCE_SHA: ${{ inputs.source }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: bash scripts/register-site-merge-gateway.sh

@@ -66,6 +66,8 @@ const stageConfig: Environment = {
 type Options = {
   observedAt?: string;
   gatewayDigest?: string;
+  gatewayRef?: string;
+  gatewayBuild?: string;
   drift?: boolean;
   rolling?: boolean;
   unavailable?: boolean;
@@ -173,6 +175,8 @@ function fakeReaders(environment: string, options: Options = {}): Readers {
             digest,
             available: 1,
             test_verified: 1,
+            source_ref: isBackend ? undefined : options.gatewayRef,
+            build_id: isBackend ? undefined : options.gatewayBuild,
             artifact_json: options.malformedArtifact
               ? ""
               : { images: { api: { digest: backendImage } } },
@@ -602,6 +606,24 @@ describe("gateway promotion", () => {
       (await promote(readers, scope("prod"), source, target, stageConfig, prodConfig, image))
         .canPromote,
     ).toBe(true);
+    const candidateFor = async (options: Options) => {
+      const candidate = await collect(
+        fakeReaders("staging", options),
+        scope("staging"),
+        stageConfig,
+      );
+      return promote(readers, scope("prod"), candidate, target, stageConfig, prodConfig, image);
+    };
+    for (const gatewayRef of ["refs/heads/main", "refs/heads/rehearsal/other"])
+      expect((await candidateFor({ gatewayRef })).canPromote).toBe(true);
+    for (const options of [
+      { gatewayRef: "refs/heads/feat/site-merge-shell" },
+      { gatewayRef: "refs/heads/integration/next", gatewayBuild: "repo:42.2:test-only" },
+    ])
+      expect(await candidateFor(options)).toMatchObject({
+        sourceState: "drift",
+        canPromote: false,
+      });
     const aliased = await promote(
       readers,
       scope("prod"),

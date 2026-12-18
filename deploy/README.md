@@ -76,6 +76,31 @@ OD_SHELL_DIR="$PWD/.compose/dist" OD_REGISTRY_PATH="$PWD/compose/registry.motion
   node apps/gateway/src/main.ts
 ```
 
+### Test-only site merge gateway
+
+The manual **Build Test-only site merge gateway** workflow runs on main.
+Supply the full lowercase `source` SHA and optionally the exact `branch` name
+without `refs/heads/`. Omitting the name restricts discovery to `feat/site-merge-*`.
+An explicit name selects a non-main branch in this repository, including a
+stacked PR. Exactly one open, non-draft PR must match. A writer must have
+approved that exact tip. Where GitHub supplies a review decision, it must
+also be approved. The workflow rechecks before publication and registration.
+Use letters, digits, dots, underscores, slashes and hyphens within the
+128-character image tag limit.
+
+The read-only job builds the remote host without bundling products. A separate
+job publishes `test-only-<branch-with-slashes-replaced-by-hyphens>-<sha>` and signs the image
+digest and `test-only.json`. The signed receipt binds the branch, SHA, tag,
+digest and Test target. The workflow signer and builder revision come from main.
+
+Optional `register_orbit` defaults off. It requires a dedicated
+`ORBIT_SITE_MERGE_BUILD_TOKEN` in `orbit-test` scoped to registration for
+`app_c9df48f012a94294ae96abc09badf1c5` on Test only
+(`opengame-gw-sm.open-design.powerformer.net`). Registration verifies both
+attestations and records the integration ref, SHA and a `test-only` build ID in Orbit. The workflow
+does not deploy or change pointers. Keep this application isolated from
+production targets and use the existing main workflows for other hosts.
+
 ### Shell assets across releases
 
 Gateway images serve the current shell's hashed `/assets/` files locally. Older

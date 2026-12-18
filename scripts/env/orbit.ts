@@ -138,6 +138,14 @@ export async function readOrbit(
         (revision?.release_id !== undefined && revision.release_id !== releaseId)))
   ) {
     status = layer("unavailable", "missing desired revision or observation");
+  } else if (
+    app === config.orbitApp &&
+    (env !== "test" || app !== "app_c9df48f012a94294ae96abc09badf1c5") &&
+    [release?.source_ref, release?.build_id, artifact.uri, artifact.tag, artifact.scope].some(
+      (value) => typeof value === "string" && /feat\/site-merge-|test-only/.test(value),
+    )
+  ) {
+    status = layer("drift", "Test-only gateway outside the site merge target");
   } else if (release?.available !== 1 && release?.available !== true) {
     status = layer("unavailable", "desired release unavailable");
   } else if (!fresh(observedAt, readers.now())) {
