@@ -8,6 +8,7 @@ import { deliveryFixture } from "../../../scripts/lib/production-delivery-fixtur
 import { productionFixture, direct, client } from "../../../scripts/lib/production-site-fixture.ts";
 import { tempDirectory } from "../../../scripts/lib/temp-directory.ts";
 import { createGateway } from "./app.ts";
+import { studioRedirects } from "./studio-redirect.ts";
 import { readProductionSite } from "./env.ts";
 
 const flags = { forward: true, game: true, motion: true };
@@ -771,4 +772,154 @@ it("clears only the signing-out application's cookies under their original Path"
     expect(sent.url).toBe(service + "/auth/logout");
     expect(sent.headers.get("cookie")).toBe(name + "=" + value);
   }
+});
+
+const gameAmr = studioGame.services.auth + "/amr-session";
+const sync = gameAmr + "/sync";
+const complete = gameAmr + "/complete";
+const ticketPath = "/api/auth/one-tap/handoff?ticket=fixture";
+const amrOrigin = "https://amr-api.open-design.ai";
+
+it("routes only same-origin GETs to the two Game AMR endpoints and isolates cookies", async () => {
+  enable();
+  const send = vi.fn<(request: Request) => Promise<Response>>();
+  using fixture = await productionFixture(flags, siteOptions(send));
+  for (const path of [sync, complete]) {
+    for (const method of ["HEAD", "POST", "OPTIONS"])
+      expect(
+        (await fixture.read(path, { ...headers(path), origin: studioOrigin }, method)).status,
+      ).toBe(404);
+    expect(
+      (await fixture.read(path, { ...headers(path), "sec-fetch-site": "cross-site" })).status,
+    ).toBe(403);
+    for (const extra of ["/", "/more", "-suffix"])
+      expect((await fixture.read(path + extra, headers(path + extra))).status).toBe(404);
+  }
+  expect(send).not.toHaveBeenCalled();
+  const read = (path: string) =>
+    fixture.read(path, {
+      ...headers(path),
+      cookie,
+      "sec-fetch-site": "same-origin",
+      "sec-fetch-dest": "iframe",
+    });
+  send.mockResolvedValueOnce(
+    new Response(null, { status: 302, headers: { location: amrOrigin + ticketPath } }),
+  );
+  const redirect = await read(sync);
+  expect(redirect.status).toBe(302);
+  expect(redirect.headers.location).toBe(amrOrigin + ticketPath);
+  const upstream = send.mock.lastCall![0];
+  expect(upstream.url).toBe(services.service + "/auth/amr-session/sync");
+  expect(upstream.headers.get("cookie")).toBe("om_session=game");
+  expect(upstream.headers.get("sec-fetch-dest")).toBe("iframe");
+  expect(redirect.headers["referrer-policy"]).toBe("no-referrer");
+  expect(redirect.headers["cache-control"]).toContain("no-store");
+  for (const result of ["skipped", "ok", "unavailable"]) {
+    const local = "/auth/amr-session/complete?result=" + result;
+    send.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: local } }));
+    const back = await read(sync);
+    expect(back.headers.location).toBe(complete + "?result=" + result);
+    send.mockResolvedValueOnce(new Response("", { headers: { "content-type": "text/html" } }));
+    const page = await read(back.headers.location!);
+    expect(send.mock.lastCall![0].url).toBe(services.service + local);
+    expect(page.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(page.headers["content-security-policy"]).toContain("frame-ancestors 'self'");
+    expect(page.headers["cache-control"]).toContain("no-store");
+    expect(page.headers["referrer-policy"]).toBe("no-referrer");
+  }
+});
+
+it("blocks other AMR redirects without reflecting tickets, bodies or cookies", async () => {
+  enable();
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const send = vi.fn<(request: Request) => Promise<Response>>();
+  using fixture = await productionFixture(flags, siteOptions(send));
+  for (const [path, status, location] of [
+    [sync, 307, amrOrigin + ticketPath],
+    [sync, 301, amrOrigin + ticketPath],
+    [sync, 302, "https://vela-api.powerformer.net" + ticketPath],
+    [sync, 302, amrOrigin + ".invalid" + ticketPath],
+    [sync, 302, "https://user@amr-api.open-design.ai" + ticketPath],
+    [sync, 302, amrOrigin + ":444" + ticketPath],
+    [sync, 302, amrOrigin + "/oauth/authorize"],
+    [sync, 302, amrOrigin + "/api/auth/one-tap/handoff"],
+    [sync, 302, amrOrigin + ticketPath + "&ticket=other"],
+    [sync, 302, amrOrigin + ticketPath + "#other"],
+    [sync, 302, "/auth/login"],
+    [sync, 302, "/auth/amr-session/complete?result=ok&ticket=fixture"],
+    [complete, 302, amrOrigin + ticketPath],
+    [complete, 302, "/auth/login"],
+  ] as const) {
+    send.mockResolvedValueOnce(
+      new Response("private", {
+        status,
+        headers: { location, "set-cookie": "om_session=private" },
+      }),
+    );
+    const response = await fixture.read(path, headers(path));
+    expect(response.status).toBe(502);
+    expect(response.headers.location).toBeUndefined();
+    expect(response.headers["set-cookie"]).toBeUndefined();
+    expect(response.body).not.toContain("private");
+  }
+  expect(JSON.stringify(warn.mock.calls)).not.toMatch(/ticket|fixture|private|https:/u);
+});
+
+it.each([undefined, "sm"] as const)("uses only the configured Test AMR origin for %s", (target) => {
+  using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const redirect = studioRedirects(
+    { ...flags, test: true, ...(target && { testTarget: target }), trusted: [] },
+    new URL("https://studio.example"),
+    new Set(),
+  );
+  const check = (provider: string) =>
+    redirect(
+      new Response(null, { status: 302, headers: { location: provider + ticketPath } }),
+      "GET",
+      "/auth/amr-session/sync",
+      false,
+    );
+  expect(check("https://vela-api.powerformer.net")).toBe(true);
+  expect(check(amrOrigin)).toBe(false);
+  expect(warn).toHaveBeenCalledOnce();
+});
+
+it.each(["same-site", "cross-site"])(
+  "ends a redirected %s Motion iframe without forwarding credentials",
+  async (source) => {
+    enable();
+    const send = vi.fn<(request: Request) => Promise<Response>>();
+    using fixture = await productionFixture(flags, siteOptions(send));
+    const path = studioMotion.services.auth + "/silent-complete?od_sso=login_required";
+    const frame = {
+      ...headers(path),
+      cookie,
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-dest": "iframe",
+      "sec-fetch-site": source,
+    };
+    const response = await fixture.read(path, frame);
+    expect(response.status).toBe(200);
+    expect(response.headers["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'self'");
+    expect(response.headers["set-cookie"]).toBeUndefined();
+    expect(response.body).not.toContain("login_required");
+    expect((await fixture.read(path, { ...frame, "sec-fetch-dest": "document" })).status).toBe(403);
+    expect((await fixture.read(path, { ...frame, origin: "https://foreign.example" })).status).toBe(
+      403,
+    );
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps a stricter upstream frame denial on Game completion", async () => {
+  enable();
+  using fixture = await productionFixture(
+    flags,
+    siteOptions(async () => new Response("", { headers: { "x-frame-options": "DENY" } })),
+  );
+  const reply = await fixture.read(complete, headers(complete));
+  expect(reply.headers["x-frame-options"]).toBe("DENY");
+  expect(reply.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
 });

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { shellFetch } from "@opendesignai/shell-sdk";
 import { prepareRequest } from "../../../../registry/release.ts";
+import { changeKey, optOut } from "./startup-session.ts";
 import { createMountedSession } from "./mounted-session.ts";
 import { bindGameDocument } from "./ogsd.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -70,6 +71,10 @@ function fixture(app = studioGame, enabled = true, storage = createMemoryStorage
     calls.push(url);
     if (failure && url.includes(failure)) throw new TypeError("offline");
     if (url.endsWith("/logout") && init?.method === "POST") return Response.json({ ok: true });
+    if (url === studioGame.services.auth + "/me")
+      return peer
+        ? Response.json(signedInPayload({ user: peer, authMethod: "session_cookie" }))
+        : new Response(null, { status: 401 });
     if (url.endsWith("/session"))
       return Response.json({ state: user ? "matched" : "motion_signed_out" });
     if (url.includes("/account/summary")) {
@@ -945,4 +950,157 @@ it("retains a legacy Game logout record while Game is signed out and Motion alon
   expect((await session.getAccount()).user?.id).toBe("game-bob");
   expect(f.storage.get(key, "session")).toBeNull();
   expect(messages).toEqual([]);
+});
+
+const required = studioMotion.services.auth + "/silent-complete?od_sso=login_required";
+const amr = studioGame.services.auth + "/amr-session";
+const gameMe = studioGame.services.auth + "/me";
+const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+async function startAmr() {
+  vi.useFakeTimers();
+  const f = fixture(studioMotion);
+  f.peer("alice", "app-alice");
+  const session = f.open();
+  const checking = session.getAccount();
+  await tick();
+  land(f.frames[0]!, required);
+  await tick();
+  expect(f.calls).toEqual([
+    studioMotion.serviceBase + "/session",
+    studioMotion.serviceBase + "/session",
+    gameMe,
+  ]);
+  expect(f.frames).toHaveLength(2);
+  expect(f.frames[1]?.src).toBe(location.origin + amr + "/sync");
+  expect(f.frames[1]?.hidden).toBe(true);
+  return { ...f, checking, session };
+}
+
+it.each([amr + "/complete?result=ok", "https://amr.example/console"])(
+  "retries Motion once after the Game sync lands at %s and confirms the account",
+  async (target) => {
+    const f = await startAmr();
+    land(f.frames[1]!, target);
+    await tick();
+    expect(f.frames[2]?.src).toBe(f.frames[0]?.src);
+    expect(new URL(f.frames[2]!.src).searchParams.get("prompt")).toBe("none");
+    f.user("alice");
+    land(f.frames[2]!, studioMotion.services.auth + "/silent-complete");
+    expect((await f.checking).user?.id).toBe("alice");
+    expect(f.assigned).toEqual([]);
+    expect(messages).toEqual([event("login", "studio")]);
+  },
+);
+
+it.each(["skipped", "rejected", "unknown", "unavailable", ""])(
+  "offers explicit Motion login without another redirect on sync result %s",
+  async (result) => {
+    const f = await startAmr();
+    land(f.frames[1]!, amr + "/complete?result=" + result + "&od_sso=ok");
+    expect((await f.checking).state).toBe("signed-out");
+    expect(f.frames).toHaveLength(2);
+    expect(f.assigned).toEqual([]);
+    expect(f.session.snapshot().pair).toBe("motion_signed_out");
+    expect(f.session.requestSignIn()).toBe(true);
+  },
+);
+
+it("bounds sync to five seconds and never loops after another login_required", async () => {
+  const f = await startAmr();
+  land(f.frames[1]!, "about:blank");
+  await tick(4999);
+  expect(f.frames).toHaveLength(2);
+  await tick(1);
+  expect(f.frames).toHaveLength(3);
+  land(f.frames[2]!, required);
+  expect((await f.checking).state).toBe("signed-out");
+  expect(f.assigned).toEqual([]);
+  expect(f.frames).toHaveLength(3);
+});
+
+it("claims one sync per tab and session generation, even across remounts", async () => {
+  const f = await startAmr();
+  land(f.frames[1]!, amr + "/complete?result=skipped");
+  await f.checking;
+  f.session.dispose();
+  f.storage.set("auth.sync", JSON.stringify({ type: "workspace", revision: "notice", at: 1 }));
+  const same = f.open();
+  await tick();
+  land(f.frames[2]!, required);
+  await same.getAccount();
+  expect(f.frames).toHaveLength(3);
+  expect(f.assigned).toEqual([]);
+  same.dispose();
+  browserStorage("local").setItem(changeKey, "next");
+  f.open();
+  await tick();
+  land(f.frames[3]!, required);
+  await tick();
+  expect(f.frames[4]?.src).toBe(location.origin + amr + "/sync");
+});
+
+it.each(["signed-out", "offline", "invalid", "matched", "opt-out", "unwritable", "changed"])(
+  "does not start sync after a %s check",
+  async (state) => {
+    vi.useFakeTimers();
+    const f = fixture(studioMotion);
+    const session = f.open();
+    await tick();
+    if (state !== "signed-out") f.peer("alice", "app-alice");
+    if (state === "offline") f.fail(gameMe);
+    if (state === "invalid") {
+      f.send
+        .mockResolvedValueOnce(Response.json({ state: "motion_signed_out" }))
+        .mockResolvedValueOnce(Response.json({ authenticated: true }));
+    }
+    if (state === "matched") f.user("alice");
+    if (state === "opt-out") browserStorage("local").setItem(optOut, "1");
+    if (state === "changed") browserStorage("local").setItem(changeKey, "next");
+    if (state === "unwritable")
+      vi.spyOn(f.storage, "set").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+    land(f.frames[0]!, required);
+    await session.getAccount();
+    expect(f.frames).toHaveLength(1);
+    expect(f.assigned).toHaveLength(state === "signed-out" ? 1 : 0);
+    expect(f.send.mock.calls.some(([url]) => url === gameMe)).toBe(
+      !["matched", "opt-out", "changed"].includes(state),
+    );
+  },
+);
+
+it.each(["logout", "change", "dispose", "opt-out"])("stops a pending sync on %s", async (state) => {
+  const f = await startAmr();
+  if (state === "logout") receive(event("logout"));
+  if (state === "change") browserStorage("local").setItem(changeKey, "next");
+  if (state === "dispose") f.session.dispose();
+  if (state === "opt-out") f.storage.set("auth.silent-opt-out", "1");
+  land(f.frames[1]!, amr + "/complete?result=ok");
+  await f.checking;
+  expect(f.frames).toHaveLength(2);
+  expect(f.assigned).toEqual([]);
+});
+
+it("leaves Game login_required on its own legacy handoff", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const session = f.open();
+  await tick();
+  land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=login_required");
+  await session.getAccount();
+  expect(f.calls).not.toContain(gameMe);
+  expect(f.assigned[0]).toContain(studioGame.services.auth + "/legacy-handoff/start?");
+});
+
+it("does not recover Motion in a nested window", async () => {
+  vi.useFakeTimers();
+  const f = fixture(studioMotion);
+  f.peer("alice", "app-alice");
+  vi.stubGlobal("parent", {});
+  const session = f.open();
+  await session.getAccount();
+  expect(f.frames).toHaveLength(0);
+  expect(f.calls).not.toContain(gameMe);
 });

@@ -317,7 +317,7 @@ export function createSession(options: SessionOptions) {
         else if (silent) {
           read.initialSilent = { generation };
           read.forced = true;
-          await silent;
+          const result = await silent;
           if (signal.aborted) return view.account;
           next = await readSummary(true, signal);
           if (signal.aborted) return view.account;
@@ -327,12 +327,12 @@ export function createSession(options: SessionOptions) {
             if (next.generation !== intentGeneration(storage)?.id)
               next = accountState("unavailable");
           }
-          delete read.initialSilent;
-          if (studio && next.account.state === "signed-out" && !optedOut()) {
-            const handoff = optional(studio.handoff);
-            if (handoff === "redirect") return view.account;
-            if (handoff !== "manual") next = accountState("unavailable");
+          if (studio && typeof result === "object" && !optedOut()) {
+            const recovered = await studio.finish(result, next, optedOut, readSummary);
+            if (signal.aborted || recovered === "redirect") return view.account;
+            next = recovered;
           }
+          delete read.initialSilent;
           if (read.recovery) return publishRecovery(next);
           if (next.account.state === "signed-in") localChange = "login";
         }

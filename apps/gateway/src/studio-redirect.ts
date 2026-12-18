@@ -3,11 +3,11 @@ import { studioMotion, within } from "../../../registry/studio.ts";
 import { productionPreview } from "../../../registry/production-site.ts";
 import type { ProductionSite } from "./production-route.ts";
 import { testServices } from "./rehearsal.ts";
+import redirects from "./studio-redirect.json" with { type: "json" };
 
-const identity = {
-  prod: "https://amr-api.open-design.ai",
-  test: "https://vela-api.powerformer.net",
-};
+export const gameSync = "/auth/amr-session/sync";
+export const gameComplete = "/auth/amr-session/complete";
+const handoff = "/api/auth/one-tap/handoff";
 const authorization = new Set(["/oauth/authorize", "/api/auth/oauth2/authorize"]);
 const projectPreview = /^\/api\/projects\/[^/]+\/preview(?:\/(.*))?$/u;
 const media = [
@@ -21,7 +21,7 @@ const media = [
 
 export function studioRedirects(site: ProductionSite, origin: URL, internal: Set<string>) {
   const test = site.test ? testServices(site.testTarget) : undefined;
-  const provider = identity[test ? "test" : "prod"];
+  const provider = redirects[test ? (site.testTarget ?? "cover") : "prod"].amrApiOrigin;
   const viewer = test?.motionPreview ?? productionPreview;
   const storage = (test ?? productionServices).motionStorage;
   function approved(url: URL, path: string, motion: boolean) {
@@ -30,7 +30,7 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
     if (path === "/auth/login") return url.origin === provider && authorization.has(url.pathname);
     if (!motion) return false;
     if (path === "/auth/upgrade-handoff")
-      return url.origin === provider && url.pathname === "/api/auth/one-tap/handoff";
+      return url.origin === provider && url.pathname === handoff;
     const preview = projectPreview.exec(path);
     if (preview) {
       const file = preview[1];
@@ -54,14 +54,27 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
       !location.includes("\\") &&
       !url.pathname.startsWith("//")
     ) {
-      if (internal.has(url.origin)) return url;
-      if (
-        method === "GET" &&
-        response.status === 302 &&
-        location.startsWith(url.origin + "/") &&
-        approved(url, path, motion)
-      )
-        return true;
+      const found = method === "GET" && response.status === 302;
+      if (!motion && path === gameSync && found) {
+        if (
+          internal.has(url.origin) &&
+          url.pathname === gameComplete &&
+          /^\?result=[a-z_]+$/u.test(url.search) &&
+          !url.hash
+        )
+          return url;
+        if (
+          url.origin === provider &&
+          url.protocol === "https:" &&
+          location === provider + handoff + url.search &&
+          /^\?ticket=[^&#?\s]+$/u.test(url.search)
+        )
+          return true;
+      } else if (motion || (path !== gameSync && path !== gameComplete)) {
+        if (internal.has(url.origin)) return url;
+        if (found && location.startsWith(url.origin + "/") && approved(url, path, motion))
+          return true;
+      }
     }
     console.warn(
       JSON.stringify({

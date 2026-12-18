@@ -1,4 +1,4 @@
-import { studioRedirects } from "./studio-redirect.ts";
+import { gameComplete, gameSync, studioRedirects } from "./studio-redirect.ts";
 import type { HttpBindings } from "@hono/node-server";
 import { proxy } from "hono/proxy";
 import { HASHED_ASSET } from "../../../registry/shell-assets.ts";
@@ -42,6 +42,7 @@ type Services = Pick<typeof productionServices, "motion" | "service">;
 const registry = "/__od/registry";
 const shell = motionMount.shellAssetPrefix;
 const siteApi = studioApi + "/site";
+const framePolicy = "default-src 'none'; frame-ancestors 'self'";
 const siteReads = [
   /^\/motion-api\/(?:projects(?:\/[\w~-]+)?|template-catalog|models(?:\/(?:status|catalog))?)\/?$/u,
   /^\/cloud-api\/games(?:\/(?:community-feed|external-feed|runtime-config))?\/?$/u,
@@ -85,7 +86,9 @@ function assetResponse(path: string, response: Response) {
 function gameAuth(path: string, method: string) {
   return (
     (method === "GET" &&
-      /^\/auth\/(?:login|callback(?:\/[\w-]+)?|silent-complete|me|session)$/u.test(path)) ||
+      (path === gameSync ||
+        path === gameComplete ||
+        /^\/auth\/(?:login|callback(?:\/[\w-]+)?|silent-complete|me|session)$/u.test(path))) ||
     (method === "POST" && path === "/auth/logout")
   );
 }
@@ -249,6 +252,14 @@ async function originalSite(
       if (url.pathname.endsWith(".svg"))
         response.headers.set("content-security-policy", "sandbox; default-src 'none'");
     }
+    if (url.pathname === gameComplete && response.status === 200) {
+      const denied = original.get("x-frame-options")?.toUpperCase() === "DENY";
+      response.headers.set("x-frame-options", denied ? "DENY" : "SAMEORIGIN");
+      response.headers.append(
+        "content-security-policy",
+        denied ? "frame-ancestors 'none'" : framePolicy,
+      );
+    }
     if (original.has("set-cookie")) response.headers.set("cache-control", "private, no-store");
     if (gameAuth(url.pathname, request.method))
       copyLaneCookies(
@@ -352,6 +363,24 @@ export function studioHandler(
       return failure(404);
     const cross = c.req.header("origin");
     const source = c.req.header("sec-fetch-site");
+    // Chromium retains the IdP's fetch site through the callback. End the frame without forwarding credentials.
+    if (
+      path === studioMotion.services.auth + "/silent-complete" &&
+      c.req.method === "GET" &&
+      cross === undefined &&
+      (source === "same-site" || source === "cross-site") &&
+      c.req.header("sec-fetch-mode") === "navigate" &&
+      c.req.header("sec-fetch-dest") === "iframe"
+    )
+      return new Response("<!doctype html>", {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-security-policy": framePolicy,
+          "x-frame-options": "SAMEORIGIN",
+          "referrer-policy": "no-referrer",
+          "cache-control": "private, no-store",
+        },
+      });
     const write = !["GET", "HEAD"].includes(c.req.method);
     if (
       ((write || cross !== undefined) && cross !== studio.publicOrigin) ||

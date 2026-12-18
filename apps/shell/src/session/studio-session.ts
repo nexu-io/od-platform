@@ -10,11 +10,15 @@ import type { ShellStorage } from "../storage/preference.ts";
 import { reviewStudioLogout } from "./studio-logout.ts";
 import type { SessionSummary } from "./session-types.ts";
 import { motionReturn } from "./mounted-session.ts";
-import { silentStudioSignIn } from "./silent.ts";
+import { accountState } from "./api.ts";
+import { browserStorage } from "../storage/persistence.ts";
+import { changeKey, optOut, sessionStamp } from "./startup-session.ts";
+import { silentStudioSignIn, syncAmrSession } from "./silent.ts";
 
 const logoutOwnerKey = "auth.studio-game-logout";
 const handoffAt = "auth.studio-handoff-at";
 const pending = "auth.studio-handoff";
+const attempted = "auth.studio-motion-amr-attempt";
 const cooldown = 10 * 60_000;
 type Reason = "login" | "logout" | "switch";
 
@@ -127,7 +131,88 @@ export function studioSession(
       location.assign(auth + "/login?" + params);
       return "redirect";
     }
-    return silentStudioSignIn(app, signal);
+    const stamp = app === studioMotion.studio ? sessionStamp(storage) : undefined;
+    return silentStudioSignIn(app, signal).then((result) => ({
+      loginRequired: result === "login_required",
+      stamp,
+      signal,
+    }));
+  }
+
+  async function finish(
+    {
+      loginRequired,
+      stamp,
+      signal,
+    }: { loginRequired: boolean; stamp: string | undefined; signal: AbortSignal },
+    summary: SessionSummary,
+    optedOut: () => boolean,
+    readSummary: (force: boolean, signal: AbortSignal) => Promise<SessionSummary>,
+  ) {
+    if (summary.account.state !== "signed-out") return summary;
+    const action =
+      app === studioMotion.studio && summary.pair === "motion_signed_out" && loginRequired
+        ? await recover(stamp, summary.generation, signal, optedOut)
+        : handoff();
+    if (action === "redirect") return action;
+    if (action === "manual") return summary;
+    if (action === "recheck" && !signal.aborted) {
+      const next = await readSummary(true, signal);
+      if (stamp === sessionStamp(storage) && !optedOut()) return next;
+    }
+    return accountState("unavailable");
+  }
+
+  async function recover(
+    stamp: string | undefined,
+    generation: string | undefined,
+    signal: AbortSignal,
+    optedOut: () => boolean,
+  ) {
+    function current() {
+      return (
+        !signal.aborted &&
+        window.parent === window &&
+        navigator.onLine &&
+        !optedOut() &&
+        !!stamp &&
+        stamp === sessionStamp(storage) &&
+        browserStorage("local").getItem(optOut) !== "1"
+      );
+    }
+    try {
+      if (!generation || !current()) return "manual";
+      const revision = JSON.stringify([generation, browserStorage("local").getItem(changeKey)]);
+      if (storage.get(attempted, "session") === revision) return "manual";
+      const base = studioGame.services.auth;
+      const response = await requestService(base + "/me", { signal });
+      const game = await readResponse(response);
+      if (!current()) return "manual";
+      if (
+        response?.status === 401 ||
+        (response?.status === 200 && isPlainObject(game) && game.authenticated === false)
+      )
+        return handoff();
+      if (
+        response?.status !== 200 ||
+        !isPlainObject(game) ||
+        game.authenticated !== true ||
+        game.authMode !== "oidc" ||
+        game.authMethod !== "session_cookie" ||
+        !isPlainObject(game.user) ||
+        typeof game.user.id !== "string" ||
+        !game.user.id.trim() ||
+        storage.get(attempted, "session") === revision
+      )
+        return "manual";
+      storage.set(attempted, revision, "session");
+      const retry = await syncAmrSession(base + "/amr-session", signal);
+      if (!current() || !retry) return "manual";
+      await silentStudioSignIn(app, signal, 10_000);
+      return current() ? "recheck" : "retry";
+    } catch {
+      return "manual";
+    }
   }
 
   function handoff() {
@@ -148,7 +233,7 @@ export function studioSession(
     start,
     announce,
     begin,
-    handoff,
+    finish,
     beginLogout(owner?: string) {
       operation = new AbortController();
       if (app === studioGame.studio && !logoutOwner && owner) setLogoutOwner(owner);
