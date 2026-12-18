@@ -260,3 +260,30 @@ it("streams upload bytes and SSE before either side finishes", async () => {
   upload.end("last");
   expect(await next).toEqual(["data: last\n\n"]);
 });
+
+it.each(flags)(
+  "forwards original Game media targets with both Game and full-site enabled and Motion %s",
+  async (motion) => {
+    const targets = new Map([
+      ["/motion-api/brand-kits/catalog/b/showcase?v=1", "text/html"],
+      ["/motion-api/brand-kits/catalog/b/style-cover.svg?v=2", "image/svg+xml"],
+      ["/motion-api/assets/a/versions/v/file?title=x%20y", "image/png"],
+      ["/cloud-api/super-agent/uploads/u", "image/jpeg"],
+    ]);
+    const seen: string[] = [];
+    using fixture = await productionFixture({ ...both, motion }, undefined, (req, res) => {
+      const target = req.url ?? "";
+      seen.push(target);
+      res
+        .writeHead(200, { "content-type": targets.get(target) ?? "unknown" })
+        .end(req.headers.cookie);
+    });
+    for (const [path, type] of targets) {
+      const response = await fixture.read(path, { cookie: "om_session=game; omm_session=motion" });
+      expect(response.status).toBe(200);
+      expect(response.headers["content-type"]).toBe(type);
+      expect(response.body).toBe("om_session=game");
+    }
+    expect(seen).toEqual([...targets.keys()]);
+  },
+);

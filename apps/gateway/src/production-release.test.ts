@@ -339,7 +339,7 @@ it("disables paired routes when Motion cannot start and keeps signed Game availa
 });
 
 it.each([false, true])(
-  "relays only read-only Game play images with Motion enabled %s",
+  "relays read-only Game play images and assets with Motion enabled %s",
   async (motion) => {
     using temp = tempDirectory("od-play-");
     const { mounted } = await deliveryFixture(temp.path);
@@ -365,6 +365,13 @@ it.each([false, true])(
     }
     expect((await fixture.read("/api/game" + pinned, signedIn, "POST")).status).toBe(404);
     expect(send).toHaveBeenCalledTimes(3);
+    send.mockResolvedValueOnce(identity());
+    const file = "/assets/" + randomUUID() + "/versions/" + randomUUID() + "/file";
+    const asset = await fixture.read("/api/game" + file, signedIn);
+    expect(asset.status).toBe(200);
+    expect(asset.body).toBe("image");
+    expect(send.mock.lastCall?.[0].url).toBe(services.service + "/motion-api" + file);
+    expect(send.mock.lastCall?.[0].headers.get("cookie")).toBe("om_session=game");
   },
 );
 

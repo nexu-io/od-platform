@@ -189,7 +189,7 @@ it("refuses invalid model origins and leaves the model viewer disabled by defaul
   }
 });
 
-it.each(["0", "1"])("adds signed storage only to Game connections (trial %s)", async (trial) => {
+it.each(["0", "1"])("reports Game storage for fetch and media (trial %s)", async (trial) => {
   const storage = "https://objects.example.com";
   vi.stubEnv("OD_GAME_STORAGE_ORIGIN", storage);
   vi.stubEnv("OD_SHELL_CSP_REPORT_ONLY", trial);
@@ -202,6 +202,7 @@ it.each(["0", "1"])("adds signed storage only to Game connections (trial %s)", a
     const directives = game.headers.get(report)?.split("; ");
     expect(directives?.filter((value) => value.includes(storage))).toEqual([
       ["connect-src 'self'", model, storage].filter(Boolean).join(" "),
+      ...(trial === "1" ? ["media-src 'self' https://releases.open-design.ai " + storage] : []),
     ]);
     expect(game.headers.get(enforce)).toBe("connect-src 'self'");
     expect((await read("/")).headers.get(report)).not.toContain(storage);

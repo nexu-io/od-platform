@@ -94,7 +94,7 @@ The gateway does not deploy a viewer or grant access to private objects.
 
 Use `OD_GAME_STORAGE_ORIGIN` for the exact public HTTPS origin used by Game
 to sign uploads and downloads. The gateway adds it only to Game's report-only
-`connect-src`. Leaving it unset adds no source. The legacy policy already
+`connect-src` and `media-src` directives. Leaving it unset adds no source and blocks mounted export redirects. The legacy policy already
 allows HTTPS connections generally. Storage CORS belongs to Game, including
 PUT for chat and GET with `X-Game-Export-Proof` for the 60-second export ticket.
 

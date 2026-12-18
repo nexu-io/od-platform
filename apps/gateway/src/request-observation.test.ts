@@ -13,6 +13,8 @@ import {
   type GrantStore,
 } from "../../../registry/visitor-consent.ts";
 import { appReleasePath } from "../../../registry/motion-delivery.ts";
+import { laneOptions } from "../../../scripts/lib/ogsd-fixture.ts";
+import { ogsdOrigin } from "../../../registry/ogsd-game.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { finishPendingRequests, observeRequest } from "./request-observation.ts";
@@ -1024,3 +1026,19 @@ it.each([
     );
   },
 );
+
+it("omits mounted Game object paths and query values from completion events", async () => {
+  await observed(
+    {
+      ...laneOptions,
+      fetch: async () => new Response("cover", { headers: { "content-type": "image/png" } }),
+    },
+    async (base, events) => {
+      await request(base + "/api/game/games/g/play/private-object.png?title=private-query", {
+        host: new URL(ogsdOrigin).host,
+      });
+      await vi.waitFor(() => expect(events()).toMatchObject([{ status: 200 }]));
+      expect(JSON.stringify(events())).not.toMatch(/private-object|private-query/u);
+    },
+  );
+});

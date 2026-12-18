@@ -146,9 +146,30 @@ These operations use the same owner and workspace checks as the editor. Only the
 fixed Game service receives requests, including for historical chat artifacts.
 Game applies its publication and credential checks. Keep request bodies out of logs.
 
-The gateway does not serve raw files, ZIPs, model binaries, asset versions or export
-streams. Game issues a single-object export URL and a separate proof valid for
+For game packages, Game issues a single-object export URL and a separate proof valid for
 60 seconds in the owner-only JSON report. The browser sends the proof in
 `X-Game-Export-Proof` directly to storage. Keep both fields out of logs.
 The report always has `Cache-Control: private, no-store`. Desktop launch and local file roots
 stay outside this contract.
+
+## Mounted file reads
+
+Production, OGSD and fixed Test share the [file routes](../apps/gateway/src/game-files.ts).
+Each mount keeps its session checks. Both prefixes target Game. Only external
+covers and the existing raster play images allow guests. Game checks object access.
+
+| Prefix      | Method    | Path                                                       | Expected response                                                                                       |
+| ----------- | --------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| /motion-api | GET, HEAD | /assets/:uuid/versions/:uuid/file                          | Image, audio, video or binary glTF, including downloads                                                 |
+| /cloud-api  | GET       | /games/:id/trailer/video or /games/:id/trailer/clips/:clip | MP4                                                                                                     |
+| /cloud-api  | GET       | /super-agent/uploads/:id                                   | Attachment, with no query or only `download=1`                                                          |
+| /cloud-api  | GET       | /super-agent/file-content                                  | Workspace file with exactly one `raw=1`                                                                 |
+| /cloud-api  | GET       | /games/:id/play/:path                                      | Raster image or authenticated fetch with `Sec-Fetch-Dest: empty`. Pinned raster images also accept HEAD |
+| /cloud-api  | GET       | /games/external-cover/:id                                  | Image                                                                                                   |
+| /motion-api | GET       | /brand-kits/:id/files/:name                                | `preview.mp4`, `poster.png` or `package.zip` with the corresponding type                                |
+| /motion-api | GET       | /exports/:jobId/view or /exports/:jobId/download           | 302 to the configured Game storage origin only                                                          |
+
+The gateway streams validated bytes with a sandbox, nosniff and private no-store
+caching. Text, JavaScript and XML source is returned as plain text. Interactive
+previews use the isolated origin. Range and conditional headers apply only to the
+file request. Keep object names, query parameters and redirect targets out of logs.
