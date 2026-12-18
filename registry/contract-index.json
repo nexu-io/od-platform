@@ -24,7 +24,7 @@
         "packages/contracts/src/bridge.ts": "cc207cf08000cf2850065c4cd30d88dd09a6ed44f953f1d3d4687ddcf1f2dbff",
         "packages/contracts/src/capabilities/billing.ts": "69ad15b7f15e33e3eed70f1bbeb348bfc766c67ff299c1113642aeb04a56e94a",
         "packages/contracts/src/capabilities/catalog.ts": "418558d0c95fd7663bae736af2faa2390cd6327455de5225e27016c56be5f8e9",
-        "packages/contracts/src/capabilities/chrome.ts": "4cd5a2a3755f7a34e93b6903e69459aad10d679f874ad85b885eeaa6631f458d",
+        "packages/contracts/src/capabilities/chrome.ts": "6d50579d467d1e4455705db698f33cb2dab2f28abb49e94703f70b06ef8974a7",
         "packages/contracts/src/capabilities/events.ts": "af17d9f0444428cd71cd4874d1df008e78c3b79952cc99b30c81e20fb240c670",
         "packages/contracts/src/capabilities/i18n.ts": "7aebaf16fe8d24aa0e403611a68d1f07b1c82526c01318e92060e18d32c85d00",
         "packages/contracts/src/capabilities/models.ts": "08d84769ed6f5b45a33f74c31b4c4e87e69e72e438aabb39310568b5bc246cff",
@@ -50,7 +50,7 @@
         "packages/contracts/src/testing/check-host.ts": "c248be39c860ae5d51677fc40fc1db01a8211cb2fe72c6c3052f93df77f66fc8",
         "packages/contracts/src/testing/check-product.ts": "37bcd786ada1bb9e113e0dcaa18e1ef59d9e97dba2ef1125ecdd3fc290c124f9",
         "packages/contracts/src/testing/css-scan.ts": "2e2a622e800c0391f74d10eeee4cc48a2ee61f0e8f8afcbeef015859f8590d11",
-        "packages/contracts/src/testing/fake-capabilities.ts": "73d88966ba9e5f890be9caa6cf12d0874d8cc8158bec3152caf8d054c1eb2fa8",
+        "packages/contracts/src/testing/fake-capabilities.ts": "58174ec05934633d1f3ea5d3d04b403ac5dbc0a2f2ef238d189702cf1fea6edf",
         "packages/contracts/src/testing/fake-host.ts": "f0a578462112713adc2229083a64625de0d8d812e8e4e5c3c6d6cf05767bfc5c",
         "packages/contracts/src/testing/fake-leave.ts": "acd0ee15333beea94208881fb1e6b2a9999fa739c0d0d3e7d251d455cf9440ab",
         "packages/contracts/src/testing/fake-locales.ts": "c5d4f4500d4c948c51178b90fc98d84b2e367b503c2eee9b02d544af79aa1f14",
@@ -62,7 +62,7 @@
         "tsconfig.base.json": "2b8e3dcb8915ef378ef2c82a73453dee15a329c55d3450289b88386601e2615c"
       },
       "apiSnapshots": {
-        "packages/contracts/api/contracts-capabilities.api.d.ts": "dbb614bb492c7896029e6f86128bf7d3e47ded64d97a008db7dde3f3b28ec9ac",
+        "packages/contracts/api/contracts-capabilities.api.d.ts": "3b1c3d0b27c0c8a9e08d96f2a1d81bd804d8bb2a7d95a7b02fa15957b122d80e",
         "packages/contracts/api/contracts-testing.api.d.ts": "25a45b6d9d34de55e0f197d61aad0591db1c18c39d9f9b991111b6a5d7b75d41",
         "packages/contracts/api/contracts.api.d.ts": "0d531fdcee06d503ff21f5d3a38f2362a83f35dc48096e5b864889737c00d00f"
       },

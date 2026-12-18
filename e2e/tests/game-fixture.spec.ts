@@ -177,6 +177,20 @@ test("header Pricing keeps the mounted Game editor and chat deep link in the ori
   await expect(fixture).toHaveAttribute("data-mount", "original");
 });
 
+async function gameDocument(origin: string, prefix: string) {
+  const registry = separateGame(
+    { products: [{ name: "game", features: { platformGameFixture: true } }] },
+    { shellAssetPrefix: prefix, testOverlay: origin === overlayOrigin },
+  );
+  return renderDocument(
+    await readFile(new URL("../../apps/shell/dist/index.html", import.meta.url), "utf8"),
+    registry,
+    new URL(ogsdBase, origin),
+    compileRedirects({ sections: [] }, () => true, productBasePath),
+    undefined,
+  );
+}
+
 for (const [origin, prefix] of [
   [ogsdOrigin, motionMount.shellAssetPrefix],
   [overlayOrigin, motionMount.shellAssetPrefix],
@@ -189,17 +203,7 @@ for (const [origin, prefix] of [
     request,
   }) => {
     await context.setOffline(true);
-    const registry = separateGame(
-      { products: [{ name: "game", features: { platformGameFixture: true } }] },
-      { shellAssetPrefix: prefix, testOverlay: origin === overlayOrigin },
-    );
-    const document = await renderDocument(
-      await readFile(new URL("../../apps/shell/dist/index.html", import.meta.url), "utf8"),
-      registry,
-      new URL(ogsdBase, origin),
-      compileRedirects({ sections: [] }, () => true, productBasePath),
-      undefined,
-    );
+    const document = await gameDocument(origin, prefix);
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
@@ -333,5 +337,93 @@ for (const [action, entry, blocked] of [
     await expect(page.locator("body")).toHaveText("Subscription");
     expect(reads).toContain("?refresh=true");
     expect(context.pages()).toHaveLength(1);
+  });
+}
+
+for (const flow of ["silent", "popup"] as const) {
+  test(`mounted Game signs in via ${flow} without replacing the guest document`, async ({
+    context,
+    page,
+    request,
+  }) => {
+    await context.setOffline(true);
+    const document = await gameDocument(productionOrigin, productionGameShell);
+    let signedIn = false;
+    let attempts = 0;
+    let documents = 0;
+    let popups = 0;
+    await context.route("**/*", async (route) => {
+      const { origin, pathname, searchParams } = new URL(route.request().url());
+      if (origin !== productionOrigin) return route.abort();
+      if (pathname === ogsdBase) {
+        documents++;
+        return route.fulfill({ contentType: "text/html", body: document!.html });
+      }
+      if (pathname.startsWith(productionGameShell + "/assets/"))
+        return route.fulfill({
+          response: await request.get(pathname.slice(productionGameShell.length)),
+        });
+      if (pathname === GAME_FIXTURE_MODULE)
+        return route.fulfill({
+          contentType: "text/javascript",
+          body: `export function mount(el, { bridge }) {
+            const button = document.createElement("button");
+            button.dataset.testid = "guest-action";
+            bridge.invoke("session@1", "getAccount").then(({ data }) => button.textContent = data.state);
+            button.onclick = async () => {
+              const result = await bridge.invoke("chrome@1", "requestSignIn", { popup: true });
+              if (result.ok && result.data.started)
+                button.textContent = (await bridge.invoke("session@1", "getAccount")).data.state;
+            };
+            el.append(button);
+            return { unmount() { button.remove(); } };
+          }`,
+        });
+      if (pathname === ogsdApi + "/account/summary")
+        return signedIn
+          ? route.fulfill({
+              json: {
+                authenticated: true,
+                user: { id: "user" },
+                activeWorkspace: { id: "team", name: "Studio", role: "owner" },
+              },
+            })
+          : route.fulfill({ status: 401, json: {} });
+      if (pathname === "/auth/login" && searchParams.get("prompt") === "none") {
+        attempts++;
+        expect(route.request().frame()).not.toBe(page.mainFrame());
+        expect(searchParams.get("hook_id")).toBe("silent_sync");
+        expect(searchParams.get("returnTo")).toBe("/auth/silent-complete");
+        signedIn = flow === "silent";
+        return route.fulfill({ status: 302, headers: { location: "/auth/silent-complete" } });
+      }
+      if (pathname === "/auth/silent-complete")
+        return route.fulfill({ contentType: "text/html", body: "Done" });
+      if (pathname === "/auth/login" && searchParams.get("popup") === "1") {
+        popups++;
+        signedIn = true;
+        return route.fulfill({
+          contentType: "text/html",
+          body: `<script>
+          const attemptId = new URL(location.href).searchParams.get("popup_id");
+          opener.postMessage({type:"om:auth-popup-result", attemptId, ts:Date.now(), status:"success"}, location.origin);
+          window.close();
+        </script>`,
+        });
+      }
+      return route.abort();
+    });
+    const url = productionOrigin + ogsdBase;
+    await page.goto(url);
+    const action = page.getByTestId("guest-action");
+    if (flow === "popup") {
+      await expect(action).toHaveText("signed-out");
+      await action.click();
+    }
+    await expect(action).toHaveText("signed-in");
+    await expect(page).toHaveURL(url);
+    expect(popups).toBe(flow === "popup" ? 1 : 0);
+    expect(documents).toBe(1);
+    expect(attempts).toBe(1);
   });
 }
