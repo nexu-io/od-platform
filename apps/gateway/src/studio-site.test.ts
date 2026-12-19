@@ -1229,13 +1229,16 @@ it("normalizes the root and keeps unknown Game paths out of the mounted shell", 
   const send = vi.fn<(req: Request) => Promise<Response>>(
     async (req: Request) => new Response(new URL(req.url).pathname),
   );
-  using fixture = await productionFixture(flags, siteOptions(send));
+  using temp = tempDirectory("studio-game-routes-");
+  const { mounted } = await deliveryFixture(temp.path, undefined, "export function mount(){}");
+  using fixture = await productionFixture(flags, { ...mounted, fetch: send });
   const read = (path: string, method = "GET") => fixture.read(path, headers(path), method);
   for (const method of ["GET", "HEAD"]) {
     const search = "?tag=a+b&tag=x%20y&path=%2F";
     const root = await read("/studio" + search, method);
     expect(root).toMatchObject({ status: 307, headers: { location: "/studio/" + search } });
     for (const suffix of [
+      "unknown",
       "shorts",
       "arcade",
       "route-review-missing",
