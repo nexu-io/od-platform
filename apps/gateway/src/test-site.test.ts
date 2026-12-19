@@ -286,6 +286,11 @@ it.each(
       );
   }
   expect((await read("/readyz", { host: "internal", "x-forwarded-for": "" })).status).toBe(200);
+  const alive = '{"ok":true}';
+  expect((await read("/healthz")).body).toBe(settings.forward ? host : alive);
+  expect((await read("/motion/_shell/healthz")).body).toBe(
+    settings.motion && !settings.forward ? alive : legacy,
+  );
   const root = await read("/");
   expect(root.status).toBe(settings.forward ? 200 : 404);
   expect(root.body).toBe(legacy);
