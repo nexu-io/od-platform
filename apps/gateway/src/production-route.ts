@@ -37,7 +37,12 @@ export function siteMount(site: ProductionSite) {
       };
 }
 
-function owner(path: string, site: ProductionSite) {
+function owner(path: string, site: ProductionSite, forwarded: boolean) {
+  if (
+    forwarded &&
+    (path === "/healthz" || (site.motion && path === motionMount.shellAssetPrefix + "/healthz"))
+  )
+    return "game-original";
   if (path === "/healthz" || path === "/readyz") return "probe";
   if (site.game) {
     if (path === productionGameShell || path.startsWith(productionGameShell + "/"))
@@ -67,7 +72,8 @@ export function productionRoute(request: IncomingMessage, site: ProductionSite, 
     ...(site.motion ? [motionMount.mountBase] : []),
     ...(site.game ? [ogsdApi, ogsdBase] : []),
   ];
-  const route = checkedRoute(request.url ?? "", bases, (path) => owner(path, site));
+  const forwarded = site.forward && !upgrade && Boolean(request.headers["x-forwarded-for"]);
+  const route = checkedRoute(request.url ?? "", bases, (path) => owner(path, site, forwarded));
   if (route === "probe" || route === "invalid" || route === "too-long") return route;
   if (
     request.headers.host !== new URL(siteMount(site).exitOrigin).host ||
