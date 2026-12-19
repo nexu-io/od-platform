@@ -100,8 +100,9 @@ export async function pointerFixture(root: string, product = "game") {
   let conflict = false;
   const operations: string[] = [];
   const transactions: string[] = [];
-  let current: unknown;
-  const audit: unknown[] = [];
+  let current: { generation: { N: string } } | undefined;
+  const audit: { pk: { S: string }; sk: { S: string } }[] = [];
+  let race: { gate: PromiseWithResolvers<void>; arrivals: number } | undefined;
   const server = createServer((req, res) => {
     const operation = String(req.headers["x-amz-target"]).split(".").at(-1)!;
     operations.push(operation);
@@ -110,22 +111,45 @@ export async function pointerFixture(root: string, product = "game") {
     req.on("data", (chunk: string) => {
       payload += chunk;
     });
-    req.on("end", () => {
+    req.on("end", async () => {
       if (operation === "TransactWriteItems") {
-        if (conflict) {
+        if (race) {
+          const { gate } = race;
+          if (++race.arrivals === 2) {
+            race = undefined;
+            gate.resolve();
+          }
+          await gate.promise;
+        }
+        const [{ Put: record }, { Put: entry }] = JSON.parse(payload).TransactItems;
+        const initial = record.ConditionExpression === "attribute_not_exists(pk)";
+        const expected = record.ExpressionAttributeValues?.[":expected"]?.N;
+        if (
+          (!initial && (record.ConditionExpression !== "generation = :expected" || !expected)) ||
+          entry.ConditionExpression !== "attribute_not_exists(pk)"
+        ) {
+          res.writeHead(400).end(JSON.stringify({ __type: "ValidationException" }));
+          return;
+        }
+        const stale = initial ? !!current : current?.generation.N !== expected;
+        const duplicate = audit.some(
+          (item) => item.pk.S === entry.Item.pk.S && item.sk.S === entry.Item.sk.S,
+        );
+        if (conflict || stale || duplicate) {
           res.writeHead(400, { "Content-Type": "application/x-amz-json-1.0" });
           res.end(
             JSON.stringify({
               __type: "TransactionCanceledException",
-              CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+              CancellationReasons: [conflict || stale, duplicate].map((failed) => ({
+                Code: failed ? "ConditionalCheckFailed" : "None",
+              })),
             }),
           );
           return;
         }
         transactions.push(payload);
-        const [record, entry] = JSON.parse(payload).TransactItems;
-        current = record.Put.Item;
-        audit.push(entry.Put.Item);
+        current = record.Item;
+        audit.push(entry.Item);
       }
       res.writeHead(200, { "Content-Type": "application/x-amz-json-1.0" });
       res.end(
@@ -160,6 +184,9 @@ export async function pointerFixture(root: string, product = "game") {
     run,
     operations,
     transactions,
+    raceNextTwoWrites() {
+      race = { gate: Promise.withResolvers<void>(), arrivals: 0 };
+    },
     conflict() {
       conflict = true;
     },

@@ -403,6 +403,40 @@ it.each([overlay.partition, TEST_MOTION_PARTITION, fixed])(
   30_000,
 );
 
+it("commits one audited Game prepare when two writers race on the same generation", async () => {
+  using temp = tempDirectory("rotate-race-");
+  await using fixture = await hostRotation(temp.path, overlay.partition);
+  const { run, args, old, fresh, operations, transactions } = fixture;
+  const { prepare, status } = rotationCommands(fixture);
+  const other = join(temp.path, "other");
+  const alternative = await documentHost(other, "19.2.11");
+  await run(args);
+  const before = await status();
+  operations.length = 0;
+  fixture.raceNextTwoWrites();
+  const results = await Promise.allSettled([prepare(), prepare(1, other)]);
+  expect(operations.filter((op) => op === "TransactWriteItems")).toHaveLength(2);
+  expect(results.filter((result) => result.status === "rejected")).toEqual([
+    {
+      status: "rejected",
+      reason: expect.objectContaining({
+        stderr: expect.stringContaining("Release pointer changed"),
+      }),
+    },
+  ]);
+  const winner = results[0]!.status === "fulfilled" ? fresh : alternative;
+  const after = await status();
+  expect(after).toMatchObject({ generation: 2, hostFingerprint: [old, winner] });
+  expect(after.audit).toEqual([
+    ...before.audit,
+    expect.objectContaining({
+      generation: 2,
+      state: expect.objectContaining({ hostFingerprint: [old, winner] }),
+    }),
+  ]);
+  expect(transactions).toHaveLength(2);
+}, 15_000);
+
 it("blocks a shared rollout when only Game prepared and Motion lost its CAS", async () => {
   using gameRoot = tempDirectory("rotate-game-");
   using motionRoot = tempDirectory("rotate-motion-");
