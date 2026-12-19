@@ -161,14 +161,56 @@ without the requested or destination URL.
 
 ### Test rehearsal targets
 
-The Test site listener still requires the isolated Test archive, pointer table,
+Mounted Test sites require the isolated Test archive, pointer table,
 storage and preview settings. `registry/studio-test.json` lists exact HTTPS
 origins. Suffix matches and wildcards are invalid. The gateway accepts an
 explicit Test origin only with `OD_DEPLOYMENT_ENV=test`. The public origin
 determines callback URLs, browser Origin checks, redirects, CSP and the
 published registry. Session cookies stay host-only.
 
-The `sm` target uses the following mapping.
+On `sm` Test only, state `100` (full site on, both mounts off) uses the
+full-site OpenGame proxy for the Router's Studio and Studio asset prefixes.
+The registry must contain an empty product list. Omit both delivery entries,
+both partitions, the app archive prefix and the DynamoDB pointer settings.
+Leave account rollout off. Use the same Game service and Router origins as
+the mounted rehearsal. The legacy host stays on its own lane.
+
+Set `STUDIO_CROSS_ZONE=true` on the preview Router. The gateway requires
+the cross-zone Worker chain below and the exact forwarded preview host.
+It replaces any incoming `X-OD-Public-Origin` with the configured preview
+origin. It sets both Host and `X-Forwarded-Host` to the verified gateway
+host. Configure that host as OpenGame's `APP_MERGED_SITE_GATEWAY_HOST` and
+trust the one gateway hop with `TRUST_PROXY_HOPS=1`.
+The raw request target including `/studio`, browser headers, cookies and body
+reach OpenGame. OpenGame owns login, session paths, redirects, asset serving
+and cache policy. The gateway passes the response through without the
+mounted shell, cookie filters or redirect rewriting. Enable OpenGame's
+`APP_MERGED_SITE_PASSTHROUGH=true` before directing preview traffic here.
+
+The dedicated Test signing Worker must send one `X-OD-Studio-Signature`.
+Its value is `v2.<unix-seconds>.<nonce>.<mac>` with 16 random bytes for the
+nonce and an HMAC-SHA256 tag, both lowercase hex. Sign the UTF-8 bytes of
+these fields joined with LF, without a trailing LF: `v2`, decimal timestamp,
+nonce, method, configured public origin, HTTPS gateway origin and the raw
+request target including query, then the unmodified `X-OD-Studio-Client-IP`.
+The Router replaces that header using only the original Cloudflare
+`CF-Connecting-IP`. Reject missing or invalid addresses. The gateway uses
+the signed IPv4 or IPv6 literal as the sole `X-Forwarded-For` and `X-Real-IP`
+and removes both private headers. Sign after stripping client signatures and
+forward directly to the fixed gateway over HTTPS. Do not expose the signing
+service to other Pages previews. The gateway verifies this proof in addition
+to the proxy chain and removes it before forwarding to OpenGame.
+
+`OD_STUDIO_ROUTER_SIGNING_KEY` is required only for sm state 100, with no
+default. Supply the dedicated Worker's 32-byte key as 64 lowercase hex
+characters from the Test Secret. Keep it out of shared preview variables,
+values files, logs and request traces. Allow 60 seconds of clock skew.
+The replay cache is local to one gateway process and rejects new nonces at
+capacity. Transport security still protects streaming bodies and headers.
+Studio validates the raw prefix and checks decoded path segments for traversal
+without rewriting encoded file arguments such as `compositions%2Fsub.html`.
+
+The mounted `sm` target uses the following mapping.
 
 | Field                         | Value                                                  |
 | ----------------------------- | ------------------------------------------------------ |
@@ -188,7 +230,7 @@ the ingress, ALB and Cloudflare hops validate. All such requests share one IP
 for downstream rate limits. This address cannot identify a particular Worker
 or visitor. The regular source, origin and session checks still apply.
 
-The `sm` registration in `registry/rehearsal-targets.json` binds the two service
+For mounted delivery the `sm` registration in `registry/rehearsal-targets.json` binds the two service
 URLs, Game storage, both preview origins, both pointer partitions and
 the Test Orbit application ID. Both archive readers are required. The gateway
 refuses a mixed registry even with a mount disabled. The registration carries

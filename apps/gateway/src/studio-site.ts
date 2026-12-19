@@ -29,7 +29,7 @@ import { testServices } from "./rehearsal.ts";
 import productionServices from "../../../registry/production-services.json" with { type: "json" };
 import type { GatewayOptions, createGateway } from "./app.ts";
 import { clientScope } from "./client-scope.ts";
-import { productionIp } from "./game-full-site.ts";
+import { studioIp } from "./game-full-site.ts";
 import { checkedRoute } from "./game-full-site-route.ts";
 import { failure } from "./game-session-response.ts";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
@@ -252,37 +252,6 @@ function route(
   return { target: "site", path: local };
 }
 
-function validSource(
-  c: Context<{ Bindings: HttpBindings }>,
-  studio: Studio,
-  origin: URL,
-  site: ProductionSite,
-) {
-  const request = c.env.incoming;
-  const headers = request.headers;
-  if (
-    headers.host !== studio.host ||
-    headers["x-forwarded-host"] !== origin.host ||
-    headers["x-forwarded-proto"] !== "https" ||
-    headers["x-original-uri"] !== request.url ||
-    headers["x-forwarded-for"]?.toString().split(",").length !== studio.trusted.length ||
-    headers.forwarded !== undefined ||
-    [
-      "host",
-      "x-forwarded-for",
-      "x-forwarded-host",
-      "x-forwarded-proto",
-      "x-original-uri",
-      "origin",
-      "cookie",
-      "sec-fetch-site",
-      "cf-connecting-ip",
-    ].some((key) => (request.headersDistinct[key]?.length ?? 0) > 1)
-  )
-    return;
-  return productionIp(request, studio.trusted, site.test ? site.testTarget : undefined);
-}
-
 function loginTarget(url: URL, base: string) {
   const values = url.searchParams.getAll("returnTo");
   const back = values[0];
@@ -424,7 +393,7 @@ export function studioHandler(
   const motion = site.motion && create(scoped, false);
   const game = site.game && create(scoped, true);
   return async (c: Context<{ Bindings: HttpBindings }>) => {
-    const ip = validSource(c, studio, origin, site);
+    const ip = studioIp(c.env.incoming, studio, origin, site);
     if (!ip) return failure(403);
     if (options.isDraining?.()) return failure(503);
     const raw = c.env.incoming.url ?? "";

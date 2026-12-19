@@ -1,4 +1,5 @@
-import { isRecord } from "../../../registry/motion-delivery.ts";
+import { studioVerifier } from "./studio-passthrough.ts";
+import { isRecord, TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import { productionOrigin } from "../../../registry/production-site.ts";
 import {
   studioOrigin,
@@ -12,7 +13,6 @@ import { overlay } from "../../../registry/game-test-overlay.ts";
 import { production } from "../../../registry/production-release.ts";
 import { isDnsHostname, proxyRanges } from "./network-settings.ts";
 import { DESIGN_MACHINE_ALLOWLIST_PATH } from "../../../registry/design-test-machine.ts";
-import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import {
   STAGING_ENV,
   STAGING_REGION,
@@ -654,10 +654,9 @@ export function readGameFullSite(mount: ReturnType<typeof readMotionMount>) {
 }
 
 export function readProductionSite() {
-  const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } =
-    process.env;
-  const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const env = process.env;
+  const { OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT, OD_PROD_PROXY_CHAIN } = env;
+  const flags = [OD_PROD_FULL_SITE, OD_PROD_MOTION_MOUNT, OD_PROD_GAME_MOUNT];
   const test = env.OD_TEST_SITE_HOST !== undefined;
   const accountRollout = env.OD_ACCOUNT_ROLLOUT === "1";
   if (
@@ -668,6 +667,8 @@ export function readProductionSite() {
     throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
   const studio = readStudioSite(test);
   const sm = studio && test && env.OD_TEST_SITE_HOST === new URL(studioTestGateway).host;
+  const passthrough =
+    sm && OD_PROD_FULL_SITE === "1" && OD_PROD_MOTION_MOUNT === "0" && OD_PROD_GAME_MOUNT === "0";
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
@@ -683,10 +684,14 @@ export function readProductionSite() {
       env.OD_GAME_FULL_SITE_TRUSTED_PROXY_CIDRS !== undefined ||
       env.OD_GAME_FULL_SITE_ALB_CIDRS !== undefined ||
       env.OD_GAME_FULL_SITE_CLOUDFLARE_CIDRS !== undefined ||
-      env.OD_APP_ARCHIVE_PREFIX !== TEST_APP_ARCHIVE_PREFIX ||
-      env.OD_POINTER_DDB_ENABLED !== "1" ||
-      env.OD_POINTER_DDB_TABLE !== "refly-test-od-release-pointers" ||
-      env.OD_POINTER_DDB_REGION !== "us-east-1" ||
+      (passthrough
+        ? accountRollout ||
+          env.OD_APP_ARCHIVE_PREFIX !== undefined ||
+          Object.keys(env).some((key) => key.startsWith("OD_POINTER_DDB_"))
+        : env.OD_APP_ARCHIVE_PREFIX !== TEST_APP_ARCHIVE_PREFIX ||
+          env.OD_POINTER_DDB_ENABLED !== "1" ||
+          env.OD_POINTER_DDB_TABLE !== "refly-test-od-release-pointers" ||
+          env.OD_POINTER_DDB_REGION !== "us-east-1") ||
       env.OD_MOTION_STORE !== undefined ||
       env.OD_APP_STORE !== undefined ||
       readGameSigning())
@@ -717,6 +722,7 @@ export function readProductionSite() {
   const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
     ...(studio && { studio }),
+    ...(passthrough && { studioPassthrough: studioVerifier(env.OD_STUDIO_ROUTER_SIGNING_KEY) }),
     ...(sm && { testTarget: "sm" as const }),
     ...(!test &&
       motion &&
