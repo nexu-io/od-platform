@@ -1,4 +1,4 @@
-import { gameComplete, gameSync, studioRedirects } from "./studio-redirect.ts";
+import { gameComplete, gameSync, gameUpgrade, studioRedirects } from "./studio-redirect.ts";
 import { studioTaskList } from "./studio-tasks.ts";
 import { studioDestinations, studioTasks } from "../../../registry/studio-sidebar.ts";
 import type { HttpBindings } from "@hono/node-server";
@@ -33,14 +33,20 @@ import { checkedRoute } from "./game-full-site-route.ts";
 import { failure } from "./game-session-response.ts";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
 import { cookieName } from "./proxy-response.ts";
-import { publicAsset } from "./lane-session.ts";
+import { publicAsset, requireGameSession } from "./lane-session.ts";
 import type { ProductionSite } from "./production-route.ts";
 import { assetMimeType } from "./asset-headers.ts";
 import { acceptsHtml } from "./shell.ts";
 
 type Studio = NonNullable<ProductionSite["studio"]>;
 type Gateway = ReturnType<typeof createGateway> | false | undefined;
-type Route = { target: "motion" | "game" | "site"; path: string; asset?: boolean; alias?: boolean };
+type Route = {
+  target: "motion" | "game" | "site";
+  path: string;
+  asset?: boolean;
+  alias?: boolean;
+  gameSession?: boolean;
+};
 type Services = Pick<typeof productionServices, "motion" | "service">;
 const registry = "/__od/registry";
 const shell = motionMount.shellAssetPrefix;
@@ -95,7 +101,12 @@ function assetResponse(path: string, response: Response) {
 }
 
 function gameAuth(path: string, method: string) {
-  return (
+  if (
+    (method === "GET" && path === gameUpgrade) ||
+    (method === "POST" && path === "/auth/one-tap/challenge")
+  )
+    return "session";
+  if (
     (method === "GET" &&
       (path === gameSync ||
         path === gameComplete ||
@@ -103,7 +114,8 @@ function gameAuth(path: string, method: string) {
           path,
         ))) ||
     (method === "POST" && path === "/auth/logout")
-  );
+  )
+    return "standard";
 }
 
 function handoffCookie(headers: Headers) {
@@ -156,10 +168,12 @@ function route(
     }
     if (within(path, app.serviceBase)) {
       const local = path.slice(app.serviceBase.length);
-      if (target === GAME_PRODUCT && within(local, "/auth"))
-        return (enabled || site.forward) && gameAuth(local, method)
-          ? { target: "site", path: local }
-          : undefined;
+      if (target === GAME_PRODUCT && within(local, "/auth")) {
+        if (!enabled && !site.forward) return;
+        const auth = gameAuth(local, method);
+        if (!auth || (auth === "session" && site.testTarget !== "sm")) return;
+        return { target: "site", path: local, gameSession: auth === "session" };
+      }
       if (!enabled) return;
       if (local === registry || local === CAMPAIGNS_PATH || local === FEATURE_PROBE_PATH)
         return read ? { target, path: prefix + local } : undefined;
@@ -491,6 +505,10 @@ export function studioHandler(
     if (forwarded) request.headers.set("cookie", forwarded);
     else request.headers.delete("cookie");
     return client.run(ip, async () => {
+      if (selected.gameSession) {
+        const denied = await requireGameSession(scoped.fetch!, request, services.service, jar);
+        if (denied) return denied;
+      }
       const handler = target === MOTION_PRODUCT ? motion : game;
       const response =
         target === "site"
