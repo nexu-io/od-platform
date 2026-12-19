@@ -7,7 +7,7 @@
   },
   "game": {
     "repository": "nexu-io/opengame",
-    "branch": "pilot/mfe",
+    "branch": "main",
     "publisher": "refly-test-od-game-artifact-publisher"
   },
   "design": {

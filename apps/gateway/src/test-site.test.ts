@@ -474,6 +474,40 @@ async function rehearsalOptions(shellDir: string) {
   return { input, image, motion, game };
 }
 
+it("serves both Test mounts on either approved host throughout rotation and rollback", async () => {
+  using old = tempDirectory("test-old-");
+  using next = tempDirectory("test-next-");
+  const { input, game, motion } = await rehearsalOptions(old.path);
+  const first = game.current.hostFingerprint[0]!;
+  const second = await documentHost(next.path, "19.2.10");
+  async function probe(shellDir: string) {
+    using gateway = await productionFixture(
+      { forward: true, motion: true, game: true },
+      { ...input, shellDir },
+    );
+    const pages = await Promise.all([gateway.read("/studios/game"), gateway.read("/motion")]);
+    return pages.map(({ status }) => status);
+  }
+  const both = async () => [await probe(old.path), await probe(next.path)];
+  const approve = (product: typeof game, ...fingerprints: string[]) => {
+    product.current.generation++;
+    product.current.hostFingerprint = fingerprints;
+  };
+  const ready = [200, 200];
+  const denied = [503, 503];
+  expect(await both()).toEqual([ready, denied]);
+  approve(game, first, second);
+  expect(await both()).toEqual([ready, [200, 503]]);
+  approve(motion, first, second);
+  expect(await both()).toEqual([ready, ready]);
+  for (const product of [game, motion]) approve(product, second);
+  expect(await both()).toEqual([denied, ready]);
+  for (const product of [game, motion]) approve(product, second, first);
+  expect(await both()).toEqual([ready, ready]);
+  for (const product of [game, motion]) approve(product, first);
+  expect(await both()).toEqual([ready, denied]);
+});
+
 const steps = [
   { name: "initial B", forward: false, motion: false, game: false },
   { name: "pass through", forward: true, motion: false, game: false },
