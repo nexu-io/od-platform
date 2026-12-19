@@ -704,16 +704,20 @@ it.each([
       (req, res) => res.end(req.headers.host),
     );
     const publicHost = new URL(publicOrigin).host;
-    const read = (path: string, extra = {}) =>
-      fixture.read(path, {
-        host: new URL(studioTestGateway).host,
-        "x-forwarded-host": publicHost,
-        "x-forwarded-proto": "https",
-        "x-original-uri": path,
-        "x-od-public-origin": studioOrigin,
-        cookie: "om_session=a; omm_session=b",
-        ...extra,
-      });
+    const read = (path: string, extra = {}, method = "GET") =>
+      fixture.read(
+        path,
+        {
+          host: new URL(studioTestGateway).host,
+          "x-forwarded-host": publicHost,
+          "x-forwarded-proto": "https",
+          "x-original-uri": path,
+          "x-od-public-origin": studioOrigin,
+          cookie: "om_session=a; omm_session=b",
+          ...extra,
+        },
+        method,
+      );
     expect((await fixture.read("/")).body).toBe(new URL(target.origin).host);
     expect((await fixture.read("/motion")).body).toContain(motion.previous);
     expect((await fixture.read("/studios/game")).body).toContain(game.previous);
@@ -721,6 +725,9 @@ it.each([
     expect(
       (await read("/studio/", { "x-forwarded-host": new URL(studioOrigin).host })).status,
     ).toBe(403);
+    const guest = { origin: publicOrigin, cookie: "" };
+    expect((await read(pricing, guest)).status).toBe(target === targets.sm ? 401 : 404);
+    expect((await read(challenge, guest, "POST")).status).toBe(target === targets.sm ? 200 : 404);
     const home = await read("/studio/");
     expect(home.headers["content-security-policy"]).toBe(
       "default-src 'self'; connect-src " + publicOrigin + " " + studioOrigin + ".invalid",
@@ -900,6 +907,176 @@ const verified = {
   activeWorkspaceId: "active",
   workspaces: [{ id: "active", externalWorkspaceId: "external" }],
 };
+
+const upgrade = studioGame.services.auth + "/upgrade-handoff";
+const challenge = studioGame.services.auth + "/one-tap/challenge";
+const pricing = upgrade + "?targetPath=%2Fpricing&requireAuth=1";
+const vela = "https://vela-api.powerformer.net/api/auth/one-tap/handoff?ticket=fixture";
+
+async function smStudioAuth(root: string) {
+  const gateway = new URL(studioTestGateway).host;
+  vi.stubEnv("OD_TEST_SITE_HOST", gateway);
+  vi.stubEnv("OD_STUDIO_SITE", JSON.stringify(config));
+  const { input } = await rehearsalOptions(root, targets.sm);
+  const send = vi.fn<(request: Request) => Promise<Response>>(async () => Response.json(verified));
+  const fixture = await productionFixture(bothMounts, { ...input, fetch: send });
+  const headers = (path: string) => ({
+    host: gateway,
+    "x-forwarded-host": new URL(studioPreview).host,
+    "x-forwarded-proto": "https",
+    "x-original-uri": path,
+    "sec-fetch-site": "same-origin",
+    accept: "application/json",
+    origin: studioPreview,
+    cookie: documentHeaders.cookie,
+    authorization: documentHeaders.authorization,
+  });
+  return { ...fixture, send, headers };
+}
+
+it("keeps the sm Motion shell session probe separate from upstream auth routes", async () => {
+  using dir = tempDirectory("sm-motion-session-");
+  using site = await smStudioAuth(dir.path);
+  const read = (path: string) => site.read(path, site.headers(path));
+  const session = await read(studioMotion.serviceBase + "/session");
+  expect(session.status).toBe(200);
+  expect(JSON.parse(session.body)).toEqual({ state: "matched" });
+  site.send
+    .mockResolvedValueOnce(Response.json(verified))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  expect((await read(studioMotion.services.auth + "/session")).status).toBe(404);
+  expect(site.send.mock.calls.map(([request]) => request.url)).toEqual([
+    targets.sm.motion + "/auth/me",
+    targets.sm.motion + "/auth/me",
+    targets.sm.motion + "/auth/session",
+  ]);
+});
+
+it("forwards authenticated sm Game handoffs and challenges with only the Game session", async () => {
+  using dir = tempDirectory("sm-game-auth-");
+  using site = await smStudioAuth(dir.path);
+  const { send, headers } = site;
+  const challengeBody = JSON.stringify({ attemptId: "test-attempt" });
+  send
+    .mockResolvedValueOnce(Response.json(verified))
+    .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: vela } }))
+    .mockResolvedValueOnce(
+      Response.json(
+        { challengeId: "test" },
+        {
+          headers: { "set-cookie": "om_onetap_ctx_0123456789abcdef=ctx; Path=/auth" },
+        },
+      ),
+    );
+  const { origin: _origin, ...navigation } = headers(pricing);
+  const handoff = await site.read(pricing, navigation);
+  expect(handoff.status).toBe(302);
+  expect(handoff.headers.location).toBe(vela);
+  expect(handoff.headers["cache-control"]).toContain("no-store");
+  expect(handoff.headers["referrer-policy"]).toBe("no-referrer");
+  const req = site.start(
+    challenge,
+    { ...headers(challenge), "content-type": "application/json" },
+    "POST",
+  );
+  const received = once(req, "response");
+  req.end(challengeBody);
+  const [result] = (await received) as [IncomingMessage];
+  result.resume();
+  expect(result.statusCode).toBe(200);
+  expect(result.headers["set-cookie"]).toEqual([
+    "om_onetap_ctx_0123456789abcdef=ctx; Secure; HttpOnly; SameSite=Lax; Path=/studio",
+  ]);
+  expect(send.mock.calls.map(([r]) => [r.method, r.url])).toEqual([
+    ["GET", targets.sm.service + "/auth/me"],
+    ["GET", targets.sm.service + "/auth/upgrade-handoff?targetPath=%2Fpricing&requireAuth=1"],
+    ["POST", targets.sm.service + "/auth/one-tap/challenge"],
+  ]);
+  for (const [request] of send.mock.calls) {
+    expect(request.headers.get("cookie")).toBe("om_session=game");
+    expect(request.headers.get("x-od-public-origin")).toBe(studioPreview);
+    expect(request.headers.has("authorization")).toBe(false);
+    expect(request.headers.get("accept")).toBe("application/json");
+  }
+  const sent = send.mock.lastCall![0];
+  expect(sent.headers.get("origin")).toBe(studioPreview);
+  expect(await sent.text()).toBe(challengeBody);
+});
+
+it("forwards a same-origin sm Game challenge before sign-in without a session probe", async () => {
+  using dir = tempDirectory("sm-game-challenge-");
+  using site = await smStudioAuth(dir.path);
+  const read = (extra: Record<string, string>) =>
+    site.read(
+      challenge,
+      { ...site.headers(challenge), cookie: "omm_session=motion", ...extra },
+      "POST",
+    );
+  expect((await read({ origin: "https://unrelated.invalid" })).status).toBe(403);
+  expect((await read({ "sec-fetch-site": "cross-site" })).status).toBe(403);
+  expect(site.send).not.toHaveBeenCalled();
+  const data = { challengeId: "before-sign-in" };
+  site.send.mockResolvedValueOnce(Response.json(data));
+  const response = await read({});
+  expect(response.status).toBe(200);
+  expect(JSON.parse(response.body)).toEqual(data);
+  expect(site.send).toHaveBeenCalledOnce();
+  const sent = site.send.mock.lastCall![0];
+  expect(sent.url).toBe(targets.sm.service + "/auth/one-tap/challenge");
+  expect(sent.headers.has("cookie")).toBe(false);
+  expect(sent.headers.has("authorization")).toBe(false);
+});
+
+it("requires a same-origin verified Game session for an sm upgrade handoff", async () => {
+  using dir = tempDirectory("sm-game-session-");
+  using site = await smStudioAuth(dir.path);
+  const read = (extra: Record<string, string>) =>
+    site.read(pricing, { ...site.headers(pricing), ...extra });
+  expect((await read({ origin: "https://unrelated.invalid" })).status).toBe(403);
+  expect((await read({ "sec-fetch-site": "cross-site" })).status).toBe(403);
+  expect((await read({ cookie: "omm_session=motion" })).status).toBe(401);
+  expect(site.send).not.toHaveBeenCalled();
+  site.send.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  expect((await read({})).status).toBe(401);
+  site.send.mockResolvedValueOnce(Response.json({}));
+  expect((await read({})).status).toBe(503);
+  expect(site.send.mock.calls.map(([r]) => r.url)).toEqual(
+    Array(2).fill(targets.sm.service + "/auth/me"),
+  );
+});
+
+it("keeps adjacent Game auth routes closed and rejects unrelated sm handoff destinations", async () => {
+  using dir = tempDirectory("sm-game-deny-");
+  using site = await smStudioAuth(dir.path);
+  for (const [path, method] of [
+    [upgrade, "POST"],
+    [upgrade, "HEAD"],
+    [upgrade + "/", "GET"],
+    [challenge, "GET"],
+    [challenge + "/more", "POST"],
+    [studioGame.services.auth + "/one-tap", "POST"],
+  ] as const)
+    expect((await site.read(path, site.headers(path), method)).status).toBe(404);
+  const { origin: _origin, ...withoutOrigin } = site.headers(challenge);
+  expect((await site.read(challenge, withoutOrigin, "POST")).status).toBe(403);
+  expect(site.send).not.toHaveBeenCalled();
+  for (const [location, status] of [
+    [vela.replace("vela-api.powerformer.net", "amr-api.open-design.ai"), 302],
+    [vela.replace("handoff", "other"), 302],
+    [vela + "&ticket=another", 302],
+    [vela + "#fragment", 302],
+    ["/studio/", 302],
+    [vela, 307],
+  ] as const) {
+    site.send
+      .mockResolvedValueOnce(Response.json(verified))
+      .mockResolvedValueOnce(new Response("private", { status, headers: { location } }));
+    const reply = await site.read(pricing, site.headers(pricing));
+    expect(reply.status).toBe(502);
+    expect(reply.headers.location).toBeUndefined();
+    expect(reply.body).not.toContain("private");
+  }
+});
 
 async function rolloutFixture(root: string) {
   vi.stubEnv("OD_ACCOUNT_ROLLOUT", "1");

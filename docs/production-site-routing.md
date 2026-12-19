@@ -107,8 +107,20 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
 Only GET requests can receive an external 302. The route and environment
 rules live in `apps/gateway/src/studio-redirect.ts`. Both login routes accept
 only the registered authorization endpoints on `https://amr-api.open-design.ai`
-in production or `https://vela-api.powerformer.net` in Test. Only Motion's
-upgrade handoff may redirect to the provider's one-tap handoff endpoint.
+in production or `https://vela-api.powerformer.net` in Test. Motion's upgrade
+handoff may redirect to the provider's one-tap handoff endpoint.
+
+On the sm Test listener, Game also accepts GET
+`/studio/_api/game/auth/upgrade-handoff` and POST
+`/studio/_api/game/auth/one-tap/challenge`. A same-origin challenge can start
+before sign-in and requires the Studio Origin header. The upgrade handoff
+requires a Game session verified through Game's `/auth/me` and can redirect
+only to Vela's `/api/auth/one-tap/handoff` with a single ticket and status 302.
+
+The Studio Motion shell probes `/studio/_api/motion/session` using Motion's
+`/auth/me`. The separate `/studio/_api/motion/auth/session` path goes to the
+Motion backend after the session check and preserves its response status.
+
 Game's `auth/legacy-handoff/start` may redirect only to `/auth/legacy-handoff`
 on the legacy host (`https://apps.open-design.ai`, or the Test target's host),
 by GET 302 without a fragment. Every other destination, including Studio and

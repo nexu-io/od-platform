@@ -1,6 +1,6 @@
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { isRecord } from "../../../registry/motion-delivery.ts";
-import { lookupIdentity, oidcIdentity } from "./game-oidc.ts";
+import { lookupIdentity, oidcIdentity, upstreamHeaders } from "./game-oidc.ts";
 import { boundedJson, failure } from "./game-session-response.ts";
 import { clearsMotionSession, copyLaneCookies, laneCookies, scopedCookie } from "./lane-cookies.ts";
 import type { MotionMount } from "./motion-mount.ts";
@@ -166,6 +166,20 @@ function rejected(state: string, probe = false) {
   const status =
     state === "unavailable" ? 503 : probe ? 200 : state.endsWith("_signed_out") ? 401 : 403;
   return Response.json({ state }, { status, headers: privateHeaders });
+}
+
+export async function requireGameSession(send: Send, request: Request, service: string, jar: Jar) {
+  if (!jar.present) return rejected("game_signed_out");
+  try {
+    const me = new Request(service + "/auth/me", {
+      headers: upstreamHeaders(jar.session, undefined, new URL(request.url).host),
+      redirect: "manual",
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
+    });
+    if (!(await readSession(send, me))) return rejected("game_signed_out");
+  } catch {
+    return rejected("unavailable");
+  }
 }
 
 async function align(

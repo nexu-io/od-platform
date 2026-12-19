@@ -6,6 +6,7 @@ import { templateMedia } from "./lane-session.ts";
 import { testServices } from "./rehearsal.ts";
 import redirects from "./studio-redirect.json" with { type: "json" };
 
+export const gameUpgrade = "/auth/upgrade-handoff";
 export const gameSync = "/auth/amr-session/sync";
 export const gameComplete = "/auth/amr-session/complete";
 const handoff = "/api/auth/one-tap/handoff";
@@ -68,8 +69,10 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
           !location.includes("#")
         )
           return true;
-      } else if (!motion && path === gameSync && found) {
+      } else if (!motion && (path === gameSync || path === gameUpgrade)) {
         if (
+          found &&
+          path === gameSync &&
           internal.has(url.origin) &&
           url.pathname === gameComplete &&
           /^\?result=[a-z_]+$/u.test(url.search) &&
@@ -77,13 +80,15 @@ export function studioRedirects(site: ProductionSite, origin: URL, internal: Set
         )
           return url;
         if (
+          found &&
+          (path === gameSync || site.testTarget === "sm") &&
           url.origin === provider &&
           url.protocol === "https:" &&
           location === provider + handoff + url.search &&
           /^\?ticket=[^&#?\s]+$/u.test(url.search)
         )
           return true;
-      } else if (motion || (path !== gameSync && path !== gameComplete)) {
+      } else if (motion || path !== gameComplete) {
         if (internal.has(url.origin)) return url;
         if (
           response.status === 302 &&
