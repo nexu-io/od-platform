@@ -305,11 +305,15 @@ it("announces a confirmed account switch without user identifiers", async () => 
   expect(messages).toEqual([event("switch", "studio")]);
 });
 
-it("keeps non-Studio Game on its existing explicit sign-in path without a channel or silent frame", async () => {
+it("uses the regular Game silent and explicit login paths without a Studio channel", async () => {
   const f = fixture(studioGame, false);
   const session = f.open();
+  await vi.waitFor(() => expect(f.frames).toHaveLength(1));
+  const login = new URL(f.frames[0]!.src);
+  expect(login.pathname).toBe("/auth/login");
+  expect(login.searchParams.get("returnTo")).toBe("/auth/silent-complete");
+  land(f.frames[0]!, "/auth/silent-complete");
   await session.getAccount();
-  expect(f.frames).toEqual([]);
   expect(f.assigned).toEqual([]);
   expect(channels.has("od:session")).toBe(false);
   session.requestSignIn();
@@ -343,7 +347,12 @@ it("cancels Game reads and writes on cloud invalidation and gates new requests u
 
 it("uses the Game and Motion auth bindings when the mounted login changes host", () => {
   const f = fixture(studioMotion);
-  const mounted = createMountedSession(studioMotion, f.storage, studioMotion.services.product);
+  const mounted = createMountedSession(
+    studioMotion,
+    f.storage,
+    studioMotion.services.product,
+    studioMotion.services.auth,
+  );
   mounted.login(true, f.path);
   mounted.login(false, f.path);
   expect(f.assigned.map((href) => new URL(href, location.origin).pathname)).toEqual([

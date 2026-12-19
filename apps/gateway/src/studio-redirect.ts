@@ -1,6 +1,6 @@
 import productionServices from "../../../registry/production-services.json" with { type: "json" };
 import { studioMotion, within } from "../../../registry/studio.ts";
-import { productionOrigin, productionPreview } from "../../../registry/production-site.ts";
+import { productionOrigin } from "../../../registry/production-site.ts";
 import type { ProductionSite } from "./production-route.ts";
 import { templateMedia } from "./lane-session.ts";
 import { testServices } from "./rehearsal.ts";
@@ -24,7 +24,7 @@ const media = [
 export function studioRedirects(site: ProductionSite, origin: URL, internal: Set<string>) {
   const test = site.test ? testServices(site.testTarget) : undefined;
   const provider = redirects[test ? (site.testTarget ?? "cover") : "prod"].amrApiOrigin;
-  const viewer = test?.motionPreview ?? productionPreview;
+  const viewer = test?.motionPreview ?? "https://preview.open-design.ai";
   const storage = (test ?? productionServices).motionStorage;
   const legacy = test?.origin ?? productionOrigin;
   function approved(url: URL, path: string, motion: boolean, method: string) {

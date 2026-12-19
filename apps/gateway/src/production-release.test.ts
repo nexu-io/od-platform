@@ -40,14 +40,12 @@ import {
   readShellHeaders,
 } from "./env.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
-import {
-  productionGameShell,
-  productionOrigin,
-  productionPreview,
-} from "../../../registry/production-site.ts";
+import { productionGameShell, productionOrigin } from "../../../registry/production-site.ts";
 import {
   client as forwardedIp,
   productionFixture,
+  configureProduction,
+  productionSettings as settings,
 } from "../../../scripts/lib/production-site-fixture.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
 import * as pointers from "./pointers/refresh.ts";
@@ -56,31 +54,12 @@ import { PointerConflict, readState } from "./pointers/model.ts";
 import { digest } from "./motion-metadata.ts";
 import { productionRegistry, signedRelease } from "./production-release.ts";
 
-const settings = {
-  OD_PROD_APP_DELIVERY: "1",
-  OD_DEPLOYMENT_ENV: "prod",
-  OD_RELEASE_DIGEST: image,
-  OD_ASSET_ARCHIVE_BUCKET: production.bucket,
-  OD_ASSET_ARCHIVE_REGION: production.region,
-  OD_APP_ARCHIVE_PREFIX: production.prefix,
-  AWS_ROLE_ARN: production.archiveReader,
-  AWS_WEB_IDENTITY_TOKEN_FILE: "/projected/token",
-  AWS_PROFILE: undefined,
-  AWS_DEFAULT_PROFILE: undefined,
-  OD_POINTER_DDB_ENABLED: "1",
-  OD_POINTER_DDB_TABLE: production.table,
-  OD_POINTER_DDB_REGION: production.region,
-  OD_POINTER_DDB_READ_ROLE_ARN: production.pointerReader,
-};
-function configure() {
-  for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
-}
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 it("preserves the existing production shell archive without product delivery", () => {
-  configure();
+  configureProduction();
   for (const name of Object.keys(settings))
     if (
       name.startsWith("OD_POINTER") ||
@@ -89,14 +68,15 @@ it("preserves the existing production shell archive without product delivery", (
     )
       vi.stubEnv(name, undefined);
   expect(readArchiveSettings()).toMatchObject({
-    bucket: production.bucket,
-    roleArn: production.archiveReader,
+    bucket: production.shellBucket,
+    roleArn: production.shellReader,
   });
+  expect(readArchiveSettings()).not.toHaveProperty("appArchive");
   expect(readPointerSettings()).toBeUndefined();
   expect(readAppArchivePrefix()).toBeUndefined();
 });
 it("admits only the dedicated production readers", () => {
-  configure();
+  configureProduction();
   expect(readAppArchivePrefix()).toBe(production.prefix);
   expect(readPointerSettings()).toEqual({
     region: production.region,
@@ -105,8 +85,12 @@ it("admits only the dedicated production readers", () => {
     webIdentityTokenFile: settings.AWS_WEB_IDENTITY_TOKEN_FILE,
   });
   expect(readArchiveSettings()).toMatchObject({
-    bucket: production.bucket,
-    roleArn: production.archiveReader,
+    bucket: production.shellBucket,
+    roleArn: production.shellReader,
+    appArchive: {
+      bucket: "refly-prod-od-app-releases-186593931982",
+      roleArn: "arn:aws:iam::186593931982:role/refly-prod-od-app-releases-reader",
+    },
   });
 });
 it.each([
@@ -114,7 +98,11 @@ it.each([
   ["OD_DEPLOYMENT_ENV", "test"],
   ["OD_DEPLOYMENT_ENV", "staging"],
   ["OD_APP_ARCHIVE_PREFIX", "app-releases/test/"],
-  ["OD_ASSET_ARCHIVE_BUCKET", production.bucket.replace("prod", "test")],
+  ["OD_ASSET_ARCHIVE_BUCKET", production.bucket],
+  ["AWS_ROLE_ARN", production.archiveReader],
+  ["OD_FEATURE_DDB_READ_ROLE_ARN", production.archiveReader],
+  ["OD_PR_PREVIEW_ROLE_ARN", production.archiveReader],
+  ["OD_ASSET_ARCHIVE_BUCKET", production.shellBucket.replace("prod", "test")],
   ["OD_ASSET_ARCHIVE_REGION", "us-west-2"],
   ["OD_POINTER_DDB_REGION", "us-east-1 "],
   ["OD_POINTER_DDB_TABLE", "refly-test-od-release-pointers"],
@@ -130,7 +118,7 @@ it.each([
   ["OD_TRAFFIC_DRILL_ENABLED", "1"],
   ["OD_OGSD_GAME_MOUNT", "1"],
 ] as const)("rejects invalid production %s", (name, value) => {
-  configure();
+  configureProduction();
   vi.stubEnv(name, value);
   expect(readPointerSettings).toThrow(/production|signing/i);
   expect(readAppArchivePrefix).toThrow(/production|signing/i);
@@ -184,7 +172,7 @@ const signedIn = {
 };
 
 it("serves only probes when production delivery is staged with all routes off and an empty chain", async () => {
-  configure();
+  configureProduction();
   expect(readAppArchivePrefix()).toBe(production.prefix);
   using temp = tempDirectory("od-probes-");
   const { mounted } = await deliveryFixture(temp.path);
@@ -250,7 +238,7 @@ it("disables paired routes when Motion cannot start and keeps signed Game availa
 });
 
 it.each([false, true])(
-  "relays only read-only Game play images with Motion enabled %s",
+  "relays read-only Game play images and assets with Motion enabled %s",
   async (motion) => {
     using temp = tempDirectory("od-play-");
     const { mounted } = await deliveryFixture(temp.path);
@@ -276,6 +264,13 @@ it.each([false, true])(
     }
     expect((await fixture.read("/api/game" + pinned, signedIn, "POST")).status).toBe(404);
     expect(send).toHaveBeenCalledTimes(3);
+    send.mockResolvedValueOnce(identity());
+    const file = "/assets/" + randomUUID() + "/versions/" + randomUUID() + "/file";
+    const asset = await fixture.read("/api/game" + file, signedIn);
+    expect(asset.status).toBe(200);
+    expect(asset.body).toBe("image");
+    expect(send.mock.lastCall?.[0].url).toBe(services.service + "/motion-api" + file);
+    expect(send.mock.lastCall?.[0].headers.get("cookie")).toBe("om_session=game");
   },
 );
 
@@ -649,6 +644,7 @@ it.each(["motion", "game"])(
         await app.request(motionReleaseBase(healthy.version, healthy.pointer.app) + "App.js")
       ).text(),
     ).toBe(payload);
+    const gamePreview = "https://preview.open-design.app";
     const send = vi.fn<(req: Request) => Promise<Response>>(async (req) => {
       if (req.url.endsWith("/auth/me")) return identity();
       if (req.url === services.service + "/auth/logout") return Response.json({ ok: true });
@@ -661,7 +657,7 @@ it.each(["motion", "game"])(
             ["set-cookie", "om_session=bad"],
           ],
         });
-      return Response.json({ previewOrigin: productionPreview });
+      return Response.json({ previewOrigin: gamePreview });
     });
     for (const dual of [false, true]) {
       using fixture = await productionFixture(
@@ -674,7 +670,7 @@ it.each(["motion", "game"])(
       expect(page.status).toBe(200);
       expect(page.headers.vary?.includes("Accept") ?? false).toBe(healthy === game);
       expect(page.body.includes('"pairedGame":true')).toBe(dual && healthy === game);
-      expect(page.body.includes(productionPreview)).toBe(healthy === game);
+      expect(page.body.includes(gamePreview)).toBe(healthy === game);
       expect(page.body).toContain(prefix + motionReleaseBase(healthy.version, healthy.pointer.app));
       expect(page.body).not.toContain(bad === GAME_PRODUCT ? game.version : motion.version);
       expect(
@@ -707,6 +703,10 @@ it.each(["motion", "game"])(
     expect(runtime?.headers.get("cookie")).toBeNull();
     expect(runtime?.headers.get("host")).toBe(new URL(productionOrigin).host);
     expect(runtime?.headers.get("x-forwarded-for")).toBe(forwardedIp);
+    for (const previewOrigin of [productionOrigin, "https://preview.open-design.ai"]) {
+      send.mockResolvedValueOnce(Response.json({ previewOrigin }));
+      expect((await fixture.read("/api/game/games/runtime-config")).status).toBe(502);
+    }
     expect((await fixture.read("/api/game/account/summary", { cookie })).status).toBe(200);
     expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("om_session=game");
     expect((await fixture.read("/api/game/games", {}, "PATCH")).status).toBe(404);
@@ -1124,7 +1124,7 @@ it("accepts signatures from any active Ed25519 key and rejects unrelated or malf
 });
 
 it("requests owned S3 objects with checksums and withholds files without a SHA-256", async () => {
-  configure();
+  configureProduction();
   using temp = tempDirectory("od-prod-s3-");
   const { envelope, version } = await build(temp.path, "game", digest("host"));
   const client = S3Client.prototype as unknown as {

@@ -10,7 +10,7 @@ import type { ShellStorage } from "../storage/preference.ts";
 import type { ProjectPreview } from "./verified-preview.ts";
 import { reviewStudioLogout } from "./studio-logout.ts";
 import { intentGeneration } from "./sync.ts";
-import { silentSignIn, silentTimeout } from "./silent.ts";
+import { silentSignIn, silentTimeout, syncAmrSession } from "./silent.ts";
 import {
   changeKey,
   type LoginChange,
@@ -22,6 +22,7 @@ import {
 } from "./startup-session.ts";
 
 const attempted = "auth.motion-attempt";
+const amrAttempted = "auth.motion-amr-attempt";
 const explicit = "auth.motion-login";
 const shellOptOut = "auth.silent-opt-out";
 const states = [
@@ -99,8 +100,23 @@ export function createMountedSession(
   mount: MotionMount,
   storage: ShellStorage,
   product: string | undefined,
+  authService: string | undefined,
 ) {
   const auth = mount.studio ? studioMotion.services.auth : mount.servicePrefix + "/auth";
+  // Mounted registries namespace services.auth under the Motion service prefix.
+  const gameAuth = authService?.startsWith(mount.servicePrefix + "/")
+    ? authService.slice(mount.servicePrefix.length)
+    : authService;
+  const amr = serviceEndpoint(gameAuth, "amr-session");
+
+  function claimSync(generation: string | undefined) {
+    return shared(() => {
+      if (!generation || storage.get(amrAttempted, "session") === generation) return false;
+      storage.set(amrAttempted, generation, "session");
+      return true;
+    });
+  }
+
   const check = async (
     signal: AbortSignal,
     startup?: Promise<Response | null>,
@@ -319,14 +335,25 @@ export function createMountedSession(
       });
       const url = auth + "/login?" + params;
       const budgets = switching ? [10_000] : [15_000, 15_000];
-      for (const budget of budgets) {
+      for (const [attempt, budget] of budgets.entries()) {
         const result = await silentSignIn(url, signal, complete, budget);
         if (stale()) return "unavailable";
         state = await check(signal);
         if (stale()) return "unavailable";
         if (state !== "motion_signed_out") break;
         if (result === "miss") return "continue";
-        if (result === "login_required") return state;
+        if (result === "login_required") {
+          if (attempt !== 0 || !amr || optedOut() !== false || !claimSync(generation)) return state;
+          const retry = await syncAmrSession(amr, signal);
+          if (stale()) return "unavailable";
+          if (!retry) return state;
+          await silentSignIn(url, signal, complete, 10_000);
+          if (stale()) return "unavailable";
+          state = await check(signal);
+          if (stale()) return "unavailable";
+          if (state === "motion_signed_out") return state;
+          break;
+        }
         if (result !== silentTimeout || shared((store) => store.getItem(optOut) !== "1") !== true)
           return "retry";
       }

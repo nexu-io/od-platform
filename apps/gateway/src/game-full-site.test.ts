@@ -1327,8 +1327,13 @@ it("keeps both shared Test shells, discoveries, cookies and signed origins separ
     const page = await read(path, "GET", { accept: "text/html" });
     expect(page.status).toBe(200);
     const csp = page.headers["content-security-policy-report-only"];
-    expect(csp).toContain("frame-src " + preview);
-    expect(csp).toContain("connect-src 'self' " + storage);
+    const directives = String(csp).split("; ");
+    expect(directives.find((value) => value.startsWith("frame-src "))?.split(" ")).toContain(
+      preview,
+    );
+    expect(directives.find((value) => value.startsWith("connect-src "))?.split(" ")).toEqual(
+      expect.arrayContaining(["'self'", storage]),
+    );
     expect(csp).not.toMatch(/ogsd|apps-test-preview/u);
     expect(page.data.toString()).not.toContain(laneGame.preview);
   }

@@ -239,7 +239,12 @@ export function serveShell<E extends Env>(
         : registry.ogsdGame
           ? (testSite ?? laneGame).preview
           : undefined;
-    const csp = isIndex && headers?.reportShellCsp ? shellCsp(gameDocument) : undefined;
+    const motionOrigin =
+      !notFound && registry.mountBase && direct === MOTION_PRODUCT
+        ? registry.exitOrigin
+        : undefined;
+    const csp =
+      isIndex && headers?.reportShellCsp ? shellCsp(gameDocument, motionOrigin) : undefined;
     let rendered;
     if (isIndex && location) {
       const [html, snapshot] = await Promise.all([
@@ -333,6 +338,7 @@ export function serveShell<E extends Env>(
                 undefined,
                 gameDocument ? testSite.storage : testSite.motionStorage,
                 gameDocument ? testSite.preview : testSite.motionPreview,
+                Boolean(gameDocument),
               ),
             );
           } else if (gameDocument && policy) {

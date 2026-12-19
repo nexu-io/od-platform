@@ -15,7 +15,6 @@ import type { readMotionMount } from "./env.ts";
 export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>> & {
   production?: true;
   studio?: true;
-  studioStorage?: string;
 };
 type GatewayEnv = { Bindings: HttpBindings };
 type Gateway = Hono<GatewayEnv>;
@@ -111,6 +110,15 @@ function sessionRoute(path: string, mount: MotionMount) {
     return path.slice(mount.shellAssetPrefix.length);
 }
 
+function allowedMediaRedirect(response: Response, mount: MotionMount) {
+  if (response.status !== 302 || !mount.motionMediaOrigins?.length) return false;
+  const location = response.headers.get("location");
+  if (!location || !/^https:\/\/[^/?#@]+\//iu.test(location) || /[\\,\s#]/u.test(location))
+    return false;
+  const url = URL.parse(location);
+  return !!url && url.protocol === "https:" && mount.motionMediaOrigins.includes(url.origin);
+}
+
 export function mountedService(
   mount: MotionMount,
   motionService: string,
@@ -139,29 +147,22 @@ export function mountedService(
       return result;
     }
     const response = await (trace ? trace.forward(c.req.raw, () => forward(c)) : forward(c));
-    if (result) {
-      response.headers.delete("set-cookie");
-      const location = response.headers.get("location");
-      if (
-        ((response.status >= 300 && response.status < 400) || location !== null) &&
-        !(
-          result === "guest-media" &&
-          response.status === 302 &&
-          mount.studioStorage &&
-          location?.startsWith(mount.studioStorage + "/") &&
-          !/[\\,\s#]/u.test(location)
-        )
-      ) {
-        await response.body?.cancel();
-        return failure(502);
-      }
-    }
     if (
-      mount.production &&
-      (!service ||
-        !publicAsset(service, c.req.method) ||
-        response.headers.has("set-cookie") ||
-        response.status >= 400)
+      result &&
+      ((response.status >= 300 && response.status < 400) || response.headers.has("location")) &&
+      !(result === "guest-media" && allowedMediaRedirect(response, mount))
+    ) {
+      await response.body?.cancel();
+      return failure(502);
+    }
+    if (result && (mount.studio || result === "guest-media")) response.headers.delete("set-cookie");
+    if (
+      (result === "guest-media" && response.status === 302) ||
+      (mount.production &&
+        (!service ||
+          !publicAsset(service, c.req.method) ||
+          response.headers.has("set-cookie") ||
+          response.status >= 400))
     )
       response.headers.set("Cache-Control", "private, no-store");
     mountResponseCookies(

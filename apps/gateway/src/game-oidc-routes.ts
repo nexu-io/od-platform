@@ -1,6 +1,7 @@
 import mount from "../../../registry/game-mount.json" with { type: "json" };
 import { isInAppPath, productBasePath } from "@opendesignai/contracts";
 import { GAME_AUTH_PREFIX, GAME_PRODUCT, gamePageTarget } from "../../../registry/game-routing.ts";
+import { gameFile } from "./game-files.ts";
 import { gameOrigin } from "./game-session-request.ts";
 import { scopeGameCookies } from "./game-oidc-cookies.ts";
 import { isRecord } from "../../../registry/motion-delivery.ts";
@@ -77,7 +78,7 @@ export function isGameLocale(url: URL, method: string) {
   );
 }
 
-export function gameTarget(url: URL, method: string) {
+export function gameTarget(url: URL, method: string, dest: string | null) {
   const path = url.pathname;
   if (path.startsWith(GAME_AUTH_PREFIX + "/")) {
     const name = path.slice(GAME_AUTH_PREFIX.length + 1);
@@ -101,6 +102,7 @@ export function gameTarget(url: URL, method: string) {
     apiRoutes.some((pattern) => pattern.test(key))
   )
     return "/cloud-api" + relative;
+  return gameFile(relative, method, url.searchParams, dest);
 }
 
 function redirect(raw: string, login: boolean) {

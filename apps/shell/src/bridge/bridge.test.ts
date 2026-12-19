@@ -139,3 +139,14 @@ describe("chromeProvider", () => {
     ).resolves.toEqual({ ok: true, data: { started: false } });
   });
 });
+
+it("refuses unadvertised or malformed popup requests without starting a redirect", async () => {
+  const requestSignIn = vi.fn<() => boolean>(() => true);
+  const { bridge } = bridgeWith({ ...host(), requestSignIn });
+  const invoke = (popup: boolean | string) => bridge.invoke("chrome@1", "requestSignIn", { popup });
+  expect(await invoke(true)).toMatchObject({ ok: false, error: { code: "UNSUPPORTED" } });
+  expect(await invoke("yes")).toMatchObject({ ok: false, error: { code: "INVALID_PARAMS" } });
+  expect(requestSignIn).not.toHaveBeenCalled();
+  expect(await invoke(false)).toEqual({ ok: true, data: { started: true } });
+  expect(requestSignIn).toHaveBeenCalledOnce();
+});
