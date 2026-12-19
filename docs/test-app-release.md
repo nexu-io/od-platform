@@ -444,18 +444,64 @@ the parent supplies the Docker context and pinned Motion package definition.
 The signer is the pinned workflow commit. The only published image tag is
 `test-only-feat-design-gateway-<source>`. Keep this workflow variant off main.
 
-Verify the image digest, `shell.tar` and `test-only.json` against that workflow,
-branch and signer SHA. Require a successful archive job for the matching
-digest. It writes and reads back the hashed assets and completion manifest at
-`fixed-design-shell/test/<source>/assets/` in the Test bucket. If the dedicated
-role is pending, retain the signed artifact and rerun the failed archive job
-after provisioning. Clear the builder pin after verification.
+The image uses `OD_TEST_REMOTE_HOST=1` with the pinned Motion tarball. Keep
+Motion bundled in the fixed Test registry. Before publication the isolated
+container must start, serve the shared modules and Motion entry, and pass the
+host fingerprint and asset inventory checks. The digest pull must preserve
+the descriptor SHA. Keep the signed `test-only.json`, `shell.tar` and five-line
+`image.txt` alongside the image digest. Pass `image.txt` to `finish-hosts` as
+`--image-receipt` with the independently observed serving shells and pod
+readbacks. The JSON receipt binds the same host, source and Motion fields.
 
-The isolated prefix preserves a copy. The gateway at this source still looks
-up missing assets under the shared `assets/` path. Verify old asset availability
-and plan rollback asset access before deployment. Only a separate Test build
-credential scoped to `app_3c25fc36b31149c5a31a993e0ab9ba64` may register the
-verified digest with the source branch, source SHA and build ID
-`nexu-io/od-platform:<signed-run>.<signed-attempt>:test-only`. Revoke that
-credential immediately and check the revocation. This workflow cannot register,
-deploy or update pointers.
+The archive job verifies all four subjects before assuming its dedicated
+role. It conditionally creates and reads back the hashed assets and completion
+manifest at `fixed-design-shell/test/<full-source-sha>/assets/` in the Test
+bucket. If only the archive job failed, rerun that job after fixing access.
+Keep the original publish attempt in the build ID.
+
+#### Verify and register the fixed Test build
+
+Use the reviewed workflow checkout, a current GitHub CLI with attestation
+support, GHCR read access and a private temporary directory. Download the
+receipt artifact into an empty directory. Supply the independently recorded
+builder squash, publish run and attempt, and image digest.
+
+```bash
+bash scripts/register-design-gateway.sh "$BUILDER" "$RUN.$ATTEMPT" "$DIGEST" "$SIGNED" --verify
+```
+
+This checks the approval, signatures, reconstructed receipts, successful
+publish attempt and archive readback step. Clear the temporary builder
+variable after verification. For approved registration only, run the same
+command with `--register` and pipe a single newline-terminated one-day Orbit
+token on stdin from its issuing process. Never put the token in arguments,
+logs or a repository. The script repeats verification and checks the token
+hash against Orbit for exactly `build`, environment `test` and application
+`app_3c25fc36b31149c5a31a993e0ab9ba64`. The issuer must revoke it immediately
+on success or failure and confirm revocation via `orbit tokens list`. Retain
+the release ID and verify the source, digest and
+`nexu-io/od-platform:<signed-run>.<signed-attempt>:test-only` in Orbit.
+No Orbit credential enters the branch workflow. Neither step deploys or writes pointers.
+
+#### Preserve shell assets on rollback
+
+The pinned gateway serves current files from `/app/shell/assets` first. For a
+missing hashed path it asks the shared archive for `assets/<filename>`. The
+fixed reader cannot read the dedicated prefix. Confirm prior shell asset
+availability on every serving replica before a rollout. Retain the verified
+signed artifact beyond the rollback window. To prepare the previous shell
+for clients still requesting this build's hashes, extract the verified
+`shell.tar` into a fresh directory and copy the previous image's entire
+`/app/shell` into a separate directory. With platform dependencies installed
+and contracts built, run the following offline.
+
+```bash
+node scripts/check-design-shell.ts "$EXTRACTED" "$PREVIOUS_SHELL" "$NEW_DIRECTORY"
+```
+
+Use only a successful output. It preserves the previous document, host
+descriptor and startup files, adds missing hashed assets and rejects byte
+collisions. For an independently approved rollback, mount this prepared
+directory read-only as the previous gateway's shell on every replica and
+verify both asset sets before switching traffic. Without that preparation
+or another verified source for all hashes, stop the rollback.

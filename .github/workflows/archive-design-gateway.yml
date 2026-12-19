@@ -56,18 +56,10 @@ jobs:
           source scripts/lib/design-gateway.sh
           design_review
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          cd "$RUNNER_TEMP/signed"
           test "${BUILD%.*}" = "$GITHUB_RUN_ID"
-          design_receipt "$DIGEST" "$(sha256sum shell.tar | cut -d' ' -f1)" "$BUILD" > expected.json
-          cmp expected.json test-only.json
-          for subject in test-only.json shell.tar "oci://ghcr.io/nexu-io/od-platform-gateway@$DIGEST"; do
-            gh attestation verify "$subject" --repo nexu-io/od-platform \
-              --cert-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
-              --source-ref "$GITHUB_REF" --source-digest "$BUILDER" \
-              --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1
-          done
-          mkdir "$RUNNER_TEMP/gateway"
-          tar -C "$RUNNER_TEMP/gateway" -xf shell.tar
+          mkdir "$RUNNER_TEMP/expected" "$RUNNER_TEMP/gateway"
+          verify_design_subjects "$DIGEST" "$BUILD" "$RUNNER_TEMP/signed" "$RUNNER_TEMP/expected"
+          tar -C "$RUNNER_TEMP/gateway" -xf "$RUNNER_TEMP/signed/shell.tar"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::186593931982:role/refly-test-od-fixed-design-shell-publisher

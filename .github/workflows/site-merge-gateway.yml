@@ -53,6 +53,7 @@ jobs:
       pull-requests: read
     outputs:
       archive: ${{ steps.build.outputs.archive }}
+      host: ${{ steps.build.outputs.host }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,6 +100,11 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Prepare the host verifier
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @opendesignai/contracts build
       - id: build
         working-directory: integration
         run: |
@@ -106,11 +112,14 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE"
           motion=$(jq -er .commit compose/motion-pin.json)
           docker buildx build --platform linux/amd64 --target runtime \
-            --build-arg OD_MOTION_TARBALL=.compose/motion.tgz --build-arg "OD_MOTION_SOURCE=$motion" \
+            --build-arg OD_TEST_REMOTE_HOST=1 --build-arg OD_MOTION_TARBALL=.compose/motion.tgz --build-arg "OD_MOTION_SOURCE=$motion" \
             --build-arg "OD_PLATFORM_SOURCE=$SOURCE" --label "ai.opendesign.motion.revision=$motion" \
             --label org.opencontainers.image.source=https://github.com/nexu-io/od-platform \
             --label "org.opencontainers.image.revision=$SOURCE" --label ai.opendesign.scope=test-only \
             --label "ai.opendesign.source-ref=$GITHUB_REF" --load --tag "test-only:$SOURCE" .
+          shell="$RUNNER_TEMP/shell"
+          bash ../scripts/smoke-design-gateway.sh "test-only:$SOURCE" "$shell"
+          echo "host=$(sha256sum "$shell/.od-motion-host.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           docker save "test-only:$SOURCE" -o "$RUNNER_TEMP/runtime.tar"
           echo "archive=$(sha256sum "$RUNNER_TEMP/runtime.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -152,6 +161,7 @@ jobs:
       - id: push
         env:
           GH_TOKEN: ${{ github.token }}
+          HOST_SHA: ${{ needs.build.outputs.host }}
           ARCHIVE_SHA: ${{ needs.build.outputs.archive }}
         run: |
           set -euo pipefail
@@ -171,14 +181,15 @@ jobs:
           container=$(docker create "$IMAGE@$digest")
           trap 'docker rm "$container" >/dev/null' EXIT
           mkdir "$RUNNER_TEMP/gateway"
+          docker cp "$container:/app/shell/.od-motion-host.json" "$RUNNER_TEMP/gateway/"
+          test "$(sha256sum "$RUNNER_TEMP/gateway/.od-motion-host.json" | cut -d' ' -f1)" = "$HOST_SHA"
           docker cp "$container:/app/shell/assets" "$RUNNER_TEMP/gateway/"
           docker cp "$container:/app/release-manifest.json" "$RUNNER_TEMP/gateway/"
           jq -e --arg motion "$(jq -er .commit compose/motion-pin.json)" \
             '.products["@opendesignai/motion"].source == $motion' "$RUNNER_TEMP/gateway/release-manifest.json"
-          cd "$RUNNER_TEMP"
-          tar -C gateway -cf shell.tar assets release-manifest.json
+          tar -C "$RUNNER_TEMP/gateway" -cf "$RUNNER_TEMP/shell.tar" assets release-manifest.json .od-motion-host.json
           build="$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
-          design_receipt "$digest" "$(sha256sum shell.tar | cut -d' ' -f1)" "$build" > test-only.json
+          design_receipts "$digest" "$build" "$RUNNER_TEMP/shell.tar" "$RUNNER_TEMP"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Test-only $tag at $digest" >> "$GITHUB_STEP_SUMMARY"
@@ -193,6 +204,7 @@ jobs:
           create-storage-record: false
           subject-path: |
             ${{ runner.temp }}/test-only.json
+            ${{ runner.temp }}/image.txt
             ${{ runner.temp }}/shell.tar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: receipt
@@ -200,6 +212,7 @@ jobs:
           name: test-only-receipt-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/test-only.json
+            ${{ runner.temp }}/image.txt
             ${{ runner.temp }}/shell.tar
           if-no-files-found: error
 
