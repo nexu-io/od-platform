@@ -1146,7 +1146,8 @@ it("forwards authenticated sm Game handoffs and challenges with only the Game se
   result.resume();
   expect(result.statusCode).toBe(200);
   expect(result.headers["set-cookie"]).toEqual([
-    "om_onetap_ctx_0123456789abcdef=ctx; Secure; HttpOnly; SameSite=Lax; Path=/studio",
+    "om_onetap_ctx_0123456789abcdef=; Max-Age=0; Secure; HttpOnly; SameSite=Lax; Path=/studio",
+    "om_onetap_ctx_0123456789abcdef=ctx; Secure; HttpOnly; SameSite=Lax; Path=/studio/_api/game/auth",
   ]);
   expect(send.mock.calls.map(([r]) => [r.method, r.url])).toEqual([
     ["GET", targets.sm.service + "/auth/me"],

@@ -73,6 +73,7 @@ export function copyLaneCookies(
   base: string,
   logout: boolean,
   motion = base !== "/",
+  transactionPath?: string,
 ) {
   for (const raw of source.getSetCookie()) {
     const [pair = "", ...attrs] = raw.split(";");
@@ -80,6 +81,11 @@ export function copyLaneCookies(
     if (!allowed(name, motion, true) || !pair.startsWith(name + "=")) continue;
     if (logout && !name.endsWith("_oidc_intent") && !(pair === name + "=" && cleared(attrs)))
       continue;
+    if (transactionPath && !allowed(name, motion, false)) {
+      dest.append("set-cookie", scopedCookie(name + "=; Max-Age=0", base));
+      dest.append("set-cookie", scopedCookie(raw, transactionPath));
+      continue;
+    }
     const original = attribute(attrs, "path");
     const path =
       base === "/" && (original === "/auth" || original === "/auth/one-tap") ? original : base;
