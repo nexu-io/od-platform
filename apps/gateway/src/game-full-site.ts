@@ -374,12 +374,13 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     function startAttempt(retry: boolean) {
       const attempt = send(upstream, { ...options, agent: head || retry ? false : agent });
       const progress = observation;
-      function interrupted(reason: "connect_timeout" | "headers_timeout" | "reset") {
+      const canReplay = () => navigation && !retry && attempt.reusedSocket && !reply;
+      function interrupted(reason: "connect_timeout" | "reset") {
         if (attempt !== outbound || closed || failed || reply) return;
         attempt.destroy();
         if (client.destroyed || response.destroyed || !client.writable || forced) return;
         progress.fail("upstream_error");
-        const retrying = navigation && !retry;
+        const retrying = reason === "reset" && canReplay();
         if (navigation)
           console.warn(
             JSON.stringify({
@@ -390,7 +391,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
             }),
           );
         if (!retrying) {
-          fail(navigation && reason !== "reset");
+          fail(navigation && reason === "connect_timeout");
           return;
         }
         observation = new GameForwardObservation();
@@ -398,7 +399,10 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
         outbound = startAttempt(true);
         outbound.end();
       }
-      let deadline = setTimeout(() => interrupted("connect_timeout"), navigation ? 2_000 : 10_000);
+      const deadline = setTimeout(
+        () => interrupted("connect_timeout"),
+        navigation ? 2_000 : 10_000,
+      );
       attempt.once("finish", () => progress.finishUpload());
       attempt.once("socket", (socket) => {
         progress.assigned(attempt.reusedSocket);
@@ -406,17 +410,23 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
           clearTimeout(deadline);
           if (attempt.destroyed || reply) return;
           progress.connect();
-          if (navigation && attempt.reusedSocket)
-            deadline = setTimeout(() => interrupted("headers_timeout"), 5_000);
         };
         if (socket.connecting) socket.once(secure ? "secureConnect" : "connect", connected);
         else connected();
       });
-      attempt.once("close", () => clearTimeout(deadline));
+      attempt.once("close", () => {
+        clearTimeout(deadline);
+        if (canReplay()) interrupted("reset");
+      });
       attempt.setTimeout(idleMs, () => attempt.destroy(new Error("Game idle timeout")));
       attempt.on("error", (error: NodeJS.ErrnoException) => {
         if (attempt !== outbound) return;
-        if (navigation && attempt.reusedSocket && !reply && error.code === "ECONNRESET")
+        if (
+          canReplay() &&
+          (error.code === "ECONNRESET" ||
+            error.code === "EPIPE" ||
+            error.code === "ERR_SOCKET_CLOSED")
+        )
           interrupted("reset");
         else fail();
       });

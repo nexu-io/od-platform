@@ -18,79 +18,59 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("replaces a stalled document connection after two seconds", async () => {
-  using site = await productionFixture(forwarding);
-  const request = site.start("/", navigation);
-  const received = once(request, "response");
-  const connecting = Promise.withResolvers<void>();
-  vi.spyOn(Agent.prototype, "createConnection").mockImplementationOnce(() => {
-    connecting.resolve();
-    return undefined;
-  });
-  request.end();
-  await connecting.promise;
-  vi.advanceTimersByTime(2_000);
-  const [response] = (await received) as [IncomingMessage];
-  expect(await text(response)).toBe("/");
-  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"reason":"connect_timeout"'));
-  expect(console.warn).toHaveBeenCalledWith(
-    expect.stringContaining('"termination_reason":"upstream_connect_error"'),
-  );
-});
-
-it("cancels a silent navigation when the client disconnects without starting a retry", async () => {
+it("closes a reused upstream on client disconnect before headers without timers or retries", async () => {
   const started = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
+  const sockets = new Set();
   let calls = 0;
-  using site = await productionFixture(forwarding, undefined, (_request, response) => {
+  using site = await productionFixture(forwarding, undefined, (request, response) => {
+    sockets.add(request.socket);
+    if (request.url === "/warm") return response.end("ok");
     calls++;
     response.once("close", closed.resolve);
     started.resolve();
   });
+  await site.read("/warm");
+  expect(vi.getTimerCount()).toBe(0);
   const request = site.start("/", navigation);
   const disconnected = once(request, "error");
   request.end();
   await started.promise;
+  expect(sockets.size).toBe(1);
+  expect(vi.getTimerCount()).toBe(0);
   request.destroy();
   await Promise.all([closed.promise, disconnected]);
+  expect(vi.getTimerCount()).toBe(0);
   vi.advanceTimersByTime(60_000);
   expect(calls).toBe(1);
   expect(console.warn).not.toHaveBeenCalled();
 });
 
 it.each(["GET", "HEAD"])(
-  "recovers a silent reused %s socket even when the fresh response takes seven seconds",
+  "waits for slow response headers on the original reused %s socket",
   async (method) => {
-    const pending = Promise.withResolvers<void>();
-    const retry = Promise.withResolvers<ServerResponse>();
+    const started = Promise.withResolvers<ServerResponse>();
     const sockets = new Set();
-    const paths: string[] = [];
+    let calls = 0;
     using site = await productionFixture(forwarding, undefined, (request, response) => {
       sockets.add(request.socket);
       if (request.url === "/warm") return response.end("ok");
-      paths.push(request.method + " " + request.url);
-      if (paths.length === 1) pending.resolve();
-      else retry.resolve(response);
+      calls++;
+      started.resolve(response);
     });
     await site.read("/warm");
-    const result = site.read("/?page=PRIVATE_VALUE", navigation, method);
-    await pending.promise;
-    expect(sockets.size).toBe(1);
-    vi.advanceTimersByTime(5_000);
-    const fresh = await retry.promise;
-    vi.advanceTimersByTime(7_000);
-    fresh.end("fresh");
+    const result = site.read("/", navigation, method);
+    const upstream = await started.promise;
+    vi.advanceTimersByTime(30_000);
+    expect(upstream.destroyed).toBe(false);
+    expect(console.warn).not.toHaveBeenCalled();
+    upstream.end("slow");
     await expect(result).resolves.toMatchObject({
       status: 200,
-      body: method === "HEAD" ? "" : "fresh",
+      body: method === "HEAD" ? "" : "slow",
     });
-    expect(sockets.size).toBe(2);
-    expect(paths).toEqual(Array(2).fill(method + " /?page=PRIVATE_VALUE"));
-    expect(console.warn).toHaveBeenCalledTimes(1);
-    expect(console.warn).toHaveBeenCalledWith(
-      expect.stringContaining('"upstream_socket":"reused"'),
-    );
-    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("PRIVATE_VALUE"));
+    expect(sockets.size).toBe(1);
+    expect(calls).toBe(1);
   },
 );
 
@@ -110,37 +90,131 @@ it("allows seven seconds for the first document response on a fresh socket witho
   expect(console.warn).not.toHaveBeenCalled();
 });
 
-it("ends two stalled connection attempts with one 504 and logs the final timeout", async () => {
+it("does not replay a stalled fresh connection after the two-second connect timeout", async () => {
   using site = await productionFixture(forwarding);
   const request = site.start("/", navigation);
   const received = once(request, "response");
-  const first = Promise.withResolvers<void>();
-  const second = Promise.withResolvers<void>();
-  const connect = vi
-    .spyOn(Agent.prototype, "createConnection")
-    .mockImplementationOnce(() => {
-      first.resolve();
-      return undefined;
-    })
-    .mockImplementationOnce(() => {
-      second.resolve();
-      return undefined;
-    });
+  const connecting = Promise.withResolvers<void>();
+  const connect = vi.spyOn(Agent.prototype, "createConnection").mockImplementationOnce(() => {
+    connecting.resolve();
+    return undefined;
+  });
   request.end();
-  await first.promise;
-  vi.advanceTimersByTime(2_000);
-  await second.promise;
+  await connecting.promise;
   vi.advanceTimersByTime(2_000);
   const [response] = (await received) as [IncomingMessage];
   expect(response.statusCode).toBe(504);
   expect(await text(response)).toBe("Gateway Timeout");
-  expect(connect).toHaveBeenCalledTimes(2);
-  expect(console.warn).toHaveBeenCalledTimes(2);
-  expect(console.warn).toHaveBeenLastCalledWith(expect.stringContaining('"retrying":false'));
-  expect(console.log).toHaveBeenCalledTimes(1);
+  expect(connect).toHaveBeenCalledTimes(1);
+  expect(console.warn).toHaveBeenCalledTimes(1);
+  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"reason":"connect_timeout"'));
+  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"retrying":false'));
   expect(console.log).toHaveBeenCalledWith(
     expect.stringContaining('"termination_reason":"upstream_connect_error"'),
   );
+});
+
+it.each(["GET", "HEAD"])(
+  "retries a reused %s hang-up immediately on a fresh socket",
+  async (method) => {
+    const sockets = new Set();
+    const paths: string[] = [];
+    using site = await productionFixture(forwarding, undefined, (request, response) => {
+      sockets.add(request.socket);
+      if (request.url === "/warm") return response.end("ok");
+      paths.push(request.method + " " + request.url);
+      if (sockets.size === 1) request.socket.destroy();
+      else response.end("fresh");
+    });
+    await site.read("/warm");
+    await expect(site.read("/?page=PRIVATE_VALUE", navigation, method)).resolves.toMatchObject({
+      status: 200,
+      body: method === "HEAD" ? "" : "fresh",
+    });
+    expect(sockets.size).toBe(2);
+    expect(paths).toEqual(Array(2).fill(method + " /?page=PRIVATE_VALUE"));
+    expect(console.warn).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining('"upstream_socket":"reused"'),
+    );
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("PRIVATE_VALUE"));
+  },
+);
+
+it.each(["EPIPE", "ERR_SOCKET_CLOSED"])(
+  "retries %s on a reused socket before headers",
+  async (code) => {
+    const started = Promise.withResolvers<void>();
+    let calls = 0;
+    using site = await productionFixture(forwarding, undefined, (request, response) => {
+      if (request.url === "/warm") return response.end("ok");
+      if (++calls === 1) started.resolve();
+      else response.end("fresh");
+    });
+    await site.read("/warm");
+    const request = site.start("/", navigation);
+    const received = once(request, "response");
+    const reuse = vi.spyOn(Agent.prototype, "reuseSocket");
+    request.end();
+    await started.promise;
+    const outbound = reuse.mock.calls.find(([, attempt]) => attempt !== request)?.[1];
+    if (!outbound) throw new Error("expected a reused upstream socket");
+    outbound.destroy(Object.assign(new Error(code), { code }));
+    const [response] = (await received) as [IncomingMessage];
+    expect(await text(response)).toBe("fresh");
+    expect(calls).toBe(2);
+  },
+);
+
+it.each([true, false])("never retries a reset on a fresh socket (warm pool: %s)", async (warm) => {
+  let calls = 0;
+  using site = await productionFixture(forwarding, undefined, (request, response) => {
+    if (request.url === "/warm") return response.end("ok");
+    calls++;
+    request.socket.destroy();
+  });
+  if (warm) await site.read("/warm");
+  await expect(site.read("/", navigation)).resolves.toMatchObject({ status: 502 });
+  expect(calls).toBe(warm ? 2 : 1);
+});
+
+it.each(["GET", "HEAD", "POST"])("does not replay a %s with a body on reset", async (method) => {
+  let calls = 0;
+  using site = await productionFixture(forwarding, undefined, (request, response) => {
+    if (request.url === "/warm") return response.end("ok");
+    calls++;
+    request.socket.destroy();
+  });
+  await site.read("/warm");
+  const request = site.start("/", { ...navigation, "content-length": "1" }, method);
+  const received = once(request, "response");
+  request.end("x");
+  const [response] = (await received) as [IncomingMessage];
+  expect(response.statusCode).toBe(502);
+  await text(response);
+  expect(calls).toBe(1);
+  expect(console.warn).not.toHaveBeenCalled();
+});
+
+it("never retries after forwarding response headers on a reused socket", async () => {
+  const started = Promise.withResolvers<ServerResponse>();
+  let calls = 0;
+  using site = await productionFixture(forwarding, undefined, (request, response) => {
+    if (request.url === "/warm") return response.end("ok");
+    calls++;
+    response.write("partial");
+    started.resolve(response);
+  });
+  await site.read("/warm");
+  const request = site.start("/", navigation);
+  const received = once(request, "response");
+  request.end();
+  const [response] = (await received) as [IncomingMessage];
+  const body = text(response);
+  (await started.promise).destroy();
+  await expect(body).rejects.toMatchObject({ code: "ECONNRESET" });
+  expect(calls).toBe(1);
+  expect(console.warn).not.toHaveBeenCalled();
 });
 
 it("recovers a reset on a reused socket without replaying an HTTP error response", async () => {
@@ -159,7 +233,7 @@ it("recovers a reset on a reused socket without replaying an HTTP error response
   expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"reason":"reset"'));
 });
 
-it("cancels the header deadline before streaming a long document", async () => {
+it("streams a long document on a reused socket", async () => {
   const pending = Promise.withResolvers<ServerResponse>();
   using site = await productionFixture(forwarding, undefined, (request, response) => {
     if (request.url === "/warm") return response.end("ok");
