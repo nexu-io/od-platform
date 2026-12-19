@@ -31,7 +31,7 @@ import type { GatewayOptions, createGateway } from "./app.ts";
 import { clientScope } from "./client-scope.ts";
 import { productionIp } from "./game-full-site.ts";
 import { checkedRoute } from "./game-full-site-route.ts";
-import { failure } from "./game-session-response.ts";
+import { failure, jsonMedia } from "./game-session-response.ts";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
 import { cookieName } from "./proxy-response.ts";
 import { publicAsset, requireGameSession } from "./lane-session.ts";
@@ -440,6 +440,18 @@ export function studioHandler(
       return failure(site.testTarget === "sm" && path.startsWith(studioCoverBase) ? 404 : 400);
     if (path === studioTasks && raw !== path) return failure(404);
     if (path !== new URL(c.req.url).pathname) return failure(400);
+    const billingContext =
+      path === studioGame.services.product + "/account/billing-context" ||
+      path === studioMotion.services.product + "/account/billing-context";
+    if (billingContext) {
+      if (raw !== path || c.req.method !== "POST") return failure(404);
+      if (
+        !jsonMedia.test(c.req.header("content-type") ?? "") ||
+        c.req.header("content-encoding") ||
+        c.req.header("authorization")
+      )
+        return failure(400);
+    }
     const selected = route(path, c.req.method, html, site);
     if (!selected || checked !== selected.target) return failure(404);
     const { target, asset } = selected;
@@ -527,6 +539,15 @@ export function studioHandler(
           : handler
             ? await handler.fetch(request, c.env)
             : failure(503);
+      if (billingContext) {
+        response.headers.delete("x-od-legacy-billing");
+        if (
+          response.status === 404 &&
+          site.testTarget === "sm" &&
+          site.legacyBilling?.includes(target)
+        )
+          response.headers.set("x-od-legacy-billing", "1");
+      }
       if (!asset || !response.ok || response.headers.has("set-cookie"))
         response.headers.set("cache-control", "private, no-store");
       if (asset) response.headers.delete("set-cookie");

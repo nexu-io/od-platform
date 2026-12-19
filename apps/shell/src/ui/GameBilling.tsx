@@ -3,6 +3,7 @@ import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { gameSubscription } from "../../../../registry/ogsd-game.ts";
 import type { Shell } from "../shell.ts";
 import { useShell, useShellLanguage } from "./context.ts";
+import { PricingEntry } from "./Campaigns.tsx";
 import { ShellLink } from "./ShellLink.tsx";
 
 function Plan({ summary }: { summary: BillingSummary }) {
@@ -58,7 +59,7 @@ export function GameBilling({
   pricing: string | undefined;
 }) {
   const { t } = useShellLanguage();
-  const { openCampaignCheckout, session } = useShell();
+  const { openCampaignCheckout, session, studio } = useShell();
   const guestPricing = useSyncExternalStore(session.subscribe, game.guestPricing);
   const state = useSyncExternalStore(game.subscribe, game.snapshot);
   const [opening, setOpening] = useState(false);
@@ -82,6 +83,7 @@ export function GameBilling({
   return (
     <>
       <Plan summary={state.billing} />
+      {studio && pricing && <PricingEntry pricing={pricing} badge={undefined} />}
       {enabled && (
         <button type="button" disabled={opening} onClick={() => void open()}>
           {opening ? t("Loading…") : "Pricing"}

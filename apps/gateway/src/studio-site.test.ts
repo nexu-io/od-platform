@@ -1223,3 +1223,50 @@ it("restricts anonymous template redirects to Studio storage and preserves signe
   expect((await fixture.read(poster, { ...headers(poster), cookie })).status).toBe(302);
   expect(send.mock.lastCall![0].headers.get("cookie")).toBe("omm_session=motion");
 });
+
+it.each([studioGame, studioMotion])(
+  "guards the exact $studio billing context POST and never retries a failure",
+  async (app) => {
+    enable();
+    using temp = tempDirectory("studio-billing-");
+    const { mounted } = await deliveryFixture(temp.path);
+    let status = 200;
+    const send = vi.fn<(request: Request) => Promise<Response>>(async (request) =>
+      request.url.endsWith("/auth/me") ? identity() : Response.json({ ok: true }, { status }),
+    );
+    using fixture = await productionFixture(flags, { ...mounted, fetch: send });
+    const path = app.services.product + "/account/billing-context";
+    const common = {
+      ...headers(path),
+      origin: studioOrigin,
+      "content-type": "application/json",
+      "x-od-game-user": "me",
+      "x-od-game-workspace": "ws",
+    };
+    const post = (extra = {}) => fixture.read(path, { ...common, cookie, ...extra }, "POST");
+    expect((await fixture.read(path, common, "POST")).status).toBe(401);
+    expect((await fixture.read(path, { ...common, cookie })).status).toBe(404);
+    expect((await post({ "content-type": "text/plain" })).status).toBe(400);
+    expect((await post({ origin: "https://other.example" })).status).toBe(403);
+    expect((await post({ "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await post({ "x-od-game-workspace": "other" })).status).toBe(
+      app === studioGame ? 403 : 200,
+    );
+    for (status of [200, 409, 503]) {
+      send.mockClear();
+      const result = await post();
+      expect(result.status).toBe(status);
+      expect(result.headers["cache-control"]).toContain("no-store");
+      const posts = send.mock.calls.filter(([request]) => request.method === "POST");
+      expect(posts).toHaveLength(1);
+      const upstream = posts[0]![0];
+      expect(upstream.url).toBe(
+        (app === studioGame ? services.service : services.motion) +
+          "/motion-api/account/billing-context",
+      );
+      expect(upstream.headers.get("cookie")).toBe(
+        app === studioGame ? "om_session=game" : "omm_session=motion",
+      );
+    }
+  },
+);

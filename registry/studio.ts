@@ -51,9 +51,9 @@ export function studioLinks(links?: Record<string, string>, app: StudioApp = MOT
   return Object.fromEntries(
     Object.entries({
       ...links,
-      pricing: gameSubscription,
+      pricing: "/pricing/",
       billingConsole: gameSubscription,
-    }).map(([key, href]) => [key, studioHref(href, app)]),
+    }).map(([key, href]) => [key, key === "pricing" ? href : studioHref(href, app)]),
   );
 }
 

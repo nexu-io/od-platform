@@ -1,3 +1,4 @@
+import { studioGame, studioMotion, studioLinks } from "../../../../registry/studio.ts";
 import { bindGameDocument } from "../session/ogsd.ts";
 import { productionOrigin } from "../../../../registry/production-site.ts";
 import { shellFetch } from "@opendesignai/shell-sdk";
@@ -1275,3 +1276,171 @@ it.each(["closed", "inaccessible"])(
     expect(assign).not.toHaveBeenCalled();
   },
 );
+
+const boundContext = {
+  appUserId: "fixture-user",
+  workspaceId: "A",
+  externalWorkspaceId: "team",
+  billingReturnContext: "fixture_context",
+};
+function studioFixture(app = studioMotion, guest = false) {
+  const f = fixture({ state: guest ? "signed-out" : "signed-in" });
+  Object.assign(f.view, { loading: false, externalWorkspaceId: "team" });
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(boundContext));
+  vi.stubGlobal("fetch", fetcher);
+  Object.assign(location, {
+    pathname: app.home + "editor/demo",
+    search: "?task=12&tab=a&tab=b&code=private&billingReturn=0&next=bad",
+    hash: "#project/42",
+  });
+  return {
+    ...f,
+    fetcher,
+    billing: createBilling({
+      ...f.options,
+      studio: app.studio,
+      ogsdGame: app === studioGame,
+      pairedGame: false,
+      links: studioLinks(undefined, app.studio),
+    }),
+  };
+}
+it.each([studioGame, studioMotion])(
+  "links $studio guests directly to localized public pricing",
+  async (app) => {
+    const f = studioFixture(app, true);
+    const link = f.billing.headerPricingLink(f.options.homeProduct(), entryId)!;
+    expect(link.href).toContain(shellOrigin + "/zh/pricing/?");
+    await f.billing.openCheckout({ hookId: "header_pricing" });
+    expect(f.url().pathname).toBe("/zh/pricing/");
+    expect(f.fetcher).not.toHaveBeenCalled();
+  },
+);
+it.each([studioGame, studioMotion])(
+  "binds the $studio dashboard to the active team and safe business page",
+  async (app) => {
+    const f = studioFixture(app);
+    expect(await f.billing.openCheckout({ hookId: "settings_subscription" })).toMatchObject({
+      data: { opened: true },
+    });
+    const [url, init] = f.fetcher.mock.calls[0]!;
+    expect(url).toBe(app.services.product + "/account/billing-context");
+    expect(init).toMatchObject({
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+    expect(JSON.parse(String(init!.body))).toEqual({
+      expectedAppUserId: "fixture-user",
+      expectedWorkspaceId: "A",
+      billingReturnTo: shellOrigin + app.home + "editor/demo?billingReturn=1&task=12",
+    });
+    expect(f.url().href).toBe(
+      shellOrigin +
+        "/cloud/dashboard?billing=plan&workspaceId=team&billingReturnContext=fixture_context",
+    );
+  },
+);
+it.each([400, 401, 403, 404, 409, 501, 503])(
+  "never falls back on a context rejection (%s)",
+  async (status) => {
+    const f = studioFixture();
+    f.fetcher.mockResolvedValue(new Response(null, { status }));
+    expect(await f.billing.openCheckout({})).toMatchObject({ data: { opened: false } });
+    expect(f.assign).not.toHaveBeenCalled();
+    expect(f.fetcher).toHaveBeenCalledTimes(1);
+  },
+);
+it.each([studioGame, studioMotion])(
+  "uses the legacy $studio handoff only when the service lacks the route",
+  async (app) => {
+    const f = studioFixture(app);
+    f.fetcher.mockResolvedValue(
+      new Response("404 Not Found", { status: 404, headers: { "x-od-legacy-billing": "1" } }),
+    );
+    await f.billing.openCheckout({});
+    expect(f.url().pathname).toBe(app.services.auth + "/upgrade-handoff");
+    expect(f.url().searchParams.get("expectedAppUserId")).toBe("fixture-user");
+    expect(f.url().searchParams.get("expectedExternalWorkspaceId")).toBe("team");
+    expect(f.url().searchParams.get("targetPath")).toBe(
+      app === studioGame ? "/dashboard?billing=plan" : "/pricing",
+    );
+  },
+);
+it.each([
+  { workspaceId: "other" },
+  { externalWorkspaceId: "other" },
+  { appUserId: "other" },
+  { billingReturnContext: "bad&redirect" },
+])("rejects mismatched context %j", async (patch) => {
+  const f = studioFixture();
+  f.fetcher.mockResolvedValue(Response.json({ ...boundContext, ...patch }));
+  await f.billing.openCheckout({});
+  expect(f.assign).not.toHaveBeenCalled();
+});
+it("cancels an in-flight or modal Studio upgrade when the account changes", async () => {
+  const f = studioFixture();
+  f.billing.openUpgrade({ mode: "upgrade", hookId: "team" });
+  f.fetcher.mockClear();
+  f.view.account.workspace.id = "B";
+  f.billing.accept();
+  expect(f.fetcher).not.toHaveBeenCalled();
+  f.view.account.workspace.id = "A";
+  const pending = f.billing.openCheckout({});
+  f.view.appUserId = "other";
+  await pending;
+  expect(f.assign).not.toHaveBeenCalled();
+});
+
+it.each(["offline", "timeout", "unreadable", "recheck", "missing-workspace", "not-owner"])(
+  "closes a reserved Game tab on %s without starting another checkout",
+  async (failure) => {
+    const f = studioFixture(studioGame);
+    if (failure === "offline" || failure === "timeout")
+      f.fetcher.mockRejectedValue(new DOMException(failure, "TimeoutError"));
+    if (failure === "unreadable") f.fetcher.mockResolvedValue(new Response("{"));
+    if (failure === "recheck")
+      vi.spyOn(f.options.session, "getAccount").mockRejectedValue(new TypeError("offline"));
+    if (failure === "not-owner") Object.assign(f.view.account.workspace, { role: "viewer" });
+    if (failure === "missing-workspace") {
+      Object.assign(f.view, { externalWorkspaceId: undefined });
+      f.fetcher.mockResolvedValue(
+        new Response("404 Not Found", { status: 404, headers: { "x-od-legacy-billing": "1" } }),
+      );
+    }
+    expect(
+      await f.billing.openCheckout({}, { name: "game", trackingProduct: "game" }),
+    ).toMatchObject({ data: { opened: false } });
+    expect(f.fetcher).toHaveBeenCalledTimes(failure === "not-owner" ? 0 : 1);
+    expect(f.popup.close).toHaveBeenCalledOnce();
+    expect(f.link.click).not.toHaveBeenCalled();
+    expect(f.assign).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps subscription actions bound even with a pricing URL and stays in the editor if popups are blocked", async () => {
+  const f = studioFixture(studioGame);
+  f.open.mockReturnValue(null);
+  const result = await f.billing.openCheckout(
+    { url: "/pricing/", hookId: "settings_subscription" },
+    { name: "game", trackingProduct: "game" },
+  );
+  expect(result).toMatchObject({ data: { opened: false } });
+  expect(f.assign).not.toHaveBeenCalled();
+  expect(f.fetcher).toHaveBeenCalledOnce();
+});
+it("does not treat a product hook as a public header link or a business 404 as an absent service", async () => {
+  const f = studioFixture();
+  f.fetcher.mockResolvedValue(
+    Response.json(
+      { code: "workspace_not_found" },
+      { status: 404, headers: { "x-od-legacy-billing": "1" } },
+    ),
+  );
+  expect(
+    await f.billing.openCheckout({ hookId: "header_pricing", url: "/pricing/" }),
+  ).toMatchObject({ data: { opened: false } });
+  expect(f.fetcher).toHaveBeenCalledOnce();
+  expect(f.assign).not.toHaveBeenCalled();
+});

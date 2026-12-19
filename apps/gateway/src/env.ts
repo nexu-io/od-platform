@@ -1,3 +1,4 @@
+import { legacyBillingTargets } from "./rehearsal.ts";
 import { isRecord } from "../../../registry/motion-delivery.ts";
 import { productionOrigin } from "../../../registry/production-site.ts";
 import {
@@ -668,6 +669,7 @@ export function readProductionSite() {
     throw new Error("OD_ACCOUNT_ROLLOUT requires 0 or 1 and a configured delivery site");
   const studio = readStudioSite(test);
   const sm = studio && test && env.OD_TEST_SITE_HOST === new URL(studioTestGateway).host;
+  const legacyBilling = legacyBillingTargets(!!sm, env.OD_TEST_STUDIO_LEGACY_BILLING);
   if (
     test &&
     (env.OD_DEPLOYMENT_ENV !== "test" ||
@@ -717,6 +719,7 @@ export function readProductionSite() {
   const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
     ...(studio && { studio }),
+    ...(legacyBilling && { legacyBilling }),
     ...(sm && { testTarget: "sm" as const }),
     ...(!test &&
       motion &&
