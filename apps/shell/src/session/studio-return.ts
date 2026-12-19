@@ -6,7 +6,7 @@ import {
   type StudioApp,
 } from "../../../../registry/studio.ts";
 import { motionGuestPage } from "../routing/motion.ts";
-import { sessionApi } from "./api.ts";
+import { sessionApi, optional } from "./api.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { motionReturn } from "./mounted-session.ts";
@@ -50,7 +50,8 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
     const stamp = sessionStamp(storage);
     const nonce = crypto.randomUUID();
     try {
-      if (!stamp || recent() || browserStorage("local").getItem(optOut) === "1") return "manual";
+      if (recent()) return storage.get(pending, "session") ? "retry" : "manual";
+      if (!stamp || browserStorage("local").getItem(optOut) === "1") return "manual";
       storage.set(handoffAt, String(Date.now()), "session");
       storage.set(pending, JSON.stringify({ app, path, stamp, nonce, phase: legacy }), "session");
     } catch {
@@ -62,6 +63,26 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
   }
 
   async function resume(summary: SessionSummary, signal: AbortSignal, optedOut: () => boolean) {
+    const saved = optional(() => storage.get(resumed, "session"));
+    if (saved) {
+      const here = location.pathname + location.search + location.hash;
+      try {
+        const record: unknown = JSON.parse(saved);
+        if (isPlainObject(record) && record.path === here && recent()) {
+          if (
+            record.stamp !== sessionStamp(storage) ||
+            record.owner !== summary.appUserId ||
+            summary.account.state === "unavailable"
+          )
+            return "retry";
+          storage.remove(resumed, "session");
+          return record.retry ? "retry" : "restored";
+        }
+        storage.remove(resumed, "session");
+      } catch {
+        return "retry";
+      }
+    }
     const search = location.search;
     const params = new URLSearchParams(search);
     const phase = "?od_studio_resume=" + params.get("od_studio_resume");
@@ -75,10 +96,9 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         value.app !== app ||
         value.phase !== phase ||
         params.getAll("od_studio_resume").length !== 1 ||
-        (phase === legacy &&
-          (typeof value.nonce !== "string" ||
-            params.getAll("attempt").length !== 1 ||
-            params.get("attempt") !== value.nonce)) ||
+        typeof value.nonce !== "string" ||
+        params.getAll("attempt").length !== 1 ||
+        params.get("attempt") !== value.nonce ||
         typeof value.path !== "string" ||
         motionReturn(value.path, binding) !== value.path ||
         typeof value.stamp !== "string"
@@ -113,8 +133,13 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
       const errors = params.getAll("error");
       if (errors.length && (errors.length !== 1 || errors[0] !== "no_session")) return "retry";
       if (!signedIn && phase === legacy) {
-        storage.set(pending, JSON.stringify({ app, path, stamp, owner, phase: silent }), "session");
-        location.assign(studioSilentUrl(app));
+        const nonce = crypto.randomUUID();
+        storage.set(
+          pending,
+          JSON.stringify({ app, path, stamp, owner, nonce, phase: silent }),
+          "session",
+        );
+        location.assign(studioSilentUrl(app) + "&attempt=" + nonce);
         return "redirect";
       }
 
@@ -134,7 +159,12 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         (params.getAll("result").length !== 1 || params.get("result") !== "miss");
       storage.set(
         resumed,
-        (retry ? "retry:" : "") + destination.pathname + destination.search + destination.hash,
+        JSON.stringify({
+          path: destination.pathname + destination.search + destination.hash,
+          stamp,
+          owner: summary.appUserId,
+          retry,
+        }),
         "session",
       );
       clear();
@@ -145,13 +175,5 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
     }
   }
 
-  function returned() {
-    const path = storage.get(resumed, "session");
-    if (!path) return false;
-    storage.remove(resumed, "session");
-    if (!recent()) return false;
-    const here = location.pathname + location.search + location.hash;
-    return path === "retry:" + here ? "retry" : path === here;
-  }
-  return { handoff, resume, clear, returned };
+  return { handoff, resume, clear };
 }

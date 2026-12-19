@@ -920,6 +920,7 @@ it.each(
     expect(document.headers.location).toBe(app.home + "?od_studio_resume=silent&result=miss#");
     const failed = await fixture.read(path.replace("login_required", "network_error"), {
       ...frame,
+      ...headers(path.replace("login_required", "network_error")),
       "sec-fetch-dest": "document",
     });
     expect(failed.headers.location).toBe(app.home + "?od_studio_resume=silent&result=retry#");
@@ -1249,3 +1250,50 @@ it("skips unregistered Game sync without forwarding cookies or probing the upstr
   expect(page.headers["cache-control"]).toContain("no-store");
   expect(send).not.toHaveBeenCalled();
 });
+
+it.each([studioGame, studioMotion])(
+  "binds only the matching top-level $studio callback to a return attempt",
+  async (app) => {
+    enable();
+    using temp = tempDirectory("studio-attempt-");
+    const { mounted } = await deliveryFixture(temp.path);
+    const auth = app.services.auth;
+    const attempt = "2a1a62a9-4e73-47c7-86ff-87079e80c830";
+    const target = auth + "/silent-complete";
+    const send = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
+      const url = new URL(request.url);
+      const location =
+        url.pathname === "/auth/login"
+          ? "https://amr-api.open-design.ai/oauth/authorize?state=fixture"
+          : "/auth/silent-complete?od_sso=miss";
+      return new Response(null, { status: 302, headers: { location } });
+    });
+    using fixture = await productionFixture(flags, { ...mounted, fetch: send });
+    const visit = (path: string, markerCookie = "") =>
+      fixture.read(path, {
+        ...headers(path),
+        cookie: markerCookie,
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-dest": "document",
+      });
+    const first = await visit(
+      auth + "/login?" + new URLSearchParams({ prompt: "none", returnTo: target, attempt }),
+    );
+    expect(first.status).toBe(302);
+    expect(send.mock.lastCall![0].url).not.toContain(attempt);
+    const marker = first.headers["set-cookie"]![0]!;
+    expect(marker).toContain(
+      "Path=" + auth + "/callback; Max-Age=180; HttpOnly; Secure; SameSite=Lax",
+    );
+    const pair = marker.split(";")[0]!;
+    const callback = auth + "/callback?state=";
+    expect((await visit(callback + "other", pair)).headers.location).not.toContain(attempt);
+    const matching = await visit(callback + "fixture", pair);
+    expect(matching.headers["set-cookie"]?.join("")).toContain("Max-Age=0");
+    expect(matching.headers.location).toBe(target + "?od_sso=miss&attempt=" + attempt);
+    const done = await visit(matching.headers.location!);
+    expect(done.headers.location).toBe(
+      app.home + "?od_studio_resume=silent&result=miss&attempt=" + attempt + "#",
+    );
+  },
+);

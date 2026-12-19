@@ -169,6 +169,10 @@ it.each(apps)("uses only the bound $studio login and exact same-origin completio
   expect(login.searchParams.get("returnTo")).toBe(f.path);
 });
 
+function silentReturn(f: ReturnType<typeof fixture>, app: typeof studioGame, result = "miss") {
+  const nonce = new URL(f.assigned[1]!, location.origin).searchParams.get("attempt");
+  return app.home + "?od_studio_resume=silent&result=" + result + "&attempt=" + nonce;
+}
 function legacyReturn(f: ReturnType<typeof fixture>) {
   const target = new URL(f.assigned[0]!, location.origin);
   expect(target.pathname).toBe(studioGame.services.auth + "/legacy-handoff/start");
@@ -202,7 +206,7 @@ it.each(apps)(
     expect(login.searchParams.get("prompt")).toBe("none");
     expect(login.searchParams.get("returnTo")).toBe(app.services.auth + "/silent-complete");
     expect(f.frames).toHaveLength(1);
-    await visit(app.home + "?od_studio_resume=silent&result=miss");
+    await visit(silentReturn(f, app));
     expect(replace).toHaveBeenCalledWith(location.origin + path);
     expect(f.storage.get("auth.studio-handoff", "session")).toBeNull();
     await visit(path);
@@ -233,7 +237,7 @@ it("rechecks the Game session on a Motion return and retries network failures in
   await back.getAccount(true);
   expect(f.assigned[1]).toContain("prompt=none");
   back.dispose();
-  history.replaceState(null, "", studioMotion.home + "?od_studio_resume=silent");
+  history.replaceState(null, "", silentReturn(f, studioMotion, "complete"));
   const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
   f.user("bob");
   const mismatch = f.open();
@@ -259,7 +263,7 @@ it("offers an in-place retry on the original project for an ambiguous top-level 
   const back = f.open();
   await back.getAccount();
   back.dispose();
-  history.replaceState(null, "", studioGame.home + "?od_studio_resume=silent&result=retry");
+  history.replaceState(null, "", silentReturn(f, studioGame, "retry"));
   const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
   const silent = f.open();
   await silent.getAccount();

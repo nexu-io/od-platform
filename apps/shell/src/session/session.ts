@@ -274,10 +274,11 @@ export function createSession(options: SessionOptions) {
       if (recheck?.retain(view, next, refresh === "revalidate")) return next.account;
       const initialCheck =
         initial || (!fromPeer && refresh !== "revalidate" && view.account.state === "unavailable");
-      const auto = studio && initialCheck && !suppressOneTap && !optedOut();
+      let auto = studio && initialCheck && !suppressOneTap && !optedOut();
       if (auto) {
         const result = await studio.resume(next, signal, optedOut);
         if (signal.aborted || result === "redirect") return view.account;
+        if (result === "restored") auto = false;
         if (result === "retry") next = accountState("unavailable");
       }
       let localChange = change;

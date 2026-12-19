@@ -26,7 +26,7 @@ export function studioSession(
   motionPending?: () => boolean,
 ) {
   const binding = studioSettings(app, globalThis.location?.origin);
-  const { handoff, resume, clear, returned } = studioReturn(app, storage);
+  const { handoff, resume, clear } = studioReturn(app, storage);
   const loginKey = "auth.studio-login." + app;
   let logoutOwner = app === studioGame.studio ? readOwner(storage) : null;
   let operation: AbortController | undefined;
@@ -93,7 +93,6 @@ export function studioSession(
   }
 
   function completed() {
-    returned();
     const reason = storage.get(loginKey, "session");
     if (reason) storage.remove(loginKey, "session");
     if (reason === "login" || reason === "switch") return reason;
@@ -106,8 +105,6 @@ export function studioSession(
 
   function begin(signal: AbortSignal) {
     if (window.parent !== window || !navigator.onLine) return "retry";
-    const restored = returned();
-    if (restored) return restored === "retry" ? "retry" : false;
     const url = new URL(location.href);
     const errors = url.searchParams.getAll("error");
     if (errors.length) {
@@ -138,10 +135,10 @@ export function studioSession(
     optedOut: () => boolean,
     readSummary: ReadSummary,
   ) {
-    if (summary.account.state !== "signed-out" || !stamp || sessionStamp(storage) !== stamp)
-      return summary;
+    if (summary.account.state !== "signed-out") return summary;
     if (!navigator.onLine || result === "network_error" || result === "temporarily_unavailable")
       return accountState("unavailable");
+    if (!stamp || sessionStamp(storage) !== stamp) return summary;
     if (
       result === "consent_required" ||
       result === "interaction_required" ||
