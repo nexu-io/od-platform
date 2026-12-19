@@ -7,14 +7,11 @@
 需要两个仓库的读取权限、本机 Docker Engine 28 或更高版本（本地 socket、回环端口和 tmpfs），以及能切换 Node.js 版本的终端。先在同一父目录检出这两个分支。
 
 ```sh
-git clone --branch feat/design-trace-headers --single-branch https://github.com/nexu-io/od-platform.git
-git clone --branch feat/design-dev-platform --single-branch https://github.com/nexu-io/open-design.git
+git clone --branch feat/design-gateway --single-branch https://github.com/nexu-io/od-platform.git
+git clone --branch cloud/main --single-branch https://github.com/nexu-io/open-design.git
 ```
 
-- 平台 [#377](https://github.com/nexu-io/od-platform/pull/377) 包含 [#373](https://github.com/nexu-io/od-platform/pull/373) 的本地运行时，并支持改名和请求追踪。
-- 产品 [#10027](https://github.com/nexu-io/open-design/pull/10027) 包含 [#9994](https://github.com/nexu-io/open-design/pull/9994) 的挂载验签和本地启动器。单独检出 `cloud/main` 可能缺少启动命令。产品分支组合、画布调试和快速回归见 [open-design 上云指南](https://github.com/nexu-io/open-design/blob/feat/design-dev-platform/docs/cloud-branch.md)。
-
-本机验证使用平台 [b6c259a](https://github.com/nexu-io/od-platform/commit/b6c259a5aecff8db8fa490fcdb34a88dc85392ab) 和产品 [ba5c8df](https://github.com/nexu-io/open-design/commit/ba5c8df0620a5c2d81eab8f85d5019c8efd1d2a1)。这组提交只在本地开放下列改名、目录、分析配置和追踪能力。
+平台分支需包含 [#373](https://github.com/nexu-io/od-platform/pull/373) 的本地运行时和共享侧栏。产品分支需包含 [#9994](https://github.com/nexu-io/open-design/pull/9994) 的启动器。产品分支组合、画布调试和快速回归见 [open-design 上云指南](https://github.com/nexu-io/open-design/blob/cloud/main/docs/cloud-branch.md)。
 
 在 `od-platform` 用 Node.js 26 和 pnpm 12.26.0 构建壳与运行时。Node.js 26 没有内置 Corepack，可用 `npm install --global pnpm@12.26.0` 安装。
 
@@ -70,9 +67,11 @@ await fetch("/api/design/api/analytics/config", {
 
 ### 验证共享左侧栏和 Motion
 
-仅用 #377 时壳显示顶栏。验证共享左侧栏需先使用已同时包含侧栏和 #377 的平台检出，重新运行 `pnpm build` 并重启上面的命令。在 `/__od/registry` 检查 `sidebar.items.designStudio` 指向 `/design`。桌面宽度下确认设计工作室高亮，收起后刷新仍保持收起。将视口调到 390px，确认抽屉可开关，关闭后可以继续编辑，产品内没有第二套全局导航。
+用上述命令打开 `/design`，检查 `/__od/registry` 的 `sidebar.frames` 包含 `design` 和 `motion`。在桌面确认设计工作室高亮，收起后主内容占满窗口，刷新后保持收起。将视口调到 390px，打开抽屉，按 Esc 关闭后确认可以继续编辑。
 
-本地 Motion 替身只提供会话和账户摘要。网关通过 `/auth/me` 复核身份，再签名请求 Design。没有注册 Motion 或 Game 前端时，侧栏只显示设计入口。验证 Motion 请看账户摘要和挂载会话，无需启动 Motion 编辑器。
+`pnpm tools-dev run platform` 的 Motion 会话替身只提供身份和账户摘要。确认前端是否挂载请查看 `/__od/dev/products.json`。通过 `odDevShell` 加载 Motion 前端时，打开 `/motion/explore`，检查 Motion 工作室高亮。挂载的工作室使用站内导航，未挂载的工作室和其他 Apps 入口会离开本地站点。只做本地验证时检查链接地址即可。不要在外站输入本地调试数据。
+
+要恢复原顶栏，给 `odDevShell` 传 `sidebar: false` 并重启开发服务器。默认值、外链和会话边界见[侧栏说明](sidebar.md#local-development)。
 
 ## 调试本地 cloud-api
 

@@ -1,5 +1,5 @@
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useRef, useState, useSyncExternalStore } from "react";
 import { Outlet } from "react-router";
 import { displayName, navLinks } from "../products/catalog.ts";
 import { useBrowserPathname, useShell, useShellLanguage } from "./context.ts";
@@ -12,8 +12,10 @@ import { UpgradeDialog } from "./UpgradeDialog.tsx";
 import { MotionHeaderControls } from "./MotionHeaderControls.tsx";
 import type { ProductHeaderContext } from "./product-header.ts";
 
+const SidebarFrame = lazy(() => import("./SidebarFrame.tsx"));
 export function Frame() {
-  const { products, links, navigation, session, campaigns, billing, gameSession } = useShell();
+  const { sidebar, products, links, navigation, session, campaigns, billing, gameSession } =
+    useShell();
   const [header, setHeader] = useState<ProductHeaderContext["header"]>(null);
   const [productMain, setMain] = useState<ProductHeaderContext["main"]>(null);
   const [presentedOwner, setPresentedOwner] = useState<string | null>(null);
@@ -43,6 +45,7 @@ export function Frame() {
     productMain?.element.isConnected
       ? productMain.element
       : null;
+  const side = current && sidebar?.frames.includes(current.name) ? sidebar : undefined;
   const pricing = links.pricing;
   const brand = (
     <ShellLink to="/" className="od-brand">
@@ -100,7 +103,7 @@ export function Frame() {
     setPresentedOwner,
     scrollPositions,
     presentedEntries,
-    brand: accountMenu ? (
+    brand: side ? null : accountMenu ? (
       switcher || null
     ) : (
       <div className="od-frame__brand">
@@ -108,7 +111,7 @@ export function Frame() {
         {switcher}
       </div>
     ),
-    actions: accountMenu ? (
+    actions: side ? null : accountMenu ? (
       <MotionHeaderControls pricing={pricing} badge={views["shell.pricingBadge"]} />
     ) : (
       actions
@@ -130,7 +133,12 @@ export function Frame() {
         {t("Skip to main content")}
       </a>
       {banner && <CampaignBanner view={banner} />}
-      {!integratedHeader && (
+      {side && (
+        <Suspense fallback={null}>
+          <SidebarFrame settings={side} />
+        </Suspense>
+      )}
+      {!side && !integratedHeader && (
         <header className="od-frame__header">
           {brand}
           {switcher}
@@ -160,7 +168,7 @@ export function Frame() {
           {actions}
         </header>
       )}
-      {current && !integratedHeader && (
+      {!side && current && !integratedHeader && (
         <Breadcrumb
           product={current}
           locale={locale}

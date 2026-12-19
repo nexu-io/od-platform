@@ -1,3 +1,4 @@
+import { isAppsExit } from "../../../../registry/local-sidebar.ts";
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import { isInAppPath, isProductRoute } from "@opendesignai/contracts";
 /**
@@ -23,7 +24,10 @@ import type { HistoryCoordinator } from "./history.ts";
 import type { Sessions } from "../products/sessions.ts";
 
 export interface ShellNavigation {
-  navigate(to: string, options?: { replace?: boolean; onNavigated?: () => void }): void;
+  navigate(
+    to: string,
+    options?: { appsExit?: boolean; replace?: boolean; onNavigated?: () => void },
+  ): void;
   back(fallback: string): void;
   /** The product being taken down before a traversal completes; its route renders nothing. */
   leaving(): string | null;
@@ -106,11 +110,16 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
     () => busy,
   );
 
-  const navigate: ShellNavigation["navigate"] = (to, { replace = false, onNavigated } = {}) => {
+  const navigate: ShellNavigation["navigate"] = (
+    to,
+    { appsExit, replace = false, onNavigated } = {},
+  ) => {
     if (busy) return;
     if (options.ogsdGame && !isInAppPath(to)) return;
+    if (appsExit && !isAppsExit(to)) return;
     const outside =
-      options.ogsdGame && !gameStudioPath(new URL(to, "https://shell.invalid").pathname);
+      appsExit ||
+      (options.ogsdGame && !gameStudioPath(new URL(to, "https://shell.invalid").pathname));
     if (!outside) to = destination(new URL(to, "https://shell.invalid")) ?? to;
     const mounted = sessions.mounted();
     const before = history.href();
