@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { Agent, type IncomingMessage, type ServerResponse } from "node:http";
+import { createConnection, type Socket } from "node:net";
 import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { productionFixture } from "../../../scripts/lib/production-site-fixture.ts";
@@ -8,7 +9,7 @@ const forwarding = { forward: true, motion: false, game: false };
 const navigation = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
@@ -37,13 +38,136 @@ it("closes a reused upstream on client disconnect before headers without timers 
   request.end();
   await started.promise;
   expect(sockets.size).toBe(1);
-  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(4_999);
+  expect(vi.getTimerCount()).toBe(1);
   request.destroy();
   await Promise.all([closed.promise, disconnected]);
-  expect(vi.getTimerCount()).toBe(0);
+  // Wait for the gateway's close event without advancing the clock past the threshold.
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0), { interval: 0 });
   vi.advanceTimersByTime(60_000);
+  expect(site.metrics.render()).not.toContain("od_game_document_");
   expect(calls).toBe(1);
   expect(console.warn).not.toHaveBeenCalled();
+});
+
+async function stalledDocument() {
+  const started = Promise.withResolvers<Socket>();
+  const closed = Promise.withResolvers<void>();
+  let warm: Socket | undefined;
+  let attempts = 0;
+  const site = await productionFixture(forwarding, undefined, (request, response) => {
+    if (request.url === "/warm") {
+      warm = request.socket;
+      return response.end("ok");
+    }
+    attempts++;
+    if (request.socket !== warm) return response.end("healthy");
+    response.once("close", closed.resolve);
+    started.resolve(request.socket);
+  });
+  await site.read("/warm");
+  const request = site.start("/", navigation);
+  const received = once(request, "response");
+  request.end();
+  const reused = await started.promise;
+  return { ...site, request, received, reused, closed: closed.promise, attempts: () => attempts };
+}
+
+it("keeps a silent reused socket until cancellation even if a fresh one would work", async () => {
+  using site = await stalledDocument();
+  vi.advanceTimersByTime(4_999);
+  expect(site.metrics.render()).not.toContain("od_game_document_");
+  vi.advanceTimersByTime(60_000);
+  expect(site.metrics.render()).toContain(
+    'od_game_document_slow_headers_total{service="od-gateway",upstream_socket="reused"} 1',
+  );
+  expect(site.reused.destroyed).toBe(false);
+  site.request.destroy();
+  await expect(site.received).rejects.toMatchObject({ code: "ECONNRESET" });
+  await site.closed;
+  expect(site.attempts()).toBe(1);
+  expect(site.metrics.render()).not.toContain("od_game_document_retry_delay_seconds");
+  expect(console.warn).not.toHaveBeenCalled();
+});
+
+it("records a slow wait and retries only when the reused socket resets after 5.8 seconds", async () => {
+  using site = await stalledDocument();
+  vi.advanceTimersByTime(5_800);
+  expect(site.metrics.render()).toContain(
+    'od_game_document_slow_headers_total{service="od-gateway",upstream_socket="reused"} 1',
+  );
+  expect(site.metrics.render()).not.toContain("od_game_document_retry_delay_seconds");
+  expect(console.warn).not.toHaveBeenCalled();
+  site.reused.destroy();
+  const [response] = (await site.received) as [IncomingMessage];
+  expect(response.statusCode).toBe(200);
+  expect(await text(response)).toBe("healthy");
+  expect(site.attempts()).toBe(2);
+  const histogram = site.metrics.render();
+  expect(histogram).toContain(
+    'od_game_document_retry_delay_seconds_bucket{service="od-gateway",le="5"} 0',
+  );
+  expect(histogram).toContain(
+    'od_game_document_retry_delay_seconds_bucket{service="od-gateway",le="30"} 1',
+  );
+  expect(histogram).toContain('od_game_document_retry_delay_seconds_count{service="od-gateway"} 1');
+});
+
+function delayLookup(ms: number) {
+  const pending = Promise.withResolvers<Socket>();
+  vi.spyOn(Agent.prototype, "createConnection").mockImplementationOnce(({ port, timeout }) => {
+    const socket = createConnection({
+      host: "game.test",
+      port: Number(port),
+      family: 4,
+      timeout,
+      lookup: (_host, _options, done) => {
+        setTimeout(() => done(null, "127.0.0.1", 4), ms);
+      },
+    });
+    pending.resolve(socket);
+    return socket;
+  });
+  return pending.promise;
+}
+
+it.each([
+  [3_500, 200],
+  [11_000, 502],
+])(
+  "gives ordinary pooled requests ten seconds to connect with a %i ms lookup",
+  async (delay, status) => {
+    using site = await productionFixture(forwarding);
+    const request = site.start("/api/slow");
+    const received = once(request, "response");
+    const pending = delayLookup(delay);
+    request.end();
+    const socket = await pending;
+    expect(socket.timeout).toBe(10_000);
+    await vi.advanceTimersByTimeAsync(Math.min(delay, 10_000));
+    const [response] = (await received) as [IncomingMessage];
+    expect(response.statusCode).toBe(status);
+    expect(await text(response)).toBe(status === 200 ? "/api/slow" : "Bad Gateway");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(console.log).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("cancels a pending lookup before the connect and idle timers fire", async () => {
+  using site = await productionFixture(forwarding);
+  const request = site.start("/", navigation);
+  const disconnected = once(request, "error");
+  const pending = delayLookup(3_500);
+  request.end();
+  const socket = await pending;
+  const closed = once(socket, "close");
+  vi.advanceTimersByTime(1_999);
+  request.destroy();
+  await Promise.all([disconnected, closed]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(console.warn).not.toHaveBeenCalled();
+  expect(console.log).toHaveBeenCalledTimes(1);
 });
 
 it.each(["GET", "HEAD"])(
@@ -84,6 +208,9 @@ it("allows seven seconds for the first document response on a fresh socket witho
   const result = site.read("/", navigation);
   const upstream = await started.promise;
   vi.advanceTimersByTime(7_000);
+  expect(site.metrics.render()).toContain(
+    'od_game_document_slow_headers_total{service="od-gateway",upstream_socket="new"} 1',
+  );
   upstream.end("slow page");
   await expect(result).resolves.toMatchObject({ status: 200, body: "slow page" });
   expect(calls).toBe(1);

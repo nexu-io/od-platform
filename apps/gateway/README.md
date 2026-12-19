@@ -107,6 +107,8 @@ The listener outlives the Test and production ALBs' 3600-second idle timeout.
 Update its timeout first if that limit increases. For HTTP(S) forwards to Game,
 the gateway retires free upstream sockets after at most three seconds, ahead of
 Game's five-second idle timeout even when a proxy omits the Keep-Alive hint.
+Ordinary pooled requests get ten seconds for DNS and connection setup. The
+three-second free socket limit applies after a request completes.
 Active Game requests and upgraded sockets retain their one-hour inactivity limit.
 
 For bodyless GET and HEAD navigations accepting HTML with `Sec-Fetch-Dest: document`
@@ -116,12 +118,22 @@ a write, or closes before response headers triggers one immediate retry on a
 fresh connection. A transport failure on the retry returns 502. HTTP error
 responses pass through. Slow headers never trigger a retry. Active requests keep
 the same one-hour inactivity limit on both fresh and reused connections.
-The navigation policy excludes
-event streams, WebSocket upgrades, range requests, API paths, export and download
-paths, ZIP files and requests with `download` or `raw` query keys. Firefox can send
+There is no total elapsed-time limit. A silent reused connection can wait for
+the client to give up or the inactivity timeout to fire, even if a fresh socket
+would work. This avoids duplicating slow upstream work.
+The navigation policy excludes event streams, WebSocket upgrades, range requests,
+API paths, export and download paths, ZIP files and requests with `download` or
+`raw` query keys. Firefox can send
 the same navigation headers for download links. The `game_document_interrupted`
 warning records the reason, socket, phase and retry decision. Completion logs
 describe the final attempt and include total elapsed time across both attempts.
+
+When metrics are enabled, `od_game_document_slow_headers_total` counts each
+navigation attempt still waiting for headers five seconds after sending the
+request, split by `upstream_socket` (`new` or `reused`). This measurement does
+not terminate or resend requests. `od_game_document_retry_delay_seconds`
+records the time from the start of forwarding to the actual retry in the
+gateway's duration histogram buckets.
 
 ### Game full-site forwarding diagnostics
 

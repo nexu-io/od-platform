@@ -20,11 +20,13 @@ import type { readGameFullSite } from "./env.ts";
 import { acceptsHtml } from "./shell.ts";
 import { gameStudioPath } from "../../../registry/ogsd-game.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
+import type { GatewayMetrics } from "./gateway-metrics.ts";
 import { GameForwardObservation } from "./game-forward-observation.ts";
 import { noteGameForward } from "./request-observation.ts";
 
 type Site = NonNullable<ReturnType<typeof readGameFullSite>>;
 const idleMs = 3_600_000;
+const connectMs = 10_000;
 
 function endToEnd(message: IncomingMessage, isolate = false) {
   const skip = new Set([
@@ -267,9 +269,17 @@ function pipeGameResponse(
   incoming.pipe(response);
 }
 
-export function productionListener(site: ProductionSite, draining: () => boolean) {
+export function productionListener(
+  site: ProductionSite,
+  draining: () => boolean,
+  metrics?: GatewayMetrics,
+) {
   const mount = siteMount(site);
-  return gameFullSite({ upstream: new URL(mount.gameService), mount, production: site }, draining);
+  return gameFullSite(
+    { upstream: new URL(mount.gameService), mount, production: site },
+    draining,
+    metrics,
+  );
 }
 
 export function overlayProbe(request: IncomingMessage) {
@@ -280,7 +290,7 @@ export function overlayProbe(request: IncomingMessage) {
 }
 
 type Routing = Site | { upstream: URL; mount: Site["mount"]; production: ProductionSite };
-export function gameFullSite(config: Routing, draining: () => boolean) {
+export function gameFullSite(config: Routing, draining: () => boolean, metrics?: GatewayMetrics) {
   const { upstream, mount } = config;
   const production = "production" in config ? config.production : undefined;
   const passthrough = !!production && passthroughOnly(production);
@@ -372,7 +382,12 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     }
 
     function startAttempt(retry: boolean) {
-      const attempt = send(upstream, { ...options, agent: head || retry ? false : agent });
+      const attempt = send(upstream, {
+        ...options,
+        agent: head || retry ? false : agent,
+        // Otherwise Node applies the free socket timeout during DNS and TCP setup.
+        ...(!head && !navigation && { timeout: connectMs }),
+      });
       const progress = observation;
       const canReplay = () => navigation && !retry && attempt.reusedSocket && !reply;
       function interrupted(reason: "connect_timeout" | "reset") {
@@ -394,6 +409,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
           fail(navigation && reason === "connect_timeout");
           return;
         }
+        metrics?.gameDocumentRetry(performance.now() - started);
         observation = new GameForwardObservation();
         noteGameForward(response, null, observation);
         outbound = startAttempt(true);
@@ -401,9 +417,19 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       }
       const deadline = setTimeout(
         () => interrupted("connect_timeout"),
-        navigation ? 2_000 : 10_000,
+        navigation ? 2_000 : connectMs,
       );
-      attempt.once("finish", () => progress.finishUpload());
+      attempt.once("finish", () => {
+        progress.finishUpload();
+        if (!metrics || !navigation || reply || attempt.destroyed) return;
+        const waiting = setTimeout(() => {
+          if (attempt === outbound && !attempt.destroyed && !reply && !closed && !failed)
+            metrics.slowGameDocument(attempt.reusedSocket);
+        }, 5_000);
+        const cancel = () => clearTimeout(waiting);
+        attempt.once("response", cancel);
+        attempt.once("close", cancel);
+      });
       attempt.once("socket", (socket) => {
         progress.assigned(attempt.reusedSocket);
         const connected = () => {
