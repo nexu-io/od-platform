@@ -5,7 +5,7 @@ import {
   bothMounts,
   documentHeaders,
   verified,
-} from "./test-site.fixture.ts";
+} from "../../../scripts/lib/test-site-fixture.ts";
 import { accountRollout } from "./account-rollout.ts";
 import { expect, it, vi } from "vitest";
 import { overlay } from "../../../registry/game-test-overlay.ts";

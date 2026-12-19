@@ -1,16 +1,16 @@
-import { targets, type testServices } from "./rehearsal.ts";
-import { studioTestGateway, studioMotion } from "../../../registry/studio.ts";
-import { TEST_MOTION_PARTITION } from "../../../registry/motion-delivery.ts";
-import { mountedReader } from "./game-mount.ts";
+import { targets, type testServices } from "../../apps/gateway/src/rehearsal.ts";
+import { studioTestGateway, studioMotion } from "../../registry/studio.ts";
+import { TEST_MOTION_PARTITION } from "../../registry/motion-delivery.ts";
+import { mountedReader } from "../../apps/gateway/src/game-mount.ts";
 import { afterEach, beforeEach, vi } from "vitest";
-import { overlay } from "../../../registry/game-test-overlay.ts";
-import { direct } from "../../../scripts/lib/production-site-fixture.ts";
-import { body, documentHost, payload } from "../../../scripts/lib/motion-release-fixture.ts";
-import { readShellHeaders } from "./env.ts";
-import { digest } from "./motion-metadata.ts";
-import { initialPointer } from "./pointers/model.ts";
-import { parseRegistry } from "./registry.ts";
-import { type GatewayOptions } from "./app.ts";
+import { overlay } from "../../registry/game-test-overlay.ts";
+import { direct } from "./production-site-fixture.ts";
+import { body, documentHost, payload } from "./motion-release-fixture.ts";
+import { readShellHeaders } from "../../apps/gateway/src/env.ts";
+import { digest } from "../../apps/gateway/src/motion-metadata.ts";
+import { initialPointer } from "../../apps/gateway/src/pointers/model.ts";
+import { parseRegistry } from "../../apps/gateway/src/registry.ts";
+import { type GatewayOptions } from "../../apps/gateway/src/app.ts";
 
 export const host = new URL(overlay.origin).host;
 export const registry = parseRegistry(

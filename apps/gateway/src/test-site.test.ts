@@ -13,7 +13,7 @@ import {
   bothMounts,
   documentHeaders,
   verified,
-} from "./test-site.fixture.ts";
+} from "../../../scripts/lib/test-site-fixture.ts";
 import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { targets } from "./rehearsal.ts";
