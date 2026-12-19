@@ -45,7 +45,7 @@ async function listen(server: Server) {
 
 export const direct = "127.0.0.1/32";
 export const client = "192.0.2.18";
-function siteClient(address: URL, host: string) {
+export function siteClient(address: URL, host: string) {
   function start(path: string, headers: Record<string, string> = {}, method = "GET") {
     return request(address, {
       path,
