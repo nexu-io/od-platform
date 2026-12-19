@@ -436,7 +436,9 @@ export function createBilling(options: Options) {
       )
         return navigate();
       const owner = billingOwner(snapshot);
-      const current = () => !!owner && active() && owner === billingOwner(session.snapshot());
+      const page = location.href;
+      const current = () =>
+        !!owner && page === location.href && active() && owner === billingOwner(session.snapshot());
       const cancelled = () => {
         popup?.close();
         return hostOk({ opened: false });
@@ -445,8 +447,16 @@ export function createBilling(options: Options) {
       const studio = options.studio;
       return studioCheckout(studio, snapshot).then(async (href) => {
         if (!href || !current()) return cancelled();
-        const verified = await session.getAccount(true);
-        if (verified.state !== "signed-in" || !current()) return cancelled();
+        const aborted = session.abortedReads();
+        const verified = await session.getAccount(true).catch(() => undefined);
+        if (
+          verified?.state !== "signed-in" ||
+          session.abortedReads() !== aborted ||
+          verified.user?.id !== accountId ||
+          verified.workspace?.id !== workspaceId ||
+          !current()
+        )
+          return cancelled();
         return navigate(href);
       });
     }

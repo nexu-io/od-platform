@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { studioGame, studioMotion } from "../../../../registry/studio.ts";
+import { studioGame, studioMotion, studioLinks } from "../../../../registry/studio.ts";
 import { ogsdApi } from "../../../../registry/ogsd-game.ts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -527,6 +527,33 @@ it.each([
     }
   } finally {
     browserStorage("local").removeItem("od.shell.v1.auth.silent-opt-out");
+    shell.session.dispose();
+    await dispose();
+  }
+});
+
+it("renders a direct pricing link for Studio Game guests", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>(async () => new Response(null, { status: 401 })),
+  );
+  const { shell, render, container, dispose } = setup(studioGame.home, {
+    products: [{ name: studioGame.studio }],
+    studio: studioGame.studio,
+    services: studioGame.services,
+    ogsdGame: true,
+    pairedGame: false,
+    links: studioLinks(undefined, studioGame.studio),
+  });
+  try {
+    browserStorage("local").setItem("od.shell.v1.auth.silent-opt-out", "1");
+    await shell.session.getAccount();
+    await render();
+    const link = container.querySelector<HTMLAnchorElement>('a[href*="/pricing/"]');
+    expect(link?.textContent).toBe("Pricing");
+    expect(link?.target).toBe("_blank");
+    expect(new URL(link!.href).pathname).toBe("/pricing/");
+  } finally {
     shell.session.dispose();
     await dispose();
   }

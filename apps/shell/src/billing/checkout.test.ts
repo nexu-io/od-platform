@@ -1342,7 +1342,7 @@ it.each([studioGame, studioMotion])(
     );
   },
 );
-it.each([400, 401, 403, 409, 503])(
+it.each([400, 401, 403, 404, 409, 501, 503])(
   "never falls back on a context rejection (%s)",
   async (status) => {
     const f = studioFixture();
@@ -1356,7 +1356,7 @@ it.each([studioGame, studioMotion])(
   "uses the legacy $studio handoff only when the service lacks the route",
   async (app) => {
     const f = studioFixture(app);
-    f.fetcher.mockResolvedValue(new Response(null, { status: 404 }));
+    f.fetcher.mockResolvedValue(new Response("404 Not Found", { status: 404 }));
     await f.billing.openCheckout({});
     expect(f.url().pathname).toBe(app.services.auth + "/upgrade-handoff");
     expect(f.url().searchParams.get("expectedAppUserId")).toBe("fixture-user");
@@ -1384,8 +1384,33 @@ it("cancels an in-flight or modal Studio upgrade when the account changes", asyn
   f.view.account.workspace.id = "B";
   f.billing.accept();
   expect(f.fetcher).not.toHaveBeenCalled();
+  f.view.account.workspace.id = "A";
   const pending = f.billing.openCheckout({});
   f.view.appUserId = "other";
   await pending;
   expect(f.assign).not.toHaveBeenCalled();
 });
+
+it.each(["offline", "timeout", "unreadable", "recheck", "missing-workspace", "not-owner"])(
+  "closes a reserved Game tab on %s without starting another checkout",
+  async (failure) => {
+    const f = studioFixture(studioGame);
+    if (failure === "offline" || failure === "timeout")
+      f.fetcher.mockRejectedValue(new DOMException(failure, "TimeoutError"));
+    if (failure === "unreadable") f.fetcher.mockResolvedValue(new Response("{"));
+    if (failure === "recheck")
+      vi.spyOn(f.options.session, "getAccount").mockRejectedValue(new TypeError("offline"));
+    if (failure === "not-owner") Object.assign(f.view.account.workspace, { role: "viewer" });
+    if (failure === "missing-workspace") {
+      Object.assign(f.view, { externalWorkspaceId: undefined });
+      f.fetcher.mockResolvedValue(new Response("404 Not Found", { status: 404 }));
+    }
+    expect(
+      await f.billing.openCheckout({}, { name: "game", trackingProduct: "game" }),
+    ).toMatchObject({ data: { opened: false } });
+    expect(f.fetcher).toHaveBeenCalledTimes(failure === "not-owner" ? 0 : 1);
+    expect(f.popup.close).toHaveBeenCalledOnce();
+    expect(f.link.click).not.toHaveBeenCalled();
+    expect(f.assign).not.toHaveBeenCalled();
+  },
+);
