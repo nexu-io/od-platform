@@ -61,7 +61,7 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
   the enabled entries in the signed delivery registry. Each mount has its own
   registry and release reader. A missing reader, bad service or bad signed
   graph makes that product unavailable. The forwarder needs no product keys.
-  Game validates the preview origin against `https://preview.open-design.ai`.
+  Game validates the preview origin against `https://preview.open-design.app`.
   Upload tickets and export redirects require the exact HTTPS origin in `OD_GAME_STORAGE_ORIGIN`.
 
 ## Proxy contract
