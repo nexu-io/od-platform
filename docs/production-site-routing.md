@@ -33,8 +33,11 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
   `/motion/_shell`, and its versioned modules. Its only additional routes are
   `/.well-known/oauth-authorization-server/motion/_svc` and
   `/.well-known/oauth-protected-resource/motion/_svc/mcp`.
-- Game owns GET requests accepting HTML under the complete `/studios/game`
-  segment. Its independent asset prefix is `/studios/game/_shell`. Its API
+- Game owns HTML GETs for `/studios/game` and its `explore`, `editor/:id` and
+  `play/:slug` routes, using the [OGSD matcher](../registry/ogsd-game.ts).
+  Other canonical page requests, including `text-to-video`, `image-to-video`
+  and legacy `app` bookmarks, stay with the original OpenGame router.
+  The independent asset prefix is `/studios/game/_shell`. Its API
   uses the [method and resource table](../apps/gateway/src/game-oidc-routes.ts)
   with the [mounted restrictions](../apps/gateway/src/ogsd-api.ts).
   The [file routes](game-mounted-api.md#mounted-file-reads) include GETs for raster images under `games/:id/play/`, including
