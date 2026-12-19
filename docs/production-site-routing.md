@@ -68,10 +68,15 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
   credit top-ups retain the local subscription fallback.
 - When Game starts with Motion disabled or Motion fails to start,
   `pairedGame` is false. Only this mode accepts `GET /api/game/account/billing`
-  with the Game session alone. The standalone header opens the same-origin
-  `/auth/upgrade-handoff` in the current browser tab. Signed-in links bind the
-  external account and active workspace. Confirmed guests get an unbound link.
-  Billing availability controls the plan and balance independently of this link.
+  with the Game session alone. The gateway publishes `links.gamePricing` only
+  when standalone Game can forward the handoff (101). With forwarding off
+  (001), the plan and balance remain independent of the hidden entry.
+  A normal top-level click opens `/auth/upgrade-handoff` in the same tab.
+  The localized Pricing target is a hint. OpenGame chooses the final public
+  page for guests or the configured billing destination for signed-in users.
+  Authenticated requests bind both the external user and active workspace.
+  The header follows the Game offer window and plan tier, including when
+  billing is unavailable. Only allowlisted marketing fields reach the URL.
   SDK checkout stays disabled. Publishing always requires both mounts and matching
   sessions. A failed paired request never retries on the standalone path.
 - The [internal service pair](../registry/production-services.json) must match

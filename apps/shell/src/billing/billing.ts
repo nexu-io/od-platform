@@ -28,6 +28,7 @@ import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
 import { checkoutReturn } from "./checkout-return.ts";
 import { bindGamePricing, createGameBilling } from "./game.ts";
+import { gameCampaign, gameHeaderHref } from "./game-pricing.ts";
 import { billingStatus } from "./summary.ts";
 import { billingEvent, entitlementFields } from "./telemetry.ts";
 
@@ -181,6 +182,7 @@ export function createBilling(options: Options) {
     badge?: { campaignId: string; placement: string },
   ) {
     const standalone = game?.standalone && links.pricing === gameSubscription;
+    if (standalone && links.gamePricing !== "/pricing") return;
     const target = billingUrl(standalone ? "/pricing" : links.pricing, location.origin);
     if (!target) return;
     const publicPricing = isPublicPricingPath(target.pathname);
@@ -204,7 +206,10 @@ export function createBilling(options: Options) {
       attribution: standalone ? { entrySource: "header_pricing" } : attribution,
       explicit: !publicPricing || Boolean(target.search || target.hash),
     });
-    const href = standalone ? bindGamePricing(link, handoff, account, session.snapshot()) : link;
+    const href = standalone
+      ? gameHeaderHref(bindGamePricing(link, handoff, account, session.snapshot()), entryId, at)
+      : link;
+    const campaignId = standalone ? gameCampaign(at.getTime()) : attribution?.campaignId;
     if (!href) return;
     const mode = pricingMode(Boolean(desktop));
     return {
@@ -221,7 +226,7 @@ export function createBilling(options: Options) {
               hook_id: hookId,
               entry_id: entryId,
               interaction_method: method,
-              campaign_id: attribution?.campaignId,
+              campaign_id: campaignId,
             },
           ),
           remember() {
@@ -232,7 +237,7 @@ export function createBilling(options: Options) {
                 hookId,
                 entryId,
                 billing.available && billing.plan ? { userPlan: billing.plan } : undefined,
-                attribution?.campaignId,
+                campaignId,
                 attribution?.placement,
               ),
               scope: checkoutScope(account.account),

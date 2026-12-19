@@ -301,6 +301,22 @@
       ],
       "exit": "Remove the default-off OD_TEST_SITE_HOST rehearsal and OD_GAME_TEST_OVERLAY after shared Test handback. Retire OD_OGSD_GAME_MOUNT and the shared Test-only route, session and delivery adapters after OGSD acceptance and restoration of original Game navigation.",
       "removeBy": "2027-01-20"
+    },
+    {
+      "id": "game-year-end-pricing",
+      "kind": "patch",
+      "owner": "platform",
+      "introducedBy": "#403",
+      "introducedOn": "2026-12-19",
+      "files": [
+        "apps/shell/src/billing/game-pricing.ts",
+        "apps/shell/src/billing/billing.ts",
+        "apps/shell/src/ui/GameBilling.tsx",
+        "apps/shell/src/i18n/game-pricing.json",
+        "apps/shell/src/ui/frame.test.tsx"
+      ],
+      "exit": "After the Game year-end window closes on 2027-01-02 Beijing time, remove the plan-specific offer, badge, temporary translations and campaign fallback. Keep the translated Pricing entry, identity checks and landing attribution.",
+      "removeBy": "2027-01-20"
     }
   ]
 }

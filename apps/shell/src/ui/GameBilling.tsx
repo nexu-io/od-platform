@@ -1,6 +1,9 @@
 import type { BillingSummary } from "@opendesignai/contracts";
-import { useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { gameSubscription } from "../../../../registry/ogsd-game.ts";
+import { gameCampaign } from "../billing/game-pricing.ts";
+import copy from "../i18n/game-pricing.json" with { type: "json" };
+import { formatShellMessage } from "../i18n/messages.ts";
 import type { Shell } from "../shell.ts";
 import { useShell, useShellLanguage } from "./context.ts";
 import { ShellLink } from "./ShellLink.tsx";
@@ -50,9 +53,34 @@ export function FixedGameBilling({
   );
 }
 
-function StandalonePricing() {
+// @temporary game-year-end-pricing
+function StandalonePricing({ summary }: { summary: BillingSummary }) {
   const { session, headerPricingLink } = useShell();
-  useSyncExternalStore(session.subscribe, session.snapshot);
+  const { account } = useSyncExternalStore(session.subscribe, session.snapshot);
+  const { locale } = useShellLanguage();
+  const messages = locale === "en" ? undefined : copy[locale];
+  const [campaign, setCampaign] = useState(() => gameCampaign(Date.now()));
+  useEffect(() => {
+    const timer = window.setInterval(() => setCampaign(gameCampaign(Date.now())), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const tier = summary.available
+    ? summary.plan
+        ?.replace(/[-_\s]*(annual|yearly|year|monthly|month)$/u, "")
+        .replace(/^go[-_]/u, "")
+    : undefined;
+  const offer = campaign && tier !== "ultra";
+  const label = formatShellMessage(
+    messages,
+    offer && account.state === "signed-in" ? "Upgrade" : "Pricing",
+  );
+  const aria = !offer
+    ? label
+    : tier === "max"
+      ? formatShellMessage(messages, "Upgrade to Ultra") +
+        " · " +
+        formatShellMessage(messages, "Up to 60% Off")
+      : formatShellMessage(messages, "{label} · Year-End up to 60% off", { label });
   const [entry, setEntry] = useState(() => crypto.randomUUID());
   const link = headerPricingLink(entry);
   if (!link) return null;
@@ -65,17 +93,32 @@ function StandalonePricing() {
     const sameTab = !current.detached && event.button === 0 && !modified;
     if (sameTab) event.preventDefault();
     void current.open(event.detail === 0 ? "keyboard" : "pointer", sameTab);
-    setEntry(crypto.randomUUID());
+    window.setTimeout(() => setEntry(crypto.randomUUID()), 0);
   }
   return (
     <a
       href={link.href}
+      aria-label={aria}
+      className={
+        offer
+          ? "od:inline-flex od:items-center od:gap-1 od:rounded-full od:bg-violet-700 od:py-1 od:pr-1 od:pl-2 od:text-xs od:font-semibold od:text-white"
+          : undefined
+      }
       onClick={follow}
       onAuxClick={follow}
       target={link.detached ? "_blank" : undefined}
       rel={link.detached ? "noopener noreferrer" : undefined}
     >
-      Pricing
+      {label}
+      {offer && (
+        <span
+          lang="en"
+          aria-hidden="true"
+          className="od:rounded-full od:bg-lime-300 od:px-1.5 od:text-violet-950"
+        >
+          -60%
+        </span>
+      )}
     </a>
   );
 }
@@ -88,7 +131,7 @@ export function GameBilling({
   pricing: string | undefined;
 }) {
   const { t } = useShellLanguage();
-  const { openCampaignCheckout, session } = useShell();
+  const { openCampaignCheckout, session, links } = useShell();
   const guestPricing = useSyncExternalStore(session.subscribe, game.guestPricing);
   const state = useSyncExternalStore(game.subscribe, game.snapshot);
   const [opening, setOpening] = useState(false);
@@ -112,7 +155,9 @@ export function GameBilling({
   return (
     <>
       <Plan summary={state.billing} />
-      {game.standalone && pricing === gameSubscription && <StandalonePricing />}
+      {game.standalone && pricing === gameSubscription && links.gamePricing === "/pricing" && (
+        <StandalonePricing summary={state.billing} />
+      )}
       {enabled && (
         <button type="button" disabled={opening} onClick={() => void open()}>
           {opening ? t("Loading…") : "Pricing"}

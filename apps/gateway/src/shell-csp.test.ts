@@ -122,7 +122,7 @@ it.each(["production", "lane", "overlay"])(
     const published = { products: [{ name: "game" }] };
     const read = gameReader(
       site === "production"
-        ? productionGameRegistry(published, "paired")
+        ? productionGameRegistry(published, { productionGame: "paired" })
         : separateGame(published, { ...motionMount, testOverlay: site === "overlay" }),
     );
     const covers = "https://r.open-design.ai";

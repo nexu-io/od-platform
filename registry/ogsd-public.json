@@ -2,5 +2,10 @@
   "origin": "https://opengame-ogsd.powerformer.net",
   "base": "/studios/game",
   "api": "/api/game",
-  "dual": "/motion/_shell/game"
+  "dual": "/motion/_shell/game",
+  "pricing": {
+    "trackingProduct": "opengame",
+    "landingStorageKey": "openmotion:tracking:landing_attribution",
+    "placement": "gui__studio__header__all"
+  }
 }
