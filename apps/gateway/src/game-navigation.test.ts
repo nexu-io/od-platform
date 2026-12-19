@@ -147,7 +147,9 @@ it("cancels the header deadline before streaming a long document", async () => {
 });
 
 it.each([
-  ["GET", { ...navigation, accept: "text/event-stream" }],
+  ["GET", { ...navigation, accept: "text/html, text/event-stream" }],
+  ["GET", { ...navigation, accept: "application/zip" }],
+  ["GET", { ...navigation, range: "bytes=0-99" }],
   ["GET", { ...navigation, "sec-fetch-dest": "iframe" }],
   ["GET", { ...navigation, "sec-fetch-mode": "cors" }],
   ["POST", navigation],
@@ -166,5 +168,37 @@ it.each([
   upstream.end("still open");
   const [response] = (await received) as [IncomingMessage];
   expect(await text(response)).toBe("still open");
+  expect(console.warn).not.toHaveBeenCalled();
+});
+
+it.each([
+  "/cloud-api/super-agent/chats/test/export",
+  "/api/game/games/g1/export?format=zip",
+  "/motion-api/exports/j/view",
+  "/api/game/super-agent/uploads/u1",
+  "/files/package.zip",
+  "/exports/job/download",
+  "/file?download=1",
+  "/file?raw=1",
+])("does not replay a slow Firefox download marked as a document at %s", async (path) => {
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  using site = await productionFixture(forwarding, undefined, (_request, response) => {
+    calls++;
+    setTimeout(() => {
+      response
+        .writeHead(200, { "content-disposition": 'attachment; filename="game.zip"' })
+        .end("zip");
+    }, 6_100);
+    started.resolve();
+  });
+  const result = site.read(path, {
+    ...navigation,
+    accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  });
+  await started.promise;
+  await vi.advanceTimersByTimeAsync(6_100);
+  await expect(result).resolves.toMatchObject({ status: 200, body: "zip" });
+  expect(calls).toBe(1);
   expect(console.warn).not.toHaveBeenCalled();
 });

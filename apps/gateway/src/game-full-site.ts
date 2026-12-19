@@ -142,14 +142,26 @@ function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip
   return headers;
 }
 
-function documentNavigation({ method, headers }: IncomingMessage) {
+function documentNavigation({ method, headers, url }: IncomingMessage, origin: URL) {
+  if (
+    (method !== "GET" && method !== "HEAD") ||
+    headers["sec-fetch-dest"] !== "document" ||
+    headers["sec-fetch-mode"] !== "navigate" ||
+    !acceptsHtml(headers.accept) ||
+    headers.accept?.toLowerCase().includes("text/event-stream") ||
+    headers.range !== undefined ||
+    headers["transfer-encoding"] !== undefined ||
+    (headers["content-length"] ?? "0") !== "0"
+  )
+    return false;
+  // Firefox sends document navigation headers even for <a download> exports.
+  const target = url && URL.parse(url, origin);
   return (
-    (method === "GET" || method === "HEAD") &&
-    headers["sec-fetch-dest"] === "document" &&
-    headers["sec-fetch-mode"] === "navigate" &&
-    !headers.accept?.toLowerCase().includes("text/event-stream") &&
-    headers["transfer-encoding"] === undefined &&
-    (headers["content-length"] ?? "0") === "0"
+    !!target &&
+    target.origin === origin.origin &&
+    !/\/(?:(?:[\w-]+-)?api|exports?|downloads?)(?:\/|$)|\.zip$/iu.test(target.pathname) &&
+    !target.searchParams.has("download") &&
+    !target.searchParams.has("raw")
   );
 }
 
@@ -231,7 +243,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       response.writeHead(400).end();
       return;
     }
-    const navigation = !head && documentNavigation(request);
+    const navigation = !head && documentNavigation(request, origin);
     const options = {
       path: request.url,
       method: request.method,
