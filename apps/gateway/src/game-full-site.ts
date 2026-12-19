@@ -1,12 +1,13 @@
 import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
+  Agent as HttpAgent,
   request as httpRequest,
   ServerResponse,
   type IncomingMessage,
   type OutgoingHttpHeaders,
 } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { readGameFullSite } from "./env.ts";
@@ -208,6 +209,29 @@ function gameHeaders(
   return headers;
 }
 
+function documentNavigation({ method, headers, url }: IncomingMessage, origin: URL) {
+  if (
+    (method !== "GET" && method !== "HEAD") ||
+    headers["sec-fetch-dest"] !== "document" ||
+    headers["sec-fetch-mode"] !== "navigate" ||
+    !acceptsHtml(headers.accept) ||
+    headers.accept?.toLowerCase().includes("text/event-stream") ||
+    headers.range !== undefined ||
+    headers["transfer-encoding"] !== undefined ||
+    (headers["content-length"] ?? "0") !== "0"
+  )
+    return false;
+  // Firefox sends document navigation headers even for <a download> exports.
+  const target = url && URL.parse(url, origin);
+  return (
+    !!target &&
+    target.origin === origin.origin &&
+    !/\/(?:(?:[\w-]+-)?api|exports?|downloads?)(?:\/|$)|\.zip$/iu.test(target.pathname) &&
+    !target.searchParams.has("download") &&
+    !target.searchParams.has("raw")
+  );
+}
+
 function tunnel(
   client: Socket,
   head: Buffer,
@@ -264,6 +288,8 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   const origin = new URL(studio ? studio.publicOrigin : mount.exitOrigin);
   const secure = upstream.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
+  // Retire free sockets before Game's five-second cutoff even without a Keep-Alive hint.
+  const agent = new (secure ? HttpsAgent : HttpAgent)({ keepAlive: true, timeout: 3_000 });
   const hostname = upstream.hostname.replace(/^\[|\]$/gu, "");
   const sockets = new Set<Socket>();
   let forced = false;
@@ -286,15 +312,17 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       response.writeHead(studio ? 403 : 400).end();
       return;
     }
-    const outbound = send(upstream, {
+    // Studio auth navigations can redeem one-time codes before sending response headers.
+    const auth = studio && /^\/studio\/auth(?:[/?]|$)/u.test(request.url ?? "");
+    const navigation = !head && !auth && documentNavigation(request, origin);
+    const options = {
       path: request.url,
       method: request.method,
       headers: gameHeaders(request, origin, !!head, ip, studio ? studio.host : undefined),
-      ...(head && { agent: false }),
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
-    });
+    };
     let reply: IncomingMessage | null = null;
-    const observation = new GameForwardObservation();
+    let observation = new GameForwardObservation();
     const observed = noteGameForward(response, null, observation);
     function record() {
       if (observed) return;
@@ -327,38 +355,78 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       if (client.destroyed || response.destroyed) downstreamClosed();
       else observation.fail("upstream_error");
     }
-    function fail() {
+    function fail(timedOut = false) {
       upstreamError();
       if (closed || failed || response.destroyed || response.writableEnded) return;
       failed = true;
       if (response.headersSent) response.destroy();
+      else if (timedOut) response.writeHead(504).end("Gateway Timeout");
       else response.writeHead(502).end("Bad Gateway");
     }
-    function timeout(message: string) {
-      upstreamError();
-      outbound.destroy(new Error(message));
+
+    function startAttempt(retry: boolean) {
+      const attempt = send(upstream, { ...options, agent: head || retry ? false : agent });
+      const progress = observation;
+      function interrupted(reason: "connect_timeout" | "headers_timeout" | "reset") {
+        if (attempt !== outbound || closed || failed || reply) return;
+        attempt.destroy();
+        if (client.destroyed || response.destroyed || !client.writable || forced) return;
+        progress.fail("upstream_error");
+        const retrying = navigation && !retry;
+        if (navigation)
+          console.warn(
+            JSON.stringify({
+              event: "game_document_interrupted",
+              reason,
+              retrying,
+              ...progress.fields(),
+            }),
+          );
+        if (!retrying) {
+          fail(navigation && reason !== "reset");
+          return;
+        }
+        observation = new GameForwardObservation();
+        noteGameForward(response, null, observation);
+        outbound = startAttempt(true);
+        outbound.end();
+      }
+      let deadline = setTimeout(() => interrupted("connect_timeout"), navigation ? 2_000 : 10_000);
+      attempt.once("finish", () => progress.finishUpload());
+      attempt.once("socket", (socket) => {
+        progress.assigned(attempt.reusedSocket);
+        const connected = () => {
+          clearTimeout(deadline);
+          if (attempt.destroyed || reply) return;
+          progress.connect();
+          if (navigation) deadline = setTimeout(() => interrupted("headers_timeout"), 5_000);
+        };
+        if (socket.connecting) socket.once(secure ? "secureConnect" : "connect", connected);
+        else connected();
+      });
+      attempt.once("close", () => clearTimeout(deadline));
+      attempt.setTimeout(idleMs, () => attempt.destroy(new Error("Game idle timeout")));
+      attempt.on("error", (error: NodeJS.ErrnoException) => {
+        if (attempt !== outbound) return;
+        if (navigation && attempt.reusedSocket && !reply && error.code === "ECONNRESET")
+          interrupted("reset");
+        else fail();
+      });
+      attempt.once("response", (incoming) => {
+        clearTimeout(deadline);
+        if (attempt !== outbound) incoming.destroy();
+        else receive(incoming);
+      });
+      return attempt;
     }
-    const connectTimer = setTimeout(() => timeout("Game connect timeout"), 10_000);
-    outbound.once("finish", () => observation.finishUpload());
-    outbound.once("socket", (socket) => {
-      observation.assigned(outbound.reusedSocket);
-      const connected = () => {
-        clearTimeout(connectTimer);
-        observation.connect();
-      };
-      if (socket.connecting) socket.once(secure ? "secureConnect" : "connect", connected);
-      else connected();
-    });
-    outbound.once("close", () => clearTimeout(connectTimer));
-    outbound.setTimeout(idleMs, () => timeout("Game idle timeout"));
-    outbound.on("error", fail);
+    let outbound = startAttempt(false);
     request.on("error", () => {
       downstreamClosed();
       outbound.destroy();
     });
     response.on("error", () => response.destroy());
     response.once("close", cleanup);
-    outbound.once("response", (incoming) => {
+    function receive(incoming: IncomingMessage) {
       incoming.on("error", () => {
         upstreamError();
         response.destroy();
@@ -374,7 +442,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming, isolate));
       response.flushHeaders();
       incoming.pipe(response);
-    });
+    }
     if (head) {
       const disconnect = () => client.destroy();
       client.once("end", disconnect);
@@ -394,11 +462,13 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
         tunnel(client, head, peer, incoming, data, isolate);
       });
       outbound.end();
+    } else if (navigation) {
+      request.resume();
+      outbound.end();
     } else request.pipe(outbound);
   }
 
   return {
-    idleMs,
     handle(request: IncomingMessage, response: ServerResponse) {
       if (!studio && production?.studio && request.headers.host === production.studio.host)
         return false;
@@ -454,6 +524,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     },
     close() {
       forced = true;
+      agent.destroy();
       for (const client of sockets) client.destroy();
     },
   };

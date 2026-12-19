@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -354,3 +354,36 @@ it("preserves encoded project file writes and reads on the original request targ
     }
   }
 });
+
+it.each(["callback", "legacy-handoff/start", "legacy-handoff/complete"])(
+  "does not replay a slow Studio auth navigation to %s",
+  async (endpoint) => {
+    const target = "/studio/auth/" + endpoint + "?state=fixture";
+    const pending = Promise.withResolvers<ServerResponse>();
+    let attempts = 0;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      using gateway = await productionFixture(
+        flags,
+        options,
+        (_, response) => {
+          attempts++;
+          pending.resolve(response);
+        },
+        chain,
+      );
+      const result = gateway.read(target, {
+        ...router(target),
+        "sec-fetch-dest": "document",
+        "sec-fetch-mode": "navigate",
+      });
+      const upstream = await pending.promise;
+      vi.advanceTimersByTime(6100);
+      upstream.writeHead(302, { location: "/studio/" }).end();
+      expect((await result).status).toBe(302);
+      expect(attempts).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
