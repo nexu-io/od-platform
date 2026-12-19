@@ -305,23 +305,52 @@ it.each([true, false])("never retries a reset on a fresh socket (warm pool: %s)"
   expect(calls).toBe(warm ? 2 : 1);
 });
 
-it.each(["GET", "HEAD", "POST"])("does not replay a %s with a body on reset", async (method) => {
-  let calls = 0;
-  using site = await productionFixture(forwarding, undefined, (request, response) => {
-    if (request.url === "/warm") return response.end("ok");
-    calls++;
-    request.socket.destroy();
-  });
-  await site.read("/warm");
-  const request = site.start("/", { ...navigation, "content-length": "1" }, method);
-  const received = once(request, "response");
-  request.end("x");
-  const [response] = (await received) as [IncomingMessage];
-  expect(response.statusCode).toBe(502);
-  await text(response);
-  expect(calls).toBe(1);
-  expect(console.warn).not.toHaveBeenCalled();
-});
+it.each([
+  ["GET", "/file?download=1", {}, ""],
+  ["GET", "/file?raw=1", {}, ""],
+  ["GET", "/exports/job", {}, ""],
+  ["GET", "/files/package.zip", {}, ""],
+  ["GET", "/cloud-api/super-agent/chats/test/export", {}, ""],
+  ["GET", "/api/game/games/g1", {}, ""],
+  ["GET", "/", { range: "bytes=0-99" }, ""],
+  ["GET", "/", { accept: "text/html, text/event-stream" }, ""],
+  ["GET", "/", { accept: "text/event-stream" }, ""],
+  ["GET", "/", { "transfer-encoding": "chunked" }, "chunk"],
+  ["GET", "/", { "content-length": "1" }, "x"],
+  ["HEAD", "/", { "content-length": "1" }, "x"],
+  ["POST", "/", { "content-length": "1" }, "x"],
+] as const)(
+  "does not replay %s %s %o on a reused socket reset",
+  async (method, path, headers, body) => {
+    let warm: Socket | undefined;
+    const target = Promise.withResolvers<IncomingMessage>();
+    let calls = 0;
+    using site = await productionFixture(forwarding, undefined, (request, response) => {
+      if (request.url === "/warm") {
+        warm = request.socket;
+        return response.end("ok");
+      }
+      if (++calls === 1) target.resolve(request);
+      else response.end("unexpected retry");
+    });
+    await site.read("/warm");
+    const request = site.start(path, { ...navigation, ...headers }, method);
+    const received = once(request, "response");
+    request.end(body);
+    const upstream = await target.promise;
+    expect(upstream.socket).toBe(warm);
+    expect(upstream.url).toBe(path);
+    expect(upstream.headers).toMatchObject(headers);
+    expect(await text(upstream)).toBe(body);
+    upstream.socket.resetAndDestroy();
+    const [response] = (await received) as [IncomingMessage];
+    expect(response.statusCode).toBe(502);
+    await text(response);
+    expect(calls).toBe(1);
+    expect(site.metrics.render()).not.toContain("od_game_document_retry_delay_seconds");
+    expect(console.warn).not.toHaveBeenCalled();
+  },
+);
 
 it("never retries after forwarding response headers on a reused socket", async () => {
   const started = Promise.withResolvers<ServerResponse>();

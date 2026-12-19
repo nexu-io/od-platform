@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { expectNotReloaded, liveMounts, markPage, productRoot, shellNav } from "./helpers.ts";
 
@@ -331,18 +330,16 @@ test("an unknown shell URL shows a 404 with a link back to the registry home", a
 });
 
 test("retries a slow registry before routing a product deep link", async ({ page }) => {
+  const retry = Promise.withResolvers<void>();
   let registryRequests = 0;
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/__od/registry") registryRequests++;
+  await page.route("**/__od/registry", async (route) => {
+    if (++registryRequests === 1) {
+      await retry.promise;
+      return route.abort();
+    }
+    retry.resolve();
+    await route.continue();
   });
-  await page.route(
-    "**/__od/registry",
-    async (route) => {
-      await delay(5_500);
-      await route.continue();
-    },
-    { times: 1 },
-  );
   await page.goto("/alpha/explore");
   await expect(page.getByRole("heading", { name: "Alpha explore" })).toBeVisible({
     timeout: 10_000,
