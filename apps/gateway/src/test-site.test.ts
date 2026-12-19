@@ -972,7 +972,11 @@ it.each([
       "/studio/editor/demo",
     );
     expect((await redirect("/studio/", studioOrigin + "/editor/demo")).status).toBe(502);
-    expect(warn).toHaveBeenCalledTimes(8);
+    const rejections = warn.mock.calls.filter(([entry]) =>
+      String(entry).includes("studio_redirect_rejected"),
+    );
+    expect(rejections).toHaveLength(8);
+    expect(JSON.stringify(rejections)).not.toMatch(/https:|signature|state=|ticket=/u);
     const media = (path: string, location: string) => {
       send.mockResolvedValueOnce(Response.json(verified));
       return redirect(studioMotion.serviceBase + path, location);
