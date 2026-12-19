@@ -158,18 +158,40 @@ Production, OGSD and fixed Test share the [file routes](../apps/gateway/src/game
 Each mount keeps its session checks. Both prefixes target Game. Only external
 covers and the existing raster play images allow guests. Game checks object access.
 
-| Prefix      | Method    | Path                                                       | Expected response                                                                                       |
-| ----------- | --------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| /motion-api | GET, HEAD | /assets/:uuid/versions/:uuid/file                          | Image, audio, video or binary glTF, including downloads                                                 |
-| /cloud-api  | GET       | /games/:id/trailer/video or /games/:id/trailer/clips/:clip | MP4                                                                                                     |
-| /cloud-api  | GET       | /super-agent/uploads/:id                                   | Attachment, with no query or only `download=1`                                                          |
-| /cloud-api  | GET       | /super-agent/file-content                                  | Workspace file with exactly one `raw=1`                                                                 |
-| /cloud-api  | GET       | /games/:id/play/:path                                      | Raster image or authenticated fetch with `Sec-Fetch-Dest: empty`. Pinned raster images also accept HEAD |
-| /cloud-api  | GET       | /games/external-cover/:id                                  | Image                                                                                                   |
-| /motion-api | GET       | /brand-kits/:id/files/:name                                | `preview.mp4`, `poster.png` or `package.zip` with the corresponding type                                |
-| /motion-api | GET       | /exports/:jobId/view or /exports/:jobId/download           | 302 to the configured Game storage origin only                                                          |
+| Prefix      | Method    | Path                                                       | Expected response                                                                                      |
+| ----------- | --------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| /motion-api | GET, HEAD | /assets/:uuid/versions/:uuid/file                          | Image, audio, video or binary glTF, including downloads                                                |
+| /cloud-api  | GET       | /games/:id/trailer/video or /games/:id/trailer/clips/:clip | MP4                                                                                                    |
+| /cloud-api  | GET       | /super-agent/uploads/:id                                   | Attachment, with no query or only `download=1`                                                         |
+| /cloud-api  | GET       | /super-agent/file-content                                  | Workspace file with exactly one `raw=1`                                                                |
+| /cloud-api  | GET       | /games/:id/play/:path                                      | Raster image or authenticated fetch with `Sec-Fetch-Dest: empty`. Pinned publications also accept HEAD |
+| /cloud-api  | GET       | /games/external-cover/:id                                  | External feed ID, WebP, AVIF, PNG, JPEG or GIF only                                                    |
+| /cloud-api  | GET       | /super-agent/chats/:uuid/export                            | Authenticated ZIP download, HTTP 200, no query                                                         |
+| /motion-api | GET       | /brand-kits/:id/files/:name                                | `preview.mp4`, `poster.png` or `package.zip` with the corresponding type                               |
+| /motion-api | GET       | /exports/:jobId/view or /exports/:jobId/download           | 302 to the configured Game storage origin only                                                         |
 
 The gateway streams validated bytes with a sandbox, nosniff and private no-store
 caching. Text, JavaScript and XML source is returned as plain text. Interactive
 previews use the isolated origin. Range and conditional headers apply only to the
 file request. Keep object names, query parameters and redirect targets out of logs.
+
+The code tab and local package builders (CrazyGames, OpenPaaS, Douyin Mini Game
+and manual TapTap packages) read play files with the original query, including
+`r` and `revision`. For a GET of `play/index.html?revision=…`, Game can authorize
+the entry and return a 302 to its revision-specific path. The gateway requests
+that exact file once from the same Game service, with the same verified session.
+A different project, revision, file, query or further redirect fails closed.
+The browser receives the file bytes under the existing source restrictions.
+
+For authenticated play reads, encode each filename segment with
+`encodeURIComponent`. Unicode, punctuation and internal spaces are allowed.
+The decoded relative path is limited to 240 UTF-16 code units. Hidden segments,
+outer whitespace, control characters, encoded separators and double escapes
+are rejected. The public raster route keeps its original ASCII filename set.
+Shelf files can supply XML, JavaScript, TypeScript or YAML content types for
+the corresponding source extensions. The browser receives those as plain text.
+
+A chat download link uses the Game session cookie without SDK identity headers.
+Game checks `projects:read` and chat access before returning the ZIP. The gateway
+preserves the attachment name and length and rejects redirects. An unavailable
+external cover keeps its upstream 404.
