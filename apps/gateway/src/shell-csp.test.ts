@@ -248,6 +248,15 @@ it.each([
     expect(policy).toContain(
       `connect-src 'self' ${files} https://tracert-analytics.com/t/events https://api.github.com/repos/nexu-io/openmotion`,
     );
+    const external = directives
+      .find((value) => value.startsWith("script-src-elem "))
+      ?.split(" ")
+      .filter((part) => part.startsWith("https:"));
+    expect(external).toHaveLength(2);
+    for (const url of external ?? []) {
+      expect(url.startsWith(files)).toBe(true);
+      expect(url.slice(files.length)).toMatch(/^[a-f0-9]{64}$/u);
+    }
     for (const kind of ["script", "style"]) {
       const directive = directives.find((value) => value.startsWith(kind + "-src-elem "));
       expect(directive).toContain(`'self' ${nonce} ${files}`);

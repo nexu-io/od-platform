@@ -92,6 +92,33 @@ Connections include the Tracert events endpoint and the OpenMotion GitHub
 repository endpoint used for the star count. Storage and preview settings
 still apply independently.
 
+External guide scripts are limited to two exact content-addressed paths in
+`registry/motion-csp.json`. Never grant script access to the entire files directory.
+The first inline hash covers the catalog HTML's `data-motion-escape-bridge`.
+Verify the source document, both external scripts and that inline hash locally
+from the repository root with Node. This reads public files without executing them.
+
+```js
+import { createHash } from "node:crypto";
+import policy from "./registry/motion-csp.json" with { type: "json" };
+import assert from "node:assert/strict";
+
+async function read(file) {
+  const response = await fetch(policy.guideFiles + file, { redirect: "error" });
+  assert(response.ok);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), file);
+  return bytes.toString();
+}
+const html = await read("4ca1de84c4347f5a12d58fc351105d9285431a260709b2b30a988d619523ea57");
+for (const file of policy.guideScriptFiles) {
+  assert(html.includes(`<script src="${policy.guideFiles}${file}"`));
+  await read(file);
+}
+const bridge = html.split("<script data-motion-escape-bridge>")[1].split("</script>")[0];
+assert.equal(createHash("sha256").update(bridge).digest("base64"), policy.guideScriptHashes[0]);
+```
+
 The guide's blob and srcdoc frames inherit the document policy. They set a
 resource base and per-template style attributes. Only style attributes permit
 inline values. The guide's fixed inline elements use SHA-256 hashes. When

@@ -40,12 +40,15 @@ export function withGameOrigins(
 }
 
 const { guideFiles, guideScriptHashes, guideStyleHash } = motion;
-const guideScripts = guideScriptHashes.map((hash) => `'sha256-${hash}'`).join(" ");
+const guideScripts = [
+  ...motion.guideScriptFiles.map((file) => guideFiles + file),
+  ...guideScriptHashes.map((hash) => `'sha256-${hash}'`),
+].join(" ");
 
 function motionSources(source: string, identity: string) {
   return [
     `base-uri ${guideFiles}`,
-    `script-src-elem ${source} ${guideFiles} ${guideScripts}`,
+    `script-src-elem ${source} ${guideScripts}`,
     `style-src-elem ${source} ${guideFiles} 'sha256-${guideStyleHash}'`,
     "style-src-attr 'unsafe-inline'",
     `connect-src 'self' ${guideFiles} ${motion.events} ${motion.repository}`,

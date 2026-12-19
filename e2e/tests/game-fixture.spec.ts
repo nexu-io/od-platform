@@ -1,3 +1,5 @@
+import { shellCsp } from "../../apps/gateway/src/shell-csp.ts";
+import motionCsp from "../../registry/motion-csp.json" with { type: "json" };
 import { readFile } from "node:fs/promises";
 import { renderDocument } from "../../apps/gateway/src/document-startup.ts";
 import { separateGame } from "../../apps/gateway/src/ogsd.ts";
@@ -466,3 +468,48 @@ for (const flow of ["silent", "popup", "isolated popup"] as const) {
     expect(attempts).toBe(1);
   });
 }
+
+test("mounted Motion reports an unknown top-level guide script in the same directory", async ({
+  page,
+  context,
+}) => {
+  const url = overlayOrigin + "/motion";
+  const unknown = motionCsp.guideFiles + "0".repeat(64);
+  const scripts = [
+    motionCsp.guideFiles + "5b10e3a479496b83da5c610e6d092af3e12ee0e4df48039019ab78db7448ee8f",
+    motionCsp.guideFiles + "0847bd737ad2976330ec3f6e456fbee0512ffa1519e1112f0a069662638b7c39",
+    unknown,
+  ];
+  const policy = shellCsp(false, overlayOrigin).policy;
+  await context.setOffline(true);
+  await page.route("**/*", (route) => {
+    if (route.request().url() === url)
+      return route.fulfill({
+        headers: { "Content-Security-Policy-Report-Only": policy },
+        contentType: "text/html",
+        body: "<body></body>",
+      });
+    return route.fulfill({
+      contentType: "text/javascript",
+      body: "document.body.dataset.ran = (document.body.dataset.ran || '') + '1'",
+    });
+  });
+  await page.goto(url);
+  await page.evaluate(async (sources) => {
+    document.addEventListener("securitypolicyviolation", (event) => {
+      const item = document.createElement("output");
+      item.textContent = [event.disposition, event.effectiveDirective, event.blockedURI].join(" ");
+      document.body.append(item);
+    });
+    for (const src of sources) {
+      await new Promise<void>((resolve) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.addEventListener("load", () => resolve(), { once: true });
+        document.head.append(script);
+      });
+    }
+  }, scripts);
+  await expect(page.locator("output")).toHaveText(["report script-src-elem " + unknown]);
+  await expect(page.locator("body")).toHaveAttribute("data-ran", "111");
+});
