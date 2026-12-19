@@ -881,6 +881,9 @@ it.each([
   [play + "app.js", "text/html"],
   [play + "index.html", "application/javascript"],
   [play + "x.bin", "text/html"],
+  [play + "x.jsx", "application/xml"],
+  [play + "x.xml", "application/javascript"],
+  [play + "x.ts", "application/zip"],
   [play + "movie.mp4", "image/png"],
   [raw + "x.glb", "text/html"],
   [raw + "x.png", "application/json"],
@@ -1211,4 +1214,78 @@ it.each([chatZip, cover])("only dispatches GET on %s", async (path) => {
   for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     expect((await request(path, method)).status).toBe(404);
   expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["my game.js", "application/javascript"],
+  ["目录 一/小游戏.ts", "text/typescript"],
+  ["组件/按钮 (2).jsx", "application/javascript"],
+  ["component.jsx", "application/javascript"],
+  ["scene.xml", "application/xml"],
+  ["100% ready/file+name.yml", "application/x-yaml"],
+  ["scenes/café & 水.xml", "application/xml"],
+  ["meta/⭐️.yaml", "application/yaml"],
+  ["src/main.tsx", "application/typescript"],
+  ["shaders/main.wgsl", "application/octet-stream"],
+  ["a".repeat(237) + ".js", "text/javascript"],
+])("reads the encoded Game filename %s with its shelf MIME %s", async (name, type) => {
+  const file = name.split("/").map(encodeURIComponent).join("/");
+  const path = play + file + "?r=5&revision=a%3A1";
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { "content-type": type + "; charset=utf-8" } }),
+  );
+  expect(gameFullSiteRoute(path, mount)).toBe("studio");
+  const response = await request(path, "GET", sourceHeaders);
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(response.headers.get("content-type")).toBe(
+    type === "application/octet-stream" ? type : "text/plain; charset=utf-8",
+  );
+  expect(await response.bytes()).toEqual(bytes);
+  expect(send.mock.lastCall?.[0].url).toBe(laneGame.service + path.replace(ogsdApi, "/cloud-api"));
+});
+
+it("rejects ambiguous Game filename segments without forwarding", async () => {
+  const { request, send } = fixture();
+  for (const path of [
+    "x%00y.js",
+    "x%0Ay.js",
+    "x%7Fy.js",
+    "x%C2%85y.js",
+    "a%3Ab.js",
+    "x%2Fy.js",
+    "x%5Cy.js",
+    "%252e%252e/x.js",
+    "x%252Fy.js",
+    "x%23y.js",
+    "x%3Fy.js",
+    "a/%20b.js",
+    "a%E3%80%80/b.js",
+    "%FF.js",
+    "%E0%A4.js",
+    "%2ehidden/a.js",
+    "a".repeat(238) + ".js",
+    "~t/bad%20token/index.html",
+  ])
+    expect((await request(play + path, "GET", sourceHeaders)).status).toBe(404);
+  for (const dest of ["document", "iframe", "script", "worker"])
+    expect(
+      (await request(play + "my%20game.jsx", "GET", { ...access, "sec-fetch-dest": dest })).status,
+    ).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("keeps new Game filenames private even for raster fetches", async () => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { "content-type": "image/png" } }),
+  );
+  const path = play + "my%20sprite.png";
+  expect((await request(path, "GET", { "sec-fetch-dest": "empty" })).status).toBe(401);
+  expect((await request(path, "GET", { "sec-fetch-dest": "image" })).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  const response = await request(path, "GET", sourceHeaders);
+  expect(response.status).toBe(200);
+  expect(await response.bytes()).toEqual(bytes);
 });

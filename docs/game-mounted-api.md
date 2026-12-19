@@ -183,6 +183,14 @@ that exact file once from the same Game service, with the same verified session.
 A different project, revision, file, query or further redirect fails closed.
 The browser receives the file bytes under the existing source restrictions.
 
+For authenticated play reads, encode each filename segment with
+`encodeURIComponent`. Unicode, punctuation and internal spaces are allowed.
+The decoded relative path is limited to 240 UTF-16 code units. Hidden segments,
+outer whitespace, control characters, encoded separators and double escapes
+are rejected. The public raster route keeps its original ASCII filename set.
+Shelf files can supply XML, JavaScript, TypeScript or YAML content types for
+the corresponding source extensions. The browser receives those as plain text.
+
 A chat download link uses the Game session cookie without SDK identity headers.
 Game checks `projects:read` and chat access before returning the ZIP. The gateway
 preserves the attachment name and length and rejects redirects. An unavailable

@@ -785,6 +785,7 @@ it("serves Game source, downloads and covers through the active shared site", as
   const input = options(dir.path, await documentHost(dir.path));
   const files = [
     ["/games/demo/play/index.html?r=1", "text/html", "empty"],
+    ["/games/demo/play/%E6%B8%B8%E6%88%8F/my%20game.jsx?r=1", "application/javascript", "empty"],
     [
       "/super-agent/chats/ba630373-140d-4b5a-b314-0730212276a0/export",
       "application/zip",
@@ -812,5 +813,7 @@ it("serves Game source, downloads and covers through the active shared site", as
     expect(send.mock.lastCall?.[0].headers.get("cookie")).toBe(guest ? null : "om_session=game");
   }
   expect((await site.read("/api/game/model-catalog/open", {}, "POST")).status).toBe(404);
-  expect(send).toHaveBeenCalledTimes(5);
+  expect(send).toHaveBeenCalledTimes(
+    files.length + files.filter(([, , dest]) => dest !== "image").length,
+  );
 });
