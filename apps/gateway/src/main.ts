@@ -292,7 +292,7 @@ const server = createServer(httpTimeouts, (request, response) => {
   return handleRequest(request, response);
 });
 
-site?.attach(server);
+if (site) server.on("upgrade", site.upgrade);
 
 process.on("SIGTERM", () => {
   if (shuttingDown) return;

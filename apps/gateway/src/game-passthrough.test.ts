@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { ClientRequest, maxHeaderSize, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
+import { gzipSync } from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
 import { productionFixture, siteUpstream } from "../../../scripts/lib/production-site-fixture.ts";
 import { productionOrigin } from "../../../registry/production-site.ts";
@@ -37,11 +38,17 @@ it("passes long raw paths and queries to the same handler as a direct request", 
   expect((await mounted.read(long)).status).toBe(414);
 });
 
-it("fits the last target accepted by a direct listener behind the ALB", async () => {
+it.each([
+  ["GET", { accept: "text/html" }],
+  ["HEAD", { accept: "text/html" }],
+  ["GET", { accept: "text/event-stream" }],
+  ["GET", upgrade],
+] as const)("matches the direct boundary with %s %j", async (method, extra) => {
   const headers = {
     "x-forwarded-proto": "https",
     "x-forwarded-port": "443",
     cookie: "session=" + "x".repeat(512),
+    ...extra,
   };
   using game = await siteUpstream((req, res) =>
     res.end(
@@ -54,51 +61,52 @@ it("fits the last target accepted by a direct listener behind the ALB", async ()
     ),
   );
   using site = await productionFixture(onlySite, undefined, game);
+  const direct = (size: number) => game.directRead(host, "/".padEnd(size, "a"), headers, method);
   let low = 8192;
   let high = maxHeaderSize;
   while (high - low > 1) {
     const size = Math.floor((low + high) / 2);
-    if ((await game.directRead(host, "/".padEnd(size, "a"), headers)).status === 200) low = size;
+    if ((await direct(size)).status === 200) low = size;
     else high = size;
   }
-  const target = "/".padEnd(low, "a");
-  const direct = await game.directRead(host, target, headers);
-  const via = await site.read(target, headers);
-  expect(direct.status).toBe(200);
-  expect(via.status).toBe(direct.status);
-  expect(via.body).toBe(direct.body);
-  expect((await site.read(target + "a", headers)).status).toBe(431);
-});
-
-it("keeps Node's overflow status and supplies a readable error for HTTP and upgrades", async () => {
-  using game = await siteUpstream((_, res) => res.end());
-  using site = await productionFixture(onlySite, undefined, game);
-  const path = "/".padEnd(16 * 1024, "a");
-  const direct = await game.directRead(host, path);
-  expect(direct.status).toBe(431);
-  for (const headers of [{}, upgrade]) {
-    const result = await site.read(path, headers);
-    expect(result.status).toBe(direct.status);
-    expect(result.body).toBe("Request Header Fields Too Large");
+  for (const size of [8192, 8193, low - 1, low, high, 16 * 1024]) {
+    const original = await direct(size);
+    const via = await site.read("/".padEnd(size, "a"), headers, method);
+    expect(original.status).toBe(size <= low ? 200 : 431);
+    expect(via.status).toBe(original.status);
+    expect(via.body).toBe(original.body);
+    expect(via.headers["content-type"]).toBe(original.headers["content-type"]);
   }
 });
 
 it.each([414, 431])(
-  "retains Game's %i body and supplies a fallback only when empty",
+  "preserves empty and nonempty %i replies, including refused upgrades",
   async (status) => {
-    using site = await productionFixture(onlySite, undefined, (req, res) => {
-      res.writeHead(status, { "Content-Type": "text/html" });
-      if (req.url === "/full") res.write("<p>Game</p>");
-      res.end();
+    using game = await siteUpstream((req, res) => {
+      const body = req.url === "/full" ? "<p>Game</p>" : "";
+      res
+        .writeHead(status, {
+          "Content-Type": "text/html",
+          "Content-Length": body.length,
+          "Content-Encoding": "identity",
+        })
+        .end(body);
     });
-    const full = await site.read("/full");
-    expect(full.status).toBe(status);
-    expect(full.body).toBe("<p>Game</p>");
-    expect(full.headers["content-type"]).toBe("text/html");
-    const empty = await site.read("/empty");
-    expect(empty.status).toBe(status);
-    expect(empty.body.length).toBeGreaterThan(0);
-    expect((await site.read("/empty", {}, "HEAD")).body).toBe("");
+    using site = await productionFixture(onlySite, undefined, game);
+    for (const path of ["/empty", "/full"]) {
+      for (const [method, headers] of [
+        ["GET", {}],
+        ["HEAD", {}],
+        ["GET", upgrade],
+      ] as const) {
+        const original = await game.directRead(host, path, headers, method);
+        const via = await site.read(path, headers, method);
+        expect(via.status).toBe(original.status);
+        expect(via.body).toBe(original.body);
+        for (const key of ["content-type", "content-length", "content-encoding"])
+          expect(via.headers[key]).toBe(original.headers[key]);
+      }
+    }
   },
 );
 
@@ -135,22 +143,56 @@ it("propagates backpressure from a slow reader during a 50 MiB upload", async ()
   expect(ahead).toBeLessThan(size / 2);
 }, 15000);
 
-it("returns an upstream upload rejection before the client starts sending the body", async () => {
-  using site = await productionFixture(onlySite, undefined, (_, res) => {
-    res.writeHead(413, { "content-type": "application/json" }).end('{"error":"too large"}');
-  });
-  const upload = site.start(
-    "/cloud-api/super-agent/uploads",
-    { "content-length": String(50 * mib + 1) },
-    "POST",
-  );
-  const result = once(upload, "response") as Promise<[IncomingMessage]>;
-  upload.flushHeaders();
-  const [response] = await result;
-  expect(response.statusCode).toBe(413);
-  expect(await text(response)).toBe('{"error":"too large"}');
-  upload.destroy();
-});
+it.each(["early rejection", "upload abort", "download abort"])(
+  "closes incomplete connections after %s",
+  async (scenario) => {
+    const started = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const sockets = new Set();
+    let rejection: { status: number | undefined; body: string } | undefined;
+    using site = await productionFixture(onlySite, undefined, (req, res) => {
+      sockets.add(req.socket);
+      if (req.url === "/next") return res.end("fresh");
+      req.socket.once("close", () => closed.resolve());
+      if (scenario === "early rejection")
+        res.writeHead(413, { "content-type": "application/json" }).end('{"error":"too large"}');
+      else if (scenario === "upload abort") req.once("data", () => started.resolve());
+      else res.write("first");
+    });
+    if (scenario === "download abort") {
+      const req = site.start("/download");
+      const result = once(req, "response") as Promise<[IncomingMessage]>;
+      req.end();
+      const [response] = await result;
+      await once(response, "data");
+      response.destroy();
+    } else {
+      const upload = site.start(
+        "/cloud-api/super-agent/uploads",
+        { "content-length": String(50 * mib + 1) },
+        "POST",
+      );
+      if (scenario === "upload abort") {
+        const disconnected = once(upload, "error");
+        upload.write("first");
+        await started.promise;
+        upload.destroy();
+        await disconnected;
+      } else {
+        const result = once(upload, "response") as Promise<[IncomingMessage]>;
+        upload.flushHeaders();
+        const [response] = await result;
+        rejection = { status: response.statusCode, body: await text(response) };
+      }
+    }
+    expect(rejection).toEqual(
+      scenario === "early rejection" ? { status: 413, body: '{"error":"too large"}' } : undefined,
+    );
+    await closed.promise;
+    expect((await site.read("/next")).body).toBe("fresh");
+    expect(sockets.size).toBe(2);
+  },
+);
 
 it("streams a 50 MiB download and preserves satisfiable and unsatisfiable ranges", async () => {
   const block = Buffer.alloc(mib, 23);
@@ -179,6 +221,34 @@ it("streams a 50 MiB download and preserves satisfiable and unsatisfiable ranges
   const outside = await site.read("/download", { range: "bytes=" + size + "-" });
   expect(outside.status).toBe(416);
   expect(outside.headers["content-range"]).toBe("bytes */" + size);
+});
+
+it.each([
+  ["application/json, text/event-stream;q=0", "application/json"],
+  ["text/event-stream; Q=0.000", "application/json"],
+  ["application/json, text/event-stream;q=0.8", "application/json"],
+  ["*/*", "text/event-stream"],
+  ["text/event-stream;q=0.5", "text/event-stream"],
+] as const)("preserves compression negotiation for %s returning %s", async (accept, type) => {
+  const payload = Buffer.from(type === "application/json" ? "{}" : "data: test\n\n");
+  const explicit = accept === "text/event-stream;q=0.5";
+  using site = await productionFixture(onlySite, undefined, (req, res) => {
+    const encoding = req.headers["accept-encoding"];
+    const compress = encoding === "gzip" && (type === "application/json" || explicit);
+    res
+      .writeHead(200, {
+        "content-type": type,
+        "x-encoding": encoding,
+        ...(compress && { "content-encoding": "gzip" }),
+      })
+      .end(compress ? gzipSync(payload) : payload);
+  });
+  const response = await site.read("/negotiate", { accept, "accept-encoding": "gzip" });
+  expect(response.headers["x-encoding"]).toBe(explicit ? "identity" : "gzip");
+  const stream = type === "text/event-stream";
+  expect(response.headers["content-encoding"]).toBe(stream ? undefined : "gzip");
+  expect(response.headers["x-accel-buffering"]).toBe(stream ? "no" : undefined);
+  expect(response.data).toEqual(stream ? payload : gzipSync(payload));
 });
 
 it("flushes SSE headers, events and heartbeats before the next write without compression", async () => {

@@ -50,7 +50,7 @@ function siteClient(address: URL, host: string) {
     return request(address, {
       path,
       method,
-      ...(headers.connection === "close" && { agent: false as const }),
+      ...((headers.connection === "close" || headers.upgrade) && { agent: false as const }),
       headers: {
         host,
         accept: "text/html",
@@ -76,8 +76,8 @@ export async function siteUpstream(handler: RequestListener) {
   return {
     server,
     address,
-    directRead: (host: string, path: string, headers?: Record<string, string>) =>
-      siteClient(address, host).read(path, headers),
+    directRead: (host: string, path: string, headers?: Record<string, string>, method?: string) =>
+      siteClient(address, host).read(path, headers, method),
     [Symbol.dispose]() {
       server.closeAllConnections();
       server.close();
@@ -107,7 +107,7 @@ export async function productionFixture(
   const gateway = createServer(readHttpTimeouts(), (req, res) => {
     if (!site.handle(req, res)) return dispatch(req, res);
   });
-  site.attach(gateway);
+  gateway.on("upgrade", site.upgrade);
   const address = await listen(gateway);
   return {
     ...siteClient(address, new URL(mount.exitOrigin).host),

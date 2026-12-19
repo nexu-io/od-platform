@@ -9,9 +9,7 @@ import {
   Agent as HttpAgent,
   request as httpRequest,
   ServerResponse,
-  STATUS_CODES,
   maxHeaderSize,
-  type Server,
   type IncomingMessage,
   type OutgoingHttpHeaders,
 } from "node:http";
@@ -130,6 +128,36 @@ export function proxyHeader(key: string) {
   return key.startsWith("x-forwarded-") || proxyHeaders.has(key);
 }
 
+function eventStreamOnly(accept: string | undefined) {
+  if (!accept || accept.includes(",")) return false;
+  const [media, ...parameters] = accept.toLowerCase().split(";");
+  return (
+    media?.trim() === "text/event-stream" &&
+    parameters.every((param) => {
+      if (!/^\s*q\s*=/u.test(param)) return true;
+      const quality = param.slice(param.indexOf("=") + 1).trim();
+      return /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/u.test(quality) && Number(quality) > 0;
+    })
+  );
+}
+
+function headerSize(request: IncomingMessage, headers: OutgoingHttpHeaders) {
+  let size = request.url?.length ?? 0;
+  if (!headers.connection) size += "Connection".length + "keep-alive".length;
+  if (
+    !headers["content-length"] &&
+    !headers["transfer-encoding"] &&
+    !/^(?:GET|HEAD|DELETE|OPTIONS|TRACE|CONNECT)$/u.test(request.method ?? "GET")
+  )
+    size += "Content-Length".length + 1;
+  for (const [key, value] of Object.entries(headers)) {
+    if (Array.isArray(value)) {
+      for (const field of value) size += key.length + field.length;
+    } else size += key.length + String(value).length;
+  }
+  return size;
+}
+
 function gameHeaders(
   request: IncomingMessage,
   origin: URL,
@@ -140,32 +168,32 @@ function gameHeaders(
   const headers = endToEnd(request);
   for (const key of Object.keys(headers)) if (proxyHeader(key)) delete headers[key];
   headers.host = origin.host;
-  headers["x-forwarded-for"] = ip;
+  headers["x-forwarded-host"] = origin.host;
   headers["x-forwarded-proto"] = "https";
-  // Node counts the target and header fields together. Leave room for the rebuilt proxy fields.
-  const compact =
-    passthrough &&
-    request.rawHeaders.reduce((size, field) => size + field.length, request.url?.length ?? 0) >=
-      maxHeaderSize - 256;
-  if (!compact) {
-    headers["x-forwarded-host"] = origin.host;
-    headers["x-forwarded-port"] = origin.port || "443";
-    headers["x-real-ip"] = ip;
-  }
+  headers["x-forwarded-port"] = origin.port || "443";
+  headers["x-forwarded-for"] = ip;
+  headers["x-real-ip"] = ip;
   const cookies = request.headers.cookie?.split(";").filter((pair) => !motionCookie(pair));
   if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
   else delete headers.cookie;
-  if (
-    passthrough &&
-    !upgrade &&
-    /(?:^|,)\s*text\/event-stream\s*(?:[,;]|$)/iu.test(request.headers.accept ?? "")
-  )
-    headers["accept-encoding"] = "identity";
   if (upgrade) {
     delete headers["content-length"];
     headers.connection = "Upgrade";
     headers.upgrade = "websocket";
   } else if (request.headers["transfer-encoding"]) headers["transfer-encoding"] = "chunked";
+  if (!passthrough) return headers;
+  const stream = !upgrade && eventStreamOnly(request.headers.accept);
+  if (stream) headers["accept-encoding"] = "identity";
+  if (headerSize(request, headers) >= maxHeaderSize) {
+    delete headers["x-forwarded-host"];
+    delete headers["x-forwarded-port"];
+    delete headers["x-real-ip"];
+    if (stream && headerSize(request, headers) >= maxHeaderSize) {
+      // An empty Accept-Encoding also requests no content coding (RFC 9110 section 12.5.3).
+      headers["accept-encoding"] = "";
+      if (headerSize(request, headers) >= maxHeaderSize) delete headers["accept-encoding"];
+    }
+  }
   return headers;
 }
 
@@ -217,34 +245,6 @@ function tunnel(
   client.pipe(peer).pipe(client);
 }
 
-function parserErrors(server: Server) {
-  const active = new WeakMap<Duplex, number>();
-  server.prependListener("request", ({ socket }, response) => {
-    active.set(socket, (active.get(socket) ?? 0) + 1);
-    response.once("finish", () => active.set(socket, (active.get(socket) ?? 1) - 1));
-  });
-  server.on("clientError", (error: NodeJS.ErrnoException, socket) => {
-    // Never splice a parser error into an in-flight response on a pipelined connection.
-    if (!socket.writable || active.get(socket) || error.code === "ECONNRESET") {
-      socket.destroy();
-      return;
-    }
-    const status =
-      error.code === "HPE_HEADER_OVERFLOW"
-        ? 431
-        : error.code === "ERR_HTTP_REQUEST_TIMEOUT"
-          ? 408
-          : error.code === "HPE_CHUNK_EXTENSIONS_OVERFLOW"
-            ? 413
-            : 400;
-    const reason = STATUS_CODES[status];
-    socket.end(
-      `HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n${reason}`,
-      () => socket.destroy(),
-    );
-  });
-}
-
 function pipeGameResponse(
   incoming: IncomingMessage,
   response: ServerResponse,
@@ -262,21 +262,9 @@ function pipeGameResponse(
     if (!control?.split(",").some((value) => value.trim().toLowerCase() === "no-transform"))
       headers["cache-control"] = control ? control + ", no-transform" : "no-transform";
   }
-  function stream() {
-    response.writeHead(status, headers);
-    response.flushHeaders();
-    incoming.pipe(response);
-  }
-  if (passthrough && (status === 431 || status === 414) && response.req.method !== "HEAD") {
-    incoming.once("readable", () => {
-      if (incoming.readableLength) return stream();
-      incoming.resume();
-      delete headers["content-length"];
-      delete headers["content-encoding"];
-      headers["content-type"] = "text/plain";
-      response.writeHead(status, headers).end(STATUS_CODES[status]);
-    });
-  } else stream();
+  response.writeHead(status, headers);
+  response.flushHeaders();
+  incoming.pipe(response);
 }
 
 export function productionListener(site: ProductionSite, draining: () => boolean) {
@@ -494,10 +482,6 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   }
 
   return {
-    attach(server: Server) {
-      server.on("upgrade", this.upgrade);
-      if (passthrough) parserErrors(server);
-    },
     handle(request: IncomingMessage, response: ServerResponse) {
       const destination = destinationFor(request, false);
       if (destination === "too-long") response.writeHead(414).end();
