@@ -1,3 +1,4 @@
+import { gameMetadata } from "./game-document.ts";
 import { targets, testServices, type TestTarget } from "./rehearsal.ts";
 import { productionGameShell, productionPreview } from "../../../registry/production-site.ts";
 import { realpathSync, statSync } from "node:fs";
@@ -299,7 +300,10 @@ export function serveShell<E extends Env>(
             `<meta name="${mount.previewMeta}" content="${gamePreview ?? (registry.gameTestOidc ? mount.fixedPreviewOrigin : mount.previewOrigin)}"></head>`,
           )
         : rendered.html;
-      const html = withReleaseMeta(document, headers?.releaseId);
+      const html = withReleaseMeta(
+        independentGame && gameDocument ? gameMetadata(document) : document,
+        headers?.releaseId,
+      );
       response = c.newResponse(c.req.method === "HEAD" ? null : html, notFound ? 404 : 200, {
         "Content-Length": String(Buffer.byteLength(html)),
       });
@@ -357,6 +361,10 @@ export function serveShell<E extends Env>(
           if (csp) {
             response.headers.set("Cache-Control", "private, no-store");
           }
+        }
+        if (independentGame && gameDocument && isIndex) {
+          response.headers.set("X-Frame-Options", "DENY");
+          response.headers.append("Content-Security-Policy", "frame-ancestors 'none'");
         }
         const timing = [`odGateway;dur=${(performance.now() - started).toFixed(2)}`];
         const colo = /^[0-9a-f]{16,32}-([a-z]{3})$/i.exec(c.req.header("CF-Ray") ?? "")?.[1];

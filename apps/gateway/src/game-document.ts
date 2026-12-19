@@ -1,3 +1,4 @@
+import gameCopy from "../../../registry/game-metadata.json" with { type: "json" };
 import { productBasePath } from "@opendesignai/contracts";
 import type { Context, Next } from "hono";
 import { GAME_PRODUCT, gamePageTarget, isGameAppAlias } from "../../../registry/game-routing.ts";
@@ -36,4 +37,24 @@ export async function serveGameRequest(
   const response = await proxyDocument(c.req.raw, proxy);
   if (shell && route.vary) response.headers.append("Vary", "Accept");
   return response;
+}
+
+const metadata = new Map([
+  ["application-name", gameCopy.site],
+  ["apple-mobile-web-app-title", gameCopy.site],
+  ["og:site_name", gameCopy.site],
+  ["og:title", gameCopy.socialTitle],
+  ["twitter:title", gameCopy.socialTitle],
+  ["description", gameCopy.description],
+  ["og:description", gameCopy.description],
+  ["twitter:description", gameCopy.description],
+]);
+
+export function gameMetadata(html: string) {
+  return html
+    .replace(/<title>[^<]*<\/title>/iu, "<title>" + gameCopy.title + "</title>")
+    .replace(/<meta\s+(?:property|name)="([^"]+)"\s+content="[^"]*"/giu, (tag, key: string) => {
+      const value = metadata.get(key);
+      return value ? tag.replace(/content="[^"]*"$/iu, 'content="' + value + '"') : tag;
+    });
 }

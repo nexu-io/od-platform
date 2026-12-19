@@ -643,7 +643,7 @@ it("accepts the shared cross-zone Worker address only on the verified sm Studio 
       "x-forwarded-for": worker + hops,
       ...extra,
     });
-  expect((await read("/studio")).status).toBe(200);
+  expect((await read("/studio/")).status).toBe(200);
   expect(send.mock.lastCall![0].headers.get("x-forwarded-for")).toBe(worker);
   expect((await read("/studio/motion")).body).toContain(motion.previous);
   expect((await read("/studio/game?tag=a%20b&tag=%2B")).body).toContain(game.previous);

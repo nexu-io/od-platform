@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { studioTasks, studioOwnerHeader, taskOwner } from "../../../registry/studio-sidebar.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import { studioOrigin, studioGame, studioMotion } from "../../../registry/studio.ts";
@@ -188,11 +190,9 @@ it.each([true, false])(
     const alias = "/studio" + editor + "?view=1";
     const resolved = await fixture.read(alias, headers(alias));
     const canonical = studioGame.mountBase + editor;
-    expect(resolved).toMatchObject(
-      game
-        ? { status: 307, headers: { location: canonical + "?view=1" } }
-        : { status: 200, body: editor },
-    );
+    expect(resolved).toMatchObject({ status: 200, body: editor });
+    expect(resolved.headers.location).toBeUndefined();
+    expect(send.mock.lastCall![0].url).toBe(services.service + editor + "?view=1");
     expect(resolved.headers["cache-control"]).toContain("no-store");
     expect(await fixture.read(canonical, headers(canonical))).toMatchObject(
       game ? { status: 503 } : { status: 200, body: editor },
@@ -1222,4 +1222,155 @@ it("restricts anonymous template redirects to Studio storage and preserves signe
   send.mockResolvedValueOnce(identity());
   expect((await fixture.read(poster, { ...headers(poster), cookie })).status).toBe(302);
   expect(send.mock.lastCall![0].headers.get("cookie")).toBe("omm_session=motion");
+});
+
+it("normalizes the root and keeps unknown Game paths out of the mounted shell", async () => {
+  enable();
+  const send = vi.fn<(req: Request) => Promise<Response>>(
+    async (req: Request) => new Response(new URL(req.url).pathname),
+  );
+  using fixture = await productionFixture(flags, siteOptions(send));
+  const read = (path: string, method = "GET") => fixture.read(path, headers(path), method);
+  for (const method of ["GET", "HEAD"]) {
+    const search = "?tag=a+b&tag=x%20y&path=%2F";
+    const root = await read("/studio" + search, method);
+    expect(root).toMatchObject({ status: 307, headers: { location: "/studio/" + search } });
+    for (const suffix of [
+      "shorts",
+      "arcade",
+      "route-review-missing",
+      "play",
+      "editor/a/b",
+      "play/a.js",
+      "play/%20demo",
+      "app/unknown",
+      "text-to-video/extra",
+      "_shell/healthz",
+    ])
+      expect((await read("/studio/game/" + suffix, method)).status).toBe(404);
+  }
+  expect((await read("/studio", "POST")).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  for (const name of ["text-to-video", "image-to-video", "app/", "app/explore", "app/editor/id"]) {
+    const result = await read("/studio/game/" + name + "?a=%2B");
+    expect(result).toMatchObject({ status: 200, body: "/studios/game/" + name });
+    expect(send.mock.lastCall![0].url).toBe(services.service + result.body + "?a=%2B");
+  }
+});
+
+it("serves Game metadata and enforces anti-framing on both document mounts only", async () => {
+  enable();
+  using temp = tempDirectory("studio-game-head-");
+  const delivery = await deliveryFixture(temp.path, undefined, "export function mount(){}");
+  const meta = await readFile(
+    new URL("../../shell/vite/motion-metadata.html", import.meta.url),
+    "utf8",
+  );
+  await writeFile(join(temp.path, "index.html"), "<head>" + meta + '</head><div id="root"></div>');
+  using fixture = await productionFixture(flags, delivery.mounted);
+  for (const suffix of ["", "/", "/editor/demo", "/play/demo", "/explore"]) {
+    const path = studioGame.mountBase + suffix;
+    for (const reply of [
+      await fixture.read("/studios/game" + suffix),
+      await fixture.read(path, headers(path)),
+    ]) {
+      expect(reply.status).toBe(200);
+      expect(reply.body).toContain("<title>OpenDesign — AI Game &amp; Video Studio</title>");
+      expect(reply.body).not.toContain("OpenDesign Motion");
+      expect(reply.body.match(/AI 游戏与视频创作工作室/gu)).toHaveLength(3);
+      expect(reply.body.match(/OpenDesign — Create with your AI agent/gu)).toHaveLength(2);
+      expect(reply.body).toContain('property="og:site_name" content="OpenDesign"');
+      expect(reply.body).toContain("noindex, nofollow");
+      expect(reply.headers["x-frame-options"]).toBe("DENY");
+      expect(reply.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+      expect(Number(reply.headers["content-length"])).toBe(reply.data.length);
+    }
+  }
+  const motion = await fixture.read(studioMotion.home, headers(studioMotion.home));
+  expect(motion.body).toContain("<title>OpenDesign Motion");
+});
+
+it("opens only published templates via anonymous reads and local temporary redirects", async () => {
+  enable();
+  const card = { id: "glyph-garden", source: "template", status: "published" };
+  const send = vi.fn<(request: Request) => Promise<Response>>(async () => Response.json(card));
+  using fixture = await productionFixture(flags, siteOptions(send));
+  const open = (query: string, method = "GET") => {
+    const path = "/studio/open" + query;
+    return fixture.read(
+      path,
+      { ...headers(path), cookie, authorization: "Bearer ignored" },
+      method,
+    );
+  };
+  const game = "?product=game&template=glyph-garden&src=seo_template";
+  for (const method of ["GET", "GET", "HEAD"]) {
+    const result = await open(game, method);
+    expect(result).toMatchObject({
+      status: 302,
+      headers: {
+        location: "/studio/game/?game=glyph-garden&src=seo_template",
+        "x-robots-tag": "noindex, nofollow",
+        "cache-control": "private, no-store",
+      },
+    });
+    const request = send.mock.lastCall![0];
+    expect(request.url).toBe(services.service + "/cloud-api/games/glyph-garden/card");
+    expect(request.method).toBe("GET");
+    expect(request.headers.has("cookie")).toBe(false);
+    expect(request.headers.has("authorization")).toBe(false);
+  }
+  expect(send).toHaveBeenCalledTimes(3);
+  for (const patch of [{ id: "different" }, { source: "community" }, { status: "private" }]) {
+    send.mockResolvedValueOnce(Response.json({ ...card, ...patch }));
+    expect((await open(game)).status).toBe(404);
+  }
+  send.mockRejectedValueOnce(new Error("down"));
+  expect((await open(game)).status).toBe(503);
+  send.mockResolvedValueOnce(Response.json({ template: { id: "saas-landing" } }));
+  expect((await open("?product=design&template=saas-landing")).headers.location).toBe(
+    "/studio/design/?template=saas-landing",
+  );
+  const item = {
+    id: "motion-c74e1725-6fd2-4885-be7f-f1f705e9af66",
+    title: "Notion — Custom Agents",
+  };
+  const query = "?product=motion&template=notion-custom-agents";
+  send.mockResolvedValueOnce(Response.json({ items: [item], next: null }));
+  expect((await open(query)).headers.location).toBe("/studio/motion/?template=" + item.id);
+  expect(send.mock.lastCall![0].url).toContain(
+    services.motion + "/motion-api/template-catalog?query=notion+custom+agents",
+  );
+  send.mockResolvedValueOnce(Response.json({ items: [item, item] }));
+  expect((await open(query)).status).toBe(409);
+  send.mockResolvedValueOnce(Response.json({ items: [{ ...item, title: "Another" }] }));
+  expect((await open(query)).status).toBe(404);
+  send.mockClear();
+  for (const [params, location] of [
+    ["", "/studio/"],
+    ["?product=game", "/studio/game/"],
+    ["?product=motion&skill=motionmaxxing", "/studio/motion/skills/motionmaxxing"],
+    [
+      "?tool=text-to-video&prompt=sample&model=seedance-2-5",
+      "/studio/motion/create/text-to-video?prompt=sample&model=seedance-2-5",
+    ],
+  ] as const)
+    expect(await open(params)).toMatchObject({ status: 302, headers: { location } });
+  for (const bad of [
+    game + "&template=again",
+    game + "&product=design",
+    game + "&skill=demo",
+    game + "&next=https://example.org",
+    "?tool=invalid",
+    "?product=game&tool=text-to-image",
+    "?template=x",
+    "?product=other",
+    "?product=game&template=a%2Fb",
+    "?product=motion&skill=..",
+    "?src=" + "a".repeat(129),
+  ])
+    expect((await open(bad)).status).toBe(400);
+  expect((await open(game, "POST")).status).toBe(404);
+  expect((await open("/child")).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
 });

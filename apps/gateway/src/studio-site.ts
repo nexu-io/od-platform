@@ -1,5 +1,6 @@
 import { studioCoverBase, studioCoverPath } from "./studio-game-cover.ts";
 import { gameComplete, gameSync, gameUpgrade, studioRedirects } from "./studio-redirect.ts";
+import { openStudio, studioOpen } from "./studio-open.ts";
 import { studioTaskList } from "./studio-tasks.ts";
 import { studioDestinations, studioTasks } from "../../../registry/studio-sidebar.ts";
 import type { HttpBindings } from "@hono/node-server";
@@ -12,7 +13,7 @@ import { MOTION_PRODUCT, appReleasePath } from "../../../registry/motion-deliver
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { OFREP_BULK_PATH, FEATURE_EVENTS_PATH } from "../../../registry/feature-protocol.ts";
 import { CAMPAIGNS_PATH } from "../../../registry/campaign-schema.ts";
-import { ogsdApi, ogsdBase } from "../../../registry/ogsd-game.ts";
+import { gameStudioPath, ogsdApi, ogsdBase } from "../../../registry/ogsd-game.ts";
 import { motionMount } from "../../../registry/shell-mount.ts";
 import {
   studioApi,
@@ -45,7 +46,7 @@ type Route = {
   target: "motion" | "game" | "site";
   path: string;
   asset?: boolean;
-  alias?: boolean;
+  catalog?: "html" | "json";
   gameSession?: boolean;
 };
 type Services = Pick<typeof productionServices, "motion" | "service">;
@@ -72,6 +73,17 @@ const siteProducts = [
   /^POST \/motion-api\/products\/import$/u,
   /^(?:PUT|DELETE) \/motion-api\/products\/[A-Za-z0-9](?:[\w.-]|%3[Aa])*$/u,
 ];
+function designCatalog(path: string) {
+  if (path === "/motion-api/design/catalog/skills" || path === "/motion-api/brand-kits/catalog")
+    return "json";
+  if (
+    /^\/motion-api\/design\/catalog\/templates\/[a-z0-9][a-z0-9_-]{0,127}\/preview\/example\.html$/u.test(
+      path,
+    )
+  )
+    return "html";
+}
+
 const handoff = "/auth/legacy-handoff";
 const handoffName = "om_legacy_handoff";
 const handoffComplete = studioGame.services.auth + "/legacy-handoff/complete";
@@ -199,6 +211,22 @@ function route(
       if (reservedMountPath(suffix)) return;
       const game = target === GAME_PRODUCT;
       const local = (game ? ogsdBase : motionMount.mountBase) + suffix;
+      if (game && !gameStudioPath(local)) {
+        if (
+          read &&
+          site.forward &&
+          /^\/(?:text-to-video|image-to-video|app(?:\/explore)?)\/?$/u.test(suffix)
+        )
+          return { target: "site", path: local };
+        if (
+          read &&
+          site.forward &&
+          suffix.startsWith("/app/editor/") &&
+          gameStudioPath(ogsdBase + suffix.slice(4))
+        )
+          return { target: "site", path: local };
+        return;
+      }
       if (read && html && enabled) return { target, path: local };
       if (game && site.forward && read)
         return {
@@ -208,9 +236,11 @@ function route(
       return;
     }
   }
-  const editor = path.slice(studioRoot.length);
-  if (read && html && path.startsWith(studioRoot + "/") && editorId.test(editor) && site.game)
-    return { target: "game", path: studioGame.mountBase + editor, alias: true };
+  const page = path.slice(studioRoot.length);
+  if (within(path, studioOpen))
+    return read && (path === studioOpen || path === studioOpen + "/")
+      ? { target: "site", path: studioOpen }
+      : undefined;
   if (!site.forward) return;
   if (
     read &&
@@ -224,13 +254,15 @@ function route(
       studioDestinations.explainer,
     ].includes(path)
   )
-    return { target: "site", path: editor };
+    return { target: "site", path: page };
   if (within(path, siteApi)) {
     if (site.testTarget === "sm" && site.game) {
       const cover = studioCoverPath(path, method);
       if (cover) return { target: "game", path: cover };
     }
     const local = path.slice(siteApi.length);
+    const catalog = site.testTarget === "sm" && read && designCatalog(local);
+    if (catalog) return { target: "site", path: local, catalog };
     if (
       (read && siteEndpoint(local)) ||
       (site.testTarget === "sm" && smSiteRequests.has(method + " " + local)) ||
@@ -240,10 +272,10 @@ function route(
     return;
   }
   if (!within(path, studioRoot) || within(path, studioApi)) return;
-  const local = path.slice(studioRoot.length) || "/";
+  const local = page || "/";
   if (
     !read ||
-    !html ||
+    (!html && path !== studioRoot) ||
     /^\/(?:studio|studios|_api|api|auth|cloud-api|motion-api|connect|share|mcp|mcp-ui|oauth|\.well-known|assets|design-system|__od)(?:\/|$)/iu.test(
       local,
     )
@@ -308,7 +340,7 @@ function loginTarget(url: URL, base: string) {
 async function originalSite(
   request: Request,
   send: NonNullable<GatewayOptions["fetch"]>,
-  asset: boolean,
+  { asset, catalog }: Route,
   services: Services,
 ) {
   const url = new URL(request.url);
@@ -329,6 +361,23 @@ async function originalSite(
     });
     const original = new Headers(response.headers);
     response.headers.delete("set-cookie");
+    if (catalog) {
+      const mime = catalog === "html" ? "text/html" : "application/json";
+      if (
+        response.headers.has("location") ||
+        (response.status !== 304 &&
+          response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== mime)
+      ) {
+        await response.body?.cancel();
+        return failure(response.status === 404 ? 404 : 502);
+      }
+      response.headers.set("x-content-type-options", "nosniff");
+      if (catalog === "html")
+        response.headers.append(
+          "content-security-policy",
+          "sandbox allow-scripts; frame-ancestors 'self'",
+        );
+    }
     if (asset && !assetResponse(url.pathname, response)) {
       await response.body?.cancel();
       return failure(response.status === 502 ? 502 : 404);
@@ -485,11 +534,13 @@ export function studioHandler(
     )
       return failure(403);
     const url = new URL(raw, origin);
-    if (selected.alias) {
+    if (selected.path === studioOpen)
+      return client.run(ip, () => openStudio(url, site, services, scoped.fetch!, c.req.raw.signal));
+    if (path === studioRoot) {
       return new Response(null, {
         status: 307,
         headers: {
-          Location: selected.path + url.search,
+          Location: studioRoot + "/" + url.search,
           "Cache-Control": "private, no-store",
           Vary: "Accept",
         },
@@ -502,7 +553,7 @@ export function studioHandler(
     request.headers.delete("x-original-uri");
     request.headers.delete("x-od-public-origin");
     request.headers.delete("x-od-oidc-callback");
-    if (asset) {
+    if (asset || selected.catalog) {
       request.headers.delete("cookie");
       request.headers.delete("authorization");
     }
@@ -523,7 +574,7 @@ export function studioHandler(
       const handler = target === MOTION_PRODUCT ? motion : game;
       const response =
         target === "site"
-          ? await originalSite(request, scoped.fetch!, !!asset, services)
+          ? await originalSite(request, scoped.fetch!, selected, services)
           : handler
             ? await handler.fetch(request, c.env)
             : failure(503);
