@@ -215,6 +215,7 @@ export function createSession(options: SessionOptions) {
       billing,
       workspaces,
       appUserId,
+      externalWorkspaceId: summary.externalWorkspaceId,
       upgradeHandoff,
       dev,
       loading: false,
@@ -751,7 +752,10 @@ export function createSession(options: SessionOptions) {
     bindRecheck: recheck?.bind,
     configured: api.configured,
     canSignIn: api.canSignIn,
-    billingHandoff: () => (options.ogsdGame ? undefined : billingHandoff),
+    billingHandoff: (gameHeader = false) =>
+      options.ogsdGame && (!gameHeader || (hadSession && view.account.state !== "signed-in"))
+        ? undefined
+        : billingHandoff,
     intents,
     start,
     dispose() {
