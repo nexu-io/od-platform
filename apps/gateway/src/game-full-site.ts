@@ -328,7 +328,8 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
           clearTimeout(deadline);
           if (attempt.destroyed || reply) return;
           progress.connect();
-          if (navigation) deadline = setTimeout(() => interrupted("headers_timeout"), 5_000);
+          if (navigation && attempt.reusedSocket)
+            deadline = setTimeout(() => interrupted("headers_timeout"), 5_000);
         };
         if (socket.connecting) socket.once(secure ? "secureConnect" : "connect", connected);
         else connected();

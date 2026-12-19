@@ -110,11 +110,13 @@ Game's five-second idle timeout even when a proxy omits the Keep-Alive hint.
 Active Game requests and upgraded sockets retain their one-hour inactivity limit.
 
 For bodyless GET and HEAD navigations accepting HTML with `Sec-Fetch-Dest: document`
-and `Sec-Fetch-Mode: navigate`, each attempt allows two seconds to connect and five
-more seconds to receive response headers. On either timeout or a reset of a reused
-socket before headers, the gateway makes one retry on a fresh connection. A second
-timeout returns 504. A transport error on the retry returns 502. The gateway passes
-through HTTP error responses. These deadlines end at response headers and exclude
+and `Sec-Fetch-Mode: navigate`, each attempt allows two seconds to connect. Only
+a reused socket has a five-second deadline for response headers. On either timeout
+or a reset of a reused socket before headers, the gateway retries once on a fresh
+connection. Fresh connections, including retries, keep the one-hour inactivity
+limit while waiting for slow pages. A connection timeout on retry returns 504.
+Other transport errors on retry return 502. HTTP error responses pass through.
+The short deadlines end at response headers and exclude
 event streams, WebSocket upgrades, range requests, API paths, export and download
 paths, ZIP files and requests with `download` or `raw` query keys. Firefox can send
 the same navigation headers for download links. The `game_document_interrupted`
