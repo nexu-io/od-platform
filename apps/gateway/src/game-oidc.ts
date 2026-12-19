@@ -225,16 +225,15 @@ async function relay(
     if (file) gameFileHeaders(headers, forwarded);
     if (target === "/cloud-api/games/runtime-config" && country && /^[A-Z]{2}$/u.test(country))
       forwarded.set("cf-ipcountry", country);
-    const result = await send(
-      new Request(upstream + target + url.search, {
-        method,
-        signal,
-        redirect: "manual",
-        headers: forwarded,
-        ...(body && { body, duplex: "half" }),
-      }),
-    );
-    if (file) return await gameFileResponse(result, file.type, method, storage);
+    const outbound = new Request(upstream + target + url.search, {
+      method,
+      signal,
+      redirect: "manual",
+      headers: forwarded,
+      ...(body && { body, duplex: "half" }),
+    });
+    if (file) return await gameFileResponse(send, outbound, file.type, storage);
+    const result = await send(outbound);
     return await gameResponse(result, target, anonymous ? url.searchParams : undefined);
   } catch {
     return failure(deadline.signal.aborted ? 504 : 502);

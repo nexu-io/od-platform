@@ -26,9 +26,11 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
 
 ## Request ownership
 
-- `/healthz` and `/readyz` are gateway endpoints, including for probes with an
-  internal Host and no forwarded headers. Readiness returns 503 during drain.
-  Neither endpoint reports product health.
+- Direct probes use gateway `/healthz` without X-Forwarded-For. ALB and rollout
+  readiness stay on `/readyz`, which returns 503 during drain. With full-site
+  forwarding enabled, proxied requests for `/healthz` and `/motion/_shell/healthz`
+  go through the same Host and proxy chain checks as other OpenGame pages.
+  With forwarding disabled the gateway still serves liveness checks.
 - Motion owns the complete `/motion` segment, including `/motion/_svc`,
   `/motion/_shell`, and its versioned modules. Its only additional routes are
   `/.well-known/oauth-authorization-server/motion/_svc` and
