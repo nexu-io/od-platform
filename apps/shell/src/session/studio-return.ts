@@ -59,7 +59,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
     const stamp = sessionStamp(storage);
     const nonce = crypto.randomUUID();
     try {
-      if (recent()) return storage.get(pending, "session") ? "retry" : "manual";
+      if (recent()) return "manual";
       if (!stamp || browserStorage("local").getItem(optOut) === "1") return "manual";
       storage.set(handoffAt, String(Date.now()), "session");
       storage.set(pending, JSON.stringify({ app, path, stamp, nonce, phase: legacy }), "session");

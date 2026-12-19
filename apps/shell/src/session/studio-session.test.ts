@@ -1444,3 +1444,25 @@ it("replaces a Motion guest on sign-in and restores guest mode only after confir
     account: { state: "signed-out", guestMode: true },
   });
 });
+
+it("allows explicit sign-in on a different project after interrupting a handoff", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  for (const id of ["first", "second"]) {
+    history.replaceState(null, "", studioGame.home + "editor/" + id);
+    const current = f.open();
+    const reading = current.getAccount();
+    await tick();
+    land(f.frames.at(-1)!, studioGame.services.auth + "/silent-complete?od_sso=miss");
+    await reading;
+    current.dispose();
+  }
+  expect(f.assigned).toHaveLength(1);
+  const session = f.open();
+  const checking = session.getAccount();
+  await tick();
+  land(f.frames.at(-1)!, studioGame.services.auth + "/silent-complete?od_sso=miss");
+  expect((await checking).state).toBe("signed-out");
+  expect(session.requestSignIn()).toBe(true);
+  expect(f.assigned[1]).toContain(studioGame.services.auth + "/login?");
+});
