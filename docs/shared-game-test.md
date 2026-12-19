@@ -128,7 +128,9 @@ matches the host's active `externalWorkspaceId`. The shell posts `{"target":"gam
 workspace ID again and verifies both sessions after switching. The shell checks the
 pair again before reading the account summary or opening a project. A missing hint
 preserves the manual flow. Live editor checks and account mismatches never trigger
-an automatic switch.
+an automatic switch. If account repair still yields a different account or workspace,
+the user can sign in explicitly or switch the host account. A verified repair notifies
+open Game documents so they reload and request paired billing again.
 
 ## Prepare before the three-hour slot
 

@@ -342,10 +342,15 @@ export function createMountedSession(
     }
     if (state === "matched") {
       switching = false;
-      if (aligned) notify(false);
+      if (aligned) {
+        shared(() => storage.remove(explicit, "session"));
+        notify(false);
+      }
       aligned = false;
     }
-    return switching && state === "account_mismatch" ? "choose_account" : state;
+    if (switching && (state === "account_mismatch" || state === "workspace_mismatch"))
+      return "choose_account";
+    return state;
   }
 
   function markLogin(game: boolean) {

@@ -368,3 +368,31 @@ it("does not repeat a rejected switch on a background check", async () => {
     "/motion/_shell/session",
   ]);
 });
+
+it.each(["workspace_mismatch", "account_mismatch"])(
+  "offers explicit login if silent account repair returns the same %s",
+  async (state) => {
+    const run = scenario();
+    await beginAccountSwitch(run);
+    const checking = run.verify();
+    await tick();
+    run.change(state);
+    await run.load(silent);
+    expect(await checking).toBe("choose_account");
+    expect(browserStorage("local").getItem(changeKey)).toBeNull();
+  },
+);
+
+it("announces the repaired workspace once after an explicit Motion login", async () => {
+  const { verify, send, storage } = scenario();
+  storage.set("auth.motion-login", "product", "session");
+  send
+    .mockResolvedValueOnce(Response.json(switchable))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockImplementation(async () => Response.json({ state: "matched" }));
+  expect(await verify(true)).toBe("matched");
+  const notice = browserStorage("local").getItem(changeKey);
+  expect(JSON.parse(notice!)).toMatchObject({ signedOut: false });
+  expect(await verify(false, true)).toBe("matched");
+  expect(browserStorage("local").getItem(changeKey)).toBe(notice);
+});

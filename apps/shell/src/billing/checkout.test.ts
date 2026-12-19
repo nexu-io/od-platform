@@ -952,7 +952,7 @@ it("verifies OGSD billing before leaving the reserved tab and again on return", 
 
 function boundGame(origin: string, pairedGame?: boolean) {
   const pricing = "/settings/subscription";
-  const { options, open, assign } = fixture({ pricing, mountedGame: true });
+  const { options, open, assign, browser } = fixture({ pricing, mountedGame: true });
   const url = new URL(ogsdBase, origin);
   vi.stubGlobal("location", { origin, pathname: url.pathname, assign });
   vi.stubGlobal("document", { baseURI: url.href, querySelector: () => null });
@@ -967,7 +967,7 @@ function boundGame(origin: string, pairedGame?: boolean) {
       activeWorkspace: { id: "team/A", name: "A", role: "owner" },
     }),
   );
-  return { billing, pricing, send, open, assign, session: options.session };
+  return { billing, pricing, send, open, assign, session: options.session, browser };
 }
 
 it.each([
@@ -1275,3 +1275,25 @@ it.each(["closed", "inaccessible"])(
     expect(assign).not.toHaveBeenCalled();
   },
 );
+
+it("reloads a rejected paired Game bill on a Motion account change and reads the new pair", async () => {
+  const rejected = boundGame(productionOrigin, true);
+  const reload = vi.fn<() => void>();
+  Object.assign(location, { reload });
+  rejected.send.mockResolvedValueOnce(
+    Response.json({ code: "workspace_mismatch" }, { status: 403 }),
+  );
+  expect(await rejected.billing.getSummary()).toEqual({ available: false });
+  rejected.browser.dispatchEvent(Object.assign(new Event("storage"), { key: "om:account-change" }));
+  expect(reload).toHaveBeenCalledOnce();
+  const fresh = boundGame(productionOrigin, true);
+  fresh.send.mockResolvedValueOnce(
+    Response.json({ billing: { plan: "team", balanceUsd: "13" }, upgradeHandoffEnabled: true }),
+  );
+  expect(await fresh.billing.getSummary()).toMatchObject({ available: true, balance: "13" });
+  for (const { send } of [rejected, fresh]) {
+    expect(String(send.mock.lastCall?.[0])).toBe(
+      productionOrigin + ogsdDual + ogsdApi + "/account/billing",
+    );
+  }
+});
