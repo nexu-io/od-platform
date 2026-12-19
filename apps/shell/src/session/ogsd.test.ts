@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { productionOrigin, productionGameShell } from "../../../../registry/production-site.ts";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { shellFetch } from "@opendesignai/shell-sdk";
 import {
   gameSubscription,
@@ -11,6 +11,14 @@ import {
   overlayOrigin,
   ogsdDual,
 } from "../../../../registry/ogsd-game.ts";
+import { prepareRequest } from "../../../../registry/release.ts";
+import {
+  studioGame,
+  studioMotion,
+  studioOrigin,
+  studioLegacyTestOrigin,
+} from "../../../../registry/studio.ts";
+import * as registry from "../registry.ts";
 import { chromeProvider } from "../bridge/chrome.ts";
 import { createProductBridge } from "../bridge/product-bridge.ts";
 import { browserStorage } from "../storage/persistence.ts";
@@ -25,8 +33,13 @@ import {
   stubLocation,
 } from "./session-browser.fixture.ts";
 import { createSession } from "./session.ts";
-import { switchKey } from "./startup-session.ts";
-import { bindGameDocument } from "./ogsd.ts";
+import { bindGameDocument, independentGame, gameReturn } from "./ogsd.ts";
+import { switchKey, optOut, changeKey } from "./startup-session.ts";
+
+afterEach(() => {
+  browserStorage("local").removeItem(optOut);
+  browserStorage("local").removeItem(changeKey);
+});
 
 it("recognizes only an isolated Game document on the lane", () => {
   const settings = {
@@ -51,12 +64,19 @@ it("recognizes only an isolated Game document on the lane", () => {
   expect(parsePublicRegistry(settings)).toBeUndefined();
 });
 
-function gameSession(storage = createMemoryStorage().storage, accountChanged = () => {}) {
+function gameSession(
+  studio = false,
+  studioLegacyTest?: true,
+  storage = createMemoryStorage().storage,
+  accountChanged = () => {},
+) {
   return createSession({
     ogsdGame: true,
-    product: ogsdApi,
-    auth: "/auth",
-    pricing: gameSubscription,
+    studioLegacyTest,
+    ...(studio && { studio: studioGame.studio }),
+    product: studio ? studioGame.services.product : ogsdApi,
+    auth: studio ? studioGame.services.auth : "/auth",
+    pricing: studio ? undefined : gameSubscription,
     locale: "en",
     storage,
     tracking: createTracking(undefined, storage),
@@ -166,6 +186,123 @@ it("keeps production Game assets independent from the Motion mount and Test orig
   expect(parsePublicRegistry(settings)).toBeUndefined();
 });
 
+it("requires an explicit sm legacy binding outside Studio", async () => {
+  const data = {
+    products: [{ name: "game" }],
+    shellAssetPrefix: productionGameShell,
+    ogsdGame: true,
+    pairedGame: false,
+    testOverlay: true,
+    exitOrigin: studioLegacyTestOrigin,
+    services: { product: ogsdApi, auth: "/auth" },
+  };
+  vi.spyOn(registry, "shellAssetBase", "get").mockReturnValue(productionGameShell);
+  const reload = vi.fn<() => void>();
+  vi.stubGlobal("location", Object.assign(new URL(deepLink, studioLegacyTestOrigin), { reload }));
+  expect(parsePublicRegistry(data)).toBeUndefined();
+  expect(independentGame()).toBe(false);
+  Object.assign(data, { studioLegacyTest: true });
+  expect(parsePublicRegistry(data)).toMatchObject({
+    ogsdGame: true,
+    pairedGame: false,
+    studioLegacyTest: true,
+  });
+  for (const invalid of [
+    { testOverlay: undefined },
+    { exitOrigin: undefined },
+    { exitOrigin: overlayOrigin },
+    { shellAssetPrefix: "/motion/_shell" },
+  ])
+    expect(parsePublicRegistry({ ...data, ...invalid })).toBeUndefined();
+  const legacy = parsePublicRegistry(data)?.studioLegacyTest;
+  expect(independentGame(legacy)).toBe(true);
+  expect(gameReturn(deepLink, legacy)).toBe(deepLink);
+  const send = vi.fn<typeof fetch>(async () => Response.json(signedInPayload()));
+  vi.stubGlobal("fetch", send);
+  const session = gameSession(false, legacy);
+  bindGameDocument(session, document, false);
+  await session.getAccount();
+  await shellFetch(studioLegacyTestOrigin + ogsdApi + "/account/billing");
+  expect(new Headers(send.mock.lastCall?.[1]?.headers).get("x-od-game-user")).toBe("user-1");
+  await session.signOut();
+  expect(send.mock.lastCall?.[0]).toBe("/auth/logout");
+  expect(reload).toHaveBeenCalledOnce();
+  session.dispose();
+  Reflect.deleteProperty(document, prepareRequest);
+});
+
+it.each([
+  studioOrigin,
+  "https://pr-659.open-design-landing-staging.pages.dev",
+  studioLegacyTestOrigin,
+])("scopes Game requests and login returns to the Studio document on %s", async (origin) => {
+  vi.spyOn(registry, "shellAssetBase", "get").mockReturnValue(studioGame.shellAssetPrefix);
+  const location = new URL(studioGame.home, origin);
+  const assign = vi.fn<(href: string) => void>();
+  vi.stubGlobal("location", Object.assign(location, { assign }));
+  vi.spyOn(document, "baseURI", "get").mockReturnValue(location.href);
+  expect(independentGame()).toBe(true);
+  const send = vi.fn<typeof fetch>(async (input) =>
+    Response.json(String(input).endsWith("/logout") ? { ok: true } : signedInPayload()),
+  );
+  vi.stubGlobal("fetch", send);
+  const session = gameSession(true);
+  bindGameDocument(session, document, false, true);
+  try {
+    const api = origin + studioGame.serviceBase;
+    expect((await session.getAccount()).user?.id).toBe("user-1");
+    expect(send.mock.calls[0]?.[0]).toBe("/studio/_api/game/account/summary");
+    for (const [path, method] of [
+      ["/games/demo/tuning/draft", "PUT"],
+      ["/account/billing", "GET"],
+    ] as const) {
+      await shellFetch(api + path, { method });
+      const [url, init] = send.mock.lastCall!;
+      expect(String(url)).toBe(api + path);
+      const headers = new Headers(init?.headers);
+      expect(headers.get("x-od-game-user")).toBe("user-1");
+      expect(headers.get("x-od-game-workspace")).toBe("personal");
+    }
+    const locale = "/games/locales/" + "a".repeat(64) + ".json";
+    await shellFetch(origin + "/cloud-api" + locale);
+    expect(String(send.mock.lastCall?.[0])).toBe(api + locale);
+    expect(send.mock.lastCall?.[1]?.credentials).toBe("omit");
+    await expect(
+      shellFetch(api + "/web-publish/motion/demo", { method: "POST" }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await session.signOut();
+    const requests = send.mock.calls.slice(-2);
+    expect(requests.map(([url]) => url)).toEqual([
+      studioGame.services.auth + "/logout",
+      studioMotion.serviceBase + "/logout",
+    ]);
+    for (const [, init] of requests) {
+      expect(init?.method).toBe("POST");
+      expect(new Headers(init?.headers).has("x-od-game-user")).toBe(false);
+    }
+    for (const path of [
+      "//outside.invalid",
+      "/studio/game/_svc",
+      "/studio/game/_shell/x",
+      "/studio/game/_Api/action",
+      "/studio/motion/",
+      "/studio/game/%252f",
+      "/studios/game/editor/demo?x#y",
+    ]) {
+      const expected = path.startsWith("/studios/game/")
+        ? "/studio/game/editor/demo?x#y"
+        : studioGame.home;
+      expect(gameReturn(path)).toBe(expected);
+      expect(session.requestSignIn({ returnTo: path })).toBe(true);
+      const login = new URL(assign.mock.lastCall![0], origin);
+      expect(login.pathname).toBe(studioGame.services.auth + "/login");
+      expect(login.searchParams.get("returnTo")).toBe(expected);
+    }
+  } finally {
+    session.dispose();
+    Reflect.deleteProperty(document, prepareRequest);
+  }
+});
 function guest(accountChanged?: () => void) {
   vi.useFakeTimers();
   const { assigned } = stubLocation(ogsdBase);
@@ -173,7 +310,7 @@ function guest(accountChanged?: () => void) {
   const send = vi.fn<typeof fetch>(async () => Response.json({}, { status: 401 }));
   vi.stubGlobal("fetch", send);
   const { storage } = createMemoryStorage();
-  const session = gameSession(storage, accountChanged);
+  const session = gameSession(false, undefined, storage, accountChanged);
   bindGameDocument(session, document);
   return { session, send, storage, assigned, reload };
 }

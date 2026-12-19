@@ -1,3 +1,6 @@
+import { chromeProvider } from "../bridge/chrome.ts";
+import { createProductBridge } from "../bridge/product-bridge.ts";
+import { studioGame, studioMotion, type StudioApp } from "../../../../registry/studio.ts";
 import { motionMount, type MotionMount } from "../../../../registry/shell-mount.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { HistoryCoordinator, PopAttempt, PopHandler } from "./history.ts";
@@ -13,6 +16,7 @@ function setup(
   index: number | null = 1,
   redirect?: (location: URL) => string | null,
   mount?: MotionMount,
+  studio?: StudioApp,
   ogsdGame = false,
 ) {
   let current = href;
@@ -66,7 +70,8 @@ function setup(
     sessions,
     guards,
     mount,
-    ogsdGame,
+    studio,
+    ogsdGame: ogsdGame || studio === studioGame.studio,
     products: mount ? ["motion"] : ["alpha", "beta", "game", "motion"],
     ...(redirect && { redirect }),
     goBack,
@@ -318,12 +323,52 @@ it("honors a veto before leaving Motion and replaces a legacy alias without push
   }
 });
 
+it.each([studioGame, studioMotion])(
+  "resolves editor links from $studio chrome@1 with their source product",
+  async (app) => {
+    const assign = vi.fn<(href: string) => void>();
+    vi.stubGlobal("location", { assign });
+    const { navigation, router } = setup(
+      app.home,
+      app.studio,
+      0,
+      undefined,
+      app === studioMotion ? app : undefined,
+      app.studio,
+    );
+    const product = createProductBridge(app.studio, [
+      chromeProvider({ ...navigation, setTitle() {}, setLeaveGuard() {} }),
+    ]);
+    try {
+      const to = "/editor/12345678-abcd-4321-89ab-123456789abc?view=2#scene";
+      expect(await product.bridge.invoke("chrome@1", "navigate", { to })).toMatchObject({
+        ok: true,
+      });
+      await settled();
+      expect(assign.mock.calls).toEqual(app === studioGame ? [["/studio" + to]] : []);
+      expect(router.navigate.mock.calls).toEqual(
+        app === studioMotion ? [[studioMotion.mountBase + to]] : [],
+      );
+    } finally {
+      product.close();
+      vi.unstubAllGlobals();
+    }
+  },
+);
 it("replaces external Game bookmarks and routes studio paths within the mount", async () => {
   const assign = vi.fn<Location["assign"]>();
   const replace = vi.fn<Location["replace"]>();
   vi.stubGlobal("location", { assign, replace });
   try {
-    const { navigation, router } = setup("/studios/game", "game", 1, undefined, undefined, true);
+    const { navigation, router } = setup(
+      "/studios/game",
+      "game",
+      1,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
     for (const path of ["/studios/game/editor/abc", "/studios/game/explore"]) {
       navigation.navigate(path, { replace: true });
       await settled();

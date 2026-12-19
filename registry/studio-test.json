@@ -1,0 +1,8 @@
+{
+  "gateway": "https://opengame-gw-sm.open-design.powerformer.net",
+  "legacy": "https://opengame-sm.open-design.powerformer.net",
+  "publicOrigins": [
+    "https://opengame-sm.open-design.powerformer.net",
+    "https://pr-659.open-design-landing-staging.pages.dev"
+  ]
+}

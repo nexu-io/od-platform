@@ -1,11 +1,13 @@
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { isRecord } from "../../../registry/motion-delivery.ts";
-import { lookupIdentity, oidcIdentity } from "./game-oidc.ts";
+import { lookupIdentity, oidcIdentity, upstreamHeaders } from "./game-oidc.ts";
 import { boundedJson, failure } from "./game-session-response.ts";
 import { clearsMotionSession, copyLaneCookies, laneCookies, scopedCookie } from "./lane-cookies.ts";
 import type { MotionMount } from "./motion-mount.ts";
 
 const privateHeaders = { "Cache-Control": "private, no-store", Vary: "Cookie" };
+export const templateMedia =
+  /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u;
 const switchPath = "/motion-api/account/workspaces/switch";
 type Send = (request: Request) => Promise<Response>;
 type Jar = NonNullable<ReturnType<typeof laneCookies>>;
@@ -48,7 +50,6 @@ function externalProtocol(path: string, method: string) {
 }
 
 const runtimeConfig = "/api/motion/runtime-config";
-const templateMedia = /^\/api\/templates\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/(?:poster|preview)$/u;
 
 export function publicService(path: string, method: string) {
   if (externalProtocol(path, method)) return true;
@@ -170,6 +171,20 @@ function rejected(state: string, probe = false) {
   return Response.json({ state }, { status, headers: privateHeaders });
 }
 
+export async function requireGameSession(send: Send, request: Request, service: string, jar: Jar) {
+  if (!jar.present) return rejected("game_signed_out");
+  try {
+    const me = new Request(service + "/auth/me", {
+      headers: upstreamHeaders(jar.session, undefined, new URL(request.url).host),
+      redirect: "manual",
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
+    });
+    if (!(await readSession(send, me))) return rejected("game_signed_out");
+  } catch {
+    return rejected("unavailable");
+  }
+}
+
 async function align(
   request: Request,
   check: () => ReturnType<typeof compare>,
@@ -258,6 +273,25 @@ export function laneSession(mount: MotionMount, motionService: string) {
       });
     }
     const motionLogout = () => endpoint(motionService, "/auth/logout", motion.all);
+    if (mount.studio) {
+      if (fullLogout)
+        return logout(send, undefined, motionLogout, motion, mount.servicePrefix, false);
+      try {
+        const owner =
+          motion.present &&
+          (await readSession(send, endpoint(motionService, "/auth/me", motion.session)));
+        if (!service) return rejected(owner ? "matched" : "motion_signed_out", true);
+        if (owner) return;
+        if (method === "GET" || method === "HEAD") {
+          request.headers.delete("cookie");
+          if (service === "/api/motion/runtime-config") return "runtime" as const;
+          if (templateMedia.test(service)) return "guest-media" as const;
+        }
+        return rejected("motion_signed_out");
+      } catch {
+        return rejected("unavailable");
+      }
+    }
     if (fullLogout)
       return logout(
         send,

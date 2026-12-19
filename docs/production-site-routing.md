@@ -17,12 +17,191 @@ without a production proxy chain or delivery also preserve that listener.
 With a chain or staged production delivery and explicit zeros, only probes
 remain available. This prevents the generic shell from serving staged products
 after rollback. The production listener requires `OD_DEPLOYMENT_ENV=prod` and rejects
-lane settings. It accepts only `apps.open-design.ai` for public traffic.
+lane settings. By default it accepts only `apps.open-design.ai` for public traffic.
 Preview stays on its existing origin. The legacy SPA owns its navigation switch.
 
 Before first traffic and for any shared gateway replacement or rollback, follow
 [Shared gateway rotation and rollback](production-app-delivery.md#shared-gateway-rotation-and-rollback).
 Check both Game and Motion documents on each Ready Pod before retiring a binding.
+
+## Optional Studio origin
+
+The gateway strips client-supplied `X-OD-Public-Origin` on every path, including
+legacy hosts and upgrades. Leaving `OD_STUDIO_SITE` absent or setting it to
+`0` keeps all Studio routes disabled. The JSON setting requires at least one
+of the three site controls above. Production accepts only the exact
+`publicOrigin` shown below. The gateway hostname and proxy ranges are examples.
+
+```json
+{
+  "origin": "https://studio-origin.example",
+  "publicOrigin": "https://open-design.ai",
+  "proxyChain": "127.0.0.1/32;10.2.0.0/24;10.1.0.0/24",
+  "callbacks": {
+    "game": "https://open-design.ai/studio/_api/game/auth/callback",
+    "motion": "https://open-design.ai/studio/_api/motion/auth/callback"
+  }
+}
+```
+
+The Router must use the dedicated HTTPS origin as Host, overwrite
+`X-Forwarded-Host` with the host of `publicOrigin`, set `X-Forwarded-Proto` to `https`
+and preserve the exact request target including query in `X-Original-URI`.
+The gateway verifies the socket peer first, then consumes `X-Forwarded-For`
+from right to left against the remaining trusted ranges. Exactly one client
+must remain. The Router must discard untrusted forwarding headers. Writes
+require an Origin matching `publicOrigin`. The gateway rebuilds proxy headers
+and sets `X-OD-Public-Origin` to that origin only for verified Studio requests
+to OpenGame. OpenGame must also verify its immediate proxy. Only exact GET
+login and callback paths and Game's `auth/legacy-handoff/complete` allow
+cross-site navigation to Studio APIs. Protocol
+endpoints for MCP, OAuth and discovery remain on the legacy host.
+
+- `/studio/motion/` and `/studio/game/` use the existing independent mount
+  controls. A UUID under `/studio/editor/` goes to the Game editor by temporary
+  redirect when mounted and the original video editor otherwise. Other site
+  pages require full-site forwarding and stay under `/studio/`.
+- `/studio-assets/{product}/` serves hashed shell files and signed product
+  releases. OpenGame site files use `/studio-assets/game/{build}/`, reserving
+  `assets` and `__od` for the platform. The gateway checks the public
+  directory, extension and response media type for each build file. It
+  strips credentials and refuses redirects on that route.
+- `/studio/_api/{product}/` carries the registry, auth and product requests.
+  Motion retains the `/motion-api` suffix. Mounted Game reads `ctx.apiPrefix`
+  and falls back to its existing API prefix when absent. Original site APIs
+  use `/studio/_api/site/`. This adapter accepts GET and HEAD only on the
+  routes in `siteReads` in `apps/gateway/src/studio-site.ts`, plus the
+  product library methods in `siteProducts` (list, create, import, update
+  and delete under `/motion-api/products`). Send other writes and billing
+  requests through the mounted Game API with its ownership checks.
+  On sm Test, the site adapter also forwards GET requests for
+  `/cloud-api/agent-runtimes`, `/motion-api/github-stars`,
+  `/motion-api/design/catalog/templates` and `/motion-api/tracking` to OpenGame.
+  It accepts same-origin POST requests only on the tracking path among those four.
+  With Game enabled on sm Test, GET and HEAD on
+  `/studio/_api/site/motion-api/games/{slug}/play/cover.{ext}` use the mounted
+  Game image relay. Slugs contain lowercase letters and digits separated by
+  single hyphens. Cover extensions are webp, png, jpg, jpeg, gif and avif.
+  The site adapter accepts session cookies from auth responses only.
+- Studio Motion allows confirmed signed-out visitors on the home page, in the
+  template library (`?templates=1`) and on the assets sign-in page after silent
+  sign-in. These pages skip the automatic legacy hand-off. Project links, editor
+  and authorization returns still require sign-in. Guest GET and HEAD requests
+  for the runtime descriptor, catalog, template posters and previews reach
+  Motion without credentials. Only template media may redirect to the
+  environment's Motion storage, with status 302.
+- Studio Game mounts for confirmed guests after silent sign-in. A miss keeps
+  the current Game URL. Only an explicit sign-in starts interactive login.
+  Guest catalog and template preview requests omit credentials. Studio also
+  accepts anonymous POSTs for random trials and play counts under the Game
+  guest policy. Reactions, generation and billing still require a session.
+- Game's sign-in hand-off from the legacy host uses GET
+  `/studio/_api/game/auth/legacy-handoff/start` and `/complete`, forwarded
+  to `/auth/legacy-handoff/*` with `X-OD-Public-Origin`. Its
+  `om_legacy_handoff` state cookie keeps the Path
+  `/studio/_api/game/auth/legacy-handoff` and reaches only those two routes.
+  OpenGame checks `Sec-Fetch-Mode` and `Sec-Fetch-Dest`, which the gateway
+  forwards unchanged. The legacy host's `/auth/legacy-handoff` page is ordinary
+  full-site forwarding. Request logs record neither query nor fragment.
+- Game cookies use Path `/studio` and Motion cookies use
+  `/studio/_api/motion`. Each application receives only its own cookies.
+  The optional callbacks select each public `auth/callback` URL with an
+  optional single provider segment. The gateway supplies the configured URL
+  as `X-OD-OIDC-Callback` on auth requests. Provider registration and the
+  final login flow require separate integration validation.
+
+### Studio redirects
+
+Only GET requests can receive an external 302. The route and environment
+rules live in `apps/gateway/src/studio-redirect.ts`. Both login routes accept
+only the registered authorization endpoints on `https://amr-api.open-design.ai`
+in production or `https://vela-api.powerformer.net` in Test. Motion's upgrade
+handoff may redirect to the provider's one-tap handoff endpoint.
+
+On the sm Test listener, Game also accepts GET
+`/studio/_api/game/auth/upgrade-handoff` and POST
+`/studio/_api/game/auth/one-tap/challenge`. A same-origin challenge can start
+before sign-in and requires the Studio Origin header. The upgrade handoff
+requires a Game session verified through Game's `/auth/me` and can redirect
+only to Vela's `/api/auth/one-tap/handoff` with a single ticket and status 302.
+
+The Studio Motion shell probes `/studio/_api/motion/session` using Motion's
+`/auth/me`. The separate `/studio/_api/motion/auth/session` path goes to the
+Motion backend after the session check and preserves its response status.
+
+Game's `auth/legacy-handoff/start` may redirect only to `/auth/legacy-handoff`
+on the legacy host (`https://apps.open-design.ai`, or the Test target's host),
+by GET 302 without a fragment. Every other destination, including Studio and
+other internal paths, is rejected.
+Rewritten internal redirects keep an explicitly empty fragment, so a hand-off
+that ends with a different account cannot inherit the carried fragment.
+
+Motion preview documents have a separate exception. OpenMotion signs a short-lived
+token and redirects the browser to an isolated origin so project HTML runs
+outside the authenticated Studio origin. Production uses `https://preview.open-design.ai`.
+Cover uses `https://cover-motion-preview.powerformer.net` and sm uses
+`https://sm-motion-preview.open-design.powerformer.net`. Only
+`/api/projects/:id/preview`, its trailing-slash form and
+`/api/projects/:id/preview/comp/*` under `/studio/_api/motion` can redirect
+there. The destination must retain the exact upstream path, including the
+project and composition. These documents cannot redirect to S3. Bare
+`/preview/comp` matches the document handler without triggering isolation,
+so it cannot redirect externally.
+
+Other preview files such as `/api/projects/:id/preview/assets/clip.mp4`
+can redirect to storage only. Signed file redirects require a listed Motion
+media route and the exact regional S3 origin for the current environment.
+Production uses
+`motionStorage` in [production services](../registry/production-services.json).
+Test uses [its own bucket](../registry/game-test-overlay.json). Neither accepts
+the other bucket or the global `s3.amazonaws.com` endpoint.
+Ordinary pages and callbacks can only redirect internally. The gateway returns
+502 without Location for a rejected redirect and logs `studio_redirect_rejected`
+without the requested or destination URL.
+
+### Test rehearsal targets
+
+The Test site listener still requires the isolated Test archive, pointer table,
+storage and preview settings. `registry/studio-test.json` lists exact HTTPS
+origins. Suffix matches and wildcards are invalid. The gateway accepts an
+explicit Test origin only with `OD_DEPLOYMENT_ENV=test`. The public origin
+determines callback URLs, browser Origin checks, redirects, CSP and the
+published registry. Session cookies stay host-only.
+
+The `sm` target uses the following mapping.
+
+| Field                         | Value                                                  |
+| ----------------------------- | ------------------------------------------------------ |
+| `OD_TEST_SITE_HOST`           | `opengame-gw-sm.open-design.powerformer.net`           |
+| `OD_STUDIO_SITE.origin`       | `https://opengame-gw-sm.open-design.powerformer.net`   |
+| `OD_STUDIO_SITE.publicOrigin` | `https://pr-659.open-design-landing-staging.pages.dev` |
+| Legacy host                   | `opengame-sm.open-design.powerformer.net`              |
+| Game partition                | `game-mount-sm-28c51f5b`                               |
+| Motion partition              | `motion-mount-sm-28c51f5b`                             |
+
+The Pages preview makes a [cross-zone Worker subrequest](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip-in-worker-subrequests).
+For this pair of origins the Router must remove visitor IP headers and let
+Cloudflare populate them. Only the sm Studio listener accepts the shared
+Worker address `2a06:98c0:3600::103` as the client when both `CF-Connecting-IP`
+and the sole client in `X-Forwarded-For` agree, `X-OD-Studio-Hop` is `1`, and
+the ingress, ALB and Cloudflare hops validate. All such requests share one IP
+for downstream rate limits. This address cannot identify a particular Worker
+or visitor. The regular source, origin and session checks still apply.
+
+The `sm` registration in `registry/rehearsal-targets.json` binds the two service
+URLs, Game storage, both preview origins, both pointer partitions and
+the Test Orbit application ID. Both archive readers are required. The gateway
+refuses a mixed registry even with a mount disabled. The registration carries
+no authority to write pointers or register an image. The Cover listener keeps
+its existing registry and partitions. The sm Game runtime config, preview URLs,
+document metadata and frame policy use `https://preview-opengame-sm.open-design.powerformer.net`.
+
+When Studio is enabled for sm, only the legacy Game mount at
+`https://opengame-sm.open-design.powerformer.net/studios/game` publishes
+`studioLegacyTest: true` at the top level of its inline and fetched registries.
+The shell checks this flag together with the Test overlay, exit origin and
+Game shell prefix. The flag is absent from Studio mounts, Motion, Cover,
+production and sites with Studio disabled.
 
 ## Request ownership
 

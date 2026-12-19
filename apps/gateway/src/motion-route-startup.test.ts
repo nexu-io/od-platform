@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { studioMotion } from "../../../registry/studio.ts";
 import { motionMount } from "../../../registry/shell-mount.ts";
 import { STARTUP_ASSET } from "../../../registry/document-startup.ts";
 import {
@@ -244,6 +245,26 @@ it("adds low-priority hints for mounted editor documents with a Motion session c
     expect(page).not.toContain("fetchpriority");
   }
 });
+
+it.each(["mount", "core"] as const)(
+  "preloads public Studio editor hints without a service cookie (%s)",
+  async (budget) => {
+    using dir = tempDirectory("studio-editor-");
+    const { editor } = editorFixture(dir.path);
+    const gateway = createGateway({
+      registry,
+      shellDir: dir.path,
+      mount: { ...mount, studio: true },
+      studioOrigin: studioMotion.exitOrigin,
+      motionEditorPreload: budget,
+    });
+    const html = await (await gateway.request(project)).text();
+    expect(html).toContain(studioMotion.shellAssetPrefix + editor.mount);
+    expect(html).toContain(studioMotion.shellAssetPrefix + editor.style);
+    expect(html.includes(studioMotion.shellAssetPrefix + editor.core.path)).toBe(budget === "core");
+    expect(await (await gateway.request("/motion")).text()).not.toContain(editor.core.path);
+  },
+);
 
 it("defaults an empty editor budget to core and rejects unknown values", ({ onTestFinished }) => {
   onTestFinished(() => {

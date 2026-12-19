@@ -1,4 +1,4 @@
-import { overlay } from "../../../registry/game-test-overlay.ts";
+import { targets, testServices, type TestTarget } from "./rehearsal.ts";
 import { productionGameShell, productionPreview } from "../../../registry/production-site.ts";
 import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -50,6 +50,7 @@ export interface ShellHeaders {
 }
 
 interface ShellOptions extends Partial<ShellHeaders> {
+  testTarget?: TestTarget | undefined;
   motionEditorPreload?: ReturnType<typeof readMotionEditorPreload> | undefined;
   testGamePreview?: boolean;
   assetArchive?: AssetArchive | undefined;
@@ -148,7 +149,10 @@ export function serveShell<E extends Env>(
   headers?: ShellOptions,
   readers?: ReadonlyMap<string, MotionStartupReader>,
 ): MiddlewareHandler<E> {
-  const editorBudget = registry.mountBase ? (headers?.motionEditorPreload ?? "core") : undefined;
+  const motionMount = registry.mountBase && !registry.ogsdGame;
+  const independentGame =
+    registry.shellAssetPrefix === productionGameShell || registry.studio === GAME_PRODUCT;
+  const editorBudget = motionMount ? (headers?.motionEditorPreload ?? "core") : undefined;
   const products = new Set(registry.products.map(({ name }) => name));
   const redirects = compileRedirects(
     redirectTable as RedirectTable,
@@ -211,7 +215,7 @@ export function serveShell<E extends Env>(
       file = resolveShellFile(rootDir, "index.html");
       if (!file) return next();
       notFound =
-        registry.mountBase && direct === MOTION_PRODUCT
+        motionMount && direct === MOTION_PRODUCT
           ? !isMountedMotionDocument(documentPath)
           : !isShellPage(documentPath) && !productRoute && !redirect;
     }
@@ -223,14 +227,17 @@ export function serveShell<E extends Env>(
       !notFound &&
       (registry.ogsdGame || registry.gameTestOidc) &&
       (redirect?.product ?? direct) === GAME_PRODUCT;
-    const cover = registry.testOverlay || registry.exitOrigin === overlay.origin;
+    const testSite =
+      registry.testOverlay ||
+      registry.exitOrigin === targets.cover.origin ||
+      registry.exitOrigin === targets.sm.origin
+        ? testServices(headers?.testTarget)
+        : undefined;
     const gamePreview =
-      registry.shellAssetPrefix === productionGameShell && !cover
+      independentGame && !testSite
         ? productionPreview
         : registry.ogsdGame
-          ? cover
-            ? overlay.preview
-            : laneGame.preview
+          ? (testSite ?? laneGame).preview
           : undefined;
     const motionOrigin =
       !notFound && registry.mountBase && direct === MOTION_PRODUCT
@@ -263,7 +270,10 @@ export function serveShell<E extends Env>(
         headers?.releaseAudience && c.req.method === "GET" && !notFound
           ? () => (audience ??= headers.releaseAudience!(c.req.raw))
           : undefined,
-        editorBudget && laneCookies(c.req.raw.headers, true)?.present ? editorBudget : undefined,
+        registry.studio === MOTION_PRODUCT ||
+          (editorBudget && laneCookies(c.req.raw.headers, true)?.present)
+          ? editorBudget
+          : undefined,
       );
       if (!rendered && (headers?.requirePointer || headers?.releaseId))
         rendered = {
@@ -280,7 +290,7 @@ export function serveShell<E extends Env>(
           "Cache-Control": "no-store",
         });
       const showPreview =
-        (headers?.testGamePreview || registry.shellAssetPrefix === productionGameShell) &&
+        (headers?.testGamePreview || independentGame) &&
         !notFound &&
         (registry.gameTestOidc || (redirect?.product ?? direct) === GAME_PRODUCT);
       const document = showPreview
@@ -320,14 +330,14 @@ export function serveShell<E extends Env>(
           }
           const report = "Content-Security-Policy-Report-Only";
           const policy = csp?.policy ?? response.headers.get(report);
-          if (cover && policy) {
+          if (testSite && policy) {
             response.headers.set(
               report,
               withGameOrigins(
                 policy,
                 undefined,
-                gameDocument ? overlay.storage : overlay.motionStorage,
-                gameDocument ? overlay.preview : overlay.motionPreview,
+                gameDocument ? testSite.storage : testSite.motionStorage,
+                gameDocument ? testSite.preview : testSite.motionPreview,
                 Boolean(gameDocument),
               ),
             );

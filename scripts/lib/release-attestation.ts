@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import registrations from "../../registry/rehearsal-targets.json" with { type: "json" };
 import testApps from "../../registry/test-app-builds.json" with { type: "json" };
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
 import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../registry/motion-delivery.ts";
@@ -43,9 +44,28 @@ export async function verifyReleaseAttestation(
   release: MotionRelease,
   platformSource?: string,
   motionPartition?: string,
+  gamePartition?: string,
 ) {
   const descriptor = join(directory, "release.json");
-  const signer = trustedSigner(app, environment, descriptor, release, motionPartition);
+  const sm = registrations.sm;
+  const isolated = motionPartition === sm.motionPartition || gamePartition === sm.partition;
+  if (
+    isolated &&
+    (environment !== "test" ||
+      !platformSource ||
+      !/^[a-f0-9]{40}$/.test(platformSource) ||
+      !(
+        (app === MOTION_PRODUCT &&
+          motionPartition === sm.motionPartition &&
+          gamePartition === undefined) ||
+        (app === GAME_PRODUCT && gamePartition === sm.partition && motionPartition === undefined)
+      ))
+  )
+    throw new Error("Invalid site merge Test release");
+  const ref = isolated ? "refs/heads/feat/site-merge-1222" : "refs/heads/main";
+  const signer = isolated
+    ? "build-test-app"
+    : trustedSigner(app, environment, descriptor, release, motionPartition);
   const source =
     environment === STAGING_ENV && app === GAME_PRODUCT ? release.source : platformSource;
   if (!signer) throw new Error("No trusted build workflow for this App release");
@@ -60,9 +80,9 @@ export async function verifyReleaseAttestation(
         "--repo",
         "nexu-io/od-platform",
         "--cert-identity",
-        `https://github.com/nexu-io/od-platform/.github/workflows/${signer}.yml@refs/heads/main`,
+        `https://github.com/nexu-io/od-platform/.github/workflows/${signer}.yml@${ref}`,
         "--source-ref",
-        "refs/heads/main",
+        ref,
         ...(source ? ["--source-digest", source] : []),
         "--deny-self-hosted-runners",
         "--predicate-type",

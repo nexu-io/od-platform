@@ -1,3 +1,16 @@
+import { studioSettings, type StudioApp } from "../../../../registry/studio.ts";
+
+export function silentStudioSignIn(app: StudioApp, signal: AbortSignal, timeoutMs?: number) {
+  const auth = studioSettings(app).services.auth;
+  const complete = auth + "/silent-complete";
+  const params = new URLSearchParams({
+    returnTo: complete,
+    prompt: "none",
+    hook_id: "silent_sync",
+  });
+  return silentSignIn(auth + "/login?" + params, signal, complete, timeoutMs);
+}
+
 export const silentTimeout = Symbol("silentTimeout");
 
 export function silentSignIn(

@@ -1,4 +1,8 @@
+import studioMenu from "../../../registry/studio-sidebar.json" with { type: "json" };
 import { accountRollout } from "./account-rollout.ts";
+import { studioSidebar } from "../../../registry/studio-sidebar.ts";
+import { studioHandler } from "./studio-site.ts";
+import { studioMotion } from "../../../registry/studio.ts";
 import { clientScope } from "./client-scope.ts";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
@@ -9,12 +13,15 @@ import services from "../../../registry/production-services.json" with { type: "
 import { createGateway, type GatewayOptions } from "./app.ts";
 import { productionIp } from "./game-full-site.ts";
 import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
-import { overlay } from "../../../registry/game-test-overlay.ts";
+import { testServices } from "./rehearsal.ts";
 import { matchesSiteRegistry, matchesRehearsalRegistry } from "./ogsd.ts";
 
-function checkTestSite(options: GatewayOptions) {
+function checkTestSite(options: GatewayOptions, site: ProductionSite) {
+  const target = testServices(site.testTarget);
   if (
     options.deployment !== "test" ||
+    options.testTarget ||
+    options.studioOrigin ||
     options.productionKeys ||
     options.appStore ||
     options.motionStore ||
@@ -27,12 +34,12 @@ function checkTestSite(options: GatewayOptions) {
     !options.appArchive ||
     !options.appPointers?.has(GAME_PRODUCT) ||
     options.shellHeaders?.gameModelOrigin ||
-    options.shellHeaders?.gameStorageOrigin !== overlay.storage ||
+    options.shellHeaders?.gameStorageOrigin !== target.storage ||
     options.shellHeaders.preconnectOrigins.length !== 1 ||
-    options.shellHeaders.preconnectOrigins[0] !== overlay.motionPreview ||
+    options.shellHeaders.preconnectOrigins[0] !== target.motionPreview ||
     !(options.motionPointer
-      ? matchesRehearsalRegistry(options.registry)
-      : matchesSiteRegistry(options.registry, overlay))
+      ? matchesRehearsalRegistry(options.registry, site.testTarget)
+      : !site.testTarget && matchesSiteRegistry(options.registry, target))
   )
     throw new Error("Invalid Test site dependencies");
 }
@@ -70,11 +77,25 @@ function productGateway(
       delete input.motionPointer;
       input.productionGame = paired ? "paired" : "standalone";
     } else {
+      if (options.studioOrigin) {
+        isolated.sidebar = studioSidebar(site);
+        isolated.links = { ...studioMenu.links, ...isolated.links };
+      }
       delete isolated.appDelivery;
       delete isolated.gameCatalogueOwner;
       isolated.sharedSessionCookies = { motion: "omm_session" };
       isolated.isolatedSessionCookiePrefixes = { motion: "omm_" };
-      input.mount = siteMount(site);
+      input.mount = options.studioOrigin
+        ? {
+            ...siteMount(site),
+            studio: true,
+            motionMediaOrigins: [
+              (site.test ? testServices(site.testTarget) : services).motionStorage,
+            ],
+            exitOrigin: options.studioOrigin,
+            servicePrefix: studioMotion.servicePrefix,
+          }
+        : siteMount(site);
     }
     return createGateway(input);
   } catch (error) {
@@ -89,8 +110,16 @@ export function productionRequestListener(
   site: ProductionSite,
   overrideGlobalObjects = true,
 ) {
-  if (site.test) checkTestSite(options);
-  else if (options.mount || options.deployment !== "prod")
+  if (site.test) {
+    checkTestSite(options, site);
+    if (site.testTarget) options = { ...options, testTarget: site.testTarget };
+  } else if (
+    options.mount ||
+    options.studioOrigin ||
+    options.testTarget ||
+    site.testTarget ||
+    options.deployment !== "prod"
+  )
     throw new Error("Invalid production site");
   const origin = new URL(siteMount(site).exitOrigin);
   const { client, scoped } = clientScope(options, origin);
@@ -103,11 +132,17 @@ export function productionRequestListener(
     ...(options.isDraining && { isDraining: options.isDraining }),
     ...(options.releaseId && { releaseId: options.releaseId }),
   });
+  const studio =
+    site.studio &&
+    studioHandler(options, site, site.studio, (input, isGame) =>
+      productGateway(input, site, isGame),
+    );
   const app = new Hono<{ Bindings: HttpBindings }>();
   app.all("*", (c) => {
     const incoming = c.env.incoming;
     const route = productionRoute(incoming, site, false);
     if (route === "probe") return probes.fetch(c.req.raw, c.env);
+    if (studio && incoming.headers.host === site.studio?.host) return studio(c);
     if (options.isDraining?.()) return c.body(null, 503, { Connection: "close" });
     const ip = productionIp(incoming, site.trusted);
     if (!ip) return c.body(null, 400);

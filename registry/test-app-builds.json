@@ -3,11 +3,13 @@
     "repository": "nexu-io/openmotion",
     "branch": "pilot/mfe",
     "publisher": "refly-test-od-motion-artifact-publisher",
-    "pointerPublisher": "refly-test-od-motion-pointer-publisher"
+    "pointerPublisher": "refly-test-od-motion-pointer-publisher",
+    "smBranch": "feat/site-merge-motion-origin"
   },
   "game": {
     "repository": "nexu-io/opengame",
     "branch": "main",
-    "publisher": "refly-test-od-game-artifact-publisher"
+    "publisher": "refly-test-od-game-artifact-publisher",
+    "smBranch": "feat/site-merge-1222"
   }
 }

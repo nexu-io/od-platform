@@ -1,3 +1,6 @@
+import { openDesktopPricing } from "../desktop/host.ts";
+import { campaignPricingHref, openPricing } from "./pricing.ts";
+import type { SessionOptions, SessionView } from "./session-types.ts";
 import { isPlainObject, type TrackEvent } from "@opendesignai/contracts";
 import { readResponse } from "../service.ts";
 import type { sessionApi } from "./api.ts";
@@ -201,4 +204,30 @@ export function oneTap(options: {
     signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
   }
   return { cancel, start };
+}
+
+export function openOneTapPricing(
+  options: SessionOptions,
+  view: SessionView,
+  upgrade: string | undefined,
+  appUserId?: string,
+) {
+  const expectedAppUserId = appUserId ?? view.appUserId;
+  const at = new Date();
+  const url = campaignPricingHref({
+    desktop: Boolean(options.desktop),
+    pricing: options.pricing,
+    authHandoff: !view.dev && view.upgradeHandoff !== false ? upgrade : undefined,
+    locale: options.locale,
+    trackingProduct: options.trackingProduct(),
+    source: "onetap",
+    at,
+    attribution: options.pricingAttribution?.(at),
+    requireAuth: true,
+    ...(expectedAppUserId && { expectedAppUserId }),
+  });
+  if (!url) return;
+  if (options.desktop?.hasMethod("window", "openExternal")) {
+    void openDesktopPricing(options.desktop, url);
+  } else openPricing(url, Boolean(options.desktop));
 }

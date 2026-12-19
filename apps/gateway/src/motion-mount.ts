@@ -1,3 +1,4 @@
+import { studioMotion, reservedMountPath } from "../../../registry/studio.ts";
 import { gameStudioPath, ogsdApi, ogsdDual } from "../../../registry/ogsd-game.ts";
 import { observeMount } from "./request-observation.ts";
 import { fetchWithHost } from "./fetch-with-host.ts";
@@ -9,32 +10,17 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { OFREP_BULK_PATH } from "../../../registry/feature-protocol.ts";
 import { STATISTICS_CONSENT_COOKIE } from "../../../registry/statistics-consent.ts";
 import { reservedVisitorCookie } from "./visitor-consent.ts";
-import type { PublishedRegistry } from "./registry.ts";
 import type { readMotionMount } from "./env.ts";
 
-export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>> & { production?: true };
+export type MotionMount = NonNullable<ReturnType<typeof readMotionMount>> & {
+  production?: true;
+  studio?: true;
+};
 type GatewayEnv = { Bindings: HttpBindings };
 type Gateway = Hono<GatewayEnv>;
 
 function under(path: string, base: string) {
   return path === base || path.startsWith(base + "/");
-}
-
-export function mountRegistry(registry: PublishedRegistry, mount: MotionMount) {
-  const { servicePrefix, shellAssetPrefix, mountBase, exitOrigin } = mount;
-  registry.defaultLocale ??= "zh-CN";
-  Object.assign(registry, {
-    servicePrefix,
-    shellAssetPrefix,
-    mountBase,
-    exitOrigin,
-    serviceBase: servicePrefix,
-  });
-  registry.services = {
-    ...registry.services,
-    product: servicePrefix + "/motion-api",
-    auth: servicePrefix + "/auth",
-  };
 }
 
 export function motionServicePath(path: string, { servicePrefix }: MotionMount) {
@@ -96,6 +82,7 @@ function safeLogin(url: URL, mount: MotionMount) {
     url.searchParams.set("returnTo", mount.servicePrefix + "/auth/silent-complete");
     return;
   }
+  const base = mount.studio ? studioMotion.mountBase : mount.mountBase;
   const values = url.searchParams.getAll("returnTo");
   const value = values[0] ?? "";
   const path = value.split(/[?#]/u, 1)[0] ?? "";
@@ -107,14 +94,15 @@ function safeLogin(url: URL, mount: MotionMount) {
     path === target.pathname &&
     !/[\\\p{Cc}]/u.test(value) &&
     !/%(?:25|2e|2f|5c|0a|0d)/iu.test(path) &&
-    ((under(path, mount.mountBase) &&
+    ((under(path, base) &&
+      !(mount.studio && reservedMountPath(path.slice(base.length))) &&
       !under(path, mount.shellAssetPrefix) &&
       !under(path, mount.servicePrefix)) ||
       value === mount.servicePrefix + "/auth/silent-complete" ||
-      path === mount.servicePrefix + "/oauth/authorize")
+      (!mount.studio && path === mount.servicePrefix + "/oauth/authorize"))
   )
     return;
-  url.searchParams.set("returnTo", mount.mountBase);
+  url.searchParams.set("returnTo", mount.studio ? studioMotion.home : base);
 }
 
 function sessionRoute(path: string, mount: MotionMount) {
@@ -167,7 +155,7 @@ export function mountedService(
       await response.body?.cancel();
       return failure(502);
     }
-    if (result === "guest-media") response.headers.delete("set-cookie");
+    if (result && (mount.studio || result === "guest-media")) response.headers.delete("set-cookie");
     if (
       (result === "guest-media" && response.status === 302) ||
       (mount.production &&
@@ -177,7 +165,12 @@ export function mountedService(
           response.status >= 400))
     )
       response.headers.set("Cache-Control", "private, no-store");
-    mountResponseCookies(response.headers, mount.mountBase, service, c.req.method);
+    mountResponseCookies(
+      response.headers,
+      mount.studio ? mount.servicePrefix : mount.mountBase,
+      service,
+      c.req.method,
+    );
     return response;
   };
 }
@@ -190,7 +183,12 @@ export function mountedGateway(app: Gateway, mount: MotionMount): Gateway {
     let request = c.req.raw;
     const service = motionServicePath(path, mount);
     const rawPath = c.env?.incoming?.url?.split("?", 1)[0];
-    if (rawPath && rawPath !== path && (service || under(rawPath, mount.servicePrefix)))
+    if (
+      !mount.studio &&
+      rawPath &&
+      rawPath !== path &&
+      (service || under(rawPath, mount.servicePrefix))
+    )
       return c.notFound();
     if (
       mount.ogsdGame &&
@@ -230,7 +228,12 @@ export function mountedGateway(app: Gateway, mount: MotionMount): Gateway {
     }
     mountRequestCookies(request.headers);
     const response = await app.fetch(request, c.env);
-    mountResponseCookies(response.headers, mount.mountBase, service, request.method);
+    mountResponseCookies(
+      response.headers,
+      mount.studio ? mount.servicePrefix : mount.mountBase,
+      service,
+      request.method,
+    );
     return response;
   });
   return gateway;

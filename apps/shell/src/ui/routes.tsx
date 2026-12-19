@@ -1,4 +1,4 @@
-import { isProductRoute } from "@opendesignai/contracts";
+import { within } from "../../../../registry/studio.ts";
 import { MountedFrame } from "./MountedFrame.tsx";
 import { lazy, Suspense } from "react";
 import {
@@ -29,7 +29,7 @@ export function createShellRouter(shell: Shell, registryAvailable = true) {
 }
 
 export function shellRoutes(
-  shell: Pick<Shell, "products" | "mount">,
+  shell: Pick<Shell, "products" | "mount" | "studio">,
   registryAvailable: boolean,
 ): RouteObject[] {
   const errorElement = <RouteError />;
@@ -58,7 +58,7 @@ export function shellRoutes(
   }
   return [
     {
-      element: <Frame />,
+      element: shell.studio ? <MountedFrame /> : <Frame />,
       errorElement,
       children: [
         { index: true, element: <HomeRoute registryAvailable={registryAvailable} />, errorElement },
@@ -123,7 +123,7 @@ function HomeRoute({ registryAvailable }: { registryAvailable: boolean }) {
 function ExactProductRoute({ product }: { product: ShellProduct }) {
   const shell = useShell();
   const location = useLocation();
-  if (!isProductRoute(product.name, location.pathname)) return <NotFound />;
+  if (!within(location.pathname, product.basePath)) return <NotFound />;
   const target = shell.redirect(location, { productRoute: true });
   if (target) return <ProductRedirect to={target} />;
   return <ProductRoute product={product} />;

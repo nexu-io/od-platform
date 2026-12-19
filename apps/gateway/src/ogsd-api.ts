@@ -1,4 +1,6 @@
-import { overlay } from "../../../registry/game-test-overlay.ts";
+import { studioCoverPath } from "./studio-game-cover.ts";
+import { studioGame } from "../../../registry/studio.ts";
+import { testServices } from "./rehearsal.ts";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context } from "hono";
 import {
@@ -72,11 +74,13 @@ async function checkedResponse(
 export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
   const paired = options.productionGame !== "standalone";
   const test = options.productionGame && options.deployment === "test";
-  const origin = options.productionGame
-    ? test
-      ? overlay.origin
-      : productionOrigin
-    : (options.mount?.exitOrigin ?? ogsdOrigin);
+  const origin =
+    options.studioOrigin ??
+    (options.productionGame
+      ? test
+        ? testServices(options.testTarget).origin
+        : productionOrigin
+      : (options.mount?.exitOrigin ?? ogsdOrigin));
   const host = new URL(origin).host;
   const settings =
     options.productionGame && !test
@@ -87,7 +91,7 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           bucket: "/",
         }
       : test || options.mount?.testOverlay
-        ? overlay
+        ? testServices(options.testTarget)
         : laneGame;
   const send = options.fetch ?? fetchWithHost;
   const lookup = (request: Request) => lookupIdentity(send, request);
@@ -96,17 +100,25 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     const request = c.req.raw;
     const { method, headers } = request;
     const url = new URL(request.url);
+    const incomingPath = incoming?.url?.split("?", 1)[0] ?? "";
+    const cover =
+      !!options.studioOrigin &&
+      options.testTarget === "sm" &&
+      studioCoverPath(incomingPath, method) === url.pathname;
+    const originalPath = options.studioOrigin
+      ? studioGame.serviceBase + url.pathname.slice(ogsdApi.length)
+      : url.pathname;
     if (
       url.host !== host ||
       (incoming &&
-        (incoming.headersDistinct.host?.[0] !== host ||
-          incoming.url?.split("?", 1)[0] !== url.pathname ||
+        ((!options.studioOrigin && incoming.headersDistinct.host?.[0] !== host) ||
+          (!cover && incomingPath !== originalPath) ||
           ["host", "origin", "cookie", "sec-fetch-site"].some(
             (key) => (incoming.headersDistinct[key]?.length ?? 0) > 1,
           )))
     )
       return failure(403);
-    const operation = route(url, method, paired, headers.get("sec-fetch-dest"));
+    const operation = route(url, cover ? "GET" : method, paired, headers.get("sec-fetch-dest"));
     if (!operation) return failure(404);
     const target = typeof operation === "string" ? operation : operation.target;
     const file = typeof operation === "string" ? undefined : operation;
@@ -123,10 +135,12 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
     const game = laneCookies(locale ? new Headers() : headers, false);
     const motion = dual ? laneCookies(headers, true) : undefined;
     if (!game || (dual && !motion)) return failure(400);
+    const guestPlay =
+      options.studioOrigin && !headers.has("x-od-game-user") && !headers.has("x-od-game-workspace");
     const anonymous =
       locale ||
       (file?.guest && !game.present) ||
-      (!write &&
+      ((!write || guestPlay) &&
         allowsGuest(method, target, { hasGame: game.present, hasMotion: false }, url.searchParams));
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), timeout);

@@ -1,15 +1,19 @@
+import { studioHref, studioGame, studioMotion } from "../../../../registry/studio.ts";
 import { isInAppPath, isPlainObject } from "@opendesignai/contracts";
 import { MOTION_PRODUCT } from "../../../../registry/motion-delivery.ts";
-import type { MotionMount } from "../../../../registry/shell-mount.ts";
+import { shellApi, type MotionMount } from "../../../../registry/shell-mount.ts";
+import { studioDocumentPath } from "../routing/studio-path.ts";
 import { editorProject, motionPath } from "../routing/motion.ts";
 import { readResponse, requestService, serviceEndpoint } from "../service.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import type { ProjectPreview } from "./verified-preview.ts";
+import { reviewStudioLogout } from "./studio-logout.ts";
 import { intentGeneration } from "./sync.ts";
 import { silentSignIn, silentTimeout, syncAmrSession } from "./silent.ts";
 import {
   changeKey,
+  type LoginChange,
   switchRemaining,
   optOut,
   pending,
@@ -42,20 +46,26 @@ export type PairState =
 export type ProjectAccess = PairState | ProjectPreview;
 
 export function motionReturn(path: string, mount: MotionMount) {
-  if (!isInAppPath(path)) return mount.mountBase;
+  const game = mount.studio === studioGame.studio;
+  const fallback = game ? studioGame.home : mount.mountBase;
+  if (!isInAppPath(path)) return fallback;
+  if (mount.studio) path = studioHref(path, game ? studioGame.studio : studioMotion.studio);
   const url = new URL(path, mount.exitOrigin);
   if (
-    !motionPath(url.pathname) ||
-    /%(?:2e|2f|5c|25|0[ad]|00)/iu.test(url.pathname) ||
-    /^\/motion\/_(?:svc|shell)(?:\/|$)/u.test(url.pathname) ||
+    (mount.studio
+      ? !studioDocumentPath(url.pathname, mount.mountBase)
+      : !motionPath(url.pathname, mount) ||
+        /%(?:2e|2f|5c|25|0[ad]|00)/iu.test(url.pathname) ||
+        /^\/motion\/_(?:svc|shell)(?:\/|$)/u.test(url.pathname)) ||
     url.searchParams.getAll("returnTo").length > 1
   )
-    return mount.mountBase;
+    return fallback;
   const back = url.searchParams.get("returnTo");
-  return back === null || isInAppPath(back) ? path : mount.mountBase;
+  return back === null || isInAppPath(back) ? path : fallback;
 }
 
 export function authorizationReturn(mount: MotionMount, search: string) {
+  if (mount.studio) return;
   const values = new URLSearchParams(search).getAll("authorizeReturnTo");
   const [value] = values;
   const path = mount.servicePrefix + "/oauth/authorize";
@@ -78,6 +88,11 @@ function shared<T>(fn: (store: Storage) => T) {
   }
 }
 
+function ticketOwner(raw: string | null) {
+  const ticket: unknown = raw && shared(() => JSON.parse(raw));
+  return isPlainObject(ticket) && typeof ticket.owner === "string" ? ticket.owner : undefined;
+}
+
 const optedOut = () => shared((store) => store.getItem(optOut) === "1");
 const revision = () => shared((store) => store.getItem(changeKey) ?? "initial");
 
@@ -87,7 +102,7 @@ export function createMountedSession(
   product: string | undefined,
   authService: string | undefined,
 ) {
-  const auth = mount.servicePrefix + "/auth";
+  const auth = mount.studio ? studioMotion.services.auth : mount.servicePrefix + "/auth";
   // Mounted registries namespace services.auth under the Motion service prefix.
   const gameAuth = authService?.startsWith(mount.servicePrefix + "/")
     ? authService.slice(mount.servicePrefix.length)
@@ -106,8 +121,7 @@ export function createMountedSession(
     signal: AbortSignal,
     startup?: Promise<Response | null>,
   ): Promise<PairState> => {
-    const response = await (startup ??
-      requestService(mount.shellAssetPrefix + "/session", { signal }));
+    const response = await (startup ?? requestService(shellApi(mount) + "/session", { signal }));
     if (response?.status !== 200) return "unavailable";
     const body = await readResponse(response);
     return states.find((state) => isPlainObject(body) && body.state === state) ?? "unavailable";
@@ -123,10 +137,11 @@ export function createMountedSession(
   let aligned = false;
 
   function notify(signedOut: boolean) {
-    shared((store) => {
+    return shared((store) => {
       if (signedOut) store.removeItem("om:swr:v1:private-scope");
       last = JSON.stringify({ revision: crypto.randomUUID(), signedOut });
       store.setItem(changeKey, last);
+      return last;
     });
   }
 
@@ -146,17 +161,21 @@ export function createMountedSession(
     if (!raw) return null;
     const ticket: unknown = shared(() => JSON.parse(raw));
     if (!isPlainObject(ticket) || ticket.from !== MOTION_PRODUCT) return "game_logout_pending";
+    if (mount.studio) return "logout_pending";
     if (ticket.generation === generation && generation !== undefined) return "logout_pending";
     clearTicket(raw);
     return null;
   }
 
-  function beginLogout(retry: boolean) {
+  function beginLogout(retry: boolean, owner?: string) {
     const generation = revision();
     const state = pendingLogout(generation);
     if (generation !== last || (retry ? state !== "logout_pending" : state !== null)) return;
     if (retry && observed !== readTicket()) return;
+    const identity = mount.studio && retry ? ticketOwner(observed) : owner;
+    if (mount.studio && !identity) return;
     const raw = JSON.stringify({
+      ...(mount.studio && { owner: identity }),
       revision: crypto.randomUUID(),
       startedAt: Date.now(),
       from: MOTION_PRODUCT,
@@ -184,6 +203,7 @@ export function createMountedSession(
     if (readTicket() !== ticket.raw) return "recheck";
     const confirmed = response?.status === 200 && isPlainObject(body) && body.ok === true;
     const changed = ticket.generation !== revision();
+    if (mount.studio && changed) return "recheck";
     if (!confirmed && !changed) return "failed";
     clearTicket(ticket.raw);
     observed = null;
@@ -231,7 +251,11 @@ export function createMountedSession(
     );
   }
 
-  async function verify(signal: AbortSignal, live: boolean): Promise<PairState> {
+  async function verify(
+    signal: AbortSignal,
+    live: boolean,
+    confirmed?: (change: LoginChange) => void,
+  ): Promise<PairState> {
     if (!live) ownerGeneration = intentGeneration(storage);
     const nextOptOut = optedOut();
     if (!live || !nextOptOut) previousOptOut = nextOptOut;
@@ -251,9 +275,18 @@ export function createMountedSession(
       !startup &&
       window.parent === window;
     clearedRevision = undefined;
-    if (blocked) return blocked;
+    if (mount.studio && blocked === "logout_pending" && observed) {
+      const raw = observed;
+      const owner = ticketOwner(raw);
+      const status = owner ? await reviewStudioLogout(owner, signal) : "changed";
+      if (signal.aborted || readTicket() !== raw) return "unavailable";
+      if (status !== "changed") return status;
+      clearTicket(raw);
+      observed = null;
+    } else if (blocked) return blocked;
     let state: PairState = resume ? "motion_signed_out" : await check(signal, startup);
     if (signal.aborted || state === "unavailable") return state;
+    if (mount.studio && state === "motion_signed_out") return state;
     if (state === "game_signed_out") {
       shared(() => storage.remove(attempted, "session"));
       return state;
@@ -268,7 +301,9 @@ export function createMountedSession(
     const permitted = shared((store) => {
       const intent = storage.get(explicit, "session");
       if (intent === "host" || (intent === "product" && state === "matched")) {
-        notify(false);
+        const before = confirmed ? store.getItem(changeKey) : null;
+        const after = notify(false);
+        if (intent === "product" && after) confirmed?.({ before, after });
         generation = revision();
         storage.remove(explicit, "session");
         storage.remove(shellOptOut);
@@ -337,11 +372,12 @@ export function createMountedSession(
   }
 
   function login(game: boolean, returnTo: string, choose = false) {
+    const hostAuth = mount.studio ? studioGame.services.auth : mount.exitOrigin + "/auth";
     markLogin(game);
     const params = new URLSearchParams({ returnTo: motionReturn(returnTo, mount) });
     if (game || choose) params.set("prompt", "login");
     if (game && choose) params.set("switch", "1");
-    location.assign((game ? mount.exitOrigin + "/auth" : auth) + "/login?" + params);
+    location.assign((game ? hostAuth : auth) + "/login?" + params);
   }
 
   async function align(workspace: boolean, signal: AbortSignal) {
@@ -456,6 +492,7 @@ export function createMountedSession(
     },
     cancelLogin: () => storage.remove(explicit, "session"),
     align,
+    logoutPending: () => readTicket() !== null,
     beginLogout,
     finishLogout,
     hostSwitchDelay,

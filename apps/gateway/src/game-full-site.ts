@@ -58,7 +58,11 @@ function canonicalIp(ip: string | undefined) {
   }
 }
 
-export function productionIp(request: IncomingMessage, trusted: ProductionSite["trusted"]) {
+export function productionIp(
+  request: IncomingMessage,
+  trusted: ProductionSite["trusted"],
+  studioTarget?: ProductionSite["testTarget"],
+) {
   const forwarded = request.headers["x-forwarded-for"];
   if (!trusted.length || typeof forwarded !== "string") return;
   const chain = forwarded.split(",").map((value) => value.trim());
@@ -68,9 +72,19 @@ export function productionIp(request: IncomingMessage, trusted: ProductionSite["
     hop = chain.pop();
   }
   const ip = canonicalIp(hop);
-  if (!ip || ip === "0.0.0.0" || ip === "::" || trusted.some((ranges) => inRange(ip, ranges)))
-    return;
+  if (!ip || ip === "0.0.0.0" || ip === "::") return;
   const reported = request.headers["cf-connecting-ip"];
+  // Cloudflare replaces the visitor IP on cross-zone Worker fetches with a shared address.
+  if (
+    studioTarget === "sm" &&
+    trusted.length === 3 &&
+    ip === "2a06:98c0:3600::103" &&
+    reported === ip &&
+    request.headers["x-od-studio-hop"] === "1" &&
+    trusted[2]?.check(ip, "ipv6")
+  )
+    return ip;
+  if (trusted.some((ranges) => inRange(ip, ranges))) return;
   if (
     reported !== undefined &&
     (typeof reported !== "string" || canonicalIp(reported.trim()) !== ip)
@@ -107,6 +121,7 @@ const proxyHeaders = new Set([
   "cf-connecting-ipv6",
   "cf-pseudo-ipv4",
   "true-client-ip",
+  "x-od-public-origin",
   "x-original-host",
   "x-host",
   "x-client-ip",
@@ -331,6 +346,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   return {
     idleMs,
     handle(request: IncomingMessage, response: ServerResponse) {
+      if (production?.studio && request.headers.host === production.studio.host) return false;
       const destination = destinationFor(request, false);
       if (destination === "too-long") response.writeHead(414).end();
       else if (destination === "invalid") response.writeHead(400).end();

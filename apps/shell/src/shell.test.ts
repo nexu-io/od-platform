@@ -520,6 +520,7 @@ describe("createShell", () => {
     ["?project=p_1", ""],
     ["?session=s_1", ""],
     ["?templates=1", ""],
+    ["?templates=1&view=creators", ""],
     ["?hostChrome=1", ""],
     ["", "#project/p_1"],
   ])("preserves the legacy root bookmark /%s%s with attribution", (query, hash) => {

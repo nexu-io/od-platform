@@ -3,7 +3,6 @@ import {
   mountLocation,
   mountedGateway,
   mountedService,
-  mountRegistry,
   motionServicePath,
   type MotionMount,
 } from "./motion-mount.ts";
@@ -68,7 +67,7 @@ import {
   stripPrPreviewResponse,
   type PreviewRoutes,
 } from "./pr-preview.ts";
-import { publishRegistry, type GatewayRegistry } from "./registry.ts";
+import { publishMount, publishRegistry, type GatewayRegistry } from "./registry.ts";
 import { proxyResource, responseHeaders } from "./response-headers.ts";
 import { withReleaseMeta } from "./release.ts";
 import {
@@ -108,6 +107,8 @@ import {
 } from "./shell.ts";
 
 export interface GatewayOptions {
+  studioOrigin?: string;
+  testTarget?: import("./rehearsal.ts").TestTarget;
   registry: GatewayRegistry;
   mount?: MotionMount;
   ogsdTrusted?: NonNullable<ReturnType<typeof import("./env.ts").readGameFullSite>>["trusted"];
@@ -302,6 +303,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
     });
   }
   app.use(async (c, next) => {
+    c.req.raw.headers.delete("x-od-public-origin");
     if (
       statisticsConsent &&
       c.req.path === STATISTICS_CONSENT_PATH &&
@@ -392,9 +394,9 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   const fallback = options.localRouting ? options.localRouting.product : migration.product;
   const prefixes = options.localRouting?.prefixes ?? migration.prefixes;
   const published = publishRegistry(registry, options.localRouting?.product);
-  const publicRegistry = productionGameRegistry(published, productionGame, options.deployment);
+  const publicRegistry = productionGameRegistry(published, productionGame, options);
   const gameRegistry = lane && mount ? separateGame(published, mount) : undefined;
-  if (mount) mountRegistry(publicRegistry, mount);
+  publishMount(publicRegistry, mount, options.studioOrigin);
   if (oidc) publicRegistry.gameTestOidc = true;
   const registryWithoutDesign = designEnabled
     ? {
@@ -742,6 +744,7 @@ export function createGateway(input: GatewayOptions): Hono<GatewayEnv> {
   if (options.shellDir) {
     const headers = {
       ...options.shellHeaders,
+      testTarget: options.testTarget,
       motionEditorPreload: options.motionEditorPreload,
       testGamePreview: Boolean(registry.gameTestPartition && !options.gameSigning),
       assetArchive: options.assetArchive,

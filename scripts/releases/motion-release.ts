@@ -1,4 +1,8 @@
 import { checkHostReadback } from "./host-readback.ts";
+import {
+  targets as rehearsalTargets,
+  motionPartition as isMotionPartition,
+} from "../../apps/gateway/src/rehearsal.ts";
 import { overlay } from "../../registry/game-test-overlay.ts";
 import { production } from "../../registry/production-release.ts";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
@@ -34,7 +38,6 @@ import {
   isReleaseVersion,
   MOTION_PRODUCT,
   SHARED_BUILD_FILE,
-  TEST_MOTION_PARTITION,
 } from "../../registry/motion-delivery.ts";
 import { GAME_FIXTURE_LINK } from "../../registry/game-fixture.ts";
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
@@ -97,6 +100,9 @@ const prepare = action === "prepare-hosts";
 const finish = action === "finish-hosts";
 const rotate = prepare || finish;
 const motionPartition = values["motion-test-partition"];
+const sm = rehearsalTargets.sm;
+const siteMerge =
+  motionPartition === sm.motionPartition || values["game-test-partition"] === sm.partition;
 const remoteMotion = motionPartition !== undefined;
 const fixed = app === GAME_PRODUCT && values["game-test-partition"] === "game-mount-1214";
 const mountedTest =
@@ -106,10 +112,11 @@ const mountedTest =
   (app === GAME_PRODUCT && !!gameTestSite(values["game-test-partition"]));
 const immutable = app !== MOTION_PRODUCT || remoteMotion;
 if (
-  app === TEST_MOTION_PARTITION ||
+  isMotionPartition(app) ||
+  app === sm.partition ||
   (remoteMotion &&
     (app !== MOTION_PRODUCT ||
-      motionPartition !== TEST_MOTION_PARTITION ||
+      !isMotionPartition(motionPartition) ||
       values.environment !== "test" ||
       values["game-test-partition"] !== undefined))
 )
@@ -160,15 +167,17 @@ function verifyArtifact(
     app,
     values.environment,
     release,
-    builder,
+    siteMerge ? required("builder") : builder,
     motionPartition,
+    values["game-test-partition"],
   );
 }
 
 async function install(root: string, artifact: string) {
-  if (app === MOTION_PRODUCT && (remoteMotion || values.registry)) await registryForRelease();
+  if (siteMerge || (app === MOTION_PRODUCT && (remoteMotion || values.registry)))
+    await pointerRegistry();
   const release = await checkedRelease(artifact);
-  const builder = remoteMotion ? required("builder") : undefined;
+  const builder = remoteMotion || siteMerge ? required("builder") : undefined;
   if (builder && (!/^[a-f0-9]{40}$/.test(builder) || release.source !== required("source")))
     throw new Error("Expected the Test Motion builder and product source");
   const parent = join(root, "releases");
@@ -299,9 +308,18 @@ async function registryForRelease() {
     gameTestSite(registry.gameTestPartition) ??
     (registry.products.some((p) => p.serviceUrl === laneGame.service) ? laneGame : undefined) ??
     (registry.products.some((p) => p.serviceUrl === overlay.motion) ? overlay : undefined);
+  if (
+    siteMerge &&
+    (values.environment !== "test" ||
+      !matchesRehearsalRegistry(registry, "sm") ||
+      (app === GAME_PRODUCT
+        ? partition !== sm.partition
+        : app !== MOTION_PRODUCT || motionPartition !== sm.motionPartition))
+  )
+    throw new Error("Expected the isolated sm Test registry and partition");
   if (remoteMotion && !site) throw new Error("Test Motion requires the shared Test site registry");
   if (site) {
-    const rehearsal = site === overlay && matchesRehearsalRegistry(registry);
+    const rehearsal = siteMerge || (site === overlay && matchesRehearsalRegistry(registry));
     const validTarget = remoteMotion
       ? rehearsal
       : app === GAME_PRODUCT && partition === site.partition;

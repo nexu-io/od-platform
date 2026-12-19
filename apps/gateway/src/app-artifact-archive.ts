@@ -1,4 +1,5 @@
-import { overlay } from "../../../registry/game-test-overlay.ts";
+import { testServices } from "./rehearsal.ts";
+import { testMotionOrigin } from "./ogsd.ts";
 import {
   isProductionApp,
   production,
@@ -9,7 +10,6 @@ import type { Context } from "hono";
 import {
   APP_RELEASE_METADATA_LIMIT,
   MOTION_PRODUCT,
-  TEST_MOTION_PARTITION,
   TEST_APP_ARCHIVE_PREFIX,
   isReleaseVersion,
   isReleaseFile,
@@ -35,9 +35,9 @@ export function archiveProducts(
   if (registry.motionTestPartition !== undefined) {
     if (
       registry.motionDelivery !== "import-map" ||
-      registry.motionTestPartition !== TEST_MOTION_PARTITION ||
+      registry.motionTestPartition !== testServices(options.testTarget).motionPartition ||
       !options.mount?.production ||
-      options.mount.exitOrigin !== overlay.origin ||
+      !testMotionOrigin(options) ||
       deployment !== "test" ||
       !appArchive ||
       appStore ||

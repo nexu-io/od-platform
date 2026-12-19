@@ -31,6 +31,7 @@ export interface MountSessionOptions {
   onError(error: unknown): void;
   settleTimeoutMs?: number;
   boundMount?: boolean;
+  siteSidebar?: boolean;
 }
 
 export interface MountSession {
@@ -44,6 +45,7 @@ export function startMount(container: HTMLElement, options: MountSessionOptions)
   const timeoutMs = options.settleTimeoutMs ?? SETTLE_TIMEOUT_MS;
   const element = container.ownerDocument.createElement("div");
   element.setAttribute(PRODUCT_ROOT_ATTRIBUTE, product);
+  if (options.siteSidebar) element.setAttribute("data-od-site-sidebar", "true");
   element.className = "od-product-root";
   container.append(element);
   let disposed: Promise<void> | null = null;

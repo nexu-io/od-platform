@@ -516,3 +516,23 @@ Then repeat the [Game procedure](shared-game-test.md) with its own store,
 publisher and key while holding Motion fixed. Preserve both graph pairs and
 audit history through handback. Restore any prior rollout with reviewed
 `set-pointer` state, a fresh generation and separate approval.
+
+## Isolated site merge Test builds
+
+Dispatch `build-test-app.yml` on the platform branch `feat/site-merge-1222`.
+Supply `app=motion` with the exact reviewed tip of OpenMotion
+`feat/site-merge-motion-origin`, or `app=game` with the reviewed tip of
+OpenGame `feat/site-merge-1222`. The build and signing jobs both check the
+tip. A moved tip requires a fresh review and dispatch. Record the platform
+run SHA separately from the product SHA. The main signer still requires
+`pilot/mfe`.
+
+Use the matching dual-product sm registry and set `--environment test`.
+For Motion pass `--motion-test-partition motion-mount-sm-28c51f5b`.
+For Game pass `--game-test-partition game-mount-sm-28c51f5b`.
+Pass `--builder` with the reviewed platform run SHA for install, archive,
+host checks and activation. Every target including the fallback must verify
+against that same builder. Use only matching immutable versions and retain
+the prior product artifacts. A new partition has no rollback target until
+a second compatible version is available. Never restore a missing row by
+deleting its audit history. The workflow has no AWS or deployment access.

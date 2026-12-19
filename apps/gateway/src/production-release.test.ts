@@ -1,3 +1,10 @@
+import {
+  image,
+  registry,
+  key,
+  build,
+  deliveryFixture,
+} from "../../../scripts/lib/production-delivery-fixture.ts";
 import { Readable } from "node:stream";
 import { S3Client, type GetObjectCommand } from "@aws-sdk/client-s3";
 import { readAssetArchive } from "./asset-archive.ts";
@@ -18,7 +25,6 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { production, imageRollout } from "../../../registry/production-release.ts";
 import { motionReleaseBase } from "../../../registry/motion-delivery.ts";
 import {
-  artifact,
   body,
   host,
   payload,
@@ -44,11 +50,10 @@ import {
 import { createGateway, type GatewayOptions } from "./app.ts";
 import * as pointers from "./pointers/refresh.ts";
 import { FilePointerStore } from "./pointers/file.ts";
-import { initialPointer, PointerConflict, readState } from "./pointers/model.ts";
+import { PointerConflict, readState } from "./pointers/model.ts";
 import { digest } from "./motion-metadata.ts";
 import { productionRegistry, signedRelease } from "./production-release.ts";
 
-const image = settings.OD_RELEASE_DIGEST;
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -119,11 +124,6 @@ it.each([
   expect(readAppArchivePrefix).toThrow(/production|signing/i);
   expect(readArchiveSettings).toThrow(/production|signing/i);
 });
-const registry = {
-  motionDelivery: "import-map" as const,
-  appDelivery: ["game"],
-  products: ["motion", "game"].map((name) => ({ name, serviceUrl: "http://" + name + ".example" })),
-};
 it.each([
   { gameTestPartition: "game-mount-1214" },
   { appDelivery: ["design"] },
@@ -134,35 +134,6 @@ it.each([
     "production product registry",
   );
 });
-const keys = new Map(["game", "motion"].map((app) => [app, generateKeyPairSync("ed25519")]));
-async function key(app: string) {
-  return keys.get(app)!.publicKey.export({ format: "pem", type: "spki" }).toString();
-}
-async function build(
-  root: string,
-  app: string,
-  hostFingerprint: string,
-  source = body.source,
-  title = body.manifest.title,
-) {
-  const metadata = {
-    ...body,
-    source,
-    manifest: { ...body.manifest, name: app, title },
-    environment: "prod",
-    hostFingerprint,
-  };
-  const { version, artifactDir } = await artifact(root, metadata);
-  const release = { ...metadata, version };
-  const signature = sign(
-    null,
-    Buffer.from("od-platform:prod:" + app + ":" + version),
-    keys.get(app)!.privateKey,
-  ).toString("base64");
-  const envelope = { release, signature };
-  await writeJson(join(artifactDir, "release.json"), envelope);
-  return { version, artifactDir, envelope };
-}
 it("rejects cross-product signing keys, non-production graphs and tampering", async () => {
   using temp = tempDirectory("od-sign-");
   const { envelope } = await build(temp.path, "game", digest("host"));
@@ -180,66 +151,6 @@ it("rejects cross-product signing keys, non-production graphs and tampering", as
     ),
   ).rejects.toThrow("metadata");
 });
-
-async function deliveryFixture(root: string, bad?: string) {
-  const fingerprint = await documentHost(root);
-  const objects = new Map<string, string>();
-  async function reader(app: string) {
-    const { version, envelope } = await build(root, app, fingerprint);
-    const base = "/" + production.prefix + app + "/" + version + "/";
-    objects.set(
-      base + "release.json",
-      JSON.stringify(
-        app === bad ? { ...envelope, signature: Buffer.alloc(64).toString("base64") } : envelope,
-      ),
-    );
-    const pointer = {
-      ...initialPointer({ environment: "prod", app }),
-      generation: 2,
-      approval: "approved",
-      stable: digest("previous"),
-      emergencyFallback: digest("previous"),
-      candidate: version,
-      rolloutId: imageRollout(image),
-      hostFingerprint: [fingerprint],
-      weight: 100,
-    };
-    return { version, pointer, read: async () => pointer };
-  }
-  const motion = await reader("motion");
-  const game = await reader("game");
-  const options: GatewayOptions = {
-    registry,
-    deployment: "prod",
-    releaseId: image,
-    shellDir: root,
-    productionKeys: key,
-    motionPointer: motion.read,
-    appPointers: new Map([["game", game.read]]),
-    appArchive: async (_, path) => {
-      const text = objects.get(path);
-      return text
-        ? new Response(text, {
-            headers: {
-              "Content-Length": String(Buffer.byteLength(text)),
-              "x-amz-checksum-sha256": Buffer.from(digest(text), "hex").toString("base64"),
-            },
-          })
-        : new Response(null, { status: 404 });
-    },
-  };
-  const mounted = {
-    ...options,
-    registry: {
-      ...registry,
-      products: [
-        { name: "motion", serviceUrl: services.motion },
-        { name: "game", serviceUrl: services.service },
-      ],
-    },
-  };
-  return { options, mounted, motion, game, fingerprint, objects };
-}
 
 function identity(appUserId = "same", externalWorkspaceId = "shared") {
   return Response.json({

@@ -688,6 +688,8 @@ negotiation fails at startup or after a manifest edit.
 
 ## Frame
 
+See [Apps sidebar](sidebar.md) for the optional product-specific frame and mount marker.
+
 The product switcher lists the enabled products and their localized titles. Primary links
 come from each enabled product's `od.app.nav` and use its localized labels. The breadcrumb
 uses the current product and matching navigation entry, and adds the project when the

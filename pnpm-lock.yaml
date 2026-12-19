@@ -351,6 +351,9 @@ importers:
       '@opendesignai/shell-sdk':
         specifier: workspace:*
         version: link:../../packages/shell-sdk
+      '@opendesignai/sidebar':
+        specifier: workspace:*
+        version: link:../../packages/sidebar
       '@powerformer/tracert':
         specifier: 0.8.0
         version: 0.8.0
@@ -629,6 +632,18 @@ importers:
       tsdown:
         specifier: 'catalog:'
         version: 0.23.8(@arethetypeswrong/core@0.18.5)(oxc-resolver@11.24.2)(publint@0.3.25)(typescript@7.0.2)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
+  packages/sidebar:
+    devDependencies:
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.2.7
+      react:
+        specifier: 'catalog:'
+        version: 19.2.9
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

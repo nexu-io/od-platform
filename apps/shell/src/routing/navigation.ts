@@ -1,3 +1,4 @@
+import { studioHref, studioSettings, within, type StudioApp } from "../../../../registry/studio.ts";
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import { isInAppPath, isProductRoute } from "@opendesignai/contracts";
 /**
@@ -37,6 +38,7 @@ export interface ShellNavigation {
 }
 
 export interface NavigationOptions {
+  studio?: StudioApp | undefined;
   ogsdGame?: boolean | undefined;
   mount?: MotionMount | undefined;
   router: { navigate(to: string, options?: { replace?: boolean }): Promise<void> };
@@ -52,6 +54,7 @@ export interface NavigationOptions {
 
 export function createNavigation(options: NavigationOptions): ShellNavigation {
   const { router, history, sessions, guards, products } = options;
+  const studio = options.studio && studioSettings(options.studio);
   const listeners = new Set<() => void>();
   let leaving: string | null = null;
   let busy = false;
@@ -72,6 +75,7 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
   const owner = (url: URL) => productOf(destination(url) ?? url.pathname);
   const productOf = (path: string): string | null => {
     const pathname = new URL(path, "https://shell.invalid").pathname;
+    if (studio) return within(pathname, studio.mountBase) ? studio.studio : null;
     return products.find((name) => isProductRoute(name, pathname)) ?? null;
   };
   const confirmLeave = (product: string) =>
@@ -108,9 +112,11 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
 
   const navigate: ShellNavigation["navigate"] = (to, { replace = false, onNavigated } = {}) => {
     if (busy) return;
-    if (options.ogsdGame && !isInAppPath(to)) return;
+    if ((studio || options.ogsdGame) && !isInAppPath(to)) return;
+    if (studio) to = studioHref(to, studio.studio);
     const outside =
-      options.ogsdGame && !gameStudioPath(new URL(to, "https://shell.invalid").pathname);
+      options.ogsdGame &&
+      (studio ? !productOf(to) : !gameStudioPath(new URL(to, "https://shell.invalid").pathname));
     if (!outside) to = destination(new URL(to, "https://shell.invalid")) ?? to;
     const mounted = sessions.mounted();
     const before = history.href();
