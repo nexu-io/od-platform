@@ -169,6 +169,12 @@ it.each(apps)("uses only the bound $studio login and exact same-origin completio
   expect(login.searchParams.get("returnTo")).toBe(f.path);
 });
 
+function legacyReturn(f: ReturnType<typeof fixture>) {
+  const target = new URL(f.assigned[0]!, location.origin);
+  expect(target.pathname).toBe(studioGame.services.auth + "/legacy-handoff/start");
+  return target.searchParams.get("returnTo")!;
+}
+
 it.each(apps)(
   "uses Game handoff once per tab, then top-level silent $studio login and restores a project",
   async (app) => {
@@ -180,16 +186,16 @@ it.each(apps)(
       history.replaceState(null, "", url);
       const session = f.open();
       const checking = session.getAccount();
-      await vi.advanceTimersByTimeAsync(5001);
+      await tick();
+      const frame = f.frames.at(-1);
+      if (frame) land(frame, app.services.auth + "/silent-complete?od_sso=miss");
       await checking;
       session.dispose();
     }
     await visit(path);
-    const back = app.home + "?od_studio_resume=legacy";
-    const target =
-      studioGame.services.auth + "/legacy-handoff/start?" + new URLSearchParams({ returnTo: back });
-    expect(f.assigned).toEqual([target]);
-    await visit(back);
+    const back = legacyReturn(f);
+    expect(back).toContain(app.home + "?od_studio_resume=legacy&attempt=");
+    await visit(back + "&error=no_session#project/injected");
     expect(f.assigned).toHaveLength(2);
     const login = new URL(f.assigned[1]!, location.origin);
     expect(login.pathname).toBe(app.services.auth + "/login");
@@ -203,7 +209,7 @@ it.each(apps)(
     expect(f.assigned).toHaveLength(2);
     vi.advanceTimersByTime(600000);
     await visit(path);
-    expect(f.assigned.at(-1)).toBe(target);
+    expect(f.assigned).toHaveLength(3);
   },
 );
 it("rechecks the Game session on a Motion return and retries network failures in place", async () => {
@@ -217,8 +223,8 @@ it("rechecks the Game session on a Motion return and retries network failures in
   expect(f.frames).toHaveLength(1);
   expect(f.assigned[0]).toContain(studioGame.services.auth + "/legacy-handoff/start?");
   first.dispose();
-  history.replaceState(null, "", studioMotion.home + "?od_studio_resume=legacy");
-  f.fail(gameMe);
+  history.replaceState(null, "", legacyReturn(f));
+  f.fail(studioGame.services.product + "/account/summary");
   const back = f.open();
   expect((await back.getAccount()).state).toBe("unavailable");
   expect(f.assigned).toHaveLength(1);
@@ -245,15 +251,32 @@ it("keeps a successful Game draft carry intact and skips a second login", async 
   const path = studioGame.home + "editor/demo";
   history.replaceState(null, "", path + "#project/7");
   const first = f.open();
-  await tick(5001);
+  await tick();
+  land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
+  await tick();
   first.dispose();
-  history.replaceState(null, "", studioGame.home + "?od_studio_resume=legacy#draft-carry");
+  history.replaceState(null, "", legacyReturn(f) + "#og_carry=draft");
   const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
   f.user("alice");
   await f.open().getAccount();
-  expect(replace).toHaveBeenCalledWith(location.origin + path + "#draft-carry");
+  expect(replace).toHaveBeenCalledWith(location.origin + path + "#project/7&og_carry=draft");
   expect(f.assigned).toHaveLength(1);
 });
+it.each(["timeout", "unknown", "network_error"])(
+  "keeps a private project in place on %s",
+  async (result) => {
+    vi.useFakeTimers();
+    const f = fixture(studioMotion);
+    history.replaceState(null, "", studioMotion.home + "editor/demo#project/42");
+    const account = f.open().getAccount();
+    await tick();
+    if (result === "timeout") await tick(5001);
+    else land(f.frames[0]!, studioMotion.services.auth + "/silent-complete?od_sso=" + result);
+    expect((await account).state).toBe("unavailable");
+    expect(f.assigned).toEqual([]);
+  },
+);
+
 it("does not navigate on a failed probe, storage failure or non-session handoff error", async () => {
   vi.useFakeTimers();
   const f = fixture();

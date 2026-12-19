@@ -14,7 +14,7 @@ import { motionReturn } from "./mounted-session.ts";
 import { accountState } from "./api.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import { changeKey, type LoginChange, optOut, sessionStamp } from "./startup-session.ts";
-import { silentStudioSignIn, syncAmrSession } from "./silent.ts";
+import { silentStudioSignIn, syncAmrSession, silentTimeout } from "./silent.ts";
 
 const logoutOwnerKey = "auth.studio-game-logout";
 const attempted = "auth.studio-motion-amr-attempt";
@@ -117,7 +117,7 @@ export function studioSession(
     }
     const stamp = sessionStamp(storage);
     return silentStudioSignIn(app, signal).then((result) => ({
-      result: typeof result === "string" ? result : undefined,
+      result: result === silentTimeout ? "timeout" : result,
       stamp,
       signal,
     }));
@@ -150,7 +150,7 @@ export function studioSession(
     const action =
       summary.pair === "motion_signed_out" && result === "login_required"
         ? await recover(stamp, summary.generation, signal, optedOut)
-        : handoff();
+        : handoff(result !== "login_required" && result !== "miss");
     if (action === "redirect") return action;
     if (action === "manual") return summary;
     if (action === "recheck" && !signal.aborted) {
