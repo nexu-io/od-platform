@@ -453,7 +453,7 @@ export function createBilling(options: Options) {
         )
           return cancelled();
         return navigate(href);
-      });
+      }, cancelled);
     }
     if (game && guest) {
       const aborted = session.abortedReads();
