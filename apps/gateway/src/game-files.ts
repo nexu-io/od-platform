@@ -17,6 +17,7 @@ function fileType(path: string, workspace: boolean) {
   const name = path.toLowerCase();
   if (/\.[cm]?js$/u.test(name)) return "javascript";
   if (name.endsWith(".md") || (workspace && name.endsWith(".markdown"))) return "text/markdown";
+  if (!workspace && /\.(?:tsx?|jsx|ya?ml|xml|wgsl)$/u.test(name)) return "source";
   if (name.endsWith(".ogg")) return "audio/ogg";
   if (name.endsWith(".wav")) return "audio/wav";
   if (
@@ -50,7 +51,8 @@ export function gameFile(
         type: "image/" + (extension === "jpg" ? "jpeg" : extension),
         guest: true,
       };
-    if (method === "GET" && dest === "empty") return { target: cloud, type: fileType(path, false) };
+    if (dest === "empty" && (method === "GET" || match[1]))
+      return { target: cloud, type: fileType(path, false) };
     return;
   }
   if (method !== "GET") return;
@@ -82,6 +84,8 @@ function matches(type: string, media: string) {
   if (type === "cover") return image;
   const assetMedia = image || /^(?:(?:video|audio)\/[\w.+-]+|model\/gltf-binary)$/u.test(media);
   if (type === "asset") return assetMedia;
+  if (type === "source")
+    return media === "application/octet-stream" || /^text\/[\w.+-]+$/u.test(media);
   if (type === "javascript") return /^(?:text|application)\/javascript$/u.test(media);
   if (type === "attachment")
     return (
@@ -124,13 +128,43 @@ export function gameFileHeaders(input: Headers, forwarded: Headers) {
   }
 }
 
+function pinnedEntry(request: Request, response: Response) {
+  if (response.status !== 302 || request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (!/^\/cloud-api\/games\/[\w~-]+\/play\/index\.html$/u.test(url.pathname)) return;
+  const revisions = url.searchParams.getAll("revision");
+  const revision = revisions[0];
+  if (
+    revisions.length !== 1 ||
+    !revision ||
+    !/^[\w.:@-]{1,128}$/u.test(revision) ||
+    revision === "." ||
+    revision === ".."
+  )
+    return;
+  url.pathname = url.pathname.replace(
+    /index\.html$/u,
+    ".revision/" + encodeURIComponent(revision) + "/index.html",
+  );
+  url.searchParams.delete("revision");
+  url.searchParams.delete("rev");
+  if (response.headers.get("location") === url.pathname + url.search) return url;
+}
+
 export async function gameFileResponse(
-  response: Response,
+  send: (request: Request) => Promise<Response>,
+  request: Request,
   type: string,
-  method: string,
   storage: string | undefined,
   bucket = "/",
 ) {
+  const { method } = request;
+  let response = await send(request);
+  const pinned = pinnedEntry(request, response);
+  if (pinned) {
+    await response.body?.cancel();
+    response = await send(new Request(pinned, request));
+  }
   const { status, headers: source, body } = response;
   const headers = new Headers({
     "cache-control": "private, no-store",

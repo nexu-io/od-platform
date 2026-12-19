@@ -190,23 +190,16 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
         if (target === runtime && country && /^[A-Z]{2}$/u.test(country))
           forwarded.set("cf-ipcountry", country);
       }
-      const response = await send(
-        new Request(settings.service + target + url.search, {
-          method,
-          headers: forwarded,
-          redirect: "manual",
-          signal,
-          ...(body && { body, duplex: "half" }),
-        }),
-      );
+      const outbound = new Request(settings.service + target + url.search, {
+        method,
+        headers: forwarded,
+        redirect: "manual",
+        signal,
+        ...(body && { body, duplex: "half" }),
+      });
       if (file)
-        return await gameFileResponse(
-          response,
-          file.type,
-          method,
-          settings.storage,
-          settings.bucket,
-        );
+        return await gameFileResponse(send, outbound, file.type, settings.storage, settings.bucket);
+      const response = await send(outbound);
       return await checkedResponse(
         response,
         target,

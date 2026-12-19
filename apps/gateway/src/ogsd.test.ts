@@ -1011,3 +1011,119 @@ it("keeps the upstream status without sending an error page or storing a private
     expect(await response.text()).not.toContain("error details");
   }
 });
+
+const sourceHeaders = { ...access, "sec-fetch-dest": "empty" };
+const entry = play + "index.html";
+const pinnedEntry = "/cloud-api/games/lantern-hop/play/.revision/v1%3A2/index.html";
+
+it.each(["?r=4&revision=v1%3A2", "?revision=v1%3A2"])(
+  "reads a pinned editor or package entry through one verified revision hop (%s)",
+  async (query) => {
+    const suffix = query.includes("r=4") ? "?r=4" : "";
+    const redirect = pinnedEntry + suffix;
+    const { request, send } = fixture(undefined, (input) =>
+      input.url === laneGame.service + redirect
+        ? new Response("<html>source</html>", { headers: { "content-type": "text/html" } })
+        : new Response(null, { status: 302, headers: { location: redirect } }),
+    );
+    const response = await request(entry + query, "GET", sourceHeaders);
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await response.text()).toBe("<html>source</html>");
+    const reads = send.mock.calls.slice(1).map(([input]) => input);
+    expect(reads.map((input) => input.url)).toEqual([
+      laneGame.service + entry.replace(ogsdApi, "/cloud-api") + query,
+      laneGame.service + redirect,
+    ]);
+    for (const input of reads) {
+      expect(input.headers.get("cookie")).toBe("om_session=owner");
+      expect(input.redirect).toBe("manual");
+      expect(input.method).toBe("GET");
+    }
+  },
+);
+
+it.each([
+  ["scripts/game.js", "application/javascript"],
+  ["styles/main.css", "text/css"],
+  ["assets/level.json", "application/json"],
+  ["openpaas-minigame/main.js", "text/javascript"],
+  ["game.json", "application/json"],
+  ["src/game.ts", "text/typescript"],
+])("preserves the listed revision and package bytes for %s", async (name, media) => {
+  const path = play + name + "?r=1&revision=v1%3A2";
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { "content-type": media } }),
+  );
+  const response = await request(path, "GET", sourceHeaders);
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(await response.bytes()).toEqual(bytes);
+  expect(send.mock.lastCall?.[0].url).toBe(laneGame.service + path.replace(ogsdApi, "/cloud-api"));
+});
+
+it.each([
+  "https://other.example" + pinnedEntry,
+  pinnedEntry.replace("lantern-hop", "other"),
+  pinnedEntry.replace("v1%3A2", "v2"),
+  pinnedEntry + "?extra=1",
+  pinnedEntry.replace("index.html", "game.js"),
+  pinnedEntry.replace("v1%3A2", "%2e%2e"),
+])("rejects an unrelated play redirect to %s", async (redirect) => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(null, { status: 302, headers: { location: redirect } }),
+  );
+  const response = await request(entry + "?revision=v1%3A2", "GET", sourceHeaders);
+  expect(response.status).toBe(502);
+  expect(response.headers.has("location")).toBe(false);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("never relays a second redirect or a failed response as source", async () => {
+  for (const status of [302, 403]) {
+    const { request, send } = fixture(undefined, (input) =>
+      input.url.endsWith(pinnedEntry) && status === 403
+        ? new Response("private", { status })
+        : new Response(null, { status: 302, headers: { location: pinnedEntry } }),
+    );
+    const response = await request(entry + "?revision=v1%3A2", "GET", sourceHeaders);
+    expect(response.status).toBe(status === 302 ? 502 : 403);
+    expect(await response.text()).not.toContain("private");
+    expect(send).toHaveBeenCalledTimes(3);
+  }
+});
+
+it("keeps play source behind authentication and rejects writes and malformed segments", async () => {
+  const { request, send } = fixture();
+  expect((await request(entry, "GET", { "sec-fetch-dest": "empty" })).status).toBe(401);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    expect((await request(entry, method, sourceHeaders)).status).toBe(404);
+  for (const name of [
+    "scripts/game.js.map",
+    "%20index.html",
+    "dir%20/index.html",
+    "index.html%20",
+    "a%252fb.js",
+  ])
+    expect((await request(play + name, "GET", sourceHeaders)).status).toBe(404);
+  for (const name of ["../index.html", "%2e%2e/index.html", "%252e%252e/index.html"])
+    expect(gameFullSiteRoute(play + name, mount)).toBe("invalid");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("accepts authenticated source HEAD only for a pinned publication", async () => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(null, { headers: { "content-type": "text/html" } }),
+  );
+  expect((await request(entry, "HEAD", sourceHeaders)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  const response = await request(play + publication + "index.html", "HEAD", sourceHeaders);
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(response.body).toBeNull();
+  expect(send.mock.lastCall?.[0].method).toBe("HEAD");
+});
