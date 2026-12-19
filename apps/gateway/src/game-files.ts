@@ -5,7 +5,7 @@ const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
 const chatExport = new RegExp(`^/super-agent/chats/${uuid}/export$`, "u");
 const asset = new RegExp(`^/assets/${uuid}/versions/${uuid}/file$`, "u");
 const play = new RegExp(
-  `^/games/[\\w~-]+/play/(?:~t/[\\w-]+(?:\\.[\\w-]+)?/)?(?:\\.publication/(${uuid})/)?(?:[\\w-][\\w.-]*/)*[\\w-][\\w.-]*$`,
+  `^/games/[\\w~-]+/play/(?:~t/[\\w-]+(?:\\.[\\w-]+)?/)?(?:\\.publication/(${uuid})/)?(.+)$`,
   "u",
 );
 const brand = new Map([
@@ -14,11 +14,28 @@ const brand = new Map([
   ["package.zip", "application/zip"],
 ]);
 
+function validPlayFile(raw: string) {
+  try {
+    const path = decodeURIComponent(raw);
+    if (path.length > 240 || /[\p{Cc}\\:?#]|%[\da-f]{2}/iu.test(path)) return false;
+    const segments = path.split("/");
+    return (
+      segments.every(
+        (part) => part && !part.startsWith(".") && part !== "~t" && part.trim() === part,
+      ) && segments.map(encodeURIComponent).join("/") === raw
+    );
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    return false;
+  }
+}
+
 function fileType(path: string, workspace: boolean) {
   const name = path.toLowerCase();
   if (/\.[cm]?js$/u.test(name)) return "javascript";
   if (name.endsWith(".md") || (workspace && name.endsWith(".markdown"))) return "text/markdown";
-  if (!workspace && /\.(?:tsx?|jsx|ya?ml|xml|wgsl)$/u.test(name)) return "source";
+  const source = !workspace && /\.(tsx?|jsx|ya?ml|xml|wgsl)$/u.exec(name);
+  if (source) return "source/" + source[1];
   if (name.endsWith(".ogg")) return "audio/ogg";
   if (name.endsWith(".wav")) return "audio/wav";
   if (
@@ -45,8 +62,10 @@ export function gameFile(
   if (asset.test(path)) return { target: motion, type: "asset" };
   const match = play.exec(path);
   if (match) {
+    const relative = match[2];
+    if (!relative || !validPlayFile(relative)) return;
     const extension = /\.(webp|png|jpe?g|gif|avif)$/u.exec(path)?.[1];
-    if (extension && (method === "GET" || match[1]))
+    if (extension && /^[\w./-]+$/u.test(relative) && (method === "GET" || match[1]))
       return {
         target: cloud,
         type: "image/" + (extension === "jpg" ? "jpeg" : extension),
@@ -87,8 +106,16 @@ function matches(type: string, media: string) {
   if (type === "chat-zip") return media === "application/zip";
   const assetMedia = image || /^(?:(?:video|audio)\/[\w.+-]+|model\/gltf-binary)$/u.test(media);
   if (type === "asset") return assetMedia;
-  if (type === "source")
-    return media === "application/octet-stream" || /^text\/[\w.+-]+$/u.test(media);
+  if (type.startsWith("source/")) {
+    if (media === "application/octet-stream" || /^text\/[\w.+-]+$/u.test(media)) return true;
+    if (type === "source/xml") return media === "application/xml";
+    if (type === "source/jsx") return media === "application/javascript";
+    if (type === "source/ts" || type === "source/tsx")
+      return media === "application/typescript" || media === "application/javascript";
+    return (
+      (type === "source/yaml" || type === "source/yml") && /^application\/(?:x-)?yaml$/u.test(media)
+    );
+  }
   if (type === "javascript") return /^(?:text|application)\/javascript$/u.test(media);
   if (type === "attachment")
     return (
@@ -218,7 +245,10 @@ export async function gameFileResponse(
   if (status === 206 && range) headers.set("content-range", range);
   headers.set(
     "content-type",
-    media.startsWith("text/") || media === "application/javascript" || media === "application/xml"
+    media.startsWith("text/") ||
+      media === "application/javascript" ||
+      media === "application/xml" ||
+      (type.startsWith("source/") && media !== "application/octet-stream")
       ? "text/plain; charset=utf-8"
       : media,
   );
