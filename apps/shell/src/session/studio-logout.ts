@@ -98,6 +98,7 @@ export async function logoutStudio(
   raw: string | undefined,
   storage: ShellStorage,
   shared: boolean,
+  retry: boolean,
   signal: AbortSignal,
 ) {
   const expectedAppUserId = raw && parseOwner(raw).appUserId;
@@ -105,6 +106,7 @@ export async function logoutStudio(
   try {
     const area = shared ? "local" : "session";
     const previous = storage.get(targetKey, area);
+    if (retry && !previous) return new Response(null, { status: 409 });
     const current = (await accountRequest("resolve", signal))?.current;
     if (
       signal.aborted ||

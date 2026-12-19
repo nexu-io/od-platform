@@ -40,6 +40,7 @@ export function studioSession(
   const loginKey = "auth.studio-login." + app;
   let logoutOwner = app === studioGame.studio ? readOwner(storage) : null;
   let operation: AbortController | undefined;
+  let retryLogout = false;
 
   function setLogoutOwner(id: string | null) {
     logoutOwner = id;
@@ -297,6 +298,7 @@ export function studioSession(
       );
     },
     beginLogout(owner: string | undefined, retry: boolean, key: string) {
+      retryLogout = retry;
       operation = new AbortController();
       try {
         storage.set(key, "1");
@@ -308,10 +310,22 @@ export function studioSession(
       }
       if (app === studioGame.studio && !logoutOwner && owner) setLogoutOwner(owner);
     },
-    logout: (owner?: string) =>
-      operation
-        ? logoutStudio(logoutOwner ?? owner, storage, app === studioMotion.studio, operation.signal)
-        : null,
+    logout: async (owner?: string) => {
+      const response = operation
+        ? await logoutStudio(
+            logoutOwner ?? owner,
+            storage,
+            app === studioMotion.studio,
+            retryLogout,
+            operation.signal,
+          )
+        : null;
+      if (response?.status === 409 && logoutOwner) {
+        setLogoutOwner(null);
+        operation?.abort();
+      }
+      return response;
+    },
     logoutPending: () => Boolean(operation || logoutOwner || motionPending?.()),
     endLogout() {
       const interrupted = operation?.signal.aborted;

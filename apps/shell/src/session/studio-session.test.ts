@@ -1452,12 +1452,35 @@ it("keeps the original AMR target on a Motion retry in another tab", async () =>
   expect(other.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
 });
 
-it("upgrades a verified legacy Game lock before retrying", async () => {
+it("requires a fresh confirmation for an unpinned legacy Game lock", async () => {
   const f = fixture();
   f.storage.set("auth.studio-game-logout", "alice", "session");
   f.user("alice");
   const session = f.open();
   await session.getAccount();
   await session.signOut();
+  expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+  await session.signOut();
   expect(session.snapshot().account.state).toBe("signed-out");
+});
+
+it("requires fresh confirmation in a second tab after an unavailable first AMR lookup", async () => {
+  const local = memoryStore();
+  const f = fixture(studioMotion, true, persistence(local));
+  f.user("alice");
+  const first = f.open();
+  await first.getAccount();
+  f.cloud.mockRejectedValueOnce(new TypeError("offline"));
+  await first.signOut();
+  first.dispose();
+  const other = fixture(studioMotion, true, persistence(local));
+  other.user("alice");
+  const second = other.open();
+  await second.getAccount();
+  other.cloud.mockResolvedValueOnce(Response.json({ current: { ...alice, sessionId: "new" } }));
+  await second.signOut();
+  await second.getAccount();
+  expect(other.cloud).not.toHaveBeenCalled();
+  expect(other.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
+  expect(second.snapshot().pair).toBe("matched");
 });
