@@ -250,7 +250,7 @@ it("rechecks the Game session on a Motion return and retries network failures in
   );
 });
 it.each(["retry", "peer", "legacy"])(
-  "offers an in-place retry on the original project for an ambiguous top-level response (%s)",
+  "returns to the original project and retries only uncertain results (%s)",
   async (kind) => {
     vi.useFakeTimers();
     const f = fixture();
@@ -280,13 +280,13 @@ it.each(["retry", "peer", "legacy"])(
     expect(replace).toHaveBeenCalledWith(location.origin + path);
     history.replaceState(null, "", path);
     const project = f.open();
-    expect((await project.getAccount()).state).toBe("unavailable");
+    expect((await project.getAccount()).state).toBe(kind === "peer" ? "signed-out" : "unavailable");
     expect(f.frames).toHaveLength(1);
     const recheck = project.getAccount(true);
     await tick();
     if (kind !== "peer")
       land(f.frames[1]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
-    expect((await recheck).state).toBe(kind !== "peer" ? "signed-out" : "unavailable");
+    expect((await recheck).state).toBe("signed-out");
     expect(f.frames).toHaveLength(kind !== "peer" ? 2 : 1);
   },
 );

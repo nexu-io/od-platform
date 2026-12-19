@@ -82,9 +82,10 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
           if (summary.account.state === "unavailable") return "retry";
           if (
             record.stamp !== sessionStamp(storage) ||
-            (record.owner &&
-              record.owner !== summary.appUserId &&
-              (!record.retry || record.offered || summary.account.state === "signed-in"))
+            (record.owner && record.owner !== summary.appUserId) ||
+            (summary.account.state === "signed-in" &&
+              record.peerOwner &&
+              record.peerOwner !== summary.appUserId)
           ) {
             storage.remove("auth.studio-login." + app, "session");
             return "choose";
@@ -106,7 +107,8 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
               other.account.state === "unavailable" ||
               (record.peerOwner && record.peerOwner !== other.appUserId) ||
               (other.account.state === "signed-in" &&
-                (!other.appUserId || other.appUserId !== summary.appUserId))
+                (!other.appUserId ||
+                  (summary.account.state === "signed-in" && other.appUserId !== summary.appUserId)))
             )
               return "retry";
           }
@@ -175,6 +177,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
           JSON.stringify({ app, path, stamp, owner, nonce, phase: silent }),
           "session",
         );
+        storage.set(handoffAt, String(Date.now()), "session");
         location.assign(studioSilentUrl(app) + "&attempt=" + nonce);
         return "redirect";
       }
@@ -193,13 +196,13 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         !signedIn &&
         (failed ||
           (phase === silent &&
-            (!!owner || params.getAll("result").length !== 1 || params.get("result") !== "miss")));
+            (params.getAll("result").length !== 1 || params.get("result") !== "miss")));
       storage.set(
         resumed,
         JSON.stringify({
           path: destination.pathname + destination.search + destination.hash,
           stamp,
-          owner: summary.appUserId ?? owner,
+          owner: summary.appUserId,
           peerOwner: owner,
           retry,
         }),
