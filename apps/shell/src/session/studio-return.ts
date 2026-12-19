@@ -105,7 +105,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
               record.stamp !== sessionStamp(storage) ||
               here !== location.pathname + location.search + location.hash ||
               other.account.state === "unavailable" ||
-              (record.peerOwner && record.peerOwner !== other.appUserId) ||
+              (record.peerOwner && other.appUserId && record.peerOwner !== other.appUserId) ||
               (other.account.state === "signed-in" &&
                 (!other.appUserId ||
                   (summary.account.state === "signed-in" && other.appUserId !== summary.appUserId)))
@@ -164,8 +164,8 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
       const owner = other.appUserId;
       if (
         (other.account.state === "signed-in" && !owner) ||
-        (value.owner && value.owner !== owner) ||
-        (signedIn && owner && owner !== summary.appUserId)
+        (value.owner && owner && value.owner !== owner) ||
+        (signedIn && (owner ?? value.owner) && (owner ?? value.owner) !== summary.appUserId)
       )
         return "retry";
       const errors = params.getAll("error");
@@ -203,7 +203,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
           path: destination.pathname + destination.search + destination.hash,
           stamp,
           owner: summary.appUserId,
-          peerOwner: owner,
+          peerOwner: owner ?? value.owner,
           retry,
         }),
         "session",

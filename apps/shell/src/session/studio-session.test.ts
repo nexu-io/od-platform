@@ -239,6 +239,12 @@ it("rechecks the Game session on a Motion return and retries network failures in
   back.dispose();
   history.replaceState(null, "", silentReturn(f, studioMotion, "complete"));
   const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
+  const send = f.send.getMockImplementation()!;
+  f.send.mockImplementation(async (input, init) =>
+    String(input).startsWith(studioGame.services.product + "/account/summary")
+      ? new Response(null, { status: 401 })
+      : send(input, init),
+  );
   f.user("bob");
   const mismatch = f.open();
   expect((await mismatch.getAccount()).state).toBe("unavailable");
