@@ -202,6 +202,32 @@ and `motion-mount-sm-28c51f5b` in the arguments and readbacks, and the
 matching `--builder` SHA for each product's signed graphs. Main alone does
 not register those partitions. Never substitute the ordinary Test keys.
 
+## Rotate the fixed Test gateway
+
+On `apps-test.powerformer.net` keep Motion bundled. The fixed Game key is
+`test#game-mount-1214`. Use the [shared Test sequence](#rotate-a-shared-test-gateway-without-standby)
+with the actual fixed registry, its Motion service and `om_session` binding.
+Use the Game publisher with the following arguments and collect Game readback
+from `/game/app/`. Check the bundled Motion page, pin and assets on both
+builds. There is no separate Motion pointer to prepare here.
+
+```bash
+site=("${common[@]}" --app game --game-test-partition game-mount-1214 --store "$GAME_STORE")
+routing=()
+```
+
+For a fixed image carrying the Design mount, keep its verified five-line
+`image.txt` with `Design gateway`, `Platform`, `Motion`, `Host SHA-256` and
+`Host fingerprint`. Use it for Game finish as well. The original fixed
+image can use its four-line Test receipt on rollback. Use the checkout
+containing both this change and the Design release support for
+`test#design-mount-fixed-test`. Under the dedicated Design publisher,
+use `--app design --design-test-partition design-mount-fixed-test`, its
+own store, signed frames, distinct fallback and Design readback. When
+both products are mounted, require the same pair and successful checks
+on **both Game and Design** before changing Pods in either direction.
+Keep the Design receipt requirement for Design finish.
+
 ## Rotate an OGSD Game host
 
 Use this procedure only for the [OGSD lane](ogsd-game-mount.md) with an

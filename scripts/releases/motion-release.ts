@@ -38,6 +38,7 @@ import {
 } from "../../registry/motion-delivery.ts";
 import { GAME_FIXTURE_LINK } from "../../registry/game-fixture.ts";
 import { GAME_PRODUCT } from "../../registry/game-routing.ts";
+import session from "../../registry/game-session.json" with { type: "json" };
 import {
   STAGING_ENV,
   STAGING_REGION,
@@ -91,13 +92,18 @@ const {
 });
 
 const app = values.app ?? MOTION_PRODUCT;
-const gameSite = app === GAME_PRODUCT ? gameTestSite(values["game-test-partition"]) : undefined;
+const lane = app === GAME_PRODUCT && values["game-test-partition"] === laneGame.partition;
 const prepare = action === "prepare-hosts";
 const finish = action === "finish-hosts";
 const rotate = prepare || finish;
 const motionPartition = values["motion-test-partition"];
 const remoteMotion = motionPartition !== undefined;
-const mountedTest = remoteMotion || !!gameSite;
+const fixed = app === GAME_PRODUCT && values["game-test-partition"] === "game-mount-1214";
+const mountedTest =
+  lane ||
+  fixed ||
+  remoteMotion ||
+  (app === GAME_PRODUCT && !!gameTestSite(values["game-test-partition"]));
 const immutable = app !== MOTION_PRODUCT || remoteMotion;
 if (
   app === TEST_MOTION_PARTITION ||
@@ -221,12 +227,12 @@ async function readHostCohort(dirs: string[], approved?: string[]) {
       .split(/\r?\n/)
       .filter((line) => line.trim() !== "");
     const serving = descriptors[0]!;
-    const lane = gameSite === laneGame;
+    const kind = lane ? "OGSD" : fixed && receipt.length === 5 ? "Design" : "Test";
     if (
-      receipt.length !== (lane ? 5 : 4) ||
-      receipt[0] !== (lane ? "OGSD" : "Test") + " gateway " + required("image") ||
+      receipt.length !== (kind === "Test" ? 4 : 5) ||
+      receipt[0] !== kind + " gateway " + required("image") ||
       !/^Platform [0-9a-f]{40}$/.test(receipt[1]!) ||
-      (lane && !/^Motion [0-9a-f]{40}$/.test(receipt[2]!)) ||
+      (kind !== "Test" && !/^Motion [0-9a-f]{40}$/.test(receipt[2]!)) ||
       receipt.at(-2) !== "Host SHA-256 " + serving.sha ||
       receipt.at(-1) !== "Host fingerprint " + serving.host.fingerprint
     )
@@ -461,6 +467,17 @@ async function pointerRegistry() {
   const registry = await registryForRelease();
   if (app === GAME_PRODUCT && registry.gameTestPartition !== values["game-test-partition"])
     throw new Error("Game pointer does not match the registry partition");
+  if (
+    fixed &&
+    (rotate || action === "check-hosts") &&
+    (registry.motionDelivery ||
+      registry.motionTestPartition ||
+      registry.sharedSessionCookies?.motion !== "om_session" ||
+      !registry.products.some(
+        (p) => p.name === MOTION_PRODUCT && p.serviceUrl === session.motionService,
+      ))
+  )
+    throw new Error("Fixed Test Game rotation requires the bundled Motion registry");
   return registry;
 }
 
@@ -558,7 +575,7 @@ try {
   checkKey({ environment: "local", app });
   if (
     (rotate && !mountedTest) ||
-    (values["account-rollout"] && (!rotate || gameSite === laneGame)) ||
+    (values["account-rollout"] && (!rotate || lane || fixed)) ||
     (!prepare && values["next-host"] !== undefined) ||
     (!finish &&
       (values.readback !== undefined ||
@@ -613,7 +630,7 @@ try {
     case "status":
       if (
         (app === MOTION_PRODUCT && (remoteMotion || values.registry)) ||
-        (app === GAME_PRODUCT && (values.registry || gameTestSite(values["game-test-partition"])))
+        (app === GAME_PRODUCT && (values.registry || mountedTest))
       )
         await pointerRegistry();
       console.log(JSON.stringify(await readStatus(), null, 2));
