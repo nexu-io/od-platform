@@ -1,3 +1,4 @@
+export const designShell = "/design/_shell";
 export const designSites = [
   {
     site: "fixed-test",

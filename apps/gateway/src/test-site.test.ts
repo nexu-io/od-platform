@@ -129,6 +129,60 @@ function options(shellDir: string, fingerprint: string): GatewayOptions {
   };
 }
 
+it("mounts only Game documents and forwards Studio scenes and bookmarks unchanged on shared Test", async () => {
+  using dir = tempDirectory("test-site-");
+  const input = options(dir.path, await documentHost(dir.path));
+  const missing = "/studios/game/app/play/one";
+  using gateway = await productionFixture(
+    { forward: true, motion: true, game: true },
+    input,
+    (req, res) => res.writeHead(req.url === missing ? 404 : 200).end(req.url),
+  );
+  const rejected = await gateway.read(missing);
+  expect(rejected.status).toBe(404);
+  expect(rejected.body).toBe(missing);
+  for (const path of [
+    "/studios/game",
+    "/studios/game?scene=text-to-video",
+    "/studios/game?scene=image-to-video&tag=a&tag=b",
+    "/studios/game/",
+    "/studios/game/explore/",
+    "/studios/game/editor/my%20game/?embed=1",
+    "/studios/game/editor/%E6%B8%B8%E6%88%8F",
+    "/studios/game/play/one",
+  ]) {
+    const response = await gateway.read(path);
+    expect(response.status).toBe(200);
+    expect(response.body).toContain(version);
+  }
+  for (const path of [
+    "/studios/game/text-to-video",
+    "/studios/game/image-to-video?model=a%2Fb&tag=x&tag=y",
+    "/studios/game/editor",
+    "/studios/game/play",
+    "/studios/game/shorts",
+    "/studios/game/future/one",
+    "/studios/game/editor/%20a",
+    "/studios/game/editor/a%20/",
+    "/studios/game/play/a%20/",
+    "/studios/game/play/bad%FF",
+    "/studios/game/app",
+    "/studios/game/app/explore",
+    "/studios/game/app/editor/p1",
+    "/studios/game/unknown?tag=a&tag=b",
+    "/studios/game/app/unknown",
+    "/studios/game/explore/one",
+    "/studios/game/editor/one/more",
+    "/studios/game/play/one/more",
+    "/game/play/one",
+    "/?page=game&id=old",
+  ]) {
+    const response = await gateway.read(path);
+    expect(response.status).toBe(200);
+    expect(response.body).toBe(path);
+  }
+});
+
 it("requires the shared Test registry, readers and isolated services", () => {
   const headers = readShellHeaders();
   const site = readProductionSite()!;
@@ -232,6 +286,11 @@ it.each(
       );
   }
   expect((await read("/readyz", { host: "internal", "x-forwarded-for": "" })).status).toBe(200);
+  const alive = '{"ok":true}';
+  expect((await read("/healthz")).body).toBe(settings.forward ? host : alive);
+  expect((await read("/motion/_shell/healthz")).body).toBe(
+    settings.motion && !settings.forward ? alive : legacy,
+  );
   const root = await read("/");
   expect(root.status).toBe(settings.forward ? 200 : 404);
   expect(root.body).toBe(legacy);
@@ -258,9 +317,20 @@ it.each(
     [page, settings.game, overlay.preview, overlay.storage],
     [await read("/motion"), settings.motion, overlay.motionPreview, overlay.motionStorage],
   ] as const) {
-    const policy = response.headers["content-security-policy-report-only"] ?? "";
-    expect(policy.includes("frame-src " + preview)).toBe(enabled);
-    expect(policy.includes("connect-src 'self' " + storage)).toBe(enabled);
+    const policy = String(response.headers["content-security-policy-report-only"] ?? "");
+    const sources = (name: string) =>
+      policy
+        .split("; ")
+        .find((line) => line.startsWith(name + " "))
+        ?.split(" ") ?? [];
+    expect(sources("frame-src").includes(preview)).toBe(enabled);
+    expect(sources("connect-src").includes(storage)).toBe(enabled);
+    expect(sources("connect-src").includes("'self'")).toBe(enabled);
+    const mountedMotion = enabled && preview === overlay.motionPreview;
+    expect(sources("frame-src").includes("https://vela-api.powerformer.net")).toBe(mountedMotion);
+    expect(sources("connect-src").includes("https://tracert-analytics.com/t/events")).toBe(
+      mountedMotion,
+    );
   }
   const published = await read(productionGameShell + "/__od/registry");
   const gameRegistry = expect.objectContaining({
@@ -403,6 +473,40 @@ async function rehearsalOptions(shellDir: string) {
   };
   return { input, image, motion, game };
 }
+
+it("serves both Test mounts on either approved host throughout rotation and rollback", async () => {
+  using old = tempDirectory("test-old-");
+  using next = tempDirectory("test-next-");
+  const { input, game, motion } = await rehearsalOptions(old.path);
+  const first = game.current.hostFingerprint[0]!;
+  const second = await documentHost(next.path, "19.2.10");
+  async function probe(shellDir: string) {
+    using gateway = await productionFixture(
+      { forward: true, motion: true, game: true },
+      { ...input, shellDir },
+    );
+    const pages = await Promise.all([gateway.read("/studios/game"), gateway.read("/motion")]);
+    return pages.map(({ status }) => status);
+  }
+  const both = async () => [await probe(old.path), await probe(next.path)];
+  const approve = (product: typeof game, ...fingerprints: string[]) => {
+    product.current.generation++;
+    product.current.hostFingerprint = fingerprints;
+  };
+  const ready = [200, 200];
+  const denied = [503, 503];
+  expect(await both()).toEqual([ready, denied]);
+  approve(game, first, second);
+  expect(await both()).toEqual([ready, [200, 503]]);
+  approve(motion, first, second);
+  expect(await both()).toEqual([ready, ready]);
+  for (const product of [game, motion]) approve(product, second);
+  expect(await both()).toEqual([denied, ready]);
+  for (const product of [game, motion]) approve(product, second, first);
+  expect(await both()).toEqual([ready, ready]);
+  for (const product of [game, motion]) approve(product, first);
+  expect(await both()).toEqual([ready, denied]);
+});
 
 const steps = [
   { name: "initial B", forward: false, motion: false, game: false },
@@ -724,4 +828,42 @@ it("limits pending account checks per mount and recovers when the requests finis
   gate.resolve();
   await Promise.all(pending);
   expect(await check(request)).toEqual({ routingAccount: verified.user.appUserId });
+});
+
+it("serves Game source, downloads and covers through the active shared site", async () => {
+  using dir = tempDirectory("test-site-");
+  const input = options(dir.path, await documentHost(dir.path));
+  const files = [
+    ["/games/demo/play/index.html?r=1", "text/html", "empty"],
+    ["/games/demo/play/%E6%B8%B8%E6%88%8F/my%20game.jsx?r=1", "application/javascript", "empty"],
+    [
+      "/super-agent/chats/ba630373-140d-4b5a-b314-0730212276a0/export",
+      "application/zip",
+      "document",
+    ],
+    ["/games/external-cover/ext-arcade-1", "image/webp", "image"],
+  ] as const;
+  const send = vi.fn<NonNullable<GatewayOptions["fetch"]>>(async (request) => {
+    if (request.url === overlay.service + "/auth/me")
+      return Response.json({ ...verified, user: { ...verified.user, id: "owner" } });
+    const file = files.find(([path]) => request.url === overlay.service + "/cloud-api" + path);
+    if (!file) return new Response(null, { status: 404 });
+    return new Response(file[0], { headers: { "content-type": file[1] } });
+  });
+  using site = await productionFixture(bothMounts, { ...input, fetch: send });
+  for (const [path, , dest] of files) {
+    const guest = dest === "image";
+    const response = await site.read("/api/game" + path, {
+      "sec-fetch-dest": dest,
+      "sec-fetch-site": "same-origin",
+      ...(guest ? {} : { cookie: documentHeaders.cookie }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.body).toBe(path);
+    expect(send.mock.lastCall?.[0].headers.get("cookie")).toBe(guest ? null : "om_session=game");
+  }
+  expect((await site.read("/api/game/model-catalog/open", {}, "POST")).status).toBe(404);
+  expect(send).toHaveBeenCalledTimes(
+    files.length + files.filter(([, , dest]) => dest !== "image").length,
+  );
 });

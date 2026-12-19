@@ -10,7 +10,7 @@ const key = "assets/chunk-ABCDEFGH.js";
 const manifestKey = `assets/.od-releases/${release}/manifest.json`;
 const script = join(import.meta.dirname, "archive-gateway-assets.ts");
 
-function fixture(root: string) {
+function fixture(root: string, prefix = "") {
   const image = join(root, "image");
   const bucket = join(root, "bucket");
   const log = join(root, "calls");
@@ -19,7 +19,7 @@ function fixture(root: string) {
   const sha256 = fileSha256(join(image, key));
   const inventory = { schema: 1, assets: { [key]: sha256 } };
   writeFileSync(join(image, "release-manifest.json"), JSON.stringify(inventory));
-  mkdirSync(join(bucket, "assets", ".od-releases", release), { recursive: true });
+  mkdirSync(join(bucket, prefix, "assets", ".od-releases", release), { recursive: true });
   writeFileSync(
     join(root, "aws"),
     `#!${process.execPath}
@@ -57,13 +57,13 @@ if (operation === "put-object") {
     { mode: 0o755 },
   );
   return {
-    object: join(bucket, key),
-    manifest: join(bucket, manifestKey),
+    object: join(bucket, prefix, key),
+    manifest: join(bucket, prefix, manifestKey),
     sha256,
     inventory,
     calls: () => readFileSync(log, "utf8").trim().split("\n"),
     run: (errors?: { GET_ERROR?: string; PUT_ERROR?: string }) =>
-      spawnSync(process.execPath, [script, image, release], {
+      spawnSync(process.execPath, [script, image, release, ...(prefix ? ["--fixed-design"] : [])], {
         env: {
           PATH: `${root}:/usr/bin:/bin`,
           OD_ASSET_ARCHIVE_BUCKET: "fixture",
@@ -155,3 +155,25 @@ it.each(["AccessDenied", "ConditionalRequestConflict"])(
     expect(archive.calls()).toEqual([`put-object ${key}`]);
   },
 );
+
+const fixed = "fixed-design-shell/test/c2c008bf3afd1cfe26bc81d0f63aaa53638b1a9f/";
+it("reads back new fixed Design objects and verifies replays under the same isolated prefix", () => {
+  using dir = tempDirectory("fixed-archive-");
+  const archive = fixture(dir.path, fixed);
+  expect(archive.run().status).toBe(0);
+  expect(archive.run().status).toBe(0);
+  const pass = [key, manifestKey].flatMap((path) => [
+    "put-object " + fixed + path,
+    "get-object " + fixed + path,
+  ]);
+  expect(archive.calls()).toEqual([...pass, ...pass]);
+  expect(fileSha256(archive.object)).toBe(archive.sha256);
+  expect(JSON.parse(readFileSync(archive.manifest, "utf8")).releaseId).toBe(release);
+});
+
+it("withholds the isolated manifest when readback of a new asset fails", () => {
+  using dir = tempDirectory("fixed-archive-");
+  const archive = fixture(dir.path, fixed);
+  expect(archive.run({ GET_ERROR: "1" }).status).toBe(1);
+  expect(existsSync(archive.manifest)).toBe(false);
+});

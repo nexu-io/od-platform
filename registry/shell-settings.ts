@@ -1,6 +1,8 @@
+import { readSidebar, type SidebarSettings } from "./sidebar.ts";
 import { isShellLocale, type ShellLocale } from "./shell-locales.ts";
 
 export interface ShellRuntimeSettings {
+  sidebar?: SidebarSettings;
   defaultLocale?: ShellLocale;
   services?: Record<string, string>;
   telemetry?: { sentry?: SentrySettings; navigationSampleRate?: number };
@@ -25,6 +27,11 @@ export function readShellRuntimeSettings(
 ) {
   const settings: ShellRuntimeSettings = {};
   const problems: string[] = [];
+  if ("sidebar" in value) {
+    const sidebar = readSidebar(value.sidebar, isInAppPath);
+    if (sidebar) settings.sidebar = sidebar;
+    else problems.push("sidebar requires product frames and named in-app item paths");
+  }
   if ("defaultLocale" in value) {
     if (isShellLocale(value.defaultLocale)) settings.defaultLocale = value.defaultLocale;
     else problems.push("defaultLocale must be a supported shell locale");

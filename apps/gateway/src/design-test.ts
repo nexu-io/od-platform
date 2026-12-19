@@ -4,7 +4,11 @@ export const DESIGN_PRODUCT = "design";
 const DESIGN_TEST_HOST = "apps-test.powerformer.net";
 export type DesignTestAccess = (request: Request) => Promise<boolean>;
 
-const designPaths = ["/design", "/api/design", appReleasePath(DESIGN_PRODUCT).replace(/\/$/u, "")];
+export const designPaths = [
+  "/design",
+  "/api/design",
+  appReleasePath(DESIGN_PRODUCT).replace(/\/$/u, ""),
+];
 const forwardingHeaders = new Set([
   "accept",
   "content-type",
@@ -30,9 +34,9 @@ export function isDesignTestHost(request: Request) {
   );
 }
 
-export function designTestHeaders(headers: Headers) {
+export function designTestHeaders(headers: Headers, local?: URL) {
   for (const name of [...headers.keys()].filter((key) => !forwardingHeaders.has(key)))
     headers.delete(name);
-  headers.set("x-forwarded-host", DESIGN_TEST_HOST);
-  headers.set("x-forwarded-proto", "https");
+  headers.set("x-forwarded-host", local?.host ?? DESIGN_TEST_HOST);
+  headers.set("x-forwarded-proto", local ? "http" : "https");
 }

@@ -1,6 +1,12 @@
+export { buildLocalStudios } from "./local-studios.ts";
 import { isProductName } from "@opendesignai/contracts";
 
-export { createDevGatewayMiddleware, type DevGatewayOptions } from "./gateway.ts";
+export { createLocalDesignKey } from "./local-design.ts";
+export {
+  createDevGatewayMiddleware,
+  startLocalMotionSession,
+  type DevGatewayOptions,
+} from "./gateway.ts";
 export {
   checkDevNegotiation,
   formatNegotiationDiagnostics,

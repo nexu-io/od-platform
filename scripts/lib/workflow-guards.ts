@@ -3,7 +3,14 @@ const productionHost =
 const ogsd =
   "github.repository == 'nexu-io/od-platform' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.event.inputs.ogsd_game_host == 'true' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/publish-gateway-image.yml@refs/heads/main'";
 
+const fixedDesign =
+  "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/design-gateway' && github.sha == vars.OD_DESIGN_TEST_GATEWAY_BUILDER_SHA && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@refs/heads/feat/design-gateway'";
+
 export const workflowGuards = new Map([
+  ["site-merge-gateway.yml/build", fixedDesign],
+  ["site-merge-gateway.yml/publish", fixedDesign],
+  ["site-merge-gateway.yml/archive", fixedDesign],
+  ["archive-design-gateway.yml/archive", fixedDesign],
   [
     "archive-contract-index.yml/archive",
     "github.repository == 'nexu-io/od-platform' && github.event_name == 'push' && ((startsWith(github.ref, 'refs/tags/v') && github.workflow_ref == format('nexu-io/od-platform/.github/workflows/release.yml@{0}', github.ref)) || (startsWith(github.ref, 'refs/tags/dev-runtime-v') && github.workflow_ref == format('nexu-io/od-platform/.github/workflows/release-dev-runtime.yml@{0}', github.ref)))",
@@ -18,7 +25,7 @@ export const workflowGuards = new Map([
   ],
   [
     "build-test-app.yml/attest",
-    "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main'",
+    "github.repository == 'nexu-io/od-platform' && github.repository_id == '1482228800' && github.repository_owner_id == '263625318' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/main' || inputs.app == 'design' && github.ref == 'refs/heads/feat/design-gateway' && github.sha == vars.OD_DESIGN_TEST_BUILDER_SHA && github.workflow_ref == 'nexu-io/od-platform/.github/workflows/build-test-app.yml@refs/heads/feat/design-gateway')",
   ],
   [
     "ci.yml/attest-motion",

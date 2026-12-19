@@ -65,6 +65,13 @@ does not replace the future K10 TCK changes. Neither this CLI nor a passing
 report authorizes an environment promotion (G2–G8, actual browser/API,
 release-index integrity, version matrices, and Kase evidence remain separate).
 
+## Develop Design with one Vite server
+
+Follow the [local Design guide](design-local.md) for both checkouts, the one-command launcher,
+Motion session checks, sidebar verification and debugging the mounted cloud-api.
+See [local composition](design-assertion.md#local-composition) for the signed Vite configuration.
+Products such as Game can omit the service and `localDesign` for a frontend-only session with degraded capabilities.
+
 ## Register (draft only)
 
 When the product has a real build, add a sibling **product.json** (K1 draft;

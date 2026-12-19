@@ -89,6 +89,7 @@ function responsePolicy(
   request: Request,
   silent: string | undefined,
   gameOidc = false,
+  design = false,
 ) {
   const { method } = request;
   const preview = isPrPreviewHost(url) || isPrPreviewPath(path);
@@ -127,7 +128,11 @@ function responsePolicy(
       !error &&
       (method === "GET" || method === "HEAD") &&
       headers.get("X-Frame-Options")?.toUpperCase() !== "DENY" &&
-      (url.pathname === silent || designFrame(request));
+      (url.pathname === silent ||
+        (design
+          ? /^\/api\/design\/__od_frame\/[a-f0-9]{64}\/index\.html$/u.test(url.pathname) &&
+            headers.get("X-Frame-Options") === "SAMEORIGIN"
+          : designFrame(request)));
     headers.set("X-Frame-Options", embedded ? "SAMEORIGIN" : "DENY");
     const policy = embedded ? "frame-ancestors 'self'" : document ? ANCESTORS : RESTRICTED;
     if (!headers.get(REPORT)?.includes(policy)) headers.append(REPORT, policy);
@@ -140,6 +145,7 @@ export function responseHeaders(
   gameOidc = false,
   servicePrefix?: string,
   ogsdGame = false,
+  design = false,
 ): MiddlewareHandler<{ Bindings: HttpBindings }> {
   const silent = serviceEndpoint(auth, "silent-complete", isInAppPath);
   return async (c, next) => {
@@ -161,6 +167,14 @@ export function responseHeaders(
       return;
     }
     const gameSilent = gameOidc && url.pathname === "/auth/game/silent-complete";
-    responsePolicy(url, c.req.path, c.res, c.req.raw, gameSilent ? url.pathname : silent, gameOidc);
+    responsePolicy(
+      url,
+      c.req.path,
+      c.res,
+      c.req.raw,
+      gameSilent ? url.pathname : silent,
+      gameOidc,
+      design,
+    );
   };
 }

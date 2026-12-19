@@ -119,7 +119,11 @@ it("publishes only the exact archived digest to the Test target and records the 
   await expect(run("bash", [script], { env, timeout: 4_000 })).rejects.toThrow(
     "Orbit fixed Test publication returned HTTP 503",
   );
-  expect(requests).toHaveLength(8);
+  reply = { status: 409, body: { ...accepted, digest, message: "target_busy" } };
+  await expect(run("bash", [script], { env, timeout: 4_000 })).rejects.toThrow(
+    /HTTP 409.*autoDeploy.*on_release/,
+  );
+  expect(requests).toHaveLength(9);
   expect(
     requests.every((received) => JSON.stringify(received) === JSON.stringify(requests[0])),
   ).toBe(true);
@@ -129,8 +133,8 @@ it("publishes only the exact archived digest to the Test target and records the 
 
   reply = { status: 202, body: accepted };
   const result = await run("bash", [script], { env, timeout: 4_000 });
-  expect(requests).toHaveLength(9);
-  expect(requests[8]).toEqual(request);
+  expect(requests).toHaveLength(10);
+  expect(requests[9]).toEqual(request);
   expect(result.stdout).toContain("deployment `dep_fixture`, receipt `queued`, generation `2`");
   const receipt = JSON.parse(readFileSync(evidence, "utf8"));
   expect(receipt).toEqual({

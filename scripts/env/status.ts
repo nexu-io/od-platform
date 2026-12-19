@@ -25,7 +25,7 @@ async function readStatus(readers: Readers, scope: Scope, config: Environment | 
     readWorkload(readers, config, config.gateway, "gateway", orbit.desired),
     readers.header(config.url).then(digest),
     readArgo(readers, config, config.argo, orbit),
-    readArchive(readers, config, orbit.desired, product.package),
+    readArchive(readers, config, orbit.desired, product.package, orbit.fixedDesign),
     readers.registry(config.url),
   ]);
   const archiveImages = [

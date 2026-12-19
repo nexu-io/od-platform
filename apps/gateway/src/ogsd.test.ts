@@ -650,3 +650,642 @@ it("retries the dual Motion check with the same signal and forwards billing once
   ]);
   expect(send.mock.calls[1]?.[0].signal).toBe(send.mock.calls[2]?.[0].signal);
 });
+
+const asset = `${ogsdApi}/assets/${id}/versions/${publicationId}/file`;
+const trailer = ogsdApi + "/games/g/trailer/";
+const upload = ogsdApi + "/super-agent/uploads/u";
+const raw = ogsdApi + "/super-agent/file-content?chatId=c&raw=1&path=";
+const brand = ogsdApi + "/brand-kits/b/files/";
+const cover = ogsdApi + "/games/external-cover/ext-arcade-1";
+const chatZip = ogsdApi + "/super-agent/chats/" + id + "/export";
+const job = ogsdApi + "/exports/j/";
+const location = laneGame.storage + laneGame.bucket + "video.mp4?key=a%2Fb&v=1";
+const modified = "Wed, 21 Oct 2015 07:28:00 GMT";
+const bytes = new Uint8Array([0, 255]);
+const mediaHeaders = {
+  "cache-control": "public",
+  "set-cookie": "om_session=other",
+  "access-control-allow-origin": "*",
+  refresh: "0",
+  "content-security-policy": "default-src *",
+  "last-modified": modified,
+  etag: '"v1"',
+};
+
+function expectPrivate(response: Response) {
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(response.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  for (const name of ["set-cookie", "access-control-allow-origin", "refresh"])
+    expect(response.headers.has(name)).toBe(false);
+}
+
+it.each([
+  [asset + "?download=&title=a%20b", "image/png", "motion"],
+  [asset, "video/webm", "motion"],
+  [asset, "audio/mpeg", "motion"],
+  [asset, "model/gltf-binary", "motion"],
+  [trailer + "video?run=r", "video/mp4", "cloud"],
+  [trailer + "clips/part-1?run=r", "video/mp4", "cloud"],
+  [upload, "application/pdf", "cloud"],
+  [upload + "?download=1", "application/pdf", "cloud"],
+  [upload, "application/octet-stream", "cloud"],
+  [raw + "work%2Fhero.glb", "model/gltf-binary", "cloud"],
+  [raw + "sprite.png", "image/png", "cloud"],
+  [raw + "sprite.json", "application/json", "cloud"],
+  [brand + "preview.mp4?v=1", "video/mp4", "motion"],
+  [brand + "poster.png", "image/png", "motion"],
+  [brand + "package.zip", "application/zip", "motion"],
+  [cover, "image/webp", "cloud"],
+  [play + signed + publication + "data.json", "application/json", "cloud"],
+  [play + "assets/m.bin", "application/octet-stream", "cloud"],
+  [play + "assets/font.woff2", "font/woff2", "cloud"],
+  [play + "sound.ogg", "audio/ogg", "cloud"],
+  [play + "sound.wav", "audio/wav", "cloud"],
+  [raw + "report.pdf", "application/pdf", "cloud"],
+  [raw + "x.obj", "model/obj", "cloud"],
+])("streams %s as %s from Game", async (path, type, prefix) => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { ...mediaHeaders, "content-type": type } }),
+  );
+  const response = await request(path, "GET", { ...access, "sec-fetch-dest": "empty" });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe(type);
+  expectPrivate(response);
+  expect(await response.bytes()).toEqual(bytes);
+  const input = send.mock.lastCall?.[0];
+  expect(input?.url).toBe(laneGame.service + "/" + prefix + "-api" + path.slice(ogsdApi.length));
+  expect(input?.headers.get("cookie")).toBe("om_session=owner");
+  expect(input?.headers.has("authorization")).toBe(false);
+  expect(input?.redirect).toBe("manual");
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [play + "index.html?r=1&revision=2", "text/html"],
+  [play + signed + "game.js", "application/javascript"],
+  [play + "game.mjs", "text/javascript"],
+  [play + "game.css", "text/css"],
+  [play + "notes.md", "text/markdown"],
+  [play + "shader.frag", "text/plain"],
+  [raw + "index.html", "text/html"],
+  [upload, "text/javascript"],
+])("returns source bytes inertly for %s", async (path, type) => {
+  const { request } = fixture(
+    undefined,
+    () => new Response("source", { headers: { "content-type": type + "; charset=utf-8" } }),
+  );
+  const response = await request(path, "GET", { ...access, "sec-fetch-dest": "empty" });
+  expectPrivate(response);
+  expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+  expect(await response.text()).toBe("source");
+});
+
+it("keeps asset metadata and download names on HEAD without returning bytes", async () => {
+  const disposition = 'attachment; filename="art.png"';
+  const { request, send } = fixture(
+    undefined,
+    () =>
+      new Response(null, {
+        headers: {
+          ...mediaHeaders,
+          "content-type": "image/png",
+          "content-length": "12",
+          "content-disposition": disposition,
+        },
+      }),
+  );
+  const result = await request(asset + "?download=", "HEAD");
+  expect(result.status).toBe(200);
+  expectPrivate(result);
+  expect(result.headers.get("content-length")).toBe("12");
+  expect(result.headers.get("content-disposition")).toBe(disposition);
+  expect(result.body).toBeNull();
+  expect(send.mock.lastCall?.[0].method).toBe("HEAD");
+});
+
+it.each([asset, trailer + "video?run=1", trailer + "clips/a", raw + "a.mp4"])(
+  "forwards conditional and range requests only on the file hop for %s",
+  async (path) => {
+    const input = {
+      range: "bytes=2-3",
+      "if-range": '"v1"',
+      "if-none-match": '"v0"',
+      "if-modified-since": modified,
+      "if-unmodified-since": modified,
+    };
+    const { request, send } = fixture(
+      undefined,
+      () =>
+        new Response(bytes, {
+          status: 206,
+          headers: {
+            ...mediaHeaders,
+            "accept-ranges": "bytes",
+            "content-range": "bytes 2-3/4",
+            "content-type": "Video/MP4; codecs=avc1",
+            "content-length": "2",
+          },
+        }),
+    );
+    const result = await request(path, "GET", { ...access, ...input });
+    expect(result.status).toBe(206);
+    expectPrivate(result);
+    expect(await result.bytes()).toEqual(bytes);
+    expect(result.headers.get("content-range")).toBe("bytes 2-3/4");
+    expect(result.headers.get("content-type")).toBe("video/mp4");
+    expect(result.headers.get("accept-ranges")).toBe("bytes");
+    for (const [key, value] of Object.entries(input)) {
+      expect(send.mock.calls[0]?.[0].headers.has(key)).toBe(false);
+      expect(send.mock.lastCall?.[0].headers.get(key)).toBe(value);
+    }
+  },
+);
+it.each([304, 416])("preserves bodyless %i with validators and no cache", async (status) => {
+  const { request } = fixture(
+    undefined,
+    () =>
+      new Response(null, {
+        status,
+        headers: { ...mediaHeaders, ...(status === 416 && { "content-range": "bytes */4" }) },
+      }),
+  );
+  const response = await request(asset);
+  expect(response.status).toBe(status);
+  expectPrivate(response);
+  expect(response.headers.get("etag")).toBe('"v1"');
+  expect(response.headers.get("last-modified")).toBe(modified);
+  expect(response.headers.get("content-range")).toBe(status === 416 ? "bytes */4" : null);
+  expect(response.body).toBeNull();
+});
+
+it.each(["view", "download"])(
+  "only returns the approved storage Location for export %s",
+  async (name) => {
+    const { request, send } = fixture(
+      undefined,
+      () => new Response("discard", { status: 302, headers: { ...mediaHeaders, location } }),
+    );
+    const response = await request(job + name);
+    expect(response.status).toBe(302);
+    expectPrivate(response);
+    expect(response.headers.get("location")).toBe(location);
+    expect(response.body).toBeNull();
+    expect(send.mock.lastCall?.[0].url).toBe(laneGame.service + "/motion-api/exports/j/" + name);
+    expect(send).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([
+  "relative",
+  "//other.example/path",
+  "https://other.example/path",
+  location.replace("https:", "http:"),
+  location.replace("://", "://user@"),
+  location.replace(laneGame.storage, laneGame.storage + ".example"),
+  laneGame.storage + "/other/file",
+  laneGame.storage + laneGame.bucket,
+  location + "#part",
+  location + "#",
+  location + "\\suffix",
+  location + ", https://other.example",
+  laneGame.storage + laneGame.bucket + "../other",
+])("rejects export redirects outside the storage contract (%s)", async (value) => {
+  const { request } = fixture(
+    undefined,
+    () => new Response(null, { status: 302, headers: { location: value } }),
+  );
+  const response = await request(job + "download");
+  expect(response.status).toBe(502);
+  expect(response.headers.has("location")).toBe(false);
+});
+
+it.each([
+  [asset, "text/html"],
+  [asset, "application/octet-stream"],
+  [asset, "image/png, text/html"],
+  [cover, "video/mp4"],
+  [cover, "image/svg+xml"],
+  [cover, "text/html"],
+  [chatZip, "application/json"],
+  [chatZip, "application/octet-stream"],
+  [brand + "poster.png", "image/jpeg"],
+  [brand + "package.zip", "text/html"],
+  [brand + "preview.mp4", "video/webm"],
+  [trailer + "video", "video/webm"],
+  [trailer + "clips/x", "image/png"],
+  [upload, "multipart/mixed"],
+  [raw + "x", "text/event-stream"],
+  [play + "app.js", "text/html"],
+  [play + "index.html", "application/javascript"],
+  [play + "x.bin", "text/html"],
+  [play + "x.jsx", "application/xml"],
+  [play + "x.xml", "application/javascript"],
+  [play + "x.ts", "application/zip"],
+  [play + "movie.mp4", "image/png"],
+  [raw + "x.glb", "text/html"],
+  [raw + "x.png", "application/json"],
+  [job + "view", "video/mp4"],
+])("rejects wrong media for %s (%s)", async (path, type) => {
+  const { request } = fixture(
+    undefined,
+    () => new Response("private", { headers: { "content-type": type } }),
+  );
+  const response = await request(path, "GET", { ...access, "sec-fetch-dest": "empty" });
+  expect(response.status).toBe(502);
+  expect(await response.text()).not.toContain("private");
+});
+
+it.each([
+  [asset, 200, {}],
+  [asset, 204, {}],
+  [asset, 304, { "content-type": "text/html" }],
+  [asset, 206, { "content-type": "image/png" }],
+  [asset, 416, { "content-range": "bytes 0-1/2" }],
+  [asset, 302, { location }],
+  [chatZip, 302, { location }],
+  [chatZip, 206, { "content-type": "application/zip", "content-range": "bytes 0-1/4" }],
+  [chatZip, 304, {}],
+  [asset, 200, { "content-type": "image/png", location }],
+  [job + "view", 302, {}],
+  [job + "view", 307, { location }],
+] as const)(
+  "rejects broken file responses for %s with status %i",
+  async (path, status, headers) => {
+    const { request } = fixture(undefined, () => new Response(null, { status, headers }));
+    expect((await request(path)).status).toBe(502);
+  },
+);
+
+it("keeps private files behind Game authentication while external covers remain public", async () => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { "content-type": "image/png" } }),
+  );
+  for (const path of [
+    asset,
+    upload,
+    raw + "x",
+    trailer + "video",
+    job + "view",
+    brand + "poster.png",
+    play + "data.json",
+  ])
+    expect((await request(path, "GET", { "sec-fetch-dest": "empty" })).status).toBe(401);
+  expect((await request(asset, "GET", { ...access, "sec-fetch-site": "cross-site" })).status).toBe(
+    403,
+  );
+  expect(send).not.toHaveBeenCalled();
+  expect((await request(cover, "GET", {})).status).toBe(200);
+  expect(send.mock.lastCall?.[0].headers.has("cookie")).toBe(false);
+});
+
+it("rejects document and script use, malformed paths, ambiguous selectors and other methods before dispatch", async () => {
+  const { request, send } = fixture();
+  for (const dest of [
+    "document",
+    "iframe",
+    "script",
+    "worker",
+    "style",
+    "image",
+    "empty, document",
+    "",
+  ]) {
+    expect(
+      (await request(play + "game.js", "GET", { ...access, "sec-fetch-dest": dest })).status,
+    ).toBe(404);
+  }
+  for (const path of [
+    asset.replace(id, "a"),
+    asset.replace(publicationId, "v"),
+    asset + "/more",
+    trailer + "clips/a.mp4",
+    trailer + "video/extra",
+    cover + "/more",
+    cover + "%20",
+    cover + "%2fextra",
+    cover.replace("ext-", ""),
+    cover.replace("ext-", "%20ext-"),
+    chatZip + "?download=1",
+    chatZip + "/more",
+    chatZip.replace(id, id.toUpperCase()),
+    chatZip.replace(id, id + "%20"),
+    chatZip.replace(id, id + "%2Fmore"),
+    brand + "logo.png",
+    job + "file",
+    upload + "?format=raw",
+    upload + "?download=1&download=1",
+    upload + "?format=json&download=1",
+    raw + "x&raw=1",
+    raw + "x&raw=0",
+    ogsdApi + "/super-agent/uploads/tickets",
+    ogsdApi + "/super-agent/chats/c/export",
+    play + ".hidden/a.js",
+    play + "a%2Fb.js",
+    play + "a//b.js",
+    play + ".publication/bad/a.js",
+    ogsdApi + "/games/locales/play/game.js",
+    ogsdApi + "/model-catalog/search",
+    ogsdDual + asset,
+  ])
+    expect((await request(path, "GET", { ...access, "sec-fetch-dest": "empty" })).status).toBe(404);
+  for (const path of [
+    upload,
+    raw + "x",
+    trailer + "video",
+    trailer + "clips/a",
+    job + "view",
+    cover,
+    brand + "poster.png",
+    play + "game.js",
+  ])
+    expect((await request(path, "HEAD")).status).toBe(404);
+  for (const path of [
+    asset,
+    upload,
+    raw + "x",
+    trailer + "video",
+    brand + "package.zip",
+    cover,
+    job + "view",
+    ogsdApi + "/games/model-preview-ticket",
+    ogsdApi + "/model-catalog/open",
+    ogsdApi + "/model-catalog/import",
+  ])
+    expect((await request(path, "POST")).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("keeps the upstream status without sending an error page or storing a private response", async () => {
+  for (const status of [403, 404, 416, 503]) {
+    const { request } = fixture(
+      undefined,
+      () => new Response("error details", { status, headers: mediaHeaders }),
+    );
+    const response = await request(asset);
+    expect(response.status).toBe(status);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(await response.text()).not.toContain("error details");
+  }
+});
+
+const sourceHeaders = { ...access, "sec-fetch-dest": "empty" };
+const entry = play + "index.html";
+const pinnedEntry = "/cloud-api/games/lantern-hop/play/.revision/v1%3A2/index.html";
+
+it.each(["?r=4&revision=v1%3A2", "?revision=v1%3A2"])(
+  "reads a pinned editor or package entry through one verified revision hop (%s)",
+  async (query) => {
+    const suffix = query.includes("r=4") ? "?r=4" : "";
+    const redirect = pinnedEntry + suffix;
+    const { request, send } = fixture(undefined, (input) =>
+      input.url === laneGame.service + redirect
+        ? new Response("<html>source</html>", { headers: { "content-type": "text/html" } })
+        : new Response(null, { status: 302, headers: { location: redirect } }),
+    );
+    const response = await request(entry + query, "GET", sourceHeaders);
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await response.text()).toBe("<html>source</html>");
+    const reads = send.mock.calls.slice(1).map(([input]) => input);
+    expect(reads.map((input) => input.url)).toEqual([
+      laneGame.service + entry.replace(ogsdApi, "/cloud-api") + query,
+      laneGame.service + redirect,
+    ]);
+    for (const input of reads) {
+      expect(input.headers.get("cookie")).toBe("om_session=owner");
+      expect(input.redirect).toBe("manual");
+      expect(input.method).toBe("GET");
+    }
+  },
+);
+
+it.each([
+  ["scripts/game.js", "application/javascript"],
+  ["styles/main.css", "text/css"],
+  ["assets/level.json", "application/json"],
+  ["openpaas-minigame/main.js", "text/javascript"],
+  ["douyin-minigame/game.json", "application/json"],
+  ["src/game.ts", "text/typescript"],
+])("preserves the listed revision and package bytes for %s", async (name, media) => {
+  const path = play + name + "?r=1&revision=v1%3A2";
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { "content-type": media } }),
+  );
+  const response = await request(path, "GET", sourceHeaders);
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(await response.bytes()).toEqual(bytes);
+  expect(send.mock.lastCall?.[0].url).toBe(laneGame.service + path.replace(ogsdApi, "/cloud-api"));
+});
+
+it.each([
+  "https://other.example" + pinnedEntry,
+  pinnedEntry.replace("lantern-hop", "other"),
+  pinnedEntry.replace("v1%3A2", "v2"),
+  pinnedEntry + "?extra=1",
+  pinnedEntry.replace("index.html", "game.js"),
+  pinnedEntry.replace("v1%3A2", "%2e%2e"),
+])("rejects an unrelated play redirect to %s", async (redirect) => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(null, { status: 302, headers: { location: redirect } }),
+  );
+  const response = await request(entry + "?revision=v1%3A2", "GET", sourceHeaders);
+  expect(response.status).toBe(502);
+  expect(response.headers.has("location")).toBe(false);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("never relays a second redirect or a failed response as source", async () => {
+  for (const status of [302, 403]) {
+    const { request, send } = fixture(undefined, (input) =>
+      input.url.endsWith(pinnedEntry) && status === 403
+        ? new Response("private", { status })
+        : new Response(null, { status: 302, headers: { location: pinnedEntry } }),
+    );
+    const response = await request(entry + "?revision=v1%3A2", "GET", sourceHeaders);
+    expect(response.status).toBe(status === 302 ? 502 : 403);
+    expect(await response.text()).not.toContain("private");
+    expect(send).toHaveBeenCalledTimes(3);
+  }
+});
+
+it("keeps play source behind authentication and rejects writes and malformed segments", async () => {
+  const { request, send } = fixture();
+  expect((await request(entry, "GET", { "sec-fetch-dest": "empty" })).status).toBe(401);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    expect((await request(entry, method, sourceHeaders)).status).toBe(404);
+  for (const name of [
+    "scripts/game.js.map",
+    "%20index.html",
+    "dir%20/index.html",
+    "index.html%20",
+    "a%252fb.js",
+  ])
+    expect((await request(play + name, "GET", sourceHeaders)).status).toBe(404);
+  for (const name of ["../index.html", "%2e%2e/index.html", "%252e%252e/index.html"])
+    expect(gameFullSiteRoute(play + name, mount)).toBe("invalid");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("accepts authenticated source HEAD only for a pinned publication", async () => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(null, { headers: { "content-type": "text/html" } }),
+  );
+  expect((await request(entry, "HEAD", sourceHeaders)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  const response = await request(play + publication + "index.html", "HEAD", sourceHeaders);
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(response.body).toBeNull();
+  expect(send.mock.lastCall?.[0].method).toBe("HEAD");
+});
+
+it("downloads a private chat ZIP through the Game cookie without SDK headers", async () => {
+  const disposition = 'attachment; filename="chat.zip"';
+  const { request, send } = fixture(
+    undefined,
+    () =>
+      new Response(bytes, {
+        headers: {
+          ...mediaHeaders,
+          "content-type": "application/zip",
+          "content-length": "2",
+          "content-disposition": disposition,
+        },
+      }),
+  );
+  expect((await request(chatZip, "GET", {})).status).toBe(401);
+  expect(send).not.toHaveBeenCalled();
+  const response = await request(chatZip, "GET", {
+    cookie: access.cookie,
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-dest": "document",
+  });
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(response.headers.get("content-type")).toBe("application/zip");
+  expect(response.headers.get("content-length")).toBe("2");
+  expect(response.headers.get("content-disposition")).toBe(disposition);
+  expect(await response.bytes()).toEqual(bytes);
+  expect(send.mock.calls.map(([input]) => input.url)).toEqual([
+    laneGame.service + "/auth/me",
+    laneGame.service + "/cloud-api/super-agent/chats/" + id + "/export",
+  ]);
+  expect(send.mock.lastCall?.[0].headers.get("cookie")).toBe("om_session=owner");
+});
+
+it.each(["webp", "avif", "png", "jpeg", "gif"])(
+  "serves public external %s covers",
+  async (format) => {
+    const type = "image/" + format;
+    const { request, send } = fixture(
+      undefined,
+      () => new Response(bytes, { headers: { "content-type": type } }),
+    );
+    const response = await request(cover, "GET", { "sec-fetch-dest": "image" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe(type);
+    expect(await response.bytes()).toEqual(bytes);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.lastCall?.[0].url).toBe(
+      laneGame.service + cover.replace(ogsdApi, "/cloud-api"),
+    );
+    expect(send.mock.lastCall?.[0].headers.has("cookie")).toBe(false);
+  },
+);
+
+it("leaves a missing external cover at 404 after consulting Game", async () => {
+  const { request, send } = fixture(undefined, () => new Response(null, { status: 404 }));
+  expect((await request(cover, "GET", {})).status).toBe(404);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it.each([chatZip, cover])("only dispatches GET on %s", async (path) => {
+  const { request, send } = fixture();
+  for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    expect((await request(path, method)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["my game.js", "application/javascript"],
+  ["目录 一/小游戏.ts", "text/typescript"],
+  ["组件/按钮 (2).jsx", "application/javascript"],
+  ["component.jsx", "application/javascript"],
+  ["scene.xml", "application/xml"],
+  ["100% ready/file+name.yml", "application/x-yaml"],
+  ["scenes/café & 水.xml", "application/xml"],
+  ["meta/⭐️.yaml", "application/yaml"],
+  ["src/main.tsx", "application/typescript"],
+  ["shaders/main.wgsl", "application/octet-stream"],
+  ["a".repeat(237) + ".js", "text/javascript"],
+])("reads the encoded Game filename %s with its shelf MIME %s", async (name, type) => {
+  const file = name.split("/").map(encodeURIComponent).join("/");
+  const path = play + file + "?r=5&revision=a%3A1";
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { "content-type": type + "; charset=utf-8" } }),
+  );
+  expect(gameFullSiteRoute(path, mount)).toBe("studio");
+  const response = await request(path, "GET", sourceHeaders);
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(response.headers.get("content-type")).toBe(
+    type === "application/octet-stream" ? type : "text/plain; charset=utf-8",
+  );
+  expect(await response.bytes()).toEqual(bytes);
+  expect(send.mock.lastCall?.[0].url).toBe(laneGame.service + path.replace(ogsdApi, "/cloud-api"));
+});
+
+it("rejects ambiguous Game filename segments without forwarding", async () => {
+  const { request, send } = fixture();
+  for (const path of [
+    "x%00y.js",
+    "x%0Ay.js",
+    "x%7Fy.js",
+    "x%C2%85y.js",
+    "a%3Ab.js",
+    "x%2Fy.js",
+    "x%5Cy.js",
+    "%252e%252e/x.js",
+    "x%252Fy.js",
+    "x%23y.js",
+    "x%3Fy.js",
+    "a/%20b.js",
+    "a%E3%80%80/b.js",
+    "%FF.js",
+    "%E0%A4.js",
+    "%2ehidden/a.js",
+    "a".repeat(238) + ".js",
+    "~t/bad%20token/index.html",
+  ])
+    expect((await request(play + path, "GET", sourceHeaders)).status).toBe(404);
+  for (const dest of ["document", "iframe", "script", "worker"])
+    expect(
+      (await request(play + "my%20game.jsx", "GET", { ...access, "sec-fetch-dest": dest })).status,
+    ).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("keeps new Game filenames private even for raster fetches", async () => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { "content-type": "image/png" } }),
+  );
+  const path = play + "my%20sprite.png";
+  expect((await request(path, "GET", { "sec-fetch-dest": "empty" })).status).toBe(401);
+  expect((await request(path, "GET", { "sec-fetch-dest": "image" })).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  const response = await request(path, "GET", sourceHeaders);
+  expect(response.status).toBe(200);
+  expect(await response.bytes()).toEqual(bytes);
+});

@@ -211,6 +211,8 @@ export type SettingsRequest = {
 export type SignInRequest = {
   /** `account` starts the normal sign-in; `guest` the guest-to-account flow. */
   mode?: "account" | "guest";
+  /** On mounted Game (chrome 1.1), wait for a verified sign-in without navigating the page. */
+  popup?: boolean;
   returnTo?: string;
   /** Work to resume after sign-in; stored like `session@1` `savePendingIntent`. */
   intent?: PendingIntent;

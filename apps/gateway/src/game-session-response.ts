@@ -10,6 +10,7 @@ const errors = new Map<number, string>([
   [401, "UNAUTHORIZED"],
   [403, "FORBIDDEN"],
   [404, "NOT_FOUND"],
+  [408, "REQUEST_TIMEOUT"],
   [409, "CONFLICT"],
   [413, "PAYLOAD_TOO_LARGE"],
   [415, "UNSUPPORTED_MEDIA_TYPE"],

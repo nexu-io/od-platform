@@ -231,8 +231,9 @@ export async function promote(
     api.backendBaseline,
   );
   const scopeAllowed =
-    (source.environment === "test" && target.environment === "staging") ||
-    (source.environment === "staging" && target.environment === "prod");
+    !se?.orbit.fixedDesign &&
+    ((source.environment === "test" && target.environment === "staging") ||
+      (source.environment === "staging" && target.environment === "prod"));
   const topologyVerified = topology(source, target, sourceConfig, config);
   const checks = {
     scope: scopeAllowed,

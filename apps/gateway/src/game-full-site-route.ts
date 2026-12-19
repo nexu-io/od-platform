@@ -63,6 +63,7 @@ export function checkedRoute<T extends string>(
   target: string,
   bases: string[],
   classify: (path: string) => T,
+  roots: readonly string[] = [],
 ) {
   const raw = target.split("?", 1)[0] ?? "";
   if (Buffer.byteLength(raw) > 8192) return "too-long";
@@ -72,7 +73,10 @@ export function checkedRoute<T extends string>(
   // URL parsing can rejoin split escapes at each pass and trim any segment exposed at the end by dot removal or delimiters.
   const segments = decoded + "/";
   const normalized = posix.normalize(decoded) + "/";
-  if (!bases.some((base) => segments.includes(base + "/") || normalized.includes(base + "/")))
+  if (
+    !bases.some((base) => segments.includes(base + "/") || normalized.includes(base + "/")) &&
+    !roots.some((root) => segments.startsWith(root + "/") || normalized.startsWith(root + "/"))
+  )
     return "upstream";
   if (!canonicalPath(raw)) return "invalid";
   const original = classify(raw);

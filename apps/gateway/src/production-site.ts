@@ -1,4 +1,7 @@
 import { accountRollout } from "./account-rollout.ts";
+import { ogsdApi } from "../../../registry/ogsd-game.ts";
+import { designShell } from "../../../registry/design-delivery.ts";
+import { DESIGN_PRODUCT } from "./design-test.ts";
 import { clientScope } from "./client-scope.ts";
 import { getRequestListener, type HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
@@ -89,16 +92,59 @@ export function productionRequestListener(
   site: ProductionSite,
   overrideGlobalObjects = true,
 ) {
-  if (site.test) checkTestSite(options);
+  const enabled = site.test && site.design;
+  const registry = options.registry;
+  const product = registry.products.find((p) => p.name === DESIGN_PRODUCT);
+  if (enabled) {
+    if (
+      !site.game ||
+      !site.forward ||
+      options.designIssuer?.site !== "shared-test" ||
+      !product ||
+      !registry.appDelivery?.includes(DESIGN_PRODUCT) ||
+      !options.appPointers?.has(DESIGN_PRODUCT)
+    )
+      throw new Error("Invalid Test site Design dependencies");
+  } else if (options.designIssuer || registry.designTestPartition)
+    throw new Error("Design requires a dedicated Test site");
+  const ordinary = { ...options };
+  if (enabled) {
+    ordinary.registry = {
+      ...registry,
+      products: registry.products.filter((p) => p.name !== DESIGN_PRODUCT),
+      appDelivery: registry.appDelivery?.filter((p) => p !== DESIGN_PRODUCT) ?? [],
+    };
+    delete ordinary.registry.designTestPartition;
+    delete ordinary.designIssuer;
+    delete ordinary.designTest;
+  }
+  if (site.test) checkTestSite(ordinary);
   else if (options.mount || options.deployment !== "prod")
     throw new Error("Invalid production site");
   const origin = new URL(siteMount(site).exitOrigin);
-  const { client, scoped } = clientScope(options, origin);
+  const { client, scoped } = clientScope(ordinary, origin);
+  const { motionPointer: _motionPointer, ...designOptions } = options;
+  const design =
+    enabled &&
+    product &&
+    createGateway({
+      ...designOptions,
+      fetch: scoped.fetch!,
+      sharedDesign: true,
+      registry: {
+        products: [product],
+        home: "/design",
+        appDelivery: [DESIGN_PRODUCT],
+        designTestPartition: registry.designTestPartition!,
+        services: { auth: "/auth", product: ogsdApi },
+      },
+    });
   const motion = site.motion && productGateway(scoped, site, false);
   const game = site.game && productGateway(scoped, site, true, Boolean(motion));
   const probes = createGateway({
     registry: { products: [] },
     deployment: site.test ? "test" : "prod",
+    ...(options.isShuttingDown && { isShuttingDown: options.isShuttingDown }),
     ...(options.isDraining && { isDraining: options.isDraining }),
     ...(options.releaseId && { releaseId: options.releaseId }),
   });
@@ -112,17 +158,19 @@ export function productionRequestListener(
     if (!ip) return c.body(null, 400);
     if (route === "upstream" || route === "invalid" || route === "too-long") return c.notFound();
     if (route === "missing" || (route === "game-paired" && (!motion || !game))) return c.notFound();
-    const handler = route.startsWith("game-") ? game : motion;
+    const handler = route.startsWith("design") ? design : route.startsWith("game-") ? game : motion;
     if (!handler) return c.body(null, 503, { "Cache-Control": "no-store" });
     const url = new URL(c.req.url);
     if (url.pathname !== incoming.url?.split("?", 1)[0]) return c.body(null, 400);
     let request = c.req.raw;
-    if (route === "game-shell") {
-      const local = url.pathname.slice(productionGameShell.length);
+    if (route === "game-shell" || route === "design-shell") {
+      const local = url.pathname.slice(
+        (route === "design-shell" ? designShell : productionGameShell).length,
+      );
       if (
         local !== "/__od/registry" &&
         !local.startsWith("/assets/") &&
-        !local.startsWith(appReleasePath(GAME_PRODUCT))
+        !local.startsWith(appReleasePath(route === "design-shell" ? DESIGN_PRODUCT : GAME_PRODUCT))
       )
         return c.notFound();
       url.pathname = local;

@@ -1,10 +1,15 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { type GetObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { production } from "../../../registry/production-release.ts";
+import { configureProduction } from "../../../scripts/lib/production-site-fixture.ts";
 import { IMMUTABLE_ASSET_CACHE } from "../../../registry/shell-assets.ts";
 import { createGateway } from "./app.ts";
 import type { ArchiveObservation } from "./archive-scheduler.ts";
@@ -84,6 +89,43 @@ async function expectUnavailable(response: Response, status = 503) {
   expect(response.status).toBe(status);
   expect(response.headers.get("cache-control")).toBe("no-store");
 }
+
+it("keeps production shell assets and signed app releases on separate S3 clients", async () => {
+  configureProduction();
+  expect(() => readAssetArchive("app-releases/test/")).toThrow("explicit production delivery");
+  const archive = readAssetArchive(production.prefix)!;
+  const send = mockSend().mockImplementation(async () => body("ok"));
+  const read = (path: string) => archive(new Request("https://gateway.test" + path), path);
+  const version = "a".repeat(64);
+  const shell = "assets/app-ABCDEFGH.js";
+  const game = "app-releases/prod/game/" + version + "/release.json";
+  const motion = "app-releases/prod/motion/" + version + "/files/App.js";
+  for (const key of [shell, game, motion]) expect(await (await read("/" + key)).text()).toBe("ok");
+  expect(send.mock.calls.map(([command]) => command.input)).toEqual([
+    { Bucket: "refly-prod-od-gateway-assets-186593931982", Key: shell },
+    ...[game, motion].map((Key) => ({
+      Bucket: "refly-prod-od-app-releases-186593931982",
+      Key,
+      ExpectedBucketOwner: production.account,
+      ChecksumMode: "ENABLED",
+    })),
+  ]);
+  expect(send.mock.contexts[0]).not.toBe(send.mock.contexts[1]);
+  expect(send.mock.contexts[1]).toBe(send.mock.contexts[2]);
+  send.mockRejectedValueOnce(new Error("archive unavailable"));
+  await expectUnavailable(await read("/" + motion), 503);
+  await expectUnavailable(await read("/" + game.replace("/prod/", "/test/")), 404);
+  await expectUnavailable(await read("/" + game.replace("/game/", "/other/")), 404);
+  expect(send).toHaveBeenCalledTimes(4);
+});
+
+it("rejects production app reads when delivery is disabled", () => {
+  vi.stubEnv("OD_PROD_APP_DELIVERY", "0");
+  expect(() => readAssetArchive(production.prefix)).toThrow("explicit production delivery");
+  vi.stubEnv("OD_DEPLOYMENT_ENV", "prod");
+  vi.stubEnv("AWS_ROLE_ARN", production.archiveReader);
+  expect(readArchiveSettings).toThrow("production app archive");
+});
 
 it("rejects non-public archive keys without contacting S3", async () => {
   const send = mockSend();
@@ -662,5 +704,64 @@ it("serves a D8-sized cold module graph through the gateway with at most 16 S3 r
     ).toBe(true);
   } finally {
     await rm(shellDir, { recursive: true, force: true });
+  }
+});
+
+it("maps normalized shell misses only to the shared S3 assets prefix, never to product objects", async () => {
+  const root = await mkdtemp(join(tmpdir(), "shell-origin-"));
+  const requests: string[] = [];
+  await using endpoint = createServer((request, response) => {
+    request.resume();
+    requests.push(request.method + " " + request.url?.split("?")[0]);
+    if (request.method === "POST") {
+      response.setHeader("Content-Type", "text/xml");
+      response.end(`<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+        <AssumeRoleWithWebIdentityResult><Credentials>
+        <AccessKeyId>fixture</AccessKeyId><SecretAccessKey>fixture</SecretAccessKey>
+        <SessionToken>fixture</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration>
+        </Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`);
+    } else response.end("shared shell bytes");
+  });
+  try {
+    endpoint.listen(0, "127.0.0.1");
+    await once(endpoint, "listening");
+    const address = endpoint.address();
+    if (!address || typeof address === "string") throw new Error("Missing loopback port");
+    const url = "http://127.0.0.1:" + address.port;
+    for (const key of ["AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_STS", "AWS_ENDPOINT_URL_S3"])
+      vi.stubEnv(key, url);
+    vi.stubEnv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "false");
+    const token = join(root, "identity");
+    await writeFile(token, "fixture");
+    vi.stubEnv("AWS_WEB_IDENTITY_TOKEN_FILE", token);
+    const shellDir = join(root, "shell");
+    await mkdir(join(shellDir, "assets"), { recursive: true });
+    await writeFile(join(shellDir, "assets/local-12345678.js"), "local");
+    const assetArchive = readAssetArchive(TEST_APP_ARCHIVE_PREFIX)!;
+    const app = createGateway({
+      registry: { products: [{ name: "motion", serviceUrl: "http://motion.example" }] },
+      shellDir,
+      assetArchive,
+    });
+    expect(await (await app.request("/assets/local-12345678.js")).text()).toBe("local");
+    expect(requests).toEqual([]);
+    const response = await app.request("/assets/./prior-12345678.js?cache=1");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("shared shell bytes");
+    for (const product of ["design", "motion", "game"]) {
+      const object =
+        TEST_APP_ARCHIVE_PREFIX + product + "/" + "a".repeat(64) + "/files/prior-12345678.js";
+      for (const path of [
+        "/" + object,
+        "/assets/../" + object,
+        "/assets/%2e%2e/" + object,
+        "/assets/..%2F" + object.replaceAll("/", "%2F"),
+        "/assets//" + object,
+      ])
+        expect((await app.request(path)).status).toBe(404);
+    }
+    expect(requests).toEqual(["POST /", "GET /fixture-bucket/assets/prior-12345678.js"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

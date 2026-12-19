@@ -27,7 +27,7 @@ import type { createSession } from "../session/session.ts";
 import type { createPersistence } from "../storage/persistence.ts";
 import type { createCampaignAttribution } from "./campaigns.ts";
 import { checkoutReturn } from "./checkout-return.ts";
-import { createGameBilling } from "./game.ts";
+import { bindGamePricing, createGameBilling } from "./game.ts";
 import { billingStatus } from "./summary.ts";
 import { billingEvent, entitlementFields } from "./telemetry.ts";
 
@@ -120,7 +120,7 @@ export function createBilling(options: Options) {
   let lastFocus = -Infinity;
 
   const game = options.ogsdGame
-    ? createGameBilling(session, options.service, options.pairedGame !== false)
+    ? createGameBilling(session, options.service, options.pairedGame)
     : undefined;
 
   async function summary(refresh?: boolean) {
@@ -298,6 +298,11 @@ export function createBilling(options: Options) {
     game?.setPopupBlocked(false);
     if (detached && !popup && !game) return hostOk({ opened: false });
 
+    const pairedHeader =
+      game && options.pairedGame && request.hookId === "header_pricing" && detached && !fromUpgrade;
+    const guest = pairedHeader && game.guestPricing();
+    const gameHeader = Boolean(pairedHeader && (popup || guest));
+
     function navigate() {
       const campaign = campaigns.resolve(at, product.name, campaignSelection, {
         path,
@@ -318,27 +323,31 @@ export function createBilling(options: Options) {
         : pricing?.origin;
       const customProductPricing =
         campaign?.placement?.startsWith(`${product.name}:`) && !isDefaultPricingUrl(target);
-      const href = pricingHref(
-        target,
-        snapshot,
+      const handoff =
         !openLink && !hostedModal && target.origin === handoffOrigin
-          ? session.billingHandoff()
-          : undefined,
+          ? session.billingHandoff(gameHeader)
+          : undefined;
+      const link = pricingHref(
+        gameHeader ? new URL("/pricing", origin) : target,
+        snapshot,
+        handoff,
         {
           source: pricingSource(request.hookId),
           trackingProduct: product.trackingProduct,
           entryId,
           at,
-          attribution: campaign,
+          attribution: gameHeader ? { ...campaign, entrySource: "header_pricing" } : campaign,
           explicit:
-            Boolean(game) ||
-            Boolean(requestedUrl) ||
-            useConsole ||
-            !pricing ||
-            Boolean(customProductPricing),
+            !gameHeader &&
+            (Boolean(game) ||
+              Boolean(requestedUrl) ||
+              useConsole ||
+              !pricing ||
+              Boolean(customProductPricing)),
           modalSource: modalSource ?? (hostedModal ? new URL(location.href) : undefined),
         },
       );
+      const href = gameHeader ? bindGamePricing(link, handoff, snapshot, session.snapshot()) : link;
       if (!href || popup?.closed()) {
         if (href && popup) game?.setPopupBlocked(true);
         popup?.close();
@@ -369,7 +378,7 @@ export function createBilling(options: Options) {
         if (nativeExternal || !openLink) remember();
         return hostOk({ opened: true });
       };
-      if (game && detached && !popup) {
+      if (game && detached && !popup && !guest) {
         game.setPopupBlocked(true);
         if (!options.exitToBilling) return hostOk({ opened: false });
         options.exitToBilling(launched);
@@ -391,6 +400,20 @@ export function createBilling(options: Options) {
       return launched();
     }
 
+    if (game && guest) {
+      const aborted = session.abortedReads();
+      return session.getAccount(true).then((verifiedGuest) => {
+        if (
+          active() &&
+          session.abortedReads() === aborted &&
+          verifiedGuest.state === "signed-out" &&
+          game.guestPricing()
+        )
+          return navigate();
+        popup?.close();
+        return hostOk({ opened: false });
+      });
+    }
     if (game)
       return summary(true).then((verified) => {
         const current = session.snapshot().account;

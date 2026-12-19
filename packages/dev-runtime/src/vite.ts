@@ -14,6 +14,7 @@ import { getMimeType } from "hono/utils/mime";
 import { searchForWorkspaceRoot, type Plugin } from "vite";
 import { acceptsHtml, isWithinRoot } from "../../../apps/gateway/src/shell.ts";
 import { createDevGatewayMiddleware, type DevGatewayOptions } from "./gateway.ts";
+import { localOrigin } from "./local-design.ts";
 import { checkDevNegotiation, formatNegotiationDiagnostics } from "./negotiation.ts";
 import { readShellMeta } from "./shell-meta.ts";
 
@@ -51,11 +52,27 @@ export function odDevShell({
       };
     },
     async configureServer(server) {
-      const { root, logger } = server.config;
+      const { root, logger, server: binding } = server.config;
+      if (gatewayOptions.localDesign) {
+        const origin = localOrigin(gatewayOptions.localDesign.origin, "localDesign.origin");
+        if (
+          binding.host !== origin.hostname ||
+          binding.port !== Number(origin.port) ||
+          !binding.strictPort ||
+          binding.https ||
+          binding.middlewareMode
+        )
+          throw new Error(
+            `Set Vite server.host to ${origin.hostname}, port to ${origin.port} and strictPort to true. Disable HTTPS and middlewareMode for local Design.`,
+          );
+      }
       const file = resolve(root, manifestPath);
       const displayPath = relative(root, file).split(sep).join("/");
       const shell = readShellMeta();
-      const shellDir = await realpath(fileURLToPath(new URL("./shell/", import.meta.url)));
+      const shellDir = await realpath(
+        gatewayOptions.localDesign?.studioShell ||
+          fileURLToPath(new URL("./shell/", import.meta.url)),
+      );
       const html = (await readFile(join(shellDir, "index.html"), "utf8")).replaceAll(
         /<script(?=[^>]*\bsrc="\/__od\/shell\/)/g,
         "<script vite-ignore",
@@ -111,6 +128,11 @@ export function odDevShell({
           sendJson(req, res, { devRuntimeVersion, contractsVersion, products: current.products });
         } else if (path === STATUS_PATH) {
           sendJson(req, res, current.diagnostics);
+        } else if (
+          gatewayOptions.localDesign?.studioShell &&
+          /^\/design-system\/providers\/[\w/-]+\.svg$/.test(path)
+        ) {
+          void sendShellAsset(req, res, shellDir, path.slice(1)).catch(next);
         } else if (path.startsWith(shellBase) || path === shellBase.slice(0, -1)) {
           void sendShellAsset(req, res, shellDir, path.slice(shellBase.length)).catch(next);
         } else {

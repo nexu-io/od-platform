@@ -86,7 +86,9 @@ const shell = createShell({
       : [
           remoteLoader(
             document,
-            registry?.ogsdGame ? shellAssetBase : registry?.mount?.shellAssetPrefix,
+            registry?.ogsdGame
+              ? shellAssetBase
+              : (registry?.mount?.shellAssetPrefix ?? shellAssetBase),
           ),
           packageLoader(packageProducts),
           gameFixtureLoader,

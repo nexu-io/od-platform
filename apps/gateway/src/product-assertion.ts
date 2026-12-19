@@ -43,7 +43,7 @@ export function signingKey(settings: NonNullable<GatewayOptions["gameSigning"]>,
 }
 
 type Signer = NonNullable<ReturnType<typeof signingKey>>;
-export function inWindow({ start, end }: Signer, now: number) {
+export function inWindow({ start, end }: Pick<Signer, "start" | "end">, now: number) {
   return now >= start && now + 30 <= end;
 }
 

@@ -25,6 +25,8 @@ import {
   readGameCloudflare,
   readGameSigning,
   readDesignIssuer,
+  readDesignFrames,
+  designLocalFrames,
   readGameFullSite,
   readProductionSite,
   readMotionMount,
@@ -45,7 +47,7 @@ import {
   readReleaseId,
   readResponseHeaderHosts,
   readShellHeaders,
-  readShutdownTimeout,
+  readShutdownSettings,
   registryPath,
   shellDir,
 } from "./env.ts";
@@ -66,7 +68,7 @@ let productionSite: ReturnType<typeof readProductionSite>;
 let fullSite: ReturnType<typeof readGameFullSite>;
 let motionEditorPreload: ReturnType<typeof readMotionEditorPreload>;
 let port: number;
-let shutdownTimeout: number;
+let shutdown: ReturnType<typeof readShutdownSettings>;
 let assetArchive: ReturnType<typeof readAssetArchive>;
 let appArchivePrefix: ReturnType<typeof readAppArchivePrefix>;
 let releaseId: ReturnType<typeof readReleaseId>;
@@ -82,7 +84,7 @@ try {
   fullSite = readGameFullSite(mount);
   motionEditorPreload = readMotionEditorPreload();
   port = readPort();
-  shutdownTimeout = readShutdownTimeout();
+  shutdown = readShutdownSettings();
   responseHeaderHosts = readResponseHeaderHosts();
   shellHeaders = readShellHeaders();
   appArchivePrefix = readAppArchivePrefix();
@@ -213,6 +215,7 @@ try {
 } catch {
   console.warn("od-platform gateway: Test statistics consent disabled");
 }
+let shuttingDown = false;
 let draining = false;
 const options: GatewayOptions = {
   ...(mount && { mount }),
@@ -220,6 +223,8 @@ const options: GatewayOptions = {
   gameCloudflare: readGameCloudflare(),
   gameSigning: readGameSigning(),
   designIssuer: readDesignIssuer(),
+  designFrames: readDesignFrames(),
+  designLocalFrames,
   registry,
   ...(mount?.ogsdGame && fullSite && { ogsdTrusted: fullSite.trusted }),
   deployment,
@@ -253,6 +258,7 @@ const options: GatewayOptions = {
   ...(preview && { prFrontendPreview: preview }),
   ...(assetArchive && { assetArchive }),
   ...(releaseId && { releaseId }),
+  isShuttingDown: () => shuttingDown,
   isDraining: () => draining,
 };
 
@@ -298,15 +304,21 @@ if (site) {
 }
 
 process.on("SIGTERM", () => {
-  if (draining) return;
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (shutdown.delay > 0) setTimeout(beginDrain, shutdown.delay);
+  else beginDrain();
+});
+
+function beginDrain() {
   draining = true;
   const deadline = setTimeout(() => {
-    finishPendingRequests();
+    finishPendingRequests("drain_timeout");
     drill?.controller.close();
     void drill?.store.close();
     site?.close();
     server.closeAllConnections();
-  }, shutdownTimeout);
+  }, shutdown.timeout);
   server.close((error) => {
     clearTimeout(deadline);
     finishPendingRequests();
@@ -324,8 +336,10 @@ process.on("SIGTERM", () => {
       ]).then(exit);
     else exit();
   });
-});
+}
 
-server.listen(port, () => {
+const localDesign =
+  !deployment && registry.products.some((p) => p.name === "design" && p.serviceUrl);
+server.listen(port, localDesign ? "127.0.0.1" : undefined, () => {
   console.log(`od-platform gateway listening on http://localhost:${port}`);
 });

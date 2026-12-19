@@ -8,6 +8,9 @@ const publish = [...attest, "packages"];
 const index = ["contents"];
 const oidc = ["id-token"];
 const writes = new Map<string, string[]>([
+  ["site-merge-gateway.yml/publish", publish],
+  ["site-merge-gateway.yml/archive", oidc],
+  ["archive-design-gateway.yml/archive", oidc],
   ["build-game-test.yml/build", attest],
   ["build-test-app.yml/attest", attest],
   ["ci.yml/attest-motion", attest],
@@ -35,7 +38,12 @@ const writes = new Map<string, string[]>([
   ["release.yml/archive-index", index],
   ["release.yml/publish", oidc],
 ]);
+const archiveReads = ["pull-requests", "packages", "attestations"];
 const reads = new Map<string, string[]>([
+  ["site-merge-gateway.yml/build", ["pull-requests"]],
+  ["site-merge-gateway.yml/publish", ["pull-requests"]],
+  ["site-merge-gateway.yml/archive", archiveReads],
+  ["archive-design-gateway.yml/archive", archiveReads],
   ["ci.yml/harness-history", ["actions"]],
   ["contract-candidate.yml/candidate", ["actions", "checks", "pull-requests"]],
   ["pr-preview-build.yml/build", ["actions", "pull-requests"]],
@@ -57,6 +65,7 @@ const environments = new Map([
 const observationCaller = "ci.yml/consumer-smoke";
 const observationMatrix = "compat-matrix.yml";
 const calls = new Map([
+  ["site-merge-gateway.yml/archive", "archive-design-gateway.yml"],
   [observationCaller, observationMatrix],
   ["release.yml/archive-index", "archive-contract-index.yml"],
   ["release-dev-runtime.yml/archive-index", "archive-contract-index.yml"],
@@ -81,6 +90,7 @@ const pins = new Set([
   "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
 ]);
 const roleJobs = new Set([
+  "archive-design-gateway.yml/archive",
   "archive-gateway-assets.yml/archive",
   "gateway-release.yml/publish",
   "gateway-release.yml/register",
@@ -182,6 +192,7 @@ function trustedEvents(name: string, events: string[], on: unknown) {
     );
   }
   const eventsByWorkflow = new Map([
+    ["site-merge-gateway.yml", ["workflow_dispatch"]],
     ["build-game-test.yml", ["workflow_dispatch"]],
     ["build-test-app.yml", ["workflow_dispatch"]],
     ["ci.yml", ["push", "pull_request", "merge_group"]],
