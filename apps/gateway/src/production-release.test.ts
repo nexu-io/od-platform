@@ -42,6 +42,8 @@ import {
 import {
   client as forwardedIp,
   productionFixture,
+  configureProduction,
+  productionSettings as settings,
 } from "../../../scripts/lib/production-site-fixture.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
 import * as pointers from "./pointers/refresh.ts";
@@ -50,32 +52,13 @@ import { initialPointer, PointerConflict, readState } from "./pointers/model.ts"
 import { digest } from "./motion-metadata.ts";
 import { productionRegistry, signedRelease } from "./production-release.ts";
 
-const image = "sha256:" + "a".repeat(64);
-const settings = {
-  OD_PROD_APP_DELIVERY: "1",
-  OD_DEPLOYMENT_ENV: "prod",
-  OD_RELEASE_DIGEST: image,
-  OD_ASSET_ARCHIVE_BUCKET: production.bucket,
-  OD_ASSET_ARCHIVE_REGION: production.region,
-  OD_APP_ARCHIVE_PREFIX: production.prefix,
-  AWS_ROLE_ARN: production.archiveReader,
-  AWS_WEB_IDENTITY_TOKEN_FILE: "/projected/token",
-  AWS_PROFILE: undefined,
-  AWS_DEFAULT_PROFILE: undefined,
-  OD_POINTER_DDB_ENABLED: "1",
-  OD_POINTER_DDB_TABLE: production.table,
-  OD_POINTER_DDB_REGION: production.region,
-  OD_POINTER_DDB_READ_ROLE_ARN: production.pointerReader,
-};
-function configure() {
-  for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
-}
+const image = settings.OD_RELEASE_DIGEST;
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 it("preserves the existing production shell archive without product delivery", () => {
-  configure();
+  configureProduction();
   for (const name of Object.keys(settings))
     if (
       name.startsWith("OD_POINTER") ||
@@ -84,14 +67,15 @@ it("preserves the existing production shell archive without product delivery", (
     )
       vi.stubEnv(name, undefined);
   expect(readArchiveSettings()).toMatchObject({
-    bucket: production.bucket,
-    roleArn: production.archiveReader,
+    bucket: production.shellBucket,
+    roleArn: production.shellReader,
   });
+  expect(readArchiveSettings()).not.toHaveProperty("appArchive");
   expect(readPointerSettings()).toBeUndefined();
   expect(readAppArchivePrefix()).toBeUndefined();
 });
 it("admits only the dedicated production readers", () => {
-  configure();
+  configureProduction();
   expect(readAppArchivePrefix()).toBe(production.prefix);
   expect(readPointerSettings()).toEqual({
     region: production.region,
@@ -100,8 +84,12 @@ it("admits only the dedicated production readers", () => {
     webIdentityTokenFile: settings.AWS_WEB_IDENTITY_TOKEN_FILE,
   });
   expect(readArchiveSettings()).toMatchObject({
-    bucket: production.bucket,
-    roleArn: production.archiveReader,
+    bucket: production.shellBucket,
+    roleArn: production.shellReader,
+    appArchive: {
+      bucket: "refly-prod-od-app-releases-186593931982",
+      roleArn: "arn:aws:iam::186593931982:role/refly-prod-od-app-releases-reader",
+    },
   });
 });
 it.each([
@@ -109,7 +97,11 @@ it.each([
   ["OD_DEPLOYMENT_ENV", "test"],
   ["OD_DEPLOYMENT_ENV", "staging"],
   ["OD_APP_ARCHIVE_PREFIX", "app-releases/test/"],
-  ["OD_ASSET_ARCHIVE_BUCKET", production.bucket.replace("prod", "test")],
+  ["OD_ASSET_ARCHIVE_BUCKET", production.bucket],
+  ["AWS_ROLE_ARN", production.archiveReader],
+  ["OD_FEATURE_DDB_READ_ROLE_ARN", production.archiveReader],
+  ["OD_PR_PREVIEW_ROLE_ARN", production.archiveReader],
+  ["OD_ASSET_ARCHIVE_BUCKET", production.shellBucket.replace("prod", "test")],
   ["OD_ASSET_ARCHIVE_REGION", "us-west-2"],
   ["OD_POINTER_DDB_REGION", "us-east-1 "],
   ["OD_POINTER_DDB_TABLE", "refly-test-od-release-pointers"],
@@ -125,7 +117,7 @@ it.each([
   ["OD_TRAFFIC_DRILL_ENABLED", "1"],
   ["OD_OGSD_GAME_MOUNT", "1"],
 ] as const)("rejects invalid production %s", (name, value) => {
-  configure();
+  configureProduction();
   vi.stubEnv(name, value);
   expect(readPointerSettings).toThrow(/production|signing/i);
   expect(readAppArchivePrefix).toThrow(/production|signing/i);
@@ -273,7 +265,7 @@ const signedIn = {
 };
 
 it("serves only probes when production delivery is staged with all routes off and an empty chain", async () => {
-  configure();
+  configureProduction();
   expect(readAppArchivePrefix()).toBe(production.prefix);
   using temp = tempDirectory("od-probes-");
   const { mounted } = await deliveryFixture(temp.path);
@@ -1220,7 +1212,7 @@ it("accepts signatures from any active Ed25519 key and rejects unrelated or malf
 });
 
 it("requests owned S3 objects with checksums and withholds files without a SHA-256", async () => {
-  configure();
+  configureProduction();
   using temp = tempDirectory("od-prod-s3-");
   const { envelope, version } = await build(temp.path, "game", digest("host"));
   const client = S3Client.prototype as unknown as {
