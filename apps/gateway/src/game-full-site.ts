@@ -142,6 +142,17 @@ function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip
   return headers;
 }
 
+function documentNavigation({ method, headers }: IncomingMessage) {
+  return (
+    (method === "GET" || method === "HEAD") &&
+    headers["sec-fetch-dest"] === "document" &&
+    headers["sec-fetch-mode"] === "navigate" &&
+    !headers.accept?.toLowerCase().includes("text/event-stream") &&
+    headers["transfer-encoding"] === undefined &&
+    (headers["content-length"] ?? "0") === "0"
+  );
+}
+
 function tunnel(
   client: Socket,
   head: Buffer,
@@ -220,15 +231,15 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       response.writeHead(400).end();
       return;
     }
-    const outbound = send(upstream, {
+    const navigation = !head && documentNavigation(request);
+    const options = {
       path: request.url,
       method: request.method,
       headers: gameHeaders(request, origin, !!head, ip),
-      agent: head ? false : agent,
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
-    });
+    };
     let reply: IncomingMessage | null = null;
-    const observation = new GameForwardObservation();
+    let observation = new GameForwardObservation();
     const observed = noteGameForward(response, null, observation);
     function record() {
       if (observed) return;
@@ -261,38 +272,78 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       if (client.destroyed || response.destroyed) downstreamClosed();
       else observation.fail("upstream_error");
     }
-    function fail() {
+    function fail(timedOut = false) {
       upstreamError();
       if (closed || failed || response.destroyed || response.writableEnded) return;
       failed = true;
       if (response.headersSent) response.destroy();
+      else if (timedOut) response.writeHead(504).end("Gateway Timeout");
       else response.writeHead(502).end("Bad Gateway");
     }
-    function timeout(message: string) {
-      upstreamError();
-      outbound.destroy(new Error(message));
+
+    function startAttempt(retry: boolean) {
+      const attempt = send(upstream, { ...options, agent: head || retry ? false : agent });
+      const progress = observation;
+      function interrupted(reason: "connect_timeout" | "headers_timeout" | "reset") {
+        if (attempt !== outbound || closed || failed || reply) return;
+        attempt.destroy();
+        if (client.destroyed || response.destroyed || !client.writable || forced) return;
+        progress.fail("upstream_error");
+        const retrying = navigation && !retry;
+        if (navigation)
+          console.warn(
+            JSON.stringify({
+              event: "game_document_interrupted",
+              reason,
+              retrying,
+              ...progress.fields(),
+            }),
+          );
+        if (!retrying) {
+          fail(navigation && reason !== "reset");
+          return;
+        }
+        observation = new GameForwardObservation();
+        noteGameForward(response, null, observation);
+        outbound = startAttempt(true);
+        outbound.end();
+      }
+      let deadline = setTimeout(() => interrupted("connect_timeout"), navigation ? 2_000 : 10_000);
+      attempt.once("finish", () => progress.finishUpload());
+      attempt.once("socket", (socket) => {
+        progress.assigned(attempt.reusedSocket);
+        const connected = () => {
+          clearTimeout(deadline);
+          if (attempt.destroyed || reply) return;
+          progress.connect();
+          if (navigation) deadline = setTimeout(() => interrupted("headers_timeout"), 5_000);
+        };
+        if (socket.connecting) socket.once(secure ? "secureConnect" : "connect", connected);
+        else connected();
+      });
+      attempt.once("close", () => clearTimeout(deadline));
+      attempt.setTimeout(idleMs, () => attempt.destroy(new Error("Game idle timeout")));
+      attempt.on("error", (error: NodeJS.ErrnoException) => {
+        if (attempt !== outbound) return;
+        if (navigation && attempt.reusedSocket && !reply && error.code === "ECONNRESET")
+          interrupted("reset");
+        else fail();
+      });
+      attempt.once("response", (incoming) => {
+        clearTimeout(deadline);
+        if (attempt !== outbound) incoming.destroy();
+        else receive(incoming);
+      });
+      return attempt;
     }
-    const connectTimer = setTimeout(() => timeout("Game connect timeout"), 10_000);
-    outbound.once("finish", () => observation.finishUpload());
-    outbound.once("socket", (socket) => {
-      observation.assigned(outbound.reusedSocket);
-      const connected = () => {
-        clearTimeout(connectTimer);
-        observation.connect();
-      };
-      if (socket.connecting) socket.once(secure ? "secureConnect" : "connect", connected);
-      else connected();
-    });
-    outbound.once("close", () => clearTimeout(connectTimer));
-    outbound.setTimeout(idleMs, () => timeout("Game idle timeout"));
-    outbound.on("error", fail);
+    let outbound = startAttempt(false);
     request.on("error", () => {
       downstreamClosed();
       outbound.destroy();
     });
     response.on("error", () => response.destroy());
     response.once("close", cleanup);
-    outbound.once("response", (incoming) => {
+    function receive(incoming: IncomingMessage) {
       incoming.on("error", () => {
         upstreamError();
         response.destroy();
@@ -308,7 +359,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       response.writeHead(incoming.statusCode ?? 502, endToEnd(incoming, isolate));
       response.flushHeaders();
       incoming.pipe(response);
-    });
+    }
     if (head) {
       const disconnect = () => client.destroy();
       client.once("end", disconnect);
@@ -327,6 +378,9 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
         record();
         tunnel(client, head, peer, incoming, data, isolate);
       });
+      outbound.end();
+    } else if (navigation) {
+      request.resume();
       outbound.end();
     } else request.pipe(outbound);
   }

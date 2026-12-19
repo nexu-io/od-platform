@@ -131,7 +131,7 @@
         "apps/gateway/src/game-fixture.ts": "7afe952b673385d37ce59987440061625c9647e6e81210da0b6946b7b8e87e2f",
         "apps/gateway/src/game-forward-observation.ts": "7c9355be46dbd2ce47f0017231197798a4d443646bef5dba20c66a45c0065e3b",
         "apps/gateway/src/game-full-site-route.ts": "32f17b00868fa7cb14ddadf17203fa9a13083aaf5d04cbcda6ac68ef5b934c8f",
-        "apps/gateway/src/game-full-site.ts": "745d17d3d420aa6ab92496508c35329500ac3d3276b123289fe18d88c7e7ce64",
+        "apps/gateway/src/game-full-site.ts": "3ef71501750cc100c87851cf837001e63174bf413628dcf5292f7d18f3e732b4",
         "apps/gateway/src/game-mount.ts": "0f8f31f6cb33fe5f71781d75ea7c8988c7b03624fd78f7f57f9aa58d4ec3a2a0",
         "apps/gateway/src/game-oidc-cookies.ts": "f5f8da4f25b5e5fc8a04ffc47aa96673a2b07ee5f87b57faf3278f7384d81124",
         "apps/gateway/src/game-oidc-input.ts": "f2e865109f55bae2e2fccaf2a94b272d9a5ef78e67f2f4aeb98305b41cd9a775",

@@ -4,23 +4,23 @@ The gateway loads the product registry at startup, publishes its public fields a
 `/__od/registry` and forwards product requests. Set `OD_SHELL_DIR` to also serve the built shell
 from the same origin. Local development uses Vite's proxy with `OD_SHELL_DIR` unset.
 
-| Environment variable            | Default                                                                            | Purpose                                                                                                                                             |
-| ------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                          | `8787`                                                                             | HTTP listener port, an integer from 1 to 65535.                                                                                                     |
-| `OD_REGISTRY_PATH`              | Repository `registry/products.json`, or `/app/registry/products.json` in the image | Registry file. The image includes an empty product registry for smoke tests.                                                                        |
-| `OD_DEPLOYMENT_ENV`             | Unset                                                                              | Only `test` and `gr-a` can admit configured PR preview routes. Unknown or missing values disable preview.                                           |
-| `OD_PROD_HTTP_OBSERVATION`      | Unset (off)                                                                        | Only `1` in `prod` enables [identity-free HTTP observation](../../deploy/README.md#gateway-http-observation). Fixed Test already observes requests. |
-| `OD_METRICS_PORT`               | Unset (off)                                                                        | Decimal port distinct from `PORT` for the observer's independent metrics listener. Production binds only to IPv4 loopback.                          |
-| `OD_PR_PREVIEW_CONFIG`          | Unset (off)                                                                        | Test/gr-a only: path to the reviewed preview service configuration. Ignored elsewhere.                                                              |
-| `OD_PR_PREVIEW_ROLE_ARN`        | Unset                                                                              | Dedicated preview S3 IRSA role, distinct from the stable archive and pointer reader roles. Required for a configured S3 preview store.              |
-| `OD_SHELL_DIR`                  | Unset, or `/app/shell` in the image                                                | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                             |
-| `OD_PRECONNECT_ORIGINS`         | Unset                                                                              | Comma-separated HTTPS origins to advertise in `Link` preconnect headers.                                                                            |
-| `OD_ORIGIN_AGENT_CLUSTER`       | Unset                                                                              | Set to `1` to send `Origin-Agent-Cluster: ?1`. All other values leave the header disabled.                                                          |
-| `OD_HTTP_KEEP_ALIVE_TIMEOUT_MS` | `3660000`                                                                          | Idle HTTP connection lifetime in milliseconds. Must exceed the 3600000 ms ALB timeout and leave 10000 ms below the Node timer limit.                |
-| `OD_HTTP_HEADERS_TIMEOUT_MS`    | Keep-alive plus `10000`                                                            | Time to receive headers in milliseconds. Must exceed the keep-alive timeout.                                                                        |
-| `OD_HTTP_REQUEST_TIMEOUT_MS`    | `0`                                                                                | Total time to receive a request in milliseconds. Zero allows long uploads. A positive limit must cover the header timeout.                          |
-| `OD_SHUTDOWN_DELAY_MS`          | `10000` for full-site forwarding, otherwise `0`                                    | Non-negative integer milliseconds to keep serving after readiness fails on SIGTERM. Zero closes the listener immediately.                           |
-| `OD_SHUTDOWN_TIMEOUT_MS`        | `60000` for full-site forwarding, otherwise `25000`                                | Maximum drain duration in milliseconds. Set it below the actual grace period.                                                                       |
+| Environment variable            | Default                                                                                | Purpose                                                                                                                                             |
+| ------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                          | `8787`                                                                                 | HTTP listener port, an integer from 1 to 65535.                                                                                                     |
+| `OD_REGISTRY_PATH`              | Repository `registry/products.json`, or `/app/registry/products.json` in the image     | Registry file. The image includes an empty product registry for smoke tests.                                                                        |
+| `OD_DEPLOYMENT_ENV`             | Unset                                                                                  | Only `test` and `gr-a` can admit configured PR preview routes. Unknown or missing values disable preview.                                           |
+| `OD_PROD_HTTP_OBSERVATION`      | Unset (off)                                                                            | Only `1` in `prod` enables [identity-free HTTP observation](../../deploy/README.md#gateway-http-observation). Fixed Test already observes requests. |
+| `OD_METRICS_PORT`               | Unset (off)                                                                            | Decimal port distinct from `PORT` for the observer's independent metrics listener. Production binds only to IPv4 loopback.                          |
+| `OD_PR_PREVIEW_CONFIG`          | Unset (off)                                                                            | Test/gr-a only: path to the reviewed preview service configuration. Ignored elsewhere.                                                              |
+| `OD_PR_PREVIEW_ROLE_ARN`        | Unset                                                                                  | Dedicated preview S3 IRSA role, distinct from the stable archive and pointer reader roles. Required for a configured S3 preview store.              |
+| `OD_SHELL_DIR`                  | Unset, or `/app/shell` in the image                                                    | Directory containing the built shell's `index.html` and assets. An empty value disables static serving.                                             |
+| `OD_PRECONNECT_ORIGINS`         | Unset                                                                                  | Comma-separated HTTPS origins to advertise in `Link` preconnect headers.                                                                            |
+| `OD_ORIGIN_AGENT_CLUSTER`       | Unset                                                                                  | Set to `1` to send `Origin-Agent-Cluster: ?1`. All other values leave the header disabled.                                                          |
+| `OD_HTTP_KEEP_ALIVE_TIMEOUT_MS` | `3660000`                                                                              | Idle HTTP connection lifetime in milliseconds. Must exceed the 3600000 ms ALB timeout and leave 10000 ms below the Node timer limit.                |
+| `OD_HTTP_HEADERS_TIMEOUT_MS`    | Keep-alive plus `10000`                                                                | Time to receive headers in milliseconds. Must exceed the keep-alive timeout.                                                                        |
+| `OD_HTTP_REQUEST_TIMEOUT_MS`    | `0`                                                                                    | Total time to receive a request in milliseconds. Zero allows long uploads. A positive limit must cover the header timeout.                          |
+| `OD_SHUTDOWN_DELAY_MS`          | `10000` only with full-site forwarding and both shutdown variables unset, else `0`     | Non-negative integer milliseconds to keep serving after readiness fails on SIGTERM. Zero closes the listener immediately.                           |
+| `OD_SHUTDOWN_TIMEOUT_MS`        | `60000` only with full-site forwarding and both shutdown variables unset, else `25000` | Maximum drain duration in milliseconds. Set it below the actual grace period.                                                                       |
 
 For example, set `OD_PRECONNECT_ORIGINS=https://assets.example.com,https://preview.example.com`.
 Use HTTPS origins with an optional port and trailing slash. The gateway trims whitespace
@@ -108,6 +108,16 @@ Update its timeout first if that limit increases. For HTTP(S) forwards to Game,
 the gateway retires free upstream sockets after at most three seconds, ahead of
 Game's five-second idle timeout even when a proxy omits the Keep-Alive hint.
 Active Game requests and upgraded sockets retain their one-hour inactivity limit.
+
+For bodyless GET and HEAD navigations with `Sec-Fetch-Dest: document` and
+`Sec-Fetch-Mode: navigate`, each attempt allows two seconds to connect and five
+more seconds to receive response headers. On either timeout or a reset of a reused
+socket before headers, the gateway makes one retry on a fresh connection. A second
+timeout returns 504. A transport error on the retry returns 502. The gateway passes
+through HTTP error responses. These deadlines end at response headers and exclude
+event stream requests and WebSocket upgrades. The `game_document_interrupted`
+warning records the reason, socket, phase and retry decision. Completion logs
+describe the final attempt and include total elapsed time across both attempts.
 
 ### Game full-site forwarding diagnostics
 

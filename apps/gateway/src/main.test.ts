@@ -150,6 +150,14 @@ describe("gateway shutdown budget", () => {
     expect(readShutdownSettings()).toEqual({ delay: 0, timeout: 90_000 });
     expect(readShutdownSettings(true)).toEqual({ delay: 0, timeout: 90_000 });
   });
+  it("keeps the other original default for each single full-site shutdown override", () => {
+    vi.stubEnv("OD_SHUTDOWN_DELAY_MS", "5000");
+    vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", undefined);
+    expect(readShutdownSettings(true)).toEqual({ delay: 5_000, timeout: 25_000 });
+    vi.stubEnv("OD_SHUTDOWN_DELAY_MS", undefined);
+    vi.stubEnv("OD_SHUTDOWN_TIMEOUT_MS", "45000");
+    expect(readShutdownSettings(true)).toEqual({ delay: 0, timeout: 45_000 });
+  });
   it.each(["", "-1", "10.5", " 1000", "1e4", "00", "100000"])("rejects delay %j", (value) => {
     vi.stubEnv("OD_SHUTDOWN_DELAY_MS", value);
     expect(readShutdownSettings).toThrow("OD_SHUTDOWN_DELAY_MS");
