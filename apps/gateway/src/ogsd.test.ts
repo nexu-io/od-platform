@@ -656,7 +656,8 @@ const trailer = ogsdApi + "/games/g/trailer/";
 const upload = ogsdApi + "/super-agent/uploads/u";
 const raw = ogsdApi + "/super-agent/file-content?chatId=c&raw=1&path=";
 const brand = ogsdApi + "/brand-kits/b/files/";
-const cover = ogsdApi + "/games/external-cover/g";
+const cover = ogsdApi + "/games/external-cover/ext-arcade-1";
+const chatZip = ogsdApi + "/super-agent/chats/" + id + "/export";
 const job = ogsdApi + "/exports/j/";
 const location = laneGame.storage + laneGame.bucket + "video.mp4?key=a%2Fb&v=1";
 const modified = "Wed, 21 Oct 2015 07:28:00 GMT";
@@ -866,6 +867,10 @@ it.each([
   [asset, "application/octet-stream"],
   [asset, "image/png, text/html"],
   [cover, "video/mp4"],
+  [cover, "image/svg+xml"],
+  [cover, "text/html"],
+  [chatZip, "application/json"],
+  [chatZip, "application/octet-stream"],
   [brand + "poster.png", "image/jpeg"],
   [brand + "package.zip", "text/html"],
   [brand + "preview.mp4", "video/webm"],
@@ -897,6 +902,9 @@ it.each([
   [asset, 206, { "content-type": "image/png" }],
   [asset, 416, { "content-range": "bytes 0-1/2" }],
   [asset, 302, { location }],
+  [chatZip, 302, { location }],
+  [chatZip, 206, { "content-type": "application/zip", "content-range": "bytes 0-1/4" }],
+  [chatZip, 304, {}],
   [asset, 200, { "content-type": "image/png", location }],
   [job + "view", 302, {}],
   [job + "view", 307, { location }],
@@ -954,6 +962,15 @@ it("rejects document and script use, malformed paths, ambiguous selectors and ot
     trailer + "clips/a.mp4",
     trailer + "video/extra",
     cover + "/more",
+    cover + "%20",
+    cover + "%2fextra",
+    cover.replace("ext-", ""),
+    cover.replace("ext-", "%20ext-"),
+    chatZip + "?download=1",
+    chatZip + "/more",
+    chatZip.replace(id, id.toUpperCase()),
+    chatZip.replace(id, id + "%20"),
+    chatZip.replace(id, id + "%2Fmore"),
     brand + "logo.png",
     job + "file",
     upload + "?format=raw",
@@ -992,6 +1009,7 @@ it("rejects document and script use, malformed paths, ambiguous selectors and ot
     cover,
     job + "view",
     ogsdApi + "/games/model-preview-ticket",
+    ogsdApi + "/model-catalog/open",
     ogsdApi + "/model-catalog/import",
   ])
     expect((await request(path, "POST")).status).toBe(404);
@@ -1010,4 +1028,187 @@ it("keeps the upstream status without sending an error page or storing a private
     expect(response.headers.has("set-cookie")).toBe(false);
     expect(await response.text()).not.toContain("error details");
   }
+});
+
+const sourceHeaders = { ...access, "sec-fetch-dest": "empty" };
+const entry = play + "index.html";
+const pinnedEntry = "/cloud-api/games/lantern-hop/play/.revision/v1%3A2/index.html";
+
+it.each(["?r=4&revision=v1%3A2", "?revision=v1%3A2"])(
+  "reads a pinned editor or package entry through one verified revision hop (%s)",
+  async (query) => {
+    const suffix = query.includes("r=4") ? "?r=4" : "";
+    const redirect = pinnedEntry + suffix;
+    const { request, send } = fixture(undefined, (input) =>
+      input.url === laneGame.service + redirect
+        ? new Response("<html>source</html>", { headers: { "content-type": "text/html" } })
+        : new Response(null, { status: 302, headers: { location: redirect } }),
+    );
+    const response = await request(entry + query, "GET", sourceHeaders);
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await response.text()).toBe("<html>source</html>");
+    const reads = send.mock.calls.slice(1).map(([input]) => input);
+    expect(reads.map((input) => input.url)).toEqual([
+      laneGame.service + entry.replace(ogsdApi, "/cloud-api") + query,
+      laneGame.service + redirect,
+    ]);
+    for (const input of reads) {
+      expect(input.headers.get("cookie")).toBe("om_session=owner");
+      expect(input.redirect).toBe("manual");
+      expect(input.method).toBe("GET");
+    }
+  },
+);
+
+it.each([
+  ["scripts/game.js", "application/javascript"],
+  ["styles/main.css", "text/css"],
+  ["assets/level.json", "application/json"],
+  ["openpaas-minigame/main.js", "text/javascript"],
+  ["douyin-minigame/game.json", "application/json"],
+  ["src/game.ts", "text/typescript"],
+])("preserves the listed revision and package bytes for %s", async (name, media) => {
+  const path = play + name + "?r=1&revision=v1%3A2";
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(bytes, { headers: { "content-type": media } }),
+  );
+  const response = await request(path, "GET", sourceHeaders);
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(await response.bytes()).toEqual(bytes);
+  expect(send.mock.lastCall?.[0].url).toBe(laneGame.service + path.replace(ogsdApi, "/cloud-api"));
+});
+
+it.each([
+  "https://other.example" + pinnedEntry,
+  pinnedEntry.replace("lantern-hop", "other"),
+  pinnedEntry.replace("v1%3A2", "v2"),
+  pinnedEntry + "?extra=1",
+  pinnedEntry.replace("index.html", "game.js"),
+  pinnedEntry.replace("v1%3A2", "%2e%2e"),
+])("rejects an unrelated play redirect to %s", async (redirect) => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(null, { status: 302, headers: { location: redirect } }),
+  );
+  const response = await request(entry + "?revision=v1%3A2", "GET", sourceHeaders);
+  expect(response.status).toBe(502);
+  expect(response.headers.has("location")).toBe(false);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("never relays a second redirect or a failed response as source", async () => {
+  for (const status of [302, 403]) {
+    const { request, send } = fixture(undefined, (input) =>
+      input.url.endsWith(pinnedEntry) && status === 403
+        ? new Response("private", { status })
+        : new Response(null, { status: 302, headers: { location: pinnedEntry } }),
+    );
+    const response = await request(entry + "?revision=v1%3A2", "GET", sourceHeaders);
+    expect(response.status).toBe(status === 302 ? 502 : 403);
+    expect(await response.text()).not.toContain("private");
+    expect(send).toHaveBeenCalledTimes(3);
+  }
+});
+
+it("keeps play source behind authentication and rejects writes and malformed segments", async () => {
+  const { request, send } = fixture();
+  expect((await request(entry, "GET", { "sec-fetch-dest": "empty" })).status).toBe(401);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    expect((await request(entry, method, sourceHeaders)).status).toBe(404);
+  for (const name of [
+    "scripts/game.js.map",
+    "%20index.html",
+    "dir%20/index.html",
+    "index.html%20",
+    "a%252fb.js",
+  ])
+    expect((await request(play + name, "GET", sourceHeaders)).status).toBe(404);
+  for (const name of ["../index.html", "%2e%2e/index.html", "%252e%252e/index.html"])
+    expect(gameFullSiteRoute(play + name, mount)).toBe("invalid");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("accepts authenticated source HEAD only for a pinned publication", async () => {
+  const { request, send } = fixture(
+    undefined,
+    () => new Response(null, { headers: { "content-type": "text/html" } }),
+  );
+  expect((await request(entry, "HEAD", sourceHeaders)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
+  const response = await request(play + publication + "index.html", "HEAD", sourceHeaders);
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(response.body).toBeNull();
+  expect(send.mock.lastCall?.[0].method).toBe("HEAD");
+});
+
+it("downloads a private chat ZIP through the Game cookie without SDK headers", async () => {
+  const disposition = 'attachment; filename="chat.zip"';
+  const { request, send } = fixture(
+    undefined,
+    () =>
+      new Response(bytes, {
+        headers: {
+          ...mediaHeaders,
+          "content-type": "application/zip",
+          "content-length": "2",
+          "content-disposition": disposition,
+        },
+      }),
+  );
+  expect((await request(chatZip, "GET", {})).status).toBe(401);
+  expect(send).not.toHaveBeenCalled();
+  const response = await request(chatZip, "GET", {
+    cookie: access.cookie,
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-dest": "document",
+  });
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(response.headers.get("content-type")).toBe("application/zip");
+  expect(response.headers.get("content-length")).toBe("2");
+  expect(response.headers.get("content-disposition")).toBe(disposition);
+  expect(await response.bytes()).toEqual(bytes);
+  expect(send.mock.calls.map(([input]) => input.url)).toEqual([
+    laneGame.service + "/auth/me",
+    laneGame.service + "/cloud-api/super-agent/chats/" + id + "/export",
+  ]);
+  expect(send.mock.lastCall?.[0].headers.get("cookie")).toBe("om_session=owner");
+});
+
+it.each(["webp", "avif", "png", "jpeg", "gif"])(
+  "serves public external %s covers",
+  async (format) => {
+    const type = "image/" + format;
+    const { request, send } = fixture(
+      undefined,
+      () => new Response(bytes, { headers: { "content-type": type } }),
+    );
+    const response = await request(cover, "GET", { "sec-fetch-dest": "image" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe(type);
+    expect(await response.bytes()).toEqual(bytes);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.lastCall?.[0].url).toBe(
+      laneGame.service + cover.replace(ogsdApi, "/cloud-api"),
+    );
+    expect(send.mock.lastCall?.[0].headers.has("cookie")).toBe(false);
+  },
+);
+
+it("leaves a missing external cover at 404 after consulting Game", async () => {
+  const { request, send } = fixture(undefined, () => new Response(null, { status: 404 }));
+  expect((await request(cover, "GET", {})).status).toBe(404);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it.each([chatZip, cover])("only dispatches GET on %s", async (path) => {
+  const { request, send } = fixture();
+  for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    expect((await request(path, method)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
 });
