@@ -137,8 +137,20 @@ gateway's duration histogram buckets.
 
 ### Game full-site forwarding diagnostics
 
-On full-site forwards, `http_request_completed` and the fallback `game_forward` log
-the request start and end (`request_started_at`, `timestamp`) and these additional fields.
+The gateway adds a fresh `X-OD-Request-Id` to each full-site response, including
+local errors and WebSocket handshakes. A downstream cache may replay a stored ID.
+
+With HTTP observation enabled, search for that value in `request_id` on
+`http_request_completed`. Use `game_forward` for upgrades and errors rejected
+before the HTTP listener runs. For time-based searches use `request_started_at`
+and `timestamp`. The gateway checks the format of `cf_ray` and the Root and Self
+identifiers in `alb_trace`. Clients may supply these headers. Use them as hints
+only (`edge_ids_verified: false`). A parser rejection such as 431 can lack both.
+
+Production requires `OD_PROD_HTTP_OBSERVATION=1` for these diagnostics. With the
+switch off, forwards retain their original `game_forward` fields and interruption
+warnings. There are no new early rejection logs, request IDs in logs, edge
+identifiers, upstream retry or duration fields, or drop summaries.
 
 - `termination_reason` records the first observed interruption. Values are
   `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
@@ -150,30 +162,28 @@ the request start and end (`request_started_at`, `timestamp`) and these addition
   `new` or `reused` according to the Node HTTP client.
 - `upstream_header_wait_ms` runs from connection and request flush (whichever is
   later) until headers or interruption. It is null if this wait never began.
+- `upstream_status` is the final HTTP status from Game or null if no reply arrived.
+  `upstream_duration_ms` measures time across attempts until headers or failure.
+  `upstream_retried` indicates whether another attempt started. `duration_ms`
+  includes response streaming.
 
 Use these fields together. A null `upstream_status` and the legacy `error_origin`
 alone cannot identify which peer closed first. Upgrade logging covers the handshake
-only. No request data or error text is added to the events or metric labels.
+only.
 
-### Game full-site forwarding diagnostics
+With observation disabled, the gateway keeps writing every original forward log
+through `console.log` even under backpressure. A stalled reader can still cause
+unbounded accumulation in that mode.
 
-On full-site forwards, `http_request_completed` and the fallback `game_forward` log
-the request start and end (`request_started_at`, `timestamp`) and these additional fields.
-
-- `termination_reason` records the first observed interruption. Values are
-  `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
-  or TLS establishment), `upstream_error` (after connection), `drain_timeout` (forced
-  shutdown) or null. A completed 502 can still indicate an upstream failure.
-  Forced shutdown also marks other unfinished HTTP completion events.
-- `upstream_phase` records `connecting`, `sending_request`, `waiting_headers` or
-  `headers_received` at interruption or completion. `upstream_socket` is `unassigned`,
-  `new` or `reused` according to the Node HTTP client.
-- `upstream_header_wait_ms` runs from connection and request flush (whichever is
-  later) until headers or interruption. It is null if this wait never began.
-
-Use these fields together. A null `upstream_status` and the legacy `error_origin`
-alone cannot identify which peer closed first. Upgrade logging covers the handshake
-only. No request data or error text is added to the events or metric labels.
+With observation enabled, the gateway stops submitting completion lines when
+stdout signals backpressure and resumes on drain. It drops subsequent ordinary
+completions and reserves 64 KiB for errors, interruptions and retries, counting
+UTF-8 bytes including newlines.
+Requests do not wait for drain. The metrics endpoint reports stdout plus reserved
+bytes in `od_http_completion_log_queue_bytes` and cumulative drops by priority in
+`od_http_completion_log_dropped_total`. When observation is enabled, a
+`completion_logs_dropped` event summarizes losses after each recovery. Metrics
+and summaries omit request identifiers.
 
 ### Legacy Motion API
 

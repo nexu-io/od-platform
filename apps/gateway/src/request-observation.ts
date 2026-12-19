@@ -1,3 +1,5 @@
+import { createCompletionLog } from "./completion-log.ts";
+import { observationEnv } from "./env.ts";
 import type { GameForwardObservation } from "./game-forward-observation.ts";
 import { mountObservation, mountRoute } from "./mount-observation.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
@@ -35,6 +37,7 @@ interface RequestFacts {
   route: ReturnType<typeof matchedRoute>;
   upstreamStatus: number | null;
   upstreamFailed: boolean;
+  siteIds?: ReturnType<typeof siteIds>;
   gameForward?: GameForwardObservation;
   drainTimeout?: boolean;
   observeIdentity?: SessionObserver;
@@ -55,6 +58,7 @@ type CaptureTrafficGate = (
   eligible: boolean,
 ) => Promise<SyntheticGate>;
 type TrafficSink = Pick<ReturnType<typeof createTrafficDrillStore>, "record">;
+export const completionLog = createCompletionLog(process.stdout);
 const pending = new Map<ServerResponse, RequestFacts>();
 const pendingPublications = new Set<() => void>();
 const noMatch = matchedRoute("");
@@ -135,13 +139,66 @@ export function noteProxyTarget(c: Context, product: string) {
 
 const eventStream = /^text\/event-stream(?:\s*;|$)/iu;
 
+function siteIds(request?: IncomingMessage) {
+  const ray = request?.headers["cf-ray"];
+  const trace = request?.headers["x-amzn-trace-id"];
+  const fields =
+    typeof trace === "string" && trace.length <= 256 && !trace.includes(",")
+      ? trace.split(";").map((field) => field.trim())
+      : [];
+  const ids = fields.filter((field) => /^(?:Self|Root)=1-[0-9a-f]{8}-[0-9a-f]{24}$/iu.test(field));
+  const roots = ids.filter((field) => /^Root=/iu.test(field));
+  return {
+    cf_ray: typeof ray === "string" && /^[a-f0-9]{16,32}-[a-z]{3}$/iu.test(ray) ? ray : null,
+    alb_trace: roots.length === 1 && ids.length <= 2 ? ids.join(";") : null,
+  };
+}
+
+export function beginSiteRequest(request?: IncomingMessage, response?: ServerResponse) {
+  const facts = response && pending.get(response);
+  const detailed = !!facts || !!observationEnv;
+  const ids = detailed ? siteIds(request) : undefined;
+  if (facts && ids) facts.siteIds = ids;
+  const requestId = facts?.requestId ?? randomUUID();
+  const started = performance.now();
+  const startedAt = Date.now();
+  return {
+    requestId,
+    started,
+    detailed,
+    record(
+      status: number | null,
+      reply?: IncomingMessage | null,
+      observation?: GameForwardObservation,
+    ) {
+      if (facts || (!detailed && !observation)) return;
+      const fields = observation?.fields(detailed);
+      const line = JSON.stringify({
+        event: "game_forward",
+        backend: observation ? GAME_PRODUCT : "gateway",
+        ...(detailed && { request_id: requestId, ...ids, edge_ids_verified: false, status }),
+        upstream_status: reply?.statusCode ?? null,
+        duration_ms: performance.now() - started,
+        request_started_at: new Date(startedAt).toISOString(),
+        timestamp: new Date().toISOString(),
+        ...fields,
+      });
+      if (!detailed) return console.log(line);
+      completionLog.write(
+        line,
+        status === null || status >= 400 || !!observation?.retried || !!fields?.termination_reason,
+      );
+    },
+  };
+}
+
 export function noteGameForward(
   response: ServerResponse,
   upstream: IncomingMessage | null,
   observation: GameForwardObservation,
 ) {
   const facts = pending.get(response);
-  if (!facts) return false;
+  if (!facts) return;
   facts.gameForward = observation;
   facts.backend = proxyBackend(GAME_PRODUCT);
   facts.surface = GAME_PRODUCT;
@@ -149,7 +206,6 @@ export function noteGameForward(
   facts.stream = eventStream.test(upstream?.headers["content-type"] ?? "");
   facts.upstreamStatus = upstream?.statusCode ?? null;
   facts.upstreamFailed = !upstream;
-  return true;
 }
 
 export function noteUpstreamResponse(c: Context, upstream: Response | null) {
@@ -305,9 +361,10 @@ export function observeRequest(
             : "unknown",
       ...facts.client,
       bot_signal: "unavailable",
-      cf_ray: null,
+      cf_ray: facts.siteIds?.cf_ray ?? null,
       ...facts.mount?.fields(),
-      alb_trace: null,
+      alb_trace: facts.siteIds?.alb_trace ?? null,
+      ...(facts.siteIds && { edge_ids_verified: false }),
       trace_id: null,
     };
     const writeStarted = performance.now();
@@ -324,7 +381,10 @@ export function observeRequest(
         auth_kind: result.state === "authenticated" ? "browser_session" : "unknown",
         identity_coverage: "not_collected",
       };
-      console.log(JSON.stringify(completed));
+      completionLog.write(
+        JSON.stringify(completed),
+        status === null || status >= 400 || outcome !== "completed" || !!facts.gameForward?.retried,
+      );
       metrics?.complete(completed);
       if (!drill || !gate?.trustedSynthetic || !facts.trafficGroup || host !== "apps") return;
       const g = gate.grant;

@@ -1,3 +1,4 @@
+import { completionLog } from "./request-observation.ts";
 import { once } from "node:events";
 import { Agent, type IncomingMessage, type ServerResponse } from "node:http";
 import { createConnection, type Socket } from "node:net";
@@ -5,12 +6,17 @@ import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { productionFixture } from "../../../scripts/lib/production-site-fixture.ts";
 
+vi.mock(import("./env.ts"), async (original) => ({
+  ...(await original()),
+  observationEnv: "prod" as const,
+}));
+
 const forwarding = { forward: true, motion: false, game: false };
 const navigation = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(completionLog, "write").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -103,6 +109,14 @@ it("records a slow wait and retries only when the reused socket resets after 5.8
   expect(response.statusCode).toBe(200);
   expect(await text(response)).toBe("healthy");
   expect(site.attempts()).toBe(2);
+  expect(response.headers["x-od-request-id"]).toBeTruthy();
+  expect(JSON.parse(String(vi.mocked(completionLog.write).mock.calls.at(-1)?.[0]))).toMatchObject({
+    request_id: response.headers["x-od-request-id"],
+    status: 200,
+    upstream_status: 200,
+    upstream_retried: true,
+    upstream_duration_ms: 5_800,
+  });
   const histogram = site.metrics.render();
   expect(histogram).toContain(
     'od_game_document_retry_delay_seconds_bucket{service="od-gateway",le="5"} 0',
@@ -149,7 +163,7 @@ it.each([
     expect(response.statusCode).toBe(status);
     expect(await text(response)).toBe(status === 200 ? "/api/slow" : "Bad Gateway");
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(console.log).toHaveBeenCalledTimes(1);
+    expect(completionLog.write).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -167,7 +181,7 @@ it("cancels a pending lookup before the connect and idle timers fire", async () 
   await vi.advanceTimersByTimeAsync(10_000);
   expect(vi.getTimerCount()).toBe(0);
   expect(console.warn).not.toHaveBeenCalled();
-  expect(console.log).toHaveBeenCalledTimes(1);
+  expect(completionLog.write).toHaveBeenCalledTimes(1);
 });
 
 it.each(["GET", "HEAD"])(
@@ -231,13 +245,24 @@ it("does not replay a stalled fresh connection after the two-second connect time
   vi.advanceTimersByTime(2_000);
   const [response] = (await received) as [IncomingMessage];
   expect(response.statusCode).toBe(504);
+  const id = response.headers["x-od-request-id"];
+  expect(id).toBeTruthy();
+  expect(JSON.parse(String(vi.mocked(completionLog.write).mock.calls[0]?.[0]))).toMatchObject({
+    request_id: id,
+    status: 504,
+    upstream_status: null,
+    upstream_retried: false,
+    upstream_duration_ms: expect.any(Number),
+  });
   expect(await text(response)).toBe("Gateway Timeout");
   expect(connect).toHaveBeenCalledTimes(1);
   expect(console.warn).toHaveBeenCalledTimes(1);
   expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"reason":"connect_timeout"'));
   expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"retrying":false'));
-  expect(console.log).toHaveBeenCalledWith(
+  expect(completionLog.write).toHaveBeenCalledTimes(1);
+  expect(completionLog.write).toHaveBeenCalledWith(
     expect.stringContaining('"termination_reason":"upstream_connect_error"'),
+    true,
   );
 });
 
@@ -357,6 +382,10 @@ it("recovers a reset on a reused socket without replaying an HTTP error response
     body: "unavailable",
   });
   expect(calls).toBe(2);
+  expect(completionLog.write).toHaveBeenLastCalledWith(
+    expect.stringContaining('"upstream_retried":true'),
+    true,
+  );
   expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"reason":"reset"'));
 });
 

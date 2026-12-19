@@ -17,7 +17,7 @@ import { laneOptions } from "../../../scripts/lib/ogsd-fixture.ts";
 import { ogsdOrigin } from "../../../registry/ogsd-game.ts";
 import { FEATURE_PROBE_PATH } from "../../../registry/feature-probe.ts";
 import { createGateway, type GatewayOptions } from "./app.ts";
-import { finishPendingRequests, observeRequest } from "./request-observation.ts";
+import { finishPendingRequests, observeRequest, completionLog } from "./request-observation.ts";
 import { GatewayMetrics } from "./gateway-metrics.ts";
 import type { createTrafficDrillStore } from "./traffic-drill.ts";
 import {
@@ -36,7 +36,7 @@ async function observed(
   drill?: Pick<ReturnType<typeof createTrafficDrillStore>, "record">,
   metrics?: GatewayMetrics,
 ) {
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const log = vi.spyOn(completionLog, "write").mockImplementation(() => {});
   const app = createGateway({ registry, ...options });
   const handle = getRequestListener(app.fetch, { overrideGlobalObjects: false });
   const server = createServer((incoming, response) => {
