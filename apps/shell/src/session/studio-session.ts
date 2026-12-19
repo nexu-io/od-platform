@@ -9,18 +9,15 @@ import { readResponse, requestService } from "../service.ts";
 import type { ShellStorage } from "../storage/preference.ts";
 import { reviewStudioLogout } from "./studio-logout.ts";
 import type { ReadSummary, SessionSummary } from "./session-types.ts";
-import { motionGuestPage } from "../routing/motion.ts";
+import { studioReturn } from "./studio-return.ts";
 import { motionReturn } from "./mounted-session.ts";
 import { accountState } from "./api.ts";
 import { browserStorage } from "../storage/persistence.ts";
 import { changeKey, type LoginChange, optOut, sessionStamp } from "./startup-session.ts";
-import { silentStudioSignIn, syncAmrSession } from "./silent.ts";
+import { silentStudioSignIn, syncAmrSession, silentTimeout } from "./silent.ts";
 
 const logoutOwnerKey = "auth.studio-game-logout";
-const handoffAt = "auth.studio-handoff-at";
-const pending = "auth.studio-handoff";
 const attempted = "auth.studio-motion-amr-attempt";
-const cooldown = 10 * 60_000;
 type Reason = "login" | "logout" | "switch";
 
 export function studioSession(
@@ -29,7 +26,7 @@ export function studioSession(
   motionPending?: () => boolean,
 ) {
   const binding = studioSettings(app, globalThis.location?.origin);
-  const auth = binding.services.auth;
+  const { handoff, resume, cancel, clearLegacyFlag } = studioReturn(app, storage);
   const loginKey = "auth.studio-login." + app;
   let logoutOwner = app === studioGame.studio ? readOwner(storage) : null;
   let operation: AbortController | undefined;
@@ -91,22 +88,14 @@ export function studioSession(
     send?.({ type: "od-session-changed", source: "studio", reason });
   }
 
-  function recent() {
-    const timestamp = storage.get(handoffAt, "session");
-    return timestamp !== null && Date.now() - Number(timestamp) < cooldown;
-  }
-
   function markLogin(switching = false) {
+    cancel();
     storage.set(loginKey, switching ? "switch" : "login", "session");
   }
 
   function completed() {
     const reason = storage.get(loginKey, "session");
     if (reason) storage.remove(loginKey, "session");
-    if (storage.get(pending, "session") === app) {
-      storage.remove(pending, "session");
-      if (!reason && recent()) return "login";
-    }
     if (reason === "login" || reason === "switch") return reason;
     return undefined;
   }
@@ -120,24 +109,14 @@ export function studioSession(
     const url = new URL(location.href);
     const errors = url.searchParams.getAll("error");
     if (errors.length) {
-      const returned = storage.get(pending, "session") === app && recent();
-      if (returned) storage.remove(pending, "session");
+      clearLegacyFlag();
       url.searchParams.delete("error");
       window.history.replaceState(window.history.state, "", url);
       if (errors.length !== 1 || errors[0] !== "no_session") return "retry";
-      if (app === studioMotion.studio && !motionGuestPage(url)) {
-        if (!returned) return "retry";
-        markLogin();
-        const params = new URLSearchParams({
-          returnTo: returnTo(url.pathname + url.search + url.hash),
-        });
-        location.assign(auth + "/login?" + params);
-        return "redirect";
-      }
     }
-    const stamp = app === studioMotion.studio ? sessionStamp(storage) : undefined;
+    const stamp = sessionStamp(storage);
     return silentStudioSignIn(app, signal).then((result) => ({
-      loginRequired: result === "login_required",
+      result: result === silentTimeout ? "timeout" : result,
       stamp,
       signal,
     }));
@@ -145,19 +124,32 @@ export function studioSession(
 
   async function finish(
     {
-      loginRequired,
+      result,
       stamp,
       signal,
-    }: { loginRequired: boolean; stamp: string | undefined; signal: AbortSignal },
+    }: {
+      result: string | undefined;
+      stamp: string | undefined;
+      signal: AbortSignal;
+    },
     summary: SessionSummary,
     optedOut: () => boolean,
     readSummary: ReadSummary,
   ) {
-    if (app === studioGame.studio || summary.account.state !== "signed-out") return summary;
+    if (summary.account.state !== "signed-out") return summary;
+    if (!navigator.onLine || result === "network_error" || result === "temporarily_unavailable")
+      return accountState("unavailable");
+    if (!stamp || sessionStamp(storage) !== stamp) return summary;
+    if (
+      result === "consent_required" ||
+      result === "interaction_required" ||
+      result === "account_selection_required"
+    )
+      return summary;
     const action =
-      summary.pair === "motion_signed_out" && loginRequired
+      summary.pair === "motion_signed_out" && result === "login_required"
         ? await recover(stamp, summary.generation, signal, optedOut)
-        : handoff();
+        : handoff(result !== "login_required" && result !== "miss");
     if (action === "redirect") return action;
     if (action === "manual") return summary;
     if (action === "recheck" && !signal.aborted) {
@@ -195,6 +187,8 @@ export function studioSession(
       const response = await requestService(base + "/me", { signal });
       const game = await readResponse(response);
       if (!current()) return "manual";
+      if (!response || response.status === 408 || response.status === 429 || response.status >= 500)
+        return "retry";
       if (
         response?.status === 401 ||
         (response?.status === 200 && isPlainObject(game) && game.authenticated === false)
@@ -222,22 +216,8 @@ export function studioSession(
     }
   }
 
-  function handoff() {
-    if (app === studioMotion.studio && motionGuestPage(location)) return "manual";
-    if (!navigator.onLine) return "retry";
-    const path = returnTo(location.pathname + location.search + location.hash);
-    try {
-      if (recent()) return storage.get(pending, "session") ? "retry" : "manual";
-      storage.set(handoffAt, String(Date.now()), "session");
-      storage.set(pending, app, "session");
-    } catch {
-      return "manual";
-    }
-    location.assign(auth + "/legacy-handoff/start?" + new URLSearchParams({ returnTo: path }));
-    return "redirect";
-  }
-
   return {
+    resume,
     start,
     announce,
     begin,
@@ -269,7 +249,10 @@ export function studioSession(
     returnTo,
     markLogin,
     completed,
-    cancel: () => storage.remove(loginKey, "session"),
+    cancel: () => {
+      cancel();
+      storage.remove(loginKey, "session");
+    },
     dispose: () => channel?.close(),
   };
 }

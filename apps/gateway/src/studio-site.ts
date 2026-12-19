@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { studioCoverBase, studioCoverPath } from "./studio-game-cover.ts";
 import { gameComplete, gameSync, gameUpgrade, studioRedirects } from "./studio-redirect.ts";
 import { studioTaskList } from "./studio-tasks.ts";
@@ -283,6 +284,70 @@ function validSource(
   return productionIp(request, studio.trusted, site.test ? site.testTarget : undefined);
 }
 
+const attemptPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
+function bindSilentAttempt(
+  headers: Headers,
+  auth: string,
+  start: string | null,
+  callback: URL | undefined,
+  cookies: string,
+) {
+  const location = headers.get("location");
+  if (!location) return;
+  const dest = URL.parse(location, "https://local.invalid");
+  if (!dest) return;
+  const complete = auth + "/silent-complete";
+  const state = (callback ?? dest).searchParams.get("state");
+  let attempt = start;
+  if (state && (callback || (start && dest.pathname !== complete))) {
+    const name =
+      "__Secure-od_resume_" + createHash("sha256").update(state).digest("hex").slice(0, 32);
+    if (callback) {
+      const matches = cookies
+        .split(";")
+        .map((pair) => pair.trim())
+        .filter((pair) => pair.startsWith(name + "="));
+      if (matches.length !== 1) return;
+      attempt = matches[0]!.slice(name.length + 1);
+    }
+    if (!attempt || !attemptPattern.test(attempt)) return;
+    headers.append(
+      "set-cookie",
+      name +
+        "=" +
+        (callback ? "" : attempt) +
+        "; Path=" +
+        auth +
+        "/callback; Max-Age=" +
+        (callback ? "0" : "600") +
+        "; HttpOnly; Secure; SameSite=Lax",
+    );
+  }
+  if (
+    attempt &&
+    attemptPattern.test(attempt) &&
+    dest.pathname === complete &&
+    location.startsWith(complete)
+  ) {
+    dest.searchParams.set("attempt", attempt);
+    headers.set("location", complete + dest.search);
+  }
+}
+
+function completion(location?: string) {
+  return new Response(location ? null : "<!doctype html>", {
+    status: location ? 302 : 200,
+    headers: {
+      ...(location && { location }),
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": framePolicy,
+      "x-frame-options": "SAMEORIGIN",
+      "referrer-policy": "no-referrer",
+      "cache-control": "private, no-store",
+    },
+  });
+}
+
 function loginTarget(url: URL, base: string) {
   const values = url.searchParams.getAll("returnTo");
   const back = values[0];
@@ -454,6 +519,36 @@ export function studioHandler(
       return failure(404);
     const cross = c.req.header("origin");
     const source = c.req.header("sec-fetch-site");
+    if (
+      path === auth + "/silent-complete" &&
+      c.req.method === "GET" &&
+      cross === undefined &&
+      c.req.header("sec-fetch-mode") === "navigate" &&
+      c.req.header("sec-fetch-dest") === "document"
+    ) {
+      const home = target === MOTION_PRODUCT ? studioMotion.home : studioGame.home;
+      const params = new URL(raw, origin).searchParams;
+      const values = params.getAll("od_sso");
+      const result =
+        params.has("error") || params.getAll("attempt").length > 1
+          ? "retry"
+          : !values.length
+            ? "complete"
+            : values.length === 1 &&
+                /^(?:miss|login_required|interaction_required|consent_required|account_selection_required)$/u.test(
+                  values[0]!,
+                )
+              ? "miss"
+              : "retry";
+      const attempt = params.get("attempt");
+      return completion(
+        home +
+          "?od_studio_resume=silent&result=" +
+          result +
+          (attempt && attemptPattern.test(attempt) ? "&attempt=" + attempt : "") +
+          "#",
+      );
+    }
     // Chromium retains the IdP's fetch site through the callback. End the frame without forwarding credentials.
     if (
       path === auth + "/silent-complete" &&
@@ -463,15 +558,7 @@ export function studioHandler(
       c.req.header("sec-fetch-mode") === "navigate" &&
       c.req.header("sec-fetch-dest") === "iframe"
     )
-      return new Response("<!doctype html>", {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "content-security-policy": framePolicy,
-          "x-frame-options": "SAMEORIGIN",
-          "referrer-policy": "no-referrer",
-          "cache-control": "private, no-store",
-        },
-      });
+      return completion();
     const write = !["GET", "HEAD"].includes(c.req.method);
     if (
       ((write || cross !== undefined) && cross !== studio.publicOrigin) ||
@@ -484,6 +571,11 @@ export function studioHandler(
         ))
     )
       return failure(403);
+    if (target === "site" && !studio.gameAmrSync) {
+      if (selected.path === gameSync)
+        return completion(studioGame.serviceBase + gameComplete + "?result=skipped");
+      if (selected.path === gameComplete) return completion();
+    }
     const url = new URL(raw, origin);
     if (selected.alias) {
       return new Response(null, {
@@ -495,6 +587,14 @@ export function studioHandler(
         },
       });
     }
+    const attempt =
+      path === auth + "/login" &&
+      url.searchParams.get("prompt") === "none" &&
+      url.searchParams.get("returnTo") === auth + "/silent-complete" &&
+      c.req.header("sec-fetch-dest") === "document"
+        ? url.searchParams.get("attempt")
+        : null;
+    if (path === auth + "/login") url.searchParams.delete("attempt");
     url.pathname = selected.path;
     if (callbackPath) url.pathname = url.pathname.replace(/\/callback\/[^/]+$/u, "/callback");
     const request = new Request(url, c.req.raw);
@@ -540,6 +640,14 @@ export function studioHandler(
         return failure(502);
       }
       if (destination instanceof URL) rewriteInternal(response.headers, isMotion, destination);
+      if ((attempt || callbackPath) && response.status === 302)
+        bindSilentAttempt(
+          response.headers,
+          auth,
+          attempt,
+          callbackPath ? url : undefined,
+          c.req.header("cookie") ?? "",
+        );
       return response;
     });
   };

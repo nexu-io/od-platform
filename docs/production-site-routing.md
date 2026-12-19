@@ -44,6 +44,11 @@ of the three site controls above. Production accepts only the exact
 }
 ```
 
+The optional boolean `gameAmrSync` defaults to false. The gateway then completes
+Game session sync locally with `result=skipped`. Enable it only with a compatible
+Game service. Top-level silent completions return to the corresponding Studio
+home with a fixed marker. Only that tab can resume a pending project.
+
 The Router must use the dedicated HTTPS origin as Host, overwrite
 `X-Forwarded-Host` with the host of `publicOrigin`, set `X-Forwarded-Proto` to `https`
 and preserve the exact request target including query in `X-Original-URI`.

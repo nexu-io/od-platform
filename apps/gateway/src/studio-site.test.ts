@@ -787,7 +787,7 @@ const ticketPath = "/api/auth/one-tap/handoff?ticket=fixture";
 const amrOrigin = "https://amr-api.open-design.ai";
 
 it("routes only same-origin GETs to the two Game AMR endpoints and isolates cookies", async () => {
-  enable();
+  enable({ gameAmrSync: true });
   const send = vi.fn<(request: Request) => Promise<Response>>();
   using fixture = await productionFixture(flags, siteOptions(send));
   for (const path of [sync, complete]) {
@@ -837,7 +837,7 @@ it("routes only same-origin GETs to the two Game AMR endpoints and isolates cook
 });
 
 it("blocks other AMR redirects without reflecting tickets, bodies or cookies", async () => {
-  enable();
+  enable({ gameAmrSync: true });
   using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const send = vi.fn<(request: Request) => Promise<Response>>();
   using fixture = await productionFixture(flags, siteOptions(send));
@@ -915,7 +915,22 @@ it.each(
     expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'self'");
     expect(response.headers["set-cookie"]).toBeUndefined();
     expect(response.body).not.toContain("login_required");
-    expect((await fixture.read(path, { ...frame, "sec-fetch-dest": "document" })).status).toBe(403);
+    const document = await fixture.read(path, { ...frame, "sec-fetch-dest": "document" });
+    expect(document.status).toBe(302);
+    expect(document.headers.location).toBe(app.home + "?od_studio_resume=silent&result=miss#");
+    const failed = await fixture.read(path.replace("login_required", "network_error"), {
+      ...frame,
+      ...headers(path.replace("login_required", "network_error")),
+      "sec-fetch-dest": "document",
+    });
+    expect(failed.headers.location).toBe(app.home + "?od_studio_resume=silent&result=retry#");
+    const both = path + "&error=temporarily_unavailable";
+    expect(
+      (await fixture.read(both, { ...frame, ...headers(both), "sec-fetch-dest": "document" }))
+        .headers.location,
+    ).toBe(failed.headers.location);
+    expect(document.headers["cache-control"]).toContain("no-store");
+    expect(document.headers["set-cookie"]).toBeUndefined();
     expect((await fixture.read(path, { ...frame, origin: "https://foreign.example" })).status).toBe(
       403,
     );
@@ -924,7 +939,7 @@ it.each(
 );
 
 it("keeps a stricter upstream frame denial on Game completion", async () => {
-  enable();
+  enable({ gameAmrSync: true });
   using fixture = await productionFixture(
     flags,
     siteOptions(async () => new Response("", { headers: { "x-frame-options": "DENY" } })),
@@ -1223,3 +1238,67 @@ it("restricts anonymous template redirects to Studio storage and preserves signe
   expect((await fixture.read(poster, { ...headers(poster), cookie })).status).toBe(302);
   expect(send.mock.lastCall![0].headers.get("cookie")).toBe("omm_session=motion");
 });
+
+it("skips unregistered Game sync without forwarding cookies or probing the upstream", async () => {
+  enable({ gameAmrSync: "true" });
+  expect(readProductionSite).toThrow("Invalid OD_STUDIO_SITE");
+  enable();
+  const send = vi.fn<(request: Request) => Promise<Response>>();
+  using fixture = await productionFixture(flags, siteOptions(send));
+  const redirect = await fixture.read(sync, { ...headers(sync), cookie });
+  expect(redirect.status).toBe(302);
+  expect(redirect.headers.location).toBe(complete + "?result=skipped");
+  const path = redirect.headers.location!;
+  const page = await fixture.read(path, headers(path));
+  expect(page.status).toBe(200);
+  expect(page.headers["x-frame-options"]).toBe("SAMEORIGIN");
+  expect(page.headers["cache-control"]).toContain("no-store");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([studioGame, studioMotion])(
+  "binds only the matching top-level $studio callback to a return attempt",
+  async (app) => {
+    enable();
+    using temp = tempDirectory("studio-attempt-");
+    const { mounted } = await deliveryFixture(temp.path);
+    const auth = app.services.auth;
+    const attempt = "2a1a62a9-4e73-47c7-86ff-87079e80c830";
+    const target = auth + "/silent-complete";
+    const send = vi.fn<(request: Request) => Promise<Response>>(async (request) => {
+      const url = new URL(request.url);
+      const location =
+        url.pathname === "/auth/login"
+          ? "https://amr-api.open-design.ai/oauth/authorize?state=fixture"
+          : "/auth/silent-complete?od_sso=miss";
+      return new Response(null, { status: 302, headers: { location } });
+    });
+    using fixture = await productionFixture(flags, { ...mounted, fetch: send });
+    const visit = (path: string, markerCookie = "") =>
+      fixture.read(path, {
+        ...headers(path),
+        cookie: markerCookie,
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-dest": "document",
+      });
+    const first = await visit(
+      auth + "/login?" + new URLSearchParams({ prompt: "none", returnTo: target, attempt }),
+    );
+    expect(first.status).toBe(302);
+    expect(send.mock.lastCall![0].url).not.toContain(attempt);
+    const marker = first.headers["set-cookie"]![0]!;
+    expect(marker).toContain(
+      "Path=" + auth + "/callback; Max-Age=600; HttpOnly; Secure; SameSite=Lax",
+    );
+    const pair = marker.split(";")[0]!;
+    const callback = auth + "/callback?state=";
+    expect((await visit(callback + "other", pair)).headers.location).not.toContain(attempt);
+    const matching = await visit(callback + "fixture", pair);
+    expect(matching.headers["set-cookie"]?.join("")).toContain("Max-Age=0");
+    expect(matching.headers.location).toBe(target + "?od_sso=miss&attempt=" + attempt);
+    const done = await visit(matching.headers.location!);
+    expect(done.headers.location).toBe(
+      app.home + "?od_studio_resume=silent&result=miss&attempt=" + attempt + "#",
+    );
+  },
+);
