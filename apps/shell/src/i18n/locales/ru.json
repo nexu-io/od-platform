@@ -371,6 +371,7 @@
     "Workspace switched": "Рабочее пространство переключено",
     "Workspaces": "Рабочие пространства",
     "You are on the latest version": "У вас установлена последняя версия",
+    "You may still be signed in on the main site. Please retry signing out.": "Возможно, вы всё ещё в системе на основном сайте. Попробуйте выйти ещё раз.",
     "Your OpenDesign account": "Ваш аккаунт OpenDesign",
     "Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.": "В вашем рабочем пространстве OpenDesign сейчас нет доступных моделей изображений, видео и аудио. Перейдите на Plus, чтобы открыть мультимодальную генерацию, затем синхронизируйте модели.",
     "Your browser’s Do Not Track setting blocks usage data sharing.": "Настройка браузера «Не отслеживать» блокирует передачу данных об использовании.",

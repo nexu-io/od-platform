@@ -4,7 +4,7 @@ import { productionOrigin } from "../../../registry/production-site.ts";
 import type { ProductionSite } from "./production-route.ts";
 import { templateMedia } from "./lane-session.ts";
 import { testServices } from "./rehearsal.ts";
-import redirects from "./studio-redirect.json" with { type: "json" };
+import redirects from "../../../registry/studio-redirect.json" with { type: "json" };
 
 export const gameUpgrade = "/auth/upgrade-handoff";
 export const gameSync = "/auth/amr-session/sync";

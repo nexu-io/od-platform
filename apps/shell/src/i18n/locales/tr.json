@@ -371,6 +371,7 @@
     "Workspace switched": "Çalışma alanı değiştirildi",
     "Workspaces": "Çalışma alanları",
     "You are on the latest version": "En güncel sürümü kullanıyorsunuz",
+    "You may still be signed in on the main site. Please retry signing out.": "Ana sitedeki oturumunuz hâlâ açık olabilir. Lütfen tekrar çıkış yapmayı deneyin.",
     "Your OpenDesign account": "OpenDesign hesabınız",
     "Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.": "OpenDesign çalışma alanınızda şu anda kullanılabilir görsel, video veya ses modeli yok. Çok modlu üretimi açmak için Plus'a yükseltin, ardından modelleri senkronize edin.",
     "Your browser’s Do Not Track setting blocks usage data sharing.": "Tarayıcınızın Do Not Track ayarı kullanım verilerinin paylaşılmasını engelliyor.",

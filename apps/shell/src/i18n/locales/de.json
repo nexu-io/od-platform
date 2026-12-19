@@ -371,6 +371,7 @@
     "Workspace switched": "Arbeitsbereich gewechselt",
     "Workspaces": "Arbeitsbereiche",
     "You are on the latest version": "Sie verwenden die neueste Version",
+    "You may still be signed in on the main site. Please retry signing out.": "Sie sind möglicherweise noch auf der Hauptseite angemeldet. Versuchen Sie erneut, sich abzumelden.",
     "Your OpenDesign account": "Dein OpenDesign-Konto",
     "Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.": "In Ihrem OpenDesign-Workspace sind derzeit keine Bild-, Video- oder Audiomodelle verfügbar. Führen Sie ein Upgrade auf Plus durch, um multimodale Generierung freizuschalten, und synchronisieren Sie anschließend die Modelle.",
     "Your browser’s Do Not Track setting blocks usage data sharing.": "Die Do-Not-Track-Einstellung deines Browsers blockiert die Weitergabe von Nutzungsdaten.",

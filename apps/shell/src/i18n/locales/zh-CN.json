@@ -371,6 +371,7 @@
     "Workspace switched": "已切换工作空间",
     "Workspaces": "工作空间",
     "You are on the latest version": "当前已是最新版本",
+    "You may still be signed in on the main site. Please retry signing out.": "主站可能仍处于登录状态，请重试退出。",
     "Your OpenDesign account": "你的 OpenDesign 账户",
     "Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.": "当前 OpenDesign 工作区暂无可用的图片、视频或音频模型。升级到 Plus 即可解锁多模态生成，升级后请同步模型。",
     "Your browser’s Do Not Track setting blocks usage data sharing.": "浏览器的「请勿跟踪」设置已阻止共享使用数据。",

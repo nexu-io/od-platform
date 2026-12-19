@@ -1,5 +1,7 @@
 import { studioCoverBase, studioCoverPath } from "./studio-game-cover.ts";
 import { gameComplete, gameSync, gameUpgrade, studioRedirects } from "./studio-redirect.ts";
+import { endStudioSession } from "./studio-logout.ts";
+import redirects from "../../../registry/studio-redirect.json" with { type: "json" };
 import { studioTaskList } from "./studio-tasks.ts";
 import { studioDestinations, studioTasks } from "../../../registry/studio-sidebar.ts";
 import type { HttpBindings } from "@hono/node-server";
@@ -16,6 +18,7 @@ import { ogsdApi, ogsdBase } from "../../../registry/ogsd-game.ts";
 import { motionMount } from "../../../registry/shell-mount.ts";
 import {
   studioApi,
+  studioLogoutPath,
   studioAssets,
   studioGame,
   studioMotion,
@@ -47,6 +50,7 @@ type Route = {
   asset?: boolean;
   alias?: boolean;
   gameSession?: boolean;
+  logout?: boolean;
 };
 type Services = Pick<typeof productionServices, "motion" | "service">;
 const registry = "/__od/registry";
@@ -173,6 +177,10 @@ function route(
     }
     if (within(path, app.serviceBase)) {
       const local = path.slice(app.serviceBase.length);
+      if (local === "/auth" + studioLogoutPath)
+        return method === "POST" && (enabled || (target === GAME_PRODUCT && site.forward))
+          ? { target, path, logout: true }
+          : undefined;
       if (target === GAME_PRODUCT && within(local, "/auth")) {
         if (!enabled && !site.forward) return;
         const auth = gameAuth(local, method);
@@ -516,6 +524,13 @@ export function studioHandler(
     if (forwarded) request.headers.set("cookie", forwarded);
     else request.headers.delete("cookie");
     return client.run(ip, async () => {
+      if (selected.logout)
+        return endStudioSession(
+          request,
+          target === MOTION_PRODUCT ? services.motion : services.service,
+          jar,
+          scoped.fetch!,
+        );
       if (selected.gameSession) {
         const denied = await requireGameSession(scoped.fetch!, request, services.service, jar);
         if (denied) return denied;
@@ -533,6 +548,26 @@ export function studioHandler(
       if (within(path, studioGame.mountBase)) response.headers.append("vary", "Accept");
       if (within(path, studioApi)) response.headers.set("referrer-policy", "no-referrer");
       publicPolicy(response.headers, origin, policyOrigins);
+      if (
+        !asset &&
+        target !== "site" &&
+        !within(path, studioApi) &&
+        response.headers.get("content-type")?.startsWith("text/html")
+      ) {
+        for (const name of ["content-security-policy", "content-security-policy-report-only"]) {
+          const policy = response.headers.get(name);
+          const provider =
+            redirects[site.test ? (site.testTarget ?? "cover") : "prod"].amrApiOrigin;
+          if (policy)
+            response.headers.set(
+              name,
+              policy.replace(
+                /(^|;)(\s*connect-src\s+[^;]*)/giu,
+                "$1$2 " + provider + "/api/auth/account/",
+              ),
+            );
+        }
+      }
       const isMotion = target === MOTION_PRODUCT;
       const destination = redirect(response, c.req.method, selected.path, isMotion);
       if (!destination) {

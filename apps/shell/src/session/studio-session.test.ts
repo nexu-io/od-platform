@@ -85,7 +85,11 @@ function fixture(app = studioGame, enabled = true, storage = createMemoryStorage
     }
     return new Response(null, { status: 404 });
   });
-  vi.stubGlobal("fetch", send);
+  const cloud = vi.fn<typeof fetch>(async () => Response.json({ current: null }));
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes("/auth/account/") ? cloud(input, init) : send(input, init),
+  );
+
   const frames: HTMLIFrameElement[] = [];
   vi.spyOn(document.body, "appendChild").mockImplementation(((node: Node) => {
     if (node instanceof HTMLIFrameElement) {
@@ -120,6 +124,7 @@ function fixture(app = studioGame, enabled = true, storage = createMemoryStorage
     calls,
     storage,
     frames,
+    cloud,
     open,
     send,
     user(id: string, appUserId: string | null = "app-" + id) {
@@ -270,7 +275,10 @@ it.each(apps)(
   },
 );
 
-const logout = [studioGame.services.auth + "/logout", studioMotion.serviceBase + "/logout"];
+const logout = [
+  studioGame.services.auth + "/current/logout",
+  studioMotion.services.auth + "/current/logout",
+];
 it.each(apps)(
   "logs both products out in order from $studio and reports partial failure",
   async (app) => {
@@ -282,7 +290,9 @@ it.each(apps)(
     f.fail(logout[0]!);
     await session.signOut();
     expect(f.calls).toEqual(logout);
-    expect(session.snapshot().message).toBe("Could not sign out. Please try again.");
+    expect(session.snapshot().message).toBe(
+      "You may still be signed in on the main site. Please retry signing out.",
+    );
     expect(messages).toEqual([]);
     f.fail("");
     f.calls.length = 0;
@@ -458,7 +468,7 @@ it.each([0, 1])(
     if (failed === 1) f.user("");
     const pending = {
       pair: "logout_pending",
-      message: "Could not sign out. Please try again.",
+      message: "You may still be signed in on the main site. Please retry signing out.",
       busy: false,
       loading: false,
     };
@@ -688,7 +698,7 @@ it.each(["alice", ""])(
     expect(reload.snapshot()).toMatchObject({
       loading: false,
       pair: "logout_pending",
-      message: "Could not sign out. Please try again.",
+      message: "You may still be signed in on the main site. Please retry signing out.",
     });
     expect(f.frames).toEqual([]);
     expect(f.calls.filter((url) => url.endsWith("/logout"))).toEqual([]);
@@ -1310,4 +1320,113 @@ it("replaces a Motion guest on sign-in and restores guest mode only after confir
     pair: "motion_signed_out",
     account: { state: "signed-out", guestMode: true },
   });
+});
+
+const alice = { appUserId: "app-alice", sessionId: "session-A" };
+it.each(apps)(
+  "requires confirmed AMR revocation and a signed-out recheck for $studio",
+  async (app) => {
+    const f = fixture(app);
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    f.cloud
+      .mockResolvedValueOnce(Response.json({ current: alice }))
+      .mockResolvedValueOnce(Response.json({ success: false }));
+    await session.signOut();
+    expect(session.snapshot().pair).toBe("logout_pending");
+    expect(f.storage.get("auth.silent-opt-out")).toBe("1");
+    expect(messages).toEqual([]);
+    const [url, init] = f.cloud.mock.calls[1]!;
+    expect(String(url)).toMatch(/\/account\/revoke$/u);
+    expect(init).toMatchObject({ credentials: "include", redirect: "error", method: "POST" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      expectedAppUserId: alice.appUserId,
+      expectedSessionId: alice.sessionId,
+    });
+    for (const [, options] of f.send.mock.calls.filter(([path]) =>
+      String(path).endsWith("/logout"),
+    ))
+      expect(new Headers(options?.headers).get("x-expected-app-user-id")).toBe(alice.appUserId);
+    f.cloud
+      .mockResolvedValueOnce(Response.json({ current: alice }))
+      .mockResolvedValueOnce(Response.json({ success: true }))
+      .mockResolvedValueOnce(Response.json({ current: alice }));
+    await session.signOut();
+    expect(session.snapshot().pair).toBe("logout_pending");
+    f.cloud
+      .mockResolvedValueOnce(Response.json({ current: alice }))
+      .mockResolvedValueOnce(Response.json({ success: true }));
+    await session.signOut();
+    expect(session.snapshot().account.state).toBe("signed-out");
+  },
+);
+
+it.each(["app-bob", "app-alice"])(
+  "never retargets a retry to a fresh %s login",
+  async (appUserId) => {
+    const f = fixture();
+    f.user("alice");
+    const session = f.open();
+    await session.getAccount();
+    f.fail("/logout");
+    f.cloud.mockResolvedValueOnce(Response.json({ current: alice }));
+    await session.signOut();
+    f.calls.length = 0;
+    f.cloud.mockResolvedValueOnce(
+      Response.json({ current: { appUserId, sessionId: "replacement" } }),
+    );
+    await session.signOut();
+    expect(f.calls).toEqual([]);
+    expect(f.cloud).toHaveBeenCalledTimes(2);
+    expect(messages).toEqual([]);
+  },
+);
+
+it.each(["changed", { type: "signed_out", confirmedAtMs: 123 }])(
+  "blocks stale saves and exports on a main site or console notice %j",
+  async (data) => {
+    const f = fixture();
+    f.user("alice");
+    const session = f.open();
+    bindGameDocument(session, document, false, true);
+    try {
+      await session.getAccount();
+      const url = studioGame.serviceBase + "/games/demo";
+      await shellFetch(url + "/export");
+      const running = f.send.mock.lastCall?.[1]?.signal;
+      f.user("");
+      for (const channel of channels.get("od-auth-session") ?? [])
+        channel.dispatchEvent(new MessageEvent("message", { data }));
+      expect(running?.aborted).toBe(true);
+      await expect(shellFetch(url + "/save", { method: "POST" })).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      await session.getAccount();
+      await expect(shellFetch(url + "/export")).rejects.toMatchObject({ name: "AbortError" });
+      expect(messages).toEqual([]);
+    } finally {
+      Reflect.deleteProperty(document, prepareRequest);
+    }
+  },
+);
+
+it("holds a still-valid product session after logout starts and checks the switched AMR account", async () => {
+  const f = fixture();
+  f.user("alice");
+  const session = f.open();
+  await session.getAccount();
+  async function deliver(data: unknown) {
+    for (const channel of channels.get("od-auth-session") ?? [])
+      channel.dispatchEvent(new MessageEvent("message", { data }));
+    return session.getAccount();
+  }
+  expect((await deliver({ type: "signing_out" })).state).toBe("unavailable");
+  expect((await deliver({ type: "signed_out", confirmedAtMs: 123 })).state).toBe("unavailable");
+  f.cloud.mockImplementation(async () =>
+    Response.json({ current: { appUserId: "app-bob", sessionId: "session-B" } }),
+  );
+  expect((await deliver("changed")).state).toBe("unavailable");
+  f.user("bob");
+  expect((await deliver("changed")).user?.id).toBe("bob");
 });

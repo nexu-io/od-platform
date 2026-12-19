@@ -631,3 +631,51 @@ it("narrows the hand-off state cookie and keeps it off every other route", async
   });
   expect(send.mock.lastCall![0].headers.get("cookie")).toBe("om_session=g");
 });
+
+it.each([studioGame, studioMotion])(
+  "checks the captured $studio session before and after targeted logout",
+  async (app) => {
+    enable();
+    let signedIn = true;
+    let revoked = false;
+    const upstream = app === studioGame ? services.service : services.motion;
+    const send = vi.fn<(request: Request) => Promise<Response>>(async (request: Request) => {
+      if (request.url.endsWith("/auth/me"))
+        return signedIn ? mountedService(request) : Response.json({ authenticated: false });
+      signedIn = !revoked;
+      return Response.json({ ok: true }, { headers: { "set-cookie": "om_session=; Max-Age=0" } });
+    });
+    using fixture = await productionFixture(flags, siteOptions(send));
+    const path = app.services.auth + "/current/logout";
+    const write = (owner: string, origin = studioOrigin) =>
+      fixture.read(
+        path,
+        {
+          ...headers(path),
+          origin,
+          "sec-fetch-site": "same-origin",
+          cookie: "om_session=game; omm_session=motion",
+          "x-expected-app-user-id": owner,
+        },
+        "POST",
+      );
+    expect((await write("a", "https://wrong.example")).status).toBe(403);
+    expect((await write("")).status).toBe(400);
+    expect(send).not.toHaveBeenCalled();
+    expect((await write("b")).status).toBe(409);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await write("a")).status).toBe(503);
+    revoked = true;
+    const result = await write("a");
+    expect(result.status).toBe(200);
+    expect(result.headers["set-cookie"]).toBeUndefined();
+    expect(send.mock.calls.slice(-3).map(([r]) => r.url)).toEqual(
+      ["/auth/me", "/auth/logout", "/auth/me"].map((p) => upstream + p),
+    );
+    for (const [request] of send.mock.calls)
+      expect(request.headers.get("cookie")).toBe(
+        app === studioGame ? "om_session=game" : "omm_session=motion",
+      );
+    expect((await write("a")).status).toBe(200);
+  },
+);

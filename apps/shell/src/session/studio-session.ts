@@ -7,7 +7,13 @@ import {
 } from "../../../../registry/studio.ts";
 import { readResponse, requestService } from "../service.ts";
 import type { ShellStorage } from "../storage/preference.ts";
-import { reviewStudioLogout } from "./studio-logout.ts";
+import {
+  reviewStudioLogout,
+  matchesCloudAccount,
+  logoutStudio,
+  clearLogoutTarget,
+  logoutFailure,
+} from "./studio-logout.ts";
 import type { ReadSummary, SessionSummary } from "./session-types.ts";
 import { motionGuestPage } from "../routing/motion.ts";
 import { motionReturn } from "./mounted-session.ts";
@@ -45,12 +51,26 @@ export function studioSession(
   }
 
   async function reviewLogout(summary: SessionSummary, signal: AbortSignal) {
+    if (!logoutOwner && !motionPending?.()) {
+      if (!cloudChange || summary.account.state !== "signed-in") return;
+      if (cloudChange === "changed" && (await matchesCloudAccount(summary.appUserId, signal))) {
+        if (!signal.aborted) cloudChange = undefined;
+        return;
+      }
+      return {
+        ...accountState("unavailable"),
+        loading: false,
+        pair: "unavailable" as const,
+        message: "",
+      };
+    }
     const status = logoutOwner
       ? await reviewStudioLogout(logoutOwner, signal, summary)
       : summary.pair;
     if (signal.aborted) return;
     if (status === "changed") {
       setLogoutOwner(null);
+      clearLogoutTarget(storage);
       return;
     }
     if (status !== "unavailable" && status !== "logout_pending") return;
@@ -58,13 +78,27 @@ export function studioSession(
     return {
       loading: false,
       pair: unavailable ? ("unavailable" as const) : ("logout_pending" as const),
-      message: unavailable ? "" : "Could not sign out. Please try again.",
+      message: unavailable ? "" : logoutFailure,
     };
   }
 
   let channel: BroadcastChannel | undefined;
+  let cloudChange: "signing_out" | "signed_out" | "changed" | undefined;
+  let cloud: BroadcastChannel | undefined;
 
   function start(recheck: () => void, optOutKey: string) {
+    cloud = new BroadcastChannel("od-auth-session");
+    cloud.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      const type = isPlainObject(data) ? data.type : data;
+      if (type !== "signed_out" && type !== "changed" && type !== "signing_out") return;
+      cloudChange = type;
+      try {
+        if (type !== "changed") storage.set(optOutKey, "1");
+      } catch {
+        // fail-open: storage restrictions must not prevent a session check.
+      }
+      recheck();
+    });
     channel = new BroadcastChannel("od:session");
     channel.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
       if (
@@ -87,6 +121,8 @@ export function studioSession(
   }
 
   function announce(reason: Reason) {
+    const notify = cloud?.postMessage.bind(cloud);
+    notify?.(reason === "logout" ? { type: "signed_out", confirmedAtMs: Date.now() } : "changed");
     const send = channel?.postMessage.bind(channel);
     send?.({ type: "od-session-changed", source: "studio", reason });
   }
@@ -249,11 +285,20 @@ export function studioSession(
         pair === "motion_signed_out"
       );
     },
-    beginLogout(owner?: string) {
+    beginLogout(owner: string | undefined, retry: boolean, key: string) {
       operation = new AbortController();
+      try {
+        storage.set(key, "1");
+        if (!retry) clearLogoutTarget(storage);
+        const notify = cloud?.postMessage.bind(cloud);
+        notify?.({ type: "signing_out" });
+      } catch {
+        // fail-open: the in-page lock still stops automatic login.
+      }
       if (app === studioGame.studio && !logoutOwner && owner) setLogoutOwner(owner);
     },
-    logout: () => logoutProducts(operation?.signal),
+    logout: (owner?: string) =>
+      operation ? logoutStudio(logoutOwner ?? owner, storage, operation.signal) : null,
     logoutPending: () => Boolean(operation || logoutOwner || motionPending?.()),
     endLogout() {
       const interrupted = operation?.signal.aborted;
@@ -270,7 +315,11 @@ export function studioSession(
     markLogin,
     completed,
     cancel: () => storage.remove(loginKey, "session"),
-    dispose: () => channel?.close(),
+    dispose() {
+      channel?.close();
+      cloud?.close();
+      operation?.abort();
+    },
   };
 }
 
@@ -281,15 +330,4 @@ function readOwner(storage: ShellStorage) {
     // fail-open: storage restrictions must not prevent session verification.
     return null;
   }
-}
-
-async function logoutProducts(signal?: AbortSignal) {
-  let failed = false;
-  for (const url of [studioGame.services.auth + "/logout", studioMotion.serviceBase + "/logout"]) {
-    if (signal?.aborted) return null;
-    const response = await requestService(url, { method: "POST", ...(signal && { signal }) });
-    const body = await readResponse(response);
-    if (response?.status !== 200 || !isPlainObject(body) || body.ok !== true) failed = true;
-  }
-  return failed ? null : Response.json({ ok: true });
 }

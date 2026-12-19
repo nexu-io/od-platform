@@ -192,7 +192,7 @@ export function createMountedSession(
       storage.set(shellOptOut, "1");
       storage.remove(explicit, "session");
     });
-    return { raw, generation };
+    return { raw, generation, owner: identity };
   }
 
   async function finishLogout(

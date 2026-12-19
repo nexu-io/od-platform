@@ -371,6 +371,7 @@
     "Workspace switched": "ワークスペースを切り替えました",
     "Workspaces": "ワークスペース",
     "You are on the latest version": "最新バージョンを使用しています",
+    "You may still be signed in on the main site. Please retry signing out.": "メインサイトではログイン状態が続いている可能性があります。もう一度ログアウトしてください。",
     "Your OpenDesign account": "OpenDesign アカウント",
     "Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.": "現在の OpenDesign ワークスペースには利用可能な画像・動画・音声モデルがありません。Plus にアップグレードしてマルチモーダル生成を有効にし、モデルを同期してください。",
     "Your browser’s Do Not Track setting blocks usage data sharing.": "ブラウザーの Do Not Track 設定により、利用データの共有がブロックされています。",
