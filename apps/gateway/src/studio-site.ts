@@ -110,7 +110,8 @@ function assetResponse(path: string, response: Response) {
 
 function gameAuth(path: string, method: string) {
   if (method === "GET" && path === gameUpgrade) return "upgrade";
-  if (method === "POST" && path === "/auth/one-tap/challenge") return "challenge";
+  if (method === "POST" && /^\/auth\/one-tap(?:\/(?:challenge|cancel|finish))?$/u.test(path))
+    return "one-tap";
   if (
     (method === "GET" &&
       (path === gameSync ||
