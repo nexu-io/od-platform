@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { text } from "node:stream/consumers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -229,6 +229,9 @@ it("rejects direct clients, mismatched routes and forged hops before reaching Op
     "/",
     "/studios/game",
     "/studio/../api",
+    "/studio//auth/callback",
+    "/studio/auth//callback",
+    "/studio/%61uth/%2fcallback",
     "/studio/%2e%2e/auth",
     "/studio/api/files/nested%2F..%2Fsecret",
     "/studio/%252e%252e/escape",
@@ -354,3 +357,94 @@ it("preserves encoded project file writes and reads on the original request targ
     }
   }
 });
+
+function navigation(path: string) {
+  return {
+    ...router(path),
+    "sec-fetch-dest": "document",
+    "sec-fetch-mode": "navigate",
+  };
+}
+
+it.each([
+  "/studio/auth/callback",
+  "/studio/auth/legacy-handoff/start",
+  "/studio/auth/legacy-handoff/complete",
+  "/studio/%61uth/callback",
+  "/studio/a%75%74h/legacy-handoff/complete",
+  "/studio/%61%75%74%68/%63allback",
+])("does not replay a slow Studio auth navigation to %s", async (path) => {
+  const target = path + "?state=fixture%2F1";
+  const pending = Promise.withResolvers<ServerResponse>();
+  const paths: string[] = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    using gateway = await productionFixture(
+      flags,
+      options,
+      (req, response) => {
+        paths.push(req.url!);
+        if (paths.length === 1) pending.resolve(response);
+        else response.writeHead(409).end();
+      },
+      chain,
+    );
+    const result = gateway.read(target, navigation(target));
+    const upstream = await pending.promise;
+    vi.advanceTimersByTime(6100);
+    upstream.writeHead(302, { location: "/studio/" }).end();
+    expect((await result).status).toBe(302);
+    expect(paths).toEqual([target]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not replay encoded auth on a reset of a reused connection", async () => {
+  const sockets = new Set();
+  const paths: string[] = [];
+  using gateway = await productionFixture(
+    flags,
+    options,
+    (req, res) => {
+      sockets.add(req.socket);
+      if (req.url === "/studio/") return res.end("warm");
+      paths.push(req.url!);
+      req.socket.destroy();
+    },
+    chain,
+  );
+  await gateway.read("/studio/", router("/studio/"));
+  const path = "/studio/%61uth/callback?code=fixture";
+  expect((await gateway.read(path, navigation(path))).status).toBe(502);
+  expect(paths).toEqual([path]);
+  expect(sockets.size).toBe(1);
+});
+
+it.each(["/studio/author", "/studio/Auth/callback", "/studio/%41uth/callback", "/studio/motion"])(
+  "retries a slow non-auth Studio navigation on a fresh socket at %s",
+  async (path) => {
+    const started = Promise.withResolvers<void>();
+    const sockets = new Set();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      using gateway = await productionFixture(
+        flags,
+        options,
+        (req, res) => {
+          sockets.add(req.socket);
+          if (sockets.size === 1) started.resolve();
+          else res.end("retried");
+        },
+        chain,
+      );
+      const result = gateway.read(path, navigation(path));
+      await started.promise;
+      vi.advanceTimersByTime(5000);
+      expect((await result).body).toBe("retried");
+      expect(sockets.size).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
