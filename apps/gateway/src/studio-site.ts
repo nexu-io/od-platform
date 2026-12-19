@@ -354,6 +354,7 @@ async function originalSite(
         studioRoot,
         url.pathname === "/auth/logout",
         false,
+        studioGame.services.auth,
       );
     if (within(url.pathname, handoff)) copyHandoffCookie(original, response.headers);
     return response;
@@ -512,7 +513,9 @@ export function studioHandler(
     if (!jar) return failure(400);
     const state =
       target === "site" && within(selected.path, handoff) && handoffCookie(request.headers);
-    const forwarded = [jar.all, state].filter(Boolean).join("; ");
+    const cookies =
+      target === MOTION_PRODUCT || within(selected.path, "/auth") ? jar.all : jar.session;
+    const forwarded = [cookies, state].filter(Boolean).join("; ");
     if (forwarded) request.headers.set("cookie", forwarded);
     else request.headers.delete("cookie");
     return client.run(ip, async () => {

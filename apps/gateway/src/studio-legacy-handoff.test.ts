@@ -631,3 +631,46 @@ it("narrows the hand-off state cookie and keeps it off every other route", async
   });
   expect(send.mock.lastCall![0].headers.get("cookie")).toBe("om_session=g");
 });
+
+it("retires broad Game transactions while keeping the session and its intent together", async () => {
+  enable();
+  const send = vi.fn<(request: Request) => Promise<Response>>();
+  using fixture = await productionFixture(flags, siteOptions(send));
+  const auth = studioGame.services.auth;
+  const path = auth + "/login";
+  const transactions = [
+    "om_oidc_silent_0123456789abcdef",
+    "om_oidc_tx",
+    "om_auth_attr",
+    "om_desktop_oidc_ctx",
+  ];
+  const sessions = ["om_oidc_intent", "om_session", "om_sso_session_" + "a".repeat(32)];
+  const flagsOnly = "; Secure; HttpOnly; SameSite=Lax; Path=";
+  for (const value of ["new; Max-Age=120", "renew; Max-Age=90", "; Max-Age=0"]) {
+    const response = new Headers();
+    for (const name of [...sessions, ...transactions, "om_legacy_handoff"])
+      response.append("set-cookie", name + "=" + value + "; Path=/; Domain=example.com");
+    send.mockResolvedValueOnce(new Response(null, { headers: response }));
+    const reply = await fixture.read(path, {
+      ...headers(path),
+      ...navigation,
+      "sec-fetch-site": "same-origin",
+      cookie: "om_oidc_tx=old; om_session=active",
+    });
+    expect(reply.headers["set-cookie"]).toEqual([
+      ...sessions.map((name) => name + "=" + value + flagsOnly + "/studio"),
+      ...transactions.flatMap((name) => [
+        name + "=; Max-Age=0" + flagsOnly + "/studio",
+        name + "=" + value + flagsOnly + auth,
+      ]),
+    ]);
+  }
+  const ambiguous = await fixture.read(path, {
+    ...headers(path),
+    ...navigation,
+    "sec-fetch-site": "same-origin",
+    cookie: "om_oidc_tx=new; om_oidc_tx=old",
+  });
+  expect(ambiguous.status).toBe(400);
+  expect(send).toHaveBeenCalledTimes(3);
+});
