@@ -787,7 +787,7 @@ const ticketPath = "/api/auth/one-tap/handoff?ticket=fixture";
 const amrOrigin = "https://amr-api.open-design.ai";
 
 it("routes only same-origin GETs to the two Game AMR endpoints and isolates cookies", async () => {
-  enable();
+  enable({ gameAmrSync: true });
   const send = vi.fn<(request: Request) => Promise<Response>>();
   using fixture = await productionFixture(flags, siteOptions(send));
   for (const path of [sync, complete]) {
@@ -837,7 +837,7 @@ it("routes only same-origin GETs to the two Game AMR endpoints and isolates cook
 });
 
 it("blocks other AMR redirects without reflecting tickets, bodies or cookies", async () => {
-  enable();
+  enable({ gameAmrSync: true });
   using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const send = vi.fn<(request: Request) => Promise<Response>>();
   using fixture = await productionFixture(flags, siteOptions(send));
@@ -915,7 +915,11 @@ it.each(
     expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'self'");
     expect(response.headers["set-cookie"]).toBeUndefined();
     expect(response.body).not.toContain("login_required");
-    expect((await fixture.read(path, { ...frame, "sec-fetch-dest": "document" })).status).toBe(403);
+    const document = await fixture.read(path, { ...frame, "sec-fetch-dest": "document" });
+    expect(document.status).toBe(302);
+    expect(document.headers.location).toBe(app.home + "?od_studio_resume=silent#");
+    expect(document.headers["cache-control"]).toContain("no-store");
+    expect(document.headers["set-cookie"]).toBeUndefined();
     expect((await fixture.read(path, { ...frame, origin: "https://foreign.example" })).status).toBe(
       403,
     );
@@ -924,7 +928,7 @@ it.each(
 );
 
 it("keeps a stricter upstream frame denial on Game completion", async () => {
-  enable();
+  enable({ gameAmrSync: true });
   using fixture = await productionFixture(
     flags,
     siteOptions(async () => new Response("", { headers: { "x-frame-options": "DENY" } })),
@@ -1222,4 +1226,21 @@ it("restricts anonymous template redirects to Studio storage and preserves signe
   send.mockResolvedValueOnce(identity());
   expect((await fixture.read(poster, { ...headers(poster), cookie })).status).toBe(302);
   expect(send.mock.lastCall![0].headers.get("cookie")).toBe("omm_session=motion");
+});
+
+it("skips unregistered Game sync without forwarding cookies or probing the upstream", async () => {
+  enable({ gameAmrSync: "true" });
+  expect(readProductionSite).toThrow("Invalid OD_STUDIO_SITE");
+  enable();
+  const send = vi.fn<(request: Request) => Promise<Response>>();
+  using fixture = await productionFixture(flags, siteOptions(send));
+  const redirect = await fixture.read(sync, { ...headers(sync), cookie });
+  expect(redirect.status).toBe(302);
+  expect(redirect.headers.location).toBe(complete + "?result=skipped");
+  const path = redirect.headers.location!;
+  const page = await fixture.read(path, headers(path));
+  expect(page.status).toBe(200);
+  expect(page.headers["x-frame-options"]).toBe("SAMEORIGIN");
+  expect(page.headers["cache-control"]).toContain("no-store");
+  expect(send).not.toHaveBeenCalled();
 });

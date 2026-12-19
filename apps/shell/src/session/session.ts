@@ -7,7 +7,7 @@ import type {
 } from "@opendesignai/contracts";
 import { flushSync } from "react-dom";
 import { desktopLogin } from "../desktop/login.ts";
-import { accountState, sessionApi } from "./api.ts";
+import { accountState, sessionApi, optional } from "./api.ts";
 import { shellApi, motionMount } from "../../../../registry/shell-mount.ts";
 import { createMountedSession } from "./mounted-session.ts";
 import { oneTapAttribution } from "./attribution.ts";
@@ -30,15 +30,6 @@ import { studioSession } from "./studio-session.ts";
 const optOutKey = "auth.silent-opt-out";
 const suppressOnceKey = "auth.one-tap-suppress-once";
 const loginPendingKey = "auth.login-pending";
-
-function optional<T>(operation: () => T): T | undefined {
-  try {
-    return operation();
-  } catch {
-    // fail-open: best-effort storage work must not interrupt account transitions.
-    return undefined;
-  }
-}
 
 export const sessionUnavailableMessage =
   "Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.";
@@ -281,18 +272,23 @@ export function createSession(options: SessionOptions) {
         return accountState("unavailable").account;
       }
       if (recheck?.retain(view, next, refresh === "revalidate")) return next.account;
+      const initialCheck =
+        initial || (!fromPeer && refresh !== "revalidate" && view.account.state === "unavailable");
+      const auto = studio && initialCheck && !suppressOneTap && !optedOut();
+      if (auto) {
+        const result = await studio.resume(next, signal, optedOut);
+        if (signal.aborted || result === "redirect") return view.account;
+        if (result === "retry") next = accountState("unavailable");
+      }
       let localChange = change;
       if (
-        (studio
-          ? initial ||
-            (!fromPeer && refresh !== "revalidate" && view.account.state === "unavailable")
-          : !mounted && initial && offerLogin) &&
+        (studio ? auto : !mounted && initial && offerLogin) &&
         next.account.state === "signed-out" &&
         read?.controller === controller
       ) {
         const generation = intentGeneration(storage)?.id;
         const silent = studio
-          ? !optedOut() && !suppressOneTap && (optional(() => studio.begin(signal)) ?? "retry")
+          ? (optional(() => studio.begin(signal)) ?? "retry")
           : trySilent(signal, true);
         if (silent === "redirect") return view.account;
         if (silent === "retry") next = accountState("unavailable");

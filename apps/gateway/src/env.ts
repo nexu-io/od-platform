@@ -742,7 +742,7 @@ function readStudioSite(test: boolean, value = process.env.OD_STUDIO_SITE) {
     throw invalid;
   }
   if (!isRecord(config)) throw invalid;
-  const { origin, publicOrigin, proxyChain, callbacks = {} } = config;
+  const { origin, publicOrigin, proxyChain, callbacks = {}, gameAmrSync = false } = config;
   if (
     typeof publicOrigin !== "string" ||
     (test ? !studioTestOrigin(publicOrigin) : publicOrigin !== studioOrigin)
@@ -761,9 +761,10 @@ function readStudioSite(test: boolean, value = process.env.OD_STUDIO_SITE) {
         publicOrigin === "https://" + process.env.OD_TEST_SITE_HOST)) ||
     (!test && (origin.endsWith(".powerformer.net") || origin.endsWith(".pages.dev"))) ||
     typeof proxyChain !== "string" ||
+    typeof gameAmrSync !== "boolean" ||
     !isRecord(callbacks) ||
     Object.keys(config).some(
-      (key) => !["origin", "publicOrigin", "proxyChain", "callbacks"].includes(key),
+      (key) => !["origin", "publicOrigin", "proxyChain", "callbacks", "gameAmrSync"].includes(key),
     ) ||
     Object.keys(callbacks).some((key) => !studioApps.some((app) => app === key))
   )
@@ -786,6 +787,7 @@ function readStudioSite(test: boolean, value = process.env.OD_STUDIO_SITE) {
   return {
     publicOrigin,
     host: new URL(origin).host,
+    ...(gameAmrSync && { gameAmrSync }),
     trusted: chain.map((ranges) => proxyRanges("OD_STUDIO_SITE", ranges)),
     redirects,
   };

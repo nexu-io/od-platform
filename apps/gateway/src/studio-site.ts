@@ -283,6 +283,20 @@ function validSource(
   return productionIp(request, studio.trusted, site.test ? site.testTarget : undefined);
 }
 
+function completion(location?: string) {
+  return new Response(location ? null : "<!doctype html>", {
+    status: location ? 302 : 200,
+    headers: {
+      ...(location && { location }),
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": framePolicy,
+      "x-frame-options": "SAMEORIGIN",
+      "referrer-policy": "no-referrer",
+      "cache-control": "private, no-store",
+    },
+  });
+}
+
 function loginTarget(url: URL, base: string) {
   const values = url.searchParams.getAll("returnTo");
   const back = values[0];
@@ -454,6 +468,16 @@ export function studioHandler(
       return failure(404);
     const cross = c.req.header("origin");
     const source = c.req.header("sec-fetch-site");
+    if (
+      path === auth + "/silent-complete" &&
+      c.req.method === "GET" &&
+      cross === undefined &&
+      c.req.header("sec-fetch-mode") === "navigate" &&
+      c.req.header("sec-fetch-dest") === "document"
+    ) {
+      const home = target === MOTION_PRODUCT ? studioMotion.home : studioGame.home;
+      return completion(home + "?od_studio_resume=silent#");
+    }
     // Chromium retains the IdP's fetch site through the callback. End the frame without forwarding credentials.
     if (
       path === auth + "/silent-complete" &&
@@ -463,15 +487,7 @@ export function studioHandler(
       c.req.header("sec-fetch-mode") === "navigate" &&
       c.req.header("sec-fetch-dest") === "iframe"
     )
-      return new Response("<!doctype html>", {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "content-security-policy": framePolicy,
-          "x-frame-options": "SAMEORIGIN",
-          "referrer-policy": "no-referrer",
-          "cache-control": "private, no-store",
-        },
-      });
+      return completion();
     const write = !["GET", "HEAD"].includes(c.req.method);
     if (
       ((write || cross !== undefined) && cross !== studio.publicOrigin) ||
@@ -484,6 +500,11 @@ export function studioHandler(
         ))
     )
       return failure(403);
+    if (target === "site" && !studio.gameAmrSync) {
+      if (selected.path === gameSync)
+        return completion(studioGame.serviceBase + gameComplete + "?result=skipped");
+      if (selected.path === gameComplete) return completion();
+    }
     const url = new URL(raw, origin);
     if (selected.alias) {
       return new Response(null, {

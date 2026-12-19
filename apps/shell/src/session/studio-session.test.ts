@@ -169,42 +169,91 @@ it.each(apps)("uses only the bound $studio login and exact same-origin completio
   expect(login.searchParams.get("returnTo")).toBe(f.path);
 });
 
-it.each([studioMotion])(
-  "limits $studio handoff to one per tab per ten minutes and consumes no_session once",
+it.each(apps)(
+  "uses Game handoff once per tab, then top-level silent $studio login and restores a project",
   async (app) => {
     vi.useFakeTimers();
     const f = fixture(app);
-    async function visit() {
+    const path = app.home + "editor/demo?tab=a%2Bb#project/42";
+    const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
+    async function visit(url: string) {
+      history.replaceState(null, "", url);
       const session = f.open();
-      const first = session.getAccount();
+      const checking = session.getAccount();
       await vi.advanceTimersByTimeAsync(5001);
-      await first;
+      await checking;
       session.dispose();
     }
-    await visit();
+    await visit(path);
+    const back = app.home + "?od_studio_resume=legacy";
     const target =
-      app.services.auth + "/legacy-handoff/start?" + new URLSearchParams({ returnTo: f.path });
+      studioGame.services.auth + "/legacy-handoff/start?" + new URLSearchParams({ returnTo: back });
     expect(f.assigned).toEqual([target]);
-    await visit();
-    expect(f.assigned).toHaveLength(1);
-    const back = f.path.replace("#", "&error=no_session#");
-    history.replaceState(null, "", back);
-    await visit();
+    await visit(back);
     expect(f.assigned).toHaveLength(2);
     const login = new URL(f.assigned[1]!, location.origin);
     expect(login.pathname).toBe(app.services.auth + "/login");
-    expect(login.searchParams.has("prompt")).toBe(false);
-    expect(login.searchParams.get("returnTo")).toBe(f.path);
-    history.replaceState(null, "", back);
-    await visit();
+    expect(login.searchParams.get("prompt")).toBe("none");
+    expect(login.searchParams.get("returnTo")).toBe(app.services.auth + "/silent-complete");
+    expect(f.frames).toHaveLength(1);
+    await visit(app.home + "?od_studio_resume=silent");
+    expect(replace).toHaveBeenCalledWith(location.origin + path);
+    expect(f.storage.get("auth.studio-handoff", "session")).toBeNull();
+    await visit(path);
     expect(f.assigned).toHaveLength(2);
-    history.replaceState(null, "", f.path);
     vi.advanceTimersByTime(600000);
-    await visit();
+    await visit(path);
     expect(f.assigned.at(-1)).toBe(target);
   },
 );
-
+it("rechecks the Game session on a Motion return and retries network failures in place", async () => {
+  vi.useFakeTimers();
+  const f = fixture(studioMotion);
+  history.replaceState(null, "", studioMotion.home + "editor?x=1#project/7");
+  const first = f.open();
+  await tick();
+  land(f.frames[0]!, required);
+  await tick();
+  expect(f.frames).toHaveLength(1);
+  expect(f.assigned[0]).toContain(studioGame.services.auth + "/legacy-handoff/start?");
+  first.dispose();
+  history.replaceState(null, "", studioMotion.home + "?od_studio_resume=legacy");
+  f.fail(gameMe);
+  const back = f.open();
+  expect((await back.getAccount()).state).toBe("unavailable");
+  expect(f.assigned).toHaveLength(1);
+  f.fail("");
+  f.peer("alice", "app-alice");
+  await back.getAccount(true);
+  expect(f.assigned[1]).toContain("prompt=none");
+  back.dispose();
+  history.replaceState(null, "", studioMotion.home + "?od_studio_resume=silent");
+  const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
+  f.user("bob");
+  const mismatch = f.open();
+  expect((await mismatch.getAccount()).state).toBe("unavailable");
+  expect(replace).not.toHaveBeenCalled();
+  f.user("alice");
+  await mismatch.getAccount(true);
+  expect(replace).toHaveBeenCalledWith(
+    location.origin + studioMotion.home + "editor?x=1#project/7",
+  );
+});
+it("keeps a successful Game draft carry intact and skips a second login", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const path = studioGame.home + "editor/demo";
+  history.replaceState(null, "", path + "#project/7");
+  const first = f.open();
+  await tick(5001);
+  first.dispose();
+  history.replaceState(null, "", studioGame.home + "?od_studio_resume=legacy#draft-carry");
+  const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
+  f.user("alice");
+  await f.open().getAccount();
+  expect(replace).toHaveBeenCalledWith(location.origin + path + "#draft-carry");
+  expect(f.assigned).toHaveLength(1);
+});
 it("does not navigate on a failed probe, storage failure or non-session handoff error", async () => {
   vi.useFakeTimers();
   const f = fixture();
@@ -1044,6 +1093,9 @@ it("treats a readable same-origin sync 404 as skipped and removes both frames", 
   expect(f.frames).toHaveLength(2);
   for (const frame of f.frames) expect(frame.remove).toHaveBeenCalledOnce();
   expect(f.assigned).toEqual([]);
+  expect(f.session.requestSignIn()).toBe(true);
+  expect(f.assigned[0]).toContain(studioMotion.services.auth + "/login?");
+  expect(f.assigned[0]).not.toContain("prompt=none");
 });
 
 it("retries once after a cross-origin SecurityError and removes the retry at ten seconds", async () => {
