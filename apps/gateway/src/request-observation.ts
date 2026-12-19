@@ -58,7 +58,7 @@ type CaptureTrafficGate = (
   eligible: boolean,
 ) => Promise<SyntheticGate>;
 type TrafficSink = Pick<ReturnType<typeof createTrafficDrillStore>, "record">;
-export const completionLog = createCompletionLog(process.stdout, !!observationEnv);
+export const completionLog = createCompletionLog(process.stdout);
 const pending = new Map<ServerResponse, RequestFacts>();
 const pendingPublications = new Set<() => void>();
 const noMatch = matchedRoute("");
@@ -173,17 +173,19 @@ export function beginSiteRequest(request?: IncomingMessage, response?: ServerRes
     ) {
       if (facts || (!detailed && !observation)) return;
       const fields = observation?.fields(detailed);
+      const line = JSON.stringify({
+        event: "game_forward",
+        backend: observation ? GAME_PRODUCT : "gateway",
+        ...(detailed && { request_id: requestId, ...ids, edge_ids_verified: false, status }),
+        upstream_status: reply?.statusCode ?? null,
+        duration_ms: performance.now() - started,
+        request_started_at: new Date(startedAt).toISOString(),
+        timestamp: new Date().toISOString(),
+        ...fields,
+      });
+      if (!detailed) return console.log(line);
       completionLog.write(
-        JSON.stringify({
-          event: "game_forward",
-          backend: observation ? GAME_PRODUCT : "gateway",
-          ...(detailed && { request_id: requestId, ...ids, edge_ids_verified: false, status }),
-          upstream_status: reply?.statusCode ?? null,
-          duration_ms: performance.now() - started,
-          request_started_at: new Date(startedAt).toISOString(),
-          timestamp: new Date().toISOString(),
-          ...fields,
-        }),
+        line,
         status === null || status >= 400 || !!observation?.retried || !!fields?.termination_reason,
       );
     },

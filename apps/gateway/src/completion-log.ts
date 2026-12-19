@@ -2,7 +2,7 @@ import type { Writable } from "node:stream";
 
 const reserveBytes = 64 * 1024;
 
-export function createCompletionLog(output: Writable, summarize: boolean) {
+export function createCompletionLog(output: Writable) {
   const priorityQueue: Buffer[] = [];
   let queuedBytes = 0;
   let blocked = false;
@@ -31,7 +31,7 @@ export function createCompletionLog(output: Writable, summarize: boolean) {
       send(line);
       if (blocked) return;
     }
-    if (summarize && (cycle.regular || cycle.priority)) {
+    if (cycle.regular || cycle.priority) {
       const summary = JSON.stringify({
         event: "completion_logs_dropped",
         timestamp: new Date().toISOString(),

@@ -171,9 +171,14 @@ Use these fields together. A null `upstream_status` and the legacy `error_origin
 alone cannot identify which peer closed first. Upgrade logging covers the handshake
 only.
 
-When stdout signals backpressure, the gateway stops submitting completion lines
-until drain. It drops subsequent ordinary completions and reserves 64 KiB for
-errors, interruptions and retries, counting UTF-8 bytes including newlines.
+With observation disabled, the gateway keeps writing every original forward log
+through `console.log` even under backpressure. A stalled reader can still cause
+unbounded accumulation in that mode.
+
+With observation enabled, the gateway stops submitting completion lines when
+stdout signals backpressure and resumes on drain. It drops subsequent ordinary
+completions and reserves 64 KiB for errors, interruptions and retries, counting
+UTF-8 bytes including newlines.
 Requests do not wait for drain. The metrics endpoint reports stdout plus reserved
 bytes in `od_http_completion_log_queue_bytes` and cumulative drops by priority in
 `od_http_completion_log_dropped_total`. When observation is enabled, a
