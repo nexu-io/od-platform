@@ -217,6 +217,8 @@ it.each([
 });
 
 const changes = {
+  schema: 2,
+  digest: "sha256:" + "0".repeat(64),
   platform: "b".repeat(40),
   hostSha256: "0".repeat(64),
   hostFingerprint: "1".repeat(64),
@@ -228,7 +230,7 @@ for (const [key, value] of Object.entries(changes)) {
   it.each(["missing", "changed"])("rejects %s " + key + " at receipt comparison", (mode) => {
     const result = simulate("", { ...expected, [key]: mode === "missing" ? undefined : value });
     expect(result.computed).toEqual(expected);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(1);
     expect(result.output).toBe("");
   });
 }

@@ -51,6 +51,11 @@ async function orbitRequest(url: string, init: { headers: Record<string, string>
   return data;
 }
 
+function stopRegistration(message: string): never {
+  console.error("::error::" + message);
+  throw new Error(message);
+}
+
 export async function registerProductionHost(
   args: string[],
   access: { reader: string; sponsor: string; build: string },
@@ -156,14 +161,21 @@ export async function registerProductionHost(
   await Promise.all(apps.map(verifyTargets));
   const found = matches[apps.indexOf(appId)];
   if (found) return found;
-  const result = await request("https://orbit.powerformer.com/api/automation/v1/releases", {
-    headers: {
-      Authorization: "Bearer " + access.build,
-      "Idempotency-Key": buildId + ":" + appId,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ appId, sourceRef, sourceSha, buildId, buildUrl, artifact }),
-  });
+  let result;
+  try {
+    result = await request("https://orbit.powerformer.com/api/automation/v1/releases", {
+      headers: {
+        Authorization: "Bearer " + access.build,
+        "Idempotency-Key": buildId + ":" + appId,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ appId, sourceRef, sourceSha, buildId, buildUrl, artifact }),
+    });
+  } catch {
+    stopRegistration(
+      `STOP. Registration outcome unknown for ${appId}, build ${buildId}, digest ${digest}. Use read-only Orbit access to check whether the release exists before deciding whether to retry.`,
+    );
+  }
   const checks = await Promise.all(
     apps.flatMap((app) => [
       verifyTargets(app).catch(() => `Cannot confirm autoDeploy off for all targets of ${app}`),
@@ -178,9 +190,9 @@ export async function registerProductionHost(
   }
   const failures = checks.filter(Boolean).join(". ");
   if (!release || failures) {
-    const message = `STOP after registration POST for ${appId} (${release ?? buildId}). ${failures}. Inspect Orbit before retrying.`;
-    console.error("::error::" + message);
-    throw new Error(message);
+    stopRegistration(
+      `STOP after registration POST for ${appId} (${release ?? buildId}). ${failures}. Inspect Orbit before retrying.`,
+    );
   }
   return release;
 }
