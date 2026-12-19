@@ -660,6 +660,121 @@ it("accepts the shared cross-zone Worker address only on the verified sm Studio 
   expect((await read("/motion", { host: new URL(studioLegacyTestOrigin).host })).status).toBe(400);
 });
 
+const smGamePreview = "https://preview-opengame-sm.open-design.powerformer.net";
+
+it("serves the sm Game preview origin declared by its runtime and rejects Cover responses", async () => {
+  const gateway = new URL(studioTestGateway).host;
+  vi.stubEnv("OD_TEST_SITE_HOST", gateway);
+  vi.stubEnv("OD_STUDIO_SITE", JSON.stringify(config));
+  using dir = tempDirectory("sm-game-preview-");
+  const { input } = await rehearsalOptions(dir.path, targets.sm);
+  const send = vi.fn<(request: Request) => Promise<Response>>();
+  using fixture = await productionFixture(bothMounts, { ...input, fetch: send });
+  const read = (path: string) => fixture.read(path, smHeaders(path));
+  const runtime = studioGame.serviceBase + "/games/runtime-config";
+  const data = { previewOrigin: smGamePreview, publishMarket: "global" };
+  send.mockResolvedValueOnce(Response.json(data));
+  const configResponse = await read(runtime);
+  expect(configResponse.status).toBe(200);
+  expect(JSON.parse(configResponse.body)).toEqual(data);
+  expect(send.mock.lastCall![0].url).toBe(targets.sm.service + "/cloud-api/games/runtime-config");
+  const page = await fixture.read(studioGame.home, {
+    ...smHeaders(studioGame.home),
+    accept: "text/html",
+  });
+  expect(page.body).toContain('name="openmotion-preview-origin" content="' + smGamePreview + '"');
+  expect(page.headers["content-security-policy-report-only"]).toContain(
+    "frame-src " + smGamePreview,
+  );
+  expect(page.body).not.toContain(overlay.preview);
+  send.mockResolvedValueOnce(Response.json({ previewOrigin: overlay.preview }));
+  expect((await read(runtime)).status).toBe(502);
+});
+
+function smHeaders(path: string) {
+  return {
+    host: new URL(studioTestGateway).host,
+    "x-forwarded-host": new URL(studioPreview).host,
+    "x-forwarded-proto": "https",
+    "x-original-uri": path,
+    "sec-fetch-site": "same-origin",
+    origin: studioPreview,
+    accept: "application/json",
+  };
+}
+
+it("forwards only the sm Studio agent reads and same-origin tracking POST to OpenGame", async () => {
+  vi.stubEnv("OD_TEST_SITE_HOST", new URL(studioTestGateway).host);
+  vi.stubEnv("OD_STUDIO_SITE", JSON.stringify(config));
+  using dir = tempDirectory("sm-agent-");
+  const { input } = await rehearsalOptions(dir.path, targets.sm);
+  const send = vi.fn<(request: Request) => Promise<Response>>(async (request) =>
+    Response.json(
+      { ok: true },
+      {
+        status: request.method === "POST" ? 202 : 200,
+        headers: { "set-cookie": "om_session=unexpected" },
+      },
+    ),
+  );
+  using fixture = await productionFixture(bothMounts, { ...input, fetch: send });
+  const base = "/studio/_api/site";
+  const tracking = base + "/motion-api/tracking";
+  for (const local of [
+    "/cloud-api/agent-runtimes",
+    "/motion-api/github-stars",
+    "/motion-api/design/catalog/templates?scenario=slides&limit=1",
+    "/motion-api/tracking",
+  ]) {
+    const path = base + local;
+    const result = await fixture.read(path, smHeaders(path));
+    expect(result.status).toBe(200);
+    expect(result.headers["set-cookie"]).toBeUndefined();
+    const sent = send.mock.lastCall![0];
+    expect(sent.url).toBe(targets.sm.service + local);
+    expect(sent.method).toBe("GET");
+    expect(sent.headers.get("x-od-public-origin")).toBe(studioPreview);
+  }
+  const beacon = JSON.stringify({ events: [] });
+  const headers = {
+    ...smHeaders(tracking),
+    "content-type": "application/json",
+    cookie: documentHeaders.cookie,
+    authorization: documentHeaders.authorization,
+  };
+  const req = fixture.start(tracking, headers, "POST");
+  const received = once(req, "response");
+  req.end(beacon);
+  const [result] = (await received) as [IncomingMessage];
+  result.resume();
+  expect(result.statusCode).toBe(202);
+  expect(result.headers["set-cookie"]).toBeUndefined();
+  const posted = send.mock.lastCall![0];
+  expect(posted.url).toBe(targets.sm.service + "/motion-api/tracking");
+  expect(posted.headers.get("cookie")).toBe("om_session=game");
+  expect(posted.headers.has("authorization")).toBe(false);
+  expect(posted.headers.get("origin")).toBe(studioPreview);
+  expect(posted.headers.get("sec-fetch-site")).toBe("same-origin");
+  expect(await posted.text()).toBe(beacon);
+  send.mockClear();
+  for (const [local, method] of [
+    ["/cloud-api/agent-runtimes", "POST"],
+    ["/motion-api/github-stars", "POST"],
+    ["/motion-api/design/catalog/templates", "POST"],
+    ["/motion-api/design/catalog/templates/example", "GET"],
+    ["/motion-api/tracking/webmcp", "POST"],
+    ["/motion-api/tracking", "PUT"],
+    ["/motion-api/tracking/", "GET"],
+  ] as const) {
+    const path = base + local;
+    expect((await fixture.read(path, smHeaders(path), method)).status).toBe(404);
+  }
+  for (const extra of [{ origin: studioOrigin }, { "sec-fetch-site": "cross-site" }]) {
+    expect((await fixture.read(tracking, { ...headers, ...extra }, "POST")).status).toBe(403);
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
 it.each([
   [studioPreview, studioTestGateway, targets.sm],
   [studioLegacyTestOrigin, overlay.origin, targets.cover],

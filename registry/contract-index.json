@@ -242,7 +242,7 @@
         "registry/production-services.json": "b022fd430e89d698d1496216e2a58b144b1f35501065ea365c5795ed5bd6d7b0",
         "registry/production-site.ts": "839e5cd66f31fdbd975052ad84f990af5b12ecca1b3f80e4b5c7fc5fa1262556",
         "registry/redirects.json": "d113fa53ae12e1fc609cb0243f546ba7b34f5f65924b1a9541a6a9ed563abffd",
-        "registry/rehearsal-targets.json": "8dc857ee12346765c63875a634a1018de44db4db8030b9d11fe724848732f090",
+        "registry/rehearsal-targets.json": "ecdf544eb69470d8f9e4aac5ad28a30945079cea7d2eb674317634614aa9267e",
         "registry/release.ts": "3338cab9ed5e7d1726b7e98b3752115768d231d45ad17cc3fdb3a40c21deac57",
         "registry/sections.ts": "b6a2c6d8b8e9d647ff3ab902c247bd4a37b13e0437acca3d93670bad0779b89a",
         "registry/service-endpoint.ts": "46cce1764189d900eeaab3b17cecdb90941f5abe35c8a2ca54a8adde8ac6f2de",

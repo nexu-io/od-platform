@@ -74,6 +74,10 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
   product library methods in `siteProducts` (list, create, import, update
   and delete under `/motion-api/products`). Send other writes and billing
   requests through the mounted Game API with its ownership checks.
+  On sm Test, the site adapter also forwards GET requests for
+  `/cloud-api/agent-runtimes`, `/motion-api/github-stars`,
+  `/motion-api/design/catalog/templates` and `/motion-api/tracking` to OpenGame.
+  It accepts same-origin POST requests only on the tracking path among those four.
   The site adapter accepts session cookies from auth responses only.
 - Studio Motion allows confirmed signed-out visitors on the home page, in the
   template library (`?templates=1`) and on the assets sign-in page after silent
@@ -181,11 +185,12 @@ for downstream rate limits. This address cannot identify a particular Worker
 or visitor. The regular source, origin and session checks still apply.
 
 The `sm` registration in `registry/rehearsal-targets.json` binds the two service
-URLs, the Game storage and Motion preview origins, both pointer partitions and
+URLs, Game storage, both preview origins, both pointer partitions and
 the Test Orbit application ID. Both archive readers are required. The gateway
 refuses a mixed registry even with a mount disabled. The registration carries
 no authority to write pointers or register an image. The Cover listener keeps
-its existing registry and partitions.
+its existing registry and partitions. The sm Game runtime config, preview URLs,
+document metadata and frame policy use `https://preview-opengame-sm.open-design.powerformer.net`.
 
 When Studio is enabled for sm, only the legacy Game mount at
 `https://opengame-sm.open-design.powerformer.net/studios/game` publishes
