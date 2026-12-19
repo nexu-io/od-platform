@@ -36,7 +36,11 @@ function binding(
 
 const fixed = "ORBIT_OD_PLATFORM_GATEWAY_BUILD_TOKEN";
 const gateway = "gateway-release.yml";
+const host = "register-production-host.yml";
 const entries = [
+  binding(fixed, "Orbit", host, "register", "orbit-test", "register"),
+  binding("ORBIT_OD_COVER_BUILD_TOKEN", "Orbit", host, "register", "orbit-test", "register"),
+  binding("ORBIT_HOST_READER", "Orbit", host, "register", "orbit-test", "read-apps-and-releases"),
   binding(
     fixed,
     "Orbit",

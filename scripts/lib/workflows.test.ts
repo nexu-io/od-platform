@@ -181,7 +181,7 @@ it("exposes the archived digest only after a successful immutable asset upload",
   expect(upload).toContain("id: upload");
   expect(upload).toContain("if: steps.config.outputs.enabled == 'true'");
   expect(upload).toContain(
-    'node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST"\n          printf',
+    'node scripts/archive-gateway-assets.ts "$RUNNER_TEMP/gateway" "$DIGEST" "$READBACK"\n          printf',
   );
   expect(upload).toContain("archived_digest=%s");
 });

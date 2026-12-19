@@ -62,8 +62,8 @@ if (operation === "put-object") {
     sha256,
     inventory,
     calls: () => readFileSync(log, "utf8").trim().split("\n"),
-    run: (errors?: { GET_ERROR?: string; PUT_ERROR?: string }) =>
-      spawnSync(process.execPath, [script, image, release], {
+    run: (errors?: { GET_ERROR?: string; PUT_ERROR?: string }, readback = "") =>
+      spawnSync(process.execPath, [script, image, release, readback], {
         env: {
           PATH: `${root}:/usr/bin:/bin`,
           OD_ASSET_ARCHIVE_BUCKET: "fixture",
@@ -155,3 +155,19 @@ it.each(["AccessDenied", "ConditionalRequestConflict"])(
     expect(archive.calls()).toEqual([`put-object ${key}`]);
   },
 );
+
+it("reads back new assets and the exact release manifest for host registration", () => {
+  using dir = tempDirectory("gateway-readback-");
+  const archive = fixture(dir.path);
+  expect(archive.run({}, "--read-back").status).toBe(0);
+  expect(archive.calls()).toEqual([
+    `put-object ${key}`,
+    `get-object ${key}`,
+    `put-object ${manifestKey}`,
+    `get-object ${manifestKey}`,
+  ]);
+  using failed = tempDirectory("gateway-unreadable-");
+  const unreadable = fixture(failed.path);
+  expect(unreadable.run({ GET_ERROR: "1" }, "--read-back").status).toBe(1);
+  expect(existsSync(unreadable.manifest)).toBe(false);
+});
