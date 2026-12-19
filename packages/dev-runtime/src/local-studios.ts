@@ -3,6 +3,18 @@ import { rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { devRuntimeShellEnv } from "../../../scripts/lib/env.ts";
+
+function localStudioEnv(stage: string): NodeJS.ProcessEnv {
+  const { PATH, VITE_OD_DEV_RUNTIME } = devRuntimeShellEnv();
+  return {
+    PATH,
+    TMPDIR: tmpdir(),
+    OD_COMPOSE: join(stage, "products.json"),
+    OD_SYMBOLS_DIR: join(stage, "symbols"),
+    VITE_OD_DEV_RUNTIME,
+  };
+}
 
 export async function buildLocalStudios(
   parent: string,
@@ -23,12 +35,7 @@ export async function buildLocalStudios(
         ["--experimental-import-meta-resolve", script, resolve(parent), stage],
         {
           stdio: "inherit",
-          env: {
-            TMPDIR: tmpdir(),
-            OD_COMPOSE: join(stage, "products.json"),
-            OD_SYMBOLS_DIR: join(stage, "symbols"),
-            VITE_OD_DEV_RUNTIME: "1",
-          },
+          env: localStudioEnv(stage),
         },
       );
       const stop = () => child.kill();

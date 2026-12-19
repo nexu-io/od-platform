@@ -211,7 +211,7 @@
         "packages/dev-runtime/src/index.ts": "2df1115f2d1f29599aa507e32f36437015b35f3dcedc633109fd171744b2659c",
         "packages/dev-runtime/src/local-design.ts": "ef347740ada75c497bf0788402b98c9f168cfb94831dfd02a979a5e0a4677bd8",
         "packages/dev-runtime/src/local-studio-api.ts": "d947ec8d07b11f6a56b7e171e17ba26a83d1256628c0ea843647235ade69b188",
-        "packages/dev-runtime/src/local-studios.ts": "cbef95e03b8654ad65b1d05f1fcc28d354ecdea1e9af890300e6cb8dd7675ab8",
+        "packages/dev-runtime/src/local-studios.ts": "e0d4fd82fb04e63878b0146f44bb594f007d1a37118e2710bd494bfc7adf3e54",
         "packages/dev-runtime/src/negotiation.ts": "717f1c8be61aed20e5d6e99f6f4fed0ef6e8702f8fcda653161994411528c4d7",
         "packages/dev-runtime/src/shell-meta.ts": "f07fbc80387e564ecc2aa431f6c40e2a64af799d4b5afb3fdc0886745ca452ce",
         "packages/dev-runtime/src/vite.ts": "d3d6da2242727fafaa65522e4de16db090c1919f7980a3d8eaeeb168f3443e71",
