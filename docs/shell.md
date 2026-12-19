@@ -76,12 +76,30 @@ existing import map hashes in enforced policies intact.
 
 Each shell document receives a fresh nonce on the before-paint theme script, critical
 host style, generated import map and validated startup stylesheet when present.
-The trial rejects inline style attributes in reports, allows same-origin connections
+The default trial rejects inline style attributes in reports, allows same-origin connections
 and workers, and reports frames by default. On fixed Test, the OIDC Game document allows
 images, media and fonts from `https://releases.open-design.ai`, inline data images and
 the fixed gameplay frame. Use browser violation events to check integrations
 such as One Tap, playback and isolated previews before approving any additional sources.
 The policy has no reporting endpoint and sends no violation data off the page.
+
+### Shared-site Motion reports
+
+On mounted Motion pages at the shared Test or production origin, the trial also
+allows catalog media and sandboxed guide resources under `https://r.open-design.ai/files/`,
+data images, same-origin and blob frames, and only the site's own sign-in service.
+Connections include the Tracert events endpoint and the OpenMotion GitHub
+repository endpoint used for the star count. Storage and preview settings
+still apply independently.
+
+The guide's blob and srcdoc frames inherit the document policy. They set a
+resource base and per-template style attributes. Only style attributes permit
+inline values. The guide's fixed inline elements use SHA-256 hashes. When
+updating the guide viewer, check the text content of its escape bridge and
+both collapsed and expanded appearance scripts, plus the injected stylesheet
+from OpenMotion's `templateMotionGuideDocument.ts`. Verify both frames with
+browser violation events. Keep unrecognized script text reportable. The
+gateway leaves enforced policies and the iframe sandbox unchanged.
 
 ### Optional Game model viewer and signed storage
 

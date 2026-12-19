@@ -232,7 +232,12 @@ export function serveShell<E extends Env>(
             ? overlay.preview
             : laneGame.preview
           : undefined;
-    const csp = isIndex && headers?.reportShellCsp ? shellCsp(gameDocument) : undefined;
+    const motionOrigin =
+      !notFound && registry.mountBase && direct === MOTION_PRODUCT
+        ? registry.exitOrigin
+        : undefined;
+    const csp =
+      isIndex && headers?.reportShellCsp ? shellCsp(gameDocument, motionOrigin) : undefined;
     let rendered;
     if (isIndex && location) {
       const [html, snapshot] = await Promise.all([

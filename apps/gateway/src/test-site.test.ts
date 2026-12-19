@@ -312,9 +312,20 @@ it.each(
     [page, settings.game, overlay.preview, overlay.storage],
     [await read("/motion"), settings.motion, overlay.motionPreview, overlay.motionStorage],
   ] as const) {
-    const policy = response.headers["content-security-policy-report-only"] ?? "";
-    expect(policy.includes("frame-src " + preview)).toBe(enabled);
-    expect(policy.includes("connect-src 'self' " + storage)).toBe(enabled);
+    const policy = String(response.headers["content-security-policy-report-only"] ?? "");
+    const sources = (name: string) =>
+      policy
+        .split("; ")
+        .find((line) => line.startsWith(name + " "))
+        ?.split(" ") ?? [];
+    expect(sources("frame-src").includes(preview)).toBe(enabled);
+    expect(sources("connect-src").includes(storage)).toBe(enabled);
+    expect(sources("connect-src").includes("'self'")).toBe(enabled);
+    const mountedMotion = enabled && preview === overlay.motionPreview;
+    expect(sources("frame-src").includes("https://vela-api.powerformer.net")).toBe(mountedMotion);
+    expect(sources("connect-src").includes("https://tracert-analytics.com/t/events")).toBe(
+      mountedMotion,
+    );
   }
   const published = await read(productionGameShell + "/__od/registry");
   const gameRegistry = expect.objectContaining({

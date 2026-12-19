@@ -1,3 +1,6 @@
+import motion from "../../../registry/motion-csp.json" with { type: "json" };
+import { overlayOrigin } from "../../../registry/ogsd-game.ts";
+import { productionOrigin } from "../../../registry/production-site.ts";
 import { randomBytes } from "node:crypto";
 import mount from "../../../registry/game-mount.json" with { type: "json" };
 
@@ -36,23 +39,51 @@ export function withGameOrigins(
     .join(";");
 }
 
-export function shellCsp(game = false) {
+const { guideFiles, guideScriptHashes, guideStyleHash } = motion;
+const guideScripts = guideScriptHashes.map((hash) => `'sha256-${hash}'`).join(" ");
+
+function motionSources(source: string, identity: string) {
+  return [
+    `base-uri ${guideFiles}`,
+    `script-src-elem ${source} ${guideFiles} ${guideScripts}`,
+    `style-src-elem ${source} ${guideFiles} 'sha256-${guideStyleHash}'`,
+    "style-src-attr 'unsafe-inline'",
+    `connect-src 'self' ${guideFiles} ${motion.events} ${motion.repository}`,
+    `img-src 'self' data: ${guideFiles}`,
+    `media-src 'self' ${guideFiles}`,
+    `frame-src 'self' blob: ${identity} ${guideFiles}`,
+  ];
+}
+
+export function shellCsp(game = false, motionOrigin?: string) {
   const nonce = randomBytes(16).toString("base64");
   const source = `'self' 'nonce-${nonce}'`;
+  const identity =
+    motionOrigin === overlayOrigin
+      ? motion.testIdentity
+      : motionOrigin === productionOrigin
+        ? motion.productionIdentity
+        : undefined;
+  const sources =
+    identity && !game
+      ? motionSources(source, identity)
+      : [
+          "base-uri 'none'",
+          `style-src-elem ${source}`,
+          "style-src-attr 'none'",
+          "connect-src 'self'",
+          ...(game ? gameSources : ["frame-src 'none'"]),
+        ];
   return {
     attribute: ` nonce="${nonce}"`,
     policy: [
       "default-src 'self'",
-      "base-uri 'none'",
       "object-src 'none'",
       "frame-ancestors 'none'",
       "form-action 'self'",
       `script-src ${source}`,
       `style-src ${source}`,
-      `style-src-elem ${source}`,
-      "style-src-attr 'none'",
-      "connect-src 'self'",
-      ...(game ? gameSources : ["frame-src 'none'"]),
+      ...sources,
       "worker-src 'self'",
     ].join("; "),
   };
