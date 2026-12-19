@@ -11,9 +11,11 @@ import {
 import { validateRegistry, type GatewayRegistry } from "../../../apps/gateway/src/registry.ts";
 import { isShellLocale } from "../../../registry/shell-locales.ts";
 import { type createLocalDesignKey, localOrigin } from "./local-design.ts";
+import { createStudioFixture } from "./local-studio-api.ts";
 
 export interface DevGatewayOptions {
   localDesign?: {
+    studioShell?: string;
     motionUrl: string;
     origin: string;
     signing: ReturnType<typeof createLocalDesignKey>["signing"];
@@ -75,7 +77,19 @@ export function createDevGatewayMiddleware({
     localOrigin(serviceUrl, "serviceUrl");
     if (new Set([localDesign.origin, localDesign.motionUrl, serviceUrl]).size !== 3)
       throw new Error("Run Vite, Motion and Design on separate loopback origins");
-    registry.products.push({ name: "motion", serviceUrl: localDesign.motionUrl });
+    const motionUrl = localDesign.motionUrl;
+    registry.products.push({
+      name: "motion",
+      serviceUrl: motionUrl,
+      ...(localDesign.studioShell && { features: { diskless: true } }),
+    });
+    if (localDesign.studioShell) {
+      registry.products.push({ name: "game", serviceUrl: motionUrl });
+      registry.sharedSessionCookies = {
+        ...sharedSessionCookies,
+        game: sharedSessionCookies.motion,
+      };
+    }
   }
   const problems = validateRegistry(registry);
   if (defaultLocale !== undefined && !registry.defaultLocale)
@@ -128,12 +142,14 @@ export async function startLocalMotionSession({
   workspaceId,
   displayName = appUserId,
   workspaceName = workspaceId,
+  studios = false,
 }: {
   origin: string;
   appUserId: string;
   workspaceId: string;
   displayName?: string;
   workspaceName?: string;
+  studios?: boolean;
 }): Promise<{
   motionUrl: string;
   cookie: string;
@@ -163,6 +179,7 @@ export async function startLocalMotionSession({
     activeWorkspace,
     workspaces: [activeWorkspace],
   });
+  const studioFixture = studios && createStudioFixture(motionApiPrefix);
   const server = createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (
@@ -172,11 +189,11 @@ export async function startLocalMotionSession({
     )
       return res.writeHead(403).end();
     const path = req.url?.split("?", 1)[0];
-    if (
-      req.method !== "GET" ||
-      (path !== "/auth/me" && path !== motionApiPrefix + "/account/summary")
-    )
+    if (path !== "/auth/me" && path !== motionApiPrefix + "/account/summary") {
+      if (studioFixture) return studioFixture(req, res, req.headers.cookie === cookie);
       return res.writeHead(404).end();
+    }
+    if (req.method !== "GET") return res.writeHead(404).end();
     if (req.headers.cookie !== cookie) return res.writeHead(401).end();
     res.writeHead(200, { "Content-Type": "application/json" }).end(summary);
   });

@@ -1,20 +1,17 @@
-# 在本机联调 Design、平台壳和网关
+# 在本机联调 Design、Game、Motion 和平台壳
 
-在 `open-design` 根目录运行 `pnpm tools-dev run platform`，看到 `Ready` 后，用无痕窗口打开终端打印的 [本地 Design](http://127.0.0.1:18746/design)。第一次使用先完成下面的准备。
+在 `open-design` 根目录运行 `pnpm tools-dev run platform`，看到 `Ready` 后，用无痕窗口打开终端打印的 [本地 Design](http://127.0.0.1:18746/design)。要同时挂载三个产品，再按[三产品联调](#三产品联调)准备两份产品检出。
 
 ## 从干净检出开始
 
 需要两个仓库的读取权限、本机 Docker Engine 28 或更高版本（本地 socket、回环端口和 tmpfs），以及能切换 Node.js 版本的终端。先在同一父目录检出这两个分支。
 
 ```sh
-git clone --branch feat/design-trace-headers --single-branch https://github.com/nexu-io/od-platform.git
-git clone --branch feat/design-dev-platform --single-branch https://github.com/nexu-io/open-design.git
+git clone --branch feat/design-gateway --single-branch https://github.com/nexu-io/od-platform.git
+git clone --branch cloud/main --single-branch https://github.com/nexu-io/open-design.git
 ```
 
-- 平台 [#377](https://github.com/nexu-io/od-platform/pull/377) 包含 [#373](https://github.com/nexu-io/od-platform/pull/373) 的本地运行时，并支持改名和请求追踪。
-- 产品 [#10027](https://github.com/nexu-io/open-design/pull/10027) 包含 [#9994](https://github.com/nexu-io/open-design/pull/9994) 的挂载验签和本地启动器。单独检出 `cloud/main` 可能缺少启动命令。产品分支组合、画布调试和快速回归见 [open-design 上云指南](https://github.com/nexu-io/open-design/blob/feat/design-dev-platform/docs/cloud-branch.md)。
-
-本机验证使用平台 [b6c259a](https://github.com/nexu-io/od-platform/commit/b6c259a5aecff8db8fa490fcdb34a88dc85392ab) 和产品 [ba5c8df](https://github.com/nexu-io/open-design/commit/ba5c8df0620a5c2d81eab8f85d5019c8efd1d2a1)。这组提交只在本地开放下列改名、目录、分析配置和追踪能力。
+三产品支持合入前，平台和 Design 分别检出 `feat/local-three-products` 和 `feat/cloud-platform-apps`，其余步骤相同。画布调试和快速回归见 [open-design 上云指南](https://github.com/nexu-io/open-design/blob/cloud/main/docs/cloud-branch.md)。
 
 在 `od-platform` 用 Node.js 26 和 pnpm 12.26.0 构建壳与运行时。Node.js 26 没有内置 Corepack，可用 `npm install --global pnpm@12.26.0` 安装。
 
@@ -35,7 +32,38 @@ pnpm --filter @open-design/tools-dev build
 docker pull postgres:16
 ```
 
-## 每次启动
+## 三产品联调
+
+在上述两仓的父目录中，用 Node.js 26 准备两个可信的产品检出。Game 的浏览器依赖安装脚本需要干净目录，已有独立开发环境时请另用工作树。Motion 需要完整的 Git 检出以生成本地调试信息。
+
+```sh
+git clone --branch pilot/mfe --single-branch https://github.com/nexu-io/opengame.git
+git clone --branch pilot/mfe --single-branch https://github.com/nexu-io/openmotion.git
+(cd opengame && node packages/game/build/install-hosted.mjs)
+(cd openmotion && npm ci --no-audit --no-fund)
+```
+
+切回 Node.js 24，在 `open-design` 根目录运行一条命令。
+
+```sh
+pnpm tools-dev run platform --apps design,game,motion
+```
+
+等待 `Ready`。每次启动会从 `../opengame` 和 `../openmotion` 的 Vite 配置构建挂载包，再由平台壳按包清单组合。改 Game、Motion 需重启，Design 仍有热更新。`--platform-root` 只改变平台位置。若找不到 `buildLocalStudios`，请重建平台。若构建失败，先看报错的产品名，核对相邻目录、分支、依赖和 Git 可用性。不要并行运行使用同一 Motion 检出的构建，它会重新生成自己的调试文件。
+
+在无痕窗口打开 <http://127.0.0.1:18746/design>。先检查游客状态，点击 **Sign in** 后再做一次。查看 `/__od/registry` 应有 design、motion、game 三项。`/__od/dev/status` 仅报告通过 Vite 加载的 Design。根路径进入 `/motion/explore`。
+
+| 入口                                             | 游客                             | 点击登录后                                                   |
+| ------------------------------------------------ | -------------------------------- | ------------------------------------------------------------ |
+| `/design`                                        | 要求登录，不加载私有画布         | 打开 **Designs → Coastal notes**，按下节验证编辑、预览和刷新 |
+| `/studios/game`、`/studios/game/explore`         | 浏览首页、生成输入框和探索页     | 在生成框输入提示词，切换产品后再返回                         |
+| `/motion`、`/motion/templates`、`/motion/editor` | 首页和模板库可见，编辑器要求登录 | 模板库有 **Local Motion**，编辑器显示样例及 5 秒时间轴       |
+
+用壳的产品切换器往返三个产品，回到 Design 退出，确认受保护的项目再次要求登录。三产品使用本地 **Local designer** 和 **Local studio**，登录按钮只切换本机模拟会话。真实 Test 登录、跨域回调和签名包分发需在有权限的 Test 站单独验证。
+
+Design 使用下文的本地 cloud-api。Game 和 Motion 仅模拟目录、账户和示例读取，未实现真实生成、保存 Motion、更改模板、计费和导出。外部媒体和分析请求会被本地内容安全策略拦截，部分封面会空缺。不要设置生产地址或凭据，不要点击外站链接。关闭时用 Ctrl+C，临时壳和数据库随进程清理。
+
+## 只启动 Design
 
 ```sh
 pnpm tools-dev run platform
@@ -72,7 +100,7 @@ await fetch("/api/design/api/analytics/config", {
 
 仅用 #377 时壳显示顶栏。验证共享左侧栏需先使用已同时包含侧栏和 #377 的平台检出，重新运行 `pnpm build` 并重启上面的命令。在 `/__od/registry` 检查 `sidebar.items.designStudio` 指向 `/design`。桌面宽度下确认设计工作室高亮，收起后刷新仍保持收起。将视口调到 390px，确认抽屉可开关，关闭后可以继续编辑，产品内没有第二套全局导航。
 
-本地 Motion 替身只提供会话和账户摘要。网关通过 `/auth/me` 复核身份，再签名请求 Design。没有注册 Motion 或 Game 前端时，侧栏只显示设计入口。验证 Motion 请看账户摘要和挂载会话，无需启动 Motion 编辑器。
+只启动 Design 时，本地 Motion 替身只提供会话和账户摘要。网关通过 `/auth/me` 复核身份，再签名请求 Design。没有注册 Motion 或 Game 前端时，侧栏只显示设计入口。验证 Motion 请看账户摘要和挂载会话，无需启动 Motion 编辑器。
 
 ## 调试本地 cloud-api
 
