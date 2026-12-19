@@ -65,6 +65,10 @@ function owner(path: string, site: ProductionSite, forwarded: boolean) {
   return "upstream";
 }
 
+export function passthroughOnly(site: ProductionSite) {
+  return site.forward && !site.motion && !site.game;
+}
+
 export function productionRoute(request: IncomingMessage, site: ProductionSite, upgrade: boolean) {
   const bases = [
     "/healthz",
@@ -73,7 +77,12 @@ export function productionRoute(request: IncomingMessage, site: ProductionSite, 
     ...(site.game ? [ogsdApi, ogsdBase] : []),
   ];
   const forwarded = site.forward && !upgrade && Boolean(request.headers["x-forwarded-for"]);
-  const route = checkedRoute(request.url ?? "", bases, (path) => owner(path, site, forwarded));
+  const route = checkedRoute(
+    request.url ?? "",
+    bases,
+    (path) => owner(path, site, forwarded),
+    !passthroughOnly(site),
+  );
   if (route === "probe" || route === "invalid" || route === "too-long") return route;
   if (
     request.headers.host !== new URL(siteMount(site).exitOrigin).host ||

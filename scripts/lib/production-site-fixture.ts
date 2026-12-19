@@ -10,7 +10,7 @@ import { buffer } from "node:stream/consumers";
 import { vi } from "vitest";
 import { production as delivery } from "../../registry/production-release.ts";
 import type { GatewayOptions } from "../../apps/gateway/src/app.ts";
-import { readProductionSite } from "../../apps/gateway/src/env.ts";
+import { readHttpTimeouts, readProductionSite } from "../../apps/gateway/src/env.ts";
 import { siteMount } from "../../apps/gateway/src/production-route.ts";
 import { gameFullSite } from "../../apps/gateway/src/game-full-site.ts";
 import { productionRequestListener } from "../../apps/gateway/src/production-site.ts";
@@ -50,7 +50,7 @@ function siteClient(address: URL, host: string) {
     return request(address, {
       path,
       method,
-      ...(headers.connection === "close" && { agent: false as const }),
+      ...((headers.connection === "close" || headers.upgrade) && { agent: false as const }),
       headers: {
         host,
         accept: "text/html",
@@ -76,7 +76,8 @@ export async function siteUpstream(handler: RequestListener) {
   return {
     server,
     address,
-    directRead: (host: string, path: string) => siteClient(address, host).read(path),
+    directRead: (host: string, path: string, headers?: Record<string, string>, method?: string) =>
+      siteClient(address, host).read(path, headers, method),
     [Symbol.dispose]() {
       server.closeAllConnections();
       server.close();
@@ -103,7 +104,7 @@ export async function productionFixture(
   const mount = siteMount(production);
   const site = gameFullSite({ production, upstream: original.address, mount }, isDraining);
   const dispatch = productionRequestListener({ ...options, isDraining }, production, false);
-  const gateway = createServer((req, res) => {
+  const gateway = createServer(readHttpTimeouts(), (req, res) => {
     if (!site.handle(req, res)) return dispatch(req, res);
   });
   gateway.on("upgrade", site.upgrade);
