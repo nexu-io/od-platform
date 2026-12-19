@@ -177,13 +177,34 @@ the mounted rehearsal. The legacy host stays on its own lane.
 
 Set `STUDIO_CROSS_ZONE=true` on the preview Router. The gateway requires
 the cross-zone Worker chain below and the exact forwarded preview host.
-It discards any incoming `X-OD-Public-Origin` and rebuilds it alongside Host
-and forwarded identity from the configured preview and verified chain.
+It replaces any incoming `X-OD-Public-Origin` with the configured preview
+origin. It sets both Host and `X-Forwarded-Host` to the verified gateway
+host. Configure that host as OpenGame's `APP_MERGED_SITE_GATEWAY_HOST` and
+trust the one gateway hop with `TRUST_PROXY_HOPS=1`.
 The raw request target including `/studio`, browser headers, cookies and body
 reach OpenGame. OpenGame owns login, session paths, redirects, asset serving
 and cache policy. The gateway passes the response through without the
 mounted shell, cookie filters or redirect rewriting. Enable OpenGame's
 `APP_MERGED_SITE_PASSTHROUGH=true` before directing preview traffic here.
+
+The dedicated Test signing Worker must send one `X-OD-Studio-Signature`.
+Its value is `v1.<unix-seconds>.<nonce>.<mac>` with 16 random bytes for the
+nonce and an HMAC-SHA256 tag, both lowercase hex. Sign the UTF-8 bytes of
+these fields joined with LF, without a trailing LF: `v1`, decimal timestamp,
+nonce, method, configured public origin, HTTPS gateway origin and the raw
+request target including query. Sign after stripping client signatures and
+forward directly to the fixed gateway over HTTPS. Do not expose the signing
+service to other Pages previews. The gateway verifies this proof in addition
+to the proxy chain and removes it before forwarding to OpenGame.
+
+`OD_STUDIO_ROUTER_SIGNING_KEY` is required only for sm state 100, with no
+default. Supply the dedicated Worker's 32-byte key as 64 lowercase hex
+characters from the Test Secret. Keep it out of shared preview variables,
+values files, logs and request traces. Allow 60 seconds of clock skew.
+The replay cache is local to one gateway process and rejects new nonces at
+capacity. Transport security still protects streaming bodies and headers.
+Studio validates the raw prefix and checks decoded path segments for traversal
+without rewriting encoded file arguments such as `compositions%2Fsub.html`.
 
 The mounted `sm` target uses the following mapping.
 

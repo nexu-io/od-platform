@@ -1,3 +1,4 @@
+import { studioVerifier } from "./studio-passthrough.ts";
 import { isRecord, TEST_APP_ARCHIVE_PREFIX } from "../../../registry/motion-delivery.ts";
 import { productionOrigin } from "../../../registry/production-site.ts";
 import {
@@ -721,7 +722,7 @@ export function readProductionSite() {
   const media = env.OD_MOTION_MEDIA_ORIGINS?.split(",").map((value) => value.trim());
   return {
     ...(studio && { studio }),
-    ...(passthrough && { studioPassthrough: true as const }),
+    ...(passthrough && { studioPassthrough: studioVerifier(env.OD_STUDIO_ROUTER_SIGNING_KEY) }),
     ...(sm && { testTarget: "sm" as const }),
     ...(!test &&
       motion &&

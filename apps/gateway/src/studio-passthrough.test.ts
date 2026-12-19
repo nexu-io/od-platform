@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { text } from "node:stream/consumers";
@@ -18,9 +19,18 @@ const publicHost = new URL(studioPreview).host;
 const flags = { forward: true, motion: false, game: false };
 const options = { deployment: "test" as const, registry: { products: [] } };
 const cookie = "om_session=one; omm_session=two; __Secure-od-motion-test=three";
-function router(path: string) {
+const signingKey = randomBytes(32);
+const signatureHeader = "x-od-studio-signature";
+function signature(path: string, method: string, key = signingKey, seconds = 0) {
+  const timestamp = String(Math.floor(Date.now() / 1000) + seconds);
+  const nonce = randomBytes(16).toString("hex");
+  const input = ["v1", timestamp, nonce, method, studioPreview, config.origin, path].join("\n");
+  return ["v1", timestamp, nonce, createHmac("sha256", key).update(input).digest("hex")].join(".");
+}
+function router(path: string, method = "GET") {
   return {
     host,
+    [signatureHeader]: signature(path, method),
     cookie,
     "x-forwarded-host": publicHost,
     "x-forwarded-proto": "https",
@@ -33,6 +43,7 @@ function router(path: string) {
 
 beforeEach(() => {
   vi.stubEnv("OD_DEPLOYMENT_ENV", "test");
+  vi.stubEnv("OD_STUDIO_ROUTER_SIGNING_KEY", signingKey.toString("hex"));
   vi.stubEnv("OD_TEST_SITE_HOST", host);
   vi.stubEnv("OD_STUDIO_SITE", JSON.stringify({ ...config, proxyChain: chain }));
   vi.stubEnv("OD_PROD_FULL_SITE", "1");
@@ -44,7 +55,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 it("keeps sm 100 separate from mounted delivery and other sites", () => {
   const site = readProductionSite()!;
-  expect(site.studioPassthrough).toBe(true);
+  expect(site.studioPassthrough).toBeTypeOf("function");
   expect(() =>
     productionRequestListener(
       { ...options, registry: { products: [], gameTestPartition: "stale" } },
@@ -101,7 +112,7 @@ it("delivers the OpenGame response unchanged on the original Studio target", asy
     "/studio/design-system/app.css",
     "/studio/guide-assets/demo.webp",
   ]) {
-    const original = await upstream.directRead(publicHost, path);
+    const original = await upstream.directRead(host, path);
     const actual = await gateway.read(path, router(path));
     expect(actual.status).toBe(original.status);
     expect(actual.data).toEqual(original.data);
@@ -143,7 +154,7 @@ it("sends one verified public host, preserving browser headers, body and all coo
   const req = gateway.start(
     path,
     {
-      ...router(path),
+      ...router(path, "POST"),
       ...browser,
       "x-od-public-origin": "https://wrong.invalid",
       "x-forwarded-port": "1234",
@@ -161,8 +172,8 @@ it("sends one verified public host, preserving browser headers, body and all coo
     path,
     expect.objectContaining({
       ...browser,
-      host: publicHost,
-      "x-forwarded-host": publicHost,
+      host,
+      "x-forwarded-host": host,
       "x-forwarded-for": worker,
       "x-forwarded-port": "443",
       "x-real-ip": worker,
@@ -170,7 +181,7 @@ it("sends one verified public host, preserving browser headers, body and all coo
     }),
     body,
   );
-  for (const key of ["x-od-studio-hop", "x-original-uri", "cf-connecting-ip"])
+  for (const key of [signatureHeader, "x-od-studio-hop", "x-original-uri", "cf-connecting-ip"])
     expect(seen.mock.calls[0]![2]).not.toHaveProperty(key);
 });
 
@@ -205,6 +216,12 @@ it("rejects direct clients, mismatched routes and forged hops before reaching Op
     "/studios/game",
     "/studio/../api",
     "/studio/%2e%2e/auth",
+    "/studio/api/files/nested%2F..%2Fsecret",
+    "/studio/%252e%252e/escape",
+    "/studio/api/files/nested%252Ftest",
+    "/studio/api/files/bad%2",
+    "/studio/api/files/bad%00",
+    "/studio%2fapi",
     "/studio-other",
     "/motion",
     "/__od/registry",
@@ -213,4 +230,97 @@ it("rejects direct clients, mismatched routes and forged hops before reaching Op
   gateway.drain();
   expect((await gateway.read(path, router(path))).status).toBe(503);
   expect(seen).not.toHaveBeenCalled();
+});
+
+it.each([undefined, "", "wrong"])(
+  "refuses to start without a valid sm signing key (%s)",
+  (value) => {
+    vi.stubEnv("OD_STUDIO_ROUTER_SIGNING_KEY", value);
+    expect(readProductionSite).toThrow("Invalid OD_STUDIO_ROUTER_SIGNING_KEY");
+  },
+);
+
+it("authenticates the Router independently of the shared Worker address", async () => {
+  const seen = vi.fn<() => void>();
+  using gateway = await productionFixture(
+    flags,
+    options,
+    (_, res) => {
+      seen();
+      res.end();
+    },
+    chain,
+  );
+  const path = "/studio/auth/session?from=%2Fstudio";
+  const original = router(path);
+  const unsigned = { ...original };
+  Reflect.deleteProperty(unsigned, signatureHeader);
+  expect((await gateway.read(path, unsigned)).status).toBe(403);
+  for (const invalid of [
+    signature(path, "GET", randomBytes(32)),
+    signature(path, "GET", signingKey, -120),
+    signature(path, "GET", signingKey, 120),
+    signature(path, "POST"),
+    signature(path + "1", "GET"),
+    original[signatureHeader] + "," + original[signatureHeader],
+  ]) {
+    expect((await gateway.read(path, { ...original, [signatureHeader]: invalid })).status).toBe(
+      403,
+    );
+  }
+  expect(seen).not.toHaveBeenCalled();
+  expect((await gateway.read(path, original)).status).toBe(200);
+  expect((await gateway.read(path, original)).status).toBe(403);
+  expect(seen).toHaveBeenCalledExactlyOnceWith();
+});
+
+it("preserves encoded project file writes and reads on the original request target", async () => {
+  const root = "/studio/api/projects/demo/";
+  const saved = new Map<string, string>();
+  const targets: string[] = [];
+  using gateway = await productionFixture(
+    flags,
+    options,
+    async (req, res) => {
+      const url = req.url!;
+      targets.push(url);
+      if (req.headers.cookie !== cookie) {
+        res.writeHead(401).end();
+        return;
+      }
+      if (req.method === "GET") {
+        res.end(saved.get(url.slice(url.indexOf("=") + 1)));
+        return;
+      }
+      saved.set(url.slice(url.lastIndexOf("/") + 1), await text(req));
+      res.writeHead(204).end();
+    },
+    chain,
+  );
+  for (const name of [
+    "compositions%2Fsub.html",
+    "parts%2fsub%2fscene%201.html",
+    "%E5%B8%83%E5%B1%80%2Ffile%23a.html",
+    "index.html",
+  ]) {
+    for (const [method, endpoint] of [
+      ["PUT", "files/"],
+      ["POST", "edits/"],
+    ] as const) {
+      const path = root + endpoint + name;
+      expect(
+        (await gateway.read(path, { ...router(path, method), cookie: "" }, method)).status,
+      ).toBe(401);
+      const req = gateway.start(path, router(path, method), method);
+      const received = once(req, "response");
+      const body = method + " " + name;
+      req.end(body);
+      const [res] = (await received) as [IncomingMessage];
+      res.resume();
+      expect(res.statusCode).toBe(204);
+      const read = root + "file-source?path=" + name;
+      expect((await gateway.read(read, router(read))).body).toBe(body);
+      expect(targets.slice(-3)).toEqual([path, path, read]);
+    }
+  }
 });

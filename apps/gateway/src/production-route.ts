@@ -1,4 +1,4 @@
-import { studioRoot, studioAssets, within } from "../../../registry/studio.ts";
+import { studioTarget } from "./studio-passthrough.ts";
 import { testServices } from "./rehearsal.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
 import type { IncomingMessage } from "node:http";
@@ -74,10 +74,7 @@ export function productionRoute(request: IncomingMessage, site: ProductionSite, 
       !request.headers["x-forwarded-for"]
     )
       return "probe";
-    const bases = [studioRoot, studioAssets];
-    const path = raw.split("?", 1)[0] ?? "";
-    if (!bases.some((base) => within(path, base))) return "invalid";
-    return checkedRoute(raw, bases, () => "upstream");
+    return studioTarget(raw);
   }
   const bases = [
     "/healthz",

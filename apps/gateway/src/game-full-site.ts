@@ -121,12 +121,18 @@ export function studioIp(
     ].some((key) => (request.headersDistinct[key]?.length ?? 0) > 1)
   )
     return;
-  return productionIp(
+  const ip = productionIp(
     request,
     studio.trusted,
     site.test ? site.testTarget : undefined,
-    site.studioPassthrough,
+    !!site.studioPassthrough,
   );
+  if (
+    !ip ||
+    (site.studioPassthrough && !site.studioPassthrough(request, origin.origin, studio.host))
+  )
+    return;
+  return ip;
 }
 
 export function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
@@ -177,18 +183,19 @@ function gameHeaders(
   origin: URL,
   upgrade: boolean,
   ip: string,
-  studio: boolean,
+  studioHost: string | undefined,
 ) {
   const headers = endToEnd(request);
   for (const key of Object.keys(headers)) if (proxyHeader(key)) delete headers[key];
-  headers.host = origin.host;
-  headers["x-forwarded-host"] = origin.host;
+  headers.host = studioHost ?? origin.host;
+  headers["x-forwarded-host"] = headers.host;
   headers["x-forwarded-proto"] = "https";
   headers["x-forwarded-port"] = origin.port || "443";
   headers["x-forwarded-for"] = ip;
   headers["x-real-ip"] = ip;
-  if (studio) {
+  if (studioHost) {
     delete headers["x-od-studio-hop"];
+    delete headers["x-od-studio-signature"];
     delete headers["x-original-uri"];
     headers["x-od-public-origin"] = origin.origin;
   } else {
@@ -285,7 +292,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     const outbound = send(upstream, {
       path: request.url,
       method: request.method,
-      headers: gameHeaders(request, origin, !!head, ip, !!studio),
+      headers: gameHeaders(request, origin, !!head, ip, studio ? studio.host : undefined),
       ...(head && { agent: false }),
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     });
