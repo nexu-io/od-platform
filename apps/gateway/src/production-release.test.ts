@@ -34,11 +34,7 @@ import {
   readShellHeaders,
 } from "./env.ts";
 import services from "../../../registry/production-services.json" with { type: "json" };
-import {
-  productionGameShell,
-  productionOrigin,
-  productionPreview,
-} from "../../../registry/production-site.ts";
+import { productionGameShell, productionOrigin } from "../../../registry/production-site.ts";
 import {
   client as forwardedIp,
   productionFixture,
@@ -745,6 +741,7 @@ it.each(["motion", "game"])(
         await app.request(motionReleaseBase(healthy.version, healthy.pointer.app) + "App.js")
       ).text(),
     ).toBe(payload);
+    const gamePreview = "https://preview.open-design.app";
     const send = vi.fn<(req: Request) => Promise<Response>>(async (req) => {
       if (req.url.endsWith("/auth/me")) return identity();
       if (req.url === services.service + "/auth/logout") return Response.json({ ok: true });
@@ -757,7 +754,7 @@ it.each(["motion", "game"])(
             ["set-cookie", "om_session=bad"],
           ],
         });
-      return Response.json({ previewOrigin: productionPreview });
+      return Response.json({ previewOrigin: gamePreview });
     });
     for (const dual of [false, true]) {
       using fixture = await productionFixture(
@@ -770,7 +767,7 @@ it.each(["motion", "game"])(
       expect(page.status).toBe(200);
       expect(page.headers.vary?.includes("Accept") ?? false).toBe(healthy === game);
       expect(page.body.includes('"pairedGame":true')).toBe(dual && healthy === game);
-      expect(page.body.includes(productionPreview)).toBe(healthy === game);
+      expect(page.body.includes(gamePreview)).toBe(healthy === game);
       expect(page.body).toContain(prefix + motionReleaseBase(healthy.version, healthy.pointer.app));
       expect(page.body).not.toContain(bad === GAME_PRODUCT ? game.version : motion.version);
       expect(
@@ -803,6 +800,10 @@ it.each(["motion", "game"])(
     expect(runtime?.headers.get("cookie")).toBeNull();
     expect(runtime?.headers.get("host")).toBe(new URL(productionOrigin).host);
     expect(runtime?.headers.get("x-forwarded-for")).toBe(forwardedIp);
+    for (const previewOrigin of [productionOrigin, "https://preview.open-design.ai"]) {
+      send.mockResolvedValueOnce(Response.json({ previewOrigin }));
+      expect((await fixture.read("/api/game/games/runtime-config")).status).toBe(502);
+    }
     expect((await fixture.read("/api/game/account/summary", { cookie })).status).toBe(200);
     expect(send.mock.calls.at(-1)?.[0].headers.get("cookie")).toBe("om_session=game");
     expect((await fixture.read("/api/game/games", {}, "PATCH")).status).toBe(404);
