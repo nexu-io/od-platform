@@ -192,7 +192,7 @@ export function createMountedSession(
       storage.set(shellOptOut, "1");
       storage.remove(explicit, "session");
     });
-    return { raw, generation };
+    return { raw, generation, owner: identity };
   }
 
   async function finishLogout(
@@ -203,6 +203,11 @@ export function createMountedSession(
     if (readTicket() !== ticket.raw) return "recheck";
     const confirmed = response?.status === 200 && isPlainObject(body) && body.ok === true;
     const changed = ticket.generation !== revision();
+    if (mount.studio && response?.status === 409) {
+      clearTicket(ticket.raw);
+      observed = null;
+      return "recheck";
+    }
     if (mount.studio && changed) return "recheck";
     if (!confirmed && !changed) return "failed";
     clearTicket(ticket.raw);

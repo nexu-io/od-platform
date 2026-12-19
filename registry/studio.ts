@@ -75,3 +75,6 @@ export function studioHref(href: string, owner: StudioApp = MOTION_PRODUCT) {
     url.pathname += "/";
   return url.pathname + url.search + url.hash;
 }
+
+export const studioLogoutPath = "/current/logout";
+export const expectedAccount = "x-expected-app-user-id";

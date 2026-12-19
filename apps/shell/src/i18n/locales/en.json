@@ -371,6 +371,7 @@
     "Workspace switched": "Workspace switched",
     "Workspaces": "Workspaces",
     "You are on the latest version": "You are on the latest version",
+    "You may still be signed in on the main site. Please retry signing out.": "You may still be signed in on the main site. Please retry signing out.",
     "Your OpenDesign account": "Your OpenDesign account",
     "Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.": "Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.",
     "Your browser’s Do Not Track setting blocks usage data sharing.": "Your browser’s Do Not Track setting blocks usage data sharing.",

@@ -406,6 +406,7 @@ it("unmounts Studio Game on cloud logout and retries a partial logout with the e
     vi.fn<typeof fetch>(async (input) => {
       if (String(input).endsWith("/session"))
         return Response.json({ state: active ? "matched" : "motion_signed_out" });
+      if (String(input).endsWith("/resolve")) return Response.json({ current: null });
       if (String(input).endsWith("/logout")) return Response.json({ ok: !active });
       return active ? Response.json(signedInPayload()) : new Response(null, { status: 401 });
     }),
@@ -425,7 +426,7 @@ it("unmounts Studio Game on cloud logout and retries a partial logout with the e
     await act(() => shell.session.signOut());
     expect(container.querySelector("h1")).toBeNull();
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not sign out. Please try again.",
+      "You may still be signed in on the main site. Please retry signing out.",
     );
     active = false;
     await act(async () => {

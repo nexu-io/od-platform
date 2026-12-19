@@ -24,7 +24,7 @@ import { intentGeneration, sessionSync, type SessionChange } from "./sync.ts";
 import { sessionReader } from "./session-summary.ts";
 import type { SessionRead, SessionOptions, SessionSummary, SessionView } from "./session-types.ts";
 import { trackSignIn, trackSignOut } from "./account-events.ts";
-import { logoutOwner } from "./studio-logout.ts";
+import { logoutFailure, logoutOwner } from "./studio-logout.ts";
 import { studioSession } from "./studio-session.ts";
 
 const optOutKey = "auth.silent-opt-out";
@@ -266,7 +266,7 @@ export function createSession(options: SessionOptions) {
     const promise = (async () => {
       let next = await readSummary(force, signal);
       if (signal.aborted || !current()) return view.account;
-      const pending = studio?.logoutPending() && (await studio.reviewLogout(next, signal));
+      const pending = studio && (await studio.reviewLogout(next, signal));
       if (signal.aborted || !current()) return view.account;
       if (pending) {
         update(pending);
@@ -659,7 +659,7 @@ export function createSession(options: SessionOptions) {
     if (studio && !owner && view.pair !== "logout_pending") return;
     const ticket = mounted?.beginLogout(view.pair === "logout_pending", owner);
     if (mounted && !ticket) return invalidate();
-    studio?.beginLogout(owner);
+    studio?.beginLogout(owner, view.pair === "logout_pending", optOutKey);
     update({
       busy: true,
       message: "",
@@ -669,7 +669,7 @@ export function createSession(options: SessionOptions) {
     google.cancel();
     try {
       if (!mounted) await trackSignOut(options);
-      const response = await (studio ? studio.logout() : api.logout());
+      const response = await (studio ? studio.logout(ticket?.owner ?? owner) : api.logout());
       if (studio?.logoutInterrupted()) return;
       const outcome =
         mounted && ticket
@@ -682,7 +682,7 @@ export function createSession(options: SessionOptions) {
         return invalidate();
       }
       if (outcome === "failed") {
-        update({ message: "Could not sign out. Please try again." });
+        update({ message: studio ? logoutFailure : "Could not sign out. Please try again." });
         return;
       }
       studio?.confirmLogout();

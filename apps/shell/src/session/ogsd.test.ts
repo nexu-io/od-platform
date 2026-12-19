@@ -243,7 +243,13 @@ it.each([
   vi.spyOn(document, "baseURI", "get").mockReturnValue(location.href);
   expect(independentGame()).toBe(true);
   const send = vi.fn<typeof fetch>(async (input) =>
-    Response.json(String(input).endsWith("/logout") ? { ok: true } : signedInPayload()),
+    Response.json(
+      String(input).endsWith("/logout")
+        ? { ok: true }
+        : String(input).endsWith("/resolve")
+          ? { current: null }
+          : signedInPayload(),
+    ),
   );
   vi.stubGlobal("fetch", send);
   const session = gameSession(true);
@@ -271,10 +277,10 @@ it.each([
       shellFetch(api + "/web-publish/motion/demo", { method: "POST" }),
     ).rejects.toMatchObject({ name: "AbortError" });
     await session.signOut();
-    const requests = send.mock.calls.slice(-2);
+    const requests = send.mock.calls.filter(([url]) => String(url).endsWith("/current/logout"));
     expect(requests.map(([url]) => url)).toEqual([
-      studioGame.services.auth + "/logout",
-      studioMotion.serviceBase + "/logout",
+      studioGame.services.auth + "/current/logout",
+      studioMotion.services.auth + "/current/logout",
     ]);
     for (const [, init] of requests) {
       expect(init?.method).toBe("POST");
