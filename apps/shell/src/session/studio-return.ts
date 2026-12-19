@@ -94,24 +94,25 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
             storage.set(resumed, JSON.stringify({ ...record, offered: true }), "session");
             return "retry";
           }
-          if (record.retry) {
-            const other = await sessionApi(peer.services.product, peer.services.auth).summary(
-              true,
-              signal,
-            );
-            if (
-              signal.aborted ||
-              storage.get(resumed, "session") !== saved ||
-              record.stamp !== sessionStamp(storage) ||
-              here !== location.pathname + location.search + location.hash ||
-              other.account.state === "unavailable" ||
-              (record.peerOwner && other.appUserId && record.peerOwner !== other.appUserId) ||
-              (other.account.state === "signed-in" &&
-                (!other.appUserId ||
-                  (summary.account.state === "signed-in" && other.appUserId !== summary.appUserId)))
-            )
-              return "retry";
-          }
+          const other = await sessionApi(peer.services.product, peer.services.auth).summary(
+            true,
+            signal,
+          );
+          if (
+            signal.aborted ||
+            storage.get(resumed, "session") !== saved ||
+            record.stamp !== sessionStamp(storage) ||
+            here !== location.pathname + location.search + location.hash ||
+            other.account.state === "unavailable"
+          )
+            return "retry";
+          if (
+            (record.peerOwner && other.appUserId && record.peerOwner !== other.appUserId) ||
+            (other.account.state === "signed-in" &&
+              (!other.appUserId ||
+                (summary.account.state === "signed-in" && other.appUserId !== summary.appUserId)))
+          )
+            return "choose";
           storage.remove(resumed, "session");
           if (record.retry && summary.account.state === "signed-out") return;
           return "restored";

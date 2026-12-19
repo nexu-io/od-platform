@@ -318,6 +318,9 @@ it("keeps a successful Game draft carry intact and skips a second login", async 
   expect((await changed.getAccount()).state).toBe("unavailable");
   expect((await changed.getAccount(true)).state).toBe("unavailable");
   f.user("alice");
+  f.peer("bob", "app-bob");
+  expect((await changed.getAccount(true)).state).toBe("unavailable");
+  f.peer("alice", "app-alice");
   expect((await changed.getAccount(true)).state).toBe("signed-in");
 });
 it.each(["timeout", "unknown", "network_error"])(
