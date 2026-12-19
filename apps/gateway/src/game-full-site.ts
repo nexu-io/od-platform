@@ -1,12 +1,13 @@
 import { siteMount, productionRoute, type ProductionSite } from "./production-route.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import {
+  Agent as HttpAgent,
   request as httpRequest,
   ServerResponse,
   type IncomingMessage,
   type OutgoingHttpHeaders,
 } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP, SocketAddress, type BlockList, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { readGameFullSite } from "./env.ts";
@@ -196,6 +197,8 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   const origin = new URL(mount.exitOrigin);
   const secure = upstream.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
+  // Retire free sockets before Game's five-second cutoff even without a Keep-Alive hint.
+  const agent = new (secure ? HttpsAgent : HttpAgent)({ keepAlive: true, timeout: 3_000 });
   const hostname = upstream.hostname.replace(/^\[|\]$/gu, "");
   const sockets = new Set<Socket>();
   let forced = false;
@@ -221,7 +224,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       path: request.url,
       method: request.method,
       headers: gameHeaders(request, origin, !!head, ip),
-      ...(head && { agent: false }),
+      agent: head ? false : agent,
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     });
     let reply: IncomingMessage | null = null;
@@ -329,7 +332,6 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   }
 
   return {
-    idleMs,
     handle(request: IncomingMessage, response: ServerResponse) {
       const destination = destinationFor(request, false);
       if (destination === "too-long") response.writeHead(414).end();
@@ -383,6 +385,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     },
     close() {
       forced = true;
+      agent.destroy();
       for (const client of sockets) client.destroy();
     },
   };

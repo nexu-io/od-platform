@@ -282,6 +282,29 @@ export function readPort(): number {
   throw new Error(`PORT must be an integer from 1 to 65535, got ${JSON.stringify(value)}`);
 }
 
+export function readHttpTimeouts() {
+  const max = 2_147_483_647;
+  // Both full-site ALBs retire idle connections after 3,600 seconds.
+  const keepAliveTimeout = envInteger(
+    "OD_HTTP_KEEP_ALIVE_TIMEOUT_MS",
+    3_660_000,
+    3_600_001,
+    max - 10_000,
+  );
+  const headersTimeout = envInteger(
+    "OD_HTTP_HEADERS_TIMEOUT_MS",
+    keepAliveTimeout + 10_000,
+    keepAliveTimeout + 1,
+    max,
+  );
+  const requestTimeout = envInteger("OD_HTTP_REQUEST_TIMEOUT_MS", 0, 0, max);
+  if (requestTimeout > 0 && requestTimeout < headersTimeout)
+    throw new Error(
+      "OD_HTTP_REQUEST_TIMEOUT_MS must be zero or at least OD_HTTP_HEADERS_TIMEOUT_MS",
+    );
+  return { keepAliveTimeout, headersTimeout, requestTimeout };
+}
+
 function readShutdownTimeout(): number {
   const value = process.env.OD_SHUTDOWN_TIMEOUT_MS;
   if (value === undefined) return 25_000;
@@ -291,7 +314,13 @@ function readShutdownTimeout(): number {
   );
 }
 
-export function readShutdownSettings() {
+export function readShutdownSettings(fullSite = false) {
+  if (
+    fullSite &&
+    process.env.OD_SHUTDOWN_DELAY_MS === undefined &&
+    process.env.OD_SHUTDOWN_TIMEOUT_MS === undefined
+  )
+    return { delay: 10_000, timeout: 60_000 };
   const timeout = readShutdownTimeout();
   const value = process.env.OD_SHUTDOWN_DELAY_MS ?? "0";
   if (!/^(?:0|[1-9][0-9]{0,4})$/u.test(value))
@@ -349,14 +378,14 @@ export function readArchiveSettings() {
     roleArn,
     webIdentityTokenFile,
     ...(prod && { appArchive: { bucket: production.bucket, roleArn: production.archiveReader } }),
-    concurrencyLimit: archiveInteger("OD_ASSET_ARCHIVE_CONCURRENCY", 16, 1, 256),
-    queueLimit: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_LIMIT", 64, 0, 1024),
-    queueTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", 10_000, 1, 60_000),
-    readTimeoutMs: archiveInteger("OD_ASSET_ARCHIVE_READ_TIMEOUT_MS", 5_000, 1, 60_000),
+    concurrencyLimit: envInteger("OD_ASSET_ARCHIVE_CONCURRENCY", 16, 1, 256),
+    queueLimit: envInteger("OD_ASSET_ARCHIVE_QUEUE_LIMIT", 64, 0, 1024),
+    queueTimeoutMs: envInteger("OD_ASSET_ARCHIVE_QUEUE_TIMEOUT_MS", 10_000, 1, 60_000),
+    readTimeoutMs: envInteger("OD_ASSET_ARCHIVE_READ_TIMEOUT_MS", 5_000, 1, 60_000),
   };
 }
 
-function archiveInteger(name: string, fallback: number, min: number, max: number) {
+function envInteger(name: string, fallback: number, min: number, max: number) {
   const value = process.env[name];
   if (value === undefined) return fallback;
   const number = Number(value);
