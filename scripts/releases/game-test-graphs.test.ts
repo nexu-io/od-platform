@@ -2,7 +2,7 @@ import { MOTION_PRODUCT, TEST_MOTION_PARTITION } from "../../registry/motion-del
 import { randomUUID } from "node:crypto";
 import { ogsdOrigin, ogsdBase } from "../../registry/ogsd-game.ts";
 import { mountedReader } from "../../apps/gateway/src/game-mount.ts";
-import { laneOptions, laneShell } from "../lib/ogsd-fixture.ts";
+import { laneOptions } from "../lib/ogsd-fixture.ts";
 import { checkHostReadback } from "./host-readback.ts";
 import { overlay } from "../../registry/game-test-overlay.ts";
 import motionRegistry from "../../compose/registry.motion.json" with { type: "json" };
@@ -694,6 +694,19 @@ it("checks serialized UTF-8 bytes before signing and refuses pinned rehearsal gr
   expect(existsSync(join(temp.path, "calls"))).toBe(false);
 }, 15000);
 
+const sharedRegistry = {
+  products: [
+    { name: "motion", serviceUrl: overlay.motion },
+    { name: "game", serviceUrl: overlay.service },
+  ],
+  services: motionRegistry.services,
+  sharedSessionCookies: { motion: "omm_session" },
+  gameTestPartition: overlay.partition,
+  appDelivery: ["game"],
+  motionDelivery: "import-map",
+  motionTestPartition: TEST_MOTION_PARTITION,
+};
+
 async function motionCli(root: string) {
   const store = join(root, "motion");
   const shell = join(root, "shell");
@@ -701,18 +714,7 @@ async function motionCli(root: string) {
   const graph = await writeArtifact(join(root, "input"), body);
   const registryFile = join(root, "registry.json");
   const key = "motion-mount-shared-test";
-  const registry = {
-    products: [
-      { name: "motion", serviceUrl: overlay.motion },
-      { name: "game", serviceUrl: overlay.service },
-    ],
-    services: motionRegistry.services,
-    sharedSessionCookies: { motion: "omm_session" },
-    gameTestPartition: overlay.partition,
-    appDelivery: ["game"],
-    motionDelivery: "import-map",
-    motionTestPartition: key,
-  };
+  const registry = sharedRegistry;
   await writeJson(registryFile, registry);
   const cli = "scripts/releases/motion-release.ts";
   const scope = [
@@ -892,19 +894,40 @@ it("installs and archives two signed Test Motion builds, rolls back and rejects 
   await checkDynamoReceipts(root, activate, graph, recover, status, key, next.version);
 }, 30000);
 
-async function laneRotation(root: string) {
-  const { cli, registryFile, scope, store } = await testApp(root);
-  const { version, fingerprint: old } = await laneShell(root);
-  await writeJson(registryFile, laneOptions.registry);
+async function hostRotation(root: string, partition = laneGame.partition) {
+  const laneHost = partition === laneGame.partition;
+  const app = partition === TEST_MOTION_PARTITION ? "motion" : "game";
+  const store = join(root, app);
+  const registryFile = join(root, "registry.json");
+  const cli = (args: string[]) => [
+    "scripts/releases/motion-release.ts",
+    ...args,
+    "--app",
+    app,
+    "--store",
+    store,
+    "--registry",
+    registryFile,
+    "--host",
+    join(root, "shell"),
+  ];
+  fakeArchive(root);
+  const old = await documentHost(join(root, "shell"));
+  const { version } = await writeArtifact(join(store, "releases"), {
+    ...body,
+    manifest: { ...body.manifest, name: app },
+  });
+  await writeJson(registryFile, laneHost ? laneOptions.registry : sharedRegistry);
   await documentHost(join(root, "second"));
   const descriptor = readFileSync(join(store, "releases", version, "release.json"));
   writeFileSync(join(store, "test-" + version + ".sha256"), digest(descriptor));
-  const fixture = await pointerFixture(root);
+  const fixture = await pointerFixture(root, app);
   const { transactions } = fixture;
   const lane = [
-    ...scope,
-    "--game-test-partition",
-    laneGame.partition,
+    "--environment",
+    "test",
+    "--" + app + "-test-partition",
+    partition,
     "--host",
     join(root, "second"),
     "--table",
@@ -935,8 +958,7 @@ async function laneRotation(root: string) {
   const next = join(root, "next");
   const original = join(root, "original");
   await documentHost(original);
-  await documentHost(next);
-  await host(next, "19.2.10");
+  const fresh = await documentHost(next, "19.2.10");
   const file = join(root, "pods.json");
   const receipt = join(root, "image.txt");
   const image = "sha256:" + digest("image");
@@ -945,11 +967,17 @@ async function laneRotation(root: string) {
     const hostSha = digest(readFileSync(join(root, "shell", ".od-motion-host.json")));
     writeFileSync(
       receipt,
-      `OGSD gateway ${image}\n\nPlatform ${source}\n\nMotion ${source}\n\nHost SHA-256 ${hostSha}\n\nHost fingerprint ${fingerprint}\n`,
+      [
+        (laneHost ? "OGSD" : "Test") + " gateway " + image,
+        "Platform " + source,
+        ...(laneHost ? ["Motion " + source] : []),
+        "Host SHA-256 " + hostSha,
+        "Host fingerprint " + fingerprint,
+      ].join("\n\n"),
     );
     const pod = { ready: true, fingerprint, image, generation, version: selected };
     await writeJson(file, {
-      partition: "test#" + laneGame.partition,
+      partition: "test#" + partition,
       observedAt: new Date().toISOString(),
       drained: true,
       pods: [
@@ -965,6 +993,7 @@ async function laneRotation(root: string) {
     cli,
     version,
     old,
+    fresh,
     current,
     next,
     original,
@@ -979,7 +1008,7 @@ async function laneRotation(root: string) {
 it("rotates OGSD hosts in both directions with two audited CAS writes each", async () => {
   using temp = tempDirectory("ogsd-rotate-");
   const root = temp.path;
-  await using fixture = await laneRotation(root);
+  await using fixture = await hostRotation(root);
   const {
     run,
     transactions,
@@ -988,6 +1017,7 @@ it("rotates OGSD hosts in both directions with two audited CAS writes each", asy
     cli,
     version,
     old,
+    fresh,
     current,
     next,
     original,
@@ -1008,7 +1038,6 @@ it("rotates OGSD hosts in both directions with two audited CAS writes each", asy
   };
   const responses = () => Promise.all([probe(original), probe(next)]);
   expect(await responses()).toEqual([200, 503]);
-  const fresh = JSON.parse(readFileSync(join(next, ".od-motion-host.json"), "utf8")).fingerprint;
   const update = replaceOption(
     replaceOption(args, "--expect", version),
     "--expect-generation",
@@ -1051,73 +1080,203 @@ it("rotates OGSD hosts in both directions with two audited CAS writes each", asy
   expect(JSON.parse((await run(cli(["status", ...lane]))).stdout).audit).toHaveLength(5);
 }, 30_000);
 
-it("aborts OGSD preparation without changing a killed candidate rollout", async () => {
-  using temp = tempDirectory("ogsd-abort-");
-  await using fixture = await laneRotation(temp.path);
-  const { args, store, current, run, version, next, old, proof, evidence, receipt, image } =
-    fixture;
-  const releases = join(store, "releases");
-  const extra = async (label: string) => {
-    const graph = await writeArtifact(releases, {
-      ...body,
-      source: label.repeat(40),
-      manifest: { ...body.manifest, name: "game" },
+it.each([
+  { partition: laneGame.partition, full: false },
+  { partition: overlay.partition, full: false },
+  { partition: TEST_MOTION_PARTITION, full: false },
+  { partition: TEST_MOTION_PARTITION, full: true },
+])(
+  "aborts $partition preparation without changing the rollout (full account rollout $full)",
+  async ({ partition, full }) => {
+    using temp = tempDirectory("ogsd-abort-");
+    await using fixture = await hostRotation(temp.path, partition);
+    const { args, store, current, run, version, next, old, proof, evidence, receipt, image } =
+      fixture;
+    const releases = join(store, "releases");
+    const extra = async (label: string) => {
+      const graph = await writeArtifact(releases, {
+        ...body,
+        source: label.repeat(40),
+        manifest: {
+          ...body.manifest,
+          name: partition === TEST_MOTION_PARTITION ? "motion" : "game",
+        },
+      });
+      writeFileSync(
+        join(store, "test-" + graph.version + ".sha256"),
+        digest(readFileSync(join(graph.artifactDir, "release.json"))),
+      );
+      return graph.version;
+    };
+    const selection = {
+      ...readState(initialPointer({ environment: "test", app: partition })),
+      stable: version,
+      candidate: await extra("b"),
+      emergencyFallback: await extra("c"),
+      kill: !full,
+      weight: full ? 100 : 37,
+      rolloutId: "rollout",
+      rules: full ? [] : [{ kind: "internal" }, { kind: "country", countries: ["US"] }],
+      approval: "test",
+      hostFingerprint: [old],
+    };
+    const file = join(temp.path, "state.json");
+    await writeJson(file, selection);
+    const base = replaceOption(replaceOption(args, "--to"), "--fallback");
+    const set = [...replaceOption(base.with(1, "set-pointer"), "--expect"), "--pointer", file];
+    await run(set);
+    const selected = full ? selection.candidate : selection.emergencyFallback;
+    const start = replaceOption(base, "--expect", selected);
+    if (full) start.push("--account-rollout");
+    await run([
+      ...replaceOption(start.with(1, "prepare-hosts"), "--expect-generation", "1"),
+      "--next-host",
+      next,
+    ]);
+    expect(current()).toMatchObject({
+      ...selection,
+      hostFingerprint: [old, expect.any(String)],
+      generation: 2,
     });
-    writeFileSync(
-      join(store, "test-" + graph.version + ".sha256"),
-      digest(readFileSync(join(graph.artifactDir, "release.json"))),
+    await expect(run(replaceOption(set, "--expect-generation", "2"))).rejects.toMatchObject({
+      stderr: expect.stringContaining("host transition"),
+    });
+    const finish = [
+      ...replaceOption(start.with(1, "finish-hosts"), "--expect-generation", "2"),
+      ...evidence,
+    ];
+    await proof(old, 2, selected);
+    const valid = readFileSync(receipt, "utf8");
+    for (const bad of [
+      valid.replace(image, "sha256:" + digest("wrong")),
+      valid.replace(old, digest("mismatch")),
+      valid.replace(/SHA-256 .+/, "SHA-256 " + digest("unrelated")),
+    ]) {
+      writeFileSync(receipt, bad);
+      await expect(run(finish)).rejects.toMatchObject({
+        stderr: expect.stringContaining("receipt"),
+      });
+    }
+    writeFileSync(receipt, valid.replaceAll("\n\n", "\r\n  \t\r\n"));
+    await run(finish);
+    expect(current()).toMatchObject({ ...selection, generation: 3 });
+  },
+  30_000,
+);
+
+function sharedRotationCommands(fixture: Awaited<ReturnType<typeof hostRotation>>) {
+  const { args, version, next, evidence, run, cli, lane } = fixture;
+  const check = cli(["check-hosts", ...lane]);
+  const base = replaceOption(
+    replaceOption(replaceOption(args, "--to"), "--fallback"),
+    "--expect",
+    version,
+  );
+  const change = (action: string, generation: number) =>
+    replaceOption(base.with(1, action), "--expect-generation", String(generation));
+  return {
+    prepare: (generation = 1, target = next) =>
+      run([...change("prepare-hosts", generation), "--next-host", target]),
+    finish: (generation: number) => run([...change("finish-hosts", generation), ...evidence]),
+    check: () => run(check),
+    preflight: () => run(replaceOption(check, "--host", next)),
+    status: async () => JSON.parse((await run(cli(["status", ...lane]))).stdout),
+  };
+}
+
+it.each([overlay.partition, TEST_MOTION_PARTITION])(
+  "checks only the prepared %s pair and restores it before a late rollback",
+  async (partition) => {
+    using temp = tempDirectory("shared-rotate-");
+    const root = temp.path;
+    await using fixture = await hostRotation(root, partition);
+    const { run, args, version, old, original, proof, fresh, transactions } = fixture;
+    const { prepare, finish, check, status } = sharedRotationCommands(fixture);
+    const first = join(root, "shell");
+    const second = join(root, "second");
+    await run(args);
+    await host(second, "19.2.10");
+    const mixed = { stderr: expect.stringContaining("descriptor SHA") };
+    await expect(check()).rejects.toMatchObject(mixed);
+    await expect(prepare()).rejects.toMatchObject(mixed);
+    await host(first, "19.2.10");
+    await expect(check()).rejects.toMatchObject({
+      stderr: expect.stringContaining("not approved"),
+    });
+    const activate = replaceOption(
+      replaceOption(args, "--expect-generation", "1"),
+      "--expect",
+      version,
     );
-    return graph.version;
-  };
-  const selection = {
-    ...readState(initialPointer({ environment: "test", app: laneGame.partition })),
-    stable: version,
-    candidate: await extra("b"),
-    emergencyFallback: await extra("c"),
-    kill: true,
-    weight: 37,
-    rolloutId: "rollout",
-    rules: [{ kind: "internal" }, { kind: "country", countries: ["US"] }],
-    approval: "test",
-    hostFingerprint: [old],
-  };
-  const file = join(temp.path, "state.json");
-  await writeJson(file, selection);
-  const base = replaceOption(replaceOption(args, "--to"), "--fallback");
-  const set = [...replaceOption(base.with(1, "set-pointer"), "--expect"), "--pointer", file];
-  await run(set);
-  const start = replaceOption(base, "--expect", selection.emergencyFallback);
-  await run([
-    ...replaceOption(start.with(1, "prepare-hosts"), "--expect-generation", "1"),
-    "--next-host",
-    next,
-  ]);
-  expect(current()).toMatchObject({
-    ...selection,
-    hostFingerprint: [old, expect.any(String)],
-    generation: 2,
+    await expect(run(activate)).rejects.toMatchObject({
+      stderr: expect.stringContaining("host transition"),
+    });
+    await documentHost(first);
+    await documentHost(second);
+    await prepare();
+    expect(await status()).toMatchObject({
+      app: partition,
+      generation: 2,
+      hostFingerprint: [old, fresh],
+    });
+    await check();
+    await host(second, "19.2.11");
+    await expect(check()).rejects.toMatchObject({
+      stderr: expect.stringContaining("not approved"),
+    });
+    await host(second, "19.2.10");
+    await check();
+    await expect(finish(2)).rejects.toMatchObject(mixed);
+    await host(first, "19.2.10");
+    await proof(fresh, 2, version, { generation: 1 });
+    await expect(finish(2)).rejects.toMatchObject({ stderr: expect.stringContaining("readback") });
+    await proof(fresh, 2, version);
+    await finish(2);
+    expect(await status()).toMatchObject({ generation: 3, hostFingerprint: [fresh] });
+    await prepare(3, original);
+    expect(await status()).toMatchObject({ generation: 4, hostFingerprint: [fresh, old] });
+    await documentHost(first);
+    await documentHost(second);
+    await proof(old, 4, version);
+    await finish(4);
+    expect(await status()).toMatchObject({
+      generation: 5,
+      hostFingerprint: [old],
+      stable: version,
+    });
+    expect(transactions).toHaveLength(5);
+  },
+  30_000,
+);
+
+it("blocks a shared rollout when only Game prepared and Motion lost its CAS", async () => {
+  using gameRoot = tempDirectory("rotate-game-");
+  using motionRoot = tempDirectory("rotate-motion-");
+  await using game = await hostRotation(gameRoot.path, overlay.partition);
+  await using motion = await hostRotation(motionRoot.path, TEST_MOTION_PARTITION);
+  await game.run(game.args);
+  await motion.run(motion.args);
+  const gameCommands = sharedRotationCommands(game);
+  const motionCommands = sharedRotationCommands(motion);
+  await gameCommands.prepare();
+  motion.conflict();
+  await expect(motionCommands.prepare()).rejects.toMatchObject({
+    stderr: expect.stringContaining("changed"),
   });
-  await expect(run(replaceOption(set, "--expect-generation", "2"))).rejects.toMatchObject({
-    stderr: expect.stringContaining("host transition"),
+  await gameCommands.preflight();
+  await expect(motionCommands.preflight()).rejects.toMatchObject({
+    stderr: expect.stringContaining("descriptor SHA"),
   });
-  const finish = [
-    ...replaceOption(start.with(1, "finish-hosts"), "--expect-generation", "2"),
-    ...evidence,
-  ];
-  await proof(old, 2, selection.emergencyFallback);
-  const valid = readFileSync(receipt, "utf8");
-  for (const bad of [
-    valid.replace(image, "sha256:" + digest("wrong")),
-    valid.replace(old, digest("mismatch")),
-    valid.replace(/SHA-256 .+/, "SHA-256 " + digest("unrelated")),
-  ]) {
-    writeFileSync(receipt, bad);
-    await expect(run(finish)).rejects.toMatchObject({ stderr: expect.stringContaining("receipt") });
-  }
-  writeFileSync(receipt, valid.replaceAll("\n\n", "\r\n  \t\r\n"));
-  await run(finish);
-  expect(current()).toMatchObject({ ...selection, generation: 3 });
-}, 30_000);
+  await gameCommands.check();
+  await motionCommands.check();
+  expect(await motionCommands.status()).toMatchObject({
+    generation: 1,
+    hostFingerprint: [motion.old],
+  });
+  await game.proof(game.old, 2, game.version);
+  await gameCommands.finish(2);
+  expect(await gameCommands.status()).toMatchObject({ generation: 3, hostFingerprint: [game.old] });
+}, 20_000);
 
 const now = Date.parse("2026-12-17T00:05:00.000Z");
 function readbackFixture(root: string) {

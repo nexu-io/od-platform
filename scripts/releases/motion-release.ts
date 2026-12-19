@@ -18,6 +18,7 @@ import {
   PointerConflict,
   readState,
   selectedRelease,
+  selectedAccountRelease,
   type PointerStore,
 } from "../../apps/gateway/src/pointers/model.ts";
 import { isWithinRoot } from "../../apps/gateway/src/shell.ts";
@@ -71,6 +72,7 @@ const {
     host: { type: "string", multiple: true },
     "retained-host": { type: "string", multiple: true },
     "next-host": { type: "string" },
+    "account-rollout": { type: "boolean" },
     readback: { type: "string" },
     image: { type: "string" },
     "image-receipt": { type: "string" },
@@ -89,12 +91,13 @@ const {
 });
 
 const app = values.app ?? MOTION_PRODUCT;
-const lane = app === GAME_PRODUCT && values["game-test-partition"] === laneGame.partition;
+const gameSite = app === GAME_PRODUCT ? gameTestSite(values["game-test-partition"]) : undefined;
 const prepare = action === "prepare-hosts";
 const finish = action === "finish-hosts";
 const rotate = prepare || finish;
 const motionPartition = values["motion-test-partition"];
 const remoteMotion = motionPartition !== undefined;
+const mountedTest = remoteMotion || !!gameSite;
 const immutable = app !== MOTION_PRODUCT || remoteMotion;
 if (
   app === TEST_MOTION_PARTITION ||
@@ -192,28 +195,42 @@ async function install(root: string, artifact: string) {
   }
 }
 
-async function readHostCohort(dirs: string[]) {
+async function readHostCohort(dirs: string[], approved?: string[]) {
   const descriptors = await Promise.all(dirs.map(readHostDirectory));
-  if (
-    (remoteMotion || gameTestSite(values["game-test-partition"])) &&
-    new Set(descriptors.map(({ sha }) => sha)).size > 1
-  )
-    throw new Error("Mounted Test serving shells must share a host fingerprint and descriptor SHA");
+  if (mountedTest) {
+    const hashes = new Map<string, string>();
+    for (const { host, sha } of descriptors) {
+      const previous = hashes.get(host.fingerprint);
+      if (previous && previous !== sha)
+        throw new Error("Mounted Test shells disagree on descriptor SHA for one host fingerprint");
+      hashes.set(host.fingerprint, sha);
+    }
+    if (hashes.size > 1 && approved?.length !== 2)
+      throw new Error(
+        "Mounted Test serving shells must share a host fingerprint and descriptor SHA",
+      );
+    if (
+      approved &&
+      (approved.length > 2 || [...hashes.keys()].some((fp) => !approved.includes(fp)))
+    )
+      throw new Error("Mounted Test host fingerprint is not approved by the pointer");
+  }
   if (finish) {
     const receipt = (await readFile(required("image-receipt"), "utf8"))
       .trim()
       .split(/\r?\n/)
       .filter((line) => line.trim() !== "");
     const serving = descriptors[0]!;
+    const lane = gameSite === laneGame;
     if (
-      receipt.length !== 5 ||
-      receipt[0] !== "OGSD gateway " + required("image") ||
+      receipt.length !== (lane ? 5 : 4) ||
+      receipt[0] !== (lane ? "OGSD" : "Test") + " gateway " + required("image") ||
       !/^Platform [0-9a-f]{40}$/.test(receipt[1]!) ||
-      !/^Motion [0-9a-f]{40}$/.test(receipt[2]!) ||
-      receipt[3] !== "Host SHA-256 " + serving.sha ||
-      receipt[4] !== "Host fingerprint " + serving.host.fingerprint
+      (lane && !/^Motion [0-9a-f]{40}$/.test(receipt[2]!)) ||
+      receipt.at(-2) !== "Host SHA-256 " + serving.sha ||
+      receipt.at(-1) !== "Host fingerprint " + serving.host.fingerprint
     )
-      throw new Error("OGSD image receipt does not match the requested digest and serving shells");
+      throw new Error("Test image receipt does not match the requested digest and serving shells");
   }
   const live = descriptors.map(({ host }) => host);
   const next = prepare ? await readHostDirectory(required("next-host")) : undefined;
@@ -356,10 +373,10 @@ async function validateTargets(
   root: string,
   versions: string[],
   service: string | undefined,
-  symbolWarnings?: string[],
+  { symbolWarnings, approved }: { symbolWarnings?: string[]; approved?: string[] } = {},
 ) {
   if (!values.host?.length) throw new Error("Specify --host for every serving shell build");
-  const hosts = await readHostCohort(values.host);
+  const hosts = await readHostCohort(values.host, approved);
   for (const version of new Set(versions)) {
     if (version === "b4") {
       if (immutable) throw new Error("Archived releases require an immutable fallback");
@@ -456,15 +473,16 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
   if (current.generation !== expected) throw new PointerConflict();
   if (
     rotate &&
-    (!lane ||
-      !expected ||
+    (!expected ||
       values.host?.length !== 2 ||
       new Set(await Promise.all(values.host.map((dir) => realpath(dir)))).size !== 2 ||
       values.to !== undefined ||
       values.fallback !== undefined ||
       values.pointer !== undefined)
   )
-    throw new Error("OGSD host transition requires two serving shells and an existing pointer");
+    throw new Error(
+      "Mounted Test host transition requires two serving shells and an existing pointer",
+    );
   const state = rotate
     ? readState(current)
     : setState
@@ -483,7 +501,10 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
           kill: false,
           rules: [],
         };
-  if (!setState && selectedRelease(current) !== target("expect")) throw new PointerConflict();
+  const selected = values["account-rollout"]
+    ? selectedAccountRelease(current)
+    : selectedRelease(current);
+  if (!setState && selected !== target("expect")) throw new PointerConflict();
   if (immutable && [state.stable, state.emergencyFallback, state.candidate].includes("b4"))
     throw new Error(
       remoteMotion
@@ -498,8 +519,8 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
   const symbolWarnings: string[] = [];
   const hosts = targets.every((version) => version === "b4")
     ? []
-    : await validateTargets(root, targets, registry.services?.product, symbolWarnings);
-  if (lane && expected) {
+    : await validateTargets(root, targets, registry.services?.product, { symbolWarnings });
+  if (mountedTest && expected) {
     const approved = current.hostFingerprint;
     const live = hosts[0]!;
     if (
@@ -508,7 +529,7 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
       hosts.length !== (prepare ? 2 : 1)
     )
       throw new Error(
-        "Invalid OGSD host transition. Prepare before rolling and finish after readback",
+        "Invalid mounted Test host transition. Prepare before rolling and finish after readback",
       );
     if (finish)
       await checkHostReadback(
@@ -517,7 +538,7 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
         expected,
         required("image"),
         live,
-        selectedRelease(current),
+        selected,
       );
   }
   await store.compareAndSwap(
@@ -536,14 +557,15 @@ async function commitPointer(root: string, store: PointerStore, setState: boolea
 try {
   checkKey({ environment: "local", app });
   if (
-    (rotate && !lane) ||
+    (rotate && !mountedTest) ||
+    (values["account-rollout"] && (!rotate || gameSite === laneGame)) ||
     (!prepare && values["next-host"] !== undefined) ||
     (!finish &&
       (values.readback !== undefined ||
         values.image !== undefined ||
         values["image-receipt"] !== undefined))
   )
-    throw new Error("Invalid OGSD host transition arguments");
+    throw new Error("Invalid mounted Test host transition arguments");
   switch (action) {
     case "pack":
       console.log(
@@ -584,6 +606,7 @@ try {
         root,
         [state.stable, state.emergencyFallback, ...(state.candidate ? [state.candidate] : [])],
         registry.services?.product,
+        { approved: state.hostFingerprint },
       );
       break;
     }

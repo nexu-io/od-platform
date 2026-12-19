@@ -102,8 +102,8 @@ export async function host(
   });
 }
 
-export async function documentHost(shellDir: string) {
-  await host(shellDir, "19.2.9");
+export async function documentHost(shellDir: string, version = "19.2.9") {
+  await host(shellDir, version);
   await writeFile(
     join(shellDir, "index.html"),
     '<head><meta charset="UTF-8"></head><div id="root"></div>',
