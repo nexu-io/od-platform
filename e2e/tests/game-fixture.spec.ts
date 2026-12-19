@@ -239,6 +239,7 @@ for (const [origin, prefix] of [
     await other.goto(origin + "/settings");
     await storeValues(other, "local", { "motion.studio.locale": "en" });
     await expect(html).toHaveAttribute("lang", "en");
+    await context.unrouteAll({ behavior: "wait" });
   });
 }
 

@@ -12,6 +12,7 @@ import {
 import type { AddressInfo } from "node:net";
 import { posix } from "node:path";
 import { buffer, text } from "node:stream/consumers";
+import { setTimeout as delay } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 import { overlay } from "../../../registry/game-test-overlay.ts";
 import { gatewayListener } from "./gateway-listener.ts";
@@ -954,6 +955,22 @@ it.each([true, false])(
     );
   },
 );
+
+it("retires idle Game sockets before a silent five-second cutoff without expiring active requests", async () => {
+  const events = forwardEvents();
+  const { read, game } = await fixture((req, res) => {
+    res.setHeader("Keep-Alive", "max=100");
+    if (req.url === "/slow") setTimeout(() => res.end("slow"), 3_500);
+    else res.end("ok");
+  });
+  game.keepAliveTimeout = 5_000;
+  game.keepAliveTimeoutBuffer = 0;
+  await read("/");
+  expect((await read("/slow")).data.toString()).toBe("slow");
+  await delay(3_500);
+  await read("/fresh");
+  expect(events().map((event) => event.upstream_socket)).toEqual(["new", "reused", "new"]);
+}, 10_000);
 
 it("distinguishes a refused Game connection from a reset while waiting for headers", async () => {
   const events = forwardEvents();

@@ -44,6 +44,7 @@ import {
   readResponseHeaderHosts,
   readShellHeaders,
   readShutdownSettings,
+  readHttpTimeouts,
   registryPath,
   shellDir,
 } from "./env.ts";
@@ -64,6 +65,7 @@ let productionSite: ReturnType<typeof readProductionSite>;
 let fullSite: ReturnType<typeof readGameFullSite>;
 let motionEditorPreload: ReturnType<typeof readMotionEditorPreload>;
 let port: number;
+let httpTimeouts: ReturnType<typeof readHttpTimeouts>;
 let shutdown: ReturnType<typeof readShutdownSettings>;
 let assetArchive: ReturnType<typeof readAssetArchive>;
 let appArchivePrefix: ReturnType<typeof readAppArchivePrefix>;
@@ -80,7 +82,8 @@ try {
   fullSite = readGameFullSite(mount);
   motionEditorPreload = readMotionEditorPreload();
   port = readPort();
-  shutdown = readShutdownSettings();
+  httpTimeouts = readHttpTimeouts();
+  shutdown = readShutdownSettings(Boolean(productionSite?.forward));
   responseHeaderHosts = readResponseHeaderHosts();
   shellHeaders = readShellHeaders();
   appArchivePrefix = readAppArchivePrefix();
@@ -265,7 +268,7 @@ const requestsBySocket = new WeakMap<Socket, { pending: number }>();
 const site = productionSite
   ? productionListener(productionSite, () => draining)
   : fullSite && gameFullSite(fullSite, () => draining);
-const server = createServer((request, response) => {
+const server = createServer(httpTimeouts, (request, response) => {
   if (observationEnv)
     observeRequest(
       request,
@@ -289,10 +292,7 @@ const server = createServer((request, response) => {
   return handleRequest(request, response);
 });
 
-if (site) {
-  server.requestTimeout = site.idleMs;
-  server.on("upgrade", site.upgrade);
-}
+if (site) server.on("upgrade", site.upgrade);
 
 process.on("SIGTERM", () => {
   if (shuttingDown) return;
