@@ -1,3 +1,4 @@
+import { completionLog } from "./request-observation.ts";
 import { createServer } from "node:http";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
 import { MOTION_PRODUCT } from "../../../registry/motion-delivery.ts";
@@ -212,7 +213,13 @@ export class GatewayMetrics {
 
   render() {
     const name = "od_http_request_duration_seconds";
+    const log = completionLog.stats();
     const rows = [
+      "# TYPE od_http_completion_log_queue_bytes gauge",
+      `od_http_completion_log_queue_bytes{${serviceLabel}} ${log.queuedBytes}`,
+      "# TYPE od_http_completion_log_dropped_total counter",
+      `od_http_completion_log_dropped_total{${serviceLabel},priority="regular"} ${log.regular}`,
+      `od_http_completion_log_dropped_total{${serviceLabel},priority="priority"} ${log.priority}`,
       "# TYPE od_http_admitted_total counter",
       `od_http_admitted_total{${serviceLabel}} ${this.admitted}`,
       "# TYPE od_http_requests_total counter",

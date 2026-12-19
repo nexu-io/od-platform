@@ -2,7 +2,7 @@ type Failure = "downstream_closed" | "upstream_connect_error" | "upstream_error"
 
 export class GameForwardObservation {
   private readonly started: number;
-  private readonly retried: boolean;
+  readonly retried: boolean;
   private connection: "unassigned" | "new" | "reused" = "unassigned";
   private connected = false;
   private sent = false;
@@ -43,11 +43,13 @@ export class GameForwardObservation {
     this.failedAt = performance.now();
   }
 
-  fields() {
+  fields(detailed = true) {
     return {
       termination_reason: this.failure ?? null,
-      upstream_retried: this.retried,
-      upstream_duration_ms: (this.headersAt ?? this.failedAt ?? performance.now()) - this.started,
+      ...(detailed && {
+        upstream_retried: this.retried,
+        upstream_duration_ms: (this.headersAt ?? this.failedAt ?? performance.now()) - this.started,
+      }),
       upstream_socket: this.connection,
       upstream_phase:
         this.headersAt !== undefined

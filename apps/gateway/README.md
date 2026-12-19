@@ -137,16 +137,20 @@ gateway's duration histogram buckets.
 
 ### Game full-site forwarding diagnostics
 
-Search for the response's `X-OD-Request-Id` as `request_id`. The gateway generates
-one ID per request, including local errors and WebSocket handshakes. A downstream
-cache may replay the ID of the response it stored. If the ID is unavailable, use
-`request_started_at`, `timestamp` and the validated `cf_ray` and `alb_trace` fields.
-Only the Root and Self identifiers from `X-Amzn-Trace-Id` are retained.
+The gateway adds a fresh `X-OD-Request-Id` to each full-site response, including
+local errors and WebSocket handshakes. A downstream cache may replay a stored ID.
 
-Look in `http_request_completed` when HTTP observation is enabled. Otherwise use
-`game_forward`, which also covers upgrades and rejections before the request
-listener runs. Parser errors such as 431 have no parsed headers to correlate.
-Neither event includes raw request data or error text. IDs stay out of metric labels.
+With HTTP observation enabled, search for that value in `request_id` on
+`http_request_completed`. Use `game_forward` for upgrades and errors rejected
+before the HTTP listener runs. For time-based searches use `request_started_at`
+and `timestamp`. The gateway checks the format of `cf_ray` and the Root and Self
+identifiers in `alb_trace`. Clients may supply these headers. Use them as hints
+only (`edge_ids_verified: false`). A parser rejection such as 431 can lack both.
+
+Production requires `OD_PROD_HTTP_OBSERVATION=1` for these diagnostics. With the
+switch off, forwards retain their original `game_forward` fields and interruption
+warnings. There are no new early rejection logs, request IDs in logs, edge
+identifiers, upstream retry or duration fields, or drop summaries.
 
 - `termination_reason` records the first observed interruption. Values are
   `downstream_closed` (browser or intermediary), `upstream_connect_error` (before TCP
@@ -166,6 +170,15 @@ Neither event includes raw request data or error text. IDs stay out of metric la
 Use these fields together. A null `upstream_status` and the legacy `error_origin`
 alone cannot identify which peer closed first. Upgrade logging covers the handshake
 only.
+
+When stdout signals backpressure, the gateway stops submitting completion lines
+until drain. It drops subsequent ordinary completions and reserves 64 KiB for
+errors, interruptions and retries, counting UTF-8 bytes including newlines.
+Requests do not wait for drain. The metrics endpoint reports stdout plus reserved
+bytes in `od_http_completion_log_queue_bytes` and cumulative drops by priority in
+`od_http_completion_log_dropped_total`. When observation is enabled, a
+`completion_logs_dropped` event summarizes losses after each recovery. Metrics
+and summaries omit request identifiers.
 
 ### Legacy Motion API
 

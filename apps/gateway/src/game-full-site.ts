@@ -397,10 +397,10 @@ export function gameFullSite(config: Routing, draining: () => boolean, metrics?:
           console.warn(
             JSON.stringify({
               event: "game_document_interrupted",
-              request_id: log.requestId,
+              ...(log.detailed && { request_id: log.requestId }),
               reason,
               retrying,
-              ...progress.fields(),
+              ...progress.fields(log.detailed),
             }),
           );
         if (!retrying) {

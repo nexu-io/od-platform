@@ -1,3 +1,5 @@
+import { createCompletionLog } from "./completion-log.ts";
+import { observationEnv } from "./env.ts";
 import type { GameForwardObservation } from "./game-forward-observation.ts";
 import { mountObservation, mountRoute } from "./mount-observation.ts";
 import { GAME_PRODUCT } from "../../../registry/game-routing.ts";
@@ -56,6 +58,7 @@ type CaptureTrafficGate = (
   eligible: boolean,
 ) => Promise<SyntheticGate>;
 type TrafficSink = Pick<ReturnType<typeof createTrafficDrillStore>, "record">;
+export const completionLog = createCompletionLog(process.stdout, !!observationEnv);
 const pending = new Map<ServerResponse, RequestFacts>();
 const pendingPublications = new Set<() => void>();
 const noMatch = matchedRoute("");
@@ -153,33 +156,35 @@ function siteIds(request?: IncomingMessage) {
 
 export function beginSiteRequest(request?: IncomingMessage, response?: ServerResponse) {
   const facts = response && pending.get(response);
-  const ids = siteIds(request);
-  if (facts) facts.siteIds = ids;
+  const detailed = !!facts || !!observationEnv;
+  const ids = detailed ? siteIds(request) : undefined;
+  if (facts && ids) facts.siteIds = ids;
   const requestId = facts?.requestId ?? randomUUID();
   const started = performance.now();
   const startedAt = Date.now();
   return {
     requestId,
     started,
+    detailed,
     record(
       status: number | null,
       reply?: IncomingMessage | null,
       observation?: GameForwardObservation,
     ) {
-      if (facts) return;
-      console.log(
+      if (facts || (!detailed && !observation)) return;
+      const fields = observation?.fields(detailed);
+      completionLog.write(
         JSON.stringify({
           event: "game_forward",
           backend: observation ? GAME_PRODUCT : "gateway",
-          request_id: requestId,
-          ...ids,
-          status,
+          ...(detailed && { request_id: requestId, ...ids, edge_ids_verified: false, status }),
           upstream_status: reply?.statusCode ?? null,
           duration_ms: performance.now() - started,
           request_started_at: new Date(startedAt).toISOString(),
           timestamp: new Date().toISOString(),
-          ...observation?.fields(),
+          ...fields,
         }),
+        status === null || status >= 400 || !!observation?.retried || !!fields?.termination_reason,
       );
     },
   };
@@ -357,6 +362,7 @@ export function observeRequest(
       cf_ray: facts.siteIds?.cf_ray ?? null,
       ...facts.mount?.fields(),
       alb_trace: facts.siteIds?.alb_trace ?? null,
+      ...(facts.siteIds && { edge_ids_verified: false }),
       trace_id: null,
     };
     const writeStarted = performance.now();
@@ -373,7 +379,10 @@ export function observeRequest(
         auth_kind: result.state === "authenticated" ? "browser_session" : "unknown",
         identity_coverage: "not_collected",
       };
-      console.log(JSON.stringify(completed));
+      completionLog.write(
+        JSON.stringify(completed),
+        status === null || status >= 400 || outcome !== "completed" || !!facts.gameForward?.retried,
+      );
       metrics?.complete(completed);
       if (!drill || !gate?.trustedSynthetic || !facts.trafficGroup || host !== "apps") return;
       const g = gate.grant;

@@ -1,3 +1,4 @@
+import { completionLog } from "./request-observation.ts";
 import { once } from "node:events";
 import { createServer, maxHeaderSize, type RequestListener } from "node:http";
 import { connect } from "node:net";
@@ -5,6 +6,11 @@ import { text } from "node:stream/consumers";
 import { afterEach, expect, it, vi } from "vitest";
 import { productionFixture } from "../../../scripts/lib/production-site-fixture.ts";
 import { attachSiteErrors, SiteResponse } from "./site-response.ts";
+
+vi.mock(import("./env.ts"), async (original) => ({
+  ...(await original()),
+  observationEnv: "prod" as const,
+}));
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -40,7 +46,7 @@ it.each([
     "0\r\n\r\n",
   ],
 ] as const)("correlates early HTTP %i without logging raw input", async (status, raw, body) => {
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const log = vi.spyOn(completionLog, "write").mockImplementation(() => {});
   const handle = vi.fn<RequestListener>();
   using server = await listen(handle);
   const socket = server.open();
@@ -70,8 +76,8 @@ it("does not append a parser error to a streaming response", async () => {
   expect(await rest).toBe("");
 });
 
-it("correlates upstream errors and local drain responses without HTTP observation", async () => {
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+it("correlates upstream errors and local drain responses outside the HTTP request listener", async () => {
+  const log = vi.spyOn(completionLog, "write").mockImplementation(() => {});
   const flags = { forward: true, motion: false, game: false };
   using site = await productionFixture(flags, undefined, (req, res) => {
     res.writeHead(Number(req.url?.slice(1)), { "X-OD-Request-Id": "upstream" }).end("Game");
@@ -93,6 +99,7 @@ it("correlates upstream errors and local drain responses without HTTP observatio
       request_id: id,
       upstream_status: status === 503 ? null : status,
       alb_trace: trace,
+      edge_ids_verified: false,
       cf_ray: ray,
     });
   }

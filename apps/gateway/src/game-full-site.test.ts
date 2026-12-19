@@ -28,7 +28,12 @@ import { readGameFullSite, readMotionMount, readShellHeaders } from "./env.ts";
 import { gameFullSite } from "./game-full-site.ts";
 import { gameFullSiteRoute } from "./game-full-site-route.ts";
 import { motionServicePath } from "./motion-mount.ts";
-import { finishPendingRequests, observeRequest } from "./request-observation.ts";
+import { finishPendingRequests, observeRequest, completionLog } from "./request-observation.ts";
+
+vi.mock(import("./env.ts"), async (original) => ({
+  ...(await original()),
+  observationEnv: "prod" as const,
+}));
 
 const mount = {
   exitOrigin: "https://opengame-ogsd.powerformer.net",
@@ -608,12 +613,9 @@ it("limits the raw path to 8 KiB for both HTTP and upgrades without counting the
   for (const headers of [undefined, upgradeHeaders]) {
     const result = await read(path + "a", "GET", headers);
     expect(result.status).toBe(414);
-    expect(result.headers["x-od-request-id"]).toBeTruthy();
-    expect(events().at(-1)).toMatchObject({
-      request_id: result.headers["x-od-request-id"],
-      status: 414,
-      upstream_status: null,
-    });
+    const id = result.headers["x-od-request-id"];
+    expect(id).toBeTruthy();
+    expect(events().at(-1)).toMatchObject({ request_id: id, status: 414, upstream_status: null });
     expect((await read("/motion/" + path, "GET", headers)).status).toBe(414);
   }
 });
@@ -859,7 +861,7 @@ it("keeps refused upgrades out of the ordinary HTTP socket pool", async () => {
 });
 
 it("classifies mixed-case SSE media types consistently", async () => {
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const events = forwardEvents();
   const { read } = await fixture(
     (_req, res) =>
       res.writeHead(200, { "Content-Type": "Text/Event-Stream ; charset=utf-8" }).end(),
@@ -867,7 +869,7 @@ it("classifies mixed-case SSE media types consistently", async () => {
     true,
   );
   await read("/events");
-  expect(log.mock.calls.flat().map(String).join(" ")).toContain('"route_group":"stream"');
+  expect(events().at(-1)).toMatchObject({ route_group: "stream" });
 });
 
 it("upgrades Game sockets, preserves early frames, passes traffic both ways and closes on shutdown", async () => {
@@ -947,6 +949,7 @@ it("observes upstream status and duration and returns a short 502 on connection 
       request_id: result.headers["x-od-request-id"],
       cf_ray: ray,
       alb_trace: root,
+      edge_ids_verified: false,
       status: result.status,
       upstream_status: result === failed ? null : 418,
       upstream_duration_ms: expect.any(Number),
@@ -961,7 +964,7 @@ it("observes upstream status and duration and returns a short 502 on connection 
 });
 
 function forwardEvents() {
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const log = vi.spyOn(completionLog, "write").mockImplementation(() => {});
   return () => log.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
 }
 
@@ -1486,11 +1489,9 @@ it("upgrades only original Game paths on the overlay and filters both cookie dir
   req.end();
   const [reply, socket] = (await upgraded) as [IncomingMessage, import("node:net").Socket];
   expect(reply.headers["set-cookie"]).toBeUndefined();
-  expect(reply.headers["x-od-request-id"]).toBeTruthy();
-  expect(events().at(-1)).toMatchObject({
-    request_id: reply.headers["x-od-request-id"],
-    status: 101,
-  });
+  const id = reply.headers["x-od-request-id"];
+  expect(id).toBeTruthy();
+  expect(events().at(-1)).toMatchObject({ request_id: id, status: 101 });
   socket.write("ping");
   expect(await text(socket)).toBe("om_session=game:192.0.2.10:ping");
 });
