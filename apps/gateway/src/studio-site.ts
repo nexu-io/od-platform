@@ -476,7 +476,16 @@ export function studioHandler(
       c.req.header("sec-fetch-dest") === "document"
     ) {
       const home = target === MOTION_PRODUCT ? studioMotion.home : studioGame.home;
-      return completion(home + "?od_studio_resume=silent#");
+      const values = new URL(raw, origin).searchParams.getAll("od_sso");
+      const result = !values.length
+        ? "complete"
+        : values.length === 1 &&
+            /^(?:miss|login_required|interaction_required|consent_required|account_selection_required)$/u.test(
+              values[0]!,
+            )
+          ? "miss"
+          : "retry";
+      return completion(home + "?od_studio_resume=silent&result=" + result + "#");
     }
     // Chromium retains the IdP's fetch site through the callback. End the frame without forwarding credentials.
     if (

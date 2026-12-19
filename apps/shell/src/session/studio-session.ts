@@ -106,7 +106,8 @@ export function studioSession(
 
   function begin(signal: AbortSignal) {
     if (window.parent !== window || !navigator.onLine) return "retry";
-    if (returned()) return false;
+    const restored = returned();
+    if (restored) return restored === "retry" ? "retry" : false;
     const url = new URL(location.href);
     const errors = url.searchParams.getAll("error");
     if (errors.length) {
@@ -188,7 +189,8 @@ export function studioSession(
       const response = await requestService(base + "/me", { signal });
       const game = await readResponse(response);
       if (!current()) return "manual";
-      if (!response || response.status >= 500) return "retry";
+      if (!response || response.status === 408 || response.status === 429 || response.status >= 500)
+        return "retry";
       if (
         response?.status === 401 ||
         (response?.status === 200 && isPlainObject(game) && game.authenticated === false)

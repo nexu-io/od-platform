@@ -128,7 +128,15 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
         /^#og_carry=[A-Za-z0-9_-]{1,32768}$/u.test(location.hash)
       )
         destination.hash += (destination.hash ? "&" : "") + location.hash.slice(1);
-      storage.set(resumed, destination.pathname + destination.search + destination.hash, "session");
+      const retry =
+        !signedIn &&
+        phase === silent &&
+        (params.getAll("result").length !== 1 || params.get("result") !== "miss");
+      storage.set(
+        resumed,
+        (retry ? "retry:" : "") + destination.pathname + destination.search + destination.hash,
+        "session",
+      );
       clear();
       location.replace(destination.href);
       return "redirect";
@@ -141,7 +149,9 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
     const path = storage.get(resumed, "session");
     if (!path) return false;
     storage.remove(resumed, "session");
-    return recent() && path === location.pathname + location.search + location.hash;
+    if (!recent()) return false;
+    const here = location.pathname + location.search + location.hash;
+    return path === "retry:" + here ? "retry" : path === here;
   }
   return { handoff, resume, clear, returned };
 }

@@ -202,7 +202,7 @@ it.each(apps)(
     expect(login.searchParams.get("prompt")).toBe("none");
     expect(login.searchParams.get("returnTo")).toBe(app.services.auth + "/silent-complete");
     expect(f.frames).toHaveLength(1);
-    await visit(app.home + "?od_studio_resume=silent");
+    await visit(app.home + "?od_studio_resume=silent&result=miss");
     expect(replace).toHaveBeenCalledWith(location.origin + path);
     expect(f.storage.get("auth.studio-handoff", "session")).toBeNull();
     await visit(path);
@@ -244,6 +244,30 @@ it("rechecks the Game session on a Motion return and retries network failures in
   expect(replace).toHaveBeenCalledWith(
     location.origin + studioMotion.home + "editor?x=1#project/7",
   );
+});
+it("offers an in-place retry on the original project for an ambiguous top-level response", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const path = studioGame.home + "editor/demo#project/32";
+  history.replaceState(null, "", path);
+  const first = f.open();
+  await tick();
+  land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
+  await tick();
+  first.dispose();
+  history.replaceState(null, "", legacyReturn(f));
+  const back = f.open();
+  await back.getAccount();
+  back.dispose();
+  history.replaceState(null, "", studioGame.home + "?od_studio_resume=silent&result=retry");
+  const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
+  const silent = f.open();
+  await silent.getAccount();
+  expect(replace).toHaveBeenCalledWith(location.origin + path);
+  silent.dispose();
+  history.replaceState(null, "", path);
+  expect((await f.open().getAccount()).state).toBe("unavailable");
+  expect(f.frames).toHaveLength(1);
 });
 it("keeps a successful Game draft carry intact and skips a second login", async () => {
   vi.useFakeTimers();

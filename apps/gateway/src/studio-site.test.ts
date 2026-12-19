@@ -917,7 +917,12 @@ it.each(
     expect(response.body).not.toContain("login_required");
     const document = await fixture.read(path, { ...frame, "sec-fetch-dest": "document" });
     expect(document.status).toBe(302);
-    expect(document.headers.location).toBe(app.home + "?od_studio_resume=silent#");
+    expect(document.headers.location).toBe(app.home + "?od_studio_resume=silent&result=miss#");
+    const failed = await fixture.read(path.replace("login_required", "network_error"), {
+      ...frame,
+      "sec-fetch-dest": "document",
+    });
+    expect(failed.headers.location).toBe(app.home + "?od_studio_resume=silent&result=retry#");
     expect(document.headers["cache-control"]).toContain("no-store");
     expect(document.headers["set-cookie"]).toBeUndefined();
     expect((await fixture.read(path, { ...frame, origin: "https://foreign.example" })).status).toBe(
