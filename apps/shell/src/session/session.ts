@@ -753,7 +753,9 @@ export function createSession(options: SessionOptions) {
     configured: api.configured,
     canSignIn: api.canSignIn,
     billingHandoff: (gameHeader = false) =>
-      options.ogsdGame && !gameHeader ? undefined : billingHandoff,
+      options.ogsdGame && (!gameHeader || (hadSession && view.account.state !== "signed-in"))
+        ? undefined
+        : billingHandoff,
     intents,
     start,
     dispose() {

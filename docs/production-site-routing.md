@@ -57,11 +57,15 @@ Check both Game and Motion documents on each Ready Pod before retiring a binding
   `GET /motion/_shell/game/api/game/account/billing`. A Motion session cookie
   is optional, but when supplied it must be valid and match the external
   account and workspace. The unprefixed path returns 404 in this mode.
-- On paired Game pages, header Pricing reserves a new tab and rechecks identity
-  and billing before opening the original same-origin `/auth/upgrade-handoff`.
-  The request binds the external user and workspace and supplies the Studio
-  pathname for return. OpenGame selects the billing destination. Blocked
-  popups and credit top-ups retain the local subscription fallback.
+- On paired Game pages, header Pricing reserves a new tab, rechecks identity
+  and opens the original same-origin `/auth/upgrade-handoff`. Confirmed guests
+  skip billing reads and let OpenGame select the public Pricing destination.
+  If the browser blocks a guest tab the same handoff opens in place.
+  Signed-in users must also pass a fresh billing check. Their handoff binds the
+  external user and workspace. Expired sessions cannot fall back to guest mode.
+  The Studio return hint carries only the pathname and single safe navigation
+  values. OpenGame validates the return route. Blocked signed-in popups and
+  credit top-ups retain the local subscription fallback.
 - When Game starts with Motion disabled or Motion fails to start,
   `pairedGame` is false. Only this mode accepts `GET /api/game/account/billing`
   with the Game session alone. The shell keeps checkout and cross-product

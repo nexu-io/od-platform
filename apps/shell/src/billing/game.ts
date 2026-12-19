@@ -17,39 +17,71 @@ function empty(): State {
   return { billing: { available: false }, upgradeHandoffEnabled: false };
 }
 
+function studioReturnPage() {
+  const query = new URLSearchParams(location.search);
+  const safe = new URLSearchParams();
+  const navigation = [
+    "game",
+    "id",
+    "project",
+    "task",
+    "chat",
+    "model",
+    "template",
+    "view",
+    "section",
+    "tab",
+    "scene",
+    "skill",
+    "mode",
+  ];
+  for (const key of navigation) {
+    const values = query.getAll(key);
+    const [value] = values;
+    if (
+      values.length === 1 &&
+      value &&
+      /^[a-zA-Z0-9_.-]+$/u.test(value) &&
+      value !== "." &&
+      value !== ".."
+    )
+      safe.set(key, value);
+  }
+  const page = location.pathname + (safe.size ? "?" + safe.toString() : "");
+  return page.length <= 512 ? page : location.pathname;
+}
+
 export function bindGamePricing(
   href: string | undefined,
   handoff: string | undefined,
   initial: AccountSummary,
   current: AccountSummary,
 ) {
-  const { appUserId, externalWorkspaceId } = initial;
-  if (
-    !href ||
-    !handoff ||
-    !appUserId?.trim() ||
-    !externalWorkspaceId?.trim() ||
-    current.appUserId !== appUserId ||
-    current.externalWorkspaceId !== externalWorkspaceId
-  )
-    return;
+  if (!href || !handoff || initial.account.state !== current.account.state) return;
   const url = new URL(href, location.origin);
-  if (
-    url.origin !== location.origin ||
-    url.pathname !== handoff ||
-    url.searchParams.get("requireAuth") !== "1" ||
-    url.searchParams.get("expectedAppUserId") !== appUserId
-  )
-    return;
-  url.searchParams.set("expectedExternalWorkspaceId", externalWorkspaceId);
-  url.searchParams.set("studioReturnPage", location.pathname);
+  if (url.origin !== location.origin || url.pathname !== handoff) return;
+  const params = url.searchParams;
+  if (initial.account.state === "signed-in") {
+    const { appUserId, externalWorkspaceId } = initial;
+    if (
+      !appUserId?.trim() ||
+      !externalWorkspaceId?.trim() ||
+      current.appUserId !== appUserId ||
+      current.externalWorkspaceId !== externalWorkspaceId ||
+      params.get("requireAuth") !== "1" ||
+      params.get("expectedAppUserId") !== appUserId
+    )
+      return;
+    params.set("expectedExternalWorkspaceId", externalWorkspaceId);
+  } else if (initial.account.state !== "signed-out" || params.has("requireAuth")) return;
+  params.set("studioReturnPage", studioReturnPage());
   return url.href;
 }
 
 export function createGameBilling(
   session: ReturnType<typeof createSession>,
   service: string | undefined,
-  paired: boolean,
+  paired: boolean | undefined,
 ) {
   const url = serviceEndpoint(service, "account/billing");
   const listeners = new Set<() => void>();
@@ -106,7 +138,8 @@ export function createGameBilling(
     if (mode === "background" && (!response || response.status >= 500)) return state;
     if (!isPlainObject(raw)) return publish(empty());
     const billing = billingSummary(raw.billing);
-    const upgradeHandoffEnabled = paired && billing.available && raw.upgradeHandoffEnabled === true;
+    const upgradeHandoffEnabled =
+      paired !== false && billing.available && raw.upgradeHandoffEnabled === true;
     return publish({
       billing,
       upgradeHandoffEnabled,
@@ -129,6 +162,16 @@ export function createGameBilling(
   }
 
   return {
+    guestPricing() {
+      const { account, busy, loading } = session.snapshot();
+      return (
+        paired === true &&
+        !busy &&
+        !loading &&
+        account.state === "signed-out" &&
+        Boolean(session.billingHandoff(true))
+      );
+    },
     start() {
       started = true;
       if (owner) void read();

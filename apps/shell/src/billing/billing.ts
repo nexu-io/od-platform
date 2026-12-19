@@ -120,7 +120,7 @@ export function createBilling(options: Options) {
   let lastFocus = -Infinity;
 
   const game = options.ogsdGame
-    ? createGameBilling(session, options.service, options.pairedGame !== false)
+    ? createGameBilling(session, options.service, options.pairedGame)
     : undefined;
 
   async function summary(refresh?: boolean) {
@@ -298,6 +298,11 @@ export function createBilling(options: Options) {
     game?.setPopupBlocked(false);
     if (detached && !popup && !game) return hostOk({ opened: false });
 
+    const pairedHeader =
+      game && options.pairedGame && request.hookId === "header_pricing" && detached && !fromUpgrade;
+    const guest = pairedHeader && game.guestPricing();
+    const gameHeader = Boolean(pairedHeader && (popup || guest));
+
     function navigate() {
       const campaign = campaigns.resolve(at, product.name, campaignSelection, {
         path,
@@ -306,9 +311,6 @@ export function createBilling(options: Options) {
       });
       const useConsole = campaign?.destination === "console";
       const hostedModal = useConsole && campaign.placement === "motion:launchModal";
-      const gameHeader = Boolean(
-        game && options.pairedGame && request.hookId === "header_pricing" && popup && !fromUpgrade,
-      );
       const target = game
         ? pricing
         : (requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl)));
@@ -376,7 +378,7 @@ export function createBilling(options: Options) {
         if (nativeExternal || !openLink) remember();
         return hostOk({ opened: true });
       };
-      if (game && detached && !popup) {
+      if (game && detached && !popup && !guest) {
         game.setPopupBlocked(true);
         if (!options.exitToBilling) return hostOk({ opened: false });
         options.exitToBilling(launched);
@@ -398,6 +400,20 @@ export function createBilling(options: Options) {
       return launched();
     }
 
+    if (game && guest) {
+      const aborted = session.abortedReads();
+      return session.getAccount(true).then((verifiedGuest) => {
+        if (
+          active() &&
+          session.abortedReads() === aborted &&
+          verifiedGuest.state === "signed-out" &&
+          game.guestPricing()
+        )
+          return navigate();
+        popup?.close();
+        return hostOk({ opened: false });
+      });
+    }
     if (game)
       return summary(true).then((verified) => {
         const current = session.snapshot().account;

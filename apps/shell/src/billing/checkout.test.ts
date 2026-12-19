@@ -1003,6 +1003,59 @@ it.each([
   },
 );
 
+it.each(["guest", "blocked", "login", "failed", "expired", "disabled"])(
+  "limits unbound paired header Pricing to a confirmed guest (%s)",
+  async (mode) => {
+    const pricing = "/settings/subscription";
+    const { options, popup, open, assign, link } = fixture({ pricing, mountedGame: true });
+    const billing = createBilling({
+      ...options,
+      service: ogsdApi,
+      ogsdGame: true,
+      pairedGame: true,
+    });
+    const signedIn = {
+      authenticated: true,
+      user: { id: "user", appUserId: "app" },
+      activeWorkspace: { id: "ws", name: "Team", role: "owner", externalWorkspaceId: "external" },
+    };
+    const reads: string[] = [];
+    let refresh = false;
+    vi.stubGlobal("fetch", async (input: string) => {
+      reads.push(input);
+      if (input.includes("/account/billing"))
+        return Response.json({ billing: { plan: "free" }, upgradeHandoffEnabled: true });
+      if (refresh && mode === "failed") return new Response(null, { status: 503 });
+      if (refresh ? mode === "login" : mode === "expired") return Response.json(signedIn);
+      return Response.json(mode === "disabled" ? { upgradeHandoffEnabled: false } : {}, {
+        status: 401,
+      });
+    });
+    await billing.getSummary();
+    const checkout = () => billing.openCheckout({ hookId: "header_pricing", url: pricing }, game);
+    const guest = mode !== "expired" && mode !== "disabled";
+    expect(billing.game?.guestPricing()).toBe(guest);
+    if (mode === "blocked") open.mockReturnValue(null);
+    refresh = true;
+    const opened = mode === "guest" || mode === "blocked";
+    expect(await checkout()).toMatchObject({ data: { opened } });
+    expect(popup.close).toHaveBeenCalledTimes(opened ? 0 : 1);
+    expect(reads.filter((path) => path.includes("/account/billing"))).toHaveLength(
+      mode === "expired" ? 1 : 0,
+    );
+    expect(billing.game?.guestPricing()).toBe(opened);
+    if (mode === "expired") await checkout();
+    expect(assign).toHaveBeenCalledTimes(mode === "blocked" ? 1 : 0);
+    expect(link.click).toHaveBeenCalledTimes(mode === "guest" ? 1 : 0);
+    if (!opened) return;
+    const url = new URL(link.href || assign.mock.calls[0]![0], shellOrigin);
+    expect(url.origin + url.pathname).toBe(shellOrigin + handoff);
+    expect(url.searchParams.get("targetPath")).toBe("/zh/pricing");
+    for (const key of ["requireAuth", "expectedAppUserId", "expectedExternalWorkspaceId"])
+      expect(url.searchParams.has(key)).toBe(false);
+  },
+);
+
 it.each(["same", "changed", "missing", "account"])(
   "binds shared Game header Pricing to the verified external identity (%s)",
   async (mode) => {
@@ -1014,6 +1067,13 @@ it.each(["same", "changed", "missing", "account"])(
       ogsdGame: true,
       pairedGame: true,
     });
+    vi.stubGlobal(
+      "location",
+      new URL(
+        "/studios/game?chat=thread&game=abc&token=drop&view=x&view=y&scene=%2Fbad&task=..#fragment",
+        shellOrigin,
+      ),
+    );
     let refresh = false;
     vi.stubGlobal("fetch", async (input: string) => {
       if (input.includes("/account/billing"))
@@ -1045,7 +1105,7 @@ it.each(["same", "changed", "missing", "account"])(
       requireAuth: "1",
       expectedAppUserId: "app",
       expectedExternalWorkspaceId: "external",
-      studioReturnPage: location.pathname,
+      studioReturnPage: "/studios/game?game=abc&chat=thread",
       od_entry_source: "header_pricing",
     });
   },
