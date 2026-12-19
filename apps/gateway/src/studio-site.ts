@@ -53,6 +53,13 @@ const siteReads = [
   /^\/connect(?:\/(?:config|guide|integration))?\/?$/u,
   /^\/share\/(?:motion|game|design)\/[\w~-]+\/?$/u,
 ];
+const smSiteRequests = new Set([
+  "GET /cloud-api/agent-runtimes",
+  "GET /motion-api/github-stars",
+  "GET /motion-api/design/catalog/templates",
+  "GET /motion-api/tracking",
+  "POST /motion-api/tracking",
+]);
 const siteProducts = [
   /^(?:GET|POST) \/motion-api\/products$/u,
   /^POST \/motion-api\/products\/import$/u,
@@ -210,6 +217,7 @@ function route(
     const local = path.slice(siteApi.length);
     if (
       (read && siteEndpoint(local)) ||
+      (site.testTarget === "sm" && smSiteRequests.has(method + " " + local)) ||
       siteProducts.some((rule) => rule.test(method + " " + local))
     )
       return { target: "site", path: local };
