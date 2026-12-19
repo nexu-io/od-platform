@@ -165,7 +165,8 @@ covers and the existing raster play images allow guests. Game checks object acce
 | /cloud-api  | GET       | /super-agent/uploads/:id                                   | Attachment, with no query or only `download=1`                                                         |
 | /cloud-api  | GET       | /super-agent/file-content                                  | Workspace file with exactly one `raw=1`                                                                |
 | /cloud-api  | GET       | /games/:id/play/:path                                      | Raster image or authenticated fetch with `Sec-Fetch-Dest: empty`. Pinned publications also accept HEAD |
-| /cloud-api  | GET       | /games/external-cover/:id                                  | Image                                                                                                  |
+| /cloud-api  | GET       | /games/external-cover/:id                                  | External feed ID, WebP, AVIF, PNG, JPEG or GIF only                                                    |
+| /cloud-api  | GET       | /super-agent/chats/:uuid/export                            | Authenticated ZIP download, HTTP 200, no query                                                         |
 | /motion-api | GET       | /brand-kits/:id/files/:name                                | `preview.mp4`, `poster.png` or `package.zip` with the corresponding type                               |
 | /motion-api | GET       | /exports/:jobId/view or /exports/:jobId/download           | 302 to the configured Game storage origin only                                                         |
 
@@ -181,3 +182,8 @@ the entry and return a 302 to its revision-specific path. The gateway requests
 that exact file once from the same Game service, with the same verified session.
 A different project, revision, file, query or further redirect fails closed.
 The browser receives the file bytes under the existing source restrictions.
+
+A chat download link uses the Game session cookie without SDK identity headers.
+Game checks `projects:read` and chat access before returning the ZIP. The gateway
+preserves the attachment name and length and rejects redirects. An unavailable
+external cover keeps its upstream 404.

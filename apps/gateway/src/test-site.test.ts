@@ -765,3 +765,38 @@ it("limits pending account checks per mount and recovers when the requests finis
   await Promise.all(pending);
   expect(await check(request)).toEqual({ routingAccount: verified.user.appUserId });
 });
+
+it("serves Game source, downloads and covers through the active shared site", async () => {
+  using dir = tempDirectory("test-site-");
+  const input = options(dir.path, await documentHost(dir.path));
+  const files = [
+    ["/games/demo/play/index.html?r=1", "text/html", "empty"],
+    [
+      "/super-agent/chats/ba630373-140d-4b5a-b314-0730212276a0/export",
+      "application/zip",
+      "document",
+    ],
+    ["/games/external-cover/ext-arcade-1", "image/webp", "image"],
+  ] as const;
+  const send = vi.fn<NonNullable<GatewayOptions["fetch"]>>(async (request) => {
+    if (request.url === overlay.service + "/auth/me")
+      return Response.json({ ...verified, user: { ...verified.user, id: "owner" } });
+    const file = files.find(([path]) => request.url === overlay.service + "/cloud-api" + path);
+    if (!file) return new Response(null, { status: 404 });
+    return new Response(file[0], { headers: { "content-type": file[1] } });
+  });
+  using site = await productionFixture(bothMounts, { ...input, fetch: send });
+  for (const [path, , dest] of files) {
+    const guest = dest === "image";
+    const response = await site.read("/api/game" + path, {
+      "sec-fetch-dest": dest,
+      "sec-fetch-site": "same-origin",
+      ...(guest ? {} : { cookie: documentHeaders.cookie }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.body).toBe(path);
+    expect(send.mock.lastCall?.[0].headers.get("cookie")).toBe(guest ? null : "om_session=game");
+  }
+  expect((await site.read("/api/game/model-catalog/open", {}, "POST")).status).toBe(404);
+  expect(send).toHaveBeenCalledTimes(5);
+});

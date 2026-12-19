@@ -2,6 +2,7 @@ import { assetMimeType } from "./asset-headers.ts";
 import { failure } from "./game-session-response.ts";
 
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+const chatExport = new RegExp(`^/super-agent/chats/${uuid}/export$`, "u");
 const asset = new RegExp(`^/assets/${uuid}/versions/${uuid}/file$`, "u");
 const play = new RegExp(
   `^/games/[\\w~-]+/play/(?:~t/[\\w-]+(?:\\.[\\w-]+)?/)?(?:\\.publication/(${uuid})/)?(?:[\\w-][\\w.-]*/)*[\\w-][\\w.-]*$`,
@@ -56,9 +57,10 @@ export function gameFile(
     return;
   }
   if (method !== "GET") return;
+  if (chatExport.test(path) && !query.size) return { target: cloud, type: "chat-zip" };
   if (/^\/games\/[\w~-]+\/trailer\/(?:video|clips\/[\w-]+)$/u.test(path))
     return { target: cloud, type: "video/mp4" };
-  if (/^\/games\/external-cover\/[\w~-]+$/u.test(path))
+  if (/^\/games\/external-cover\/ext-[a-z0-9][a-z0-9-]{1,120}$/u.test(path))
     return { target: cloud, type: "cover", guest: true };
   if (
     path !== "/super-agent/uploads/tickets" &&
@@ -81,7 +83,8 @@ export function gameFile(
 
 function matches(type: string, media: string) {
   const image = /^image\/[\w.+-]+$/u.test(media);
-  if (type === "cover") return image;
+  if (type === "cover") return /^image\/(?:webp|png|jpeg|gif|avif)$/u.test(media);
+  if (type === "chat-zip") return media === "application/zip";
   const assetMedia = image || /^(?:(?:video|audio)\/[\w.+-]+|model\/gltf-binary)$/u.test(media);
   if (type === "asset") return assetMedia;
   if (type === "source")
@@ -186,7 +189,11 @@ export async function gameFileResponse(
     headers.set("location", location);
     return new Response(null, { status, headers });
   }
-  if (type === "export" || (status >= 400 && status !== 416)) {
+  if (
+    type === "export" ||
+    (type === "chat-zip" && status !== 200) ||
+    (status >= 400 && status !== 416)
+  ) {
     await body?.cancel();
     return failure(status >= 400 ? status : 502);
   }

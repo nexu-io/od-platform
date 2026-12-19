@@ -656,7 +656,8 @@ const trailer = ogsdApi + "/games/g/trailer/";
 const upload = ogsdApi + "/super-agent/uploads/u";
 const raw = ogsdApi + "/super-agent/file-content?chatId=c&raw=1&path=";
 const brand = ogsdApi + "/brand-kits/b/files/";
-const cover = ogsdApi + "/games/external-cover/g";
+const cover = ogsdApi + "/games/external-cover/ext-arcade-1";
+const chatZip = ogsdApi + "/super-agent/chats/" + id + "/export";
 const job = ogsdApi + "/exports/j/";
 const location = laneGame.storage + laneGame.bucket + "video.mp4?key=a%2Fb&v=1";
 const modified = "Wed, 21 Oct 2015 07:28:00 GMT";
@@ -866,6 +867,10 @@ it.each([
   [asset, "application/octet-stream"],
   [asset, "image/png, text/html"],
   [cover, "video/mp4"],
+  [cover, "image/svg+xml"],
+  [cover, "text/html"],
+  [chatZip, "application/json"],
+  [chatZip, "application/octet-stream"],
   [brand + "poster.png", "image/jpeg"],
   [brand + "package.zip", "text/html"],
   [brand + "preview.mp4", "video/webm"],
@@ -897,6 +902,9 @@ it.each([
   [asset, 206, { "content-type": "image/png" }],
   [asset, 416, { "content-range": "bytes 0-1/2" }],
   [asset, 302, { location }],
+  [chatZip, 302, { location }],
+  [chatZip, 206, { "content-type": "application/zip", "content-range": "bytes 0-1/4" }],
+  [chatZip, 304, {}],
   [asset, 200, { "content-type": "image/png", location }],
   [job + "view", 302, {}],
   [job + "view", 307, { location }],
@@ -954,6 +962,15 @@ it("rejects document and script use, malformed paths, ambiguous selectors and ot
     trailer + "clips/a.mp4",
     trailer + "video/extra",
     cover + "/more",
+    cover + "%20",
+    cover + "%2fextra",
+    cover.replace("ext-", ""),
+    cover.replace("ext-", "%20ext-"),
+    chatZip + "?download=1",
+    chatZip + "/more",
+    chatZip.replace(id, id.toUpperCase()),
+    chatZip.replace(id, id + "%20"),
+    chatZip.replace(id, id + "%2Fmore"),
     brand + "logo.png",
     job + "file",
     upload + "?format=raw",
@@ -992,6 +1009,7 @@ it("rejects document and script use, malformed paths, ambiguous selectors and ot
     cover,
     job + "view",
     ogsdApi + "/games/model-preview-ticket",
+    ogsdApi + "/model-catalog/open",
     ogsdApi + "/model-catalog/import",
   ])
     expect((await request(path, "POST")).status).toBe(404);
@@ -1049,7 +1067,7 @@ it.each([
   ["styles/main.css", "text/css"],
   ["assets/level.json", "application/json"],
   ["openpaas-minigame/main.js", "text/javascript"],
-  ["game.json", "application/json"],
+  ["douyin-minigame/game.json", "application/json"],
   ["src/game.ts", "text/typescript"],
 ])("preserves the listed revision and package bytes for %s", async (name, media) => {
   const path = play + name + "?r=1&revision=v1%3A2";
@@ -1126,4 +1144,71 @@ it("accepts authenticated source HEAD only for a pinned publication", async () =
   expectPrivate(response);
   expect(response.body).toBeNull();
   expect(send.mock.lastCall?.[0].method).toBe("HEAD");
+});
+
+it("downloads a private chat ZIP through the Game cookie without SDK headers", async () => {
+  const disposition = 'attachment; filename="chat.zip"';
+  const { request, send } = fixture(
+    undefined,
+    () =>
+      new Response(bytes, {
+        headers: {
+          ...mediaHeaders,
+          "content-type": "application/zip",
+          "content-length": "2",
+          "content-disposition": disposition,
+        },
+      }),
+  );
+  expect((await request(chatZip, "GET", {})).status).toBe(401);
+  expect(send).not.toHaveBeenCalled();
+  const response = await request(chatZip, "GET", {
+    cookie: access.cookie,
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-dest": "document",
+  });
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(response.headers.get("content-type")).toBe("application/zip");
+  expect(response.headers.get("content-length")).toBe("2");
+  expect(response.headers.get("content-disposition")).toBe(disposition);
+  expect(await response.bytes()).toEqual(bytes);
+  expect(send.mock.calls.map(([input]) => input.url)).toEqual([
+    laneGame.service + "/auth/me",
+    laneGame.service + "/cloud-api/super-agent/chats/" + id + "/export",
+  ]);
+  expect(send.mock.lastCall?.[0].headers.get("cookie")).toBe("om_session=owner");
+});
+
+it.each(["webp", "avif", "png", "jpeg", "gif"])(
+  "serves public external %s covers",
+  async (format) => {
+    const type = "image/" + format;
+    const { request, send } = fixture(
+      undefined,
+      () => new Response(bytes, { headers: { "content-type": type } }),
+    );
+    const response = await request(cover, "GET", { "sec-fetch-dest": "image" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe(type);
+    expect(await response.bytes()).toEqual(bytes);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.lastCall?.[0].url).toBe(
+      laneGame.service + cover.replace(ogsdApi, "/cloud-api"),
+    );
+    expect(send.mock.lastCall?.[0].headers.has("cookie")).toBe(false);
+  },
+);
+
+it("leaves a missing external cover at 404 after consulting Game", async () => {
+  const { request, send } = fixture(undefined, () => new Response(null, { status: 404 }));
+  expect((await request(cover, "GET", {})).status).toBe(404);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it.each([chatZip, cover])("only dispatches GET on %s", async (path) => {
+  const { request, send } = fixture();
+  for (const method of ["HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    expect((await request(path, method)).status).toBe(404);
+  expect(send).not.toHaveBeenCalled();
 });
