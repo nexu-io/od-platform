@@ -38,21 +38,31 @@ it("replaces a stalled document connection after two seconds", async () => {
   );
 });
 
-it("cancels a silent navigation when the client disconnects without starting a retry", async () => {
+it("clears the reused socket's header deadline on client disconnect without retrying", async () => {
   const started = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
+  const sockets = new Set();
   let calls = 0;
-  using site = await productionFixture(forwarding, undefined, (_request, response) => {
+  using site = await productionFixture(forwarding, undefined, (request, response) => {
+    sockets.add(request.socket);
+    if (request.url === "/warm") return response.end("ok");
     calls++;
     response.once("close", closed.resolve);
     started.resolve();
   });
+  await site.read("/warm");
+  expect(vi.getTimerCount()).toBe(0);
   const request = site.start("/", navigation);
   const disconnected = once(request, "error");
   request.end();
   await started.promise;
+  expect(sockets.size).toBe(1);
+  vi.advanceTimersByTime(4_999);
+  expect(vi.getTimerCount()).toBe(1);
   request.destroy();
   await Promise.all([closed.promise, disconnected]);
+  // Let the outbound close event run without advancing the fake clock past the deadline.
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0), { interval: 0 });
   vi.advanceTimersByTime(60_000);
   expect(calls).toBe(1);
   expect(console.warn).not.toHaveBeenCalled();
