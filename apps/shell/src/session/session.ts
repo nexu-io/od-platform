@@ -275,7 +275,7 @@ export function createSession(options: SessionOptions) {
       const initialCheck =
         initial || (!fromPeer && refresh !== "revalidate" && view.account.state === "unavailable");
       let auto = studio && initialCheck && !suppressOneTap && !optedOut();
-      if (auto) {
+      if (studio && auto) {
         const result = await studio.resume(next, signal, optedOut);
         if (signal.aborted || result === "redirect") return view.account;
         if (result === "restored") auto = false;
@@ -291,7 +291,6 @@ export function createSession(options: SessionOptions) {
         const silent = studio
           ? (optional(() => studio.begin(signal)) ?? "retry")
           : trySilent(signal, true);
-        if (silent === "redirect") return view.account;
         if (silent === "retry") next = accountState("unavailable");
         else if (silent) {
           read.initialSilent = { generation };
