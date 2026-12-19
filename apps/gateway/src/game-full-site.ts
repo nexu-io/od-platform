@@ -62,6 +62,7 @@ export function productionIp(
   request: IncomingMessage,
   trusted: ProductionSite["trusted"],
   studioTarget?: ProductionSite["testTarget"],
+  requireWorker = false,
 ) {
   const forwarded = request.headers["x-forwarded-for"];
   if (!trusted.length || typeof forwarded !== "string") return;
@@ -84,13 +85,49 @@ export function productionIp(
     trusted[2]?.check(ip, "ipv6")
   )
     return ip;
-  if (trusted.some((ranges) => inRange(ip, ranges))) return;
+  if (requireWorker || trusted.some((ranges) => inRange(ip, ranges))) return;
   if (
     reported !== undefined &&
     (typeof reported !== "string" || canonicalIp(reported.trim()) !== ip)
   )
     return;
   return ip;
+}
+
+export function studioIp(
+  request: IncomingMessage,
+  studio: NonNullable<ProductionSite["studio"]>,
+  origin: URL,
+  site: ProductionSite,
+) {
+  const headers = request.headers;
+  if (
+    headers.host !== studio.host ||
+    headers["x-forwarded-host"] !== origin.host ||
+    headers["x-forwarded-proto"] !== "https" ||
+    headers["x-original-uri"] !== request.url ||
+    headers["x-forwarded-for"]?.toString().split(",").length !== studio.trusted.length ||
+    headers.forwarded !== undefined ||
+    [
+      "host",
+      "x-forwarded-for",
+      "x-forwarded-host",
+      "x-forwarded-proto",
+      "x-original-uri",
+      "origin",
+      "cookie",
+      "sec-fetch-site",
+      "cf-connecting-ip",
+    ].some((key) => (request.headersDistinct[key]?.length ?? 0) > 1)
+  )
+    return;
+  if (site.studioPassthrough && headers["x-od-public-origin"] !== origin.origin) return;
+  return productionIp(
+    request,
+    studio.trusted,
+    site.test ? site.testTarget : undefined,
+    site.studioPassthrough,
+  );
 }
 
 export function clientIp(request: IncomingMessage, trusted: Site["trusted"]) {
@@ -136,7 +173,13 @@ export function proxyHeader(key: string) {
   return key.startsWith("x-forwarded-") || proxyHeaders.has(key);
 }
 
-function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip: string) {
+function gameHeaders(
+  request: IncomingMessage,
+  origin: URL,
+  upgrade: boolean,
+  ip: string,
+  studio: boolean,
+) {
   const headers = endToEnd(request);
   for (const key of Object.keys(headers)) if (proxyHeader(key)) delete headers[key];
   headers.host = origin.host;
@@ -145,9 +188,15 @@ function gameHeaders(request: IncomingMessage, origin: URL, upgrade: boolean, ip
   headers["x-forwarded-port"] = origin.port || "443";
   headers["x-forwarded-for"] = ip;
   headers["x-real-ip"] = ip;
-  const cookies = request.headers.cookie?.split(";").filter((pair) => !motionCookie(pair));
-  if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
-  else delete headers.cookie;
+  if (studio) {
+    delete headers["x-od-studio-hop"];
+    delete headers["x-original-uri"];
+    headers["x-od-public-origin"] = origin.origin;
+  } else {
+    const cookies = request.headers.cookie?.split(";").filter((pair) => !motionCookie(pair));
+    if (cookies?.length && headers.cookie) headers.cookie = cookies.join(";").trimStart();
+    else delete headers.cookie;
+  }
   if (upgrade) {
     delete headers["content-length"];
     headers.connection = "Upgrade";
@@ -197,7 +246,8 @@ type Routing = Site | { upstream: URL; mount: Site["mount"]; production: Product
 export function gameFullSite(config: Routing, draining: () => boolean) {
   const { upstream, mount } = config;
   const production = "production" in config ? config.production : undefined;
-  const isolate = !!production || !!mount.testOverlay;
+  const studio = production?.studioPassthrough && production.studio;
+  const isolate = !studio && (!!production || !!mount.testOverlay);
   function destinationFor(request: IncomingMessage, upgrade: boolean) {
     if (mount.testOverlay) {
       if (!upgrade && overlayProbe(request)) return "shell";
@@ -208,7 +258,7 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       ? productionRoute(request, production, upgrade)
       : gameFullSiteRoute(request.url ?? "", mount);
   }
-  const origin = new URL(mount.exitOrigin);
+  const origin = new URL(studio ? studio.publicOrigin : mount.exitOrigin);
   const secure = upstream.protocol === "https:";
   const send = secure ? httpsRequest : httpRequest;
   const hostname = upstream.hostname.replace(/^\[|\]$/gu, "");
@@ -220,8 +270,9 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
     const started = performance.now();
     const startedAt = Date.now();
     const client = request.socket;
-    const ip =
-      "production" in config
+    const ip = studio
+      ? studioIp(request, studio, origin, production)
+      : "production" in config
         ? productionIp(request, config.production.trusted)
         : (clientIp(request, config.trusted) ?? (mount.testOverlay ? undefined : "0.0.0.0"));
     if (!ip || ip === "0.0.0.0") {
@@ -229,13 +280,13 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
       console.warn(JSON.stringify({ event: "game_unknown_client_ip", total: unknownIpTotal }));
     }
     if (!ip) {
-      response.writeHead(400).end();
+      response.writeHead(studio ? 403 : 400).end();
       return;
     }
     const outbound = send(upstream, {
       path: request.url,
       method: request.method,
-      headers: gameHeaders(request, origin, !!head, ip),
+      headers: gameHeaders(request, origin, !!head, ip, !!studio),
       ...(head && { agent: false }),
       ...(secure && { servername: isIP(hostname) ? "" : hostname }),
     });
@@ -346,7 +397,8 @@ export function gameFullSite(config: Routing, draining: () => boolean) {
   return {
     idleMs,
     handle(request: IncomingMessage, response: ServerResponse) {
-      if (production?.studio && request.headers.host === production.studio.host) return false;
+      if (!studio && production?.studio && request.headers.host === production.studio.host)
+        return false;
       const destination = destinationFor(request, false);
       if (destination === "too-long") response.writeHead(414).end();
       else if (destination === "invalid") response.writeHead(400).end();

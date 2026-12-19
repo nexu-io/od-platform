@@ -30,16 +30,25 @@ function checkTestSite(options: GatewayOptions, site: ProductionSite) {
     options.prPreview ||
     options.prFrontendPreview ||
     options.localRouting ||
-    !options.shellDir ||
-    !options.appArchive ||
-    !options.appPointers?.has(GAME_PRODUCT) ||
-    options.shellHeaders?.gameModelOrigin ||
-    options.shellHeaders?.gameStorageOrigin !== target.storage ||
-    options.shellHeaders.preconnectOrigins.length !== 1 ||
-    options.shellHeaders.preconnectOrigins[0] !== target.motionPreview ||
-    !(options.motionPointer
-      ? matchesRehearsalRegistry(options.registry, site.testTarget)
-      : !site.testTarget && matchesSiteRegistry(options.registry, target))
+    (site.studioPassthrough
+      ? options.registry.products.length ||
+        options.registry.appDelivery ||
+        options.registry.motionDelivery ||
+        options.registry.gameTestPartition ||
+        options.registry.motionTestPartition ||
+        options.motionPointer ||
+        options.appArchive ||
+        options.appPointers?.size
+      : !options.shellDir ||
+        !options.appArchive ||
+        !options.appPointers?.has(GAME_PRODUCT) ||
+        options.shellHeaders?.gameModelOrigin ||
+        options.shellHeaders?.gameStorageOrigin !== target.storage ||
+        options.shellHeaders.preconnectOrigins.length !== 1 ||
+        options.shellHeaders.preconnectOrigins[0] !== target.motionPreview ||
+        !(options.motionPointer
+          ? matchesRehearsalRegistry(options.registry, site.testTarget)
+          : !site.testTarget && matchesSiteRegistry(options.registry, target)))
   )
     throw new Error("Invalid Test site dependencies");
 }
@@ -133,6 +142,7 @@ export function productionRequestListener(
     ...(options.releaseId && { releaseId: options.releaseId }),
   });
   const studio =
+    !site.studioPassthrough &&
     site.studio &&
     studioHandler(options, site, site.studio, (input, isGame) =>
       productGateway(input, site, isGame),
