@@ -28,7 +28,7 @@ additional App needs its own prefix grants and publisher. For Motion use the
 local Motion and pinned Game rehearsal producers separate.
 
 Dispatch **Build signed fixed Test App** from platform main with `app=game`
-and the reviewed 40-character product commit at the tip of `pilot/mfe`. The
+and the reviewed 40-character SHA at the tip of `nexu-io/opengame` branch `main`. The
 workflow has no deployment or AWS step. It runs `node packages/game/build/install-hosted.mjs`
 and `npm run build:game:hosted` in the product checkout. The product must supply
 `packages/game/dist` with the following contents before the first dispatch.

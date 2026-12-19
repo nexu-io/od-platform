@@ -351,13 +351,17 @@ it("isolates the registered product build from Test App signing and deployment",
   const [build, attest] = workflow.split("\n  attest:\n");
   expect(workflow).not.toMatch(/secrets\.|aws-actions|set-pointer| archive | activate /);
   expect(build).not.toMatch(/: write|actions\/attest-/);
-  expect(build).toContain("registry/test-app-builds.json");
+  expect(build).toContain("'.[$app].branch' registry/test-app-builds.json");
+  expect(build).toContain(
+    'git ls-remote --exit-code "https://github.com/$repo.git" "refs/heads/$branch"',
+  );
   expect(build).toContain('[[ "$SOURCE" == "$tip" ]]');
   expect(build).toContain('[[ "$(git rev-parse HEAD)" == "$SOURCE" ]]');
   expect(build).toContain('node "packages/$APP/build/install-hosted.mjs"');
   expect(build).toContain('npm run "build:$APP:hosted"');
   expect(build).toContain("include-hidden-files: true");
-  const { motion } = JSON.parse(readFileSync("registry/test-app-builds.json", "utf8"));
+  const { game, motion } = JSON.parse(readFileSync("registry/test-app-builds.json", "utf8"));
+  expect(game).toMatchObject({ repository: "nexu-io/opengame", branch: "main" });
   expect(motion).toMatchObject({ repository: "nexu-io/openmotion", branch: "pilot/mfe" });
   expect(build).toMatch(
     /if \[\[ "\$APP" == motion \]\]; then[^]*npm ci[^]*npm run build:motion[^]*npm run test:motion[^]*pnpm install --frozen-lockfile[^]*compose:motion --motion-dir product --mode distribution --source "\$SOURCE"[^]*--artifact product\/packages\/motion\/out\/hosted\/dist/,
