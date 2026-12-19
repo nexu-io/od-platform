@@ -58,9 +58,27 @@ cross-site navigation to Studio APIs. Protocol
 endpoints for MCP, OAuth and discovery remain on the legacy host.
 
 - `/studio/motion/` and `/studio/game/` use the existing independent mount
-  controls. A UUID under `/studio/editor/` goes to the Game editor by temporary
-  redirect when mounted and the original video editor otherwise. Other site
-  pages require full-site forwarding and stay under `/studio/`.
+  controls. Bare `/studio` redirects temporarily to `/studio/` with the query
+  intact. The original site handles `/studio/editor/{id}` including UUIDs.
+  Explicit Game and Motion editor URLs keep their respective owners.
+  The Game mount accepts home, explore, play and editor documents. The
+  original site serves its app bookmarks and the text-to-video and
+  image-to-video scenes. Other Game suffixes return 404.
+- GET and HEAD on `/studio/open` return a temporary local redirect. They
+  never create a project. For `product` and `template`, the gateway checks an
+  anonymous published Game card by exact ID, a Design catalog detail by ID,
+  or a unique Motion title slug in the English catalog. Ambiguous or paged
+  results return 409. Missing templates return 404 and lookup failures 503.
+  Check Design skills against the anonymous skills catalog. For bundled
+  Motion and Game skills and Cinema presets use [the action catalog](../registry/studio-actions.json).
+  Refresh it with the product releases. The initial IDs come from OpenMotion
+  `43441fd6` (`skillCatalog.ts` and `cinemaTemplates.ts`) and OpenGame
+  `e869cc49` (`shared/studio-catalog.ts`). For a registered tool, accept
+  only a prompt from the same scene and a compatible model. Translate
+  public IDs into the product's `cinemaTemplate` and `model` parameters.
+  Unknown prompts and skills return 404. Invalid combinations return 400.
+  Only `src` carries attribution. Product clients handle selection,
+  confirmation and authenticated writes.
 - `/studio-assets/{product}/` serves hashed shell files and signed product
   releases. OpenGame site files use `/studio-assets/game/{build}/`, reserving
   `assets` and `__od` for the platform. The gateway checks the public
@@ -78,6 +96,10 @@ endpoints for MCP, OAuth and discovery remain on the legacy host.
   `/cloud-api/agent-runtimes`, `/motion-api/github-stars`,
   `/motion-api/design/catalog/templates` and `/motion-api/tracking` to OpenGame.
   It accepts same-origin POST requests only on the tracking path among those four.
+  On sm Test, GET and HEAD also serve anonymous Design reads under
+  `/studio/_api/site/motion-api/` for `design/catalog/skills`,
+  `brand-kits/catalog` and `design/catalog/templates/{id}/preview/example.html`.
+  The gateway enforces the expected MIME type and sandboxes HTML previews.
   With Game enabled on sm Test, GET and HEAD on
   `/studio/_api/site/motion-api/games/{slug}/play/cover.{ext}` use the mounted
   Game image relay. Slugs contain lowercase letters and digits separated by
@@ -218,7 +240,8 @@ production and sites with Studio disabled.
   `play/:slug` routes, using the [OGSD matcher](../registry/ogsd-game.ts).
   Other canonical page requests, including `text-to-video`, `image-to-video`
   and legacy `app` bookmarks, stay with the original OpenGame router.
-  The independent asset prefix is `/studios/game/_shell`. Its API
+  The mounted Game document uses Game metadata and blocks framing on both
+  hosts. The independent asset prefix is `/studios/game/_shell`. Its API
   uses the [method and resource table](../apps/gateway/src/game-oidc-routes.ts)
   with the [mounted restrictions](../apps/gateway/src/ogsd-api.ts).
   The [file routes](game-mounted-api.md#mounted-file-reads) include GETs for raster images under `games/:id/play/`, including
