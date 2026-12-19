@@ -249,30 +249,34 @@ it("rechecks the Game session on a Motion return and retries network failures in
     location.origin + studioMotion.home + "editor?x=1#project/7",
   );
 });
-it("offers an in-place retry on the original project for an ambiguous top-level response", async () => {
-  vi.useFakeTimers();
-  const f = fixture();
-  const path = studioGame.home + "editor/demo#project/32";
-  history.replaceState(null, "", path);
-  const first = f.open();
-  await tick();
-  land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
-  await tick();
-  first.dispose();
-  history.replaceState(null, "", legacyReturn(f));
-  const back = f.open();
-  await back.getAccount();
-  back.dispose();
-  history.replaceState(null, "", silentReturn(f, studioGame, "retry"));
-  const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
-  const silent = f.open();
-  await silent.getAccount();
-  expect(replace).toHaveBeenCalledWith(location.origin + path);
-  silent.dispose();
-  history.replaceState(null, "", path);
-  expect((await f.open().getAccount()).state).toBe("unavailable");
-  expect(f.frames).toHaveLength(1);
-});
+it.each(["retry", "peer"])(
+  "offers an in-place retry on the original project for an ambiguous top-level response (%s)",
+  async (kind) => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const path = studioGame.home + "editor/demo#project/32";
+    history.replaceState(null, "", path);
+    const first = f.open();
+    await tick();
+    land(f.frames[0]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
+    await tick();
+    first.dispose();
+    history.replaceState(null, "", legacyReturn(f));
+    if (kind === "peer") f.peer("alice", "app-alice");
+    const back = f.open();
+    await back.getAccount();
+    back.dispose();
+    history.replaceState(null, "", silentReturn(f, studioGame, kind === "peer" ? "miss" : "retry"));
+    const replace = vi.spyOn(location, "replace").mockImplementation(() => {});
+    const silent = f.open();
+    await silent.getAccount();
+    expect(replace).toHaveBeenCalledWith(location.origin + path);
+    silent.dispose();
+    history.replaceState(null, "", path);
+    expect((await f.open().getAccount()).state).toBe("unavailable");
+    expect(f.frames).toHaveLength(1);
+  },
+);
 it("keeps a successful Game draft carry intact and skips a second login", async () => {
   vi.useFakeTimers();
   const f = fixture();

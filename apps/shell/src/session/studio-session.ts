@@ -26,7 +26,7 @@ export function studioSession(
   motionPending?: () => boolean,
 ) {
   const binding = studioSettings(app, globalThis.location?.origin);
-  const { handoff, resume, clear } = studioReturn(app, storage);
+  const { handoff, resume, clear, clearLegacyFlag } = studioReturn(app, storage);
   const loginKey = "auth.studio-login." + app;
   let logoutOwner = app === studioGame.studio ? readOwner(storage) : null;
   let operation: AbortController | undefined;
@@ -108,7 +108,7 @@ export function studioSession(
     const url = new URL(location.href);
     const errors = url.searchParams.getAll("error");
     if (errors.length) {
-      clear();
+      clearLegacyFlag();
       url.searchParams.delete("error");
       window.history.replaceState(window.history.state, "", url);
       if (errors.length !== 1 || errors[0] !== "no_session") return "retry";

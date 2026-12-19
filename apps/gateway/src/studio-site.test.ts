@@ -924,6 +924,11 @@ it.each(
       "sec-fetch-dest": "document",
     });
     expect(failed.headers.location).toBe(app.home + "?od_studio_resume=silent&result=retry#");
+    const both = path + "&error=temporarily_unavailable";
+    expect(
+      (await fixture.read(both, { ...frame, ...headers(both), "sec-fetch-dest": "document" }))
+        .headers.location,
+    ).toBe(failed.headers.location);
     expect(document.headers["cache-control"]).toContain("no-store");
     expect(document.headers["set-cookie"]).toBeUndefined();
     expect((await fixture.read(path, { ...frame, origin: "https://foreign.example" })).status).toBe(

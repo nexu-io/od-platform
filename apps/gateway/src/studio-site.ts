@@ -527,16 +527,20 @@ export function studioHandler(
       c.req.header("sec-fetch-dest") === "document"
     ) {
       const home = target === MOTION_PRODUCT ? studioMotion.home : studioGame.home;
-      const values = new URL(raw, origin).searchParams.getAll("od_sso");
-      const result = !values.length
-        ? "complete"
-        : values.length === 1 &&
-            /^(?:miss|login_required|interaction_required|consent_required|account_selection_required)$/u.test(
-              values[0]!,
-            )
-          ? "miss"
-          : "retry";
-      const attempt = new URL(raw, origin).searchParams.get("attempt");
+      const params = new URL(raw, origin).searchParams;
+      const values = params.getAll("od_sso");
+      const result =
+        params.has("error") || params.getAll("attempt").length > 1
+          ? "retry"
+          : !values.length
+            ? "complete"
+            : values.length === 1 &&
+                /^(?:miss|login_required|interaction_required|consent_required|account_selection_required)$/u.test(
+                  values[0]!,
+                )
+              ? "miss"
+              : "retry";
+      const attempt = params.get("attempt");
       return completion(
         home +
           "?od_studio_resume=silent&result=" +

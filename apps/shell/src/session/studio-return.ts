@@ -34,6 +34,10 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
     storage.remove(pending, "session");
   }
 
+  function clearLegacyFlag() {
+    if (storage.get(pending, "session") === app) clear();
+  }
+
   function handoff(uncertain = false) {
     if (!navigator.onLine) return "retry";
     if (
@@ -69,13 +73,12 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
       try {
         const record: unknown = JSON.parse(saved);
         if (isPlainObject(record) && record.path === here && recent()) {
-          if (
-            record.stamp !== sessionStamp(storage) ||
-            record.owner !== summary.appUserId ||
-            summary.account.state === "unavailable"
-          )
-            return "retry";
+          if (summary.account.state === "unavailable") return "retry";
           storage.remove(resumed, "session");
+          if (record.stamp !== sessionStamp(storage) || record.owner !== summary.appUserId) {
+            storage.remove("auth.studio-login." + app, "session");
+            return "retry";
+          }
           return record.retry ? "retry" : "restored";
         }
         storage.remove(resumed, "session");
@@ -156,7 +159,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
       const retry =
         !signedIn &&
         phase === silent &&
-        (params.getAll("result").length !== 1 || params.get("result") !== "miss");
+        (!!owner || params.getAll("result").length !== 1 || params.get("result") !== "miss");
       storage.set(
         resumed,
         JSON.stringify({
@@ -175,5 +178,5 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
     }
   }
 
-  return { handoff, resume, clear };
+  return { handoff, resume, clear, clearLegacyFlag };
 }
