@@ -101,11 +101,8 @@ function assetResponse(path: string, response: Response) {
 }
 
 function gameAuth(path: string, method: string) {
-  if (
-    (method === "GET" && path === gameUpgrade) ||
-    (method === "POST" && path === "/auth/one-tap/challenge")
-  )
-    return "session";
+  if (method === "GET" && path === gameUpgrade) return "upgrade";
+  if (method === "POST" && path === "/auth/one-tap/challenge") return "challenge";
   if (
     (method === "GET" &&
       (path === gameSync ||
@@ -171,8 +168,8 @@ function route(
       if (target === GAME_PRODUCT && within(local, "/auth")) {
         if (!enabled && !site.forward) return;
         const auth = gameAuth(local, method);
-        if (!auth || (auth === "session" && site.testTarget !== "sm")) return;
-        return { target: "site", path: local, gameSession: auth === "session" };
+        if (!auth || (auth !== "standard" && site.testTarget !== "sm")) return;
+        return { target: "site", path: local, gameSession: auth === "upgrade" };
       }
       if (!enabled) return;
       if (local === registry || local === CAMPAIGNS_PATH || local === FEATURE_PROBE_PATH)
