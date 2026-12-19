@@ -8,11 +8,32 @@ import {
 } from "node:http";
 import { buffer } from "node:stream/consumers";
 import { vi } from "vitest";
+import { production as delivery } from "../../registry/production-release.ts";
 import type { GatewayOptions } from "../../apps/gateway/src/app.ts";
 import { readProductionSite } from "../../apps/gateway/src/env.ts";
 import { siteMount } from "../../apps/gateway/src/production-route.ts";
 import { gameFullSite } from "../../apps/gateway/src/game-full-site.ts";
 import { productionRequestListener } from "../../apps/gateway/src/production-site.ts";
+
+export const productionSettings = {
+  OD_PROD_APP_DELIVERY: "1",
+  OD_DEPLOYMENT_ENV: "prod",
+  OD_RELEASE_DIGEST: "sha256:" + "a".repeat(64),
+  OD_ASSET_ARCHIVE_BUCKET: delivery.shellBucket,
+  OD_ASSET_ARCHIVE_REGION: delivery.region,
+  OD_APP_ARCHIVE_PREFIX: delivery.prefix,
+  AWS_ROLE_ARN: delivery.shellReader,
+  AWS_WEB_IDENTITY_TOKEN_FILE: "/projected/token",
+  AWS_PROFILE: undefined,
+  AWS_DEFAULT_PROFILE: undefined,
+  OD_POINTER_DDB_ENABLED: "1",
+  OD_POINTER_DDB_TABLE: delivery.table,
+  OD_POINTER_DDB_REGION: delivery.region,
+  OD_POINTER_DDB_READ_ROLE_ARN: delivery.pointerReader,
+};
+export function configureProduction() {
+  for (const [name, value] of Object.entries(productionSettings)) vi.stubEnv(name, value);
+}
 
 async function listen(server: Server) {
   server.listen(0, "127.0.0.1");

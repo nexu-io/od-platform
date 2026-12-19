@@ -36,6 +36,7 @@ jobs:
           set -euo pipefail
           test "$BRANCH" = feat/design-gateway
           test "$GITHUB_REF" = "refs/heads/$BRANCH"
+          test "$GITHUB_WORKFLOW_REF" = "nexu-io/od-platform/.github/workflows/site-merge-gateway.yml@$GITHUB_REF"
           test "$GITHUB_SHA" = "$BUILDER"
           test "$REGISTER" = false
 

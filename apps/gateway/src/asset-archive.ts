@@ -19,25 +19,36 @@ export type AssetArchive = (request: Request, path: string) => Promise<Response>
 export function readAssetArchive(appPrefix?: string): AssetArchive | undefined {
   const settings = readArchiveSettings();
   if (!settings) return;
-  const { bucket, region, roleArn, webIdentityTokenFile, readTimeoutMs } = settings;
+  const { region, webIdentityTokenFile, readTimeoutMs, appArchive } = settings;
+  if ((appPrefix === production.prefix) !== Boolean(appArchive))
+    throw new Error("Production app archive requires explicit production delivery");
   const requestHandler = {
     connectionTimeout: 1_000,
     requestTimeout: readTimeoutMs,
     throwOnRequestTimeout: true,
   };
-  const client = new S3Client({
-    region,
-    credentials: fromTokenFile({
-      roleArn,
-      webIdentityTokenFile,
-      clientConfig: { region, maxAttempts: 1, requestHandler },
+  const reader = ({ bucket, roleArn }: { bucket: string; roleArn: string }) => ({
+    bucket,
+    client: new S3Client({
+      region,
+      credentials: fromTokenFile({
+        roleArn,
+        webIdentityTokenFile,
+        clientConfig: { region, maxAttempts: 1, requestHandler },
+      }),
+      maxAttempts: 1,
+      requestHandler,
     }),
-    maxAttempts: 1,
-    requestHandler,
   });
+  const shell = reader(settings);
+  const apps = appArchive && reader(appArchive);
   const archive = archiveScheduler(
     settings,
-    (flight, close) => serveFlight(client, bucket, readTimeoutMs, flight, close),
+    (flight, close) => {
+      const { client, bucket } =
+        apps && flight.path.startsWith("/" + production.prefix) ? apps : shell;
+      return serveFlight(client, bucket, readTimeoutMs, flight, close);
+    },
     unavailable,
     report,
   );

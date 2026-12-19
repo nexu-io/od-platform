@@ -1,0 +1,17 @@
+{
+  "guideFiles": "https://r.open-design.ai/files/",
+  "guideScriptFiles": [
+    "5b10e3a479496b83da5c610e6d092af3e12ee0e4df48039019ab78db7448ee8f",
+    "0847bd737ad2976330ec3f6e456fbee0512ffa1519e1112f0a069662638b7c39"
+  ],
+  "guideScriptHashes": [
+    "lpRKfy3l69i+CwnU+j52JOQTSnk683KnJVfgEK871ws=",
+    "3q7meZ+kAdSvzK18/PLCpTd46fdurqbFd8kfzshopHE=",
+    "YLsJIujUyFj8Z/0PSH5b9b8T4oqDncgyYfmTg0CVmwo="
+  ],
+  "guideStyleHash": "TTMcDxFVVQJrS3FmFNnvA8vP9z/I0K8eaMUfBYX5ARE=",
+  "events": "https://tracert-analytics.com/t/events",
+  "repository": "https://api.github.com/repos/nexu-io/openmotion",
+  "testIdentity": "https://vela-api.powerformer.net",
+  "productionIdentity": "https://amr-api.open-design.ai"
+}

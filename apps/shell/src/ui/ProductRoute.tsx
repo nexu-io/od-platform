@@ -215,11 +215,12 @@ function ProductHost({
       if (startup) setReady(true);
       else setPresentedOwner?.(owner);
     };
-    let guardActive = true;
-    const productProbe = shell.viewProbe?.product(name, () => guardActive);
+    const lifetime = new AbortController();
+    const active = () => !lifetime.signal.aborted;
+    const productProbe = shell.viewProbe?.product(name, active);
     let probeObserver: MutationObserver | undefined;
     const bridge = createProductBridge(name, [
-      ...shell.providersFor(name, () => guardActive),
+      ...shell.providersFor(name, active, lifetime.signal),
       ...(productProbe ? [productProbe.provider] : []),
     ]);
     let finish = () => {};
@@ -242,7 +243,7 @@ function ProductHost({
       emit: bridge.emit,
       disposed,
       captureScroll() {
-        if (!guardActive) return;
+        if (!active()) return;
         if (hasPresented.current) presentedEntries?.add(`${name}:${shell.history.entryId()}`);
         if (!scrollPositions || !scrollTarget) return;
         const key = scrollKey();
@@ -319,6 +320,7 @@ function ProductHost({
       },
     });
     return () => {
+      lifetime.abort();
       clearTimeout(headerTimeout);
       releaseStyles();
       disconnectHeader?.();
@@ -326,7 +328,6 @@ function ProductHost({
       stopRestoring?.();
       preview?.dispose();
       recheck?.dispose();
-      guardActive = false;
       probeObserver?.disconnect();
       productProbe?.dispose();
       shell.guards.clear(name);

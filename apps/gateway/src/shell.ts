@@ -237,7 +237,12 @@ export function serveShell<E extends Env>(
             ? overlay.preview
             : laneGame.preview
           : undefined;
-    const csp = isIndex && headers?.reportShellCsp ? shellCsp(gameDocument) : undefined;
+    const motionOrigin =
+      !notFound && registry.mountBase && direct === MOTION_PRODUCT
+        ? registry.exitOrigin
+        : undefined;
+    const csp =
+      isIndex && headers?.reportShellCsp ? shellCsp(gameDocument, motionOrigin) : undefined;
     let rendered;
     if (isIndex && location) {
       const [html, snapshot] = await Promise.all([
@@ -328,6 +333,7 @@ export function serveShell<E extends Env>(
                 undefined,
                 gameDocument ? overlay.storage : overlay.motionStorage,
                 gameDocument ? overlay.preview : overlay.motionPreview,
+                { mediaStorage: Boolean(gameDocument) },
               ),
             );
           } else if (gameDocument && policy) {
@@ -357,7 +363,7 @@ export function serveShell<E extends Env>(
               if (current)
                 response.headers.set(
                   name,
-                  withGameOrigins(current, frameOrigin, undefined, undefined, true),
+                  withGameOrigins(current, frameOrigin, undefined, undefined, { selfFrame: true }),
                 );
             }
           }

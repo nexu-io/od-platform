@@ -206,6 +206,10 @@ for (const width of [390, 1440, 2000]) {
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
+    // Keep the initial 10K label so a live star update cannot share a shift with the hero.
+    await page.route("https://api.github.com/repos/nexu-io/openmotion", (route) =>
+      route.fulfill({ json: { stargazers_count: 10_000 } }),
+    );
     const entry = Promise.withResolvers<void>();
     await page.route("**/assets/App-*.js", async (route) => {
       await entry.promise;

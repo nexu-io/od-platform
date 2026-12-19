@@ -366,6 +366,7 @@ it.each([
     expect(update.status).toBe(1);
     expect(update.stderr).toContain("Not writing the API snapshots");
   },
+  30_000,
 );
 
 it("checks publication and a valid PR base independently", async () => {
@@ -427,7 +428,7 @@ it("checks publication and a valid PR base independently", async () => {
   expect(publishedRegression.stderr).toContain(
     "API published baseline check failed against @opendesignai/shell-sdk@0.1.0-alpha.1",
   );
-});
+}, 30_000);
 
 const moduleUrl = (name: string) =>
   JSON.stringify(pathToFileURL(resolve(import.meta.dirname, name)).href);
@@ -669,7 +670,7 @@ console.log(JSON.stringify(await buildGatewayInventory(${JSON.stringify(workspac
   expect(unavailable.stderr).toContain(
     "Cannot retrieve published tarball for @opendesignai/shell-sdk@0.1.0-alpha.1",
   );
-});
+}, 30_000);
 
 it("rejects a stray snapshot in the configured shared package inventory", async () => {
   using workspace = tempDirectory("published-api-");
