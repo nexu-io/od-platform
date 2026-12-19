@@ -136,7 +136,12 @@ export function createNavigation(options: NavigationOptions): ShellNavigation {
         if (exit) {
           if (history.href() !== before) return;
           if (from) sessions.captureScroll(from);
-          if (replace) location.replace(exit);
+          if (appsExit) {
+            const link = document.createElement("a");
+            link.href = exit;
+            link.referrerPolicy = "no-referrer";
+            link.click();
+          } else if (replace) location.replace(exit);
           else location.assign(exit);
           onNavigated?.();
           return;

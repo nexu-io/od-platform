@@ -556,3 +556,26 @@ test("sidebar guest signs in and signs out through the shell session", async ({
   await expect(side.getByRole("button", { name: "Get started" })).toBeVisible();
   expect(upstream.signedIn).toBe(false);
 });
+
+test("sidebar clears the active search when another tab switches workspace", async ({
+  page,
+  context,
+  upstream,
+}) => {
+  upstream.signedIn = true;
+  await page.goto("/alpha/explore");
+  await expect(account(page)).toContainText('"id":"personal"');
+  upstream.sidebar = true;
+  const peer = await context.newPage();
+  await peer.goto("/alpha/explore");
+  await expect(account(peer)).toContainText('"id":"personal"');
+  const search = peer.getByRole("button", { name: "Search menus and tasks" });
+  await search.click();
+  const input = peer.getByRole("searchbox");
+  await input.fill("personal draft");
+  await page.getByLabel("Workspace", { exact: true }).selectOption("studio");
+  await expect(accountEvent(peer)).toContainText('"id":"studio"');
+  await expect(input).toBeHidden();
+  await search.click();
+  await expect(input).toHaveValue("");
+});

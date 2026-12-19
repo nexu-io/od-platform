@@ -61,7 +61,7 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
   const { locale, t } = useShellLanguage();
   const current = new URL(useSyncExternalStore(history.subscribe, history.href), location.origin);
   const { pathname } = current;
-  const { account, busy, loading, billing, billingInterval } = useSyncExternalStore(
+  const { account, appUserId, busy, loading, billing, billingInterval } = useSyncExternalStore(
     session.subscribe,
     session.snapshot,
   );
@@ -138,6 +138,7 @@ export default function SidebarFrame({ settings }: { settings: SidebarSettings }
     : [];
   return (
     <Sidebar
+      key={JSON.stringify([account.state, appUserId, account.user?.id, account.workspace?.id])}
       locale={locale}
       Link={ShellLink}
       current={active}

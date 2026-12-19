@@ -131,11 +131,12 @@ test("local Apps destinations run the leave guard and never accept an arbitrary 
   const image = side.locator(".od-side-image");
   const destination = "https://apps.open-design.ai/create/image-edit?entry=workspace";
   await expect(image).toHaveAttribute("href", destination);
-  await page
-    .context()
-    .route("https://apps.open-design.ai/**", (route) =>
-      route.fulfill({ contentType: "text/html", body: "<main>Apps fixture</main>" }),
-    );
+  const referrers: string[] = [];
+  await page.context().route("https://apps.open-design.ai/**", async (route) => {
+    if (route.request().isNavigationRequest())
+      referrers.push(route.request().headers().referer ?? "");
+    await route.fulfill({ contentType: "text/html", body: "<main>Apps fixture</main>" });
+  });
   const popup = page.context().waitForEvent("page", { timeout: 5000 });
   await image.click({ modifiers: ["ControlOrMeta"] });
   const opened = await popup;
@@ -145,6 +146,7 @@ test("local Apps destinations run the leave guard and never accept an arbitrary 
   await image.click();
   await expect(page).toHaveURL(destination);
   await expect(page.getByRole("main")).toHaveText("Apps fixture");
+  expect(referrers).toEqual(["", ""]);
 });
 
 test("sidebar restores focus after programmatic navigation, Back and Forward", async ({ page }) => {
