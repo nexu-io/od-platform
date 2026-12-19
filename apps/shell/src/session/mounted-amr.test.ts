@@ -28,7 +28,7 @@ function scenario(auth = motionAuth) {
     serviceBase: motionMount.servicePrefix,
     exitOrigin: location.origin,
   };
-  const session = createMountedSession(mount, storage, undefined, auth);
+  const session = createMountedSession(mount, storage, "/motion/_svc/motion-api", auth);
   const controller = new AbortController();
   let state = signedOut;
   const send = vi.fn<typeof fetch>(async () => Response.json({ state }));
@@ -66,7 +66,7 @@ function scenario(auth = motionAuth) {
       state = next;
     },
     switchAccount: () => session.align(false, controller.signal),
-    verify: () => session.verify(controller.signal, false),
+    verify: (initial = false, live = false) => session.verify(controller.signal, live, initial),
   };
 }
 
@@ -284,4 +284,115 @@ it("does not accept a retry across an account change", async () => {
   await load(silent);
   expect(await checking).toBe("unavailable");
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+const switchable = { state: "workspace_mismatch", canSwitchWorkspace: true };
+const switchPath = "/motion/_svc/motion-api/account/workspaces/switch";
+
+async function beginAccountSwitch(run: ReturnType<typeof scenario>) {
+  run.change("account_mismatch");
+  expect(await run.verify()).toBe("account_mismatch");
+  run.send.mockResolvedValueOnce(Response.json({ ok: true, state: signedOut }));
+  expect(await run.switchAccount()).toBe(true);
+  run.change(signedOut);
+}
+
+it.each(["account switch", "AMR recovery", "silent sign-in"])(
+  "aligns a different default workspace once after %s and rechecks before admitting Motion",
+  async (flow) => {
+    const run = scenario();
+    const { send, verify, load, frames } = run;
+    if (flow === "account switch") await beginAccountSwitch(run);
+    const checking = verify();
+    await tick();
+    if (flow === "AMR recovery") {
+      await load(required);
+      await load(complete + "ok");
+    }
+    send.mockClear();
+    send
+      .mockResolvedValueOnce(Response.json(switchable))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(Response.json({ state: "matched" }));
+    await load(silent);
+    expect(await checking).toBe("matched");
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      "/motion/_shell/session",
+      switchPath,
+      "/motion/_shell/session",
+    ]);
+    expect(frames).toHaveLength(flow === "AMR recovery" ? 3 : 1);
+  },
+);
+
+it.each(["sign-out", "revision", "abort"])(
+  "drops a workspace switch interrupted by %s",
+  async (reason) => {
+    const { verify, send, controller } = scenario();
+    const pending = Promise.withResolvers<Response>();
+    send
+      .mockResolvedValueOnce(Response.json(switchable))
+      .mockImplementationOnce(() => pending.promise);
+    const checking = verify(true);
+    await tick();
+    expect(send.mock.lastCall?.[0]).toBe(switchPath);
+    if (reason === "abort") controller.abort();
+    else browserStorage("local").setItem(reason === "sign-out" ? optOut : changeKey, "1");
+    pending.resolve(Response.json({ ok: true }));
+    expect(await checking).toBe("unavailable");
+    expect(send).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each(["live", "frame", "opt-out", "recheck"])("does not realign during %s", async (reason) => {
+  const { send, verify } = scenario();
+  if (reason === "frame") vi.stubGlobal("parent", {});
+  if (reason === "opt-out") browserStorage("local").setItem(optOut, "1");
+  send.mockResolvedValueOnce(Response.json(switchable));
+  expect(await verify(reason !== "recheck", reason === "live")).toBe("workspace_mismatch");
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("does not repeat a rejected switch on a background check", async () => {
+  const { send, verify } = scenario();
+  send
+    .mockResolvedValueOnce(Response.json(switchable))
+    .mockResolvedValueOnce(Response.json({ state: "workspace_mismatch" }, { status: 403 }))
+    .mockImplementation(async () => Response.json(switchable));
+  expect(await verify(true)).toBe("workspace_mismatch");
+  expect(await verify()).toBe("workspace_mismatch");
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/motion/_shell/session",
+    switchPath,
+    "/motion/_shell/session",
+    "/motion/_shell/session",
+  ]);
+});
+
+it.each(["workspace_mismatch", "account_mismatch"])(
+  "offers explicit login if silent account repair returns the same %s",
+  async (state) => {
+    const run = scenario();
+    await beginAccountSwitch(run);
+    const checking = run.verify();
+    await tick();
+    run.change(state);
+    await run.load(silent);
+    expect(await checking).toBe("choose_account");
+    expect(browserStorage("local").getItem(changeKey)).toBeNull();
+  },
+);
+
+it("announces the repaired workspace once after an explicit Motion login", async () => {
+  const { verify, send, storage } = scenario();
+  storage.set("auth.motion-login", "product", "session");
+  send
+    .mockResolvedValueOnce(Response.json(switchable))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockImplementation(async () => Response.json({ state: "matched" }));
+  expect(await verify(true)).toBe("matched");
+  const notice = browserStorage("local").getItem(changeKey);
+  expect(JSON.parse(notice!)).toMatchObject({ signedOut: false });
+  expect(await verify(false, true)).toBe("matched");
+  expect(browserStorage("local").getItem(changeKey)).toBe(notice);
 });

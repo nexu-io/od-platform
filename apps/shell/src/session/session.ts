@@ -124,9 +124,13 @@ export function createSession(options: SessionOptions) {
     optional(() => storage.remove(loginPendingKey, "session"));
   }
 
-  async function readSummary(force: boolean, signal: AbortSignal): Promise<SessionSummary> {
+  async function readSummary(
+    force: boolean,
+    signal: AbortSignal,
+    initial = false,
+  ): Promise<SessionSummary> {
     const generation = intentGeneration(storage)?.id;
-    const pair = mounted ? await mounted.verify(signal, view.pair === "matched") : undefined;
+    const pair = mounted && (await mounted.verify(signal, view.pair === "matched", initial));
     if (pair && pair !== "matched") {
       const state = ["game_signed_out", "motion_signed_out", "continue", "retry"].includes(pair)
         ? "signed-out"
@@ -328,7 +332,7 @@ export function createSession(options: SessionOptions) {
       });
     const offerLogin = candidate && (!options.ogsdGame || !!stamp);
     const promise = (async () => {
-      let next = await readSummary(force, signal);
+      let next = await readSummary(force, signal, initial);
       if (signal.aborted || !current()) return view.account;
       const blocked = holdSwitch();
       if (blocked) return blocked;

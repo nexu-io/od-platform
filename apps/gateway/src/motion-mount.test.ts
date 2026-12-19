@@ -621,12 +621,40 @@ it("aligns only to the unique Game workspace, then verifies both identities agai
       headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify(data),
     });
+  expect(await (await app.request(shell + "/session", { headers })).json()).toEqual({
+    state: "workspace_mismatch",
+    canSwitchWorkspace: true,
+  });
+  expect(switches).toHaveLength(0);
   expect((await change({ workspaceId: "arbitrary" })).status).toBe(400);
   expect(await (await change({ target: "game" })).json()).toEqual({ ok: true });
-  expect(reads).toBe(4);
+  expect(reads).toBe(6);
   expect((await change({ target: "game" })).status).toBe(200);
   expect(switches).toEqual([{ workspaceId: "destination" }]);
 });
+
+it.each(["ambiguous", "other account", "missing"])(
+  "does not offer or forward a workspace switch for %s membership",
+  async (reason) => {
+    const peer = identity(reason === "other account" ? "different" : "account", "other");
+    if (reason !== "missing") peer.workspaces.push({ id: "one", externalWorkspaceId: "workspace" });
+    if (reason === "ambiguous")
+      peer.workspaces.push({ id: "two", externalWorkspaceId: "workspace" });
+    const send = vi.fn<(request: Request) => Promise<Response>>(async (request) =>
+      Response.json(request.url.startsWith(motion) ? peer : identity()),
+    );
+    const app = createGateway({ ...options, fetch: send });
+    const state = reason === "other account" ? "account_mismatch" : "workspace_mismatch";
+    expect(await (await app.request(shell + "/session", { headers })).json()).toEqual({ state });
+    const result = await app.request(svc + "/motion-api/account/workspaces/switch", {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ target: "game" }),
+    });
+    expect(result.status).toBe(403);
+    expect(send.mock.calls.every(([request]) => request.url.endsWith("/auth/me"))).toBe(true);
+  },
+);
 
 it("requires same-origin writes and permits only the repair logout on a mismatch", async () => {
   const calls: Request[] = [];

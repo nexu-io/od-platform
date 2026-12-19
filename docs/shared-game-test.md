@@ -118,6 +118,20 @@ OD_GAME_FULL_SITE_URL=http://opengame-api.opengame.svc.cluster.local
   them together. In this mode root `/readyz` passes to Game and may serve HTML.
   Verify Game independently at `/api/health/ready`. Readiness alone proves no graph.
 
+### Mounted Motion session checks
+
+On entry or after silent sign-in, the mounted shell can align Motion to Game's active
+workspace once. The session probe offers `canSwitchWorkspace: true` only when both
+`/auth/me` responses have the same `user.appUserId` and exactly one Motion membership
+matches the host's active `externalWorkspaceId`. The shell posts `{"target":"game"}` to
+`/motion/_svc/motion-api/account/workspaces/switch`. The gateway resolves the local
+workspace ID again and verifies both sessions after switching. The shell checks the
+pair again before reading the account summary or opening a project. A missing hint
+preserves the manual flow. Live editor checks and account mismatches never trigger
+an automatic switch. If account repair still yields a different account or workspace,
+the user can sign in explicitly or switch the host account. A verified repair notifies
+open Game documents so they reload and request paired billing again.
+
 ## Prepare before the three-hour slot
 
 All times are engineering estimates. Allow separate approval and queue time. Get explicit
