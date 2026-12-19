@@ -278,8 +278,15 @@ it.each(["retry", "peer"])(
     expect(replace).toHaveBeenCalledWith(location.origin + path);
     silent.dispose();
     history.replaceState(null, "", path);
-    expect((await f.open().getAccount()).state).toBe("unavailable");
+    const project = f.open();
+    expect((await project.getAccount()).state).toBe("unavailable");
     expect(f.frames).toHaveLength(1);
+    const recheck = project.getAccount(true);
+    await tick();
+    if (kind === "retry")
+      land(f.frames[1]!, studioGame.services.auth + "/silent-complete?od_sso=miss");
+    expect((await recheck).state).toBe(kind === "retry" ? "signed-out" : "unavailable");
+    expect(f.frames).toHaveLength(kind === "retry" ? 2 : 1);
   },
 );
 it("keeps a successful Game draft carry intact and skips a second login", async () => {

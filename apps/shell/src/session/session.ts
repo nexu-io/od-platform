@@ -279,6 +279,7 @@ export function createSession(options: SessionOptions) {
         const result = await studio.resume(next, signal, optedOut);
         if (signal.aborted || result === "redirect") return view.account;
         if (result === "restored") auto = false;
+        if (result === "choose") next = { ...accountState("unavailable"), pair: "choose_account" };
         if (result === "retry") next = accountState("unavailable");
       }
       let localChange = change;

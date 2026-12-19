@@ -26,7 +26,7 @@ export function studioSession(
   motionPending?: () => boolean,
 ) {
   const binding = studioSettings(app, globalThis.location?.origin);
-  const { handoff, resume, clear, clearLegacyFlag } = studioReturn(app, storage);
+  const { handoff, resume, cancel, clearLegacyFlag } = studioReturn(app, storage);
   const loginKey = "auth.studio-login." + app;
   let logoutOwner = app === studioGame.studio ? readOwner(storage) : null;
   let operation: AbortController | undefined;
@@ -89,6 +89,7 @@ export function studioSession(
   }
 
   function markLogin(switching = false) {
+    cancel();
     storage.set(loginKey, switching ? "switch" : "login", "session");
   }
 
@@ -249,7 +250,7 @@ export function studioSession(
     markLogin,
     completed,
     cancel: () => {
-      clear();
+      cancel();
       storage.remove(loginKey, "session");
     },
     dispose: () => channel?.close(),

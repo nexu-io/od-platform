@@ -34,6 +34,11 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
     storage.remove(pending, "session");
   }
 
+  function cancel() {
+    clear();
+    storage.remove(resumed, "session");
+  }
+
   function clearLegacyFlag() {
     if (storage.get(pending, "session") === app) clear();
   }
@@ -79,10 +84,10 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
             record.stamp !== sessionStamp(storage) ||
             (record.owner &&
               record.owner !== summary.appUserId &&
-              (!record.retry || summary.account.state === "signed-in"))
+              (!record.retry || record.offered || summary.account.state === "signed-in"))
           ) {
             storage.remove("auth.studio-login." + app, "session");
-            return "retry";
+            return "choose";
           }
           if (record.retry && !record.offered) {
             storage.set(resumed, JSON.stringify({ ...record, offered: true }), "session");
@@ -105,6 +110,7 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
               return "retry";
           }
           storage.remove(resumed, "session");
+          if (record.retry && summary.account.state === "signed-out") return;
           return "restored";
         }
         storage.remove(resumed, "session");
@@ -208,5 +214,5 @@ export function studioReturn(app: StudioApp, storage: ShellStorage) {
     }
   }
 
-  return { handoff, resume, clear, clearLegacyFlag };
+  return { handoff, resume, cancel, clearLegacyFlag };
 }
