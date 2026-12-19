@@ -1,3 +1,5 @@
+import type { StudioApp } from "../../../../registry/studio.ts";
+import { billingOwner, studioCheckout } from "./studio.ts";
 import { gameSubscription } from "../../../../registry/ogsd-game.ts";
 import { GAME_PRODUCT } from "../../../../registry/game-routing.ts";
 import {
@@ -32,8 +34,14 @@ import { billingStatus } from "./summary.ts";
 import { billingEvent, entitlementFields } from "./telemetry.ts";
 
 type Product = { name?: string; trackingProduct: string };
-type Upgrade = { request: UpgradeRequest; product: Product; entryId: string };
+type Upgrade = {
+  owner: string | undefined;
+  request: UpgradeRequest;
+  product: Product;
+  entryId: string;
+};
 type Options = {
+  studio?: StudioApp | undefined;
   ogsdGame?: boolean | undefined;
   pairedGame?: boolean | undefined;
   exitToBilling?(onNavigated?: () => void): void;
@@ -193,14 +201,19 @@ export function createBilling(options: Options) {
         mode: pricingMode(Boolean(desktop)),
         state: account.account.state,
       });
-    const href = pricingHref(target, account, session.billingHandoff(), {
-      source: "header_pricing",
-      trackingProduct: product.trackingProduct,
-      entryId,
-      at,
-      attribution,
-      explicit: !publicPricing || Boolean(target.search || target.hash),
-    });
+    const href = pricingHref(
+      target,
+      account,
+      options.studio ? undefined : session.billingHandoff(),
+      {
+        source: "header_pricing",
+        trackingProduct: product.trackingProduct,
+        entryId,
+        at,
+        attribution,
+        explicit: !publicPricing || Boolean(target.search || target.hash),
+      },
+    );
     if (!href) return;
     return {
       href,
@@ -261,7 +274,15 @@ export function createBilling(options: Options) {
         "The checkout URL does not belong to a configured billing origin",
       );
     }
-    if (game) {
+    if (
+      options.studio &&
+      request.url !== undefined &&
+      request.url !== links.pricing &&
+      request.url !== links.billingConsole &&
+      request.url !== gameSubscription
+    )
+      return hostErr("POLICY_DENIED", "Expected a registered Studio billing destination");
+    if (game && !options.studio) {
       if (options.pairedGame === false) return hostOk({ opened: false });
       if (
         links.pricing !== gameSubscription ||
@@ -269,7 +290,7 @@ export function createBilling(options: Options) {
       )
         return hostErr("POLICY_DENIED", "Expected the registered Game subscription page");
     }
-    if (!game && options.exitToBilling) {
+    if (!options.studio && !game && options.exitToBilling) {
       options.exitToBilling();
       return hostOk({ opened: true });
     }
@@ -299,11 +320,16 @@ export function createBilling(options: Options) {
     if (detached && !popup && !game) return hostOk({ opened: false });
 
     const pairedHeader =
-      game && options.pairedGame && request.hookId === "header_pricing" && detached && !fromUpgrade;
+      !options.studio &&
+      game &&
+      options.pairedGame &&
+      request.hookId === "header_pricing" &&
+      detached &&
+      !fromUpgrade;
     const guest = pairedHeader && game.guestPricing();
     const gameHeader = Boolean(pairedHeader && (popup || guest));
 
-    function navigate() {
+    function navigate(bound?: string) {
       const campaign = campaigns.resolve(at, product.name, campaignSelection, {
         path,
         mode,
@@ -311,9 +337,10 @@ export function createBilling(options: Options) {
       });
       const useConsole = campaign?.destination === "console";
       const hostedModal = useConsole && campaign.placement === "motion:launchModal";
-      const target = game
-        ? pricing
-        : (requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl)));
+      const target =
+        game || options.studio
+          ? pricing
+          : (requestedUrl ?? (useConsole ? consoleUrl : (pricing ?? consoleUrl)));
       if (!target) {
         popup?.close();
         return hostOk({ opened: false });
@@ -324,20 +351,19 @@ export function createBilling(options: Options) {
       const customProductPricing =
         campaign?.placement?.startsWith(`${product.name}:`) && !isDefaultPricingUrl(target);
       const handoff =
-        !openLink && !hostedModal && target.origin === handoffOrigin
+        !options.studio && !openLink && !hostedModal && target.origin === handoffOrigin
           ? session.billingHandoff(gameHeader)
           : undefined;
-      const link = pricingHref(
-        gameHeader ? new URL("/pricing", origin) : target,
-        snapshot,
-        handoff,
-        {
+      const link =
+        bound ??
+        pricingHref(gameHeader ? new URL("/pricing", origin) : target, snapshot, handoff, {
           source: pricingSource(request.hookId),
           trackingProduct: product.trackingProduct,
           entryId,
           at,
           attribution: gameHeader ? { ...campaign, entrySource: "header_pricing" } : campaign,
           explicit:
+            !options.studio &&
             !gameHeader &&
             (Boolean(game) ||
               Boolean(requestedUrl) ||
@@ -345,8 +371,7 @@ export function createBilling(options: Options) {
               !pricing ||
               Boolean(customProductPricing)),
           modalSource: modalSource ?? (hostedModal ? new URL(location.href) : undefined),
-        },
-      );
+        });
       const href = gameHeader ? bindGamePricing(link, handoff, snapshot, session.snapshot()) : link;
       if (!href || popup?.closed()) {
         if (href && popup) game?.setPopupBlocked(true);
@@ -380,6 +405,10 @@ export function createBilling(options: Options) {
       };
       if (game && detached && !popup && !guest) {
         game.setPopupBlocked(true);
+        if (options.studio) {
+          location.assign(href);
+          return launched();
+        }
         if (!options.exitToBilling) return hostOk({ opened: false });
         options.exitToBilling(launched);
         return hostOk({ opened: true });
@@ -400,6 +429,27 @@ export function createBilling(options: Options) {
       return launched();
     }
 
+    if (options.studio) {
+      if (
+        state === "signed-out" ||
+        (!fromUpgrade && (request.hookId === "header_pricing" || request.url === links.pricing))
+      )
+        return navigate();
+      const owner = billingOwner(snapshot);
+      const current = () => !!owner && active() && owner === billingOwner(session.snapshot());
+      const cancelled = () => {
+        popup?.close();
+        return hostOk({ opened: false });
+      };
+      if (!current()) return cancelled();
+      const studio = options.studio;
+      return studioCheckout(studio, snapshot).then(async (href) => {
+        if (!href || !current()) return cancelled();
+        const verified = await session.getAccount(true);
+        if (verified.state !== "signed-in" || !current()) return cancelled();
+        return navigate(href);
+      });
+    }
     if (game && guest) {
       const aborted = session.abortedReads();
       return session.getAccount(true).then((verifiedGuest) => {
@@ -551,12 +601,19 @@ export function createBilling(options: Options) {
     const canOpen =
       request.mode === "guest"
         ? session.canSignIn
-        : game
-          ? game.snapshot().upgradeHandoffEnabled && links.pricing === gameSubscription
-          : Boolean(links.pricing || links.billingConsole);
+        : options.studio
+          ? Boolean(billingOwner(session.snapshot()))
+          : game
+            ? game.snapshot().upgradeHandoffEnabled && links.pricing === gameSubscription
+            : Boolean(links.pricing || links.billingConsole);
     if (!canOpen) return hostOk({ opened: false });
     void campaigns.refresh();
-    const current = { request, product, entryId: entryIdFor(request.entryId) };
+    const current = {
+      request,
+      product,
+      owner: billingOwner(session.snapshot()),
+      entryId: entryIdFor(request.entryId),
+    };
     setUpgrade(current);
     trackUpgrade("surface_view", "modal", current);
     return hostOk({ opened: true });
@@ -603,7 +660,11 @@ export function createBilling(options: Options) {
           ...(request.returnTo && { returnTo: request.returnTo }),
         });
       } else {
-        void launch(request, product, entryId, true);
+        if (
+          !options.studio ||
+          (upgrade.owner && upgrade.owner === billingOwner(session.snapshot()))
+        )
+          void launch(request, product, entryId, true);
       }
       setUpgrade(null);
     },

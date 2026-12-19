@@ -277,6 +277,7 @@ export function createShell(options: ShellOptions): Shell {
       ? { name: product.name, trackingProduct: trackingProduct(product.name) }
       : { trackingProduct: "shell" };
   const billing = createBilling({
+    studio: registry.studio,
     desktop,
     service: registry.services?.product,
     ogsdGame: registry.ogsdGame,

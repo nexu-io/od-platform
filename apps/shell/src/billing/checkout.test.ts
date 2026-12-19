@@ -1,3 +1,4 @@
+import { studioGame, studioMotion, studioLinks } from "../../../../registry/studio.ts";
 import { bindGameDocument } from "../session/ogsd.ts";
 import { productionOrigin } from "../../../../registry/production-site.ts";
 import { shellFetch } from "@opendesignai/shell-sdk";
@@ -1275,3 +1276,116 @@ it.each(["closed", "inaccessible"])(
     expect(assign).not.toHaveBeenCalled();
   },
 );
+
+const boundContext = {
+  appUserId: "fixture-user",
+  workspaceId: "A",
+  externalWorkspaceId: "team",
+  billingReturnContext: "fixture_context",
+};
+function studioFixture(app = studioMotion, guest = false) {
+  const f = fixture({ state: guest ? "signed-out" : "signed-in" });
+  Object.assign(f.view, { loading: false, externalWorkspaceId: "team" });
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(boundContext));
+  vi.stubGlobal("fetch", fetcher);
+  Object.assign(location, {
+    pathname: app.home + "editor/demo",
+    search: "?task=12&tab=a&tab=b&code=private&billingReturn=0&next=bad",
+    hash: "#project/42",
+  });
+  return {
+    ...f,
+    fetcher,
+    billing: createBilling({
+      ...f.options,
+      studio: app.studio,
+      ogsdGame: app === studioGame,
+      pairedGame: false,
+      links: studioLinks(undefined, app.studio),
+    }),
+  };
+}
+it.each([studioGame, studioMotion])(
+  "links $studio guests directly to localized public pricing",
+  async (app) => {
+    const f = studioFixture(app, true);
+    const link = f.billing.headerPricingLink(f.options.homeProduct(), entryId)!;
+    expect(link.href).toContain(shellOrigin + "/zh/pricing/?");
+    await f.billing.openCheckout({ hookId: "header_pricing" });
+    expect(f.url().pathname).toBe("/zh/pricing/");
+    expect(f.fetcher).not.toHaveBeenCalled();
+  },
+);
+it.each([studioGame, studioMotion])(
+  "binds the $studio dashboard to the active team and safe business page",
+  async (app) => {
+    const f = studioFixture(app);
+    expect(await f.billing.openCheckout({ hookId: "settings_subscription" })).toMatchObject({
+      data: { opened: true },
+    });
+    const [url, init] = f.fetcher.mock.calls[0]!;
+    expect(url).toBe(app.services.product + "/account/billing-context");
+    expect(init).toMatchObject({
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+    });
+    expect(JSON.parse(String(init!.body))).toEqual({
+      expectedAppUserId: "fixture-user",
+      expectedWorkspaceId: "A",
+      billingReturnTo: shellOrigin + app.home + "editor/demo?billingReturn=1&task=12",
+    });
+    expect(f.url().href).toBe(
+      shellOrigin +
+        "/cloud/dashboard?billing=plan&workspaceId=team&billingReturnContext=fixture_context",
+    );
+  },
+);
+it.each([400, 401, 403, 409, 503])(
+  "never falls back on a context rejection (%s)",
+  async (status) => {
+    const f = studioFixture();
+    f.fetcher.mockResolvedValue(new Response(null, { status }));
+    expect(await f.billing.openCheckout({})).toMatchObject({ data: { opened: false } });
+    expect(f.assign).not.toHaveBeenCalled();
+    expect(f.fetcher).toHaveBeenCalledTimes(1);
+  },
+);
+it.each([studioGame, studioMotion])(
+  "uses the legacy $studio handoff only when the service lacks the route",
+  async (app) => {
+    const f = studioFixture(app);
+    f.fetcher.mockResolvedValue(new Response(null, { status: 404 }));
+    await f.billing.openCheckout({});
+    expect(f.url().pathname).toBe(app.services.auth + "/upgrade-handoff");
+    expect(f.url().searchParams.get("expectedAppUserId")).toBe("fixture-user");
+    expect(f.url().searchParams.get("expectedExternalWorkspaceId")).toBe("team");
+    expect(f.url().searchParams.get("targetPath")).toBe(
+      app === studioGame ? "/dashboard?billing=plan" : "/pricing",
+    );
+  },
+);
+it.each([
+  { workspaceId: "other" },
+  { externalWorkspaceId: "other" },
+  { appUserId: "other" },
+  { billingReturnContext: "bad&redirect" },
+])("rejects mismatched context %j", async (patch) => {
+  const f = studioFixture();
+  f.fetcher.mockResolvedValue(Response.json({ ...boundContext, ...patch }));
+  await f.billing.openCheckout({});
+  expect(f.assign).not.toHaveBeenCalled();
+});
+it("cancels an in-flight or modal Studio upgrade when the account changes", async () => {
+  const f = studioFixture();
+  f.billing.openUpgrade({ mode: "upgrade", hookId: "team" });
+  f.fetcher.mockClear();
+  f.view.account.workspace.id = "B";
+  f.billing.accept();
+  expect(f.fetcher).not.toHaveBeenCalled();
+  const pending = f.billing.openCheckout({});
+  f.view.appUserId = "other";
+  await pending;
+  expect(f.assign).not.toHaveBeenCalled();
+});

@@ -118,7 +118,12 @@ export function ogsdApiHandler(options: GatewayOptions, timeout: number) {
           )))
     )
       return failure(403);
-    const operation = route(url, cover ? "GET" : method, paired, headers.get("sec-fetch-dest"));
+    const operation =
+      options.studioOrigin &&
+      method === "POST" &&
+      url.pathname === ogsdApi + "/account/billing-context"
+        ? "/motion-api/account/billing-context"
+        : route(url, cover ? "GET" : method, paired, headers.get("sec-fetch-dest"));
     if (!operation) return failure(404);
     const target = typeof operation === "string" ? operation : operation.target;
     const file = typeof operation === "string" ? undefined : operation;

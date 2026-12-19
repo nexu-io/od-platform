@@ -31,7 +31,7 @@ import type { GatewayOptions, createGateway } from "./app.ts";
 import { clientScope } from "./client-scope.ts";
 import { productionIp } from "./game-full-site.ts";
 import { checkedRoute } from "./game-full-site-route.ts";
-import { failure } from "./game-session-response.ts";
+import { failure, jsonMedia } from "./game-session-response.ts";
 import { laneCookies, copyLaneCookies, scopedCookie } from "./lane-cookies.ts";
 import { cookieName } from "./proxy-response.ts";
 import { publicAsset, requireGameSession } from "./lane-session.ts";
@@ -440,6 +440,18 @@ export function studioHandler(
       return failure(site.testTarget === "sm" && path.startsWith(studioCoverBase) ? 404 : 400);
     if (path === studioTasks && raw !== path) return failure(404);
     if (path !== new URL(c.req.url).pathname) return failure(400);
+    if (
+      path === studioGame.services.product + "/account/billing-context" ||
+      path === studioMotion.services.product + "/account/billing-context"
+    ) {
+      if (raw !== path || c.req.method !== "POST") return failure(404);
+      if (
+        !jsonMedia.test(c.req.header("content-type") ?? "") ||
+        c.req.header("content-encoding") ||
+        c.req.header("authorization")
+      )
+        return failure(400);
+    }
     const selected = route(path, c.req.method, html, site);
     if (!selected || checked !== selected.target) return failure(404);
     const { target, asset } = selected;

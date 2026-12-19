@@ -217,7 +217,8 @@ export function openOneTapPricing(
   const url = campaignPricingHref({
     desktop: Boolean(options.desktop),
     pricing: options.pricing,
-    authHandoff: !view.dev && view.upgradeHandoff !== false ? upgrade : undefined,
+    authHandoff:
+      !options.studio && !view.dev && view.upgradeHandoff !== false ? upgrade : undefined,
     locale: options.locale,
     trackingProduct: options.trackingProduct(),
     source: "onetap",
