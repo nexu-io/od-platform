@@ -102,17 +102,6 @@ export function createMountedSession(
     });
   }
 
-  const check = async (
-    signal: AbortSignal,
-    startup?: Promise<Response | null>,
-  ): Promise<PairState> => {
-    const response = await (startup ??
-      requestService(mount.shellAssetPrefix + "/session", { signal }));
-    if (response?.status !== 200) return "unavailable";
-    const body = await readResponse(response);
-    return states.find((state) => isPlainObject(body) && body.state === state) ?? "unavailable";
-  };
-
   let observed: string | null = null;
   let volatile: string | null = null;
   let switching = false;
@@ -231,7 +220,18 @@ export function createMountedSession(
     );
   }
 
-  async function verify(signal: AbortSignal, live: boolean): Promise<PairState> {
+  async function verify(signal: AbortSignal, live: boolean, initial = false): Promise<PairState> {
+    let canSwitchWorkspace = false;
+    async function check(startup?: Promise<Response | null>): Promise<PairState> {
+      const response = await (startup ??
+        requestService(mount.shellAssetPrefix + "/session", { signal }));
+      if (response?.status !== 200) return "unavailable";
+      const body = await readResponse(response);
+      if (!isPlainObject(body)) return "unavailable";
+      canSwitchWorkspace = body.canSwitchWorkspace === true;
+      return states.find((state) => body.state === state) ?? "unavailable";
+    }
+
     if (!live) ownerGeneration = intentGeneration(storage);
     const nextOptOut = optedOut();
     if (!live || !nextOptOut) previousOptOut = nextOptOut;
@@ -252,7 +252,7 @@ export function createMountedSession(
       window.parent === window;
     clearedRevision = undefined;
     if (blocked) return blocked;
-    let state: PairState = resume ? "motion_signed_out" : await check(signal, startup);
+    let state: PairState = resume ? "motion_signed_out" : await check(startup);
     if (signal.aborted || state === "unavailable") return state;
     if (state === "game_signed_out") {
       shared(() => storage.remove(attempted, "session"));
@@ -288,10 +288,11 @@ export function createMountedSession(
       return true;
     });
     if (resume && !permitted) {
-      state = await check(signal);
+      state = await check();
       if (stale()) return "unavailable";
     }
-    if (state === "motion_signed_out" && permitted && window.parent === window) {
+    const silent = state === "motion_signed_out" && permitted && window.parent === window;
+    if (silent) {
       const complete = auth + "/silent-complete";
       const params = new URLSearchParams({
         prompt: "none",
@@ -303,7 +304,7 @@ export function createMountedSession(
       for (const [attempt, budget] of budgets.entries()) {
         const result = await silentSignIn(url, signal, complete, budget);
         if (stale()) return "unavailable";
-        state = await check(signal);
+        state = await check();
         if (stale()) return "unavailable";
         if (state !== "motion_signed_out") break;
         if (result === "miss") return "continue";
@@ -314,7 +315,7 @@ export function createMountedSession(
           if (!retry) return state;
           await silentSignIn(url, signal, complete, 10_000);
           if (stale()) return "unavailable";
-          state = await check(signal);
+          state = await check();
           if (stale()) return "unavailable";
           if (state === "motion_signed_out") return state;
           break;
@@ -323,6 +324,21 @@ export function createMountedSession(
           return "retry";
       }
       if (state === "motion_signed_out") return "retry";
+    }
+    if (
+      state === "workspace_mismatch" &&
+      canSwitchWorkspace &&
+      !live &&
+      (initial || silent) &&
+      window.parent === window &&
+      generation &&
+      ownerGeneration &&
+      (switching || optedOut() === false)
+    ) {
+      await align(true, signal);
+      if (stale()) return "unavailable";
+      state = await check();
+      if (stale()) return "unavailable";
     }
     if (state === "matched") {
       switching = false;

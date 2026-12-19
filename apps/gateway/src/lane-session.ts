@@ -164,10 +164,13 @@ async function logout(
   return result(false);
 }
 
-function rejected(state: string, probe = false) {
+function rejected(state: string, probe?: { canSwitchWorkspace: boolean }) {
   const status =
     state === "unavailable" ? 503 : probe ? 200 : state.endsWith("_signed_out") ? 401 : 403;
-  return Response.json({ state }, { status, headers: privateHeaders });
+  return Response.json(
+    { state, ...(probe?.canSwitchWorkspace && probe) },
+    { status, headers: privateHeaders },
+  );
 }
 
 async function align(
@@ -281,8 +284,8 @@ export function laneSession(mount: MotionMount, motionService: string) {
         ),
       );
     }
-    const { state } = await check();
-    if (!service) return rejected(state, true);
+    const { state, target } = await check();
+    if (!service) return rejected(state, { canSwitchWorkspace: !!target });
     if (
       state === "game_signed_out" &&
       (method === "GET" || method === "HEAD") &&

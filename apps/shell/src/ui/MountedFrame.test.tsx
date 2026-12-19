@@ -16,13 +16,15 @@ import { browserStorage } from "../storage/persistence.ts";
 import { ShellContext } from "./context.ts";
 import { MountedFrame } from "./MountedFrame.tsx";
 
-async function openMotion(path: string, state = "game_signed_out") {
+async function openMotion(path: string, state: string | object[] = "game_signed_out") {
   setupBroadcastBus();
   browserStorage("local").clear();
   browserStorage("session").clear();
-  browserStorage("local").setItem(optOut, "1");
+  if (typeof state === "string") browserStorage("local").setItem(optOut, "1");
   const { assigned } = stubLocation(path);
-  const send = vi.fn<typeof fetch>(async () => Response.json({ state }));
+  const send = vi.fn<typeof fetch>(async () =>
+    Response.json(typeof state === "string" ? { state } : (state.shift() ?? {})),
+  );
   vi.stubGlobal("fetch", send);
   const history = installHistoryCoordinator();
   const shell = createShell({
@@ -211,3 +213,58 @@ it("replaces the private frame when a different account signs in", async () => {
   );
   expect(session.snapshot().account.user?.id).toBe("user-2");
 });
+
+const workspaceSwitch = "/motion/_svc/motion-api/account/workspaces/switch";
+const switchable = { state: "workspace_mismatch", canSwitchWorkspace: true };
+const studio = signedInPayload({
+  activeWorkspace: { id: "studio", name: "Studio", role: "editor", externalWorkspaceId: "team" },
+});
+
+it.each(["/motion", "/motion/assets"])(
+  "opens %s in the host workspace without signing out",
+  async (path) => {
+    const { host, session, send } = await openMotion(path, [
+      switchable,
+      { ok: true },
+      { state: "matched" },
+      studio,
+    ]);
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      "/motion/_shell/session",
+      workspaceSwitch,
+      "/motion/_shell/session",
+      "/motion/_svc/motion-api/account/summary",
+    ]);
+    expect(send.mock.calls[1]?.[1]).toMatchObject({ method: "POST", body: '{"target":"game"}' });
+    expect(session.snapshot()).toMatchObject({
+      pair: "matched",
+      account: { state: "signed-in", workspace: { id: "studio" } },
+      externalWorkspaceId: "team",
+    });
+    expect(host.querySelector("[data-motion]")).not.toBeNull();
+  },
+);
+
+it.each(["matched", "account_mismatch"])("does not switch workspaces for %s", async (state) => {
+  const { host, send } = await openMotion("/motion", [{ state, canSwitchWorkspace: true }, studio]);
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "/motion/_shell/session",
+    ...(state === "matched" ? ["/motion/_svc/motion-api/account/summary"] : []),
+  ]);
+  expect(!!host.querySelector("[data-motion]")).toBe(state === "matched");
+});
+
+it.each(["account_mismatch", "workspace_mismatch"])(
+  "keeps the frame locked when the switch succeeds but a fresh check returns %s",
+  async (state) => {
+    const { host, send, session } = await openMotion("/motion", [
+      switchable,
+      { ok: true },
+      { state, canSwitchWorkspace: true },
+    ]);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(session.snapshot().pair).toBe(state);
+    expect(host.querySelector("[data-motion]")).toBeNull();
+    expect(host.textContent).toContain("Your account or workspace differs");
+  },
+);
