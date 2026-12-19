@@ -132,9 +132,19 @@ function options(shellDir: string, fingerprint: string): GatewayOptions {
 it("mounts only Game documents and forwards Studio scenes and bookmarks unchanged on shared Test", async () => {
   using dir = tempDirectory("test-site-");
   const input = options(dir.path, await documentHost(dir.path));
-  using gateway = await productionFixture({ forward: true, motion: true, game: true }, input);
+  const missing = "/studios/game/app/play/one";
+  using gateway = await productionFixture(
+    { forward: true, motion: true, game: true },
+    input,
+    (req, res) => res.writeHead(req.url === missing ? 404 : 200).end(req.url),
+  );
+  const rejected = await gateway.read(missing);
+  expect(rejected.status).toBe(404);
+  expect(rejected.body).toBe(missing);
   for (const path of [
     "/studios/game",
+    "/studios/game?scene=text-to-video",
+    "/studios/game?scene=image-to-video&tag=a&tag=b",
     "/studios/game/",
     "/studios/game/explore/",
     "/studios/game/editor/my%20game/?embed=1",
@@ -159,7 +169,11 @@ it("mounts only Game documents and forwards Studio scenes and bookmarks unchange
     "/studios/game/app",
     "/studios/game/app/explore",
     "/studios/game/app/editor/p1",
-    "/studios/game/app/play/one",
+    "/studios/game/unknown?tag=a&tag=b",
+    "/studios/game/app/unknown",
+    "/studios/game/explore/one",
+    "/studios/game/editor/one/more",
+    "/studios/game/play/one/more",
     "/game/play/one",
     "/?page=game&id=old",
   ]) {
