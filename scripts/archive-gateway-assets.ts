@@ -10,7 +10,10 @@ import { assertPublicTree } from "./lib/public-tree.ts";
 import { tempDirectory } from "./lib/temp-directory.ts";
 
 const exec = promisify(execFile);
-const [imageFiles, releaseId] = process.argv.slice(2);
+const [imageFiles, releaseId, mode] = process.argv.slice(2);
+const isolated = mode === "--fixed-design";
+if (mode !== undefined && !isolated) throw new Error("Unknown archive mode");
+const prefix = isolated ? "fixed-design-shell/test/56f2455798f01f40381ea32d720c972c00a319b1/" : "";
 if (!imageFiles || !releaseId || !RELEASE_DIGEST.test(releaseId) || !bucket || !region) {
   throw new Error(
     "Expected extracted image files, an image digest, OD_ASSET_ARCHIVE_BUCKET and OD_ASSET_ARCHIVE_REGION",
@@ -46,6 +49,8 @@ if (
 }
 
 async function put(key: string, file: string, sha256: string, contentType?: string) {
+  const objectKey = prefix + key;
+  let created = false;
   try {
     await exec("aws", [
       ...aws,
@@ -54,12 +59,13 @@ async function put(key: string, file: string, sha256: string, contentType?: stri
       "--if-none-match",
       "*",
       "--key",
-      key,
+      objectKey,
       "--body",
       file,
       ...(contentType ? ["--content-type", contentType] : []),
     ]);
-    return true;
+    if (!isolated) return true;
+    created = true;
   } catch (error) {
     if (!(
       error instanceof Error &&
@@ -71,12 +77,12 @@ async function put(key: string, file: string, sha256: string, contentType?: stri
   }
   using existing = tempDirectory("od-gateway-archive-");
   const downloaded = join(existing.path, "object");
-  await exec("aws", [...aws, "get-object", ...target, "--key", key, downloaded]);
+  await exec("aws", [...aws, "get-object", ...target, "--key", objectKey, downloaded]);
   const actual = fileSha256(downloaded);
   if (actual !== sha256) {
     throw new Error(`Archive digest mismatch for ${key}: expected ${sha256}, got ${actual}`);
   }
-  return false;
+  return created;
 }
 
 const entries = Object.entries(assets);

@@ -427,3 +427,35 @@ Do not change the standalone Design callback. Leave this opt-in disabled
 until the gateway image, Access check, both graphs and frame bindings are
 reviewed. Disable Design and remove its signing and frame settings together
 to return to the two-product registry.
+
+### Fixed Design gateway build window
+
+This branch carries a one-time variant of the site merge Test workflow.
+Keep #356 open and ready with [the source approval](https://github.com/nexu-io/od-platform/pull/356#pullrequestreview-6420895625)
+intact. Squash just the reviewed workflow PR directly onto
+`56f2455798f01f40381ea32d720c972c00a319b1`. Verify the resulting tree against
+the reviewed PR and pin the squash SHA in `OD_DESIGN_TEST_GATEWAY_BUILDER_SHA`
+for the build window. Leave it unset outside that window. The platform owner
+controls this repository variable separately from the app builder pin.
+
+Dispatch `site-merge-gateway.yml` at `feat/design-gateway` with that branch
+name, the **parent** SHA above as `source` and `register_orbit=false`. Only
+the parent supplies the Docker context and pinned Motion package definition.
+The signer is the pinned workflow commit. The only published image tag is
+`test-only-feat-design-gateway-<source>`. Keep this workflow variant off main.
+
+Verify the image digest, `shell.tar` and `test-only.json` against that workflow,
+branch and signer SHA. Require a successful archive job for the matching
+digest. It writes and reads back the hashed assets and completion manifest at
+`fixed-design-shell/test/<source>/assets/` in the Test bucket. If the dedicated
+role is pending, retain the signed artifact and rerun the failed archive job
+after provisioning. Clear the builder pin after verification.
+
+The isolated prefix preserves a copy. The gateway at this source still looks
+up missing assets under the shared `assets/` path. Verify old asset availability
+and plan rollback asset access before deployment. Only a separate Test build
+credential scoped to `app_3c25fc36b31149c5a31a993e0ab9ba64` may register the
+verified digest with the source branch, source SHA and build ID
+`nexu-io/od-platform:<signed-run>.<signed-attempt>:test-only`. Revoke that
+credential immediately and check the revocation. This workflow cannot register,
+deploy or update pointers.
